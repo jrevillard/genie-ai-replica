@@ -13,6 +13,7 @@ Method | HTTP request | Description
 [**apiChatConversationsConversationIdFolderGet**](ChatHistoryApi.md#apichatconversationsconversationidfolderget) | **GET** /api/chat/conversations/{conversationId}/folder | Get conversation's folder
 [**apiChatConversationsConversationIdGet**](ChatHistoryApi.md#apichatconversationsconversationidget) | **GET** /api/chat/conversations/{conversationId} | Get conversation details
 [**apiChatConversationsConversationIdMessagesGet**](ChatHistoryApi.md#apichatconversationsconversationidmessagesget) | **GET** /api/chat/conversations/{conversationId}/messages | Get conversation messages
+[**apiChatConversationsConversationIdMessagesMessageIdDelete**](ChatHistoryApi.md#apichatconversationsconversationidmessagesmessageiddelete) | **DELETE** /api/chat/conversations/{conversationId}/messages/{messageId} | Delete one saved message
 [**apiChatConversationsConversationIdMessagesPost**](ChatHistoryApi.md#apichatconversationsconversationidmessagespost) | **POST** /api/chat/conversations/{conversationId}/messages | Add message to conversation
 [**apiChatConversationsConversationIdMessagesReadPost**](ChatHistoryApi.md#apichatconversationsconversationidmessagesreadpost) | **POST** /api/chat/conversations/{conversationId}/messages/read | Mark messages as read
 [**apiChatConversationsConversationIdMovePost**](ChatHistoryApi.md#apichatconversationsconversationidmovepost) | **POST** /api/chat/conversations/{conversationId}/move | Move conversation
@@ -199,6 +200,51 @@ Name | Type | Description  | Notes
  **limit** | **int**| Maximum number of messages to return | [optional] [default to 50]
  **offset** | **int**| Number of records to skip for pagination | [optional] [default to 0]
  **newestFirst** | **bool**| Sort messages with newest first | [optional] [default to false]
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[KeycloakOAuth2](../README.md#KeycloakOAuth2)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **apiChatConversationsConversationIdMessagesMessageIdDelete**
+> apiChatConversationsConversationIdMessagesMessageIdDelete(conversationId, messageId)
+
+Delete one saved message
+
+Removes one saved message of the conversation (and the rows that hang off it). Idempotent: an already-gone message answers deleted=false. The caller must hold an edge on the conversation. 
+
+### Example
+```dart
+import 'package:openapi/api.dart';
+final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
+
+final api_instance = ChatHistoryApi(api_client);
+final conversationId = conversationId_example; // String | ID of the conversation
+final messageId = messageId_example; // String | ID (key) of the message
+
+try {
+    api_instance.apiChatConversationsConversationIdMessagesMessageIdDelete(conversationId, messageId);
+} catch (e) {
+    print('Exception when calling ChatHistoryApi->apiChatConversationsConversationIdMessagesMessageIdDelete: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **conversationId** | **String**| ID of the conversation | 
+ **messageId** | **String**| ID (key) of the message | 
 
 ### Return type
 

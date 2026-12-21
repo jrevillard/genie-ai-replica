@@ -32,7 +32,7 @@
 {{- $dataKeycloak := $data.keycloak | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
 
-{{- if $opea.enabled -}}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
 {{- $vals  := deepCopy .Values -}}
 {{- $ns    := .Values.namespace -}}
 {{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}
@@ -46,40 +46,44 @@ labeling a graph under the old name. */ -}}
 {{- /* MODEL_HUB_EMBED_TIMEOUT_SECONDS bounds a wedged /embed read on the
 TEI/HF hub clients — Compose derives the same row (issue #1381: the live
 incident held an ingest thread 30+ min with no log line). */ -}}
+{{- /* The BM25 view dataprep creates at ingest links the analyzer from
+the retriever block's key (mismatch = zero rows for every BM25 query).
+Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
 {{- $tuningEnv := list
     (dict "name" "DATAPREP_COMPONENT_NAME" "value" ($opeaDataprep.dataprepComponentName | default "GENIE_DATAPREP_ARANGODB" | toString))
-    (dict "name" "DATAPREP_INGEST_CONCURRENCY" "value" ($opeaDataprep.dataprepIngestConcurrency | default "1" | toString))
-    (dict "name" "VLLM_MAX_MODEL_LEN" "value" ($opeaDataprep.dataprepVllmMaxModelLen | default "65536" | toString))
-    (dict "name" "DATAPREP_MAX_MODEL_LEN" "value" ($opeaDataprep.dataprepMaxModelLen | default "0" | toString))
-    (dict "name" "DATAPREP_EMBED_MAX_INPUT_LENGTH" "value" ($opeaDataprep.dataprepEmbedMaxInputLength | default "0" | toString))
+    (dict "name" "DATAPREP_INGEST_CONCURRENCY" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepIngestConcurrency "default" "1")))
+    (dict "name" "VLLM_MAX_MODEL_LEN" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepVllmMaxModelLen "default" "65536")))
+    (dict "name" "DATAPREP_MAX_MODEL_LEN" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepMaxModelLen "default" "0")))
+    (dict "name" "DATAPREP_EMBED_MAX_INPUT_LENGTH" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepEmbedMaxInputLength "default" "0")))
     (dict "name" "DATAPREP_RECOVERY_MAX_ATTEMPTS" "value" "30")
     (dict "name" "DATAPREP_RECOVERY_RETRY_SECONDS" "value" "10")
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
-    (dict "name" "RETRIEVER_ARANGO_NPROBE" "value" (index ($opea.retriever | default dict) "retrieverArangoNprobe" | default "1" | toString))
-    (dict "name" "RETRIEVER_ARANGO_NUM_CENTROIDS" "value" (index ($opea.retriever | default dict) "retrieverArangoNumCentroids" | default "1" | toString))
+    (dict "name" "RETRIEVER_ARANGO_NPROBE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($opea.retriever | default dict) "retrieverArangoNprobe") "default" "1")))
+    (dict "name" "RETRIEVER_ARANGO_NUM_CENTROIDS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($opea.retriever | default dict) "retrieverArangoNumCentroids") "default" "1")))
     (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" (index ($opea.retriever | default dict) "retrieverArangoDistanceStrategy" | default "COSINE" | toString))
+    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" (index ($opea.retriever | default dict) "retrieverHybridBm25Analyzer" | default "text_en" | toString))
     (dict "name" "ARANGO_GRAPH_NAME" "value" (index ($opea.retriever | default dict) "arangoGraphName" | default ($opeaDataprep.arangoGraphName | default "GRAPH") | toString))
-    (dict "name" "DATAPREP_MAX_CONCURRENT_BATCHES" "value" ($opeaDataprep.dataprepMaxConcurrentBatches | default "20" | toString))
-    (dict "name" "DATAPREP_LLM_LABEL_BATCH_SIZE" "value" ($opeaDataprep.dataprepLlmLabelBatchSize | default "4" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE" "value" ($opeaDataprep.dataprepChunkSize | default "500" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE_PDF" "value" ($opeaDataprep.dataprepChunkSizePdf | default "500" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE_DOCX" "value" ($opeaDataprep.dataprepChunkSizeDocx | default "1000" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE_XLSX" "value" ($opeaDataprep.dataprepChunkSizeXlsx | default "1500" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE_PPTX" "value" ($opeaDataprep.dataprepChunkSizePptx | default "500" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE_HTML" "value" ($opeaDataprep.dataprepChunkSizeHtml | default "500" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE_TXT" "value" ($opeaDataprep.dataprepChunkSizeTxt | default "500" | toString))
-    (dict "name" "DATAPREP_CHUNK_SIZE_MD" "value" ($opeaDataprep.dataprepChunkSizeMd | default "500" | toString))
-    (dict "name" "DATAPREP_CHUNK_OVERLAP" "value" ($opeaDataprep.dataprepChunkOverlap | default "50" | toString))
+    (dict "name" "DATAPREP_MAX_CONCURRENT_BATCHES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepMaxConcurrentBatches "default" "20")))
+    (dict "name" "DATAPREP_LLM_LABEL_BATCH_SIZE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepLlmLabelBatchSize "default" "4")))
+    (dict "name" "DATAPREP_CHUNK_SIZE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSize "default" "500")))
+    (dict "name" "DATAPREP_CHUNK_SIZE_PDF" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizePdf "default" "500")))
+    (dict "name" "DATAPREP_CHUNK_SIZE_DOCX" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizeDocx "default" "1000")))
+    (dict "name" "DATAPREP_CHUNK_SIZE_XLSX" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizeXlsx "default" "1500")))
+    (dict "name" "DATAPREP_CHUNK_SIZE_PPTX" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizePptx "default" "500")))
+    (dict "name" "DATAPREP_CHUNK_SIZE_HTML" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizeHtml "default" "500")))
+    (dict "name" "DATAPREP_CHUNK_SIZE_TXT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizeTxt "default" "500")))
+    (dict "name" "DATAPREP_CHUNK_SIZE_MD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizeMd "default" "500")))
+    (dict "name" "DATAPREP_CHUNK_OVERLAP" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkOverlap "default" "50")))
     (dict "name" "LABELING_STRATEGY" "value" ($opeaDataprep.labelingStrategy | default "llm" | toString))
-    (dict "name" "EMBEDDING_LABEL_THRESHOLD" "value" ($opeaDataprep.embeddingLabelThreshold | default "0.75" | toString))
-    (dict "name" "BM25_LABEL_THRESHOLD" "value" ($opeaDataprep.bm25LabelThreshold | default "2.00" | toString))
+    (dict "name" "EMBEDDING_LABEL_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.embeddingLabelThreshold "default" "0.75")))
+    (dict "name" "BM25_LABEL_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.bm25LabelThreshold "default" "2.00")))
     (dict "name" "CONTENT_EXTRACTION_METHOD" "value" ($opeaDataprep.contentExtractionMethod | default "docling" | toString))
     (dict "name" "CONTEXTUAL_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaDataprep.contextualRetrievalEnabled "default" true)))
     (dict "name" "DATAPREP_CONTEXTUAL_MODEL" "value" ($opeaDataprep.dataprepContextualModel | default "" | toString))
-    (dict "name" "DATAPREP_CONTEXTUAL_DOC_BUDGET" "value" ($opeaDataprep.dataprepContextualDocBudget | default "6000" | toString))
-    (dict "name" "DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL" "value" ($opeaDataprep.dataprepContextualDocBudgetDocLevel | default "100000" | toString))
-    (dict "name" "DATAPREP_CONTEXTUAL_MAX_TOKENS" "value" ($opeaDataprep.dataprepContextualMaxTokens | default "512" | toString))
+    (dict "name" "DATAPREP_CONTEXTUAL_DOC_BUDGET" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepContextualDocBudget "default" "6000")))
+    (dict "name" "DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepContextualDocBudgetDocLevel "default" "100000")))
+    (dict "name" "DATAPREP_CONTEXTUAL_MAX_TOKENS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepContextualMaxTokens "default" "512")))
     (dict "name" "CONTEXTUAL_STRATEGY" "value" ($opeaDataprep.contextualStrategy | default "per_chunk" | toString))
     (dict "name" "CONTEXTUAL_LABEL_RAW" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaDataprep.contextualLabelRaw "default" true)))
     (dict "name" "VLLM_MODEL_ID" "value" ($opeaModelsLlm.modelId | default "ibm-granite/granite-4.1-8b" | toString))
@@ -94,7 +98,7 @@ incident held an ingest thread 30+ min with no log line). */ -}}
     (dict "name" "KC_REALM" "value" ($opeaDataprep.kcRealm | default ($dataKeycloak.realm | default "genie") | toString))
     (dict "name" "KC_DATAPREP_CLIENT_ID" "value" ($opeaDataprep.kcDataprepClientId | default "dataprep-service-client" | toString))
     (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
-    (dict "name" "KEYCLOAK_SSL_SKIP_VERIFY" "value" ($opeaDataprep.keycloakSslSkipVerify | default "0" | toString))
+    (dict "name" "KEYCLOAK_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.keycloakSslSkipVerify "default" "0")))
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "LOG_LEVEL" "value" ($opeaDataprep.logLevel | default "info" | toString))
@@ -137,7 +141,7 @@ in the values file is honored end-to-end for multi-line prompts). */ -}}
 {{- if $ctxPrompt -}}
 {{- $promptEnv = append $promptEnv (dict "name" "CONTEXTUAL_RETRIEVAL_PROMPT" "value" $ctxPrompt) -}}
 {{- end -}}
-{{- $arangoSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "dataprep") | fromJsonArray -}}
 {{- $kcSecretEnv := list
     (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "KC_DATAPREP_CLIENT_SECRET" "secret" "kc-dataprep-client-secret" "key" "KC_DATAPREP_CLIENT_SECRET") | fromJson)
 -}}
@@ -149,13 +153,14 @@ still boot), the rest are the tier's own defaults. */ -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $okfSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "OKF_INTERNAL_SECRET" "secret" "okf-internal-secret" "key" "OKF_INTERNAL_SECRET" "optional" true) | fromJson) -}}
 {{- $okfEnv := list
-    (dict "name" "OKF_SERVER_URL" "value" (index ($okf.server | default dict) "url" | default "http://okf-server:3002" | toString))
-    (dict "name" "OKF_LLM_RETRY_ATTEMPTS" "value" ($opeaDataprep.okfLlmRetryAttempts | default "5" | toString))
-    (dict "name" "OKF_LLM_RETRY_BASE_MS" "value" ($opeaDataprep.okfLlmRetryBaseMs | default "2000" | toString))
-    (dict "name" "OKF_LLM_RETRY_MAX_MS" "value" ($opeaDataprep.okfLlmRetryMaxMs | default "90000" | toString))
-    (dict "name" "OKF_LLM_ROUND2_DELAY_S" "value" ($opeaDataprep.okfLlmRound2DelayS | default "45" | toString))
-    (dict "name" "OKF_LLM_STORM_COOLDOWN_S" "value" ($opeaDataprep.okfLlmStormCooldownS | default "20" | toString))
-    (dict "name" "OKF_LLM_STORM_COOLDOWN_MAX_S" "value" ($opeaDataprep.okfLlmStormCooldownMaxS | default "120" | toString))
+    (dict "name" "OKF_SERVER_URL" "value" (include "genieai-umbrella.okfServerURL" .))
+    (dict "name" "OKF_LLM_RETRY_ATTEMPTS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmRetryAttempts "default" "5")))
+    (dict "name" "OKF_LLM_RETRY_BASE_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmRetryBaseMs "default" "2000")))
+    (dict "name" "OKF_LLM_RETRY_MAX_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmRetryMaxMs "default" "90000")))
+    (dict "name" "OKF_LLM_ROUND2_DELAY_S" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmRound2DelayS "default" "45")))
+    (dict "name" "OKF_LLM_STORM_COOLDOWN_S" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmStormCooldownS "default" "20")))
+    (dict "name" "OKF_LLM_STORM_COOLDOWN_MAX_S" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmStormCooldownMaxS "default" "120")))
+    (dict "name" "OKF_LLM_BLACKHOLE_LADDERS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmBlackholeLadders "default" "2")))
     (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (index $dataKeycloak "internalUrl" | default "" | toString))
 -}}
 {{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "HF_TOKEN" "VLLM_API_KEY" "HUGGINGFACEHUB_API_TOKEN")) | fromJsonArray -}}
@@ -165,7 +170,6 @@ operator's value wins over a derived row of the same name. */ -}}
 {{- $arangoEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_USERNAME" "value" "root")
 -}}
 {{- /* The readiness probe carries NO initialDelaySeconds: the
 startupProbe below owns the slow start, and a readiness delay adds a
@@ -188,7 +192,7 @@ image) or a digest. The default is unchanged. */ -}}
     "image" $img
     "port" 5000
     "resources" (dict "requests" (dict "cpu" "200m" "memory" "512Mi") "limits" (dict "cpu" "2" "memory" "4Gi"))
-    "env" (include "genieai-umbrella.envRowsDedupe" (concat $arangoEnv $tuningEnv $promptEnv $arangoSecretEnv $kcSecretEnv $gpuSecretEnv $okfEnv $okfSecretEnv $opeaEnvRows | toJson) | fromJsonArray)
+    "env" (include "genieai-umbrella.envRowsDedupe" (concat $arangoEnv $tuningEnv $promptEnv $secretEnv $kcSecretEnv $gpuSecretEnv $okfEnv $okfSecretEnv $opeaEnvRows | toJson) | fromJsonArray)
     "probes" (dict
       "readiness" (dict "tcpSocket" (dict "port" 5000) "periodSeconds" 15)
       "liveness"  (dict "tcpSocket" (dict "port" 5000) "initialDelaySeconds" 60 "periodSeconds" 30)

@@ -1,0 +1,1050 @@
+{{- /*
+  The agent service — the governed document-QA agent (the agentic tier).
+
+  Gated on agent.enabled, the same dark default the Compose file ships
+  (AGENT_ENABLED=0, replicas 0): the workload renders only when the tier
+  is switched on, and the backend's routing seam stays on the legacy leg
+  while it is off. ONE knob decides both (AD-9): the backend's
+  AGENT_ENABLED row is derived from the same flag, so the tier can never
+  be half-activated — the deployment where the agent runs and the BFF
+  still answers with the legacy leg, or the reverse.
+
+  Environment: transcribed from the Compose service block, with the same
+  effective defaults — the parity gate pairs this service and compares
+  every row, so a default that drifted would be a red pipeline, not a
+  note in a file. The rows the chart DERIVES (the in-cluster addresses,
+  the GPU endpoints, the ArangoDB, the collector) use the helpers their
+  siblings use; the long tail of AGENT_* budget knobs carries Compose's
+  defaults as literals — they are tuning constants, not deployment facts.
+*/ -}}
+{{- /* The sub-tier cannot outlive its parent, and this is the ONE
+  guard that sees a parentless web-search flag: the agent gate below
+  renders nothing when agent.enabled is false, so a guard inside it
+  would never fire - the exact half-wired render the flag exists to
+  prevent. */ -}}
+{{- if and (eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled")) (not (eq true (index (.Values.agent | default dict) "enabled"))) -}}
+{{- fail "agent.webSearch.enabled is true but agent.enabled is not: the web-search sub-tier is the agent tier's own - switch the agent tier on, or the sub-tier off" -}}
+{{- end -}}
+{{- /* The run-event trace's sink guard (ADR-018 R2, #2409): the trace is
+  a diagnostic whose retention is the LOG sink's figure, and its gate is
+  the render — a deployment that serves runs with the logs tier OFF would
+  emit the trace nowhere. Like the web-search guard, this sits OUTSIDE
+  the agent gate: inside it, a logs-less render would never fire. */ -}}
+{{- if and (eq true (index (.Values.agent | default dict) "enabled")) (not (eq true (index (index (.Values.observability | default dict) "logs" | default dict) "enabled"))) -}}
+{{- fail "the agent serves runs whose run-event trace needs the log sink: the trace is emitted to the log sink (ADR agentic-018 R2), and its retention is the sink's figure - enable observability.logs.enabled, or switch the agent tier off" -}}
+{{- end -}}
+{{- if eq true (index (.Values.agent | default dict) "enabled") -}}
+{{- $agent := .Values.agent | default dict -}}
+{{- /* agent.store is OPTIONAL in values.yaml (the tier boots without it,
+  on the defaults below): indexing into it directly is a nil-pointer
+  error the moment an overlay omits the block. One guarded handle. */ -}}
+{{- $agentStore := $agent.store | default dict -}}
+{{- $agentServer := $agent.server | default dict -}}
+{{- $vals := deepCopy .Values -}}
+{{- $data := .Values.data | default dict -}}
+{{- $dataKeycloak := $data.keycloak | default dict -}}
+{{- $dataArangodb := $data.arangodb | default dict -}}
+{{- $okf := .Values.okf | default dict -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $opeaRetriever := index $opea "retriever" | default dict -}}
+{{- $opeaChatqna := index $opea "chatqna" | default dict -}}
+{{- $opeaReranker := index $opea "reranker" | default dict -}}
+{{- $opeaEmbedding := index $opea "embedding" | default dict -}}
+{{- $gpu := $opea.gpu | default dict -}}
+{{- $gpuMode := $gpu.mode | default "" -}}
+{{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
+{{- /* The tool catalog — the deployment file that decides what a run may
+  call. The bytes are the repo's own configs/agent/tool-catalog.json,
+  carried by the assets chart (the same contract the Keycloak realm
+  follows) and re-synced by the CI drift check, so the Compose mount and
+  this ConfigMap serve the same catalog. Read at assembly, fail-closed (a
+  missing file or a defect is answered 503 naming it) — a chart that
+  rendered the agent tier without the catalog would refuse every run. */ -}}
+{{- $assets := index .Subcharts "genieai-assets" -}}
+{{- $catalog := $assets.Files.Get "files/agent-tool-catalog.json" -}}
+{{- if not $catalog -}}
+{{- fail "files/agent-tool-catalog.json is missing from the assets chart; the agent service reads the tool catalog at assembly and refuses a missing file" -}}
+{{- end -}}
+{{- $services := $vals.services | default dict -}}
+{{- $servicesDocRepo := index $services "documentRepository" | default dict -}}
+{{- /* The tier's dependency guard. The run surface's port assembly
+  REQUIRES the document repository's base URL (AGENT_DOCREPO_URL - an
+  unset value is a 503 naming the knob), and the chart renders that URL
+  from the Service this chart owns - so a tier switched on with the
+  document repository off installs cleanly and every tool call that
+  resolves a document fails at runtime with a connection error. The
+  pre-install dependency hook covers the services.* namespace; this tier
+  is not in it, so the render refuses BY NAME instead. */ -}}
+{{- if not (and (kindIs "bool" $servicesDocRepo.enabled) $servicesDocRepo.enabled) -}}
+{{- fail "agent.enabled is true but services.documentRepository.enabled is not: the agent's port assembly requires the document repository (AGENT_DOCREPO_URL) - switch the document repository on, or the agent tier off" -}}
+{{- end -}}
+{{- /* The tier's HA posture (ADR-018 R1): the admission lane is a
+  store-backed GLOBAL bound (ADR-017 D7 — one slot pool the replicas
+  share, claimed by conditional write), so the single-replica pin is
+  gone. The deployment serves TWO replicas behind a PodDisruptionBudget
+  (templates/agent/pod-disruption-budget.yaml), and every replica can
+  carry the whole agent.laneSlots bound alone. HPA is deferred. */ -}}
+{{- $agentReplicas := int ($agentServer.replicas | default 2) -}}
+{{- if lt $agentReplicas 2 -}}
+{{- fail "agent.server.replicas must be at least 2: the admission lane is a store-backed global bound (ADR-017 D7) and the posture is two replicas with a PodDisruptionBudget (ADR-018 R1)" -}}
+{{- end -}}
+{{- /* The operator's own env rows (agent.server.env): the surface every
+  mandatory knob below is set through, and the same rows the deployment's
+  env block merges LAST (the operator's row wins over the template's). */ -}}
+{{- $existingRows := include "genieai-umbrella.envMapRows" ($agentServer.env | default dict) | fromJsonArray -}}
+{{- $operatorRows := dict -}}
+{{- range $_ := $existingRows -}}
+{{- $_ := set $operatorRows (index . "name") (index . "value") -}}
+{{- end -}}
+{{- /* The MCP upstreams this deployment declares (agent.mcpServers). One
+  declaration carries BOTH halves of an upstream: the agent's
+  AGENT_MCP_SERVER_<NAME>_URL row and the egress rule the
+  agent-service NetworkPolicy needs to reach the peer that serves it.
+  They render from the same map, in the same template, so a deployment
+  cannot carry the row without the rule — the half-wired state a
+  hand-set env row plus a hand-edited policy produced (measured on the
+  shared venue: the agent logged "the MCP server 'scheduler' could not
+  be discovered" and every run refused the catalog entry, because the
+  default-deny policy dropped the call to a pod that answered).
+
+  The operator's own row for a declared server is superseded by the
+  declaration (the declared rows are appended AFTER the operator's, so
+  the dedupe keeps the declared URL): the egress rule follows the
+  declaration's podSelector and port, and an operator URL that pointed
+  elsewhere would leave the two halves disagreeing again. */ -}}
+{{- $mcpServers := index $agent "mcpServers" | default dict -}}
+{{- /* The SHAPE of each entry (the name pattern, the http(s) URL, the
+  integer port in 1..65535, the non-empty matchLabels) is the schema's
+  (values.schema.json, agent.mcpServers) and helm applies it on every
+  render. This block owns only what the schema cannot express (the
+  cross-field refusal below) and normalizes each entry ONCE into the
+  record both readers use: the env row and the NetworkPolicy egress
+  rule. */ -}}
+{{- $mcpRules := list -}}
+{{- range $mcpName, $mcpServer := $mcpServers -}}
+{{- $mcpRules = append $mcpRules (dict
+  "name" $mcpName
+  "url" (index $mcpServer "url" | toString)
+  "port" (int (index $mcpServer "port"))
+  "labels" (index (index $mcpServer "podSelector") "matchLabels")) -}}
+{{- end -}}
+{{- $mcpEnv := list -}}
+{{- range $rule := $mcpRules -}}
+{{- $mcpEnv = append $mcpEnv (dict "name" (printf "AGENT_MCP_SERVER_%s_URL" (upper (index $rule "name"))) "value" (index $rule "url")) -}}
+{{- end -}}
+{{- /* A hand-set AGENT_MCP_SERVER_*_URL row that no agent.mcpServers
+  entry declares is the half-wired state this map exists to make
+  unrenderable: the row reaches the pod, the default-deny policy has no
+  egress rule for the peer, and the agent's startup discovery fails
+  against a server that is running. The render refuses it BY NAME. */ -}}
+{{- range $rowName, $rowValue := $operatorRows -}}
+{{- if and (regexMatch "^AGENT_MCP_SERVER_.+_URL$" $rowName) (ne (trim (toString $rowValue)) "") -}}
+{{- $rowServer := lower (regexReplaceAll "^AGENT_MCP_SERVER_(.+)_URL$" $rowName "${1}") -}}
+{{- if not (hasKey $mcpServers $rowServer) -}}
+{{- fail (printf "agent.server.env sets %s=%q, but agent.mcpServers declares no server named %q: an MCP upstream's URL row and the agent-service NetworkPolicy's egress rule to its peer render TOGETHER from agent.mcpServers — a hand-set row reaches the pod while the default-deny policy drops the call. Declare the server under agent.mcpServers (url, port, podSelector) and drop the env row." $rowName (toString $rowValue) $rowServer) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* The runtime this deployment serves (ADR agentic-018 R5): ONE value
+  carrying BOTH facts of the agent's image — the runtime id (the row the
+  service reads) and the VARIANT suffix (the image the CI publishes per
+  harness). There is NO default when the tier is served: a deployment
+  that names no runtime serves the base loop in silence, on any image —
+  the image says one thing, the service another. The render refuses
+  THAT, and refuses a pair that names two different things.
+
+  The refusals split by what each layer can know. The chart knows the
+  suffix vocabulary (a build fact: the CI publishes exactly those
+  variants) and the pair's SHAPE — the suffix is the id, prefixed, and
+  the empty suffix is the BASE image, which serves exactly the runtimes
+  with no dependency: the base loop. That base image's build fact is the
+  one runtime id this template names; every OTHER id is the code's
+  registry (components/agent-service/agent/runtimes/__init__.py), so the
+  code owns the MEANING (the image carries the runtime's dependency) and
+  refuses it at startup, where the readiness answer reports it.
+
+  The operator's own AGENT_RUNTIME_ID row is refused when it contradicts
+  the value: the operator's rows merge LAST (they win the merge), so a
+  leftover row would silently replace the row this value renders. */ -}}
+{{- $runtime := index $agent "runtime" | default dict -}}
+{{- $runtimeId := trim (index $runtime "id" | default "" | toString) -}}
+{{- $runtimeSuffix := index $runtime "imageTagSuffix" | default "" | toString -}}
+{{- $baseRuntimeId := "custom-minimal-loop" -}}
+{{- if eq $runtimeId "" -}}
+{{- fail "agent.runtime.id is required when the agent tier is served: the deployment must name the runtime it serves (AGENT_RUNTIME_ID) — an unset value serves the base loop on any image, in silence. Set agent.runtime.id, with the agent.runtime.imageTagSuffix that matches the image it pulls." -}}
+{{- end -}}
+{{- $pairAgrees := or (eq $runtimeSuffix (printf "-%s" $runtimeId)) (and (eq $runtimeSuffix "") (eq $runtimeId $baseRuntimeId)) -}}
+{{- if not $pairAgrees -}}
+{{- fail (printf "agent.runtime names a dissonant pair: the id %q and the image suffix %q are two different runtimes (the suffix is the id, prefixed; the empty suffix pulls the BASE image, which serves %q). One deployment serves one runtime — set both to the pair that matches the image it pulls." $runtimeId $runtimeSuffix $baseRuntimeId) -}}
+{{- end -}}
+{{- if and (hasKey $operatorRows "AGENT_RUNTIME_ID") (ne (trim (index $operatorRows "AGENT_RUNTIME_ID" | default "")) $runtimeId) -}}
+{{- fail (printf "agent.server.env sets AGENT_RUNTIME_ID=%q while agent.runtime.id names %q: the operator's row wins the merge, so the pod would serve a runtime the value does not name. Drop the row — the chart renders it from the value." (index $operatorRows "AGENT_RUNTIME_ID" | toString) $runtimeId) -}}
+{{- end -}}
+{{- /* The tier's mandatory knobs, enforced at render (issue #2348):
+  the ten budget knobs the run surface reads fail-closed (a run against
+  a deployment missing one is answered 503 naming every missing knob) and
+  AGENT_AUTHORIZED_GRAPHS, the graph set the probe leg reads (the run
+  path carries the caller's authorized set per request). The template's
+  own rows render them EMPTY by design - the fail-closed contract leaves
+  the number to the operator - so an unset knob installs cleanly and the
+  operator discovers it from the 503. The render refuses instead, naming
+  every knob still missing after the operator's rows are applied. */ -}}
+{{- $mandatoryKnobs := list
+    "AGENT_RUN_MAX_STEPS"
+    "AGENT_RUN_MAX_MODEL_CALLS"
+    "AGENT_RUN_MAX_TOOL_CALLS"
+    "AGENT_RUN_MAX_TOTAL_TOKENS"
+    "AGENT_RUN_MAX_EVIDENCE_BYTES"
+    "AGENT_RUN_MAX_WALL_CLOCK_SECONDS"
+    "AGENT_TOOL_TIMEOUT_MS"
+    "AGENT_TOOL_MAX_RESULTS"
+    "AGENT_TOOL_MAX_RESULT_BYTES"
+    "AGENT_VERDICT_JUDGE_TIMEOUT_MS"
+    "AGENT_AUTHORIZED_GRAPHS"
+-}}
+{{- $missingKnobs := list -}}
+{{- range $_ := $mandatoryKnobs -}}
+{{- if eq (trim (index $operatorRows . | default "")) "" -}}
+{{- $missingKnobs = append $missingKnobs . -}}
+{{- end -}}
+{{- end -}}
+{{- if $missingKnobs -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it - and AGENT_AUTHORIZED_GRAPHS names the comma-separated graph(s) the probe leg may read. Set them before the install." (join ", " $missingKnobs)) -}}
+{{- end -}}
+{{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
+  the adapter is fail-closed (the query passes the pii-service, only the
+  redacted text reaches the meta-search), the catalog entry it needs
+  rides this tier's tool-catalog ConfigMap, and the searxng workload it
+  dials is this template's own (the pii-service follows the union of its
+  consumers, not this sub-tier - #2772). The parent check lives ABOVE
+  the agent gate (a guard inside it would never see a parentless flag);
+  the settings file rides the assets chart (the same contract the tool
+  catalog follows): SearXNG ships its JSON output DISABLED upstream, and
+  the mounted settings is the shipped minimal override that adds the
+  format - an instance served without it answers 403 to every
+  format=json call, so the render refuses a sub-tier whose settings are
+  missing. */ -}}
+{{- $webSearch := index $agent "webSearch" | default dict -}}
+{{- $webSearchEnabled := eq true (index $webSearch "enabled") -}}
+{{- $wsServer := $webSearch.server | default dict -}}
+{{- $wsSettings := $assets.Files.Get "files/searxng-settings.yml" -}}
+{{- if and $webSearchEnabled (not $wsSettings) -}}
+{{- fail "files/searxng-settings.yml is missing from the assets chart; the searxng container serves its JSON API from that file and answers 403 to every format=json call without it" -}}
+{{- end -}}
+{{- /* The catalog the ConfigMap serves: the assets copy's content
+  re-serialized (the parsed doc goes back out through toJson) while the
+  sub-tier is dark (the loader refuses an entry whose source
+  the deployment does not declare, and a dark deployment declares no web
+  source - a shipped entry would log a refusal on every run), the
+  documented web_search entry merged in when the sub-tier's flag renders
+  the pair with it (the entry's shape is the one configs/README.md
+  documents). */ -}}
+{{- $catalogDoc := $catalog | fromJson -}}
+{{- /* The document's version (2 since issue #2454: the entry's egress is
+  required and three-class, and the entry may carry text_fields and a
+  destination). The loader refuses a file of another version whole — the
+  render refuses it first, naming the version, instead of a pod booting
+  against a shape it does not know. */ -}}
+{{- if ne (int ($catalogDoc.version | default 0)) 2 -}}
+{{- fail (printf "the tool catalog declares version %v: this loader's shape is version 2 (the entry's egress is required and three-class, and the entry may carry text_fields and a destination)" ($catalogDoc.version | default 0)) -}}
+{{- end -}}
+{{- if $webSearchEnabled -}}
+{{- $wsEntry := dict "name" "web_search" "source" "web" "server" nil "tool" nil "allow" true "risk" "read" "requires_approval" false "egress" "open_web" "scopes" (list) -}}
+{{- $_ := set $catalogDoc "tools" (concat $catalogDoc.tools (list $wsEntry)) -}}
+{{- end -}}
+{{- /* The catalog `kind` rule (issue #2353, live venue 2026-12-06): a
+  STATIC entry's kind is intrinsic to its own ToolDefinition — an entry
+  declaring one is drift the loader refuses, and until the correction
+  the model never saw the tool (the catalog is read at the lazy
+  per-worker runtime build, so a bad ConfigMap needs a pod restart AND
+  costs the tool silently). Only DISCOVERED entries carry `kind`: the
+  deployment's declaration for a tool whose definition the discovery
+  built. The refusal walks the MERGED catalog — the assets copy plus the
+  sub-tier's web entry — so an edit to either half fails the render,
+  not the first run. */ -}}
+{{- range $entry := $catalogDoc.tools -}}
+{{- /* A DISCOVERED entry is one the entry's OWN SHAPE says is discovered
+  — it names the server AND the tool it is addressed by. That is the
+  LOADER's rule (components/agent-service/tool_catalog.py), and this
+  render must classify the entries the same way: a chart that keyed on
+  the source's NAME let an `mcp` entry that names no pair through the
+  render, and the loader then refused it as a static entry at the first
+  run — a green deployment whose tool never registered. */ -}}
+{{- $server := $entry.server -}}
+{{- $tool := $entry.tool -}}
+{{- /* The loader reads an absent field and a NULL field the same way (both
+  are None), so this render must too: `hasKey` would call a null
+  `kind` DECLARED while the loader calls it absent, and the shape that
+  passes here would be refused at the first run. An EMPTY string is
+  PRESENT for the loader, so it is present here too — no `default`
+  collapses it. */ -}}
+{{- $hasServer := not (kindIs "invalid" $server) -}}
+{{- $hasTool := not (kindIs "invalid" $tool) -}}
+{{- $discovered := or $hasServer $hasTool -}}
+{{- if and $discovered (ne $hasServer $hasTool) -}}
+{{- fail (printf "catalog entry %q names only one of the pair a discovered tool is addressed by (server=%q, tool=%q): a server-scoped entry declares its server AND its tool — the discovery binds the pair, not either half" $entry.name (toString $server) (toString $tool)) -}}
+{{- end -}}
+{{- if and $discovered (not (regexMatch "^[A-Za-z0-9_]+$" (toString $server))) -}}
+{{- fail (printf "catalog entry %q names server %q, whose characters are outside [A-Za-z0-9_]: the URL knob derivation AGENT_MCP_SERVER_<SERVER>_URL cannot express it" $entry.name (toString $server)) -}}
+{{- end -}}
+{{- if and (not $discovered) (not (kindIs "invalid" $entry.kind)) -}}
+{{- fail (printf "catalog entry %q declares kind %q but it is a STATIC entry: a static tool's kind is its own ToolDefinition's declaration — drop the kind from the entry (the loader refuses the second declaration and the model never sees the tool)" $entry.name (toString $entry.kind)) -}}
+{{- end -}}
+{{- if and $discovered (kindIs "invalid" $entry.kind) -}}
+{{- fail (printf "catalog entry %q is a DISCOVERED entry (it names server %q / tool %q) but declares no kind: a discovered tool's kind is the deployment's declaration — the classifier fails closed on an undeclared kind" $entry.name (toString $server) (toString $tool)) -}}
+{{- end -}}
+{{- /* The catalog `text_fields` rule (issue #2454, the same discipline
+  as the kind rule): a STATIC source's scannable text is its own
+  ToolDefinition's — an entry declaring it is drift the loader refuses —
+  and a DISCOVERED entry declares it, because only the deployment knows
+  the shape of a server's answer (an empty list says the tool yields no
+  scannable text; silence would be a tool nobody read). */ -}}
+{{- if and (not $discovered) (not (kindIs "invalid" $entry.text_fields)) -}}
+{{- fail (printf "catalog entry %q declares text_fields but it is a STATIC entry: a static tool's scannable text is its own ToolDefinition's declaration — drop the field from the entry (the loader refuses the second declaration and the tool never serves)" $entry.name) -}}
+{{- end -}}
+{{- if and $discovered (kindIs "invalid" $entry.text_fields) -}}
+{{- fail (printf "catalog entry %q is a DISCOVERED entry (it names server %q / tool %q) but declares no text_fields: a discovered tool's scannable text is the deployment's declaration (an empty list says it yields none)" $entry.name (toString $server) (toString $tool)) -}}
+{{- end -}}
+{{- /* The catalog `egress` rule (issue #2454): the class is REQUIRED and
+  has no default, and the `external` class is refused outright until a
+  pack declares it — an external exit nobody policed. The destination
+  rule comes first: an external entry that names no destination is the
+  more specific defect. */ -}}
+{{- if kindIs "invalid" $entry.egress -}}
+{{- fail (printf "catalog entry %q declares no egress class: egress is required (internal | open_web | external) and has no default — an undeclared egress is an egress nobody policed" $entry.name) -}}
+{{- end -}}
+{{- if eq (toString $entry.egress) "external" -}}
+{{- if or (kindIs "invalid" $entry.destination) (not (trim (toString $entry.destination))) -}}
+{{- fail (printf "catalog entry %q declares the external egress class and names no destination: an external entry must say where it reaches, or the exit is one nobody can police" $entry.name) -}}
+{{- end -}}
+{{- fail (printf "catalog entry %q declares the external egress class: no pack declares that class yet, so the deployment refuses it" $entry.name) -}}
+{{- end -}}
+{{- end -}}
+{{- /* The sub-tier's workload facts, computed here beside the agent's
+  own (this head is the both-trimmed actions region - every document
+  below is literal text interpolating these): the port is the IMAGE's
+  (8080), pinned like the agent's 8010; the settings ride the assets
+  copy; the env rows carry the compose block's static secret default
+  (the instance is internal-only and the limiter is off, so the key
+  guards no user-facing surface) with the operator's agent.webSearch.
+  server.env rows winning last. */ -}}
+{{- $wsPort := 8080 -}}
+{{- $wsImage := $wsServer.image | default dict -}}
+{{- $wsEnv := list (dict "name" "SEARXNG_SECRET" "value" "genie-ai-internal-searxng") -}}
+{{- $wsExistingRows := include "genieai-umbrella.envMapRows" ($wsServer.env | default dict) | fromJsonArray -}}
+{{- /* The operator's surface is `agent.webSearch.server.*` and ONLY
+  that (the agent tier's rule: a second surface would be an undeclared,
+  ungated way to override the tier). */ -}}
+{{- /* The port is the IMAGE's, not a knob: the agent image's entrypoint
+  binds 8010 unconditionally (its Dockerfile's `uvicorn app:app --port
+  8010`) and no code in the service reads PORT, so a configurable port
+  would render a Service and probes on a number nothing serves - a pod
+  that never goes Ready, looking like an application crash. The same
+  contract as the Compose service, whose healthcheck dials 8010 too. */ -}}
+{{- $port := 8010 -}}
+{{- /* The model endpoints the run surface dials. They come from the OPEA
+  tier's GPU block, so the agent reaches the same models the orchestrators
+  reach — one nodeHost, one set of paths, no second spelling of the GPU
+  address. The helper FAILS BY NAME when the GPU block is not configured
+  (external mode without a nodeHost, a path cleared to null): an agent
+  tier with no reachable model is the half-activated deployment the
+  activation flag exists to prevent, and a render that names the missing
+  knob is louder than a pod that refuses every run. */ -}}
+{{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}
+{{- $embeddingEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "embedding") -}}
+{{- $rerankerEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "reranker") -}}
+{{- $translationEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "translation") -}}
+{{- /* The OKF pillar's posture — the tier's OWN flag, the same variable the
+  backend, the frontend and the OKF tier read: 0 = the pillar is not
+  deployed, so the agent does not look for the OKF control plane at all
+  (the identity join is not attempted and the okf-server URL is not
+  required); 1 = the pillar runs, the join is part of the retrieval and
+  AGENT_OKF_URL is required. The flag and the URL agree BY CONSTRUCTION
+  here: the URL row is rendered only when the flag says the pillar runs,
+  so the assembly's own rule (the URL is required exactly when the flag
+  is 1) can never be violated by this chart. */ -}}
+{{- $okfEnabled := eq true (index $okf "enabled") -}}
+{{- $okfUrl := "" -}}
+{{- if $okfEnabled -}}
+{{- $okfUrl = (include "genieai-umbrella.okfServerURL" .) -}}
+{{- end -}}
+{{- /* The answer's delta stream rides the deployment's ONE streaming
+  switch — the SAME services.backend.translation.streamingEnabled value
+  the backend renders into its own env row, through the SAME strict
+  helper (_lib/_env-rows.tpl), so the two legs of the answer path (the
+  agent's deltas and the BFF's translation relay) flip together and the
+  render-time contract lives in one home. */ -}}
+{{- $agentStreaming := (index (index $services "backend" | default dict) "translation" | default dict).streamingEnabled -}}
+{{- $addressEnv := list
+    (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
+    (dict "name" "ARANGO_DB" "value" ($agentStore.database | default "genie-agent" | toString))
+    (dict "name" "ARANGO_USERNAME" "value" ($agentStore.user | default "agent-service" | toString))
+    (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
+    (dict "name" "AGENT_DOCREPO_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "document-repository" "port" 80)))
+    (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
+    (dict "name" "AGENT_OKF_URL" "value" $okfUrl)
+    (dict "name" "AGENT_RETRIEVAL_SERVICE_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "retrieval-service" "port" 7010)))
+    (dict "name" "AGENT_RETRIEVAL_TIMEOUT_SECONDS" "value" "120")
+    (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
+    (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)
+    (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
+    (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
+    (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
+    (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (include "genieai-umbrella.strictBoolEnvValue" (dict "value" $agentStreaming "default" true "path" "services.backend.translation.streamingEnabled")))
+-}}
+{{- /* The run-budget knobs — REQUIRED by the run surface and read
+  fail-closed: a run request against a deployment that has not set one is
+  answered 503 naming every missing knob (no numeric default exists in
+  the enforcement path). EMPTY by default, exactly as in Compose: an
+  unset budget must stop the run, and a numeric default here would pin
+  every deployment to a budget the operator never chose. */ -}}
+{{- $budgetEnv := list
+    (dict "name" "AGENT_RUN_MAX_STEPS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_MODEL_CALLS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_TOOL_CALLS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_TOTAL_TOKENS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_EVIDENCE_BYTES" "value" "")
+    (dict "name" "AGENT_RUN_MAX_WALL_CLOCK_SECONDS" "value" "")
+    (dict "name" "AGENT_TOOL_TIMEOUT_MS" "value" "")
+    (dict "name" "AGENT_TOOL_MAX_RESULTS" "value" "")
+    (dict "name" "AGENT_TOOL_MAX_RESULT_BYTES" "value" "")
+    (dict "name" "AGENT_VERDICT_JUDGE_TIMEOUT_MS" "value" "")
+    (dict "name" "AGENT_VERDICT_POLICY" "value" "")
+    (dict "name" "AGENT_RUN_SYSTEM_PROMPT" "value" "")
+    (dict "name" "AGENT_TURNS_MAX_MESSAGES" "value" "")
+    (dict "name" "AGENT_TURNS_MAX_CHARS" "value" "")
+    (dict "name" "AGENT_AUTHORIZED_GRAPHS" "value" "")
+    (dict "name" "AGENT_AUTHORIZED_REPOS" "value" "")
+    (dict "name" "AGENT_PROBE_BEARER" "value" "")
+-}}
+{{- /* The tuning constants — Compose's own defaults, carried as literals
+  (except the admission lane's slot count, which is the value
+  agent.laneSlots, default 1): they are constants of the deployment
+  shape, not facts about this cluster. Three of them deserve their own
+  note.
+
+  The run store's retention (ADR-017 D4+D5, ADR-018 T10, #2409):
+  AGENT_RUN_RETENTION_DAYS 90 is the figure the three per-run
+  collections' TTL indexes erase at (the audit, the run record and the
+  usage ledger at the same figure by default; a deployment that reports
+  cost over a longer window raises it) — the SAME literal Compose
+  ships, so the two surfaces configure the store identically.
+
+  The memory store (ADR agentic-011): DARK until the deployment declares
+  AGENT_MEMORY_ENABLED=1 (the presence signal is the declared intent —
+  never a knob another pillar owns). The other knobs carry the service's
+  shipped defaults — the SAME values Compose resolves, so a chart
+  deployment and a Compose deployment configure the memory leg
+  identically — and an unset value never stops a run: the memory leg
+  fails soft on its own deadline.
+
+  The admission lane — the flock slot pool that bounds how many runs may
+  be in flight at once, shared by every request mode (one replica = the
+  pool is the global bound; a saturated lane answers 429 with
+  Retry-After). The lock base path is a literal; the slot count is the
+  value agent.laneSlots (default 1 — Compose's own AGENT_LANE_SLOTS:-1).
+  Both are RENDERED, not left to the code's own default: the pool is a
+  deployment fact (a chart that rendered a second replica against a
+  one-slot pool would double the concurrency the pool exists to bound),
+  and the operator's own row still wins over these (the rows are deduped,
+  last one wins).
+
+  The translation host/port pair — the LEGACY compose-shaped fallback.
+  The chart's translation model is the OPEA tier's own in-cluster Service
+  (vllm-translation); Compose names vllm-translation-guardrail. The pair
+  stays INERT here, exactly as in Compose: VLLM_TRANSLATION_ENDPOINT
+  (derived above) takes precedence over it in both surfaces. */ -}}
+{{- /* The web-source rows (issues #2349, #2772). OFF (the dark default)
+  they stay the empty literals the Compose block ships - no web source,
+  no web tool. The activation flag and the searxng address move WITH the
+  sub-tier's pieces (its workloads and the catalog entry) or all stay
+  dark together; PII_SERVICE_URL is the exception by design: it follows
+  the pii-service's DEPLOYMENT (the OKF pillar or the web search), so an
+  OKF-only deployment carries it while the web sub-tier stays off. */ -}}
+{{- $wsEnabledRow := "" -}}
+{{- $wsSearxngRow := "" -}}
+{{- $wsPiiRow := "" -}}
+{{- if $webSearchEnabled -}}
+{{- $wsEnabledRow = "1" -}}
+{{- $wsSearxngRow = "http://searxng:8080" -}}
+{{- end -}}
+{{- /* The pii-service is DEPLOYED by the union of its two consumers (the
+  OKF pillar or the agent's web search - one shared helper, so this row
+  and the pii-service template can never disagree), so the agent is
+  handed its URL whenever the service exists, not only with the
+  web-search sub-tier (#2772): an OKF-pillar-only deployment runs the
+  sidecar and the redaction pack would otherwise never be declared. The
+  row alone declares no tool - the pack's own gate (PII_SERVICE_ENABLED,
+  or the consumer flags when it is unset) decides that in the agent. */ -}}
+{{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" -}}
+{{- $wsPiiRow = "http://pii-service:8000" -}}
+{{- end -}}
+{{- /* Three rows carry the run ingress's authentication config (#2369):
+the REALM the caller's own token was minted against (the PUBLIC issuer —
+the issuer the browser's session carries) and the container-reachable
+JWKS host (the in-cluster Keycloak Service; the ingress fetches the
+realm's keys there on a cold cache). No credential, no secret: the caller
+presents its OWN user token. The rows live inside the list literal
+below, so their comment lives HERE — a comment inside list(...) is a parse
+error. */ -}}
+{{- $tuningEnv := list
+    (dict "name" "LOG_LEVEL" "value" "INFO")
+    (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
+    (dict "name" "AGENT_ENABLED" "value" "1")
+    (dict "name" "AGENT_RUNTIME_ID" "value" $runtimeId)
+    (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
+    (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))
+    (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
+    (dict "name" "KC_REALM" "value" ($dataKeycloak.realm | default "genie" | toString))
+    (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
+    (dict "name" "AGENT_RUN_RETENTION_DAYS" "value" "90")
+    (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" $wsEnabledRow)
+    (dict "name" "AGENT_SEARXNG_URL" "value" $wsSearxngRow)
+    (dict "name" "AGENT_RUN_FS_ENABLED" "value" "")
+    (dict "name" "AGENT_SKILLS_DIR" "value" "")
+    (dict "name" "PII_SERVICE_URL" "value" $wsPiiRow)
+    (dict "name" "AGENT_MCP_SERVER_SCHEDULER_URL" "value" "")
+    (dict "name" "AGENT_MEMORY_ENABLED" "value" "0")
+    (dict "name" "AGENT_MEMORY_TTL_SECONDS" "value" "604800")
+    (dict "name" "AGENT_MEMORY_MAX_PER_SCOPE" "value" "100")
+    (dict "name" "AGENT_MEMORY_RECALL_LIMIT" "value" "10")
+    (dict "name" "AGENT_MEMORY_BLOCK_MAX_BYTES" "value" "4096")
+    (dict "name" "AGENT_MEMORY_ITEM_MAX_BYTES" "value" "1024")
+    (dict "name" "AGENT_MEMORY_TIMEOUT_MS" "value" "2000")
+    (dict "name" "AGENT_LANE_SLOTS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneSlots "default" "1")))
+    (dict "name" "AGENT_LANE_HEARTBEAT_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneHeartbeatMs "default" "10000")))
+    (dict "name" "AGENT_LANE_LEASE_FRESH_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneLeaseFreshMs "default" "60000")))
+    (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation")
+    (dict "name" "TRANSLATION_SERVICE_PORT" "value" "9031")
+    (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" "google/gemma-3-4b-it")
+    (dict "name" "TRANSLATION_SERVICE_TIMEOUT" "value" "180")
+    (dict "name" "MAX_TRANSLATION_CHARS" "value" "")
+    (dict "name" "MODEL_DETECT_TTL" "value" "60")
+    (dict "name" "MODEL_PROBE_TIMEOUT_SECONDS" "value" "10")
+-}}
+{{- /* The empty AGENT_MCP_SERVER_SCHEDULER_URL literal above is the
+  UNSET default Compose ships. A declared server's row is concatenated
+  AFTER it in $finalEnv and envRowsDedupe keeps the LAST row per name, so
+  the declaration supersedes the literal (and any operator row) by that
+  ordering alone — no pre-pass here. */ -}}
+{{- /* The retrieval/rerank knob family — the SAME names the legacy
+  query path reads, rendered from the SAME values keys the sibling
+  templates render them from (opea.retriever.* for the retrieval knobs,
+  opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
+  for the embedding model the TEI tier serves). RERANKING_STRATEGY
+  follows the RETRIEVAL tier's key (opea.retriever.rerankingStrategy) on
+  every lane that reads it — the retriever, the agent, okf-server, and
+  chatqna (whose legacy opea.chatqna.rerankingStrategy key still wins for
+  chatqna during its one-release deprecation window); RERANKING_THRESHOLD,
+  RERANKER_TOP_N and the
+  RERANKER_SCORE_* pair follow opea.chatqna.* because those keys exist
+  nowhere else in the chart — the chatqna block is their only home. The
+  family, its defaults and its written waivers are pinned by the parity
+  manifest (tests/config-validator/parity-manifest.json): chart CI reads
+  that manifest against THIS template's render
+  (scripts/ci/agent-knob-parity.py, the chart:parity job), so a knob
+  dropped here fails the pipeline, and a waived knob is refused here for
+  the same reason it is refused in the compose agent block. The three
+  MODEL_* timeout literals are Compose's own defaults — the tuning
+  constants this template's head describes, with no values key anywhere
+  in the chart; a Kubernetes deployment overrides one through the tier's
+  own operator rows (agent.server.env), which merge LAST and win.
+  AGENT_RETRIEVAL_TIMEOUT_SECONDS (the retrieval client's per-call HTTP
+  bound) rides the same shape: the literal 120 is the deployed default
+  the parity manifest pins, Compose forwards it under the same name, and
+  an override goes through agent.server.env rows (#2824 — before the row
+  existed, no deployment could set the knob the code reads). */ -}}
+{{- /* The two calibration rows stay the agent's: no consumer in
+  retrieval-service computes a confidence, so the confidence-time mapping
+  lives here (capabilities/score_calibration.py). Every other member of the
+  family is retrieval-service's deployment configuration now (ADR
+  agentic-018 T5). */ -}}
+{{- $knobEnv := list
+    (dict "name" "RERANKER_SCORE_CALIBRATION" "value" ($opeaChatqna.rerankerScoreCalibration | default "none" | toString))
+    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerScoreTemperature "default" "1.0")))
+-}}
+{{- /* The secrets the operator provides: the agent's OWN ArangoDB
+  credential (ADR-017 D2 - the least-privilege user the migrate tier
+  creates, from the operator-owned agent-arango-secret; NOT the root
+  secret), the GPU node's API key (the chart's vllm-api-key Secret) and
+  the pause continuation's HMAC key (an operator-owned Secret - the pause
+  path stays DARK while it is unset, which is the fail-closed default
+  Compose ships too). */ -}}
+{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" ($agentStore.secretName | default "agent-arango-secret" | toString) "key" "AGENT_ARANGO_PASSWORD") | fromJson) -}}
+{{- $secretEnv = concat $secretEnv (include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "VLLM_API_KEY" "OPENAI_API_KEY")) | fromJsonArray) -}}
+{{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "AGENT_PAUSE_SECRET" "secret" "agent-pause-secret" "key" "AGENT_PAUSE_SECRET" "optional" true) | fromJson)) -}}
+{{- /* The run store's integrity key (ADR-018 R9, #2409): the audit
+  rows' HMAC digest, row MAC, MAC'd call count and the approval rows'
+  at-rest encryption all key from it. REQUIRED at the config load — the
+  container renders without the Secret, and the run surface answers 503
+  naming the knob until the operator provisions it (a REQUIRED knob
+  reads fail-closed, exactly like the budget knobs' 503 posture). */ -}}
+{{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "AGENT_AUDIT_KEY" "secret" "agent-audit-secret" "key" "AGENT_AUDIT_KEY" "optional" true) | fromJson)) -}}
+{{- /* The operator's rows come LAST and envRowsDedupe keeps ONE row per
+  name (the last wins): helm-controller applies with server-side apply,
+  which merges `env` as a list of dicts keyed by `name` — a duplicate name
+  is a hard install error there, not the last-wins merge plain kubectl
+  performs (issue #1362). The declared MCP rows come after them, and for
+  the one reason the order matters: the egress rule below follows the
+  declaration's podSelector and port, so the declaration's URL is the one
+  the pod must carry. */ -}}
+{{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $knobEnv $secretEnv $existingRows $mcpEnv | toJson) | fromJsonArray -}}
+{{- /* The PIN lives in the merge, not the helper: sprig merge keeps a
+  NON-EMPTY existing value, so an operator's tag wins verbatim and the
+  composed tag lands only when the values' tag is empty — the same
+  over-empty mechanism every OPEA image row rides. Changing this merge
+  to mergeOverwrite would compose the suffix ONTO the pin.
+
+  The probes split by what each judges: READINESS is the runtime gate —
+  /ready answers 503 naming the refusal until the deployment names a
+  runtime this image can serve, so a misconfigured deployment never
+  reports itself Ready and its rollout stalls against the old, working
+  revision. LIVENESS and STARTUP judge the PROCESS (/health): a
+  configuration refusal is not a process-health failure — killing the
+  container for one restarts the same refusal forever (a crash loop that
+  buries the refusal's text under restart noise) instead of leaving one
+  unready pod carrying the answer in its logs. */ -}}
+{{- $svcVals := dict
+    "image" (merge (deepCopy ($agentServer.image | default dict)) (dict "tag" (include "genieai-umbrella.agentImageTag" (dict "root" . "serviceTag" (($agentServer.image).tag | default "")))))
+    "port" $port
+    "replicas" (int ($agentServer.replicas | default 2))
+    "resources" ($agentServer.resources | default dict)
+    "securityContext" ($agentServer.securityContext | default dict)
+    "volumes" (list (dict "name" "tool-catalog" "configMap" (dict "name" "agent-tool-catalog")))
+    "volumeMounts" (list (dict "name" "tool-catalog" "mountPath" "/app/config" "readOnly" true))
+    "terminationGracePeriodSeconds" 90
+    "env" $finalEnv
+    "probes" (dict
+      "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
+      "liveness" (dict "httpGet" (dict "path" "/health" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
+      "startup" (dict "httpGet" (dict "path" "/health" "port" $port) "periodSeconds" 10 "timeoutSeconds" 10 "failureThreshold" 30)
+    )
+-}}
+{{- /* The operator's surface is `agent.server.*` - and ONLY that: the
+  values are read from there into $svcVals, so a second surface
+  (`services.agentService.*`) would be an undeclared, ungated way to
+  override the tier - the values gates cannot see it and the schema
+  cannot type it. The values key is camelCase like every core service
+  (the Deployment reads `genieai-umbrella-agentservice`), while the
+  COMPONENT label stays `agent-service`: that is the label the backend's
+  pre-wired NetworkPolicy egress row selects, and the Service's name. */ -}}
+{{- $_ := set $services "agentService" $svcVals -}}
+{{- $_ := set $vals "services" $services -}}
+{{- $ctx := dict "name" "agentService" "component" "agent-service" "Values" $vals "Chart" .Chart "Release" .Release -}}
+{{- include "genieai-umbrella.serviceDeployment" $ctx }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: {{ $port }}
+  selector:
+    {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+---
+# The tool catalog — the deployment file that decides what a run may call.
+# Read at assembly, fail-closed (a missing file or a defect is answered
+# 503 naming it). The bytes are the repo's own
+# configs/agent/tool-catalog.json, carried by the assets chart and
+# re-synced by the CI drift check — the same contract the Compose mount
+# follows, so the two surfaces serve the same catalog. The web-search
+# sub-tier's entry is MERGED here, never shipped in the file itself: the
+# loader refuses an entry whose source the deployment does not declare,
+# and a dark deployment declares no web source - the shipped catalog
+# would log a refusal on every run. The entry (the shape
+# configs/README.md documents) is carried only when the sub-tier's flag
+# renders the searxng workload with it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-tool-catalog
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+data:
+  tool-catalog.json: |
+{{ $catalogDoc | toJson | indent 4 }}
+---
+# Default-deny with ingress from the BFF and egress scoped to the peers
+# the run surface actually dials.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: agent-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # The BFF's agentic run leg (the backend's egress row admits this
+    # port by name — the row was pre-wired, this workload makes it live).
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: backend
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+  egress:
+    # DNS resolution to kube-system.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The document repository (AGENT_DOCREPO_URL): the port assembly
+    # reads the document's own record through it. Post-DNAT pod port —
+    # services.documentRepository.port (the Service publishes the
+    # factory's fixed 80 and targets the pod by name).
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: documentRepository
+      ports:
+        - protocol: TCP
+          port: {{ $servicesDocRepo.port | default 3001 }}
+    {{- if $okfEnabled }}
+    # The OKF server (AGENT_OKF_URL): the concept card the citation
+    # read resolves. Peer half of the tier's own ingress rule — one
+    # without the other passes every render gate and silently drops the
+    # traffic. IN-CLUSTER ONLY, the same convention as the backend's
+    # rule: the peer admits the okf-server pods this chart renders, so
+    # an operator okf.server.url that points off-cluster needs an
+    # egress rule of their own (the URL row follows the operator's
+    # override, this rule does not).
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: okf-server
+      ports:
+        - protocol: TCP
+          port: 3002
+    {{- end }}
+    {{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" }}
+    # The pii-service (PII_SERVICE_URL, #2772): deployed by the union of
+    # its two consumers (the OKF pillar or the web search), so the egress
+    # row follows the deployment, not the web-search flag. The enclosing
+    # agent.enabled gate still applies (this whole document is the agent's):
+    # with the agent off, the sidecar stays reachable by okf-server alone
+    # and no agent row exists on either policy half. Peer half of the
+    # service's own ingress rule (opea/networkpolicies.yaml) — one without
+    # the other passes every render gate and silently drops the traffic.
+    # Its consumers: the redaction pack's redact_text call (always, when the
+    # pack is declared) and, only with the web-search sub-tier on, the
+    # query scan before any outbound search (POST /v1/pii/scan). Both fail
+    # closed when the sidecar does not answer.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: pii-service
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- end }}
+    {{- if $webSearchEnabled }}
+    # The web-search sub-tier's searxng (issue #2349): only the redacted
+    # text reaches it. The row renders WITH the pair's workloads and the
+    # catalog entry, never alone: an egress row without the peer's
+    # ingress is the other half of the half-wired declaration.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: searxng
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
+    # Keycloak (8080): the realm's JWKS fetch the run ingress's
+    # validation makes on a cold cache. The peer is the Keycloak pods the
+    # chart's own keycloak policy selects (the operator stamps those
+    # labels on the pods its Keycloak CR renders) — the egress half
+    # mirrors its ingress half instead of a blanket grant on a port
+    # searxng also serves. The ingress half is the keycloak policy's
+    # agent-service consumer row: one half without the other drops the
+    # fetch.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
+      ports:
+        - protocol: TCP
+          port: 8080
+    # The retrieval-service (AGENT_RETRIEVAL_SERVICE_URL): the corpus
+    # reads. Peer half of that service's ingress row - one without the
+    # other passes every render gate and silently drops the traffic.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
+      ports:
+        - protocol: TCP
+          port: 7010
+    # Data tier: ArangoDB (8529). The peer is NAMED: the kube-arangodb
+    # operator stamps `app: arangodb` on every member pod (its own
+    # anti-affinity selects them by that label), so the rule selects the
+    # data tier's pods instead of admitting every destination on the port
+    # (issue #2454: no default 0.0.0.0/0).
+    - to:
+        - podSelector:
+            matchLabels:
+              app: arangodb
+      ports:
+        - protocol: TCP
+          port: 8529
+    # OTLP exporter. Required for the observability pipeline; without
+    # this port the default-deny policy drops the agent's telemetry. The
+    # peer is the collector the chart's own observability policy selects
+    # (the operator stamps the managed-by label), not every destination
+    # on the port.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/managed-by: opentelemetry-operator
+      ports:
+        - protocol: TCP
+          port: {{ include "genieai-umbrella.otlpPort" . }}
+    {{- if and (eq $gpuMode "external") $gpuNodeHost }}
+{{- /* The GPU node is a peer OUTSIDE the cluster, so its rule names it
+     as a CIDR (the named-destination helper). A destination the helper
+     cannot name — a DNS name with no allowedCIDRs — is a row without a
+     named peer: the agent's policy refuses the render instead of
+     admitting every destination on the port (issue #2454). The OPEA
+     tier's own policies keep the shared helper's approximation; this
+     rule is the agent's. */}}
+{{- $gpuNet := include "genieai-umbrella.opeaNetworkFromUrl" (dict "root" . "url" $gpuNodeHost) | fromJson }}
+{{- if or (eq (len $gpuNet.cidrs) 0) (has "0.0.0.0/0" $gpuNet.cidrs) }}
+{{- fail (printf "the agent's GPU peer %q cannot be named as a CIDR: a NetworkPolicy cannot express a hostname, so set opea.gpu.allowedCIDRs (the resolved address of that destination) - a row without a named peer refuses the render" $gpuNodeHost) }}
+{{- end }}
+{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
+    {{- else if eq $gpuMode "in-cluster" }}
+    # In-cluster GPU models (VLLM_ENDPOINT,
+    # VLLM_TRANSLATION_ENDPOINT). The model
+    # Deployments carry `app: <name>` pod labels, not the
+    # genieai.io/component convention.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vllm
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tei
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tei-reranker
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vllm-translation
+      ports:
+        - protocol: TCP
+          port: 9031
+    {{- end }}
+    {{- range $rule := $mcpRules }}
+    # The MCP upstream {{ index $rule "name" }} (agent.mcpServers.{{ index $rule "name" }}):
+    # the peer half of the AGENT_MCP_SERVER_{{ upper (index $rule "name") }}_URL row
+    # this same map renders into the container. A podSelector alone is a
+    # same-namespace peer, like every other rule here; the port is the
+    # POD's, which is the space the policy is evaluated in after DNAT.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- range $labelKey, $labelValue := index $rule "labels" }}
+              {{ $labelKey | quote }}: {{ $labelValue | toString | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ index $rule "port" }}
+    {{- end }}
+{{- if $webSearchEnabled }}
+
+---
+# The Deployment is HAND-ROLLED, not the service factory, for the same
+# reason the clamav is: the factory prefixes the chart's imageRegistry
+# onto every repository, and that registry mirrors the GENIE.AI images
+# only - the prefixed searxng repository does not exist there, and the
+# pod would ImagePullBackOff forever on a manifest not found. The
+# upstream image renders UNPREFIXED, pinned to the tag the compose block
+# ships (the version axis of a third-party image is its own).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+spec:
+  replicas: 1
+  progressDeadlineSeconds: {{ include "genieai-umbrella.progressDeadlineSeconds" (dict "Values" $vals "service" "searxng") }}
+  selector:
+    matchLabels:
+      genieai.io/component: searxng
+  template:
+    metadata:
+      labels:
+        {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 8 }}
+    spec:
+      {{- with (.Values.global | default dict).imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: searxng
+          image: "{{ $wsImage.repository | default "searxng/searxng" }}:{{ $wsImage.tag | default "2026.11.23-a7163d091" }}"
+          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" ($wsImage.tag | default "2026.11.23-a7163d091") "pullPolicy" ($wsImage.pullPolicy | default (.Values.global | default dict).imagePullPolicy)) }}
+          ports:
+            - name: http
+              containerPort: {{ $wsPort }}
+          env:
+            {{- include "genieai-umbrella.envRowsDedupe" (concat $wsEnv $wsExistingRows | toJson) | fromJsonArray | toYaml | nindent 12 }}
+          resources:
+            {{- toYaml ($wsServer.resources | default dict) | nindent 12 }}
+          securityContext:
+            {{- toYaml ($wsServer.securityContext | default dict) | nindent 12 }}
+          volumeMounts:
+            - name: searxng-settings
+              mountPath: /etc/searxng/settings.yml
+              subPath: settings.yml
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $wsPort }}
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $wsPort }}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+      volumes:
+        - name: searxng-settings
+          configMap:
+            name: searxng-settings
+            items:
+              - key: settings.yml
+                path: settings.yml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ $wsPort }}
+      targetPort: {{ $wsPort }}
+  selector:
+    {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+---
+# The searxng settings — the shipped minimal override (the bytes are the
+# repo's own configs/agent/searxng-settings.yml, carried by the assets
+# chart and re-synced by the CI drift check). Mounted as ONE FILE (the
+# compose bind mount's semantics): a directory mount over /etc/searxng
+# would hide the image's own uwsgi.ini.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-settings
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+data:
+  settings.yml: |
+{{ $wsSettings | indent 4 }}
+---
+# Default-deny: ingress from the agent only; egress to DNS and the
+# public engines (a port-scoped ipBlock over 80/443 — the engines sit
+# behind DNS round-robin pools a NetworkPolicy cannot express; the
+# operator's externalApiCIDRs narrows it the same way the backend's
+# does).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: searxng
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: searxng
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: {{ $wsPort }}
+  egress:
+    # DNS resolution to kube-system.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The public engines: 80/443 to the operator's CIDR set (empty =
+    # every IPv4 destination, matching the compose deployment's
+    # unrestricted network).
+    - to:
+        {{- range $cidr := ($webSearch.externalApiCIDRs | default list) }}
+        - ipBlock:
+            cidr: {{ $cidr }}
+        {{- end }}
+        {{- if not ($webSearch.externalApiCIDRs | default list) }}
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end -}}

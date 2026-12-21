@@ -153,7 +153,8 @@ describe('concept-meta-service.listConceptTree (W9 tree index)', () => {
     seedConcepts('r1', 2);
     // The graph collections are named off the repo registry; with NO repo
     // doc the edge writer's derivation falls back to OKF_<repo_id> — seed
-    // that collection so exists() is true and the joined query runs.
+    // that collection: it EXISTS from its creation (the server's model, not
+    // "it holds a document" — #2616), so the joined query runs.
     const edgeCol = mockDb.collection('OKF_r1_LINKS_TO');
     await edgeCol.save({ _key: 'e1', from_concept_id: 'c0', to_concept_id: 'c1', source: 'author' });
     await edgeCol.save({ _key: 'e2', from_concept_id: 'c1', to_concept_id: 'c0', source: 'author' });
@@ -170,38 +171,28 @@ describe('concept-meta-service.listConceptTree (W9 tree index)', () => {
     expect(String(pageCall[0])).toContain('`OKF_r1_LINKS_TO`');
   });
 
-  test('large-repo read path ensures the scale indexes (meta repo_id + edges from_concept_id)', async () => {
-    // A UNIQUE repo so the module-level ensure cache has not seen its edge
-    // collection yet (the cache deliberately persists across tests).
-    seedConcepts('idx-r1', 1);
-    const edgeCol = mockDb.collection('OKF_idx-r1_LINKS_TO');
-    await edgeCol.save({ _key: 'e1', from_concept_id: 'c0', to_concept_id: 'c0', source: 'author' });
-    await conceptMeta.listConceptTree('idx-r1', { limit: 200, offset: 0 });
-    expect(edgeCol.ensureIndex).toHaveBeenCalledWith({ type: 'persistent', fields: ['from_concept_id'] });
-    // The META index (okf_concepts_meta:repo_id) goes through the same
-    // helper, but its ensure fired in this file's FIRST listConceptTree call
-    // and the module-level cache holds the verdict — asserting it here would
-    // pin Jest's file-local module state, not the code. The fresh edge
-    // collection above proves the ensure path.
-  });
-
-  test('the index ensure is cached — a second read on the same repo never re-ensures', async () => {
-    seedConcepts('idx-r2', 1);
-    const edgeCol = mockDb.collection('OKF_idx-r2_LINKS_TO');
-    await edgeCol.save({ _key: 'e1', from_concept_id: 'c0', to_concept_id: 'c0', source: 'author' });
-    await conceptMeta.listConceptTree('idx-r2', { limit: 200, offset: 0 });
-    const callsAfterFirst = edgeCol.ensureIndex.mock.calls.length;
-    await conceptMeta.listConceptTree('idx-r2', { limit: 200, offset: 0 });
-    expect(edgeCol.ensureIndex.mock.calls.length).toBe(callsAfterFirst);
-  });
-
   test('no drained graph: links degrade to [] (steward on a draft), the page still serves', async () => {
-    seedConcepts('draft1', 2); // no OKF_draft1_LINKS_TO docs → exists() false
+    seedConcepts('draft1', 2); // no OKF_draft1_LINKS_TO collection was CREATED → it does not exist
     const page = await conceptMeta.listConceptTree('draft1', { limit: 200, offset: 0 });
     expect(page.total).toBe(2);
     expect(page.concepts.every((c) => Array.isArray(c.links) && c.links.length === 0)).toBe(true);
     // The joined query never ran.
     expect(mockDb.query.mock.calls.some(([q]) => String(q).includes('_LINKS_TO'))).toBe(false);
+  });
+
+  test('a drained graph with NO edge yet still joins — the collection EXISTS (the server model)', async () => {
+    // The graph was created (dataprep's ensure-graph creates the member
+    // collections) but carries no author edge yet. The edges collection
+    // EXISTS (the server's model — a collection exists from its creation,
+    // empty or not, #2616), so the tree joins and answers with NO link —
+    // it does not skip the join because the collection holds no document.
+    seedConcepts('r2', 1);
+    mockDb.createCollection('OKF_r2_LINKS_TO');
+    const page = await conceptMeta.listConceptTree('r2', { limit: 200, offset: 0 });
+    expect(page.total).toBe(1);
+    expect(page.concepts[0].links).toEqual([]);
+    // The joined query RAN — the collection exists.
+    expect(mockDb.query.mock.calls.some(([q]) => String(q).includes('_LINKS_TO'))).toBe(true);
   });
 
   test('out-of-range offset: empty page, total still true', async () => {

@@ -1,0 +1,12 @@
+flowchart LR
+ M["Core mints the pause<br/>signed continuation<br/>AGENT_PAUSE_SECRET"]:::core --> E["pause_requested · run_paused<br/>the events are the transport"]:::core
+ E --> S["BFF stores the block<br/>token never reaches a client"]:::channel
+ S --> C["Human decides<br/>POST …/agent-pause/…/decision<br/>session · ownership · single use"]:::channel
+ C --> R["BFF resumes the run<br/>continuation forwarded verbatim"]:::channel
+ R --> V["Core verifies<br/>signature · lifetime · user · pipeline"]:::core
+ V --> X["Approved call dispatches once<br/>idempotency key dedupes"]:::option
+ class M,E step0
+ class S step1
+ class C step2
+ class R,V step3
+ class X step4

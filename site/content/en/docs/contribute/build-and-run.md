@@ -147,8 +147,11 @@ cp env .env
 # Core services only (no AI/ML) — fastest local bring-up
 docker compose up -d
 
-# With OPEA (needs GPU + model downloads)
+# With OPEA ingestion (dataprep; needs GPU + model downloads for serving)
 docker compose --profile opea up -d
+
+# The retired chatqna family (#2359) — the BFF legacy relay's stack
+docker compose --profile legacy-query up -d        # with DEPLOY_LEGACY_QUERY=1 in .env
 
 # With GPU-specific tuning
 docker compose --env-file .env --env-file env.t4 --profile opea --profile gpu-models up -d
@@ -244,7 +247,7 @@ For the per-directory walk-through, see
 | `KEYCLOAK_REALM` | `genie` | Realm name |
 | `KEYCLOAK_CLIENT_ID` | `genie-app` | Web client id |
 | `VUE_APP_API_URL` | (unset → relative `/api`) | Override when the backend is on a different host |
-| `VUE_APP_AVAILABLE_LOCALES` | (unset → all 14 locales active) | Comma-separated whitelist (e.g. `en,es,fr`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
+| `VUE_APP_AVAILABLE_LOCALES` | (unset → all 12 locales active) | Comma-separated whitelist (e.g. `en,es,fr`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `LOG_LEVEL` | `info` | Winston verbosity (`debug` for tracing dataprep) |
 
 > **Prompts** (`CHATQNA_SYSTEM_PROMPT`, `LABEL_SELECTOR_SYSTEM_PROMPT`,
@@ -585,7 +588,8 @@ for the full route table.
 ```bash
 # Bring up the stack
 docker compose up -d                      # core only
-docker compose --profile opea up -d       # with OPEA (GPU)
+docker compose --profile opea up -d       # with OPEA ingestion (dataprep + GPU tier)
+docker compose --profile legacy-query up -d   # retired chatqna family (#2359; needs DEPLOY_LEGACY_QUERY=1)
 docker compose --profile observability up -d  # with OTel + Victoria + Grafana
 
 # Tail logs
@@ -643,7 +647,10 @@ node arango-schema-creator.js ./arango-schema.json   # Create collections + inde
 ```
 
 The script asks for confirmation before it writes, so it needs a terminal —
-without one it exits without creating anything.
+without one it exits without creating anything. It also loads the shared
+ArangoDB duplicate-name rule at start-up, so the SCRIPT has to sit in the
+repository checkout (or in the backend image) — a copy of it alone does not
+carry the rule.
 
 **Seeding the taxonomy is manual on every setup.** An empty `serviceCategories`
 hierarchy boots and serves chats, but retrieval has no labels to filter on until

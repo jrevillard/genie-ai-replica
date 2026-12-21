@@ -144,7 +144,15 @@
     });
     document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
       const value = slots[node.dataset.i18nAria];
-      if (value !== undefined) node.setAttribute("aria-label", value);
+      if (value === undefined) return;
+      node.setAttribute("aria-label", value);
+      // A diagram carries its long description in an SVG <desc>, and the
+      // build bakes that one in English. The label and the description
+      // come from one slot, so the reader must hear them in the same
+      // language: a translated label over an English description would
+      // describe the same figure twice, in two languages.
+      const desc = node.querySelector("desc");
+      if (desc) desc.textContent = value;
     });
     document.querySelectorAll("[data-i18n-content]").forEach((node) => {
       const value = slots[node.dataset.i18nContent];

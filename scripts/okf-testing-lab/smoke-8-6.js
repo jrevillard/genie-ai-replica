@@ -1,5 +1,5 @@
 // Story 8-6 live smoke (local build). Dev-only harness, committed with the
-// story like smoke-1-8d.js.
+// story.
 // Proves the RAGAS benchmarking surface end-to-end against the deployed
 // stack (sidecar + okf-server + remote GPU judge):
 //   POST /api/okf/repos/:id/ragas-testsuite            (202 + poll)

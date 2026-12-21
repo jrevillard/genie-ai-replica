@@ -316,13 +316,12 @@ if (require.main === module) {
     //       passages — the metric the benchmark scores on.
     // A row is flagged when EITHER holds.
     if (rest.includes('--audit')) {
-      const suiteSvc = require('/app/src/host/composition').ragasSuiteService;
       const flagged = [];
       for (const entry of targets) {
         let verdict = 'error';
         let note = '';
         try {
-          const probe = await suiteSvc.probeEntry(repoId, suiteKey, { id: entry.id });
+          const probe = await svc.probeEntry(repoId, suiteKey, { id: entry.id });
           verdict = (probe && probe.verdict) || 'error';
           note = (probe && probe.note) || '';
         } catch (e) {

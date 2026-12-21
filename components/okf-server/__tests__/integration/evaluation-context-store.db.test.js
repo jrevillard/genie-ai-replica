@@ -10,6 +10,9 @@ const { createEvaluationContextStore } = require('../../src/adapters/arangodb/ev
 const DB_NAME = 'okf_hex_integration_evalctx';
 const REPOS = 'okf_repositories';
 const RUNS = 'okf_head_test_runs';
+// The store creates nothing at runtime (#2457): the migrate tier owns the
+// schema, so the venue stands in for it here.
+const CONTEXTS = 'okf_evaluation_contexts';
 
 const TEST_URL = process.env.ARANGO_TEST_URL;
 const describeWithDatabase = TEST_URL ? describe : describe.skip;
@@ -26,7 +29,7 @@ describeWithDatabase('evaluation-context store against a real ArangoDB', () => {
     if (venue.skip) return;
     db = venue.db;
     const existing = new Set((await db.listCollections()).map((c) => c.name));
-    for (const name of [REPOS, RUNS]) if (!existing.has(name)) await db.createCollection(name);
+    for (const name of [REPOS, RUNS, CONTEXTS]) if (!existing.has(name)) await db.createCollection(name);
     store = createEvaluationContextStore({ getDb: async () => db });
   }, HOOK_TIMEOUT_MS);
 
@@ -34,7 +37,7 @@ describeWithDatabase('evaluation-context store against a real ArangoDB', () => {
     if (venue && !venue.skip) await venue.close();
   }, HOOK_TIMEOUT_MS);
 
-  test('saveDoc ensures the collection; getDoc maps absence to null and listDocs orders by created_at', async () => {
+  test('saveDoc writes; getDoc maps absence to null and listDocs orders by created_at', async () => {
     await expect(store.getDoc('nope')).resolves.toBeNull();
     await store.saveDoc({ _key: 'c1', name: 'one', created_at: '2026-01-01T00:00:00Z' });
     await store.saveDoc({ _key: 'c2', name: 'two', created_at: '2026-02-01T00:00:00Z' });

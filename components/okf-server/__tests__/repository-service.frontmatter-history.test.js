@@ -18,6 +18,7 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../src/domain/frontmatter/service', () => {
   const real = jest.requireActual('../src/domain/frontmatter/service');
   return {
+    ...real,
     FrontmatterError: real.FrontmatterError,
     createFrontmatterService: () => ({
       buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))

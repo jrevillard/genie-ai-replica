@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const AnalyticsController = require('../controllers/analyticsController');
 const { logger } = require('../../../../shared-lib');
+const { respondInternalError } = require('../internal-error');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { parsePositiveInt } = require('../../../../shared-lib');
 
@@ -126,7 +127,7 @@ module.exports = (analyticsService) => {
         res.json(analytics);
       } catch (error) {
         logger.error(`Error getting dashboard analytics: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        respondInternalError(res);
       }
     });
 
@@ -312,7 +313,7 @@ module.exports = (analyticsService) => {
         res.status(201).json(result);
       } catch (error) {
         logger.error(`Error recording event: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        respondInternalError(res);
       }
     });
 
@@ -370,7 +371,7 @@ module.exports = (analyticsService) => {
         res.json(records);
       } catch (error) {
         logger.error(`Error retrieving analytics records: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        respondInternalError(res);
       }
     });
 
@@ -428,7 +429,7 @@ module.exports = (analyticsService) => {
         res.json(events);
       } catch (error) {
         logger.error(`Error retrieving events records: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        respondInternalError(res);
       }
     });
 

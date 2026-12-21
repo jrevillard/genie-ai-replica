@@ -36,8 +36,9 @@
 //   docker exec -e OKF_SMOKE_TOKEN_ADMIN=<...> <container> node /app/run-smoke-split.js
 
 const dbService = require('./shared-lib/db-connection-service');
-const conceptMetaService = require('./src/host/composition').conceptMetaService;
-const { workingGraphName } = require('./src/host/composition').graphLifecycleService;
+const composition = require('./src/host/composition');
+const conceptMetaService = composition.conceptMetaService;
+const { workingGraphName } = composition.graphLifecycleService;
 
 const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002';
 const TOKEN = process.env.OKF_SMOKE_TOKEN_ADMIN;

@@ -211,9 +211,6 @@ function spliceFrontmatter(frontmatter, occ, replacement, hit) {
   const nextValue = seg.text.slice(0, local) + replacement + seg.text.slice(local + (occ.end - occ.start));
   return setAtPath(frontmatter, seg.path, nextValue);
 }
-function newResolutionId() {
-  return 'pr_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-}
 const FILE_ACTION_ENUM = ['redact', 'remove', 'accept'];
 const REPO_BULK_ACTION_ENUM = FILE_ACTION_ENUM;
 const REDACTED_BODY =
@@ -247,15 +244,23 @@ function createPiiService(deps) {
     auditService,
     conceptMeta,
     bulkPiiJobs,
-    authedAxiosGet,
-    docRepoUrl,
+    docRepoClient,
     withSpan,
     logger,
-    env
+    env,
+    runLease
   } = deps;
   assertPort(store, 'pii-store', PORT_MEMBERS);
 
+  // #2482 — the cross-replica lease vocabulary (injected: the domain imports
+  // no package, and the lease's rules live in the host layer).
+  const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
+  const LEASE_FRESH_MS = runLease.leaseFreshMs();
+
   // the scan key + content signature ride the injected crypto
+  function newResolutionId() {
+    return 'pr_' + Date.now().toString(36) + '_' + randomUUID().slice(0, 6);
+  }
   function findingsSignature(fmText, body) {
     return createHash('sha1')
       .update(fmText + ' ' + String(body || ''))
@@ -521,7 +526,10 @@ function createPiiService(deps) {
       occurrences: unresolved,
       resolutions,
       frontmatter: updated.frontmatter,
-      body: updated.body
+      body: updated.body,
+      // #2527 — the fresh verdict recomputed the durable void reason; the
+      // panel reads it instead of re-deriving the clearing rule client-side.
+      ...(pii.accept_void ? { accept_void: pii.accept_void } : {})
     };
   }
   async function deriveStateAfterResolution(repo_id, concept_id, doc, resolution, suppressCount) {
@@ -645,7 +653,8 @@ function createPiiService(deps) {
         counts_by_type: state.counts_by_type,
         resolutions,
         frontmatter: updated.frontmatter,
-        body: updated.body
+        body: updated.body,
+        accept_void: null // the fresh verdict CLEARED the durable void reason; the panel reads this
       };
     });
   }
@@ -731,7 +740,8 @@ function createPiiService(deps) {
         suppressed: { where: occ.where, type: occ.type, hit: before },
         resolutions,
         frontmatter: fm,
-        body: bodyText
+        body: bodyText,
+        accept_void: null // the per-item accept CLEARED the void; the panel reads this
       };
     });
   }
@@ -850,7 +860,8 @@ function createPiiService(deps) {
           occurrences: [],
           resolutions,
           frontmatter: fm,
-          body: oldBody
+          body: oldBody,
+          accept_void: null // the whole-file accept CLEARED the void; the panel reads this
         };
       }
       // redact / remove: persist the body change — the destroyed body takes
@@ -891,7 +902,8 @@ function createPiiService(deps) {
         occurrences: [],
         resolutions,
         frontmatter: updated.frontmatter,
-        body: updated.body
+        body: updated.body,
+        accept_void: null // the whole-file action CLEARED the void; the panel reads this
       };
     });
   }
@@ -1014,6 +1026,7 @@ function createPiiService(deps) {
           onProgress: (p) => {
             job.total = p.total;
             job.processed = p.processed;
+            bulkPiiJobs.settle(job); // #2481: coalesced mirror of the progress
           }
         });
         job.result = out;
@@ -1023,6 +1036,11 @@ function createPiiService(deps) {
         job.error = (e && e.message) || String(e);
       } finally {
         job.finished_at = new Date().toISOString();
+        // #2481: the terminal mirror is awaited so any replica's poll reads the
+        // final state (the lease would otherwise read it as failed later).
+        if ((await bulkPiiJobs.settle(job, { immediate: true })) === false) {
+          logger.warn('OKF bulk PII: terminal state not yet mirrored to the shared doc', { job_id: job.job_id });
+        }
         logger.info('PII repo bulk job settled', {
           repo_id,
           action,
@@ -1036,7 +1054,7 @@ function createPiiService(deps) {
     return { ...job };
   }
 
-  function getRepoBulkPiiJob(id) {
+  async function getRepoBulkPiiJob(id) {
     return bulkPiiJobs.get(id);
   }
   async function redactWholeFile(repo_id, concept_id, actor) {
@@ -1241,7 +1259,7 @@ function createPiiService(deps) {
   async function fetchFileBytes(fileId) {
     let res;
     try {
-      res = await authedAxiosGet(`${docRepoUrl()}/api/files/${fileId}/view`, { timeout: 30000 });
+      res = await docRepoClient.fetchFileView(fileId, { timeout: 30000 });
     } catch (err) {
       const status = err.response && err.response.status;
       logger.warn('Doc-repo view fetch FAILED (fail-closed)', { file_id: fileId, status });
@@ -1461,6 +1479,65 @@ function createPiiService(deps) {
   const conceptScanInFlight = new Map();
 
   /**
+   * The 409 both the in-process guard and the store claim answer with: the
+   * client adopts the running scan's key and resumes polling it.
+   * @param {string} scan_key the running scan's key
+   * @returns {Error} the PII_SCAN_IN_FLIGHT error
+   */
+  function piiScanInFlightError(scan_key) {
+    const err = new Error('a concept PII rescan is already running for this repository');
+    err.code = 'PII_SCAN_IN_FLIGHT';
+    err.status = 409;
+    // The error-handler serializes `details` for client errors.
+    err.details = { scan_key: scan_key || null };
+    return err;
+  }
+
+  /**
+   * Take the store claim for a repo's concept rescan (#2816). The save on a
+   * fresh key IS the atomic step: a racing replica's save is refused, and the
+   * held claim's lease decides between "wait" (409 with the held scan's key)
+   * and "steal" (the holder stopped renewing; the claim is removed and taken
+   * again).
+   * @param {string} repo_id
+   * @param {{scan_key: string, actor: object}} run the scan the claim names
+   */
+  async function takeRepoConceptScanClaim(repo_id, { scan_key, actor }) {
+    const claim = {
+      repo_id,
+      kind: 'concept_scan_claim',
+      scan_key,
+      created_at: new Date().toISOString(),
+      created_by: (actor && actor.sub) || 'system',
+      liveness: runLease.leaseStamp()
+    };
+    if (await store.saveScanClaim(claim)) return;
+    // Held. A FRESH FOREIGN claim means a live holder — wait (409, adopt).
+    const held = await store.getScanClaim(repo_id);
+    if (held && runLease.isLeaseFresh(held.liveness, LEASE_FRESH_MS)) throw piiScanInFlightError(held.scan_key);
+    // The steal. It matched nothing (the holder refreshed between the read and
+    // the steal, or the claim vanished under us): answer with what the store
+    // last said held the repo.
+    const reaped = await store.stealScanClaim(repo_id, runLease.leaseStaleBefore(LEASE_FRESH_MS));
+    if (!reaped) throw piiScanInFlightError(held && held.scan_key);
+    // The re-take. A conflict here means another replica re-took between the
+    // steal and the save — its claim names the holder to adopt.
+    if (await store.saveScanClaim({ ...claim, liveness: runLease.leaseStamp() })) return;
+    const retaken = await store.getScanClaim(repo_id);
+    throw piiScanInFlightError(retaken && retaken.scan_key);
+  }
+
+  /**
+   * Release the store claim at the scan's terminal state. Only the claim
+   * naming OUR scan is removed (a peer may have taken it over).
+   * @param {string} repo_id
+   * @param {string} scan_key
+   */
+  function releaseRepoConceptScanClaim(repo_id, scan_key) {
+    return Promise.resolve(store.releaseScanClaim(repo_id, scan_key)).catch(() => {});
+  }
+
+  /**
    * ASYNC entry point (202 + poll). Mint the run key, persist the 'running'
    * placeholder, detach the worker, hand the caller the key.
    * @returns {Promise<{scan_key: string, done: Promise}>}
@@ -1468,16 +1545,9 @@ function createPiiService(deps) {
   async function beginRepoConceptScan(repo_id, opts = {}) {
     await store.ensureScanRuns();
     const inflight = conceptScanInFlight.get(repo_id);
-    if (inflight) {
-      const err = new Error('a concept PII rescan is already running for this repository');
-      err.code = 'PII_SCAN_IN_FLIGHT';
-      err.status = 409;
-      // The error-handler serializes `details` for client errors — the client
-      // needs the key to ADOPT the in-flight scan (resume polling).
-      err.details = { scan_key: inflight };
-      throw err;
-    }
+    if (inflight) throw piiScanInFlightError(inflight);
     const scanKey = `p${Date.now()}-${randomUUID().slice(0, 6)}`;
+    await takeRepoConceptScanClaim(repo_id, { scan_key: scanKey, actor: opts.actor });
     conceptScanInFlight.set(repo_id, scanKey);
     const placeholder = {
       _key: scanKey,
@@ -1486,7 +1556,10 @@ function createPiiService(deps) {
       status: 'running',
       created_at: new Date().toISOString(),
       created_by: (opts.actor && opts.actor.sub) || 'system',
-      progress: { phase: 'starting', done: 0, total: 0 }
+      progress: { phase: 'starting', done: 0, total: 0 },
+      // #2482 — the lease: a peer replica sees this stamp and waits instead
+      // of reaping the scan.
+      liveness: runLease.leaseStamp()
     };
     try {
       await store.saveScanRun(placeholder);
@@ -1494,8 +1567,12 @@ function createPiiService(deps) {
       // The lock is set BEFORE this awaited save — leaking it would wedge the
       // repo behind a permanent PII_SCAN_IN_FLIGHT with no doc behind the key.
       conceptScanInFlight.delete(repo_id);
+      await releaseRepoConceptScanClaim(repo_id, scanKey);
       throw e;
     }
+    // The heartbeat keeps the lease fresh for as long as the scan runs — on
+    // the run doc AND on the claim.
+    const releaseHeartbeat = await store.startScanHeartbeat(scanKey, repo_id, LEASE_HEARTBEAT_MS);
     logger.info('PII concept rescan queued', { repo_id, scan_key: scanKey, actor: placeholder.created_by });
 
     // Progress reports land in the placeholder doc (throttled, never fatal).
@@ -1516,6 +1593,8 @@ function createPiiService(deps) {
           ...placeholder,
           ...tally,
           status: 'complete',
+          // #2482 — a terminal doc carries no lease: the scan is over.
+          liveness: null,
           progress: { phase: 'complete', done: tally.scanned + tally.missing, total: tally.results.length },
           completed_at: new Date().toISOString()
         };
@@ -1532,6 +1611,8 @@ function createPiiService(deps) {
         const failDoc = {
           ...placeholder,
           status: 'failed',
+          // #2482 — no lease on a terminal doc.
+          liveness: null,
           error: { code, message: e.message },
           ...(e.details ? { tally: e.details } : {}),
           completed_at: new Date().toISOString()
@@ -1545,7 +1626,13 @@ function createPiiService(deps) {
         });
         throw e;
       })
-      .finally(() => conceptScanInFlight.delete(repo_id));
+      .finally(() => {
+        conceptScanInFlight.delete(repo_id);
+        releaseHeartbeat();
+        // The claim's terminal release (#2816): the repo is scannable again,
+        // on every replica.
+        releaseRepoConceptScanClaim(repo_id, scanKey);
+      });
     done.catch((e) =>
       logger.error('pii.concept_rescan.async_failed', { repo_id, scan_key: scanKey, error: e.message })
     );
@@ -1572,13 +1659,26 @@ function createPiiService(deps) {
       err.status = 404;
       throw err;
     }
-    if (doc.repo_id !== repo_id) {
+    if (doc.repo_id !== repo_id || doc.kind === 'concept_scan_claim') {
+      // A claim doc is internal bookkeeping (and its key is guessable): the
+      // poll answers for RUN docs only.
       const err = new Error(`PII concept scan ${scan_key} not found for repo ${repo_id}`);
       err.code = 'PII_SCAN_NOT_FOUND';
       err.status = 404;
       throw err;
     }
     if (doc.status === 'running') {
+      // #2482 — a FRESH FOREIGN lease means another replica holds this scan:
+      // its in-process lock is not ours, so the 'no live lock' rule below
+      // would reap a LIVE peer. Wait for the holder instead.
+      if (runLease.isLeaseFresh(doc.liveness, LEASE_FRESH_MS)) {
+        return {
+          repo_id,
+          scan_key,
+          status: 'running',
+          progress: doc.progress || { phase: 'starting', done: 0, total: 0 }
+        };
+      }
       // A 'running' DOC with no live lock is an orphan — the worker died
       // without its terminal write. Reap lazily so the poll TERMINATES with
       // the truth instead of spinning forever on a ghost.
@@ -1593,12 +1693,17 @@ function createPiiService(deps) {
       await store.replaceScanRun(doc._key, failDoc).catch(() => {});
       return { repo_id, scan_key, status: 'failed', error: failDoc.error };
     }
-    return doc;
+    // #2482 — the lease stamp never leaves the host.
+    return runLease.stripLease(doc);
   }
   async function sweepInterruptedScans() {
     const swept = await store.sweepRunningScans();
-    if (swept > 0) {
-      logger.warn('pii.concept_rescan.boot_sweep', { swept });
+    // #2816 — the claim half: a claim whose holder is gone leaves the repo
+    // wedged behind a PII_SCAN_IN_FLIGHT nobody will answer. Same reap rule;
+    // a live holder's claim is left alone.
+    const claims = await store.sweepScanClaims(runLease.leaseStaleBefore(LEASE_FRESH_MS));
+    if (swept > 0 || claims > 0) {
+      logger.warn('pii.concept_rescan.boot_sweep', { swept, claims });
     }
     return swept;
   }
@@ -1664,7 +1769,6 @@ module.exports = {
   fmSegments,
   setAtPath,
   spliceFrontmatter,
-  newResolutionId,
   piiError,
   getDocumentReference,
   createPiiService

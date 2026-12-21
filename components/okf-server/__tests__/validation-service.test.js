@@ -54,8 +54,8 @@ function row(over = {}) {
 }
 
 describe('computeReport — orphans (#1036 Class A)', () => {
-  test('a page with no links out and none in is an orphan; linked pages are not', () => {
-    const report = validationService.computeReport([
+  test('a page with no links out and none in is an orphan; linked pages are not', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'index', links: [{ to_concept_id: 'a' }] }),
       row({ concept_id: 'a', links: [{ to_concept_id: 'b' }] }),
       row({ concept_id: 'b', links: [] }),
@@ -67,8 +67,8 @@ describe('computeReport — orphans (#1036 Class A)', () => {
     for (const i of report.issues) expect(i.remedy).toBeTruthy(); // #1030 bar
   });
 
-  test('a page linking only to itself counts as an orphan (self-loops are dropped)', () => {
-    const report = validationService.computeReport([row({ concept_id: 's', links: [{ to_concept_id: 's' }] })]);
+  test('a page linking only to itself counts as an orphan (self-loops are dropped)', async () => {
+    const report = await validationService.computeReport([row({ concept_id: 's', links: [{ to_concept_id: 's' }] })]);
     expect(report.issues.filter((i) => i.type === 'orphan')).toHaveLength(1);
   });
 });
@@ -77,20 +77,20 @@ describe('computeReport — near-duplicates (#1036 Class B)', () => {
   const filler = (seed) =>
     (seed + ' The clinical management of noncommunicable diseases requires continuous attention.').repeat(40);
 
-  test('near-identical bodies group; distinct content does not', () => {
+  test('near-identical bodies group; distinct content does not', async () => {
     const base = filler('alpha');
     const rows = [
       row({ concept_id: 'set-1', body_head: base, body_len: base.length }),
       row({ concept_id: 'set-2', body_head: base.replace('alpha', 'beta'), body_len: base.length }),
       row({ concept_id: 'other', body_head: filler('completely different content about maritime law'), body_len: 1400 })
     ];
-    const groups = validationService.findNearDuplicateGroups(rows);
+    const groups = await validationService.findNearDuplicateGroups(rows);
     expect(groups).toHaveLength(1);
     expect(groups[0].sort()).toEqual(['set-1', 'set-2']);
   });
 
-  test('short bodies are never compared (too small to judge)', () => {
-    const report = validationService.computeReport([
+  test('short bodies are never compared (too small to judge)', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'x1', body_head: 'tiny', body_len: 4 }),
       row({ concept_id: 'x2', body_head: 'tiny', body_len: 4 })
     ]);
@@ -99,8 +99,8 @@ describe('computeReport — near-duplicates (#1036 Class B)', () => {
 });
 
 describe('computeReport — citations (#1036 Option 2)', () => {
-  test('citing pages with no hub → one issue, hub_concept_id null', () => {
-    const report = validationService.computeReport([
+  test('citing pages with no hub → one issue, hub_concept_id null', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'a', sources: [{ id: 's1', resource: 'https://x' }] }),
       row({ concept_id: 'b', sources: [{ id: 's2', resource: 'https://y' }] }),
       row({ concept_id: 'plain' })
@@ -111,7 +111,7 @@ describe('computeReport — citations (#1036 Option 2)', () => {
     expect(report.citations.citing.sort()).toEqual(['a', 'b']);
   });
 
-  test('a bundled sources page is detected as the hub; unlinked citing pages counted', () => {
+  test('a bundled sources page is detected as the hub; unlinked citing pages counted', async () => {
     // #2198: the title branch is an EXACT match ('Sources'/'Citations'/
     // 'References') — the old substring rule let 'WHO Primary Sources Used
     // in this Bundle' hijack hub detection (and, in wireCitationHub, let an
@@ -125,13 +125,13 @@ describe('computeReport — citations (#1036 Option 2)', () => {
       }),
       row({ concept_id: 'b', sources: [{ id: 's2' }], links: [] })
     ];
-    const report = validationService.computeReport(rows);
+    const report = await validationService.computeReport(rows);
     const cit = report.issues.find((i) => i.type === 'citation');
     expect(cit.hub_concept_id).toBe('who-sources');
     expect(report.citations.needing_link).toEqual(['b']);
   });
 
-  test('no issue when every citing page already links to the hub', () => {
+  test('no issue when every citing page already links to the hub', async () => {
     const rows = [
       row({ concept_id: 'sources', title: 'Sources' }),
       row({
@@ -140,13 +140,13 @@ describe('computeReport — citations (#1036 Option 2)', () => {
         links: [{ to_concept_id: 'sources' }]
       })
     ];
-    expect(validationService.computeReport(rows).issues.filter((i) => i.type === 'citation')).toHaveLength(0);
+    expect((await validationService.computeReport(rows)).issues.filter((i) => i.type === 'citation')).toHaveLength(0);
   });
 });
 
 describe('computeReport — conformance mapping', () => {
-  test('blocker codes map to blocker severity; remedy always present', () => {
-    const report = validationService.computeReport([
+  test('blocker codes map to blocker severity; remedy always present', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'c1', issues: [{ code: 'MISSING_TYPE', message: 'no type' }] }),
       row({ concept_id: 'c2', issues: [{ code: 'UNPARSEABLE_STALE_AFTER', message: 'bad date' }] })
     ]);

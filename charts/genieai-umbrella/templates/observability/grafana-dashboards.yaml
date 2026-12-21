@@ -107,6 +107,14 @@ showed two empty folders. */ -}}
   (dict "file" "victorialogs-single-node.json"     "metrics" true "traces" false "logs" false)
   (dict "file" "victoriametrics-single-node.json"  "metrics" true "traces" false "logs" false)
   (dict "file" "victoriatraces-single-node.json"   "metrics" true "traces" false "logs" false) -}}
+{{- /* The CRs below are rendered ONLY where the grafana-operator's CRD
+is served — see the guard's reasoning in grafana.yaml (an unmappable
+kind aborts the whole atomic upgrade; the absence is RECORDED in the
+operator-prereqs ConfigMap instead). Each kind is guarded on its own:
+the served API versions are what Helm fills from the cluster's
+discovery, and an OFFLINE render declares them explicitly
+(--api-versions, see charts/ci/render-base-flags). */}}
+{{- if .Capabilities.APIVersions.Has "grafana.integreatly.org/v1beta1/GrafanaFolder" }}
 ---
 # Folders. General holds the application-facing dashboards.
 apiVersion: grafana.integreatly.org/v1beta1
@@ -137,6 +145,8 @@ spec:
       app.kubernetes.io/component: grafana
   title: Observability
   allowCrossNamespaceImport: true
+{{- end }}
+{{- if .Capabilities.APIVersions.Has "grafana.integreatly.org/v1beta1/GrafanaDashboard" }}
 ---
 {{- range $dashboardsGeneral }}
 {{- if include "genieai-umbrella.dashboardTierEnabled" (dict "entry" . "tier" $tierOn) }}
@@ -191,6 +201,8 @@ spec:
 {{ $assets.Files.Get (printf "files/observability/dashboards/observability/%s" .file) | indent 4 }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- if .Capabilities.APIVersions.Has "grafana.integreatly.org/v1beta1/GrafanaAlertRuleGroup" }}
 {{- $alertFile := $assets.Files.Get "files/observability/alerting/alert-rules.yml" }}
 {{- /* Per-group tier gating: a rule group whose datasource is absent
        never evaluates, so its alert can never fire while the pipeline
@@ -232,6 +244,7 @@ spec:
   interval: {{ $group.interval }}
   rules:
 {{ toYaml $group.rules | indent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

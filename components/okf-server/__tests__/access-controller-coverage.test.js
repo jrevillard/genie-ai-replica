@@ -34,8 +34,9 @@ jest.mock('../src/domain/keycloak-access/service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const kc = require('../src/host/composition').keycloakAccess;
+const { createDriver } = require('./helpers/controller-driver');
 const composition = require('../src/host/composition');
+const kc = composition.keycloakAccess;
 const holdersService = composition.holdersService;
 const controller = composition.createAccessController();
 
@@ -46,35 +47,16 @@ const notFound = () => {
   return e;
 };
 
-const fakeReq = (over = {}) => ({
-  params: { repo_id: REPO, ...(over.params || {}) },
-  body: over.body || {},
-  query: over.query || {},
-  user: { sub: 'u1', preferred_username: 'alice' },
-  ip: '1.2.3.4',
+// The req/res/next driver is the shared controller-driver helper (#2413) —
+// the pasted plain-closure copy this suite used to carry is retired; the
+// shared jest.fn res mock is assertion-compatible (the suite reads
+// res.statusCode / res.body).
+const { drive } = createDriver({
+  params: { repo_id: REPO },
+  user: { preferred_username: 'alice' },
+  extra: { ip: '1.2.3.4' },
   okfIsSuperAdmin: true
 });
-
-const fakeRes = () => {
-  const res = { statusCode: 0, body: undefined };
-  res.status = (c) => {
-    res.statusCode = c;
-    return res;
-  };
-  res.json = (b) => {
-    res.body = b;
-    return res;
-  };
-  return res;
-};
-
-async function drive(handler, over = {}) {
-  const req = fakeReq(over);
-  const res = fakeRes();
-  const next = jest.fn();
-  await handler(req, res, next);
-  return { req, res, next };
-}
 
 beforeEach(async () => {
   jest.clearAllMocks();
@@ -238,6 +220,18 @@ describe('access-controller.putAccess — the restriction toggle (6-1c)', () => 
 });
 
 describe('access-controller.grantAccess — the three shapes', () => {
+  // The repository's ACCESS VERSION, and the contract every access write
+  // carries: the version MOVES, and it is a non-empty string.
+  const version = async () => (await mockDb.collection('okf_repositories').document(REPO)).access_version;
+  const expectVersionMoved = async (before) => {
+    const after = await version();
+    expect(before).toEqual(expect.any(String));
+    expect(before.length).toBeGreaterThan(0);
+    expect(after).toEqual(expect.any(String));
+    expect(after.length).toBeGreaterThan(0);
+    expect(after).not.toBe(before);
+  };
+
   test('usernames[] grants found users and 404s only when NOTHING was granted', async () => {
     kc.findUserByUsername.mockImplementation(async (u) => (u === 'ghost' ? null : { id: 'u1', username: u }));
     const { res } = await drive(controller.grantAccess, {
@@ -260,6 +254,64 @@ describe('access-controller.grantAccess — the three shapes', () => {
     const { res } = await drive(controller.grantAccess, { body: { query: 'agri' } });
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ ok: true, granted: 1, failed: ['bad-one'], matched: 2 });
+  });
+
+  // #2498 — the ACCESS VERSION: the cross-replica stamp of the access
+  // state. A grant bumps it on the repository doc, so every replica's
+  // caches (the holders memo, the negative role cache) know the answer
+  // moved.
+  test('#2498 — a grant bumps the repository ACCESS VERSION', async () => {
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    // MOVEMENT, not PRESENCE: the other replica's caches compare the
+    // version they last saw with the one on the doc, so a stamp that
+    // never moves leaves every replica answering with the state before
+    // the write. Movement needs TWO versions to compare: the first grant
+    // is the baseline, the second the write under test.
+    const baseline = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(baseline.res.statusCode).toBe(200);
+    const before = await version();
+    const { res } = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(res.statusCode).toBe(200);
+    await expectVersionMoved(before);
+  });
+
+  test('#2498 — EVERY access write bumps a version that MOVES', async () => {
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    kc.userScopes.mockReturnValue([]);
+    kc.usersMatching.mockResolvedValue([{ id: 'u1', username: 'alice' }]);
+    kc.ensureRole.mockResolvedValue({ id: 'role-1', name: 'okf:t:' + REPO + ':read' });
+    kc.ensureGroup.mockResolvedValue({ id: 'g1', name: 'curators' });
+    kc.findGroupByName.mockResolvedValue({ id: 'g1', name: 'curators' });
+    const versions = [];
+    await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    versions.push(await version());
+    await drive(controller.grantAccess, { body: { query: 'agri' } });
+    versions.push(await version());
+    await drive(controller.revokeAccess, { body: { usernames: ['alice'] } });
+    versions.push(await version());
+    await drive(controller.grantGroupAccess, { body: { group: 'curators', level: 'read' } });
+    versions.push(await version());
+    await drive(controller.revokeGroupAccess, { body: { group: 'curators' } });
+    versions.push(await version());
+
+    expect(versions.every(Boolean)).toBe(true);
+    // Every write MOVES the version: a version that repeated would let the
+    // other replica's caches answer with the state before the write.
+    expect(new Set(versions).size).toBe(versions.length);
+  });
+
+  test('#2498 — a revoke bumps the ACCESS VERSION too', async () => {
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    kc.userScopes.mockReturnValue(['okf:t:' + REPO + ':admin']);
+    // The baseline is the version the GRANT left behind: comparing
+    // against a repository that carries no version yet (undefined) would
+    // be satisfied by a stamp that never moves.
+    const baseline = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(baseline.res.statusCode).toBe(200);
+    const before = await version();
+    const { res } = await drive(controller.revokeAccess, { body: { usernames: ['alice'] } });
+    expect(res.statusCode).toBe(200);
+    await expectVersionMoved(before);
   });
 
   test('an unconfigured facility is a 503 ACCESS_CONTROL_UNCONFIGURED', async () => {

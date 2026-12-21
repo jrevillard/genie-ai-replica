@@ -11,6 +11,7 @@
 // injection surface and the decision contracts at the factory boundary.
 
 const { createLifecycle, TRANSITIONS, ACTIONS, LifecycleError } = require('../../src/domain/lifecycle/service');
+const { createLifecycleStore } = require('../../src/adapters/arangodb/lifecycle-store');
 // (the keyed gate is a DOMAIN-INTERNAL import of the factory — the seam
 // asserts the factory surface, the real gate rides inside)
 
@@ -86,10 +87,9 @@ function make({ routes, repo, env, crawlTerminal = true, docMeta, docMetaError }
     }
   };
   const svc = createLifecycle({
-    getDb,
+    store: createLifecycleStore({ getDb }),
     logger,
     withSpan,
-    isArangoNotFound: (e) => e && e.errorNum === 404,
     isArangoLockTimeout: () => false,
     nowIso: () => '2026-12-18T00:00:00.000Z',
     now: (() => {

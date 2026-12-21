@@ -75,19 +75,19 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   default: { convertCrawlToOkf: jest.fn() }
 }));
 // The store binds okfRepoOps as the RAW module (ensureServices does
-// require('@/services/okfRepoOps') with no .default) — the fns must sit at
-// the top level of the factory, not under default.
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  default: { createRepo: jest.fn(), addConcept: jest.fn(), deleteConcept: jest.fn() },
-  createRepo: jest.fn(),
-  addConcept: jest.fn(),
-  deleteConcept: jest.fn(),
-  lifecycle: jest.fn(),
-  deleteRepo: jest.fn(),
-  importRepoZip: jest.fn(),
-  listVersions: jest.fn()
-}));
+// require('@/services/okfRepoOps') with no .default) — the factory's named
+// exports are what the actions reach.
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    createRepo: jest.fn(),
+    addConcept: jest.fn(),
+    deleteConcept: jest.fn(),
+    lifecycle: jest.fn(),
+    deleteRepo: jest.fn(),
+    importRepoZip: jest.fn(),
+    listVersions: jest.fn()
+  })
+);
 jest.mock('@/services/studioService', () => ({
   __esModule: true,
   default: { saveDraft: jest.fn(), getDraft: jest.fn() }
@@ -99,12 +99,19 @@ jest.mock('@/services/repoOkfService', () => ({
     update: jest.fn(),
     getMetrics: jest.fn(),
     reingestFailed: jest.fn(),
+    renameConcept: jest.fn(),
+    resplit: jest.fn(),
+    splitConcept: jest.fn(),
+    autocorrect: jest.fn(),
     scanConceptPii: jest.fn(),
     startRepoPiiScan: jest.fn(),
     getRepoPiiScan: jest.fn(),
     patchConcept: jest.fn(),
     patchConceptBody: jest.fn(),
     list: jest.fn(),
+    listConditional: jest.fn(),
+    dedupPrune: jest.fn(),
+    mintVersion: jest.fn(),
     listConcepts: jest.fn(),
     listVersions: jest.fn().mockResolvedValue([]),
     getValidation: jest.fn(),
@@ -127,10 +134,23 @@ jest.mock('@/services/frontmatterMerge', () => ({
   __esModule: true,
   mergeFrontmatterIntoIndexMarkdown: jest.fn((md) => md)
 }));
-jest.mock('gray-matter', () => ({
-  __esModule: true,
-  default: { stringify: (body) => `---\n---\n${body}` }
-}));
+jest.mock('gray-matter', () => {
+  // The real module is CALLABLE (parse) and carries .stringify: the callable
+  // half is what safeMatter's round-trip guard reads with.
+  const matter = (text) => {
+    const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
+    return { data: m ? require('js-yaml').load(m[1]) || {} : {}, content: m ? text.slice(m[0].length) : text };
+  };
+  // The real signature is (file, data) with file = {content, data}: a mock
+  // taking the body alone hides exactly the object-shape regression (#2008).
+  matter.stringify = (file, data) => {
+    const yaml = require('js-yaml')
+      .dump(data || {})
+      .trim();
+    return `---\n${yaml}\n---\n${typeof file === 'string' ? file : file.content}`;
+  };
+  return { __esModule: true, default: matter };
+});
 
 const headTestService = require('@/services/headTestService').default;
 const studioService = require('@/services/studioService').default;
@@ -145,6 +165,66 @@ describe('repo/lifecycle/version/validation pass-throughs', () => {
     expect(store.state.okf.reposById.a).toBeTruthy();
     repoOkfService.list.mockRejectedValueOnce(new Error('503'));
     expect(await store.dispatch('okf/fetchRepos', {})).toMatchObject({ ok: false, code: 'FETCH_FAILED' });
+  });
+
+  it('setError fallbacks author catalogue keys or nothing — never an English literal (#2880)', async () => {
+    // The store's own contract for authored messages: a fallback is an
+    // okf.labErrors.* key the consumer renders through translateLabError —
+    // the same key the wait overlay authors beside it. Where no catalogue
+    // entry exists, NO fallback is invented (a raw English literal in
+    // state.error is the debt; null is the module's "no error" value).
+    const store = buildStore();
+    repoOkfService.list.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/fetchRepos', {});
+    expect(store.state.okf.error).toBe('okf.labErrors.fetchReposFailed');
+    repoOkfService.listConditional.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/fetchReposIfChanged', {});
+    expect(store.state.okf.error).toBe('okf.labErrors.fetchReposFailed');
+    repoOkfService.dedupPrune.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/dedupPrune', { repoId: 'r1', group: 'g', keeper: 'k', prune: ['p'] });
+    expect(store.state.okf.error).toBe('okf.labErrors.dedupPruneFailed');
+    // Ops without a catalogue entry: messageless errors store null; real
+    // server messages stay verbatim (translateLabError passes them through).
+    repoOkfService.getMetrics.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/fetchRepoMetrics', 'r1');
+    expect(store.state.okf.error).toBeNull();
+    repoOkfService.mintVersion.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/mintVersion', { repoId: 'r1', body: {} });
+    expect(store.state.okf.error).toBeNull();
+    repoOkfService.mintVersion.mockRejectedValueOnce(new Error('gate'));
+    await store.dispatch('okf/mintVersion', { repoId: 'r1', body: {} });
+    expect(store.state.okf.error).toBe('gate');
+    // The ten remaining setError sites (#2892) follow the same shape: a
+    // messageless rejection stores null, never an English literal.
+    const cases = [
+      ['createFromCrawl', c2o.convertCrawlToOkf, { fileId: 'f1' }],
+      ['createRepo', okfRepoOps.createRepo, { name: 'repo' }],
+      ['createConcept', okfRepoOps.addConcept, { repoId: 'r1', title: 't' }],
+      ['renameConcept', repoOkfService.renameConcept, { repoId: 'r1', conceptId: 'c1', newName: 'n' }],
+      ['deleteConcept', okfRepoOps.deleteConcept, { repoId: 'r1', conceptId: 'c1' }],
+      ['reingestFailed', repoOkfService.reingestFailed, { repoId: 'r1' }],
+      ['saveFrontmatter', conceptService.get, { repoId: 'r1', shape: {} }],
+      ['resplitRepo', repoOkfService.resplit, { repoId: 'r1', mode: 'auto' }],
+      ['splitConcept', repoOkfService.splitConcept, { repoId: 'r1', conceptId: 'c1' }],
+      ['autocorrectRepo', repoOkfService.autocorrect, { repoId: 'r1' }]
+    ];
+    for (const [action, mock, payload] of cases) {
+      // Three proofs that the failure path ran, because any one alone has a
+      // hole: the sentinel shows the catch's setError overwrote it (except
+      // createFromCrawl, which clears it on entry before its try), the call
+      // count shows the service was reached, and `ok: false` shows the
+      // catch returned.
+      const before = mock.mock.calls.length;
+      store.commit('okf/setError', 'sentinel');
+      mock.mockRejectedValueOnce(new Error());
+      const res = await store.dispatch(`okf/${action}`, payload);
+      expect({
+        action,
+        calls: mock.mock.calls.length - before,
+        ok: res.ok,
+        error: store.state.okf.error
+      }).toEqual({ action, calls: 1, ok: false, error: null });
+    }
   });
 
   it('mintVersion passes through; failures map MINT_FAILED', async () => {
@@ -599,6 +679,17 @@ describe('PII actions', () => {
     });
     repoOkfService.startRepoPiiScan.mockResolvedValueOnce({ scan_key: 's1', status: 'running' });
     expect(await store.dispatch('okf/startRepoPiiScan', { repoId: 'r1' })).toMatchObject({ ok: true });
+    // #2794 — the error CODE is read from whichever shape the rejection
+    // carries: a raw axios error (the 401-retry path re-throws one) carries
+    // the body under `.response.data`, not `.data`.
+    repoOkfService.startRepoPiiScan.mockRejectedValueOnce({
+      response: { status: 409, data: { error: 'REPO_DRAINING' } }
+    });
+    expect(await store.dispatch('okf/startRepoPiiScan', { repoId: 'r1' })).toMatchObject({
+      ok: false,
+      code: 'REPO_DRAINING',
+      status: 409
+    });
     repoOkfService.getRepoPiiScan.mockResolvedValueOnce({ status: 'done' });
     expect(await store.dispatch('okf/getRepoPiiScan', { repoId: 'r1', scanKey: 's1' })).toMatchObject({ ok: true });
     const err = new Error('scan down');

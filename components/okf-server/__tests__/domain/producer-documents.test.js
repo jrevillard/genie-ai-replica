@@ -19,6 +19,7 @@ function fakeLogger() {
 const withSpan = async (name, fn) => fn({ setAttribute: jest.fn() });
 
 const FULL_STORE = {
+  probeConnection: async () => {},
   patchConversionReturningOld: async () => null,
   closeConversionIfOwned: async () => true,
   patchConversion: async () => {},
@@ -62,8 +63,7 @@ function makeDeps(over) {
     withSpan,
     config: { documentRepository: { url: 'http://doc-repo' } },
     maxSegmentsPerFile: 40,
-    maxFiles: 100,
-    getDb: async () => ({})
+    maxFiles: 100
   };
   return Object.assign(base, over);
 }

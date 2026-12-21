@@ -31,6 +31,20 @@
 // #2432 — pure PII-verdict helpers. The scan-run horizon lives beside
 // PII_RESCAN_MAX_MS (one ceiling, one home); the getter consumes it.
 const { isPiiScanRunLive } = require('@/components/okf/piiReview');
+// #2790 — the rejection-shape helpers live in the axios instance (the
+// module that manufactures the envelope); resolved once, like the other
+// pure helpers.
+const { httpErrorStatus, httpErrorBody } = require('@/adapters/http/axios-instance');
+
+// The PII scan actions share one failure envelope (#2794): the error CODE
+// rides whichever shape the rejection carries (the app envelope `.data`
+// or raw axios `.response.data`) — read both, through the helpers above.
+const piiScanFailure = (err) => ({
+  ok: false,
+  code: (err && (err.code || (httpErrorBody(err) || {}).error)) || 'RESCAN_FAILED',
+  status: httpErrorStatus(err),
+  error: err && err.message
+});
 
 const initialState = () => ({
   drafts: {},
@@ -176,6 +190,11 @@ function initialBrowserState() {
     // semantic); browserGo moves the index. Seeded with startConceptId on
     // open; cleared by every openBrowser reset.
     history: [],
+    // #2326: the pin each entry was visited with, index-parallel to
+    // `history` — the CITATION's version for the seeded entry, null for a
+    // free tree tap. The history hop replays the entry's pin: without it
+    // the hop re-reads unpinned and the drift verdict vanishes on Back.
+    historyBundleVersions: [],
     historyIndex: -1,
     // #2594 — sticky within a browser session: SOME content could not be
     // translated, so the dialog can say "showing the original" instead of
@@ -233,7 +252,7 @@ async function pollJob(p) {
  * so a rename touched each duplicate pair by hand and a miss drifted the
  * two families apart. The registry is the single owner; the locale tree
  * keeps exactly one leaf per key (localeConsistency's deep-key parity owns
- * the other 13 locales).
+ * the other 11 locales).
  *
  * ONE CODE, ONE KEY (#80928): the Lab's suite run used to answer the SAME
  * code RUN_FAILED the RAGAS run answers, with a DIFFERENT key — a consumer
@@ -265,7 +284,16 @@ const LAB_ERROR_KEYS = {
   generationFailed: 'okf.labErrors.generationFailed',
   explainTimeout: 'okf.labErrors.explainStillRunning',
   explainShortTimeout: 'okf.labErrors.explainStillRunningShort',
-  explainFailed: 'okf.labErrors.explainFailed'
+  explainFailed: 'okf.labErrors.explainFailed',
+  dedupNoJobId: 'okf.labErrors.dedupNoJobId',
+  dedupFailed: 'okf.labErrors.dedupFailed',
+  dedupJobVanished: 'okf.labErrors.dedupJobVanished',
+  dedupStillRunning: 'okf.labErrors.dedupStillRunning',
+  dedupJobNotVisible: 'okf.labErrors.dedupJobNotVisible',
+  fetchReposFailed: 'okf.labErrors.fetchReposFailed',
+  fetchConceptsFailed: 'okf.labErrors.fetchConceptsFailed',
+  dedupPruneFailed: 'okf.labErrors.dedupPruneFailed',
+  topicLinkStartFailed: 'okf.labErrors.topicLinkStartFailed'
 };
 
 const getters = {
@@ -465,7 +493,7 @@ const mutations = {
    * CITED concept (conceptId seeds the history) or REPO-LEVEL (no
    * conceptId — the Studio dashboard's Browse; the detail pane shows the
    * select hint and the history starts empty until the first visit). */
-  openBrowser(state, { repoId, conceptId } = {}) {
+  openBrowser(state, { repoId, conceptId, bundleVersion } = {}) {
     state.browser = {
       ...initialBrowserState(),
       visible: true,
@@ -473,6 +501,9 @@ const mutations = {
       startConceptId: conceptId || null,
       // The entry concept seeds the history (issue #1836 back/forward).
       history: conceptId ? [conceptId] : [],
+      // The seed entry carries the CITATION's version (#2326): the reader
+      // stepping back to it must get the same drift verdict the open gave.
+      historyBundleVersions: conceptId ? [bundleVersion || null] : [],
       historyIndex: conceptId ? 0 : -1
     };
   },
@@ -523,7 +554,10 @@ const mutations = {
     const b = state.browser;
     if (!conceptId || b.history[b.historyIndex] === conceptId) return;
     const history = b.history.slice(0, b.historyIndex + 1).concat(conceptId);
-    state.browser = { ...b, history, historyIndex: history.length - 1 };
+    // The visited entry is a FREE tree tap: no pin (null) — the reader
+    // browsing freely reads the repository as it is now (#2326).
+    const historyBundleVersions = b.historyBundleVersions.slice(0, b.historyIndex + 1).concat([null]);
+    state.browser = { ...b, history, historyBundleVersions, historyIndex: history.length - 1 };
   },
   /** #1836 — move along the existing history (delta -1 back / +1 forward),
    * clamped to the ends: a boundary call is a no-op, never a wrap. The
@@ -760,8 +794,8 @@ const actions = {
       wait.complete();
       return { ok: true, repos };
     } catch (err) {
-      commit('setError', err.message || 'fetchRepos failed');
-      wait.fail(err.message || 'fetchRepos failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchReposFailed);
+      wait.fail(err.message || LAB_ERROR_KEYS.fetchReposFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     }
   },
@@ -797,7 +831,7 @@ const actions = {
       commit('setReposByStage', laneFor(repos));
       return { ok: true, notModified: false, repos };
     } catch (err) {
-      commit('setError', err.message || 'fetchRepos failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchReposFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     }
   },
@@ -810,13 +844,17 @@ const actions = {
     } catch (err) {
       // ONLY a 404 means 'no concepts yet' — every other failure (5xx,
       // network) must surface, not masquerade as empty placeholders
-      // (review !622 round 10, #78748).
-      const status = err && (err.status || (err.response && err.response.status));
+      // (review !622 round 10, #78748). The rejection's shape is
+      // the axios instance's knowledge, read through its one helper (#2790).
+      const status = httpErrorStatus(err);
       if (status === 404) {
         commit('setRepoMetrics', { repoId, metrics: null });
         return { ok: true, metrics: null };
       }
-      commit('setError', err.message || 'fetchRepoMetrics failed');
+      // No catalogue entry for this op — NO fallback is invented: a
+      // messageless error stores null (the module's "no error" value), never
+      // an untranslated English literal (#2880).
+      commit('setError', err.message || null);
       return { ok: false, code: 'METRICS_FAILED', message: err.message };
     }
   },
@@ -825,7 +863,7 @@ const actions = {
     try {
       return await repoOkfService.mintVersion(repoId, body, actor);
     } catch (err) {
-      commit('setError', err.message || 'mintVersion failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'MINT_FAILED', message: err.message };
     }
   },
@@ -856,8 +894,9 @@ const actions = {
       // Nothing persisted locally on failure — the optimistic upsertRepo above
       // runs only AFTER a successful PUT (the old comment claimed otherwise,
       // review !622 round 10, #78749). Pass the real status through so the UI
-      // can tell 'endpoint missing' from 'labels rejected'.
-      const status = err && (err.status || (err.response && err.response.status));
+      // can tell 'endpoint missing' from 'labels rejected' (the shape is
+      // the axios instance's, read through its helper, #2790).
+      const status = httpErrorStatus(err);
       return {
         ok: false,
         code: status === 404 ? 'NOT_READY' : 'LABELS_FAILED',
@@ -929,7 +968,7 @@ const actions = {
       return { ok: true, repo };
     } catch (err) {
       const code = err && err.code ? err.code : 'CRAWL_TO_OKF_FAILED';
-      commit('setError', err.message || 'createFromCrawl failed');
+      commit('setError', err.message || null);
       return { ok: false, code, message: err.message };
     }
   },
@@ -997,7 +1036,7 @@ const actions = {
       pushRepoToDraft(this, commit, repo.repo_id);
       return { ok: true, repo };
     } catch (err) {
-      commit('setError', err.message || 'createRepo failed');
+      commit('setError', err.message || null);
       // Preserve the server's code (DUPLICATE_REPO etc.) — Entry's curated
       // refusal copy keys off it; a hardcoded CREATE_FAILED made the branch
       // unreachable (max-review F11, 2026-09-27).
@@ -1034,7 +1073,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true, ...result };
     } catch (err) {
-      commit('setError', err.message || 'createConcept failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'CREATE_FAILED', message: err.message };
     }
   },
@@ -1045,6 +1084,31 @@ const actions = {
    * poll until it answers done (the panel renders off the result envelope).
    * Never throws — the envelope carries the failure code. The whole scan
    * registers as ONE operation-wait entry.
+   *
+   * #2791 — the poll is the shared pollJob loop (this file's wrapper), not a
+   * private copy: the budget is expressed as the deadline the two arms
+   * describe (150 polls x 400 ms), the terminal-status vocabulary is the
+   * poller's ('failed' included), and the ONE deliberate divergence is the
+   * caller's `tolerate` predicate.
+   *
+   * #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
+   * lives in the shared store behind a registry, and the scan polls it
+   * across replicas. The dedup job mirrors its document ONCE at create (an
+   * unawaited write with no retry) and again only at the terminal settle —
+   * there is no running-state mirror — so a poll that lands on another
+   * replica answers "no such job" until that document exists, which can be
+   * the whole run when the create write was lost and the terminal one has
+   * not landed yet. Only the controller's typed DEDUP_JOB_NOT_FOUND 404 is
+   * tolerated; any other failure (a 404 for a missing route or a misroute,
+   * a 500) ends the scan at once. The rejection's shape (app envelope or
+   * raw axios error) is the axios-instance helpers' knowledge, read through
+   * its one helper (#2790).
+   *
+   * #2786 — the two ways to exhaust the budget are worded differently: a
+   * job that answered polls but never finished is STILL RUNNING; a job no
+   * poll ever saw (every poll was the tolerated 404) NEVER BECAME VISIBLE,
+   * and saying "still running" there would be a guess the scan cannot
+   * support.
    */
   async dedupAnalyze({ commit }, { repoId } = {}) {
     if (!repoId) return { ok: false, code: 'VALIDATION_ERROR' };
@@ -1052,32 +1116,64 @@ const actions = {
       label: 'Scanning for duplicate concepts',
       labelKey: 'okf.opwait.ops.dedupAnalyze'
     });
+    // The terminal mapping, shared by the start answer's pre-check and the
+    // poller's done arm so both speak ONE vocabulary.
+    const settle = (doc) => {
+      if (!doc) {
+        wait.fail(LAB_ERROR_KEYS.dedupJobVanished);
+        return { ok: false, code: 'DEDUP_FAILED', message: LAB_ERROR_KEYS.dedupJobVanished };
+      }
+      if (doc.status === 'done') {
+        wait.complete();
+        return { ok: true, ...(doc.result || {}), cached: !!doc.cached };
+      }
+      // 'error' is the service's own terminal failure; any other non-running,
+      // non-failed status has no meaning to report, so it fails the same way.
+      const error = doc.error || LAB_ERROR_KEYS.dedupFailed;
+      wait.fail(error);
+      return { ok: false, code: 'DEDUP_FAILED', message: error };
+    };
     try {
       const start = await repoOkfService.dedupAnalyze(repoId);
-      if (!start || !start.job_id) return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
-      let job = start;
-      for (let i = 0; i < 150; i += 1) {
-        if (job.status === 'done') {
-          wait.complete();
-          return { ok: true, ...(job.result || {}), cached: !!job.cached };
-        }
-        if (job.status === 'error') {
-          wait.fail(job.error || 'dedup analysis failed');
-          return { ok: false, code: 'DEDUP_FAILED', message: job.error };
-        }
-        await new Promise((r) => setTimeout(r, 400));
-        job = await repoOkfService.dedupPoll(repoId, start.job_id);
-        if (!job) {
-          wait.fail('dedup job vanished');
-          return { ok: false, code: 'DEDUP_FAILED', message: 'job vanished' };
-        }
+      if (!start || !start.job_id) {
+        wait.fail(LAB_ERROR_KEYS.dedupNoJobId);
+        return { ok: false, code: 'DEDUP_FAILED', message: LAB_ERROR_KEYS.dedupNoJobId };
       }
-      wait.fail('dedup analysis timed out');
-      return { ok: false, code: 'DEDUP_TIMEOUT', message: 'the analysis is still running' };
+      // The start answer is the job's live snapshot: a cache hit is already
+      // done and needs no poll at all.
+      if (start.status !== 'running') return settle(start);
+      let polledOnce = false;
+      // The scan's UI horizon: the old loop's 150-poll x 400 ms budget. It is
+      // the shared poller's WALL-CLOCK deadline now, so each round-trip counts
+      // against it too — one constant keeps the cadence and the budget in step.
+      const DEDUP_POLL_MS = 400;
+      const res = await pollJob({
+        fetchDoc: async () => {
+          const doc = await repoOkfService.dedupPoll(repoId, start.job_id);
+          if (doc) polledOnce = true;
+          return doc;
+        },
+        pollMs: DEDUP_POLL_MS,
+        deadlineMs: 150 * DEDUP_POLL_MS,
+        // a poll answering nothing is the vanished case, not a running one
+        isRunning: (doc) => !!doc && doc.status === 'running',
+        tolerate: (err) => httpErrorStatus(err) === 404 && (httpErrorBody(err) || {}).error === 'DEDUP_JOB_NOT_FOUND',
+        timeout: { code: 'DEDUP_TIMEOUT', message: LAB_ERROR_KEYS.dedupStillRunning },
+        failed: { code: 'DEDUP_FAILED', message: LAB_ERROR_KEYS.dedupFailed },
+        done: settle
+      });
+      if (res.ok) return res;
+      const out =
+        res.code === 'DEDUP_TIMEOUT' && !polledOnce
+          ? { ok: false, code: 'DEDUP_JOB_NOT_VISIBLE', message: LAB_ERROR_KEYS.dedupJobNotVisible }
+          : res;
+      wait.fail(out.message);
+      return out;
     } catch (err) {
-      commit('setError', err.message || 'dedupAnalyze failed');
-      wait.fail(err.message || 'dedupAnalyze failed');
-      return { ok: false, code: 'DEDUP_FAILED', message: err && err.message };
+      const message = (err && err.message) || LAB_ERROR_KEYS.dedupFailed;
+      commit('setError', message);
+      wait.fail(message);
+      return { ok: false, code: 'DEDUP_FAILED', message };
     }
   },
 
@@ -1097,12 +1193,12 @@ const actions = {
         await dispatch('fetchConcepts', repoId);
         wait.complete();
       } else {
-        wait.fail((out && out.message) || 'dedup prune failed');
+        wait.fail((out && out.message) || LAB_ERROR_KEYS.dedupPruneFailed);
       }
       return out;
     } catch (err) {
-      commit('setError', err.message || 'dedupPrune failed');
-      wait.fail(err.message || 'dedupPrune failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.dedupPruneFailed);
+      wait.fail(err.message || LAB_ERROR_KEYS.dedupPruneFailed);
       return {
         ok: false,
         code: (err && ((err.data && err.data.error) || err.code)) || 'DEDUP_PRUNE_FAILED',
@@ -1122,7 +1218,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true };
     } catch (err) {
-      commit('setError', err.message || 'renameConcept failed');
+      commit('setError', err.message || null);
       return {
         ok: false,
         code: (err && ((err.data && err.data.error) || err.code)) || 'RENAME_FAILED',
@@ -1139,7 +1235,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true };
     } catch (err) {
-      commit('setError', err.message || 'deleteConcept failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'DELETE_FAILED', message: err.message };
     }
   },
@@ -1171,7 +1267,7 @@ const actions = {
       if (repo) commit('upsertRepo', repo);
       return { ok: true, requeued: result.requeued || 0, conceptIds: result.concept_ids || [] };
     } catch (err) {
-      commit('setError', err.message || 'reingestFailed failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'REINGEST_FAILED', message: err.message };
     }
   },
@@ -1358,9 +1454,9 @@ const actions = {
         if (myGen === fetchGeneration) commit('setConceptsLoadProgress', null);
         return { ok: false, code: 'ABORTED', message: 'concept fetch cancelled' };
       }
-      commit('setError', err.message || 'fetchConcepts failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchConceptsFailed);
       commit('setConceptsLoadProgress', null);
-      wait.fail(err.message || 'fetchConcepts failed');
+      wait.fail(err.message || LAB_ERROR_KEYS.fetchConceptsFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     } finally {
       if (!stale()) commit('setConceptsLoading', false);
@@ -1525,7 +1621,7 @@ const actions = {
       commit('setFrontmatterEntry', { repoId, entry: { shape, dirty: false, savedAt: new Date() } });
       return { ok: true, step: 'done', yaml: yamlResult, doc: docResult };
     } catch (err) {
-      commit('setError', err.message || 'saveFrontmatter failed');
+      commit('setError', err.message || null);
       return {
         ok: false,
         code: err && err.code ? err.code : 'SAVE_FAILED',
@@ -1580,7 +1676,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true, ...summary };
     } catch (err) {
-      commit('setError', err.message || 'resplitRepo failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'RESPLIT_FAILED', message: err.message };
     }
   },
@@ -1599,7 +1695,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true, ...summary };
     } catch (err) {
-      commit('setError', err.message || 'splitConcept failed');
+      commit('setError', err.message || null);
       return {
         ok: false,
         code: (err && ((err.data && err.data.error) || err.code)) || 'SPLIT_FAILED',
@@ -1630,7 +1726,7 @@ const actions = {
       }
       return { ok: true, ...normalized };
     } catch (err) {
-      commit('setError', err.message || 'autocorrectRepo failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'AUTOCORRECT_FAILED', message: err.message };
     }
   },
@@ -1765,7 +1861,7 @@ const actions = {
       wait.complete();
       return { ok: true, result };
     } catch (err) {
-      wait.fail(err.message);
+      wait.fail(err.message || LAB_ERROR_KEYS.topicLinkStartFailed);
       return { ok: false, error: err.message };
     }
   },
@@ -1809,12 +1905,7 @@ const actions = {
       });
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 
@@ -1832,12 +1923,7 @@ const actions = {
       ctx.commit('repoPiiScanArmed', { repoId, scanKey: result && result.scan_key });
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 
@@ -1848,12 +1934,7 @@ const actions = {
       const result = await repoOkfService.getRepoPiiScan(repoId, scanKey);
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 
@@ -2369,10 +2450,10 @@ const actions = {
       // panel's own stop ran) — not a failure: the panel must not paint a
       // red banner for an intentional action (code review !1094 round 1).
       if (result && (result.ok || result.code === 'POLL_ABORTED')) wait.complete();
-      else wait.fail((result && result.message) || 'benchmark generation failed');
+      else wait.fail((result && result.message) || LAB_ERROR_KEYS.generationFailed);
       return result;
     } catch (err) {
-      if (wait) wait.fail(err.message);
+      if (wait) wait.fail(err.message || LAB_ERROR_KEYS.generationFailed);
       return {
         ok: false,
         code: (err && (err.code || (err.data && err.data.error))) || 'GENERATION_FAILED',
@@ -2928,14 +3009,20 @@ const actions = {
    * state is the invitation, and the history starts empty until the first
    * visit (the openBrowser mutation already handles a null seed).
    */
-  openConceptBrowser({ commit, dispatch }, { repoId, conceptId } = {}) {
+  openConceptBrowser({ commit, dispatch, state }, { repoId, conceptId, bundleVersion } = {}) {
     if (!repoId || (conceptId !== undefined && !conceptId)) return { ok: false, code: 'VALIDATION_ERROR' };
-    commit('openBrowser', { repoId, conceptId });
+    commit('openBrowser', { repoId, conceptId, bundleVersion });
     // Both runs own their stale guards independently; neither blocks the
     // other — the list is usable from the first committed page, the detail
     // pane as soon as the CAP-2 card lands.
     dispatch('fetchConceptTree', { repoId });
-    if (conceptId) dispatch('browserLoadConcept', { repoId, conceptId });
+    // The citation's version rides as the pin (#2113): the detail pane's
+    // read flags the drift when the repository moved past the citation.
+    // The SEED entry already carries the pin, so the load payload comes
+    // from the same helper the history hops use — one owner for the shape.
+    if (conceptId) {
+      dispatch('browserLoadConcept', historyEntryLoad(state.browser));
+    }
     return { ok: true };
   },
 
@@ -2980,12 +3067,9 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
-      let titleFailed = false;
-      try {
-        titleFailed = await translateBrowserRows(rows);
-      } catch {
-        titleFailed = true;
-      }
+      // The helper swallows its own throws into the flag (the swallow IS
+      // the flag) — no call-site guard.
+      const titleFailed = await translateBrowserRows(rows);
       if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : rows.length;
@@ -3025,12 +3109,9 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
-      let titleFailed = false;
-      try {
-        titleFailed = await translateBrowserRows(rows);
-      } catch {
-        titleFailed = true;
-      }
+      // The helper swallows its own throws into the flag (the swallow IS
+      // the flag) — no call-site guard.
+      const titleFailed = await translateBrowserRows(rows);
       if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : state.browser.concepts.length;
@@ -3052,7 +3133,7 @@ const actions = {
    * link or a generic error). A hop dispatched for a superseded repo is
    * dropped.
    */
-  async browserLoadConcept({ commit, state }, { repoId, conceptId } = {}) {
+  async browserLoadConcept({ commit, state }, { repoId, conceptId, bundleVersion } = {}) {
     if (!repoId || !conceptId) return { ok: false, code: 'VALIDATION_ERROR' };
     // The stale guards, spelled once: the ENTRY window is the repo
     // identity alone (this loader's JOB is to set the selection — the
@@ -3065,7 +3146,12 @@ const actions = {
     commit('setBrowserSelected', { conceptId, concept: null });
     commit('setBrowserSelectedLoading', true);
     try {
-      const meta = await documentOpener.fetchOkfConcept(repoId, conceptId);
+      const meta = bundleVersion
+        ? await documentOpener.fetchOkfConcept(repoId, conceptId, { bundleVersion })
+        : await documentOpener.fetchOkfConcept(repoId, conceptId);
+      // The stale guards, both rungs: a repo switch or a NEWER hop dispatched
+      // while this one was in flight supersedes it (the slower earlier fetch
+      // must not overwrite the newer selection).
       if (staleHop()) return { ok: false, code: 'STALE' };
       // #2594 — translate the card in place (title + body, in parallel)
       // before it lands; a failure keeps the English original. The helper
@@ -3100,7 +3186,12 @@ const actions = {
     if (!repoId || !conceptId) return { ok: false, code: 'VALIDATION_ERROR' };
     if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
     commit('browserVisit', conceptId);
-    return dispatch('browserLoadConcept', { repoId, conceptId });
+    // The visit's OWN entry decides the pin (#2326): a fresh free entry
+    // carries none (the reader browsing freely reads the repository as it
+    // is now), and a REPEAT of the current entry — the mutation no-ops
+    // then — keeps the entry's recorded pin, so re-tapping the cited row
+    // does not silently drop the drift verdict.
+    return dispatch('browserLoadConcept', historyEntryLoad(state.browser));
   },
 
   /** #1836 — one step BACK through the visited concepts; loads the entry's
@@ -3112,7 +3203,7 @@ const actions = {
     const b = state.browser;
     if (b.historyIndex <= 0) return { ok: false, code: 'BOUNDARY' };
     commit('browserGo', -1);
-    return dispatch('browserLoadConcept', { repoId: state.browser.repoId, conceptId: state.browser.selectedConceptId });
+    return dispatch('browserLoadConcept', historyEntryLoad(state.browser));
   },
 
   /** #1836 — one step FORWARD (after a back); boundary no-op. Reads the
@@ -3121,9 +3212,28 @@ const actions = {
     const b = state.browser;
     if (b.historyIndex >= b.history.length - 1) return { ok: false, code: 'BOUNDARY' };
     commit('browserGo', 1);
-    return dispatch('browserLoadConcept', { repoId: state.browser.repoId, conceptId: state.browser.selectedConceptId });
+    return dispatch('browserLoadConcept', historyEntryLoad(state.browser));
   }
 };
+
+/**
+ * The load payload of a HISTORY entry: the concept it names plus the pin
+ * it was visited with (#2326). The pin is the CITATION's version for a
+ * cited entry and undefined for a free tree tap — the free read stays
+ * unpinned (the reader browsing freely reads the repository as it is
+ * now), and the cited entry keeps the drift verdict the open gave it.
+ * The entry id reads from the history itself: every caller lands here
+ * AFTER its commit moved the index, so the current entry IS the concept
+ * to load. `browserLoadConcept` picks the fetch arity — a falsy pin
+ * yields the shipped two-argument read.
+ */
+function historyEntryLoad(browser) {
+  return {
+    repoId: browser.repoId,
+    conceptId: browser.history[browser.historyIndex],
+    bundleVersion: browser.historyBundleVersions?.[browser.historyIndex]
+  };
+}
 
 // Lazy require so the module loads in test environments without the services.
 let studioService;

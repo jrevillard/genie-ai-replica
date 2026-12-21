@@ -298,6 +298,9 @@ const Map<String, dynamic> arLocale = {
     "faq": "الأسئلة الشائعة",
     "faqTranslationUnavailable":
         "الترجمة غير متاحة — يتم عرض النص الأصلي بالإنجليزية.",
+    "okfConceptTruncated": "المعاينة مقطوعة — المستند أطول مما يمكن عرضه هنا.",
+    "okfSourceUnavailable": "هذا المصدر غير متاح للعرض.",
+    "documentOpenError": "تعذر فتح المستند",
     "tab": {
       "all": "كل المحادثات",
       "folders": "المجلدات",
@@ -1017,12 +1020,19 @@ const Map<String, dynamic> arLocale = {
     "fileReceived": "تم استلام الملف بنجاح.",
     "fileUploadError": "خطأ في رفع الملف.",
     "processingError": "خطأ في معالجة طلبك.",
+    "retry": "إعادة المحاولة",
+    "answerInterrupted": "تمت مقاطعة هذه الاستجابة وقد تكون غير مكتملة.",
     "unsupportedLanguage": 'هذه اللغة غير متاحة في هذا التثبيت.',
+    "nothingToSave":
+        "لا شيء للحفظ بعد — فشلت جميع الإجابات. أعد محاولة المحادثة أولاً.",
     "noResponse": "لم يتم تلقي أي رد.",
+    "streamTimeout": "لا يستجيب المساعد — انتهت مهلة الطلب.",
+    "streamingError": "تمت مقاطعة الاستجابة. يرجى المحاولة مرة أخرى.",
     "attachFile": "إرفاق ملف",
     "fileTooLarge": "الملف كبير جداً. الحجم الأقصى هو {maxSize}.",
     "saveChat": "حفظ المحادثة",
     "chatSaved": "تم حفظ المحادثة",
+    "saveWhileGenerating": "انتظر انتهاء الإجابة قبل الحفظ.",
     "chatTitle": "عنوان المحادثة",
     "chatTitlePlaceholder": "أدخل عنواناً لهذه المحادثة",
     "selectFolder": "اختر المجلد",
@@ -1071,6 +1081,37 @@ const Map<String, dynamic> arLocale = {
     "exportError": "فشل تصدير المحادثة. يرجى المحاولة مرة أخرى.",
     "thinking": "جيني يفكر...",
     "generating": "جاري إنشاء الاستجابة...",
+    "agentActivity": {
+      "working": "جارٍ العمل…",
+      "stepCompleted": "اكتملت الخطوة.",
+      "stepFailed": "فشلت إحدى الخطوات.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — مكتمل.",
+      "namedFailed": "{operation} — فشل.",
+      "verificationUnavailable": "تعذّر إكمال التحقق من صحة الإجابة.",
+      "verificationNotApplicable":
+          "لم تُصَغ أي إجابة مستندة إلى أدلة — التحقق غير منطبق.",
+      "verificationTranslationScope":
+          "غطّى التحقق الإجابة بلغتها الأصلية — لم يتم التحقق من الترجمة.",
+      "operations": {
+        "search_knowledge": {
+          "running": "جارٍ البحث في قاعدة المعرفة…",
+          "completed": "اكتمل البحث في قاعدة المعرفة.",
+          "failed": "فشل البحث في قاعدة المعرفة.",
+        },
+        "read_source": {
+          "running": "جارٍ قراءة المصدر…",
+          "completed": "تمت قراءة المصدر.",
+          "failed": "فشلت قراءة المصدر.",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "يحتاج المساعد إلى قرارك للمتابعة:",
+      "approve": "موافقة",
+      "decline": "رفض",
+      "decisionFailed": "تعذّر إرسال القرار. يُرجى المحاولة مرة أخرى.",
+    },
     "contextPrefix": "السياق:",
     "removeContext": "إزالة السياق",
     "dialogs": {
@@ -1172,6 +1213,8 @@ const Map<String, dynamic> arLocale = {
     "title": "استعراض المستودع",
     "currentNotice":
         "يعرض ما هو مفهرس الآن — وليس بالضرورة النسخة التي تم الاستشهاد بها.",
+    "versionDrift":
+        "أُعيد نشر هذا المفهوم بعد أن ورد في الاقتباس — أنت تقرأ الإصدار {served}، والاقتباس حمل {requested}.",
     "selectHint": "اختر مفهوما من الشجرة لقراءته هنا.",
     "showMore": "عرض المزيد",
     "back": "رجوع",

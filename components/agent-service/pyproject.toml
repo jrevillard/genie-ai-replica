@@ -1,0 +1,81 @@
+# pyproject.toml — agent-service
+# Ruff config mirrors the other Python components (target py311, line-length
+# 120, double quotes; E741 ignored for ML-style single-letter names). The
+# packaging model is declared once at [tool.setuptools] below.
+[project]
+name = "genie-ai-agent-service"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+# The pins match requirements-test.txt - the file the CI lane installs and the
+# one the licence audit covers. Two declarations of the same versions would
+# drift; an unpinned range here would drift from the audited tree silently.
+# The extra exists for a local `pip install -e ".[test]"` of the test deps
+# only; it does not carry the runtime tree (requirements.txt does).
+test = [
+    "pytest==9.1.1",
+    "pytest-timeout==2.4.0",
+    "httpx==0.28.1",
+    "pytestarch==5.1.1",
+    "networkx==3.6.1",
+    "deepagents==0.7.44",
+]
+# The pydantic-ai runtime's own dependency (the operator ruling of
+# 2026-12-03): pydantic-ai does NOT enter the base requirements.txt — the
+# dep lands in a per-variant lock (requirements-pydantic.txt, compiled from
+# the base tree plus this extra), and the base image's weight stays
+# untouched. The pin matches the one in requirements-pydantic.in: two
+# declarations of the same version would drift, so both name it.
+#
+# pydantic-ai-slim is the distribution that carries the `pydantic_ai`
+# package without the model-provider SDKs the full `pydantic-ai`
+# distribution drags in — the runtime drives the model through the core's
+# own bounded client and needs none of them.
+runtime-pydantic-ai = [
+    "pydantic-ai-slim==2.78.0",
+]
+# The deep-agents runtime's own dependency — the same per-variant ruling:
+# the dep lands in requirements-deep-agents.txt (compiled from the base tree
+# plus this extra), the base image's weight stays untouched. The pin matches
+# requirements-deep-agents.in; two declarations of one version drift unless
+# the lock gate checks them.
+runtime-deep-agents = [
+    "deepagents==0.7.44",
+]
+
+[tool.setuptools]
+# The component is not installed as a package: the image copies the runtime
+# files it needs (see the Dockerfile) and the CI lane installs
+# requirements-test.txt, which includes the runtime tree. The modules are
+# imported from the component directory, which is what the pytest
+# configuration below makes explicit.
+packages = []
+
+[tool.pytest.ini_options]
+# `pythonpath = ["."]` makes the suite resolve `capabilities` (and `app`,
+# `tracing`) whether it is started as `pytest tests/` or as
+# `python -m pytest tests/`.
+pythonpath = ["."]
+# A per-test timeout so a wedged defect (an await that never returns —
+# the awaited-persist class) fails one test red instead of hanging the
+# whole CI job. The signal method interrupts the awaited call in the
+# main thread and lets the suite continue; the thread method would end
+# the process (os._exit) after its stack dump. 60 s against the observed
+# slowest test (~1.2 s — the mock-scheduler subprocess boots): ~50x the
+# observed max, generous CI-variance headroom that still bounds a wedge
+# to one clean red minute.
+timeout = 60
+timeout_method = "signal"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM"]
+ignore = ["E402", "E741"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

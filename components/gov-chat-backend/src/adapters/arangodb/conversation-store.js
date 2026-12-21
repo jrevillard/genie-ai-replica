@@ -2,13 +2,30 @@
 // collection names and the document-id format; the chat-history service keeps
 // its logging and error policy.
 const { aql } = require('arangojs');
+const { literal } = require('arangojs/aql');
 const { documentKey } = require('./document-key');
-const { COLLECTIONS, QUERIES_COLLECTION } = require('./collections');
+const { COLLECTIONS } = require('./collections');
 const { drain } = require('./cursor');
 const { inTransaction } = require('./transaction');
-const { NotFoundError } = require('../../domain/errors');
+
 const { notFoundOr } = require('./absence');
+const { findQueryDocument } = require('./query-document');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
+
+// One visibility rule for a folder edge row, as a PURE AQL predicate (no
+// FILTER keyword): the archived gate always, the parent-scope gate when a
+// parentFolderId rides (undefined = no parent filter — the child-count
+// subqueries gate on archived alone). Every call site writes its own FILTER,
+// so a fragment can never smuggle a second one in.
+// `folderVar` is the AQL row variable the rule reads.
+function folderVisibilityPredicate(includeArchived, folderVar, parentFolderId) {
+  const v = literal(folderVar);
+  const archived = aql`(${includeArchived} ? true : (${v}.isArchived == false || ${v}.isArchived == null))`;
+  if (parentFolderId === undefined) {
+    return archived;
+  }
+  return aql`${archived} && (${parentFolderId} != null ? ${v}.parentFolderId == ${parentFolderId} : (${v}.parentFolderId == null || ${v}.parentFolderId == "" || !HAS(${v}, "parentFolderId")))`;
+}
 
 // The last message of a conversation, used by both list readers.
 // `convRef` is an AQL fragment naming the conversation key.
@@ -42,17 +59,6 @@ function createConversationStore({ getDb }) {
   const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
   const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
   const categoryDocId = (categoryId) => `serviceCategories/${documentKey(categoryId)}`;
-  // Only the queries/ prefix names the queries collection; a foreign prefix
-  // is a miss, never a lookup of another collection's key.
-  const queryDocKey = (queryId) => {
-    const key = documentKey(queryId);
-    // A prefixed id must name exactly this collection and one key: a copied
-    // edge id (queries/q1/messages/m2) must not resolve to m2.
-    if (typeof queryId === 'string' && queryId.includes('/') && queryId !== `queries/${key}`) {
-      throw new NotFoundError(`Query ${queryId} not found`);
-    }
-    return key;
-  };
   const all = (query) => drain(getDb(), query);
   // One existence idiom for every edge collection. The AQL must answer one
   // batch (LIMIT 1): inside a transaction step only the first arangojs call
@@ -124,6 +130,18 @@ function createConversationStore({ getDb }) {
               categoryLabel: doc.categoryLabel,
               score: doc.confidenceScore,
               createdAt: doc.createdAt,
+              // The okf-concept stable ids ride the read path too: the
+              // snapshot rows carry them (addMessage), and without this
+              // projection a restored conversation's sidebar could not tell a
+              // concept row from a document row (it would build the dead
+              // /api/files/<concept_id>/download URL). Absent (null) on
+              // legacy rows.
+              source: doc.source || null,
+              concept_id: doc.concept_id || null,
+              repo_id: doc.repo_id || null,
+              // Null-safe, mirroring the write side: only "absent" becomes
+              // null - a pinned bundle_version 0 must survive the read.
+              bundle_version: doc.bundle_version == null ? null : doc.bundle_version,
               documentName: doc.documentName || fileDoc.file_name || fileDoc.name || "Unknown Document",
               fileName: doc.fileName || fileDoc.file_name || fileDoc.name || "Unknown File",
               url: doc.url || fileDoc.source_url || fileDoc.url || null
@@ -327,7 +345,7 @@ function createConversationStore({ getDb }) {
             FILTER childEdge._from == ${userIdWithPrefix}
             LET childFolder = DOCUMENT(childEdge._to)
             FILTER childFolder != null
-            FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+            FILTER ${folderVisibilityPredicate(includeArchived, 'childFolder')}
             COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
             RETURN { parentFolderId, count }
         )
@@ -340,8 +358,7 @@ function createConversationStore({ getDb }) {
           // a phantom all-null row.
           FILTER folder != null
 
-          FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+          FILTER ${folderVisibilityPredicate(includeArchived, 'folder', parentFolderId)}
 
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
@@ -385,8 +402,9 @@ function createConversationStore({ getDb }) {
 
     async countUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
       const userIdWithPrefix = userDocId(userKey);
-      // The same visibility filters as findUserFolders, without the projection:
-      // the create route only needs the sibling count for the next order.
+      // The same visibility filters as findUserFolders (the shared fragment
+      // below), without the projection: the create route only needs the
+      // sibling count for the next order.
       const [count] = await all(aql`
         LET n = LENGTH(
           FOR edge IN userFolders
@@ -395,8 +413,7 @@ function createConversationStore({ getDb }) {
             LET folder = DOCUMENT(edge._to)
             FILTER folder != null
 
-            FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-            FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+            FILTER ${folderVisibilityPredicate(includeArchived, 'folder', parentFolderId)}
             RETURN 1
         )
         RETURN n
@@ -446,10 +463,24 @@ function createConversationStore({ getDb }) {
       return path;
     },
 
-    async findOriginatingQuery(messageId) {
+    async findMessageQueryOwner(messageId) {
+      // The owner gate: every candidate query's userId, never the full
+      // document. Deliberately unbounded (no LIMIT): the gate must see every
+      // edge before deciding, so its width follows the message's edge count.
       const cursor = await getDb().query(aql`
         ${queryLinkTraversal('messages/' + documentKey(messageId))}
+        RETURN q.userId
+      `);
+      return cursor.all();
+    },
 
+    async findOriginatingQuery(messageId, userId) {
+      // One document for the caller: the owner filter runs INSIDE the read,
+      // and LIMIT 1 bounds it to the row cursor.next() consumes.
+      const cursor = await getDb().query(aql`
+        ${queryLinkTraversal('messages/' + documentKey(messageId))}
+        FILTER q.userId == ${userId}
+        LIMIT 1
         RETURN {
           query: q,
           relationship: {
@@ -649,15 +680,10 @@ function createConversationStore({ getDb }) {
     },
 
     async findQuery(queryId) {
-      const key = queryDocKey(queryId);
-      try {
-        return await getDb().collection(QUERIES_COLLECTION).document(key);
-      } catch (error) {
-        // A missing document is the domain 404; a 404 for a missing collection
-        // or database is an infrastructure fault and stays a 500 (the shared
-        // predicate keeps 1203 out).
-        throw notFoundOr(error, `Query ${key} not found`);
-      }
+      // The id rule and the absence grading are the shared query-document
+      // helper's (document-key.js + query-document.js): one copy in the tool
+      // dir, this adapter included.
+      return findQueryDocument(getDb(), queryId);
     },
 
     async touchConversationStats(conversationId, snippet) {
@@ -777,7 +803,7 @@ function createConversationStore({ getDb }) {
             LET childFolderCount = LENGTH(
               FOR childFolder IN folders
                 FILTER childFolder.parentFolderId == folder._key
-                FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+                FILTER ${folderVisibilityPredicate(includeArchived, 'childFolder')}
                 RETURN 1
             )
 
@@ -843,6 +869,18 @@ function createConversationStore({ getDb }) {
       return edgeExists(aql`
         FOR edge IN userConversations
           FILTER edge._to == ${conversationDocId(conversationId)} AND edge._from == ${userDocId(userKey)}
+          LIMIT 1
+          RETURN 1
+      `);
+    },
+
+    async hasConversationOwnership(conversationId, userKey) {
+      // Owner-only (the #2441 rule): a shared (viewer/editor) edge gives
+      // ACCESS but not ownership, and the link route must not write a query
+      // edge into a conversation the caller merely participates in.
+      return edgeExists(aql`
+        FOR edge IN userConversations
+          FILTER edge._to == ${conversationDocId(conversationId)} AND edge._from == ${userDocId(userKey)} AND edge.role == 'owner'
           LIMIT 1
           RETURN 1
       `);
@@ -1214,6 +1252,76 @@ function createConversationStore({ getDb }) {
 
           await trx.step(() => conversations().remove(convKey));
           return messagesDeleted;
+        }
+      );
+    },
+
+    // ONE saved message leaves its conversation: the edges and rows that
+    // hang off it go with it, in the same transaction. The (conversation,
+    // message) pair is the guard — a message of another conversation is
+    // answered 0, never deleted.
+    async deleteMessageGraph(conversationId, messageId) {
+      const db = getDb();
+      const convKey = documentKey(conversationId);
+      const msgKey = documentKey(messageId);
+      const msgFullId = `messages/${msgKey}`;
+      return inTransaction(
+        db,
+        [COLLECTIONS.MESSAGES, COLLECTIONS.QUERY_MESSAGES, COLLECTIONS.CONVERSATION_FILES, COLLECTIONS.CONVERSATIONS],
+        async (trx) => {
+          // The (conversation, message) pair is the guard AND the removal, in
+          // one statement: a message of another conversation removes nothing.
+          const removed = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              FOR msg IN messages
+                FILTER msg._key == ${msgKey} AND msg.conversationId == ${convKey}
+                REMOVE msg IN messages
+                RETURN OLD._key
+            `);
+            return cursor.next();
+          });
+          if (!removed) return 0;
+
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN queryMessages
+                FILTER edge._to == ${msgFullId}
+                REMOVE edge IN queryMessages
+            `)
+          );
+          // The snapshot rows carry the message id as the service stored it
+          // (the bare key today); the full id stays accepted for a legacy row.
+          await trx.step(() =>
+            db.query(aql`
+              FOR doc IN conversationFiles
+                FILTER doc.messageId IN ${[msgKey, msgFullId]}
+                REMOVE doc IN conversationFiles
+            `)
+          );
+          // The stats projection follows the append: the count is
+          // decremented, and lastMessage is re-derived from the remaining
+          // messages so the preview and the search snippet cannot name a
+          // message that no longer exists. The remaining content is stored
+          // in FULL (the append's snippet rule lives in the service and is
+          // not duplicated here); the empty string is the no-message truth.
+          await trx.step(() =>
+            db.query(aql`
+              FOR doc IN conversations
+                FILTER doc._key == ${convKey}
+                LET lastContent = (
+                  FOR msg IN messages
+                    FILTER msg.conversationId == ${convKey}
+                    SORT msg.sequence DESC
+                    LIMIT 1
+                    RETURN msg.content
+                )
+                UPDATE doc WITH {
+                  messageCount: doc.messageCount > 0 ? doc.messageCount - 1 : 0,
+                  lastMessage: LENGTH(lastContent) > 0 ? lastContent[0] : ''
+                } IN conversations
+            `)
+          );
+          return 1;
         }
       );
     }

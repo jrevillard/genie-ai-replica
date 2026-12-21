@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 
-const { jsFiles, stripJsComments } = require('../validators/js-files');
+const { jsFiles, stripJsComments, toPosix } = require('../validators/js-files');
 const { withTree } = require('../validators/temp-tree');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -104,7 +104,12 @@ const WATCHED = [...jsFiles(E2E_ROOT), CONFIG_FILE];
  * definition, wherever it is.
  */
 const baseUrlReaders = (files) =>
-  files.filter((f) => READS_EDGE.test(stripJsComments(fs.readFileSync(f, 'utf8')))).map((f) => path.relative(ROOT, f));
+  files
+    .filter((f) => READS_EDGE.test(stripJsComments(fs.readFileSync(f, 'utf8'))))
+    // #2552 — POSIX spellings: the equality pins and the allowance entries
+    // are written with '/', and the native separators a Windows checkout
+    // answers would miss them.
+    .map((f) => toPosix(path.relative(ROOT, f)));
 
 /**
  * The spellings of the edge's read: the property
@@ -127,14 +132,14 @@ const offenders = (files, allowed = MOCK_ORIGINS) =>
     .filter((f) => path.resolve(f) !== path.resolve(DEFINING_MODULE))
     .filter((f) => {
       // The allowance an entry grants is scoped to its own file.
-      const rel = path.relative(ROOT, f);
+      const rel = toPosix(path.relative(ROOT, f));
       const allowedHere = allowed.filter((entry) => entry.file === rel).map((entry) => entry.origin);
       const origins = stripJsComments(fs.readFileSync(f, 'utf8')).match(LOCAL_ORIGIN) || [];
       // Every local origin the file names must be one the suite may
       // drive on purpose — in THIS file.
       return origins.some((origin) => !allowedHere.includes(origin));
     })
-    .map((f) => path.relative(ROOT, f));
+    .map((f) => toPosix(path.relative(ROOT, f)));
 
 describe('the e2e suite names the venue it was given, and names it once', () => {
   test("the suite's config is watched with the tree", () => {
@@ -162,7 +167,9 @@ describe('the e2e suite names the venue it was given, and names it once', () => 
       },
       (tree) => {
         const allowance = {
-          file: path.relative(ROOT, path.join(tree, 'allowed.spec.js')),
+          // #2552 — POSIX spelling: offenders() matches this against its
+          // own toPosix'd relative, so a native entry would miss on Windows.
+          file: toPosix(path.relative(ROOT, path.join(tree, 'allowed.spec.js'))),
           origin: 'https://127.0.0.1:8443'
         };
         const strays = offenders(jsFiles(tree), [allowance]).map((f) => path.basename(f));
@@ -186,7 +193,7 @@ describe('the e2e suite names the venue it was given, and names it once', () => 
     // The config is watched too: it is the suite's other owner of the
     // edge, and the gate counts the readers of the tree AND of the
     // config.
-    expect(baseUrlReaders(WATCHED)).toEqual([path.relative(ROOT, DEFINING_MODULE)]);
+    expect(baseUrlReaders(WATCHED)).toEqual([toPosix(path.relative(ROOT, DEFINING_MODULE))]);
   });
 
   test('every reader of the environment is reported, not only the first', () => {
@@ -277,7 +284,7 @@ describe('the e2e suite names the venue it was given, and names it once', () => 
         'lookalike-dash-label.spec.js': "await page.goto('https://localhost.-evil.x/');\n"
       },
       (tree) => {
-        const rel = (name) => path.relative(ROOT, path.join(tree, name));
+        const rel = (name) => toPosix(path.relative(ROOT, path.join(tree, name)));
         const strays = offenders(jsFiles(tree), [
           { file: rel('mock-idp.spec.js'), origin: 'http://127.0.0.1:9000' },
           { file: rel('mock-server.spec.js'), origin: 'http://localhost:8123' }

@@ -28,8 +28,9 @@ const { PORT_MEMBERS, DRAFTS_COLLECTION } = require('../../ports/studio-draft-st
 
 function createStudioDraftService(deps) {
   const { draftStore, isArangoNotFound, repositoryGetById, logger, withSpan, env, stampSweep, onDraftWritten } = deps;
-  // the clock: one read point, so a future injected clock has one home
-  const clockNow = () => new Date();
+  // the clock: one read point, injected by the composition root
+  const clockNow = deps.clockNow;
+  if (typeof clockNow !== 'function') throw new TypeError('studio-draft-service needs an injected clockNow');
   assertPort(draftStore, 'studio-draft-store', PORT_MEMBERS);
 
   // ---------- constants ----------

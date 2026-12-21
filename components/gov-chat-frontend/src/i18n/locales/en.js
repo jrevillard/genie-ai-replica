@@ -344,7 +344,8 @@ export default {
         error: 'Failed to run security scan',
         success: 'Security scan completed successfully',
         loading: 'Running security scan...',
-        refreshFailed: 'The scan completed, but refreshing its results failed'
+        refreshFailed: 'The scan completed, but refreshing its results failed',
+        skipped: 'Security scan skipped: {reason} — review via VL LogSQL instead.'
       },
       cancel: 'Cancel',
       save: 'Save Changes'
@@ -532,6 +533,10 @@ export default {
       ingest: 'Ingest',
       confirmIngestSelected: "Are you sure you want to ingest {'{'}count{'}'} selected file(s)?",
       ingestQueuedSuccess: "{'{'}count{'}'} file(s) have been queued for ingestion.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} file(s) queued for ingestion; {'{'}duplicates{'}'} already in flight.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} of {'{'}count{'}'} file(s) queued for ingestion; {'{'}duplicates{'}'} already in flight. Failed: {'{'}detail{'}'}",
       ingestQueuedError: 'An error occurred during the batch ingestion process.',
       ingestPartialFailure: "{'{'}successCount{'}'} of {'{'}count{'}'} ingested. Failed: {'{'}detail{'}'}",
       ingestAllFailed: "All {'{'}count{'}'} file(s) failed: {'{'}detail{'}'}",
@@ -1380,6 +1385,8 @@ export default {
       translationFallback: 'Some content could not be translated — showing the original.',
       title: 'Browse repository',
       currentNotice: 'Showing what is indexed now — not necessarily the version that was cited.',
+      versionDrift:
+        'This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.',
       filter: 'Filter concepts…',
       concepts: '{n} concepts',
       loading: 'Loading {done} of {total}…',
@@ -1402,6 +1409,41 @@ export default {
     chatUpdated: 'Conversation updated',
     savingConversation: 'Saving…',
     thinking: 'Thinking…',
+    agentActivity: {
+      working: 'Working…',
+      stepCompleted: 'Step completed.',
+      stepFailed: 'A step failed.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — completed.',
+      namedFailed: '{operation} — failed.',
+      verificationUnavailable: 'Response verification could not be completed.',
+      // The mechanical insufficiency pair (#2363): nothing was drafted from evidence —
+      // verification never applied, and the caption names that fact instead.
+      verificationNotApplicable: 'No evidence-based answer was drafted — verification not applicable.',
+      verificationTranslationScope:
+        'The verification covered the original-language answer — the translation was not verified.',
+      operations: {
+        search_knowledge: {
+          running: 'Searching knowledge…',
+          completed: 'Searched the knowledge base.',
+          failed: 'Searching the knowledge base failed.'
+        },
+        read_source: {
+          running: 'Reading source…',
+          completed: 'Read the source.',
+          failed: 'Reading the source failed.'
+        }
+      }
+    },
+    agentPause: {
+      title: 'Your decision is needed',
+      approve: 'Approve',
+      decline: 'Decline',
+      decisionFailed: 'The decision could not be delivered. Please try again.',
+      decisionInProgress: 'A decision is still being recorded — try again in a moment.'
+    },
     newChatTitle: 'Start New Chat',
     exportChat: 'Export Chat',
     exportFilename: 'File Name',
@@ -1559,6 +1601,7 @@ export default {
       viewError: 'Could not load file for viewing.',
       ingestSuccess: 'File has been successfully queued for ingestion.',
       ingestError: 'Failed to start ingestion process.',
+      ingestAlreadyRunning: 'This file is already being ingested.',
       retractSuccess: 'File has been retracted.',
       retractError: 'Failed to retract file.',
       deleteSuccess: 'File deleted successfully.',
@@ -1579,6 +1622,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Kill Crawl Task',
+      killCrawl: 'Are you sure you want to stop this crawling task? Partial data may be saved.',
       ingest: 'Are you sure you want to ingest this file? This will start the data processing pipeline.',
       retract: 'Are you sure you want to retract this file?',
       delete: 'Are you sure you want to permanently delete this file? This action cannot be undone.',
@@ -1792,7 +1836,16 @@ export default {
       runCancelled: 'Run cancelled by user',
       runStillExecuting: 'The run is still executing on the server.',
       generationStillServerSide: 'The generation is still running server-side.',
-      explainStillRunningShort: 'The explain is still running — reopen the Lab later; nothing was lost.'
+      explainStillRunningShort: 'The explain is still running — reopen the Lab later; nothing was lost.',
+      dedupNoJobId: 'The scan did not start — the server accepted the request but returned no job to track.',
+      dedupFailed: 'The de-duplication scan failed.',
+      dedupJobVanished: 'The de-duplication job disappeared before it answered.',
+      dedupStillRunning: 'The analysis is still running on the server — reopen the Studio later to see its result.',
+      dedupJobNotVisible: 'The analysis job never became visible — try again.',
+      fetchReposFailed: 'Fetching repositories failed.',
+      fetchConceptsFailed: 'Fetching concepts failed.',
+      dedupPruneFailed: 'The de-duplication prune failed.',
+      topicLinkStartFailed: 'Starting topic linking failed.'
     },
     models: {
       title: 'Model configurations',
@@ -2243,6 +2296,7 @@ export default {
         explainBusy: 'Explaining — the model is proposing forbidden tags…',
         addTag: 'Add to forbidden tags',
         suggestNone: 'No forbidden tag was suggested — review the query against the declared scope manually.',
+        explainNone: 'The explain ran and proposed no forbidden tags for this query.',
         added: 'Added to the forbidden tags — rebuild the head to apply them.',
         rebuildRerun: 'Rebuild head & re-run',
         savingTag: 'Saving the forbidden tag…',
@@ -2420,6 +2474,7 @@ export default {
         deleteCancel: 'Cancel',
         unnamedFallback: 'unnamed suite',
         bindingOpen: 'Minted for the deployment — no evaluation context',
+        batchEmpty: 'The explain ran and returned no advice for this suite run.',
         binding: 'Measured over “{name}” (v{version} · {repos} repositories)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -2449,6 +2504,8 @@ export default {
           'The suite is taking unusually long — it may still land in Saved suites; check there in a minute.',
         probe: 'Corpus test failed',
         suiteDelete: 'Could not delete the suite',
+        runTimeout:
+          'The run is taking unusually long — it keeps going server-side and will appear in the runs history; reopen this suite in a minute.',
         noFrontmatter:
           'This repository has no head tags yet — create tags in the Frontmatter panel (or use Suggest tags), then generate a suite.'
       },
@@ -2481,7 +2538,8 @@ export default {
         rowActionsTitle: 'Corpus-grounded flips — the corpus answers these "negatives": flip them to positives',
         flipToPositive: 'Flip to positive',
         ungroundedNote:
-          '{n} failing negative(s) have no corpus grounding and no safe tag lever — the competing repository must win them.'
+          '{n} failing negative(s) have no corpus grounding and no safe tag lever — the competing repository must win them.',
+        none: 'The advisor ran and recommended no tag changes for the recent runs.'
       },
       probe: {
         answerable: 'answerable',
@@ -3243,6 +3301,10 @@ export default {
       how: 'Fix: remove or reword it (e.g. to the role instead of the name), then save — the re-scan updates this list.',
       descFallback: 'Personal data was detected here (GDPR Art. 4(1) — relating to an identifiable person).',
       scanError: 'Scan unavailable',
+      voidLegacy:
+        'An earlier “Accept all” predates content pinning and suppresses nothing — its findings are flagged again below. Re-accept to make it durable.',
+      voidEdited:
+        'The content changed since the whole-concept “Accept all” — its acceptance no longer matches. Re-accept to make it durable.',
       type: {
         PERSON: 'Person name',
         LOCATION: 'Location',
@@ -3295,6 +3357,9 @@ export default {
         removedWord: 'removed',
         wholeFile: 'Entire file body redacted'
       }
+    },
+    publish: {
+      piiScanError: 'The scanner is unreachable — publishing stays blocked (fail-closed) until a scan succeeds.'
     },
     editor: {
       resizeMeta: 'Drag to resize the metadata pane',
@@ -3366,6 +3431,8 @@ export default {
         sheetApplyCoversAll: 'Apply fixes covers all of them.',
         sheetShowMore: 'Show more',
         sheetFilter: 'Filter by concept id',
+        staleAfterTip:
+          'stale_after is the freshness date and must be written YYYY-MM-DD. Values in another date format are normalized on apply; values that are not dates at all are cleared. Nothing else in the page changes.',
         applySummary: 'Applied {n} fix(es).',
         applyFailed: 'Applied {n} fix(es) — {f} concept(s) FAILED. Click "Apply fixes" to retry.',
         failuresMore: 'and {n} more',
@@ -3398,6 +3465,7 @@ export default {
         scanning: 'Scanning the repository for duplicates…',
         empty: 'No duplicate groups found.',
         partial: 'The near-duplicate scan hit its comparison cap — these groups may be partial.',
+        loadPartial: 'The scan did not cover every row of the repository — some rows were never checked.',
         exact: 'Exact duplicate',
         near: 'Near duplicate',
         keeper: 'Keeper',
@@ -4152,6 +4220,8 @@ export default {
         clonePh: 'Select the repository to clone from',
         cloning: 'Cloning topics into this repository…',
         cloneNeed: 'Pick the repository to clone from first.',
+        cloneTip:
+          'Cloning copies the topics AND their labels into your new repository — nothing is ingested; the clone is a normal draft you can edit freely. Only repositories that are not yet serving can be cloned.',
         cloneBusy: 'The previous repository is still being removed — go Back and Continue again in a moment.',
         cloneFailed: 'The clone failed — try again.'
       },
@@ -4300,6 +4370,8 @@ export default {
         topicsOk: 'Topics reviewed',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Frontmatter tags not approved — the LLM can draft them in Curate, then approve before publishing.',
         noTopics: 'No topics yet — go back to Curate to produce or write them.',
         frozen: 'This repository is serving — a read-only summary here. Open the Editor to manage versions or retract.',
         ritual:
@@ -4425,6 +4497,8 @@ export default {
     },
     validation: {
       healthAria: 'Health: {pct} percent, {n} issue(s)',
+      healthAriaPartial: 'Health: {pct} percent, {n} issue(s) — {clause}',
+      healthPartial: 'Health: not established — {clause}',
       frozen: 'Content frozen at {v} — read-only preview. Retract the serving version to make changes.',
       none: 'None',
       expertHint: 'Switch to Expert mode to see raw validation JSON, filter by severity, and override checks.',
@@ -4434,6 +4508,11 @@ export default {
         ok: 'Looks good. Nothing to fix.'
       },
       summary: '{clean} clean · {warnings} needs review · {blockers} blocking',
+      summaryPartial: '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}',
+      summaryIndexFailed: ' · {n} page(s) failed to index',
+      partialCauseNearDup: 'the near-duplicate check was partial, so near-duplicate issues may be missing',
+      partialCauseLoad: "the report read only some of the repository's rows, so the counts cover those rows only",
+      partialClauseBoth: '{load}, and {nearDup}',
       formatter: {
         notReady: 'Formatter lands in Story 4.2b.'
       },
@@ -4443,6 +4522,12 @@ export default {
       piiTitle: 'Personal data — review each flagged concept',
       loading: 'Checking the repository…',
       loadFailed: 'Could not load the validation report.',
+      loadPartial: 'The validation report did not cover every row of the repository — some rows were never checked.',
+      loadGrade: 'It covered {covered} of {eligible} row(s).',
+      loadCauseRowsMissing:
+        'Some eligible rows were never read — a row that appeared while the report was running is covered by a later report, but a row whose concept id is missing stays uncovered until it is given one.',
+      loadCauseDuplicateIds:
+        'The repository holds more rows than the walk read — two rows share one concept id, and only a curator can clear the duplicate.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
@@ -4522,7 +4607,8 @@ export default {
         citation:
           'Pages cite documents in their metadata but nothing links them to the Sources page — so citations never reach the graph and cannot be walked or cited at answer time. Fix: one click wires every citing page.',
         index_failed:
-          'The page was imported but its search-index build failed — it cannot be retrieved until it re-indexes. Saving the page in the editor retries the build.'
+          'The page was imported but its search-index build failed — it cannot be retrieved until it re-indexes. Saving the page in the editor retries the build.',
+        list: 'This is everything that would weaken answers once the repository serves: frontmatter that misses the spec, pages no other page links to (graph retrieval cannot relate them), near-identical pages (search returns the same material repeatedly), citations that are not linked (they never reach the graph), and pages whose index build failed. Each row says what is wrong and how to fix it.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -4601,6 +4687,15 @@ export default {
       suggestingElapsed: 'Curating… {s}s',
       suggestEmpty: 'The LLM returned no tags. Try again after the corpus grows.',
       suggestCoverage: 'Derived from {sampled} of {total} concepts across {labels} knowledge-hierarchy labels.',
+      suggestValidationSkipped: '{count} tags skipped',
+      suggestValidationReasonTruncated: 'sample truncated',
+      suggestValidationReasonBudget: 'validation time budget exhausted',
+      suggestValidationReasonPartial: 'incomplete answer',
+      suggestValidationReasonParse: 'unreadable answer',
+      suggestValidationReasonError: 'validation error',
+      suggestValidationReasonWindowTooSmall: 'model window too small for the sample',
+      suggestValidationReasonWindowUnknown: 'model context window unknown',
+      suggestValidationIssues: 'Validation flagged issues in the suggested tags — review them before saving.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'LLM suggestion — remove to dismiss.',
       removeTag: 'Remove tag',

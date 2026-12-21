@@ -63,7 +63,7 @@ Stages 4-6 run inside the dataprep service
 |---|---|---|
 | `LABEL_SELECTOR_SYSTEM_PROMPT` | built-in | System prompt for the labelling LLM. Override in `.env`. |
 | `DATAPREP_LLM_LABEL_BATCH_SIZE` | 4 | Chunks per LLM labelling call (one call returns `{"0": [...], "1": [...]}`). |
-| `DATAPREP_LLM_TEMPERATURE` | 0.0 | Sampling temperature for the labelling call. `0` for deterministic output. |
+| `DATAPREP_LLM_TEMPERATURE` | 0.0 | Sampling temperature for the labelling and context-generation calls. `0` for deterministic output. |
 | `DATAPREP_MAX_CONCURRENT_BATCHES` | 20 | Concurrent in-flight batches — the labelling and context-generation phases each cap their own at this many; the graph phase shares one module-level gate sized by it across every ingest. |
 | `CONTEXTUAL_LABEL_RAW` | `true` | Decouple labelling from context: label the raw chunk, embed the contextualised text. |
 | `CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | Generate the per-chunk (or per-doc) context prefix. |

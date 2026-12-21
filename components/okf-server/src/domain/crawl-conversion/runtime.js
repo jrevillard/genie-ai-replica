@@ -86,6 +86,20 @@ function createConversionRuntime({ env, logger }) {
     return true;
   }
 
+  /** Release the latch when a sweep FAILED: the strands are still there and
+   * the next start must retry them (#2520). */
+  function releaseSweep() {
+    swept = false;
+  }
+
+  /** The repositories this process holds a conversion reservation on (the
+   * crawl and documents paths) - the domain's lease scope reads this. An
+   * ARRAY: a Map iterator is always truthy, so a truthiness gate over it
+   * would never see the empty set. */
+  function heldRuns() {
+    return [...live.keys()];
+  }
+
   function slotStats() {
     return { running, max: MAX_CONCURRENT, waiting: waiting.length };
   }
@@ -99,6 +113,8 @@ function createConversionRuntime({ env, logger }) {
     releaseSlot,
     slotStats,
     claimSweep,
+    releaseSweep,
+    heldRuns,
     maxSourceBytes: maxSourceBytesFromEnv
   };
 }

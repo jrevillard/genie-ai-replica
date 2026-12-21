@@ -269,7 +269,8 @@ describe('POST /api/weather', () => {
 
     const response = await authPost('/api/weather', { latitude: 0, longitude: 0 });
     expect(response.status).toBe(500);
-    expect(response.body.message).toContain('Weather API unavailable');
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('should return 503 when service throws a typed upstream-unavailable error', async () => {

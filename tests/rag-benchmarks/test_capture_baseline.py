@@ -162,7 +162,7 @@ def test_snapshot_resolved_env_distinguishes_missing_vs_unresolved(monkeypatch):
             return "RERANKER_TOP_N=3\nRERANKING_STRATEGY=slice\n"
         raise RuntimeError("exec failed")
 
-    monkeypatch.setattr(cb, "_docker_exec", fake_exec)
+    monkeypatch.setattr(cb, "_exec", fake_exec)
     r = cb.snapshot_resolved_env(containers)
     assert r["values"] == {"RERANKER_TOP_N": "3", "RERANKING_STRATEGY": "slice"}
     assert "RERANKER_MODEL_ID" in r["missing"]  # reranker exec failed
@@ -181,7 +181,7 @@ def test_snapshot_resolved_env_records_multi_service_conflicts(monkeypatch):
             return "RERANKER_TOP_N=3\nRERANKING_STRATEGY=slice\n"
         return "RERANKER_TOP_N=5\nRERANKER_MODEL_ID=bge-reranker-v2-m3\n"
 
-    monkeypatch.setattr(cb, "_docker_exec", fake_exec)
+    monkeypatch.setattr(cb, "_exec", fake_exec)
     r = cb.snapshot_resolved_env(containers)
     assert r["values"]["RERANKER_TOP_N"] == "5"  # last service wins, but...
     assert "RERANKER_TOP_N" in r["conflicts"]  # ...the conflict is recorded, not hidden
@@ -245,6 +245,7 @@ def _canned_anchor_report(seed, run_index):
             "retrieval_recall": 0.95,
         },
         "n_missed_traces": 0,
+        "n_unmapped_chunk_keys": 0,
     }
 
 
@@ -287,6 +288,20 @@ def test_capture_anchor_different_seed_changes_result(monkeypatch):
     # Different seeds MUST produce different results — a seed that is never
     # threaded to the harness would make the whole "determinism" suite vacuous.
     assert a["per_run"][0]["aggregate"] != b["per_run"][0]["aggregate"]
+
+
+def test_capture_anchor_refuses_report_missing_a_counter(monkeypatch):
+    # The writer states both counters; a report missing one says nothing about
+    # what it measured. The baseline MUST refuse it — a zero the report never
+    # stated is a partial measurement in disguise, not a measured zero.
+    def fake_run(gold, out, seed, env_extra=None):
+        report = _canned_anchor_report(seed, 1)
+        del report["n_unmapped_chunk_keys"]
+        return report
+
+    monkeypatch.setattr(cb, "_run_anchor_eval", fake_run)
+    with pytest.raises(RuntimeError, match="n_unmapped_chunk_keys"):
+        cb.capture_anchor(runs=1, gold=cb.Path("gold.json"), out_dir=cb.Path("/tmp/z1"), seed=1)
 
 
 def _artifact_kw(anchor=None):

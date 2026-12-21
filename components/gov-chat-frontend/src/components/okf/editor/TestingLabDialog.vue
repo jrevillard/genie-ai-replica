@@ -167,12 +167,7 @@
              headless mount gets the dedicated variant paragraph instead,
              which already names the Editor handoff. -->
         <span v-if="readOnly && head" class="okf-headtest__ro-hint">
-          {{
-            translate(
-              'okf.testingLab.readOnlyHint',
-              'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
-            )
-          }}
+          {{ readOnlyHintText }}
         </span>
         <div v-if="!readOnly" class="okf-headtest__pane-actions">
           <DsButton variant="secondary" small :disabled="busy" @click="onRebuild">
@@ -1133,12 +1128,7 @@
                tags suppress the repo's own subject). Hidden in the wizard
                (readOnly — the fix writes tags). -->
           <span v-if="readOnly && hasExplainableFailures" class="okf-headtest__ro-hint">
-            {{
-              translate(
-                'okf.testingLab.readOnlyHint',
-                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
-              )
-            }}
+            {{ readOnlyHintText }}
           </span>
           <div v-if="!readOnly && hasExplainableFailures" class="okf-headtest__pane-actions">
             <DsButton
@@ -1170,12 +1160,7 @@
                recent runs, simulated against the gate before anything is
                recommended. Independent of the per-run batch advice. -->
           <span v-if="readOnly" class="okf-headtest__ro-hint">
-            {{
-              translate(
-                'okf.testingLab.readOnlyHint',
-                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
-              )
-            }}
+            {{ readOnlyHintText }}
           </span>
           <div v-if="!readOnly" class="okf-headtest__pane-actions">
             <DsButton variant="secondary" small :disabled="busy !== null || advisorLoading" @click="onRecommend">
@@ -2154,7 +2139,13 @@
 <script>
 import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
-import { translateLabError, isLabelsStale, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
+import {
+  translateLabError,
+  isLabelsStale,
+  labOutcomeText,
+  pairingReasonText,
+  timedDispatch
+} from '../../../services/okfRepoOps';
 import { toEpochMs } from '../piiReview.js';
 import { fieldsOf as fieldsOfShared } from './frontmatterFields';
 import { saveBlob } from '../../../utils/fileDownload';
@@ -2347,6 +2338,15 @@ export default {
     };
   },
   computed: {
+    /** The three read-only hint spans share one text: the i18n key and its
+     * long fallback live once (the spans vary only in their v-if). */
+    readOnlyHintText() {
+      return this.translate(
+        'okf.testingLab.readOnlyHint',
+        'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+      );
+    },
+
     /** 1-8g-x: what the run bar says. The phase comes from the server, so the
      * label names the actual stage ("scoring routes" / "checking the corpus")
      * instead of a generic spinner caption. */
@@ -3641,14 +3641,19 @@ export default {
       if (!tags.length || this.busy !== null) return;
       this.busy = 'save-tag';
       this.error = '';
-      const t0 = Date.now();
-      const res = await this.$store.dispatch('okf/saveFrontmatter', {
-        repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape(tags),
-        ledgerMeta: { rationale, run_key: this.ledgerRunKey() }
-      });
+      const res = await timedDispatch(
+        this.$store,
+        'okf/saveFrontmatter',
+        {
+          repoId: this.repo.repo_id,
+          shape: this.buildFrontmatterShape(tags),
+          ledgerMeta: { rationale, run_key: this.ledgerRunKey() }
+        },
+        rationale + '-save',
+        this.legTiming,
+        tags.length > 1 ? { tags: tags.length } : undefined
+      );
       if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
-      this.legTiming(rationale + '-save', t0, tags.length > 1 ? { tags: tags.length } : undefined);
       this.busy = null;
       if (!res || !res.ok) {
         this.error =
@@ -3685,13 +3690,18 @@ export default {
       if (!tag || !pair || !pair.by_repo || this.isRivalTaught(pair.by_repo, tag) || this.busy !== null) return;
       this.busy = 'advisor-apply';
       this.error = '';
-      const t0 = Date.now();
-      const res = await this.$store.dispatch('okf/applyForbiddenToRepo', {
-        ledgerMeta: { rationale: 'teach-rival', run_key: this.ledgerRunKey() },
-        repoId: pair.by_repo,
-        tags: [tag]
-      });
-      this.legTiming('rival-tag-save', t0, { rival: pair.by_repo });
+      const res = await timedDispatch(
+        this.$store,
+        'okf/applyForbiddenToRepo',
+        {
+          ledgerMeta: { rationale: 'teach-rival', run_key: this.ledgerRunKey() },
+          repoId: pair.by_repo,
+          tags: [tag]
+        },
+        'rival-tag-save',
+        this.legTiming,
+        { rival: pair.by_repo }
+      );
       this.busy = null;
       if (!res || !res.ok) {
         this.error =
@@ -3845,13 +3855,19 @@ export default {
       // in the error strip; the re-run runs inline, not via guard chains.
       this.busy = 'advisor-apply';
       this.error = '';
-      const t0 = Date.now();
-      const save = await this.$store.dispatch('okf/saveFrontmatter', {
-        repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape(addTags, removeTags),
-        ledgerMeta: { rationale: 'advisor-apply', run_key: this.ledgerRunKey() }
-      });
-      this.legTiming('advisor-save', t0, { add: addTags.length, remove: removeTags.length });
+      const totalStart = Date.now(); // advisor-total spans save + rebuild + re-run
+      const save = await timedDispatch(
+        this.$store,
+        'okf/saveFrontmatter',
+        {
+          repoId: this.repo.repo_id,
+          shape: this.buildFrontmatterShape(addTags, removeTags),
+          ledgerMeta: { rationale: 'advisor-apply', run_key: this.ledgerRunKey() }
+        },
+        'advisor-save',
+        this.legTiming,
+        { add: addTags.length, remove: removeTags.length }
+      );
       if (!save || !save.ok) {
         this.busy = null;
         this.error =
@@ -3864,9 +3880,13 @@ export default {
       this.advisorExtraRemove = [];
       this.advisorNarrowPairs = [];
       this.$emit('changed', { frontmatter: true });
-      const t1 = Date.now();
-      const reb = await this.$store.dispatch('okf/headRebuild', { repoId: this.repo.repo_id });
-      this.legTiming('advisor-rebuild', t1);
+      const reb = await timedDispatch(
+        this.$store,
+        'okf/headRebuild',
+        { repoId: this.repo.repo_id },
+        'advisor-rebuild',
+        this.legTiming
+      );
       if (!reb || !reb.ok) {
         this.busy = null;
         this.error =
@@ -3886,17 +3906,21 @@ export default {
         );
         return;
       }
-      const t2 = Date.now();
-      const res = await this.$store.dispatch('okf/headSuiteRun', {
-        repoId: this.repo.repo_id,
-        suiteKey: this.suite.suite_key,
-        // #2061 phase 4: the re-run names the suite's OWN context too —
-        // the advisor path used to post none, so a context-bound suite's
-        // re-run was refused 409 CROSS_CONTEXT_BLOCKED every time.
-        contextId: this.suiteContextIdFor(this.suite)
-      });
-      this.legTiming('advisor-rerun', t2);
-      this.legTiming('advisor-total', t0);
+      const res = await timedDispatch(
+        this.$store,
+        'okf/headSuiteRun',
+        {
+          repoId: this.repo.repo_id,
+          suiteKey: this.suite.suite_key,
+          // #2061 phase 4: the re-run names the suite's OWN context too —
+          // the advisor path used to post none, so a context-bound suite's
+          // re-run was refused 409 CROSS_CONTEXT_BLOCKED every time.
+          contextId: this.suiteContextIdFor(this.suite)
+        },
+        'advisor-rerun',
+        this.legTiming
+      );
+      this.legTiming('advisor-total', totalStart);
       this.busy = null;
       if (!res || !res.ok) {
         this.error =
@@ -4170,16 +4194,21 @@ export default {
         this.lastRunSummary && this.lastRunSuiteKey === suiteKey
           ? { passed: this.lastRunSummary.positive_passed, total: this.lastRunSummary.positive_total }
           : null;
-      const t0 = Date.now();
-      const res = await this.$store.dispatch('okf/headSuiteRun', {
-        repoId: this.repo.repo_id,
-        suiteKey,
-        // #2061 phase 4 (E-5): the run names the context it measures over —
-        // the suite's OWN binding. Without it the server refuses a bound
-        // suite as "cross-context" (the deployment is not the context).
-        contextId: this.suiteContextIdFor(this.suite)
-      });
-      this.legTiming('suite-run', t0, { suite: suiteKey });
+      const res = await timedDispatch(
+        this.$store,
+        'okf/headSuiteRun',
+        {
+          repoId: this.repo.repo_id,
+          suiteKey,
+          // #2061 phase 4 (E-5): the run names the context it measures over —
+          // the suite's OWN binding. Without it the server refuses a bound
+          // suite as "cross-context" (the deployment is not the context).
+          contextId: this.suiteContextIdFor(this.suite)
+        },
+        'suite-run',
+        this.legTiming,
+        { suite: suiteKey }
+      );
       if (!res.ok) {
         this.busy = null;
         this.error = res.message || this.translate('okf.testingLab.error.run', 'Suite run failed');
@@ -4372,9 +4401,13 @@ export default {
       }
       this.busy = 'rebuild-rerun';
       this.error = '';
-      const t0 = Date.now();
-      const reb = await this.$store.dispatch('okf/headRebuild', { repoId: this.repo.repo_id });
-      this.legTiming('rebuild-rerun-rebuild', t0);
+      const reb = await timedDispatch(
+        this.$store,
+        'okf/headRebuild',
+        { repoId: this.repo.repo_id },
+        'rebuild-rerun-rebuild',
+        this.legTiming
+      );
       this.busy = null;
       if (!reb.ok) {
         this.error = reb.message || this.translate('okf.testingLab.error.rebuild', 'Head rebuild failed');

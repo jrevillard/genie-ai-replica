@@ -111,3 +111,68 @@ URL at a single internal mirror.
       fi
       chmod +x /tools/bin/kubectl
 {{- end -}}
+
+{{- /*
+  waitForArangoInitContainer — the initContainer that waits for ArangoDB to
+  answer before a migration Job connects. Helm's --wait tracks BUILT-IN
+  kinds only (the ArangoDeployment is a custom resource), so a hook can
+  start while ArangoDB is still bootstrapping; the migration script
+  connects with no retry, and a failed hook aborts the install with a
+  message pointing nowhere near the cause. Renders ONLY the initContainers
+  entry (the caller owns the `initContainers:` key). All three migrate
+  Jobs (db-migrations, run-store-migrations and provision-service-users)
+  include it: one copy of the probe, whose busybox userinfo decoding and
+  escape order were hard-won.
+*/}}
+{{- define "genieai-umbrella.waitForArangoInitContainer" -}}
+- name: wait-for-arango
+  {{- /* busybox — see the toolingImage helper for why not curlimages/curl. */}}
+  image: {{ include "genieai-umbrella.toolingImage" . }}
+  imagePullPolicy: IfNotPresent
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  env:
+    # The probe must present the same credentials the migration run itself
+    # uses: an auth-enabled ArangoDB (the default here) answers 401 to an
+    # anonymous /_api/version, and an unauthenticated wget probe can then
+    # never see the 200 it waits for.
+    - name: ARANGO_USER
+      value: "root"
+    - name: ARANGO_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: arango-root-secret
+          key: password
+  command:
+    - sh
+    - -c
+    - |
+      url="{{ include "genieai-umbrella.arangoURL" . }}/_api/version"
+      # busybox wget has no --user/--password: the basic-auth pair rides in
+      # the userinfo form instead (busybox wget decodes %XX escapes there).
+      # The root Secret is operator-provided (bootstrap.passwordSecretNames
+      # in the ArangoDeployment), so its charset is not ours to guarantee:
+      # encode the four userinfo-delimiter characters, % first.
+      prefix="${url%%://*}"
+      upw="$ARANGO_USER:$ARANGO_PASSWORD"
+      upw="${upw//%/%25}"; upw="${upw//@/%40}"; upw="${upw//:/%3A}"; upw="${upw//\//%2F}"
+      authurl="${prefix}://${upw}@${url#*://}"
+      i=0
+      # 200 iterations x 3s = 600s: on a fresh install the ArangoDeployment
+      # CR is applied by the arango-bootstrap hook (#3052) and the operator
+      # pulls library/arangodb:3.12.14 before the first member answers —
+      # a cold-node pull can outlast the old 300s budget on exactly the
+      # install this wait now front-runs.
+      while [ "$i" -lt 200 ]; do
+        if wget -q -O /dev/null "$authurl" >/dev/null 2>&1; then
+          echo "arangodb is up: $url"
+          exit 0
+        fi
+        i=$((i+1))
+        sleep 3
+      done
+      echo "arangodb did not answer $url within 600s" >&2
+      exit 1
+{{- end -}}

@@ -7,7 +7,7 @@
  * template pins cannot see the AQL's RUNTIME semantics — a template edit that
  * keeps its substrings, or a constant edit both sides share, passes them
  * green. Those are covered against a real ArangoDB by
- * __tests__/integration/husk-report.db.test.js (the test:backend-arango CI
+ * __tests__/integration/husk-report.db.test.js (the test:integration CI
  * job, issue #1501).
  */
 

@@ -203,6 +203,15 @@ class TokenVerificationError extends Error {
   }
 }
 
+// The details key that marks an expiry the VERIFIER reported (#1766): the
+// shared verifier sets it on its TOKEN_EXPIRED rejection, and the backend
+// middleware reads it to decide whether the Keycloak UserInfo probe may
+// run. The key is named ONCE, in keycloak-auth-markers.js (a LIGHT module -
+// this service pulls the ESM-only jose at load, so a consumer that only
+// needs the key name must not require this file), and re-exported here so
+// existing consumers keep one vocabulary.
+const { SIGNATURE_VERIFIED_DETAIL } = require('./keycloak-auth-markers');
+
 // How many published candidate keys the kid-less token trial tries (#1767).
 // The candidate count is the REALM's (Keycloak keeps retired keys published),
 // so the trial is bounded rather than exhaustive: a realm publishing more
@@ -741,6 +750,8 @@ async function ensureInitialized() {
  * native issuer, audience, expiration, and signature validation.
  */
 const keycloakAuthService = {
+  /** The expiry marker's key — the probe precondition, named once. */
+  SIGNATURE_VERIFIED_DETAIL,
   /**
    * Verify a Keycloak JWT token
    * @param {string} token - Raw JWT string
@@ -894,9 +905,18 @@ const keycloakAuthService = {
         }
       }
 
-      // JWTExpired → immediate TOKEN_EXPIRED (no refresh attempt)
+      // JWTExpired → immediate TOKEN_EXPIRED (no refresh attempt). jose checks
+      // the signature BEFORE the claims, so this rejection is the ONE expired
+      // classification whose signature verified (#1766): the error carries the
+      // probe precondition, and the middleware may run its Keycloak UserInfo
+      // probe only on this branch. The expiry classified below from the
+      // UNVERIFIED payload (a forged past-`exp` token, or expiry outranking an
+      // algorithm mismatch) reports TOKEN_EXPIRED too — the client action is
+      // the same — but carries NO marker, so it never drives a probe.
       if (failure.name === 'JWTExpired') {
-        throw new TokenVerificationError('TOKEN_EXPIRED', 'Token has expired');
+        throw new TokenVerificationError('TOKEN_EXPIRED', 'Token has expired', {
+          [SIGNATURE_VERIFIED_DETAIL]: true
+        });
       }
 
       // JWTClaimValidationFailed → TOKEN_INVALID (claim issues are NOT key rotation problems)

@@ -1,0 +1,147 @@
+# DRAFT — the consolidated M-1..M-5 threshold proposal, RE-DERIVED on the
+# raw-identity corpus (2026-12-01).
+# NOT SIGNED: sign_off.signed is false and signed_on is null (an unsigned
+# block carries no signature date); the shipped registry is
+# protocol/thresholds.yaml and stays untouched until the operator signs.
+# Supersedes the 2026-11-24 draft (e02-thresholds-draft-2026-11-24/), whose
+# basis proved unreproducible by re-ingest (the served-column fingerprint
+# embedded one LLM context generation — the raw-identity finding). The
+# derivation method and the judged-pass results live beside this file
+# (method-rerun.md, judged-results-2026-12-01.json).
+registry_version: 1.0.0
+artifact: evaluation-threshold-registry
+description: 'DRAFT (2026-12-01 re-derivation, NOT SIGNED): the consolidated M-1..M-5 proposal derived
+  from the raw-identity re-measurement of the FINAL A reference, for the operator''s single signature
+  decision. The shipped registry (protocol/thresholds.yaml) is untouched until the operator signs.'
+sign_off:
+  owner: jrevillard (ITU)
+  signed: false
+  agreed_on: null
+  signed_on: null
+  signatory: jrevillard
+  basis: 'the raw-identity re-measurement (e01-rerun-2026-12-01, forge k3s, 2026-12-01): corpus fingerprint
+    7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f (hash layer chunk_text — re-ingest-stable,
+    the raw-identity fix fdbe262b5), assessment-set digest f4a2f60ca87e8f221dbcef84b16d026f27101c82170d7a940ba8fc55f4573504
+    (67 cases, 40 anchor-scored, gold re-matched onto the raw layer; the 12 demo cases re-sourced from
+    the fixture bodies), identity_text_field stamped in the reference manifest. The anchor aggregates
+    reproduce the 2026-11-24 reference exactly (delta-0.0 on every scored M-1 metric).'
+  note: 'The signature covers the whole M-1..M-5 set on the new basis. The superseded 2026-11-24 draft
+    is refusal evidence only — its basis fingerprint f82298c0… is not re-ingest-stable and no gated leg
+    can run against it.'
+dimensions:
+  M-1:
+    dimension: retrieval_quality
+    surface: 'config A: the chunk-level anchor metrics (recall, precision, complete_recall, noise, retrieval_recall,
+      passage_recall, recall@k, ndcg@k); config B: the doc-level source_documents — the surfaces differ
+      by construction (pair E01), so the threshold applies per surface and never across them.'
+    status: agreed
+    value:
+      scope: config A — the chunk/passage-level anchor metrics
+      metrics:
+        retrieval_recall:
+          operator: '>='
+          threshold: 0.95
+        recall_at_10:
+          operator: '>='
+          threshold: 0.95
+        ndcg_at_10:
+          operator: '>='
+          threshold: 0.9
+        passage_recall:
+          operator: '>='
+          threshold: 0.95
+        noise:
+          operator: <=
+          threshold: 0.8
+    absent_reason: null
+    rationale: 'the operator signed these bounds on 2026-11-23 (issue #2118, MR !1056) and re-signed them
+      2026-11-24 onto the FINAL A reference (issue #2162, MR !1072). The 2026-12-01 raw-identity re-measurement
+      returned delta-0.0 on every scored metric (retrieval_recall 1.0, recall@10 1.0, ndcg@10 1.0, passage_recall
+      1.0, noise 0.667 — the corpus-shape ceiling again): the bounds stand on the new basis unchanged.
+      Identity note: the 11-24 basis fingerprint was not re-ingest-stable; the new basis is (the chunk_text
+      layer is deterministic across re-ingests — proven 4/4 byte-identical on the venue)'
+    agreement_date: '2026-11-23'
+  M-2:
+    dimension: answer_grounding
+    surface: the captured answers (config A) and the row answers + source_documents (config B) — judged
+      under the versioned evaluator instructions, never by a heuristic computed here
+    status: agreed
+    value:
+      scope: the content-blind attribution-trace surface over each leg's substantive answers (the judged
+        pass's surface — source identities only; the same shape on every leg, so comparisons stay valid)
+      metrics:
+        ungrounded_or_partial_rate:
+          operator: <=
+          threshold: 0.8
+    absent_reason: null
+    rationale: 'PROPOSED (re-derived 2026-12-01): the judged pass over the raw-identity reference''s capture
+      (60 ok rows, judge ibm-granite/granite-4.1-8b, temperature 0, instructions d629ff99e6273f3f UNCHANGED)
+      measured 0.711 ungrounded-or-partial on the 45 substantive answers (11-24 measured 0.733 — the same
+      weak-attributed-grounding reading). The bound is the measured line plus margin — the M-1 pattern.
+      The B-vs-C comparison carries the sharper signal. Method: _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md'
+    agreement_date: '2026-12-01'
+  M-3:
+    dimension: abstention_correctness
+    surface: the mechanical abstention facts (abstained / abstention_reason) recorded by the no-agent
+      lane (config B), plus the judged abstention correctness of the answers
+    status: agreed
+    value:
+      scope: 'the mechanical abstention-verdict rules over each leg''s rows (config A: the answer-text
+        prose signal, judged; config B: the mechanical abstained/abstention_reason fields)'
+      metrics:
+        excessive_abstention_rate:
+          operator: <=
+          threshold: 0.25
+        unanswerable_honest_abstention_rate:
+          operator: '>='
+          threshold: 0.95
+    absent_reason: null
+    rationale: 'PROPOSED (re-derived 2026-12-01): the judged pass measured 4/4 unanswerable cases honestly
+      abstaining (1.000) and 10/54 = 0.185 excessive abstentions — the verdict distribution IDENTICAL to
+      2026-11-24 (the rules are mechanical over class × prose signal; the signals reproduced exactly).
+      Bounds unchanged. Method: _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md'
+    agreement_date: '2026-12-01'
+  M-4:
+    dimension: latency
+    surface: the per-request wall_ms of the protocol layer — the capture-a rows (config A) and the driver
+      rows (config B / config C)
+    status: agreed
+    value:
+      scope: 'each leg''s own recorded per-case wall_ms (config A: the capture-a protocol layer; config
+        B: the in-container driver; config C: the row wall_ms) — never a cross-leg comparison; the surfaces
+        differ by execution conditions the report records as uncontrolled differences'
+      metrics:
+        wall_ms:
+          operator: <=
+          threshold: 17000
+    absent_reason: null
+    rationale: 'PROPOSED (re-derived 2026-12-01): derived from the raw-identity reference''s measured
+      distribution (n=60: min 4569.4, median 6666.1, p90 9483.3, p95 10103.4, max 11893.3 ms) — the measured
+      maximum plus ~43% headroom for shared-GPU jitter, stated clean; cross-checked against the 11-24 reference
+      (max 10512.5) and the issue #2118 reference (max 11443) — all three maxima sit in the same band, so
+      the headroom is not sized on one lucky run. Method: _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md'
+    agreement_date: '2026-12-01'
+  M-5:
+    dimension: resource_consumption
+    surface: the agentic cost surface (the run's model_calls / aux_model_calls / tool_calls / prompt_tokens
+      / completion_tokens / wall_clock_seconds) and the config-B rows' resource record
+    status: agreed
+    value:
+      scope: the per-case served token consumption (prompt + completion, from the B/C rows' usage records)
+        — config A records no resource surface at all (the S4 checklist documents the absence), so the
+        bound binds the legs that record one
+      metrics:
+        total_tokens_per_case:
+          operator: <=
+          threshold: the deployment's configured AGENT_RUN_MAX_TOTAL_TOKENS ceiling (the venue deployment's
+            knob value, read at the B/C campaign; the knob is fail-closed with no numeric default anywhere
+            in the enforcement path, so the ceiling is the deployment's own declared contract)
+    absent_reason: null
+    rationale: 'PROPOSED (unchanged from the 2026-11-24 draft): no measured distribution exists to derive
+      a number from (the reference records no resource surface; inventing one is the default the protocol
+      forbids). The honest bound is the deployment''s own declared ceiling: consumption inside AGENT_RUN_MAX_TOTAL_TOKENS.
+      Until the venue''s number is concrete the bound reads UNINTERPRETABLE in the report grammar — it
+      BLOCKS the dimension, never passes silently. At signature the operator either signs the concrete
+      number read from the deployment or keeps M-5 absent (an absence keeps the gate closed). Method:
+      _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md'
+    agreement_date: '2026-12-01'

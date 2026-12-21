@@ -3,8 +3,8 @@
 //
 // Carried VERBATIM from services/ragas-suite-service.js @ b3cc5605d
 // (giant wave L19, #2711 — the hexagonal carry-over). The world injects at
-// first touch (#2901): the DB connection (per-op getDb — the 19 entry-point
-// sites), the logger, withSpan, the absence pair, the sibling services
+// first touch (#2901): the ragas store port (wave W-A177, #3009), the logger,
+// withSpan, the http-client port (fetchClient) and nodeCrypto, the sibling services
 // under their LEGACY variable names (bodies carry verbatim), the rerank +
 // sidecar + service-token legs as injected members (C1 keeps the adapter
 // out of the domain), createHash, both clocks (nowMs / nowIso), and a LIVE
@@ -14,9 +14,10 @@
 // concurrency) read env at BUILD time — for the one-instance shim that is
 // exactly the legacy module-load moment. The in-flight Maps + the
 // AsyncJobGate + the cancel sets are closure state — ONE composed instance
-// per process. The raw-HTTP serve leg keeps the Node globals verbatim
-// (fetch / AbortController / TextDecoder / Buffer / setTimeout — pinned,
-// never required); the key mints keep the global crypto.randomUUID.
+// per process. The serve leg calls the injected fetchClient port; the Node
+// globals it still uses (AbortController / TextDecoder / Buffer / setTimeout
+// — pinned, never required) stay verbatim; the key mints use the injected
+// node:crypto.
 //
 // ragas-suite-service — Story 8-6 (2026-10-17, ADR-okf-043): RAGAS
 // benchmark suites for the Testing Lab. Clones the head-suite-service
@@ -71,6 +72,9 @@
 // assessor (already a src/domain module).
 const { AsyncJobGate } = require('../import/async-job-gate');
 const availabilityService = require('./availability-service');
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/ragas-store');
+const { PORT_MEMBERS: HTTP_CLIENT_MEMBERS } = require('../../ports/http-client');
 
 // #2061 phase 3 (E-7): the code a SKIPPED question carries. It is NOT a
 // pipeline failure — the question was never attempted, because the
@@ -87,11 +91,13 @@ const isSkipCode = (code) => code === SKIPPED_DEPENDENCY_NOT_IN_CARRIER || code 
 const COLLECTION = 'okf_head_test_runs'; // kinds: ragas_suite | ragas_run | ragas_explain
 
 function createRagasSuite({
+  store,
   getDb,
+  fetchClient,
   logger,
   withSpan,
-  isArangoNotFound,
   createHash,
+  nodeCrypto,
   frontmatterService,
   modelCache,
   repositoryService,
@@ -102,10 +108,13 @@ function createRagasSuite({
   rerankTexts,
   getServiceToken,
   sidecar,
+  runLease,
   nowMs,
   nowIso,
   env
 }) {
+  assertPort(store, 'ragas-store', PORT_MEMBERS);
+  assertPort(fetchClient, 'http-client', HTTP_CLIENT_MEMBERS);
   // ONE query-normalization helper (review !622 round 9, #78698): the six
   // scattered copies differed on collapse-vs-lowercase order — invisible
   // drift on a helper that feeds comparison keys. The attribution service
@@ -123,6 +132,14 @@ function createRagasSuite({
   const MAX_ENTRIES = Math.max(1, parseInt(env.OKF_RAGAS_MAX_ENTRIES || '200', 10));
   const RUN_CONCURRENCY = Math.max(1, parseInt(env.OKF_RAGAS_RUN_CONCURRENCY || '2', 10));
   const CANDIDATE_K = Math.max(1, parseInt(env.OKF_RAGAS_CANDIDATE_K || '24', 10));
+  // #2482 — the cross-replica lease on a running run/re-score/explain (the
+  // head-suite shape, from the shared vocabulary in host/http/lib/run-lease.js,
+  // INJECTED: the domain may not import the host). The in-flight maps die with
+  // the process, so a peer replica answering a poll — or running the boot
+  // sweep — would reap work a live replica still owns. The lease says "a peer
+  // holds this"; the readers wait instead.
+  const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
+  const LEASE_FRESH_MS = runLease.leaseFreshMs();
 
   /**
    * Whether this run was scored through the SERVED pipeline (chatqna) or
@@ -330,34 +347,6 @@ function createRagasSuite({
     const text = String(answer || '').trim();
     if (!text) return true;
     return text.toLowerCase().startsWith(ABSTENT_SENTINEL);
-  }
-
-  let _collectionEnsured = false;
-
-  async function ensureCollection(db) {
-    if (_collectionEnsured) return;
-    const existing = new Set((await db.listCollections()).map((c) => c.name));
-    if (!existing.has(COLLECTION)) {
-      try {
-        await db.createCollection(COLLECTION);
-        logger.info('ragas-suite.collection_created', { name: COLLECTION });
-      } catch (e) {
-        // head-suite-service creates the same shared collection — a cold boot
-        // can race it through the same await window. Losing that race is fine.
-        if (!/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
-      }
-    }
-    const col = db.collection(COLLECTION);
-    const idx = (await col.indexes()).map((i) => i.fields.join(','));
-    if (!idx.includes('repo_id')) await col.ensureIndex({ type: 'persistent', fields: ['repo_id'] });
-    if (!idx.includes('created_at')) await col.ensureIndex({ type: 'persistent', fields: ['created_at'] });
-    // Compound indexes for the ragas query shapes: listing filters repo_id +
-    // kind (listRuns and the per-kind latest-run/latest-explain lookups); the
-    // boot sweep and orphan reap filter kind + status with NO repo_id, which
-    // would otherwise full-scan the shared okf_head_test_runs collection.
-    if (!idx.includes('repo_id,kind')) await col.ensureIndex({ type: 'persistent', fields: ['repo_id', 'kind'] });
-    if (!idx.includes('kind,status')) await col.ensureIndex({ type: 'persistent', fields: ['kind', 'status'] });
-    _collectionEnsured = true;
   }
 
   // ---------- sidecar client (shared — services/ragas-sidecar-client.js) ------
@@ -698,7 +687,7 @@ function createRagasSuite({
     try {
       let resp;
       try {
-        resp = await fetch(SERVE_URL(), {
+        resp = await fetchClient.fetch(SERVE_URL(), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -840,23 +829,14 @@ function createRagasSuite({
    * unified rerank over the union, top-N contexts. Mirrors the retriever's
    * per-graph fan-out; per-repo attribution is kept on every candidate.
    */
-  async function retrieveContexts(db, graphNames, query, emb) {
+  async function retrieveContexts(graphNames, query, emb) {
     // The per-graph top-K AQLs are read-only on DISTINCT collections — run
     // them concurrently and reassemble in graph order (review !622 round 9,
     // #78668: the sequential loop serialized graphs × entries under the run
     // pool).
     const perGraphArrays = await Promise.all(
       graphNames.map((g) =>
-        db
-          .query(
-            `FOR c IN \`${g}_SOURCE\` ` +
-              'LET s = APPROX_NEAR_COSINE(c.embedding, @emb) ' +
-              'SORT s DESC LIMIT @k ' +
-              'RETURN { key: c._key, text: c.text, score: s }',
-            { emb, k: CANDIDATE_K }
-          )
-          .then((cur) => cur.all())
-          .then((rows) => rows.map((r) => ({ ...r, graph: g })))
+        store.retrieveTopK(g, emb, CANDIDATE_K).then((rows) => rows.map((r) => ({ ...r, graph: g })))
       )
     );
     const perGraph = perGraphArrays.flat();
@@ -987,22 +967,15 @@ function createRagasSuite({
 
   // ---------- suite generation ----------------------------------------------
 
-  function loadDoc(db, key, code, what) {
-    return db
-      .collection(COLLECTION)
-      .document(key)
-      .catch((e) => {
-        if (isArangoNotFound(e)) {
-          // `what` already names the key (every call site passes it), so the
-          // key is NOT appended again — the old message read "run rrX for suite
-          // rsY rrX not found" (David saw it in the console, 2026-10-25).
-          const err = new Error(`${what} not found`);
-          err.code = code;
-          err.status = 404;
-          throw err;
-        }
-        throw e;
-      });
+  async function loadDoc(key, code, what) {
+    const doc = await store.fetchDoc(key);
+    if (doc) return doc;
+    // `what` already names the key (every call site passes it), so the key is
+    // NOT appended again.
+    const err = new Error(`${what} not found`);
+    err.code = code;
+    err.status = 404;
+    throw err;
   }
 
   /**
@@ -1011,8 +984,8 @@ function createRagasSuite({
    * kind). Absence and mismatch both answer 404 RUN_NOT_FOUND; a transient DB
    * fault propagates as the fault it is.
    */
-  function loadOwnedRun(db, repoId, suiteKey, runKey) {
-    return loadDoc(db, runKey, 'RUN_NOT_FOUND', `run ${runKey} for suite ${suiteKey}`).then((doc) => {
+  function loadOwnedRun(repoId, suiteKey, runKey) {
+    return loadDoc(runKey, 'RUN_NOT_FOUND', `run ${runKey} for suite ${suiteKey}`).then((doc) => {
       if (doc.repo_id !== repoId || doc.suite_key !== suiteKey || doc.kind !== 'ragas_run') {
         const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
         err.code = 'RUN_NOT_FOUND';
@@ -1048,39 +1021,23 @@ function createRagasSuite({
    * coverage accounting ({total, used} per graph) for the suite doc to
    * record — a capped corpus is a decision the suite must show, never a
    * silent one. */
-  async function buildCorpusDocuments(db, repoIds) {
+  async function buildCorpusDocuments(repoIds) {
     const docs = [];
     const coverage = [];
     for (const rid of repoIds) {
-      for (const g of await graphNamesFor(db, [rid])) {
-        const countRows = await (
-          await db.query(`FOR c IN \`${g}_SOURCE\` FILTER c.text != null COLLECT WITH COUNT INTO n RETURN n`)
-        ).all();
-        const total = Number(countRows[0] || 0);
+      for (const g of await store.graphNames([rid])) {
+        const total = await store.corpusChunkCount(g);
         if (!total) continue;
         let rows;
         if (total <= maxCorpusChunks()) {
-          rows = await (
-            await db.query(
-              `FOR c IN \`${g}_SOURCE\` FILTER c.text != null SORT c._key LIMIT @lim ` +
-                'RETURN { key: c._key, text: c.text }',
-              { lim: maxCorpusChunks() }
-            )
-          ).all();
+          rows = await store.corpusChunks(g, maxCorpusChunks());
         } else {
-          const keys = (
-            await (await db.query(`FOR c IN \`${g}_SOURCE\` FILTER c.text != null SORT c._key RETURN c._key`)).all()
-          ).map(String);
+          const keys = await store.corpusChunkKeys(g);
           const stride = total / maxCorpusChunks();
           const picked = [
             ...new Set(Array.from({ length: maxCorpusChunks() }, (_, i) => keys[Math.floor(i * stride)]))
           ];
-          rows = await (
-            await db.query(
-              `FOR c IN \`${g}_SOURCE\` FILTER c._key IN @keys SORT c._key RETURN { key: c._key, text: c.text }`,
-              { keys: picked }
-            )
-          ).all();
+          rows = await store.corpusChunksByKeys(g, picked);
         }
         let used = 0;
         for (const r of rows) {
@@ -1096,21 +1053,6 @@ function createRagasSuite({
       }
     }
     return { docs, coverage };
-  }
-
-  async function graphNamesFor(db, repoIds) {
-    const names = [];
-    for (const rid of repoIds) {
-      const rows = await (
-        await db.query(
-          'FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.graph_name != null ' +
-            'COLLECT g = m.graph_name RETURN g',
-          { rid }
-        )
-      ).all();
-      if (rows.length) names.push(rows[0]);
-    }
-    return names;
   }
 
   const genInFlight = new AsyncJobGate(); // repo_id -> suite_key (#78664: one gate, the F12 race fixed in one place)
@@ -1186,7 +1128,7 @@ function createRagasSuite({
       1,
       MAX_ENTRIES
     );
-    const suiteKey = `rs${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const suiteKey = `rs${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     // Reserve the lock SYNCHRONOUSLY after the awaits (2026-10-21 review F12):
     // the check-then-set straddled the awaited repo lookups, so a double-click
     // (or two clients) passed the check twice and started TWO GPU generations
@@ -1315,15 +1257,14 @@ function createRagasSuite({
   async function generateSuite(repoId, payload = {}, opts = {}) {
     return withSpan('okf.ragas.generate', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const db = await getDb();
-      await ensureCollection(db);
+      await store.ensureCollection();
       // #2061 phase 3 (E-7): a suite minted FOR a context draws its corpus
       // from the carrier — the caller's list never widens it.
       const binding = opts.binding || null;
       const repoIds = binding
         ? (binding.repos || (binding.carrier && binding.carrier.repos) || []).map((r) => r.repo_id)
         : payload.repo_ids || [repoId];
-      const { docs, coverage } = await buildCorpusDocuments(db, repoIds);
+      const { docs, coverage } = await buildCorpusDocuments(repoIds);
       if (!docs.length) {
         const err = new Error(
           'no published corpus chunks for the selected repositories — publish and let ingestion drain first'
@@ -1610,7 +1551,7 @@ function createRagasSuite({
           entries
         }
       };
-      await db.collection(COLLECTION).save(suiteDoc);
+      await store.saveDoc(suiteDoc);
       span.setAttribute('okf.ragas.entries', entries.length);
       span.setAttribute('okf.ragas.repos', repoIds.length);
       logger.info('ragas-suite.generated', {
@@ -1631,8 +1572,7 @@ function createRagasSuite({
   // ---------- suite reads / management --------------------------------------
 
   async function getSuite(repoId, suiteKey) {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     const inflight = genInFlight.get(repoId);
     if (inflight === suiteKey) {
       const envelope = { suite_key: suiteKey, status: 'generating' };
@@ -1644,7 +1584,7 @@ function createRagasSuite({
     if (failed && failed.suite_key === suiteKey) {
       return { suite_key: suiteKey, status: 'failed', error: { code: failed.code, message: failed.message } };
     }
-    const doc = await loadDoc(db, suiteKey, 'SUITE_NOT_FOUND', `suite ${suiteKey} for repo ${repoId}`);
+    const doc = await loadDoc(suiteKey, 'SUITE_NOT_FOUND', `suite ${suiteKey} for repo ${repoId}`);
     if (doc.repo_id !== repoId || doc.kind !== 'ragas_suite') {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
       err.code = 'SUITE_NOT_FOUND';
@@ -1660,9 +1600,8 @@ function createRagasSuite({
   async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
     return withSpan('okf.ragas.update_rows', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuite(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuite(repoId, suiteKey);
       const entries = suite.payload.entries;
       const modifications = Array.isArray(payload.modifications) ? payload.modifications : [];
       let modified = 0;
@@ -1714,7 +1653,7 @@ function createRagasSuite({
       }
       suite.updated_at = nowIso();
       suite.updated_by = (opts.actor && opts.actor.user_id) || 'system';
-      await db.collection(COLLECTION).replace(suite._key, suite);
+      await store.replaceDoc(suite._key, suite);
       span.setAttribute('okf.ragas.modified', modified);
       span.setAttribute('okf.ragas.removed', nRemoved);
       return suite;
@@ -1725,9 +1664,8 @@ function createRagasSuite({
   async function addQueries(repoId, suiteKey, payload = {}, _opts = {}) {
     return withSpan('okf.ragas.add_queries', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuite(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuite(repoId, suiteKey);
       const queries = Array.isArray(payload.queries) ? payload.queries : [];
       const clean = queries
         .filter((q) => q && typeof q.query === 'string' && q.query.trim())
@@ -1782,7 +1720,7 @@ function createRagasSuite({
         suite.payload.entries = suite.payload.entries.slice(suite.payload.entries.length - ROW_CAPS.entries);
       }
       suite.updated_at = nowIso();
-      await db.collection(COLLECTION).replace(suite._key, suite);
+      await store.replaceDoc(suite._key, suite);
       span.setAttribute('okf.ragas.added', fresh.length);
       return {
         suite,
@@ -1794,9 +1732,8 @@ function createRagasSuite({
   }
 
   async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
-    const suite = await loadSuite(db, repoId, suiteKey);
+    await store.ensureCollection();
+    const suite = await loadSuite(repoId, suiteKey);
     const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 120) : '';
     if (!name) {
       const err = new Error('name is required');
@@ -1807,7 +1744,7 @@ function createRagasSuite({
     suite.name = name;
     suite.updated_at = nowIso();
     suite.updated_by = (opts.actor && opts.actor.user_id) || 'system';
-    await db.collection(COLLECTION).replace(suite._key, suite);
+    await store.replaceDoc(suite._key, suite);
     return suite;
   }
 
@@ -1820,9 +1757,8 @@ function createRagasSuite({
       logger.info('ragas-suite.deleted_generating', { repo_id: repoId, suite_key: suiteKey });
       return { deleted: suiteKey, cancelled_generation: true };
     }
-    const db = await getDb();
-    await ensureCollection(db);
-    await loadSuite(db, repoId, suiteKey); // 404 now if the suite does not exist
+    await store.ensureCollection();
+    await loadSuite(repoId, suiteKey); // 404 now if the suite does not exist
     if (runInFlight.get(suiteKey)) {
       const err = new Error('a run is executing for this suite — wait for it to finish');
       err.code = 'RUN_IN_FLIGHT';
@@ -1831,11 +1767,7 @@ function createRagasSuite({
       throw err;
     }
     await cancelSuiteJobs(suiteKey, 'suite deleted');
-    const cursor = await db.query(
-      `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk REMOVE d IN ${COLLECTION}`,
-      { rid: repoId, sk: suiteKey }
-    );
-    await cursor.all();
+    await store.removeSuiteDocs(repoId, suiteKey);
     logger.info('ragas-suite.deleted', { repo_id: repoId, suite_key: suiteKey });
     return { deleted: suiteKey };
   }
@@ -1868,9 +1800,8 @@ function createRagasSuite({
       err.details = { run_key: runKey, explain_key: inflight.explain_key };
       throw err;
     }
-    const db = await getDb();
-    await ensureCollection(db);
-    const doc = await loadDoc(db, runKey, 'RUN_NOT_FOUND', `run ${runKey}`);
+    await store.ensureCollection();
+    const doc = await loadDoc(runKey, 'RUN_NOT_FOUND', `run ${runKey}`);
     if (doc.repo_id !== repoId || doc.suite_key !== suiteKey || doc.kind !== 'ragas_run') {
       const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
       err.code = 'RUN_NOT_FOUND';
@@ -1878,11 +1809,7 @@ function createRagasSuite({
       throw err;
     }
     // The run doc + every explain doc authored for it, in one statement.
-    const cursor = await db.query(
-      `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND (d._key == @rk OR (d.kind == 'ragas_explain' AND d.payload.run_key == @rk)) REMOVE d IN ${COLLECTION}`,
-      { rid: repoId, sk: suiteKey, rk: runKey }
-    );
-    const removed = await cursor.all();
+    const removed = await store.removeRunAndExplains(repoId, suiteKey, runKey);
     logger.info('ragas-suite.run_deleted', {
       repo_id: repoId,
       suite_key: suiteKey,
@@ -1923,7 +1850,6 @@ function createRagasSuite({
    * ragas_nan:false). Returns { evaluation, perQuery }.
    */
   async function runJudgePhase({
-    db,
     repoId,
     suiteKey,
     runKey,
@@ -1958,9 +1884,8 @@ function createRagasSuite({
     // a second replica — or a restarted server — can tell that this run is
     // still being judged instead of declaring it interrupted and rewriting
     // its doc as failed.
-    await db
-      .collection(COLLECTION)
-      .update(runKey, { sidecar_job_id: body.job_id })
+    await store
+      .updateDoc(runKey, { sidecar_job_id: body.job_id })
       .catch((e) => logger.warn(logPrefix + '.job_id_write_failed', { run_key: runKey, error: e.message }));
     // Cancel-race guard (live 2026-10-23): a cancel that lands while the
     // SUBMIT is still in flight finds NOTHING in activeSidecarJobs to cancel
@@ -1977,7 +1902,16 @@ function createRagasSuite({
     const evaluation = await pollSidecarJobOwned(
       body.job_id,
       { kind: 'evaluate', repo_id: repoId, suite_key: suiteKey, run_key: runKey },
-      { onProgress }
+      {
+        // The judge leg OWNS its denominator: a sidecar tick without a total
+        // (its opening scoring event) is normalized here, once, against the
+        // scorable rows this leg was handed. Callers' ticks then never need a
+        // fallback of their own, and none can name a wider population (the
+        // run's row count, or a second spelling of the same number) (#2779).
+        onProgress: onProgress
+          ? (p) => onProgress({ ...(p || {}), total: Number(p && p.total) || scorable.length })
+          : undefined
+      }
     );
     const perQuery = Array.isArray(evaluation.per_query) ? evaluation.per_query : [];
     if (perQuery.length !== scorable.length) {
@@ -2023,9 +1957,8 @@ function createRagasSuite({
   }
 
   async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
-    const source = await loadDoc(db, runKey, 'RUN_NOT_FOUND', `run ${runKey}`);
+    await store.ensureCollection();
+    const source = await loadDoc(runKey, 'RUN_NOT_FOUND', `run ${runKey}`);
     if (source.repo_id !== repoId || source.suite_key !== suiteKey || source.kind !== 'ragas_run') {
       const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
       err.code = 'RUN_NOT_FOUND';
@@ -2038,7 +1971,7 @@ function createRagasSuite({
       err.status = 409;
       throw err;
     }
-    const suite = await loadSuite(db, repoId, suiteKey);
+    const suite = await loadSuite(repoId, suiteKey);
     const entries = (suite.payload && suite.payload.entries) || [];
     const byId = new Map(entries.map((e) => [e.id, e]));
     const srcResults = (source.payload && source.payload.results) || [];
@@ -2064,7 +1997,7 @@ function createRagasSuite({
       service: 'ragas_judge'
     });
     const effectiveJudge = judgeOverride && judgeOverride.model ? judgeOverride : null;
-    const newRunKey = `rr${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const newRunKey = `rr${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     const startedAt = nowIso();
     // A re-score IS a run: it gets a run doc IMMEDIATELY, with status 'running',
     // so the panel can list it, watch its progress and cancel it (David
@@ -2080,6 +2013,9 @@ function createRagasSuite({
       suite_key: suiteKey,
       created_at: startedAt,
       created_by: (ctx.actor && ctx.actor.user_id) || 'system',
+      // #2482 — the lease: a peer replica sees this stamp and waits instead
+      // of reaping the re-score.
+      liveness: runLease.leaseStamp(),
       metrics,
       payload: {
         // The lineage is visible from the FIRST poll, not only once the run
@@ -2103,7 +2039,7 @@ function createRagasSuite({
         }
       }
     };
-    await db.collection(COLLECTION).save(placeholder);
+    await store.saveDoc(placeholder);
     // The progress is written into the run DOC — the panel polls the doc, and
     // the doc is the only place that survives more than one okf-server
     // process. Throttled, like the run path's progress write.
@@ -2119,8 +2055,8 @@ function createRagasSuite({
       lastProgressWrite = now;
       const body = { ...(p || {}) };
       delete body.force;
-      db.collection(COLLECTION)
-        .update(newRunKey, { progress: body, updated_at: nowIso() })
+      store
+        .updateDoc(newRunKey, { progress: body, updated_at: nowIso() })
         .catch((e) =>
           logger.warn('ragas-suite.rescore.progress_write_failed', { run_key: newRunKey, error: e.message })
         );
@@ -2148,6 +2084,19 @@ function createRagasSuite({
       );
       err.code = 'NO_SCORABLE_ROWS';
       err.status = 409;
+      // The refusal is not a run: no in-flight entry, no lease to renew.
+      rescoreInFlight.delete(newRunKey);
+      // The placeholder was stamped with a lease BEFORE this refusal was
+      // known, and a fresh lease holds a peer off the doc for a whole
+      // window: the refused run would read 'running' until the lease aged.
+      // A refused run is terminal, so it carries no lease — the rule the
+      // terminal releases follow.
+      await store.updateDoc(newRunKey, { liveness: null }).catch((e) =>
+        logger.warn('ragas-suite.rescore.refusal_lease_cleared_failed', {
+          run_key: newRunKey,
+          error: e.message
+        })
+      );
       throw err;
     }
     const samples = scorable.map(({ r }) => {
@@ -2160,12 +2109,16 @@ function createRagasSuite({
         reference_contexts: e.reference_passages || []
       };
     });
+    // #2482 — the heartbeat starts HERE, after the refusal above: a heartbeat
+    // started before it would outlive the refusal (nothing would release it)
+    // and keep the lease of a run that never started fresh forever — a strand
+    // no sweep and no poll could ever close.
+    const releaseLease = runLease.startLeaseHeartbeat(await getDb(), COLLECTION, newRunKey, LEASE_HEARTBEAT_MS);
     const done = (async () => {
       try {
         // The sidecar's answer comes back with the evaluation: it names the
         // judge that actually re-scored (#2710).
         const { evaluation } = await runJudgePhase({
-          db,
           repoId,
           suiteKey,
           runKey: newRunKey,
@@ -2264,7 +2217,7 @@ function createRagasSuite({
             }
           }
         };
-        await db.collection(COLLECTION).replace(newRunKey, newDoc);
+        await store.replaceDoc(newRunKey, newDoc);
         logger.info('ragas-suite.run_rescored', {
           repo_id: repoId,
           suite_key: suiteKey,
@@ -2280,10 +2233,11 @@ function createRagasSuite({
         // avoid. A user cancel lands as 'cancelled' (never 'failed': the same
         // rule the run path follows), anything else as 'failed'.
         const cancelled = e.code === 'RAGAS_JOB_CANCELLED' || userCancelledRun.has(newRunKey);
-        await db
-          .collection(COLLECTION)
-          .replace(newRunKey, {
+        await store
+          .replaceDoc(newRunKey, {
             ...placeholder,
+            // #2482 — a terminal doc carries no lease (the re-score is over).
+            liveness: null,
             status: cancelled ? 'cancelled' : 'failed',
             error: cancelled
               ? { code: 'RAGAS_JOB_CANCELLED', status: null, message: 're-score cancelled by user' }
@@ -2298,6 +2252,7 @@ function createRagasSuite({
         throw e;
       } finally {
         rescoreInFlight.delete(newRunKey);
+        releaseLease();
         // The cancel flag is a process-lifetime Set, and the re-score path
         // added to it (the shared cancel route adds the key it was given)
         // without ever removing it — one leaked entry per cancelled re-score.
@@ -2325,8 +2280,8 @@ function createRagasSuite({
     return { run_key: newRunKey, source_run_key: runKey, status: 'running', done };
   }
 
-  async function loadSuite(db, repoId, suiteKey) {
-    const doc = await loadDoc(db, suiteKey, 'SUITE_NOT_FOUND', `suite ${suiteKey} for repo ${repoId}`);
+  async function loadSuite(repoId, suiteKey) {
+    const doc = await loadDoc(suiteKey, 'SUITE_NOT_FOUND', `suite ${suiteKey} for repo ${repoId}`);
     if (doc.repo_id !== repoId || doc.kind !== 'ragas_suite') {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
       err.code = 'SUITE_NOT_FOUND';
@@ -2341,9 +2296,8 @@ function createRagasSuite({
   const runInFlight = new Map(); // suite_key -> run_key
 
   async function beginRunSuite(repoId, suiteKey, payload = {}, opts = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
-    const suite = await loadSuite(db, repoId, suiteKey);
+    await store.ensureCollection();
+    const suite = await loadSuite(repoId, suiteKey);
     const metrics = normalizeMetrics(payload.metrics);
     // #2061 phase 3 (E-7): the PAIRING gate answers the CALLER. A run that
     // cannot serve what the suite was minted for is REFUSED HERE — a
@@ -2359,7 +2313,7 @@ function createRagasSuite({
       err.details = { run_key: inflight };
       throw err;
     }
-    const runKey = `rr${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const runKey = `rr${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     runInFlight.set(suiteKey, runKey);
     const placeholder = {
       _key: runKey,
@@ -2369,14 +2323,19 @@ function createRagasSuite({
       suite_key: suiteKey,
       created_at: nowIso(),
       created_by: (opts.actor && opts.actor.user_id) || 'system',
+      // #2482 — the lease: a peer replica sees this stamp and waits instead
+      // of reaping the run.
+      liveness: runLease.leaseStamp(),
       payload: {}
     };
     try {
-      await db.collection(COLLECTION).save(placeholder);
+      await store.saveDoc(placeholder);
     } catch (e) {
       runInFlight.delete(suiteKey);
       throw e;
     }
+    // The heartbeat that keeps the lease fresh for as long as the run lasts.
+    const releaseLease = runLease.startLeaseHeartbeat(await getDb(), COLLECTION, runKey, LEASE_HEARTBEAT_MS);
     logger.info('ragas-suite.run_started', {
       repo_id: repoId,
       suite_key: suiteKey,
@@ -2397,9 +2356,8 @@ function createRagasSuite({
       lastProgressWrite = now;
       const body = { ...(progress || {}) };
       delete body.force;
-      await db
-        .collection(COLLECTION)
-        .update(runKey, { progress: body, updated_at: nowIso() })
+      await store
+        .updateDoc(runKey, { progress: body, updated_at: nowIso() })
         .catch((e) => logger.warn('ragas-suite.run.progress_write_failed', { run_key: runKey, error: e.message }));
     };
     const done = runSuite(repoId, suiteKey, {
@@ -2426,19 +2384,23 @@ function createRagasSuite({
             : 'RUN_FAILED';
         const failDoc = {
           ...placeholder,
+          // #2482 — a terminal doc carries no lease (the run is over).
+          liveness: null,
           status: 'cancelled',
           error: { code, message: userCancelled ? 'run cancelled by user' : e.message }
         };
         if (!userCancelled) failDoc.status = 'failed';
-        await db
-          .collection(COLLECTION)
-          .replace(runKey, failDoc)
+        await store
+          .replaceDoc(runKey, failDoc)
           .catch((dbErr) =>
             logger.error('ragas-suite.run.fail_persist_failed', { run_key: runKey, error: dbErr.message })
           );
         throw e;
       })
-      .finally(() => runInFlight.delete(suiteKey));
+      .finally(() => {
+        runInFlight.delete(suiteKey);
+        releaseLease();
+      });
     done.catch((e) =>
       logger.error('ragas-suite.run.async_failed', {
         repo_id: repoId,
@@ -2522,9 +2484,8 @@ function createRagasSuite({
   async function runSuite(repoId, suiteKey, opts = {}) {
     return withSpan('okf.ragas.run', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuite(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuite(repoId, suiteKey);
       const repoIds = suite.repo_ids && suite.repo_ids.length ? suite.repo_ids : [repoId];
       // #2061 phase 2 (E-4): the CARRIER the served run is measured over. With
       // a context, the served retrieval set is the CONTEXT's resolved set — the
@@ -2545,7 +2506,7 @@ function createRagasSuite({
       // silently dropped.
       const skippedEntryIndexes = new Set(pairingResult.skipped_rows.map((r) => r.index));
       const carrierGraphNames = carrier && carrier.graph_names ? carrier.graph_names : null;
-      const graphNames = serveGraphNames(carrier, await graphNamesFor(db, repoIds));
+      const graphNames = serveGraphNames(carrier, await store.graphNames(repoIds));
       // #2274 — an empty serving set over a run that HAS questions is the
       // pre-ingestion state: the run is RECORDED, every question skips with
       // pool_evaporated and its remedy, and nothing is attempted (retrieval
@@ -2694,7 +2655,7 @@ function createRagasSuite({
               const embeddings = await frontmatterService.teiEmbed([e.query]);
               const emb = Array.isArray(embeddings) && embeddings[0];
               if (!emb) throw new Error('query embedding failed');
-              const retrieved = await retrieveContexts(db, graphNames, e.query, emb);
+              const retrieved = await retrieveContexts(graphNames, e.query, emb);
               const gen = await generateAnswer(e.query, retrieved.contexts);
               results[i] = {
                 id: e.id,
@@ -2793,7 +2754,7 @@ function createRagasSuite({
               const embeddings = await frontmatterService.teiEmbed([e.query]);
               const emb = Array.isArray(embeddings) && embeddings[0];
               if (!emb) throw new Error('query embedding failed');
-              const retrieved = await retrieveContexts(db, graphNames, e.query, emb);
+              const retrieved = await retrieveContexts(graphNames, e.query, emb);
               const gen = await generateAnswer(e.query, retrieved.contexts);
               row = {
                 contexts: retrieved.contexts,
@@ -2989,7 +2950,7 @@ function createRagasSuite({
             }
           }
         };
-        await db.collection(COLLECTION).replace(opts.runKey, failedDoc);
+        await store.replaceDoc(opts.runKey, failedDoc);
         span.setAttribute('okf.ragas.failed_rows', erroredRows);
         // #2275's ruling: an EXPECTED precondition logs WARN with the
         // structured reason — never an error-level stack. pool_evaporated is
@@ -3058,7 +3019,6 @@ function createRagasSuite({
         };
       });
       const { evaluation, perQuery } = await runJudgePhase({
-        db,
         repoId,
         suiteKey,
         runKey: opts.runKey,
@@ -3086,11 +3046,12 @@ function createRagasSuite({
       const judgeFid = modelConfigService.judgeFidelity(effectiveJudge, sidecarModel);
       await report(opts, {
         phase: 'judge',
-        // The phase's OWN total — the rows the judge leg was handed (the
-        // scorable subset), the same denominator the leg's ticks used, so the
-        // envelope does not rescale at completion.
-        done: scorable.length,
-        total: scorable.length,
+        // Counts carried, not invented: the last tick the leg reported already
+        // states its OWN denominator (#2779) - rescale it here and the panel's
+        // completed bar would be a number no tick ever said. Zero when no tick
+        // was reported: this tick exists for the JUDGE, not the counts.
+        done: (opts.lastProgress && opts.lastProgress.done) || 0,
+        total: (opts.lastProgress && opts.lastProgress.total) || 0,
         force: true,
         judge: judgeFid,
         judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
@@ -3246,7 +3207,7 @@ function createRagasSuite({
           }
         }
       };
-      await db.collection(COLLECTION).replace(opts.runKey, runDoc);
+      await store.replaceDoc(opts.runKey, runDoc);
       span.setAttribute('okf.ragas.n', results.length);
       logger.info('ragas-suite.run_done', {
         repo_id: repoId,
@@ -3430,17 +3391,35 @@ function createRagasSuite({
   }
 
   async function getRunSuite(repoId, suiteKey, runKey) {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     // A re-score is live in its own map — without this the poll fell through
     // to the doc branch, found a 'running' doc and declared it INTERRUPTED
     // (the "the worker died" verdict), which is exactly wrong.
     if (runInFlight.get(suiteKey) === runKey || rescoreInFlight.has(runKey)) {
-      const live = await loadDoc(db, runKey, 'RUN_NOT_FOUND', `run ${runKey}`).catch(() => null);
+      const live = await loadDoc(runKey, 'RUN_NOT_FOUND', `run ${runKey}`).catch(() => null);
       return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: (live && live.progress) || null };
     }
-    const doc = await loadOwnedRun(db, repoId, suiteKey, runKey);
+    const doc = await loadOwnedRun(repoId, suiteKey, runKey);
     if (doc.status === 'running') {
+      // #2374 — the orphan test consults BOTH liveness signals, the guard
+      // shape main landed for the head-suite twin (!1284): an EXPLAIN
+      // mid-generation carries no run lock — its liveness is explainInFlight.
+      // The ragas explain is its own document (kind ragas_explain, own rx key)
+      // and loadOwnedRun's kind guard keeps it off this path today, so the
+      // consult pins the contract for the day the run poll serves explain
+      // state: without it, that shape would reap a live explain's run as a
+      // false RUN_INTERRUPTED. After a restart the map is empty and a running
+      // doc reaps exactly as before.
+      const explainLive = explainInFlight.get(suiteKey);
+      if (explainLive && explainLive.run_key === runKey) {
+        return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: doc.progress || null };
+      }
+      // #2482 — a FRESH FOREIGN lease means a peer replica holds this run:
+      // its in-process lock is not ours, so the reap below would fail a LIVE
+      // run. Wait for the holder instead.
+      if (runLease.isLeaseFresh(doc.liveness, LEASE_FRESH_MS)) {
+        return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: doc.progress || null };
+      }
       // This process does not have it in flight — but the SIDECAR may still
       // be judging it (another replica owns it, or this server restarted
       // mid-leg). Ask the sidecar before declaring the work dead: the old
@@ -3457,10 +3436,7 @@ function createRagasSuite({
           message: 'the run was interrupted (worker died or the server restarted) — start a new run'
         }
       };
-      await db
-        .collection(COLLECTION)
-        .replace(doc._key, failDoc)
-        .catch(() => {});
+      await store.replaceDoc(doc._key, failDoc).catch(() => {});
       return { run_key: runKey, suite_key: suiteKey, status: 'failed', error: failDoc.error };
     }
     if (doc.status === 'failed') {
@@ -3472,40 +3448,16 @@ function createRagasSuite({
         abstained: (doc.payload && doc.payload.abstained) || null
       };
     }
-    return doc;
+    // #2482 — the lease stamp never leaves the host.
+    return runLease.stripLease(doc);
   }
 
   async function listRuns(repoId, payload = {}) {
     const limit = clampCount(payload.limit, 20, 100);
     const kind = ['ragas_run', 'ragas_suite', 'all'].includes(payload.kind) ? payload.kind : 'ragas_run';
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     const kinds = kind === 'all' ? ['ragas_run', 'ragas_suite'] : [kind];
-    const cursor = await db.query(
-      `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.kind IN @kinds ` +
-        'SORT d.created_at DESC LIMIT @lim RETURN MERGE(KEEP(d, ["_key", "repo_id", "kind", "suite_key", ' +
-        '"name", "repo_ids", "created_at", "created_by", "metrics"]), ' +
-        '{ status: d.status || null, error: HAS(d, "error") ? d.error : null, progress: d.progress || null, ' +
-        'summary: HAS(d.payload, "summary") ? d.payload.summary : null, ' +
-        'entries: HAS(d.payload, "entries") ? LENGTH(d.payload.entries) : null, ' +
-        // The run's judge pick as made (judge memory, 2026-10-21) — the panel
-        // restores its selector from the latest run of the loaded suite.
-        'judge_pick: HAS(d, "payload") && HAS(d.payload, "fidelity") && HAS(d.payload.fidelity, "judge") && ' +
-        'HAS(d.payload.fidelity.judge, "pick") ? d.payload.fidelity.judge.pick : null, ' +
-        // The judge that scored this run, BY NAME (David 2026-10-24: "display
-        // the JUDGE in the run column instead of the cryptic key") + the
-        // re-score lineage (which run this one re-scored).
-        'judge_model: HAS(d, "payload") && HAS(d.payload, "fidelity") && HAS(d.payload.fidelity, "judge") ? ' +
-        '(d.payload.fidelity.judge.model || null) : null, ' +
-        'judge_config: HAS(d, "payload") && HAS(d.payload, "fidelity") && HAS(d.payload.fidelity, "judge") ? ' +
-        '(d.payload.fidelity.judge.config || null) : null, ' +
-        'judge_source: HAS(d, "payload") && HAS(d.payload, "fidelity") && HAS(d.payload.fidelity, "judge") ? ' +
-        '(d.payload.fidelity.judge.source || null) : null, ' +
-        'rescore_of: HAS(d, "payload") && HAS(d.payload, "fidelity") ? ' +
-        '(d.payload.fidelity.rescore_of || null) : null })',
-      { rid: repoId, kinds, lim: limit }
-    );
-    const rows = await cursor.all();
+    const rows = await store.listRuns(repoId, kinds, limit);
     // A generation in flight has NO doc in the collection (the suite persists
     // only on completion), so a collection-only list orphaned it from every UI
     // surface after a page refresh — the panel reloaded the previous suite,
@@ -3548,13 +3500,12 @@ function createRagasSuite({
   const EXPLAIN_STALE_MS = 15 * 60 * 1000;
 
   async function beginExplainFailures(repoId, suiteKey, payload = {}, opts = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
-    await loadSuite(db, repoId, suiteKey);
+    await store.ensureCollection();
+    await loadSuite(repoId, suiteKey);
     const runKey =
       typeof payload.run_key === 'string' && payload.run_key
         ? payload.run_key
-        : await latestRunKey(db, repoId, suiteKey);
+        : await store.latestDoneRunKey(repoId, suiteKey);
     if (!runKey) {
       const err = new Error('no run to explain — run the suite first');
       err.code = 'NO_RUN';
@@ -3568,7 +3519,7 @@ function createRagasSuite({
     // the job exists, so the impossible request gets its honest 404 now
     // (loadOwnedRun: ONE home for the ownership rule; absence → null here,
     // mismatch → 404, transient faults propagate as faults).
-    const pairingDoc = await loadOwnedRun(db, repoId, suiteKey, runKey).catch((err) => {
+    const pairingDoc = await loadOwnedRun(repoId, suiteKey, runKey).catch((err) => {
       if (err && err.code === 'RUN_NOT_FOUND') return null;
       throw err;
     });
@@ -3586,12 +3537,12 @@ function createRagasSuite({
       err.details = { run_key: inflight.run_key, explain_key: inflight.explain_key };
       throw err;
     }
-    const explainKey = `rx${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const explainKey = `rx${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     // The placeholder is the poll's anchor (the head-suite flow's shape): a
     // job that fails mid-flight updates IT to a terminal failed state, so
     // getExplainFailures always has something honest to answer — the poll
     // can never hang on a doc that was never written.
-    await db.collection(COLLECTION).save({
+    await store.saveDoc({
       _key: explainKey,
       repo_id: repoId,
       kind: 'ragas_explain',
@@ -3599,13 +3550,24 @@ function createRagasSuite({
       status: 'running',
       created_at: nowIso(),
       created_by: (opts.actor && opts.actor.user_id) || 'system',
+      // #2482 — the lease: a peer replica sees this stamp and waits instead
+      // of reaping the explain.
+      liveness: runLease.leaseStamp(),
       payload: { run_key: runKey }
     });
+    // #2482 — the heartbeat that keeps the lease fresh for as long as the
+    // explain lasts.
+    const releaseLease = runLease.startLeaseHeartbeat(await getDb(), COLLECTION, explainKey, LEASE_HEARTBEAT_MS);
     explainInFlight.set(suiteKey, { explain_key: explainKey, run_key: runKey });
     const failTerminal = async (e) => {
       const code = typeof e.code === 'string' && e.code ? e.code : 'EXPLAIN_FAILED';
       try {
-        await db.collection(COLLECTION).update(explainKey, { status: 'failed', error: { code, message: e.message } });
+        await store.updateDoc(explainKey, {
+          status: 'failed',
+          // #2482 — a terminal doc carries no lease (the explain is over).
+          liveness: null,
+          error: { code, message: e.message }
+        });
       } catch (updateErr) {
         logger.error('ragas-suite.explain.failed_doc_unwritable', {
           repo_id: repoId,
@@ -3623,27 +3585,18 @@ function createRagasSuite({
         await failTerminal(e);
         throw e;
       })
-      .finally(() => explainInFlight.delete(suiteKey));
+      .finally(() => {
+        explainInFlight.delete(suiteKey);
+        releaseLease();
+      });
     done.catch((e) =>
       logger.error('ragas-suite.explain.async_failed', { repo_id: repoId, suite_key: suiteKey, error: e.message })
     );
     return { run_key: runKey, explain_key: explainKey, done };
   }
 
-  async function latestRunKey(db, repoId, suiteKey) {
-    const rows = await (
-      await db.query(
-        `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND d.kind == "ragas_run" AND d.status == "done" ` +
-          'SORT d.created_at DESC LIMIT 1 RETURN d._key',
-        { rid: repoId, sk: suiteKey }
-      )
-    ).all();
-    return rows.length ? rows[0] : null;
-  }
-
   async function getExplainFailures(repoId, suiteKey, runKey) {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     const inflight = explainInFlight.get(suiteKey);
     if (inflight && inflight.run_key === runKey) {
       const prog = explainProgress.get(suiteKey) || null;
@@ -3660,14 +3613,8 @@ function createRagasSuite({
           : null
       };
     }
-    const rows = await (
-      await db.query(
-        `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND d.kind == "ragas_explain" AND d.payload.run_key == @rk ` +
-          'SORT d.created_at DESC LIMIT 1 RETURN d',
-        { rid: repoId, sk: suiteKey, rk: runKey }
-      )
-    ).all();
-    if (!rows.length) {
+    const doc = await store.latestExplain(repoId, suiteKey, runKey);
+    if (!doc) {
       const err = new Error(`no explain found for run ${runKey}`);
       err.code = 'EXPLAIN_NOT_FOUND';
       err.status = 404;
@@ -3677,21 +3624,26 @@ function createRagasSuite({
     // placeholder save and completion) must not read as a healthy poll
     // forever: past the horizon it is honestly FAILED, and the panel's poll
     // renders the interruption instead of an empty advisor.
-    const doc = rows[0];
     if (doc.status === 'running') {
+      // #2482 — the horizon below is for a writer that is GONE. A peer
+      // replica that still holds the explain (a FRESH FOREIGN lease) is not
+      // gone: its explain keeps running, and the poll must keep waiting.
+      const leaseFresh = runLease.isLeaseFresh(doc.liveness, LEASE_FRESH_MS);
       const ageMs = nowMs() - Date.parse(doc.created_at || '');
-      if (Number.isFinite(ageMs) && ageMs > EXPLAIN_STALE_MS) {
-        return {
+      if (!leaseFresh && Number.isFinite(ageMs) && ageMs > EXPLAIN_STALE_MS) {
+        return runLease.stripLease({
           ...doc,
           status: 'failed',
           error: {
             code: 'EXPLAIN_INTERRUPTED',
             message: 'the explain job did not complete (it was likely interrupted by a server restart); start it again'
           }
-        };
+        });
       }
     }
-    return doc;
+    // #2482 — the lease stamp never leaves the host (the instance id has no
+    // business in a caller's hands).
+    return runLease.stripLease(doc);
   }
 
   /**
@@ -3730,17 +3682,9 @@ function createRagasSuite({
    * one's. The re-score is the only cheap way to get a second judge's verdict
    * over identical answers and contexts (no retrieval, no re-generation).
    */
-  async function loadSecondJudgeRun(db, repoId, suiteKey, runKey, runDoc) {
+  async function loadSecondJudgeRun(repoId, suiteKey, runKey, runDoc) {
     const parent = (runDoc.payload && runDoc.payload.fidelity && runDoc.payload.fidelity.rescore_of) || '';
-    const rows = await (
-      await db.query(
-        `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND d.kind == "ragas_run" ` +
-          'AND d.status == "done" AND d._key != @rk AND (d.payload.fidelity.rescore_of == @rk OR d._key == @parent) ' +
-          'SORT d.created_at DESC LIMIT 1 RETURN d',
-        { rid: repoId, sk: suiteKey, rk: runKey, parent }
-      )
-    ).all();
-    return rows.length ? rows[0] : null;
+    return store.secondJudgeRun(repoId, suiteKey, runKey, parent);
   }
 
   /**
@@ -4751,7 +4695,7 @@ function createRagasSuite({
    * deeper than the run did, so it is best-effort: a failure leaves the
    * stage standing and only the rank missing.
    */
-  async function collectAttributionEvidence(db, suite, runDoc) {
+  async function collectAttributionEvidence(suite, runDoc) {
     const entriesById = new Map(
       (suite.payload && suite.payload.entries ? suite.payload.entries : []).map((e) => [e.id, e])
     );
@@ -4787,9 +4731,9 @@ function createRagasSuite({
       Array.isArray(runDoc.payload.fidelity.retrieval.graphs) &&
       runDoc.payload.fidelity.retrieval.graphs.length
         ? runDoc.payload.fidelity.retrieval.graphs
-        : null) || (await graphNamesFor(db, suite.repo_ids || [suite.repo_id]));
+        : null) || (await store.graphNames(suite.repo_ids || [suite.repo_id]));
 
-    const evidence = await ragasAttributionService.collectEvidence(db, { rows: failing, graphs });
+    const evidence = await ragasAttributionService.collectEvidence({ rows: failing, graphs });
     if (evidence.truncated) {
       logger.warn('ragas attribution: corpus probe hit its chunk guard — carrier coverage may be incomplete', {
         suite_key: suite.suite_key,
@@ -4834,7 +4778,7 @@ function createRagasSuite({
       const ranks = await Promise.all(
         slice.map((t) =>
           ragasAttributionService
-            .probeCandidateRank(db, { graphs, query: t.row.query, carrierKey: t.lost.key })
+            .probeCandidateRank({ graphs, query: t.row.query, carrierKey: t.lost.key })
             .catch(() => null)
         )
       );
@@ -4904,23 +4848,22 @@ function createRagasSuite({
   async function explainFailures(repoId, suiteKey, runKey, opts = {}) {
     return withSpan('okf.ragas.explain', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuite(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuite(repoId, suiteKey);
       // opts.runDoc: the begin already loaded AND validated this run — reuse
       // it; a standalone caller pays the one read through the same rule.
-      const runDoc = opts.runDoc || (await loadOwnedRun(db, repoId, suiteKey, runKey));
+      const runDoc = opts.runDoc || (await loadOwnedRun(repoId, suiteKey, runKey));
       // The evidence pass (Story 8-6, 2026-10-23): prove WHERE each expected
       // passage went, against the corpus itself, before blaming any tier.
       // This is what stops a content-curation instruction for content that is
       // already indexed — the advisor's most expensive mistake.
       explainProgress.set(suiteKey, { phase: 'probing', started_ms: nowMs(), failing: 0 });
-      const evidence = await collectAttributionEvidence(db, suite, runDoc);
+      const evidence = await collectAttributionEvidence(suite, runDoc);
       // The second judge, if one exists: the re-score of this run (or the run
       // it re-scored) scored the SAME answers with a different judge, so its
       // per-row verdicts can be compared row by row. This is what the advisor
       // used to ASSERT from a hardcoded string.
-      const secondJudgeRun = await loadSecondJudgeRun(db, repoId, suiteKey, runKey, runDoc);
+      const secondJudgeRun = await loadSecondJudgeRun(repoId, suiteKey, runKey, runDoc);
       const judgeComparison = compareJudges(suite, runDoc, secondJudgeRun);
       const attributions = attributeFailures(suite, runDoc, evidence, judgeComparison);
       explainProgress.set(suiteKey, { phase: 'advising', started_ms: nowMs(), failing: attributions.length });
@@ -5289,12 +5232,10 @@ function createRagasSuite({
             advice
           }
         };
-        await db
-          .collection(COLLECTION)
-          // REPLACE, not save: beginExplainFailures already wrote the running
-          // placeholder under this key — the poll's anchor. The finished doc
-          // replaces it wholesale (and drops the 'running' status with it).
-          .replace(opts.explainKey || doc._key, { ...doc, _key: opts.explainKey || doc._key });
+        // REPLACE, not save: beginExplainFailures already wrote the running
+        // placeholder under this key — the poll's anchor. The finished doc
+        // replaces it wholesale (and drops the 'running' status with it).
+        await store.replaceDoc(opts.explainKey || doc._key, { ...doc, _key: opts.explainKey || doc._key });
         span.setAttribute('okf.ragas.failing', attributions.length);
         span.setAttribute('okf.ragas.unfair', attributions.filter((a) => a.unfair_question).length);
         return doc;
@@ -5379,7 +5320,7 @@ function createRagasSuite({
       }
       const repo = await repositoryService.getById(repoId, { authz: opts.authz });
       const now = nowIso();
-      const suiteKey = `rs${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      const suiteKey = `rs${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const suiteDoc = {
         _key: suiteKey,
         repo_id: repoId,
@@ -5407,9 +5348,8 @@ function createRagasSuite({
           import_meta: { skipped_no_query: parsed.n_skipped_no_query || 0 }
         }
       };
-      const db = await getDb();
-      await ensureCollection(db);
-      await db.collection(COLLECTION).save(suiteDoc);
+      await store.ensureCollection();
+      await store.saveDoc(suiteDoc);
       span.setAttribute('okf.ragas.imported', entries.length);
       logger.info('ragas-suite.imported', { repo_id: repoId, suite_key: suiteKey, entries: entries.length });
       return suiteDoc;
@@ -5417,8 +5357,7 @@ function createRagasSuite({
   }
 
   async function exportResultsXlsx(repoId, payload = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     const runKeys = (Array.isArray(payload.run_keys) ? payload.run_keys : []).filter((k) => typeof k === 'string');
     if (!runKeys.length) {
       const err = new Error('run_keys[] is required');
@@ -5433,10 +5372,10 @@ function createRagasSuite({
       err.status = 400;
       throw err;
     }
-    const suite = await loadSuite(db, repoId, suiteKey);
+    const suite = await loadSuite(repoId, suiteKey);
     const runs = [];
     for (const rk of runKeys.slice(0, 10)) {
-      const doc = await loadDoc(db, rk, 'RUN_NOT_FOUND', `run ${rk}`);
+      const doc = await loadDoc(rk, 'RUN_NOT_FOUND', `run ${rk}`);
       if (doc.repo_id !== repoId || doc.suite_key !== suiteKey || doc.kind !== 'ragas_run') {
         const err = new Error(`run ${rk} not found for suite ${suiteKey}`);
         err.code = 'RUN_NOT_FOUND';
@@ -5470,26 +5409,31 @@ function createRagasSuite({
 
   async function sweepInterruptedRuns() {
     try {
-      const db = await getDb();
-      await ensureCollection(db);
+      await store.ensureCollection();
       const liveKeys = new Set([...runInFlight.values()]);
       // A RE-SCORE lives in its own map (rescoreInFlight), so a sweep that
       // only knew about runInFlight declared every live re-score interrupted
       // at boot — while its judge leg kept paying the GPU. The sidecar is the
       // authority: a job it still reports as running is NOT interrupted.
       const rescoreKeys = new Set(rescoreInFlight.keys());
-      const cursor = await db.query(
-        `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_run" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "sidecar_job_id"])`
-      );
-      const rows = await cursor.all();
+      const rows = await store.runningRuns();
       let swept = 0;
       for (const r of rows) {
         if (liveKeys.has(r._key) || rescoreKeys.has(r._key)) continue;
+        // #2482 — a FRESH FOREIGN lease means a peer replica holds this run:
+        // sweeping it would fail a LIVE run (and its judge leg keeps paying
+        // the GPU).
+        if (runLease.isLeaseFresh(r.liveness, LEASE_FRESH_MS)) continue;
         if (await sidecarJobIsLive(r.sidecar_job_id)) continue;
-        await db
-          .collection(COLLECTION)
-          .replace(r._key, {
-            ...(await db.collection(COLLECTION).document(r._key)),
+        // The doc may vanish between the listing and the read (a user delete):
+        // fetchDoc answers null, and spreading null would write a hollow doc.
+        const fresh = await store.fetchDoc(r._key);
+        if (!fresh) continue;
+        await store
+          .replaceDoc(r._key, {
+            ...fresh,
+            // #2482 — a terminal doc carries no lease.
+            liveness: null,
             status: 'failed',
             error: { code: 'RUN_INTERRUPTED', message: 'interrupted by a server restart — start a new run' }
           })
@@ -5502,18 +5446,20 @@ function createRagasSuite({
       // read-side horizon in getExplainFailures only covers the window until
       // the next restart.
       const liveExplainKeys = new Set([...explainInFlight.values()].map((v) => v.explain_key));
-      const explainRows = await (
-        await db.query(
-          `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_explain" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key"])`
-        )
-      ).all();
+      const explainRows = await store.runningExplains();
       let sweptExplain = 0;
       for (const r of explainRows) {
         if (liveExplainKeys.has(r._key)) continue;
-        await db
-          .collection(COLLECTION)
-          .replace(r._key, {
-            ...(await db.collection(COLLECTION).document(r._key)),
+        // #2482 — a FRESH FOREIGN lease means a peer replica holds this
+        // explain: sweeping it would fail a LIVE job.
+        if (runLease.isLeaseFresh(r.liveness, LEASE_FRESH_MS)) continue;
+        const fresh = await store.fetchDoc(r._key);
+        if (!fresh) continue;
+        await store
+          .replaceDoc(r._key, {
+            ...fresh,
+            // #2482 — a terminal doc carries no lease.
+            liveness: null,
             status: 'failed',
             error: {
               code: 'EXPLAIN_INTERRUPTED',
@@ -5541,9 +5487,8 @@ function createRagasSuite({
   async function probeEntry(repoId, suiteKey, payload = {}, opts = {}) {
     return withSpan('okf.ragas.probe', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuite(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuite(repoId, suiteKey);
       const id = typeof payload.id === 'string' ? payload.id : '';
       const entry = suite.payload.entries.find((e) => e.id === id);
       if (!entry) {
@@ -5553,7 +5498,7 @@ function createRagasSuite({
         throw err;
       }
       const repoIds = suite.repo_ids && suite.repo_ids.length ? suite.repo_ids : [repoId];
-      const graphNames = await graphNamesFor(db, repoIds);
+      const graphNames = await store.graphNames(repoIds);
       const at = nowIso();
       // verdict: answerable | weak | unanswerable | error. 'error' means the
       // probe itself failed (embed/HTTP/Arango) — NEVER leave the factory
@@ -5570,7 +5515,7 @@ function createRagasSuite({
           probe.verdict = 'unanswerable';
           probe.note = 'no ingested graphs for the selected repositories';
         } else {
-          const retrieved = await retrieveContexts(db, graphNames, entry.query, emb);
+          const retrieved = await retrieveContexts(graphNames, entry.query, emb);
           probe.docs = retrieved.context_keys.length;
           probe.contexts = retrieved.contexts.slice(0, 5).map((c) => c.slice(0, 200));
           probe.context_keys = retrieved.context_keys;
@@ -5592,7 +5537,7 @@ function createRagasSuite({
       entry.lastProbe = probe;
       suite.updated_at = at;
       suite.updated_by = (opts.actor && opts.actor.user_id) || 'system';
-      await db.collection(COLLECTION).replace(suite._key, suite);
+      await store.replaceDoc(suite._key, suite);
       span.setAttribute('okf.ragas.probe_verdict', probe.verdict);
       return probe;
     });

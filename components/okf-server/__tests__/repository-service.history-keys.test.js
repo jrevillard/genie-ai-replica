@@ -31,6 +31,7 @@ jest.mock('../shared-lib/metrics', () => ({
 jest.mock('../src/domain/frontmatter/service', () => {
   const real = jest.requireActual('../src/domain/frontmatter/service');
   return {
+    ...real,
     FrontmatterError: real.FrontmatterError,
     createFrontmatterService: () => ({
       buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
@@ -60,7 +61,8 @@ const FIXED = new Date('2026-12-14T12:00:00.000Z');
 
 function makeService(graceHours) {
   return createRepositoryService({
-    ...(graceHours ? { deleteGraceHours: graceHours } : {}),
+    // the merged service reads the knob as a THUNK (() => string)
+    ...(graceHours ? { deleteGraceHours: () => graceHours } : {}),
     store: createRepositoryStore({
       ensureTreeIndex: (d, collection, fields) => conceptMetaService.ensureTreeIndex(d, collection, fields)
     }),

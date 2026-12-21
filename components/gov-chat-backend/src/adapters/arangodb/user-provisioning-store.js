@@ -9,19 +9,41 @@ const { aql } = require('arangojs');
  */
 function createUserProvisioningStore({ getDb }) {
   return {
+    // The pick must name the same document on every run: several legacy
+    // documents (no iss_sub) may share one email, so without an order the
+    // migration adopts whichever one the store returns first (#2603).
     async findLegacyUserByEmail(email) {
       const cursor = await getDb().query(aql`
         FOR u IN users
           FILTER u.email == ${email} AND u.iss_sub == null
+          SORT u._key
+          LIMIT 1
+          RETURN u
+      `);
+      return (await cursor.next()) ?? null;
+    },
+
+    // The pick must name the same document on every run: duplicates may share
+    // an iss_sub (the provisioning race handling acknowledges that state), so
+    // the match is pinned to one document (#2679) — the read and the keyed
+    // write must agree on which.
+    async findByIdentity(issSub) {
+      const cursor = await getDb().query(aql`
+        FOR u IN users
+          FILTER u.iss_sub == ${issSub}
+          SORT u._key
+          LIMIT 1
           RETURN u
       `);
       return (await cursor.next()) ?? null;
     },
 
     // The record now belongs to the identity: the write stamps it and clears
-    // any soft-delete (the caller gated the reactivation).
+    // any soft-delete (the caller gated the reactivation). Returns the MIGRATED
+    // document: the caller's earlier read is stale (who carries the iss_sub
+    // changed), and the provisioning write must address the migrated _key.
     async adoptLegacyUser(userKey, identity) {
-      await getDb().query(aql`
+      const cursor = await getDb().query(aql`
         FOR u IN users
           FILTER u._key == ${userKey}
           UPDATE u WITH {
@@ -36,16 +58,29 @@ function createUserProvisioningStore({ getDb }) {
             deletedAt: null,
             updatedAt: ${identity.at}
           } IN users
+          RETURN NEW
       `);
+      return (await cursor.next()) ?? null;
     },
 
-    async saveProvisionedUser(issSub, insertDoc, updateDoc) {
-      const cursor = await getDb().query(aql`
-        UPSERT { iss_sub: ${issSub} }
-        INSERT ${insertDoc}
-        UPDATE ${updateDoc} IN users
-        RETURN { new: NEW, old: OLD }
-      `);
+    // The write names its target by _key (#2679): the ArangoDB documentation
+    // is explicit that an UPSERT search expression matching more than one
+    // document updates an UNDEFINED one, and that "make sure by other means
+    // that at most one document matches". Naming the _key is that other means:
+    // no index is load-bearing for the write's target. INSERT carries no OLD,
+    // so the { new, old } access below stays shape-compatible.
+    async saveProvisionedUser(target, insertDoc, updateDoc) {
+      const cursor = await getDb().query(
+        target
+          ? aql`
+              UPDATE { _key: ${target._key} } WITH ${updateDoc} IN users
+              RETURN { new: NEW, old: OLD }
+            `
+          : aql`
+              INSERT ${insertDoc} IN users
+              RETURN { new: NEW }
+            `
+      );
       const row = await cursor.next();
       if (!row) return null;
       return { user: row.new, created: !row.old };

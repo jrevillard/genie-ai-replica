@@ -227,6 +227,71 @@ describe('AnalyticsService', () => {
     });
   });
 
+  describe('the analytics query contracts (#2661, #2678)', () => {
+    const dashboardRow = {
+      queries: { total: 1, unanswered: 0, answeredPercentage: 100, avgResponseTime: 100 },
+      categories: [],
+      feedback: {
+        total: 0,
+        positive: 0,
+        neutral: 0,
+        negative: 0,
+        positivePercentage: 0,
+        negativePercentage: 0
+      },
+      users: { activeCount: 1 },
+      topQueries: []
+    };
+
+    function mockDashboardAggregate() {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ test: 'Connection is working' }]))
+        .mockResolvedValueOnce(createMockCursor([dashboardRow]));
+    }
+
+    it('the dashboard and the unique-users metric read active users with the SAME predicate (#2661)', async () => {
+      // Two figures for "users" on the same dashboard must not disagree by
+      // one on an empty-string userId: ONE predicate, factored once. The
+      // assertion compares the predicate LINES of the two queries — equal
+      // text, whatever the constant's exact spelling — not a duplicated
+      // literal.
+      mockDashboardAggregate();
+      await analyticsService.getDashboardAnalytics();
+      const aggregate = mockDb.query.mock.calls[1][0];
+
+      await analyticsService.getUniqueUsersCount('2026-01-01', '2026-01-31');
+      // calls: [0] the dashboard's probe, [1] its aggregate, [2] the metric.
+      const metric = mockDb.query.mock.calls[2][0];
+
+      const predicateLines = (query) =>
+        query
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith('FILTER') && line.includes('a.userId'));
+      const aggregateLines = predicateLines(aggregate);
+      const metricLines = predicateLines(metric);
+      expect(aggregateLines.length).toBeGreaterThan(0);
+      expect(metricLines.length).toBeGreaterThan(0);
+      // Both sites read the one factored predicate: every userId FILTER
+      // line is identical between the two queries.
+      expect([...new Set(aggregateLines)].join('\n')).toBe([...new Set(metricLines)].join('\n'));
+      expect(aggregateLines[0]).toContain('a.userId != null');
+      expect(aggregateLines[0]).toContain('a.userId != ""');
+    });
+
+    it('the top-queries block aggregates in ONE pass — no per-group scan (#2678)', async () => {
+      mockDashboardAggregate();
+      await analyticsService.getDashboardAnalytics();
+      const aggregate = mockDb.query.mock.calls[1][0];
+
+      // The old shape ran one full collection scan PER DISTINCT question
+      // text (FOR q IN analytics inside the group loop). The window filter,
+      // the grouping and both aggregates now happen in a single COLLECT.
+      expect(aggregate).not.toContain('FOR q IN analytics');
+      expect(aggregate).toContain('COLLECT queryText = a.data.text AGGREGATE');
+    });
+  });
+
   describe('getTimeSeriesData', () => {
     it('should return empty array on DB error', async () => {
       mockDb.query.mockRejectedValue(new Error('DB fail'));
@@ -405,6 +470,127 @@ describe('AnalyticsService', () => {
       expect(result.queries.total).toBe(0);
       expect(result.feedback.total).toBe(0);
       expect(result.users.activeCount).toBe(0);
+    });
+  });
+
+  describe('getDashboardAnalytics - aggregate query shape', () => {
+    // The live response and the empty-data path must agree on the shape:
+    // a subquery yields an ARRAY, so the feedback and the user stats were
+    // returned as one-element arrays while every client (and
+    // getEmptyDashboardData) reads objects — the dashboard silently showed
+    // zero users and zero feedback (#2601). The query itself decides the
+    // shape, and these assertions pin it.
+    //
+    // The mocked row is never read: the query TEXT is the subject here.
+    // The real shape is proved against a real database by
+    // __tests__/integration/dashboard-analytics.db.test.js — this is the
+    // cheap local guard for a checkout with no ArangoDB, the way the husks
+    // gate keeps its template pins.
+    let dashboardQuery;
+
+    const captureDashboardQuery = async () => {
+      if (dashboardQuery !== undefined) return dashboardQuery;
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ test: 'Connection is working' }]))
+        .mockResolvedValueOnce(createMockCursor([{}]));
+      await analyticsService.getDashboardAnalytics('2026-01-01', '2026-01-31');
+      // The aggregate is the query the dashboard issues WITH the window —
+      // located by its bind parameters, not by its order, by a name inside
+      // it, or by the spelling of its projection. Exactly one candidate
+      // may match: an ambiguity is the capture's error, not three
+      // different causes in three cases.
+      const candidates = mockDb.query.mock.calls.filter(
+        (call) => typeof call[0] === 'string' && call[1] && call[1].startDate && call[1].endDate
+      );
+      if (candidates.length !== 1) {
+        throw new Error(`the capture found ${candidates.length} windowed queries, expected the aggregate`);
+      }
+      dashboardQuery = candidates[0][0];
+      return dashboardQuery;
+    };
+
+    // The pin follows the RESPONSE FIELD, not an internal name: the
+    // contract is the field's shape, so renaming the variable the field
+    // is bound to does not break it.
+    const blockBoundTo = (query, field) => {
+      const projection = query.slice(query.lastIndexOf('RETURN {'));
+      const bound = projection.match(new RegExp(`${field}:\\s*(\\w+)`));
+      if (!bound) throw new Error(`the dashboard projection does not bind ${field}`);
+      const start = query.indexOf(`LET ${bound[1]} = (`);
+      if (start === -1) throw new Error(`no let binds ${bound[1]}`);
+      const block = query.slice(start);
+      // The next TOP-LEVEL let closes the block: same indent as the one
+      // that opened it (nested lets are indented deeper). Derived, not
+      // hard-coded - the AQL lives in the store at its own indent.
+      const indent = query.slice(query.lastIndexOf('\n', start) + 1, start);
+      const next = block.search(new RegExp(`\n${indent}LET `));
+      return (next === -1 ? block : block.slice(0, next)).trimEnd();
+    };
+
+    it.each(['feedback', 'users'])('unwraps the %s field into an object', async (field) => {
+      const query = await captureDashboardQuery();
+      expect(blockBoundTo(query, field).endsWith(')[0]')).toBe(true);
+    });
+
+    // The collection reference, as the checker spells it. The COUNT below
+    // is deliberately BROADER than the header matcher: it counts every
+    // mention of the collection, so a reference the header cannot see
+    // (a quoted name, a renamed collection) fails the cross-check
+    // instead of leaving the checked set quietly.
+    const REFERENCE = 'IN\\s+(?:@@)?[`\'"]?analytics';
+    const COUNT = new RegExp(`\\b${REFERENCE}`, 'gi');
+    const HEADER = new RegExp(`^(\\s*)FOR (\\w+)\\s+${REFERENCE}\\b\\s*$`, 'i');
+
+    // The filters of every loop over the analytics collection: a loop's
+    // OWN filters are the ones indented one step deeper than its FOR
+    // line. Scoping the check to them keeps a bound that sits elsewhere
+    // (in the projection, in a later block) from standing in for a loop
+    // that has none.
+    const analyticsLoopFilters = (query) => {
+      const lines = query.split('\n');
+      const loops = [];
+      for (let index = 0; index < lines.length; index += 1) {
+        const header = lines[index].match(HEADER);
+        if (!header) continue;
+        const indent = header[1].length;
+        const own = [];
+        for (let next = index + 1; next < lines.length; next += 1) {
+          const line = lines[next];
+          const lineIndent = line.length - line.trimStart().length;
+          if (lineIndent !== indent + 2 || !line.trim().startsWith('FILTER ')) break;
+          own.push(line);
+        }
+        loops.push({ alias: header[2], filters: own.join('\n') });
+      }
+      return loops;
+    };
+
+    it('windows every loop that reads the analytics collection', async () => {
+      const query = await captureDashboardQuery();
+      // The aggregate's rule: EVERY loop over the analytics collection
+      // carries BOTH bounds of the window, on ITS OWN timestamp — the
+      // inner top-query loop included, or the average answers all history
+      // while the count answers the window (#2602). Checked per loop, so
+      // the assertion holds whatever the loops are named.
+      //
+      // The bound is read as TEXT: the rewrites this pin cannot see are
+      // a different conjunction (OR instead of AND), a negated bound, and
+      // a removed loop — the real-ArangoDB suite is the gate for those.
+      // Its corpus carries a query row on EACH side of the window, but
+      // the row before the window is a QUERY, so the feedback loop's
+      // corpus carries a row only AFTER it: dropping that loop's LOWER
+      // bound alone is invisible there, and this pin is what covers it.
+      const loops = analyticsLoopFilters(query);
+      // Every reference to the collection is checked, and every checked
+      // loop is a reference: a reference the header matcher cannot see
+      // fails the test instead of leaving the checked set quietly.
+      expect((query.match(COUNT) || []).length).toBe(loops.length);
+      expect(loops.length).toBeGreaterThan(0);
+      for (const loop of loops) {
+        // The bound is on the loop's own alias, at the root of the path.
+        expect(loop.filters).toMatch(new RegExp(`(?<![\\w.])${loop.alias}\\.timestamp >= @startDate`));
+        expect(loop.filters).toMatch(new RegExp(`(?<![\\w.])${loop.alias}\\.timestamp <= @endDate`));
+      }
     });
   });
 

@@ -18,9 +18,9 @@ function makeDeps(overrides = {}) {
         { concept_id: 'c-1', title: 'One', frontmatter: {}, body: 'one', is_index: false }
       ])
     },
-    authedAxios: {
-      post: jest.fn(async () => ({ data: { file_id: 'file-9' } })),
-      patch: jest.fn(async () => ({ data: {} }))
+    docRepoClient: {
+      ingestBundle: jest.fn(async () => ({ data: { file_id: 'file-9' } })),
+      patchFileStatus: jest.fn(async () => ({ data: {} }))
     },
     config: { documentRepository: { url: 'http://docrepo', bundleStoreTimeoutMs: 30000 } },
     logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
@@ -56,8 +56,8 @@ describe('bundle-export factory', () => {
       stored_at: '2026-12-15T00:00:00.000Z',
       concept_count: 2
     });
-    expect(deps.authedAxios.patch).toHaveBeenCalledWith(
-      'http://docrepo/api/files/file-9/status',
+    expect(deps.docRepoClient.patchFileStatus).toHaveBeenCalledWith(
+      'file-9',
       { dataprep: { status: 'Pending' } },
       { timeout: 10000 }
     );
@@ -70,9 +70,9 @@ describe('bundle-export factory', () => {
 
   test('a failed status PATCH is NON-FATAL: the export resolves, the warn names repo + file', async () => {
     const deps = makeDeps({
-      authedAxios: {
-        post: jest.fn(async () => ({ data: { file_id: 'file-9' } })),
-        patch: jest.fn(async () => {
+      docRepoClient: {
+        ingestBundle: jest.fn(async () => ({ data: { file_id: 'file-9' } })),
+        patchFileStatus: jest.fn(async () => {
           throw new Error('patch-dead');
         })
       }
@@ -105,8 +105,7 @@ describe('bundle-export factory', () => {
     const deps = makeDeps();
     const svc = createBundleExport(deps);
     await svc.exportBundle(REPO, { sub: 's' });
-    const [url, body, opts] = deps.authedAxios.post.mock.calls[0];
-    expect(url).toBe('http://docrepo/api/files/ingest-bundle');
+    const [body, opts] = deps.docRepoClient.ingestBundle.mock.calls[0];
     expect(body.source).toBe('publish-export');
     expect(body.is_bundle).toBe(true);
     expect(opts.timeout).toBe(30000);

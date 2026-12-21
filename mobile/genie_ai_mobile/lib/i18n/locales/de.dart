@@ -305,6 +305,10 @@ const Map<String, dynamic> deLocale = {
     "faq": "Häufig gestellte Fragen",
     "faqTranslationUnavailable":
         "Übersetzung nicht verfügbar – das englische Original wird angezeigt.",
+    "okfConceptTruncated":
+        "Die Vorschau ist gekürzt — das Dokument ist länger als hier angezeigt werden kann.",
+    "okfSourceUnavailable": "Diese Quelle kann nicht angezeigt werden.",
+    "documentOpenError": "Dokument konnte nicht geöffnet werden",
     "tab": {
       "all": "Alle Chats",
       "folders": "Ordner",
@@ -1038,13 +1042,24 @@ const Map<String, dynamic> deLocale = {
     "fileReceived": "Datei erfolgreich empfangen.",
     "fileUploadError": "Fehler beim Hochladen der Datei.",
     "processingError": "Fehler bei der Verarbeitung deiner Anfrage.",
+    "retry": "Erneut versuchen",
+    "answerInterrupted":
+        "Diese Antwort wurde unterbrochen und ist möglicherweise unvollständig.",
     "unsupportedLanguage":
         'Diese Sprache ist für diese Installation nicht verfügbar.',
+    "nothingToSave":
+        "Noch nichts zu speichern – alle Antworten sind fehlgeschlagen. Versuchen Sie zuerst die Konversation erneut.",
     "noResponse": "Keine Antwort erhalten.",
+    "streamTimeout":
+        "Der Assistent antwortet nicht – die Anfrage hat das Zeitlimit überschritten.",
+    "streamingError":
+        "Die Antwort wurde unterbrochen. Bitte versuchen Sie es erneut.",
     "attachFile": "Datei anhängen",
     "fileTooLarge": "Datei ist zu groß. Maximale Größe ist {maxSize}.",
     "saveChat": "Chat speichern",
     "chatSaved": "Chat gespeichert",
+    "saveWhileGenerating":
+        "Warten Sie, bis die Antwort abgeschlossen ist, bevor Sie speichern.",
     "chatTitle": "Chat-Titel",
     "chatTitlePlaceholder": "Gib einen Titel für diesen Chat ein",
     "selectFolder": "Ordner auswählen",
@@ -1094,6 +1109,39 @@ const Map<String, dynamic> deLocale = {
         "Exportieren des Chats fehlgeschlagen. Bitte versuche es erneut.",
     "thinking": "Genie denkt nach...",
     "generating": "Antwort wird generiert...",
+    "agentActivity": {
+      "working": "Arbeite…",
+      "stepCompleted": "Schritt abgeschlossen.",
+      "stepFailed": "Ein Schritt ist fehlgeschlagen.",
+      "namedRunning": "{operation} …",
+      "namedCompleted": "{operation} — abgeschlossen.",
+      "namedFailed": "{operation} — fehlgeschlagen.",
+      "verificationUnavailable":
+          "Die Überprüfung der Antwort konnte nicht abgeschlossen werden.",
+      "verificationNotApplicable":
+          "Es wurde keine belegbasierte Antwort formuliert — Überprüfung nicht anwendbar.",
+      "verificationTranslationScope":
+          "Die Überprüfung galt der Antwort in der Originalsprache — die Übersetzung wurde nicht geprüft.",
+      "operations": {
+        "search_knowledge": {
+          "running": "Durchsuche die Wissensbasis…",
+          "completed": "Die Wissensbasis wurde durchsucht.",
+          "failed": "Die Suche in der Wissensbasis ist fehlgeschlagen.",
+        },
+        "read_source": {
+          "running": "Lese die Quelle…",
+          "completed": "Quelle gelesen.",
+          "failed": "Das Lesen der Quelle ist fehlgeschlagen.",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "Der Assistent benötigt Ihre Entscheidung, um fortzufahren:",
+      "approve": "Genehmigen",
+      "decline": "Ablehnen",
+      "decisionFailed":
+          "Die Entscheidung konnte nicht übermittelt werden. Bitte versuchen Sie es erneut.",
+    },
     "contextPrefix": "Kontext:",
     "removeContext": "Kontext entfernen",
     "dialogs": {
@@ -1196,6 +1244,8 @@ const Map<String, dynamic> deLocale = {
     "title": "Repository durchsuchen",
     "currentNotice":
         "Zeigt, was aktuell indexiert ist — nicht notwendigerweise die zitierte Version.",
+    "versionDrift":
+        "Dieses Konzept wurde nach der Zitierung neu veröffentlicht — Sie lesen Version {served}, das Zitat trug {requested}.",
     "selectHint": "Wähle ein Konzept aus dem Baum, um es hier zu lesen.",
     "showMore": "Mehr anzeigen",
     "back": "Zurück",

@@ -111,11 +111,20 @@ describe('QueryService query-edges port', () => {
   it('links a query through the conversation the message belongs to', async () => {
     const service = freshService();
     service.conversationStore = {
-      findMessageConversation: jest.fn().mockResolvedValue({ conversationId: 'conv-1' })
+      findMessageConversation: jest.fn().mockResolvedValue({ conversationId: 'conv-1' }),
+      hasConversationOwnership: jest.fn().mockResolvedValue(true)
     };
     service.chatHistoryService = { linkQueryToConversation: jest.fn().mockResolvedValue({ _key: 'link-1' }) };
 
-    await expect(service.linkQueryToMessage('q1', 'msg-1')).resolves.toEqual({ _key: 'link-1' });
-    expect(service.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith('q1', 'conv-1', 'msg-1', {});
+    await expect(service.linkQueryToMessage('q1', 'msg-1', { confidenceScore: 0 }, 'user-1')).resolves.toEqual({
+      _key: 'link-1'
+    });
+    // The ownership gate runs before the link; the defaults are the callee's
+    // and the options bag is forwarded untouched, so a confidence of 0 (legal)
+    // reaches it as 0.
+    expect(service.conversationStore.hasConversationOwnership).toHaveBeenCalledWith('conv-1', 'user-1');
+    expect(service.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith('q1', 'conv-1', 'msg-1', {
+      confidenceScore: 0
+    });
   });
 });

@@ -33,7 +33,10 @@
             )
           }}
         </p>
-        <p v-if="!groups.length" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
+        <!-- #2694 — the load's own evidence grade, rendered by the shared
+          notice (the Validate step renders the same component). -->
+        <DedupLoadNotice :load-complete="loadComplete" />
+        <p v-if="!groups.length && loadComplete && !error" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
 
@@ -97,13 +100,15 @@
 
 <script>
 import translateMixin from '../../../mixins/translateMixin';
+import { translateLabError } from '../../../services/okfRepoOps';
+import DedupLoadNotice from '../DedupLoadNotice.vue';
 import DsDialog from '../../ds/Dialog.vue';
 import DsPill from '../../ds/Pill.vue';
 import DsSpinner from '../../ds/Spinner.vue';
 
 export default {
   name: 'OkfDedupPanel',
-  components: { DsDialog, DsPill, DsSpinner },
+  components: { DsDialog, DsPill, DsSpinner, DedupLoadNotice },
   mixins: [translateMixin],
   props: {
     visible: { type: Boolean, default: false },
@@ -116,6 +121,7 @@ export default {
       pruning: false,
       groups: [],
       nearDupComplete: true,
+      loadComplete: true,
       skipped: [],
       selected: [],
       expanded: [],
@@ -174,14 +180,20 @@ export default {
       this.error = '';
       this.groups = [];
       this.nearDupComplete = true;
+      this.loadComplete = true;
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
       this.loading = false;
       if (!res.ok) {
-        this.error = res.message || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
+        // The store authors its messages as okf.labErrors.* KEYS; a server
+        // message passes through translateLabError verbatim.
+        this.error =
+          translateLabError(res.message, this.translate) ||
+          this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
         return;
       }
       this.groups = res.groups || [];
       this.nearDupComplete = res.near_dup_complete !== false;
+      this.loadComplete = res.load_complete !== false;
       this.skipped = this.groups.map(() => false);
       this.expanded = this.groups.map(() => false);
       // every non-keeper member arrives PRE-CHECKED — the prune default

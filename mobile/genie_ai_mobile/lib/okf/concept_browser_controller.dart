@@ -425,11 +425,34 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
   /// truncating the forward tail. Re-tapping the visible selection is a
   /// no-op; re-selecting the entry the history points at restores it
   /// without growing the history.
-  Future<void> select(String conceptId) async {
+  ///
+  /// [bundleVersion] pins the read to the version a CITATION carried — the
+  /// pinned card may answer bundle_version_mismatch (the drift verdict the
+  /// pane renders). Manual tree taps stay unpinned: the reader browsing
+  /// freely reads the repository as it is now, under the currentNotice.
+  Future<void> select(String conceptId, {String? bundleVersion}) async {
     final s = state;
     if (s.repoId == null) return;
     if (s.selected != null && s.selected!.conceptId == conceptId) {
       _logTransition('select_repeat_noop', {'concept_id': conceptId});
+      return;
+    }
+    // Re-tapping the entry the history points at RESTORES its cached card
+    // — no refetch (the history caches cards precisely so re-visits don't
+    // fetch), and the cached card is the one the citation named when that
+    // entry was pinned: the drift verdict survives a backToList + re-tap.
+    final atCurrent =
+        s.historyIndex >= 0 &&
+        s.historyIndex < s.history.length &&
+        s.history[s.historyIndex].conceptId == conceptId;
+    if (atCurrent) {
+      _logTransition('select_restore', {'concept_id': conceptId});
+      state = s.copyWith(
+        selected: s.history[s.historyIndex],
+        selectedLoading: false,
+        selectedUnavailable: false,
+        error: null,
+      );
       return;
     }
     final gen = ++_selectGeneration;
@@ -438,7 +461,11 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
     _logTransition('select', {'repo_id': s.repoId, 'concept_id': conceptId});
     state = s.copyWith(selectedLoading: true, selectedUnavailable: false);
     try {
-      final card = await repo.fetchCard(s.repoId!, conceptId);
+      final card = await repo.fetchCard(
+        s.repoId!,
+        conceptId,
+        bundleVersion: bundleVersion,
+      );
       if (gen != _selectGeneration || repoGen != _generation) return;
       // #2595 — translate the card in place (title + body, in parallel)
       // before it lands; a failure keeps the English original. The helper

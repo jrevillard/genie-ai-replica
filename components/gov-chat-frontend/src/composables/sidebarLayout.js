@@ -87,7 +87,9 @@ export const CENTRE_MIN_WIDTH = 480;
 //   16 px — the two `--space-sm` (8 px) inter-panel gaps, from
 //           App.vue's `.main-container` and ChatBotComponent's
 //           `.app-container`;
-//    8 px — `.content-area`'s own left padding, also `--space-sm`.
+//    8 px — `.content-area`'s own left padding, also `--space-sm`
+//           (in-flow mode; below the breakpoint the area instead
+//           carries the drawer peek's 24px clearance).
 //
 // The third term is the one an earlier revision left out, and it is
 // why the measured centre came out 8 px under its floor at exactly
@@ -96,9 +98,10 @@ const CENTRE_CHROME_PX = 24;
 
 // The breakpoint at which both sidebars stop being off-canvas and
 // become in-flow reservations. Shared with the CSS in both sidebar
-// components and with App.vue's `showLeftHandle` / ChatBot's
-// `showRightHandle`; if these four ever diverge, a resize can leave
-// the app in a state its CSS does not describe.
+// components, with App.vue's `showLeftHandle` / ChatBot's
+// `showRightHandle`, and with App.vue's centre-clearing media block;
+// if these five ever diverge, a resize can leave the app in a state
+// its CSS does not describe.
 export const SIDEBAR_INFLOW_MIN_WIDTH = 1400;
 
 // --- Persistence -----------------------------------------------------
@@ -115,6 +118,40 @@ export function readStoredWidth(side) {
 export function readStoredOpen(side, fallback) {
   const key = side === 'left' ? KEY_OPEN_LEFT : KEY_OPEN_RIGHT;
   return readBool(key, fallback);
+}
+
+// The open state a viewport allows. Below the in-flow breakpoint the
+// sidebar is a DRAWER: it shows as the collapsed peek and the user
+// opens the sheet through its handle. A stored "open" belongs to the
+// in-flow mode — applying it below the breakpoint mounts the open
+// sheet over the page, and the click the drawer's own dismissal
+// expects lands on the overlay instead. The callers keep the stored
+// value untouched: this decides the view, and a user who opens or
+// collapses the drawer writes their own state.
+export function openForViewport(storedOpen, viewportWidth) {
+  if (viewportWidth < SIDEBAR_INFLOW_MIN_WIDTH) return false;
+  return storedOpen;
+}
+
+// The same gate in the collapsed polarity the right panel stores.
+// It mirrors openForViewport rather than wrapping it: both drawers must
+// read as the one contract, and `!openForViewport(!c, w)` buries that
+// under a double negation.
+export function closedForViewport(storedClosed, viewportWidth) {
+  if (viewportWidth < SIDEBAR_INFLOW_MIN_WIDTH) return true;
+  return storedClosed;
+}
+
+// Whether a resize may force the drawers closed: only when the viewport
+// CROSSES into the narrow range (#2379). The two helpers above settle
+// the view at the crossing and at first mount; a resize that never
+// crosses the boundary — a mobile soft keyboard, an orientation change,
+// a browser-zoom step at an unchanged narrow width — must leave a
+// drawer the user deliberately opened alone, because nothing widened
+// and nothing will restore it. The resize handlers keep the width their
+// last pass painted and hand it in as `previousWidth`.
+export function resizeForcesClose(previousWidth, width) {
+  return previousWidth >= SIDEBAR_INFLOW_MIN_WIDTH && width < SIDEBAR_INFLOW_MIN_WIDTH;
 }
 
 export function persistWidth(side, value) {
@@ -198,4 +235,31 @@ export function computeMaxFor(side, otherWidth, viewport) {
 export function clampWidth(side, value, otherWidth, viewport) {
   const max = computeMaxFor(side, otherWidth, viewport);
   return Math.max(SIDEBAR_MIN_WIDTHS[side], Math.min(max, value));
+}
+
+// --- Initial state ---------------------------------------------------
+//
+// What the right panel starts a page with, read from storage and settled
+// for the viewport. The owner reads both in `data()`, never in `mounted`:
+// the first render has to paint the panel the user left. A restore after
+// the mount paints the defaults first, and the panel's own
+// `transition: width` then animates default → stored on every reload —
+// 320 → 24 px for a user who collapsed it, 320 → the stored width for
+// one who resized it.
+
+// The starting width: the stored one, clamped on the way IN, not only
+// on drag — a value saved at 1920 px must not be applied blind at
+// 1400 px, where it would push the centre below its usable floor. The
+// left panel's STORED width stands in for its in-force one: at first
+// paint nothing has announced the latter yet.
+export function initialRightWidth(viewportWidth, leftStoredWidth = readStoredWidth('left')) {
+  return clampWidth('right', readStoredWidth('right'), leftStoredWidth, viewportWidth);
+}
+
+// Whether the panel starts collapsed: the stored choice, read in the
+// key's own "open" polarity, and closed below the in-flow breakpoint —
+// a view default, never persisted, so the stored wide-viewport
+// preference cannot mount the off-canvas sheet over the chat.
+export function initialRightCollapsed(viewportWidth) {
+  return closedForViewport(!readStoredOpen('right', true), viewportWidth);
 }

@@ -647,7 +647,7 @@ describe('runSuite + summarizeRun', () => {
       measured_hash: 'measured9'
     };
     const run = await svc.runSuite('me', suite._key, { carrier });
-    expect(headTestService.loadSiblings).toHaveBeenCalledWith(expect.anything(), 'me', {
+    expect(headTestService.loadSiblings).toHaveBeenCalledWith('me', {
       repoIds: ['r-in', 'r-other']
     });
     expect(run.payload.carrier).toEqual({
@@ -665,7 +665,7 @@ describe('runSuite + summarizeRun', () => {
     headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.7, 1));
     const run = await svc.runSuite('me', suite._key, {});
     expect(run.payload.carrier).toBeNull();
-    expect(headTestService.loadSiblings).toHaveBeenCalledWith(expect.anything(), 'me', { repoIds: null });
+    expect(headTestService.loadSiblings).toHaveBeenCalledWith('me', { repoIds: null });
   });
 
   it('reports negative metrics as null in a one-repo universe (never fake 100%)', async () => {
@@ -4951,6 +4951,9 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     // the store exists only after a handle was handed out (the mock creates
     // it lazily and _reset() wipes it) — touch the handle before writing
     __mockDb.collection('okf_head_test_runs');
+    // The mock's existence model: the handle lookup does not create the store
+    // entry — the first WRITE does. Provision before the direct store write.
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
     __mockDb._stores.okf_head_test_runs[runKey] = {
       _key: runKey,
       repo_id: 'me',

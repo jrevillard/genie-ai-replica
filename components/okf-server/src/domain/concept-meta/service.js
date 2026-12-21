@@ -35,6 +35,10 @@ const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 const DRAIN_CLAIM_RESET = {
   next_attempt_after: null,
   worker_claimed_at: null,
+  // The lease owner goes with the claim: a requeued row is unowned, so the
+  // lane that held it before the requeue cannot release it afterwards (its
+  // token must not match anything).
+  worker_claimed_by: null,
   ingest_attempts: 0,
   reindex_retry: 0,
   last_error: null
@@ -749,8 +753,8 @@ function createConceptMetaService(deps) {
   async function countByIndexStatus(repo_id, index_status) {
     if (!repo_id || !index_status) return 0;
     // #1647 ride-along: the FILTER m.repo_id read is index-served on large
-    // repos (same lazy index the W9 tree join uses; cached per process).
-    await ensureTreeIndex(null, 'okf_concepts_meta', ['repo_id']);
+    // repos by the migrate tier's index (okf_concepts_meta is a control-plane
+    // collection, #2457) - no runtime ensure here.
     const rows = await store.countByIndexStatus(repo_id, index_status);
     return rows[0] || 0;
   }

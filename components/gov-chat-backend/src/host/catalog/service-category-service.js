@@ -1,5 +1,5 @@
 const { logger, isExpectedAbsence } = require('../../../shared-lib');
-const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
+const { NotFoundError, ValidationError, isClientError, isNotFound } = require('../../domain/errors');
 const { localeKey } = require('../../domain/catalog/locale');
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS: CATALOG_STORE_MEMBERS } = require('../../ports/catalog-store');
@@ -327,9 +327,10 @@ class ServiceCategoryService {
       logger.info(`Category existence check successful: ${categoryKey} exists`);
       return true;
     } catch (error) {
-      // Branded, not instanceof: the connector's error may come from another
-      // module registry (see isClientError).
-      if (error?.isAppError && error.statusCode === 404) {
+      // The domain's canonical 404 grade (branded, not instanceof — the
+      // connector's error may come from another module registry, the same
+      // reason isClientError exists).
+      if (isNotFound(error)) {
         logger.info(`Category existence check: ${categoryKey} does not exist`);
         return false;
       }

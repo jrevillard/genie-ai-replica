@@ -1,0 +1,101 @@
+{{- $global := .Values.global | default dict -}}
+{{- $servicesBackend := (.Values.services | default dict).backend | default dict -}}
+{{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
+{{- if $dataArangodb.enabled -}}
+{{- /*
+The per-service ArangoDB users (#2457, ADR agentic-018 T15): one user per
+corpus consumer, each with its own least-privilege grants, created by
+2026-12-12-service-users.js from the same manifest the deployment templates
+name their users from.
+
+Runs in the pre-install,pre-upgrade chain AFTER the db-migrations Job
+(weight 7 vs its 5): the collections the owners' DDL indexes must exist
+first. PRE-PHASE since #3052 — this is the hook whose post-phase
+placement deadlocked chart 0.2.271: as a post-upgrade hook it ran only
+after `--wait`, and `--wait` waits on workloads whose per-service users
+THIS Job creates — the first upgrade into the credentials 401-crashlooped
+to the HelmRelease timeout. Pre-phase, the users exist before any
+workload is applied, on a fresh install AND on an upgrade. Like
+db-migrations, the Job itself authenticates as the migrations credential
+(root on this tier) - the LEAST-PRIVILEGE identities are the services'
+RUNTIME ones, not the provisioner's.
+
+The service password Secrets are operator-provided (arangoCredentials.*.
+secretName): a missing one fails this Job by name instead of leaving a
+service unable to authenticate.
+*/ -}}
+{{- $ns := .Values.namespace -}}
+{{- $registry := $global.imageRegistry | default .Values.imageRegistry -}}
+{{- $img := $servicesBackend.migrationsImage | default dict -}}
+{{- $imgTag := include "genieai-umbrella.imageTag" (dict "root" . "serviceTag" ($img.tag | default "")) }}
+{{- $opeaVals := .Values.opea | default dict }}
+{{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "genieai-common.fullname" . }}-provision-service-users
+  namespace: {{ $ns }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-service-users") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "7"
+    "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        # component "migrate-service-users", never a served service's: a pod
+        # labeled like a Service's selector joins its EndpointSlice (the
+        # db-migrations lesson).
+        {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-service-users") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- with $global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        runAsUser: 65534
+      initContainers:
+        {{- include "genieai-umbrella.waitForArangoInitContainer" . | nindent 8 }}
+      containers:
+        - name: provision-service-users
+          image: {{ if $registry }}{{ $registry }}/{{ end }}{{ $img.repository | default "genie-ai-db-migrations" }}:{{ $imgTag }}
+          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" $baseTag "pullPolicy" $global.imagePullPolicy) }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command: ["node", "scripts/provision/2026-12-12-service-users.js"]
+          env:
+            - name: ARANGO_URL
+              value: {{ include "genieai-umbrella.arangoURL" . | quote }}
+            - name: ARANGO_USER
+              value: "root"
+            - name: ARANGO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: arango-root-secret
+                  key: password
+            - name: ARANGO_DB
+              value: {{ $dataArangodb.database | default "_system" | quote }}
+            {{- /* every credential the values declare: a new user added there is
+              provisioned without a second edit here */}}
+            {{- $credentials := $dataArangodb.arangoCredentials | default dict }}
+            {{- range $key := keys $credentials | sortAlpha }}
+            {{- /* the ONE derivation (arangoCredentialIdentity): the workload
+              reads the same Secret and key this Job writes - a drift between
+              the two would lock the service out of its own grants */}}
+            {{- $identity := include "genieai-umbrella.arangoCredentialIdentity" (dict "root" $ "credential" $key) | fromJson }}
+            - name: {{ $identity.key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $identity.secret }}
+                  key: {{ $identity.key }}
+            {{- end }}
+{{- end -}}

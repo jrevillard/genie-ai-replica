@@ -44,7 +44,18 @@ function mockLedgerQuery() {
     if (aql.includes('@k')) out = out.filter((r) => r.repo_id === vars.k);
     if (aql.includes('@since')) out = out.filter((r) => r.applied_at >= vars.since);
     const desc = aql.includes('DESC');
-    out.sort((x, y) => (x.applied_at < y.applied_at ? -1 : x.applied_at > y.applied_at ? 1 : 0) * (desc ? -1 : 1));
+    // Same-millisecond rows tie on applied_at (nowIso() reads the real clock,
+    // not the spied Date.now): a plain stable sort would keep INSERTION order
+    // and answer "recent first" with the OLDEST row of the tie. Break ties by
+    // insertion index — later-written rows read first on a tie, which is what
+    // "recent first" means for rows this test writes back-to-back.
+    out = out
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => {
+        const base = a.r.applied_at < b.r.applied_at ? -1 : a.r.applied_at > b.r.applied_at ? 1 : 0;
+        return (base !== 0 ? base : a.i - b.i) * (desc ? -1 : 1);
+      })
+      .map((x) => x.r);
     return { all: async () => out };
   });
 }
@@ -326,6 +337,7 @@ describe('repository-service', () => {
       const created = await repoService.create(validCreateInput(), ACTOR);
       // simulate the serving state the ingest flip stamps (direct doc
       // write, exactly like lifecycle-service's promote flip)
+      if (!db._stores.okf_repositories) db._stores.okf_repositories = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_repositories[created.repo_id].ingested_at = '2026-10-11T00:00:00.000Z';
       db._stores.okf_repositories[created.repo_id].ingested_graph_name = 'OKF_x_v1';
       const updated = await repoService.update(
@@ -339,6 +351,7 @@ describe('repository-service', () => {
 
     test('serving repo: non-frontmatter patches (rename, studio_step) still 409 REPO_READ_ONLY', async () => {
       const created = await repoService.create(validCreateInput(), ACTOR);
+      if (!db._stores.okf_repositories) db._stores.okf_repositories = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_repositories[created.repo_id].ingested_at = '2026-10-11T00:00:00.000Z';
       await expect(repoService.update(created.repo_id, { name: 'Renamed' }, ACTOR)).rejects.toMatchObject({
         code: 'REPO_READ_ONLY',
@@ -855,6 +868,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
     let n = 0;
     db.collection('okf_concepts_meta').save.mockImplementation(async (doc) => {
       const k = doc._key || `meta-copy-${++n}`;
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[k] = { ...doc, _key: k, _id: `okf_concepts_meta/${k}`, _rev: '1' };
       return { ...db._stores.okf_concepts_meta[k] };
     });
@@ -899,6 +913,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
       }
     ];
     rows.forEach((r, i) => {
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {};
       db._stores.okf_concepts_meta[`src-meta-${i}`] = {
         _key: `src-meta-${i}`,
         repo_id: src.repo_id,
@@ -940,6 +955,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
     const unminted = await repoService.cloneRepository(src.repo_id, {}, ACTOR);
     expect(unminted.cloned_from.version).toBeNull();
     // Mint the source (bump version on the stored doc) then re-clone → version carried.
+    if (!db._stores.okf_repositories) db._stores.okf_repositories = {}; // the mock's existence model: provision before a direct write
     db._stores.okf_repositories[src.repo_id].version = 2;
     const minted = await repoService.cloneRepository(src.repo_id, { name: 'Source KB (clone v2)' }, ACTOR);
     expect(minted.cloned_from).toEqual({ repo_id: src.repo_id, version: 2 });
@@ -1047,6 +1063,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
       calls += 1;
       if (calls === 2) throw new Error('transient arango failure');
       const k = `meta-copy-${calls}`;
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[k] = { ...doc, _key: k, _id: `okf_concepts_meta/${k}`, _rev: '1' };
       return { ...db._stores.okf_concepts_meta[k] };
     });
@@ -1260,6 +1277,7 @@ describe('cloneRepository response concept_count (David 2026-09-30)', () => {
     let n = 0;
     db.collection('okf_concepts_meta').save.mockImplementation(async (doc) => {
       const k = doc._key || `meta-copy-${++n}`;
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[k] = { ...doc, _key: k, _id: `okf_concepts_meta/${k}`, _rev: '1' };
       return { ...db._stores.okf_concepts_meta[k] };
     });
@@ -1276,6 +1294,7 @@ describe('cloneRepository response concept_count (David 2026-09-30)', () => {
   async function seedSource() {
     const src = await repoService.create(validCreateInput({ name: 'Source KB', domain: 'smoke' }), ACTOR);
     for (let i = 0; i < 2; i++) {
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[`src-meta-${i}`] = {
         _key: `src-meta-${i}`,
         repo_id: src.repo_id,

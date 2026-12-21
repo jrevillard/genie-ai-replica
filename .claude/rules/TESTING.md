@@ -8,6 +8,7 @@
 | Frontend (`gov-chat-frontend`) | Jest | `jest.config.js` | `src/__tests__/` |
 | Document Repository | Jest | `jest.config.js` | `__tests__/` |
 | OPEA Services (`genie-ai-overlay`) | pytest | `pytest.ini` | `tests/` (mocked), `contracts/` (real `comps`) |
+| Mock Scheduler (`mock-scheduler`) | pytest | `pyproject.toml` | `tests/` |
 | Mobile (`genie_ai_mobile`) | flutter_test | `pubspec.yaml` | `test/` |
 | E2E | Playwright | `playwright.config.js` | `tests/e2e/` |
 | Config Validation | Jest | `tests/config-validator/jest.config.js` | `tests/config-validator/` |
@@ -83,6 +84,33 @@ cd tests/config-validator && npm test                     # Environment variable
 # Mobile (from mobile directory)
 cd mobile/genie_ai_mobile && flutter test                 # Flutter unit tests
 ```
+
+## The root `tests/` inventory
+
+Every entry at the repository-root `tests/` tree — what it is and what runs
+it. Component suites (backend, frontend, doc-repo, agent-service,
+mock-scheduler, mobile) live in their component directories; this table is
+the map of the SHARED tree. When you add a directory here, add its row —
+an unwired, undocumented directory is how the drift starts.
+
+| Entry | What it is | Run by |
+|---|---|---|
+| `ansible-non-root/` | render+tokenize gate for the ansible probe/heal commands | CI `docs:validate` |
+| `ansible-flags/` | the profile/flag coercion gate (`check-flag-gates.sh`) — a quoted and an unquoted value must gate identically, and an uninterpretable value must be refused | CI `docs:validate` |
+| `ci-provisioning/` | CI provisioning harness (venue fixtures for pipelines) | CI `config:provisioning-harness` |
+| `compose-non-root/` | the #1227 no-root RUNTIME gate (`check-runtime.sh`) — rules 1–3 against a converged stack | manual (`bash tests/compose-non-root/check-runtime.sh <project>`); CI runs it once via `.e2e_integration_base`; static half in config-validator |
+| `config/ssl/` | `genie_ssl_patch` unit tests | CI `test:sitecustomize` |
+| `config-validator/` | env coverage, e2e executed-set pin, tree gates (venue-origin, handle-locators, stray-copy) | CI `config:validate` |
+| `dependencies/` | licence-detector tests (`scripts/dependencies/` script) | CI `test:dependencies-scripts` |
+| `e2e/` | Playwright suite — NO CI resources (operator decision 2026-11-10) | local `tests/e2e/run/run-local-e2e.sh` |
+| `integration-helpers/` | the shared real-service scaffolding of the integration suites (`arango.js` + its Python twin `arango.py`: readiness wait with caller probe, throwaway-database lifecycle; `check_report.py`: JUnit anti-skip guard; `agent_store_provision.js`: real provisioner bridge); JS components consume it via a one-line re-export at `__tests__/integration/helpers/arango.js` | consumed by each component's integration suites, all served by the one `test:integration` CI job |
+| `legacy/` | archived manual harnesses (2026-03 RAG parameter-grid sweep) — renamed off `*_test.py` so a bare pytest never collects them | nothing; revive manually if the grid sweep is needed |
+| `log-assertions/` | polyglot (js+py) log-assertion helpers from the admin-logs VL work — no runner wired | manual library |
+| `metrics-overhead/` | k6 metrics-overhead probe | manual / venue-only |
+| `okf-smoke-routes/` | the OKF smoke-harness route-citation gate (`check-smoke-routes.sh`, #2540): extracts okf-server's route table and every `/api/okf` route the `run-smoke-*` harnesses cite, fails on a citation that is retired (a registration wrapped in `retired(...)`, `components/okf-server/lib/retired-route.js` — #2729) or not live; census pinned, carries its own mutation-gate self-test | CI `lint:smoke-routes` |
+| `otel-collector/` | PII-redactor smoke (`run-pii-smoke.sh`), redactor self-test, VL fixture producer | manual — no CI job covers it |
+| `rag-benchmarks/` | RAG accuracy/performance benchmarks + `eval/` suite + baseline capture | CI `test:rag-benchmarks` + manual |
+| `test-fixtures/` | shared fixture data (logs, ssl) consumed by the manual probes | n/a |
 
 ## Manual Gates (thin or no CI coverage — run these yourself)
 

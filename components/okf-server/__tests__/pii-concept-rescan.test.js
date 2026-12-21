@@ -387,7 +387,7 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
   describe('boot sweep (orphans after a restart)', () => {
     it('marks interrupted running scans as failed and reports the count', async () => {
       await piiService.sweepInterruptedScans();
-      expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('PII_SCAN_INTERRUPTED'));
+      expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('PII_SCAN_INTERRUPTED'), expect.anything());
     });
   });
 

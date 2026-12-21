@@ -5,6 +5,12 @@ const userProvisioningService = require('../../identity/user-provisioning-servic
 const { logger } = require('../../../../shared-lib');
 const { PORT_MEMBERS: TOKEN_VERIFIER_MEMBERS } = require('../../../ports/token-verifier');
 
+// The marker's key is the verifier's OWN export (shared vocabulary): a bare
+// string here left both suites green while a rename silently stopped the
+// expiry probe (#1766). Read LAZILY from the LIGHT markers module inside the
+// expiry branch - requiring the auth SERVICE would pull the ESM-only jose
+// into every suite that loads the middleware.
+
 // The verifier is injected: the composition root (main.js) wires the Keycloak
 // connector, tests substitute their own via setTokenVerifier.
 let tokenVerifier = null;
@@ -159,8 +165,9 @@ const keycloakAuthMiddleware = {
         // The auth service is unreachable — the verifier reports it as
         // AUTH_SERVICE_UNAVAILABLE. That is an infrastructure outage, NOT a
         // dead session: answering 401 here sends every user to the login
-        // page, because the frontend's httpService treats 401 as "your token
-        // died" (silent refresh, then redirect to Keycloak). 503 with the
+        // page, because the frontend's axios-instance 401 interceptor treats
+        // 401 as "your token died" (silent refresh, then redirect to
+        // Keycloak). 503 with the
         // fixed body is the contract the document repository already
         // answers and the frontend already understands (#1722).
         if (err.code === 'AUTH_SERVICE_UNAVAILABLE') {
@@ -174,6 +181,16 @@ const keycloakAuthMiddleware = {
 
         if (err.code === 'TOKEN_EXPIRED') {
           // Check user status in Keycloak via UserInfo to determine if disabled/deleted.
+          // The probe runs ONLY for an expiry the VERIFIER reported — jose
+          // raises JWTExpired after the signature verified, and that branch
+          // marks the error `details.signatureVerified` (#1766). A forged
+          // token with a past `exp` is classified TOKEN_EXPIRED from the
+          // UNVERIFIED payload (the client contract pins that ordering) but
+          // carries no marker: probing it would turn an unauthenticated flood
+          // into one outbound Keycloak GET per request. The marker's key is
+          // the verifier's OWN export — the two components shared a bare
+          // string, so a rename on either side left both suites green while
+          // every genuine expiry silently stopped probing.
           // tokenIssuer comes from the UNVERIFIED payload. Today the shared
           // verifier resolves the issuer map BEFORE reporting expiry, so a
           // TOKEN_EXPIRED error always names an already-trusted iss — this
@@ -181,7 +198,14 @@ const keycloakAuthMiddleware = {
           // (or a caller bypass verifyToken), the probe still refuses to GET
           // `${issuer}/protocol/openid-connect/userinfo` for a non-configured
           // issuer.
-          if (token && tokenIssuer && tokenPayload && tokenVerifier.acceptedIssuers().includes(tokenIssuer)) {
+          const { SIGNATURE_VERIFIED_DETAIL } = require('../../../../shared-lib/keycloak-auth-markers');
+          if (
+            token &&
+            tokenIssuer &&
+            tokenPayload &&
+            err.details?.[SIGNATURE_VERIFIED_DETAIL] === true &&
+            tokenVerifier.acceptedIssuers().includes(tokenIssuer)
+          ) {
             const statusResult = await tokenVerifier.checkAccountStatus(token, tokenIssuer);
             if (statusResult && statusResult.disabled) {
               // Update ArangoDB user to reflect disabled status

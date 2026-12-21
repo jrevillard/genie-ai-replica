@@ -28,7 +28,7 @@ describe('openAiChatUrl', () => {
 });
 
 // The models-listing sibling of the same ONE rule — the discovery probe
-// (services/vllm-model-cache.js) must never disagree with the chat path on
+// (src/domain/model-config/vllm-model-cache.js) must never disagree with the chat path on
 // how a base is completed (#1181).
 describe('openAiModelsUrl', () => {
   test.each([

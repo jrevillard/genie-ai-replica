@@ -24,6 +24,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
 jest.mock('../src/domain/frontmatter/service', () => {
   const real = jest.requireActual('../src/domain/frontmatter/service');
   return {
+    ...real,
     FrontmatterError: real.FrontmatterError,
     createFrontmatterService: () => ({
       readFrontmatterFromRepoDoc: jest.fn(),
@@ -74,9 +75,8 @@ beforeEach(() => {
 
 describe('#2061 E-2: the universe query is bound to the carrier', () => {
   test('a carrier narrows the sibling scan to its repository ids', async () => {
-    const db = await require('../shared-lib/db-connection-service').getConnection();
     __mockDb.query.mockResolvedValueOnce({ all: async () => [siblingRow()] });
-    await headTestService.loadSiblings(db, 'r-me', { repoIds: CARRIER.repo_ids });
+    await headTestService.loadSiblings('r-me', { repoIds: CARRIER.repo_ids });
     const [aql, bindVars] = __mockDb.query.mock.calls[0];
     expect(aql).toContain('FILTER r._key IN @ids');
     expect(bindVars.ids).toEqual(['r-in', 'r-other']);
@@ -84,9 +84,8 @@ describe('#2061 E-2: the universe query is bound to the carrier', () => {
   });
 
   test('WITHOUT a carrier the scan is unchanged (the Lab still races the deployment)', async () => {
-    const db = await require('../shared-lib/db-connection-service').getConnection();
     __mockDb.query.mockResolvedValueOnce({ all: async () => [siblingRow()] });
-    const siblings = await headTestService.loadSiblings(db, 'r-me');
+    const siblings = await headTestService.loadSiblings('r-me');
     const [aql, bindVars] = __mockDb.query.mock.calls[0];
     expect(aql).not.toContain('@ids');
     expect(bindVars.ids).toBeUndefined();
@@ -97,8 +96,7 @@ describe('#2061 E-2: the universe query is bound to the carrier', () => {
     // A carrier that resolves to zero repositories means the principal
     // traverses none. Dropping the filter (the old behaviour) raced every
     // head in the deployment while the record claimed a zero-repo universe.
-    const db = await require('../shared-lib/db-connection-service').getConnection();
-    await headTestService.loadSiblings(db, 'r-me', { repoIds: [] });
+    await headTestService.loadSiblings('r-me', { repoIds: [] });
     const [aql, bindVars] = __mockDb.query.mock.calls[0];
     expect(aql).toContain('FILTER r._key IN @ids');
     expect(bindVars.ids).toEqual([]);

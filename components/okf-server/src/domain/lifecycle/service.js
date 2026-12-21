@@ -47,11 +47,10 @@
 //
 // Giant wave L16 (#2711): the lifecycle state machine leaves services/ as a
 // pure domain factory. Everything the world owns injects at first touch
-// (#2901): the DB connection (per-op getDb), the logger, withSpan, the
+// (#2901): the store port, the logger, withSpan, the
 // absence pair (the L13 factory view), both clocks (nowIso for luxon R1,
-// now for the Date.now sites — the ONE new Date().toISOString() in the
-// auto-approve frontmatter approval stays verbatim, the MR4f asymmetry
-// rule), the env-int policy, and every sibling service shim. The three
+// now for the Date.now sites), the env-int policy, and every sibling
+// service shim. The three
 // module-lazy deps stay LAZY call-time thunks exactly as the legacy lazy
 // requires were (crawl-conversion isTerminal, doc-repo fetchDocMeta,
 // frontmatter — a top-level require drags service-token/config chains into
@@ -66,9 +65,29 @@
 // DOMAIN-INTERNAL import (C1-legal): the ONE keyed promise-chain gate
 // (src/domain/import/keyed-gate.js — the mechanism’s single home).
 const { withKeyedGate } = require('../import/keyed-gate');
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/lifecycle-store');
 
-const REPOS = 'okf_repositories';
-const META = 'okf_concepts_meta';
+// DOMAIN-INTERNAL import (C1-legal): the ONE routing-floor policy lives with
+// the frontmatter domain that owns the tag vocabulary (#3032) — the publish
+// gate here and the migration script share it instead of counting twice.
+const { routingFloorVerdict } = require('../frontmatter/service');
+
+// The Kong okf-server service cuts the request at 60 s. The synchronous
+// publish auto-tag path (suggestTags + validateFrontmatter) bounds itself by
+// the remaining request budget and leaves room for the post-validation write
+// and response.
+const PUBLISH_REQUEST_BUDGET_MS = 55000;
+const PUBLISH_POST_VALIDATION_RESERVE_MS = 10000;
+
+// Count validation tags without a verdict: each real unvalidated entry is one
+// tag, while budget exhaustion is one aggregate entry carrying skipped_tags.
+function countUnvalidatedTags(entries) {
+  return (Array.isArray(entries) ? entries : []).reduce(
+    (sum, entry) => sum + (entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 0),
+    0
+  );
+}
 
 class LifecycleError extends Error {
   constructor(code, message, status) {
@@ -76,6 +95,24 @@ class LifecycleError extends Error {
     this.code = code;
     this.status = status;
   }
+}
+
+// The routing floors a published frontmatter must clear: ≥3 topic (the routing
+// surface) and ≥1 forbidden (the veto surface). ONE policy for every source of
+// the set (#3014) — a curator-supplied one and an LLM-suggested one answer the
+// same floor.
+function assertRoutingFloors(fm, remedy) {
+  const { ok, topicCount, forbiddenCount } = routingFloorVerdict(fm);
+  if (!ok) {
+    throw new LifecycleError(
+      'FRONTMATTER_REQUIRED',
+      'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
+        `(have topic=${topicCount}, forbidden=${forbiddenCount}). ` +
+        remedy,
+      409
+    );
+  }
+  return { topicCount, forbiddenCount };
 }
 
 const TRANSITIONS = {
@@ -105,10 +142,9 @@ const TRANSITIONS = {
 const ACTIONS = Object.keys(TRANSITIONS);
 
 function createLifecycle({
-  getDb,
+  store,
   logger,
   withSpan,
-  isArangoNotFound,
   isArangoLockTimeout,
   nowIso,
   now,
@@ -127,6 +163,7 @@ function createLifecycle({
   frontmatter,
   env
 }) {
+  assertPort(store, 'lifecycle-store', PORT_MEMBERS);
   // Terminal conversion statuses — SINGLE-SOURCED from the owner service
   // (contract agreed with the crawl-conversion session 2026-09-02: terminal is
   // 'done' | 'failed'; 'completed'/'interrupted' never occur — a hard-coded
@@ -257,13 +294,8 @@ function createLifecycle({
     );
   }
 
-  async function loadRepo(db, repoId) {
-    let repo = null;
-    try {
-      repo = await db.collection(REPOS).document(repoId);
-    } catch (err) {
-      if (!isArangoNotFound(err)) throw err;
-    }
+  async function loadRepo(repoId) {
+    const repo = await store.fetchRepo(repoId);
     if (!repo || repo.deleted_at) {
       throw new LifecycleError('REPO_NOT_FOUND', `Repository ${repoId} not found`, 404);
     }
@@ -298,7 +330,7 @@ function createLifecycle({
     return Number.isFinite(v) && v > 0 ? v : 600000;
   }
 
-  async function _settleIngest(db, repo, actor) {
+  async function _settleIngest(repo, actor) {
     // SETTLE CAS (spec #1020 §5.4 race 2): claim the settle with a conditional
     // single-statement lease. Concurrent settlers (worker reconcile + finishing
     // job; future multi-worker) previously raced past the read-then-act checks
@@ -312,22 +344,8 @@ function createLifecycle({
     // overwrites it, so the drop below knows exactly what became superseded.
     const previousGraph = (repo && repo.ingested_graph_name) || null;
     const leaseMs = settleLeaseMs();
-    const claim = await (
-      await db.query(
-        'FOR r IN okf_repositories ' +
-          'FILTER r._key == @rid AND r.rag_drain_active == true ' +
-          'AND (r.settle_claimed_at == null OR DATE_TIMESTAMP(r.settle_claimed_at) < DATE_NOW() - @leaseMs) ' +
-          // REVIEW FIX #1 (2026-09-26): an AQL UPDATE without RETURN yields NO
-          // result rows — .all() is always [] and the check below always read
-          // "busy" on real ArangoDB (no drain would ever settle). The jest mock
-          // fabricated a matched row for this exact shape and masked it — the
-          // same stub-masked-production class as the G-2 graphExists bug.
-          // RETURN 1 per matched doc → .all().length IS the matched-row count.
-          'UPDATE r WITH { settle_claimed_at: DATE_ISO8601(DATE_NOW()) } IN okf_repositories RETURN 1',
-        { rid: repo.repo_id, leaseMs }
-      )
-    ).all();
-    if (claim.length !== 1) {
+    const claimed = await store.claimSettleLease(repo.repo_id, leaseMs);
+    if (!claimed) {
       logger.warn('Settle: lease not acquired (disarmed, or another settler holds it) — skipping', {
         repo_id: repo.repo_id,
         version: repo.version || null
@@ -345,13 +363,10 @@ function createLifecycle({
       } catch (e) {
         // RELEASE the lease — a failed rename must stay immediately retryable
         // (the pre-CAS behavior), not blocked for the lease window.
-        await db
-          .collection(REPOS)
-          .update(repo.repo_id, { settle_claimed_at: null })
-          .catch(() => {});
+        await store.releaseSettleLease(repo.repo_id).catch(() => {});
         throw e;
       }
-      await db.collection(REPOS).update(repo.repo_id, {
+      await store.patchRepo(repo.repo_id, {
         lifecycle_state: 'publish', // (re-ingest from 'retracted' returns to publish)
         ingested_at: ts,
         ingested_version: repo.version || null,
@@ -378,10 +393,7 @@ function createLifecycle({
       // lease must not outlive this attempt (a retry within the window would
       // read "busy" for the full lease). Release + rethrow; the flip is
       // retryable and promote is idempotent (born-right from==to no-op).
-      await db
-        .collection(REPOS)
-        .update(repo.repo_id, { settle_claimed_at: null })
-        .catch(() => {});
+      await store.releaseSettleLease(repo.repo_id).catch(() => {});
       throw e;
     }
     // GRAPH GC (David, 2026-09-26 — the v2-orphan decision): the previous
@@ -428,16 +440,7 @@ function createLifecycle({
       // 2026-09-09): the live list on failures, [] on success — a completed
       // record must never carry a previous drain's stale list (ArangoDB's
       // deep-merge on update() would otherwise preserve it).
-      const failedRows =
-        failedCount > 0
-          ? await (
-              await db.query(
-                "FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.index_status == 'failed' " +
-                  "RETURN {concept_id: m.concept_id, error: LEFT(m.last_error || '', 300)}",
-                { rid: repo.repo_id }
-              )
-            ).all()
-          : [];
+      const failedRows = failedCount > 0 ? await store.failedConceptRows(repo.repo_id) : [];
       const total = doneCount + failedCount + parsedCount;
       // WS3 (David, 2026-09-25): classify the settle outcome per version:
       //   completed      — all concepts indexed (parsed=0, failed=0)
@@ -447,7 +450,7 @@ function createLifecycle({
       // link; failed/partial-failed zips are RETAINED (live-forever policy)
       // so the operator can re-import or diagnose.
       const ingestStatus = parsedCount > 0 ? 'failed' : failedCount > 0 ? 'partial-failed' : 'completed';
-      await db.collection(REPOS).update(repo.repo_id, {
+      await store.patchRepo(repo.repo_id, {
         rag_ingestion: {
           status: parsedCount > 0 ? 'failed' : failedCount > 0 ? 'failed' : 'completed',
           requested_at: (repo.rag_ingestion && repo.rag_ingestion.requested_at) || ts,
@@ -512,7 +515,6 @@ function createLifecycle({
    * a requeue without an arm leaves the rows invisible FOREVER. Two copies of this
    * block would drift; one is the point.
    *
-   * @param {object} db arango handle
    * @param {string} repoId
    * @param {object} repo the loaded registry doc
    * @param {object} [actor]
@@ -521,7 +523,7 @@ function createLifecycle({
    * @returns {Promise<{pending:number, done:number}>} pending drives the caller's
    *   immediate-settle decision, so it MUST come back.
    */
-  async function armRagDrain(db, repoId, repo, actor, opts = {}) {
+  async function armRagDrain(repoId, repo, actor, opts = {}) {
     const reason = opts.reason || 'ingest';
     const pending = await conceptMetaService.countByIndexStatus(repoId, 'parsed');
     const done = await conceptMetaService.countByIndexStatus(repoId, 'indexed');
@@ -535,7 +537,7 @@ function createLifecycle({
     // first-class data).
     await conceptMetaService.stampRepoGraphName(repoId, drainGraphName, repo.version != null ? repo.version : null);
     const ts = nowIso();
-    await db.collection(REPOS).update(repoId, {
+    await store.patchRepo(repoId, {
       rag_drain_active: true,
       // COMPLETE FRESH RECORD (David's card-lies catch, 2026-09-09): ArangoDB
       // update() DEEP-MERGES nested objects, so any key this write omits leaks
@@ -653,6 +655,7 @@ function createLifecycle({
    * @returns {Promise<{ok:true, action, lifecycle_state, ...transition-specific}>}
    */
   async function transition(repoId, action, actor, opts = {}) {
+    const requestDeadline = Date.now() + PUBLISH_REQUEST_BUDGET_MS;
     const spec = TRANSITIONS[action];
     if (!spec) {
       throw new LifecycleError('VALIDATION_ERROR', `action must be one of ${ACTIONS.join('|')}`, 400);
@@ -683,8 +686,7 @@ function createLifecycle({
       return withSpan('okf.lifecycle.transition', async (span) => {
         span.setAttribute('okf.repo_id', repoId);
         span.setAttribute('okf.lifecycle.action', action);
-        const db = await getDb();
-        const repo = await loadRepo(db, repoId);
+        const repo = await loadRepo(repoId);
         logger.info('[OKF-LIFECYCLE] loaded repo', {
           repo_id: repoId,
           state: repo.lifecycle_state,
@@ -739,7 +741,7 @@ function createLifecycle({
         }
 
         if (action === 'submit' || action === 'approve') {
-          await db.collection(REPOS).update(repoId, { lifecycle_state: spec.to, updated_at: nowIso() });
+          await store.patchRepo(repoId, { lifecycle_state: spec.to, updated_at: nowIso() });
           await audit(`repo.${action}`, repoId, actor, {
             from: repo.lifecycle_state,
             to: spec.to,
@@ -821,13 +823,7 @@ function createLifecycle({
           }
           // An empty repo must not publish — the mint would snapshot zero concepts.
           logger.info('[OKF-PUBLISH] step=counting concepts', { repo_id: repoId });
-          const conceptCount = (
-            await (
-              await db.query(`FOR m IN ${META} FILTER m.repo_id == @repo_id COLLECT WITH COUNT INTO c RETURN c`, {
-                repo_id: repoId
-              })
-            ).all()
-          )[0];
+          const conceptCount = await store.countConcepts(repoId);
           logger.info('[OKF-PUBLISH] step=concepts-counted', { repo_id: repoId, count: conceptCount });
           if (!conceptCount) {
             throw new LifecycleError(
@@ -934,7 +930,7 @@ function createLifecycle({
           }
           // Re-read the registry (post-mint version bump — or unchanged when
           // completing an interrupted publish: the export then re-uses version N).
-          const fresh = await loadRepo(db, repoId);
+          const fresh = await loadRepo(repoId);
           // Export the bundle zip — THE repo+version artifact in the doc-repo.
           // A failure here fails the publish (lifecycle unchanged; retryable).
           logger.info('[OKF-PUBLISH] step=exporting bundle', { repo_id: repoId, new_version: fresh.version });
@@ -963,10 +959,7 @@ function createLifecycle({
           // AWAIT-BUGFIX (2026-10-08, live smoke): missing outer await made
           // existingBundles a Promise → prevBundles was ALWAYS [] and every
           // publish's bundle merge silently dropped all prior version entries.
-          const existingBundles = await (
-            await db.query('FOR r IN okf_repositories FILTER r._key == @rid RETURN r.bundles', { rid: repoId })
-          ).all();
-          const prevBundles = (existingBundles && existingBundles[0]) || [];
+          const prevBundles = await store.repoBundles(repoId);
           // Story 1.7 (2026-10-08, supersedes the Story 1.6 dedicated collection):
           // frontmatter is REQUIRED at publish time (independent of OKF_SEARCH_STYLE:
           // tagging+vectorization must run regardless so an operator can flip the
@@ -975,34 +968,21 @@ function createLifecycle({
           // YAML is the curator-facing projection that writes through to this
           // field. Hook fires AFTER mintVersion + bundleExport succeed and BEFORE
           // the lifecycle_state=publish write. A failure here leaves the repo at
-          // 'approve' with 409 FRONTMATTER_REQUIRED — operator can retry once the
-          // frontmatter is set (via the wizard's Refresh suggestions + save flow
-          // in the index.md YAML, or via direct PATCH on the repo's frontmatter
-          // field).
+          // 'approve': 409 FRONTMATTER_REQUIRED (missing/invalid frontmatter),
+          // 409 FRONTMATTER_INCONSISTENT or FRONTMATTER_VALIDATION_INCOMPLETE
+          // (auto-tag validation), 503 FRONTMATTER_VALIDATION_FAILED or
+          // FRONTMATTER_SUGGEST_FAILED (upstream/store faults). The operator can
+          // retry once the frontmatter is set (via the wizard's Refresh
+          // suggestions + save flow in the index.md YAML, or via direct PATCH
+          // on the repo's frontmatter field).
           logger.info('[OKF-PUBLISH] step=frontmatter gate', { repo_id: repoId });
           try {
             const frontmatterService = frontmatter();
-            const db = await getDb();
             const suppliedFm = (opts && opts.payload && opts.payload.frontmatter) || null;
             // 1. The repo doc is the source of truth — read what's already there
             //    (the curator may have authored via the editor's center pane in
             //    a previous edit) and use it as the publish-time tag set.
-            const repoRow = await // LIFECYCLE-FRONT-BUGFIX (2026-10-08): the previous query was
-            // 'RETURN r.frontmatter, r.name' — AQL doesn't allow returning
-            // multiple comma-separated expressions (the parser barks at
-            // "unexpected ','"). The publish path crashed with 400 on
-            // every publish. Return a single document; we only need
-            // r.frontmatter downstream.
-            // AWAIT-BUGFIX (2026-10-08, live smoke): the outer await was
-            // ALSO missing — repoRow was a Promise, existingFm always null,
-            // and the publish gate silently PASSED (fell to the auto-suggest
-            // branch) while the stored frontmatter was ignored.
-            (
-              await db.query('FOR r IN okf_repositories FILTER r._key == @rid RETURN r.frontmatter', {
-                rid: repoId
-              })
-            ).all();
-            const existingFm = (repoRow && repoRow[0]) || null;
+            const existingFm = await store.repoFrontmatter(repoId);
             const supplied = suppliedFm || existingFm;
             // 2. Gate: ≥3 topic + ≥1 forbidden. Story 1.7 simplified
             //    (2026-10-08, per David): every value in the frontmatter
@@ -1010,19 +990,13 @@ function createLifecycle({
             //    edits the tags either via the chip UI or directly in the
             //    index.md YAML center pane; both routes persist to
             //    okf_repositories.frontmatter via the same write-through.
+            //    ONE policy for both sources: a curator-supplied set and an
+            //    LLM-suggested one answer the same floor (#3014).
             if (supplied) {
-              const topicCount = Array.isArray(supplied.topic) ? supplied.topic.length : 0;
-              const forbiddenCount = Array.isArray(supplied.forbidden) ? supplied.forbidden.length : 0;
-              if (topicCount < 3 || forbiddenCount < 1) {
-                throw new LifecycleError(
-                  'FRONTMATTER_REQUIRED',
-                  'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
-                    `(have topic=${topicCount}, forbidden=${forbiddenCount}). ` +
-                    'Open the repo in the editor and add frontmatter to the index.md YAML ' +
-                    'before publish.',
-                  409
-                );
-              }
+              const { topicCount, forbiddenCount } = assertRoutingFloors(
+                supplied,
+                'Open the repo in the editor and add frontmatter to the index.md YAML before publish.'
+              );
               // 3. Write-through to okf_repositories.frontmatter (canonical
               //    store) — sets updated_at + updated_by. The retriever reads
               //    this on the next query; the index.md YAML is the curator's
@@ -1049,7 +1023,8 @@ function createLifecycle({
               try {
                 await frontmatterService.buildVectorizedHead(repoId, supplied, {
                   actor,
-                  version: bundle.bundle_version
+                  version: bundle.bundle_version,
+                  budgetMs: Math.max(0, requestDeadline - Date.now())
                 });
                 logger.info('[OKF-PUBLISH] vectorized head built', { repo_id: repoId });
               } catch (headErr) {
@@ -1062,17 +1037,120 @@ function createLifecycle({
               // 4. No frontmatter in the repo doc and none supplied — run the
               //    LLM auto-suggest path (the same as Story 1.6, but the
               //    write target is the repo doc, not the old collection).
-              const suggested = await frontmatterService.suggestTags(repoId, {});
-              const validation = await frontmatterService.validateFrontmatter(repoId, suggested);
+              const autoTagBudgetMs = Math.max(1, requestDeadline - Date.now() - PUBLISH_POST_VALIDATION_RESERVE_MS);
+              let suggested;
+              try {
+                suggested = await frontmatterService.suggestTags(repoId, { llmTimeoutMs: autoTagBudgetMs });
+              } catch (suggestErr) {
+                const message = suggestErr && suggestErr.message ? suggestErr.message : String(suggestErr);
+                logger.warn('[OKF-PUBLISH] frontmatter suggestion failed', {
+                  repo_id: repoId,
+                  error: message,
+                  status: suggestErr && suggestErr.status
+                });
+                const deterministicSuggestCodes = new Set(['NO_CONCEPTS', 'REPO_NOT_FOUND']);
+                if (
+                  frontmatterService.FrontmatterError &&
+                  suggestErr instanceof frontmatterService.FrontmatterError &&
+                  deterministicSuggestCodes.has(suggestErr.code) &&
+                  Number.isInteger(suggestErr.status)
+                ) {
+                  throw new LifecycleError(suggestErr.code, message, suggestErr.status);
+                }
+                throw new LifecycleError(
+                  'FRONTMATTER_SUGGEST_FAILED',
+                  'Auto-tag frontmatter suggestion failed: ' + message,
+                  503
+                );
+              }
+              // The floors are checked BEFORE validation spends LLM/TEI
+              // budget: an under-filled set is knowable from the counts, and
+              // validating it first let a validation verdict mask the floor.
+              assertRoutingFloors(
+                suggested,
+                'Open the repo in the editor and complete the index.md YAML before publish.'
+              );
+              let validation;
+              try {
+                const validationBudgetMs = Math.max(
+                  0,
+                  requestDeadline - Date.now() - PUBLISH_POST_VALIDATION_RESERVE_MS
+                );
+                validation = await frontmatterService.validateFrontmatter(repoId, suggested, {
+                  maxDurationMs: validationBudgetMs
+                });
+              } catch (validationErr) {
+                validation = {
+                  validated: false,
+                  inconsistencies: [],
+                  validation_error:
+                    validationErr && validationErr.message ? validationErr.message : String(validationErr)
+                };
+              }
               if (!validation.validated) {
+                if (validation.validation_error) {
+                  logger.warn('[OKF-PUBLISH] frontmatter validation failed', {
+                    repo_id: repoId,
+                    error: validation.validation_error
+                  });
+                  throw new LifecycleError(
+                    'FRONTMATTER_VALIDATION_FAILED',
+                    'Auto-tagged frontmatter validation failed: ' + validation.validation_error,
+                    503
+                  );
+                }
+                const flagged = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
+                if (!flagged.length) {
+                  const entries = Array.isArray(validation.unvalidated) ? validation.unvalidated : [];
+                  const unvalidated = countUnvalidatedTags(entries);
+                  const reasonCounts = new Map();
+                  for (const entry of entries) {
+                    const reason = (entry && entry.reason) || 'unknown';
+                    const count = entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 1;
+                    reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + count);
+                  }
+                  const reasons = Object.fromEntries(reasonCounts);
+                  const reasonText = [...reasonCounts].map(([reason, count]) => `${reason}: ${count}`).join(', ');
+                  const affected = entries
+                    .map(
+                      (entry) =>
+                        `${(entry && entry.tag) || 'unknown'}:${(entry && entry.reason) || 'unknown'}` +
+                        (entry && entry.error ? ` (${entry.error})` : '')
+                    )
+                    .join(', ');
+                  let windowHint = '';
+                  if (reasonCounts.has('window_unknown')) {
+                    windowHint =
+                      ' Without an active model override, set DATAPREP_MAX_MODEL_LEN to the served model window.';
+                  } else if (reasonCounts.has('window_too_small')) {
+                    windowHint = ' Use a model with a larger context window or a smaller validation sample.';
+                  }
+                  logger.warn('[OKF-PUBLISH] frontmatter validation incomplete', {
+                    repo_id: repoId,
+                    unvalidated,
+                    reasons
+                  });
+                  throw new LifecycleError(
+                    'FRONTMATTER_VALIDATION_INCOMPLETE',
+                    'Auto-tagged frontmatter validation incomplete — ' +
+                      unvalidated +
+                      ' unvalidated tag(s)' +
+                      (reasonText ? ` (${reasonText})` : '') +
+                      (affected ? `: ${affected}` : '') +
+                      '.' +
+                      windowHint +
+                      ' Retry publish or review the suggested frontmatter in the index.md YAML.',
+                    409
+                  );
+                }
                 logger.warn('[OKF-PUBLISH] frontmatter validation flagged inconsistencies', {
                   repo_id: repoId,
-                  inconsistencies: validation.inconsistencies.length
+                  inconsistencies: flagged.length
                 });
                 throw new LifecycleError(
                   'FRONTMATTER_INCONSISTENT',
                   'Auto-tagged frontmatter failed consistency check (' +
-                    validation.inconsistencies.length +
+                    flagged.length +
                     ' inconsistencies) — curator must review before publish. ' +
                     'Open the repo in the editor and approve the LLM-suggested ' +
                     'frontmatter in the index.md YAML.',
@@ -1083,7 +1161,7 @@ function createLifecycle({
               // auto-suggest by going through the publish flow without
               // supplying frontmatter) and write to the repo doc.
               const approved = [];
-              const now = new Date().toISOString();
+              const now = nowIso();
               for (const field of ['topic', 'entity', 'forbidden', 'keyword']) {
                 const arr = Array.isArray(suggested[field]) ? suggested[field] : [];
                 for (const value of arr) {
@@ -1111,17 +1189,21 @@ function createLifecycle({
                 { ...suggested, _approved: approved },
                 { actor, version: bundle.bundle_version }
               );
+              // The counts come from the SAME verdict the gate above used, so
+              // the log can never disagree with what was enforced (#3032).
+              const approvedFloor = routingFloorVerdict(suggested);
               logger.info('[OKF-PUBLISH] auto-suggested + auto-approved frontmatter', {
                 repo_id: repoId,
-                topic: Array.isArray(suggested.topic) ? suggested.topic.length : 0,
-                forbidden: Array.isArray(suggested.forbidden) ? suggested.forbidden.length : 0
+                topic: approvedFloor.topicCount,
+                forbidden: approvedFloor.forbiddenCount
               });
               // 4a. Story 1.7a — same head build as the supplied path
               //     (see comment block above). Best-effort.
               try {
                 await frontmatterService.buildVectorizedHead(repoId, suggested, {
                   actor,
-                  version: bundle.bundle_version
+                  version: bundle.bundle_version,
+                  budgetMs: Math.max(0, requestDeadline - Date.now())
                 });
                 logger.info('[OKF-PUBLISH] vectorized head built (auto-suggest)', { repo_id: repoId });
               } catch (headErr) {
@@ -1132,9 +1214,7 @@ function createLifecycle({
               }
             }
           } catch (fmErr) {
-            if (fmErr && (fmErr.code === 'FRONTMATTER_INCONSISTENT' || fmErr.code === 'FRONTMATTER_REQUIRED')) {
-              throw fmErr;
-            }
+            if (fmErr instanceof LifecycleError) throw fmErr;
             logger.error('[OKF-PUBLISH] step=frontmatter gate FAILED', {
               repo_id: repoId,
               error_code: fmErr && fmErr.code,
@@ -1170,7 +1250,7 @@ function createLifecycle({
             bundle_version: bundle.bundle_version,
             stored_at: bundle.stored_at
           };
-          await db.collection(REPOS).update(repoId, {
+          await store.patchRepo(repoId, {
             lifecycle_state: spec.to,
             bundles: [
               ...prevBundles,
@@ -1241,7 +1321,7 @@ function createLifecycle({
           });
 
           // Update repository state to 'review'
-          await db.collection(REPOS).update(repoId, {
+          await store.patchRepo(repoId, {
             lifecycle_state: spec.to,
             ingested_at: null, // Clear serving status
             ingested_version: null,
@@ -1277,18 +1357,18 @@ function createLifecycle({
           // dataprep-free. The version starts serving when the drain completes
           // (the worker settles via _settleIngest; immediate here when there is
           // nothing left to drain).
-          const { pending, done } = await armRagDrain(db, repoId, repo, actor, { reason: 'ingest' });
+          const { pending, done } = await armRagDrain(repoId, repo, actor, { reason: 'ingest' });
           if (pending === 0) {
             // Everything already drained (re-ingest) — settle immediately.
-            const fresh = await loadRepo(db, repoId);
-            const settled = await _settleIngest(db, fresh, actor);
+            const fresh = await loadRepo(repoId);
+            const settled = await _settleIngest(fresh, actor);
             if (settled && settled.busy) {
               // REVIEW FIX #10: busy conflates "a concurrent settler holds the
               // lease" with "the repo was disarmed mid-window" — only the first
               // is a success being achieved by someone else. Verify: a real
               // delegated settle leaves ingested_at SET; anything else is an
               // honest 409 (the steward retries, no fabricated success).
-              const cur = await loadRepo(db, repoId);
+              const cur = await loadRepo(repoId);
               if (cur && cur.ingested_at) {
                 logger.info('OKF ingest: settle delegated to the concurrent settler holding the lease', {
                   repo_id: repoId,
@@ -1367,7 +1447,7 @@ function createLifecycle({
           graphName: graphLifecycle.draftGraphName(repo)
         });
         logger.info('OKF retract requeued meta rows for re-drain', { repo_id: repoId, requeued });
-        await db.collection(REPOS).update(repoId, {
+        await store.patchRepo(repoId, {
           lifecycle_state: spec.to, // 'retracted' — a pulled repo must stay VISIBLE
           ingested_at: null,
           ingested_version: null,
@@ -1537,8 +1617,7 @@ function createLifecycle({
 
   // The unlocked body — runs only under the repo's transition gate.
   async function reingestFailedUnlocked(repoId, opts = {}, actor = {}) {
-    const db = await getDb();
-    const repo = await loadRepo(db, repoId);
+    const repo = await loadRepo(repoId);
     if (!repo || repo.deleted_at) {
       throw new LifecycleError('NOT_FOUND', 'repository not found', 404);
     }
@@ -1560,7 +1639,7 @@ function createLifecycle({
       return { ok: true, requeued: 0, conceptIds: [] };
     }
 
-    const { pending } = await armRagDrain(db, repoId, repo, actor, { reason: 're-ingest' });
+    const { pending } = await armRagDrain(repoId, repo, actor, { reason: 're-ingest' });
     await audit('repo.reingest', repoId, actor, {
       description:
         'Re-ingest — retried ' + requeued + ' failed concept(s)' + (opts.conceptId ? ' (' + opts.conceptId + ')' : ''),

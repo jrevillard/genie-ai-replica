@@ -31,7 +31,7 @@ variables:
   GIT_DEPTH: "1"
   TRIVY_IMAGE_TAG: "aquasec/trivy:0.57.0"
   SYFT_VERSION: "v1.26.0"
-  # --- OKF content-only chunking (Story 4.8-amend) ---
+  # --- OKF content-only chunking ---
   # The okf-server internal concept-status callback is fail-closed: any test
   # that exercises the live dataprep → okf-server path needs this same value on
   # both ends. Unit tests mock it; the CI default is a non-prod sentinel.
@@ -173,6 +173,20 @@ workflow:
     # approval the umbrella does not need. This rule therefore sits BEFORE
     # the suppression rule on purpose: it must apply to pushes on that
     # branch. The security policies themselves are untouched by it.
+    #
+    # Container-scanning asymmetry, ACCEPTED: this pipeline runs the
+    # security suite EXCEPT container scanning — the build:*/scan:* jobs
+    # stay gated to the default branch and release/*, so no pipeline on
+    # this branch produces a container_scanning report. The CVE
+    # scan-result policy dedupes an MR's container findings against the
+    # TARGET branch's report, so an untriaged HIGH/CRITICAL container
+    # finding in a merge request targeting this branch counts as newly
+    # introduced and demands the policy's Maintainer approval, where the
+    # same finding on a main-targeting MR does not (main carries the
+    # reports). Bounded today: the monthly CVE triage loop keeps
+    # needs-triage HIGH/CRITICAL findings at zero. If that stops holding,
+    # run the build+scan stages here (the same `*/prd` rule shape as this
+    # workflow rule) and take the full 15-image rebuild on every push.
     - if: $CI_COMMIT_BRANCH =~ /\/prd$/
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"
       when: never
@@ -183,7 +197,7 @@ workflow:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_BRANCH =~ /^release\//
 
-# --- Hidden job templates (DRY, reusable by Story 1.3 test stage) ---
+# --- Hidden job templates (DRY, reusable by the test stage) ---
 
 # Artifact retention tiers. Every job that uploads an artifact spells its
 # `expire_in` here: `default:artifacts:expire_in` has no effect
@@ -210,7 +224,7 @@ workflow:
   security_report: &security_report_artifacts
     expire_in: *retention_reports
 
-# npm's download cache (#1671): the one reuse channel npm ci genuinely has
+# npm's shared download cache.
 # (node_modules itself is deleted by npm ci before installing — see
 # .test_node). npm_config_cache points the store inside the project dir
 # (a cache must live under it to be cacheable). One store shared by every
@@ -291,8 +305,8 @@ workflow:
 # extends this template: the capped line lives here once, and dropping the
 # flags anywhere means editing this template — which the config-validator
 # contract suite sees (#1419) and which the template-usage pin forces per
-# job (#1670). test:backend-arango keeps its own (integration-shaped,
-# json-report) invocation and stays under the textual sweep.
+# job (#1670). test:integration keeps its own (integration-shaped,
+# json-report) invocations and stays under the textual sweep.
 .test_capped_jest:
   extends: .test_node
   script:
@@ -1458,6 +1472,85 @@ container_scanning:
 # the build-patches files its Dockerfile COPYs — install_site_startup.sh in
 # all five, docarray_alias_shim.py in retriever/reranker/dataprep,
 # unstructured_html_pi_patch.py in dataprep only.
+# The agent service's own paths: its image jobs and its test lane answer the
+# same question — "did the service change?" — so the list is named once.
+.agent_service_source_changes: &agent_service_source_changes
+  ["components/agent-service/**/*", ".gitlab-ci.yml"]
+.retrieval_service_source_changes: &retrieval_service_source_changes
+  ["components/retrieval-service/**/*", ".gitlab-ci.yml"]
+# The lock gate's own paths: the trees it compares AND the checker (plus its
+# unit tests) — an MR that loosens the checker must run the checker, the
+# property the retired audit anchor carried (#2182).
+.agent_service_lock_changes: &agent_service_lock_changes
+  [
+    "components/agent-service/requirements.txt",
+    "components/agent-service/requirements-pydantic.txt",
+    "components/agent-service/requirements-pydantic.in",
+    "components/agent-service/requirements-deep-agents.txt",
+    "components/agent-service/requirements-deep-agents.in",
+    "components/agent-service/requirements-test.txt",
+    "components/agent-service/requirements-test.in",
+    "components/agent-service/requirements-integration.txt",
+    "components/agent-service/pyproject.toml",
+    "scripts/ci/verify-agent-service-lock.py",
+    "scripts/ci/test_verify_agent_service_lock.py",
+    "scripts/ci/agent-release-targets.py",
+    "scripts/ci/test_agent_release_targets.py",
+    ".gitlab-ci.yml"
+  ]
+
+# The chart version gate's own paths: the gate AND the test file that
+# drives its branches — an MR that loosens the gate must run the gate's
+# tests, the property the lock checker's lane carries (#2182).
+.chart_version_check_changes: &chart_version_check_changes
+  [
+    "scripts/ci/chart-version-check.py",
+    "scripts/ci/test_chart_version_check.py",
+    ".gitlab-ci.yml"
+  ]
+
+# The migrations image's own paths: its build/scan/promote jobs answer the
+# same question - "did the migrations image change?" - so the list is named
+# once (the run-store scripts ride the same image).
+.db_migrations_source_changes: &db_migrations_source_changes
+  [
+    "components/gov-chat-backend/scripts/migrations/**/*",
+    "components/gov-chat-backend/scripts/run-store/**/*",
+    "components/gov-chat-backend/scripts/provision/**/*",
+    ".dockerignore",
+    "components/gov-chat-backend/Dockerfile.migrations",
+    ".gitlab-ci.yml"
+  ]
+
+# The mock scheduler's own paths: its image jobs and its test lane answer
+# the same question — "did the sidecar change?" — so the list is named once.
+.mock_scheduler_source_changes: &mock_scheduler_source_changes
+  ["components/mock-scheduler/**/*", ".gitlab-ci.yml"]
+
+# The demo seed's own paths: the seed's gates answer "can the seed still
+# seed and still poll?" — the tool AND the lane that verifies it.
+.demo_seed_changes: &demo_seed_changes
+  ["deploy/demo-seed/**/*", ".gitlab-ci.yml"]
+
+# The seam's trigger list: the vocabulary drift guard (the BFF's
+# tests/test_wire_contract.py) lives in the agent-service lane, so that lane
+# must run when the seam's CONSUMER changes too. The tool catalog
+# (configs/agent/**/*) is the deployment file the lane's loader consumes and
+# the config suite pins, and the mock's server.py is the integration fixture
+# the lane's wire tests spawn — the rules below answer the same question and
+# must not drift apart.
+.agent_service_seam_changes: &agent_service_seam_changes
+  - "components/agent-service/**/*"
+  - "components/mock-scheduler/**/*"
+  - "configs/agent/**/*"
+  - "components/gov-chat-backend/services/agent-frame-writer.js"
+  - "components/gov-chat-backend/services/agent-json-result.js"
+  - "components/gov-chat-backend/services/agent-seam-parser.js"
+  # The shared integration helpers: the agent unit lane runs the guard
+  # mutation gate and loads the Python helper from there (#3022).
+  - "tests/integration-helpers/**/*"
+  - ".gitlab-ci.yml"
+
 .chatqna_server_source_changes: &chatqna_server_source_changes
   [ "genie-ai-overlay/chatqna/**/*", "components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json", "genie-ai-overlay/core/**/*", "genie-ai-overlay/tracing.py", "genie-ai-overlay/build-patches/comps_llm_stream_offloop_patch.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
 
@@ -1518,8 +1611,15 @@ container_scanning:
       else
         CANDIDATE_TAG="pending-${CI_COMMIT_SHORT_SHA}"
       fi
-      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG}"
-      CACHE_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:cache-${CI_COMMIT_REF_SLUG}"
+      # CANDIDATE_TAG_PREFIX (the runtime-image tier, #2324): a Dockerfile
+      # with per-target variant stages builds EACH target as its own job, and
+      # two jobs pushing the same tmp tag would race. The variant jobs carry
+      # the prefix their promote job matches (PROMOTE_TAG_PREFIX); every
+      # existing job leaves it empty. The cache ref carries the prefix too —
+      # a variant stage's layers are not the base's, and one shared cache
+      # would thrash.
+      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG_PREFIX:-}${CANDIDATE_TAG}"
+      CACHE_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:cache-${CANDIDATE_TAG_PREFIX:-}${CI_COMMIT_REF_SLUG}"
       echo "Building $IMAGE_NAME → ${REGISTRY_REF}"
       # The frontend bakes a build marker (#1851): /build-info.json carries
       # the commit the image was built from, and the e2e pre-flight reads
@@ -1533,12 +1633,30 @@ container_scanning:
           BUILD_ARGS="--build-arg GIT_SHA=${CI_COMMIT_SHA:-unknown}"
           ;;
       esac
+      # The build TARGET of a multi-stage Dockerfile (issue #2323). Docker
+      # builds the LAST stage by default, so an image whose Dockerfile
+      # carries variants must name the one it publishes — otherwise the
+      # published image is the variant and the base image's weight is not
+      # what the base tree says. Unset (every other image): no --target at
+      # all, exactly as before. The SLIM invocation rides the same variable:
+      # it builds the SAME Dockerfile, so a variant stage added to a slim
+      # image's Dockerfile would otherwise take the last stage silently —
+      # the same escape this variable closed for the agent-service lane.
+      TARGET_ARGS=""
+      if [ -n "${BUILD_TARGET:-}" ]; then
+        TARGET_ARGS="--target ${BUILD_TARGET}"
+      fi
       # The contract of the monthly rebuild: an image whose Dockerfile
       # upgrades OS packages must declare ARG CACHE_BUST, otherwise its
       # packages are frozen at build time and the monthly rebuild ships the
       # same ones forever. The dashboard surfaces that only weeks later, as
       # "detected but unshipped" — this check surfaces it at build time.
-      if grep -qE '(apt-get|apk)[[:space:]]+upgrade' "$DOCKERFILE" \
+      # Comments excluded (#2008 finding 8): a prose mention of `apk upgrade`
+      # used to force a CACHE_BUST on a Dockerfile that never upgrades, while
+      # `apt-get -y upgrade` / `apk --no-cache upgrade` passed silently. Every
+      # spelling is matched now, and only where it would actually run.
+      CODE_LINES=$(grep -vE '^[[:space:]]*#' "$DOCKERFILE" || true)
+      if echo "$CODE_LINES" | grep -qE '(apt-get|apt|apk)[^;&|]*[[:space:]]upgrade' \
           && ! grep -qE '^[[:space:]]*ARG[[:space:]]+CACHE_BUST' "$DOCKERFILE"; then
         echo "ERROR: $DOCKERFILE upgrades OS packages but declares no 'ARG CACHE_BUST' — the monthly rebuild would not refresh them"
         exit 1
@@ -1580,6 +1698,7 @@ container_scanning:
         --push \
         -t "$REGISTRY_REF" \
         -f "$DOCKERFILE" \
+        $TARGET_ARGS \
         $BUILD_ARGS \
         --cache-from "type=registry,ref=$CACHE_REF,mode=max" \
         --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
@@ -1613,12 +1732,20 @@ container_scanning:
         if [ -n "${SLIM_INSTALL_EASYOCR_MODELS:-}" ]; then
           set -- "$@" --build-arg "INSTALL_EASYOCR_MODELS=${SLIM_INSTALL_EASYOCR_MODELS}"
         fi
+        # Same monthly-rebuild contract as the fat lane above: a fresh
+        # CACHE_BUST re-runs the Dockerfiles' apt upgrade layer (its cache
+        # key includes the ARG value), so the slim images' Debian packages
+        # move with every forced rebuild instead of staying a registry
+        # cache hit forever.
+        if [ "${FORCE_IMAGE_REBUILD:-}" = "true" ]; then
+          set -- "$@" --build-arg "CACHE_BUST=$(date +%s)"
+        fi
         docker buildx build \
           --pull \
           --push \
-          $NOCACHE \
           -t "$SLIM_REF" \
           -f "$DOCKERFILE" \
+          $TARGET_ARGS \
           "$@" \
           --cache-from "type=registry,ref=$SLIM_CACHE_REF" \
           --cache-to "type=registry,ref=$SLIM_CACHE_REF,mode=max" \
@@ -2266,6 +2393,7 @@ build:okf-server:
     DOCKERFILE: "components/okf-server/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2298,6 +2426,7 @@ scan:okf-server:
     IMAGE_NAME: "genie-ai-okf-server"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2318,6 +2447,31 @@ scan:okf-server:
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
 
+promote:retrieval-service:
+  <<: *promote_template
+  needs:
+    - job: scan:retrieval-service
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-retrieval-service"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
 promote:okf-server:
   <<: *promote_template
   needs:
@@ -2327,6 +2481,7 @@ promote:okf-server:
     IMAGE_NAME: "genie-ai-okf-server"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2342,7 +2497,7 @@ promote:okf-server:
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
 
-# genie-ai-pii-service (OKF PII sidecar — ADR-okf-004 rev; model baked in)
+# genie-ai-pii-service (OKF PII sidecar; model baked in)
 build:pii-service:
   <<: *build_template
   variables:
@@ -2351,6 +2506,7 @@ build:pii-service:
     DOCKERFILE: "components/pii-service/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2379,6 +2535,7 @@ scan:pii-service:
     IMAGE_NAME: "genie-ai-pii-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2403,6 +2560,7 @@ promote:pii-service:
     IMAGE_NAME: "genie-ai-pii-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2420,6 +2578,39 @@ promote:pii-service:
 
 # genie-ai-pii-service — test lane (code-review #5): the real-presidio
 # integration test (test_real_engine_detects_person) must RUN in CI, not skip.
+test:retrieval-service:
+  stage: test
+  image: python:3.11-slim
+  before_script:
+    # The test tree (runtime tree + the test-only pins) is the audited one:
+    # requirements-test.txt includes the runtime tree.
+    - pip install --no-cache-dir -r components/retrieval-service/requirements-test.txt
+  script:
+    - cd components/retrieval-service
+    - python -m pytest tests/ -q --junitxml=reports/pytest-report.xml
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit: components/retrieval-service/reports/pytest-report.xml
+    paths:
+      - components/retrieval-service/reports/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
 test:pii-service:
   stage: test
   image: python:3.11-slim
@@ -2453,7 +2644,531 @@ test:pii-service:
       changes:
         paths: ["components/pii-service/**/*", ".gitlab-ci.yml"]
 
-# genie-ai-ragas-service (OKF RAGAS benchmark sidecar — Story 8-6, ADR-okf-043)
+# genie-ai-agent-server (the agent service)
+build:retrieval-service:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-retrieval-service"
+    CONTEXT: "components/retrieval-service/"
+    DOCKERFILE: "components/retrieval-service/Dockerfile"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
+scan:retrieval-service:
+  <<: *scan_template
+  needs:
+    - job: build:retrieval-service
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-retrieval-service"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
+build:agent-service:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CONTEXT: "components/agent-service/"
+    DOCKERFILE: "components/agent-service/Dockerfile"
+    # The published image is the BASE stage: the Dockerfile carries a second
+    # target (runtime-pydantic-ai) for the runtime variant, and Docker builds
+    # the LAST stage by default — the base image would otherwise ship the
+    # runtime's dependency and lose the weight the base tree promises.
+    BUILD_TARGET: "runtime"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_source_changes
+
+scan:agent-service:
+  <<: *scan_template
+  needs:
+    - job: build:agent-service
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_source_changes
+
+# Smoke-test the agent-service candidate image: import the app entry — the
+# import chain pulls the orchestrator, and through it every runtime module
+# the service needs at boot. Catches the "module never copied into the
+# image" class that a green build and the source-tree unit suites do NOT
+# surface (the S6 venue proof: the pipelines module rode the source tree
+# only, the image answered ModuleNotFoundError at first import, and nothing
+# in CI ran it).
+smoke:agent-service:
+  stage: scan
+  image: docker:28
+  tags: [docker]
+  interruptible: true
+  needs:
+    - job: build:agent-service
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        CANDIDATE_TAG="mr-${CI_MERGE_REQUEST_IID}-${CI_COMMIT_SHORT_SHA}"
+      else
+        CANDIDATE_TAG="pending-${CI_COMMIT_SHORT_SHA}"
+      fi
+      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG}"
+      echo "Smoke-testing the app import chain in $REGISTRY_REF"
+      # The import chain AND the image's weight: the published image is the
+      # BASE runtime, which does not carry the pydantic-ai runtime's
+      # dependency (the operator ruling of 2026-12-03 — the base image's
+      # weight stays untouched, the dependency lives in the variant's lock).
+      # Docker builds a multi-stage Dockerfile's LAST stage by default, so an
+      # image that carried the dependency would import the app just fine and
+      # this assertion is what names it.
+      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is None, 'the published image carries the pydantic-ai runtime dependency — the VARIANT image was published'; assert importlib.util.find_spec('deepagents') is None and importlib.util.find_spec('langchain_core') is None, 'the published image carries the deep-agents runtime dependency — the VARIANT image was published'; print('agent-server app import OK')"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_source_changes
+
+promote:agent-service:
+  <<: *promote_template
+  needs:
+    - job: scan:agent-service
+      artifacts: true
+    - job: smoke:agent-service
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    VARIANT_SLUG: "base"
+  # The release gate on the BASE lane too: a dep-only variant bump moves
+  # the variant's tag ALONE — the base tag re-pointing at every release
+  # violated it. The anchor rides THIS item (the first consuming job in
+  # file order — a YAML alias must follow its anchor).
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - &agent_release_gate |
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        apk add --no-cache python3 >/dev/null
+        # The PREVIOUS tag of this release LINE (the tag immediately
+        # preceding ours in version order), not the repo's version
+        # maximum: a patch on an older minor while a newer minor exists
+        # must not diff against the newer line — the diff would span its
+        # changes and every lane would fail open.
+        PREV_TAG="$(git ls-remote --tags --refs origin | awk -F/ '{print $NF}' | sort -V | python3 scripts/ci/agent-release-targets.py prev-tag "${CI_COMMIT_TAG}")"
+        if [ -z "$PREV_TAG" ]; then
+          echo "first release tag — every target moves"
+        else
+          git fetch --depth=1 --quiet origin "refs/tags/${PREV_TAG}" "refs/tags/${CI_COMMIT_TAG}"
+          AFFECTED="$(git diff --name-only -z "${PREV_TAG}" "${CI_COMMIT_TAG}" | xargs -0 python3 scripts/ci/agent-release-targets.py)"
+          echo "affected targets: ${AFFECTED:-none}"
+          case "$AFFECTED" in
+            *"${VARIANT_SLUG}"*) ;;
+            *) echo "${VARIANT_SLUG} target's inputs did not move since ${PREV_TAG} — skipping the tag"; exit 0;;
+          esac
+        fi
+      fi
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_source_changes
+
+# The runtime-image tier's variant lanes (#2324): each harness target is
+# its own build → smoke → scan → promote family, the slim lanes' vocabulary
+# (candidate prefix, CS_TAG_PREFIX, PROMOTE_TAG_PREFIX, TAG_SUFFIX). The
+# variant stage inherits the base stage whole, so any agent change rebuilds
+# the family; at a RELEASE the shared release gate (below) narrows which
+# tags move to the targets whose inputs actually moved.
+
+# The rules every variant-lane job shares (one anchor per module, the
+# file's own convention): the same trigger surface as the base family.
+.agent_variant_rules: &agent_variant_rules
+  - *train_skip
+  - if: $FORCE_IMAGE_REBUILD == "true"
+  - if: $CI_PIPELINE_SOURCE == "schedule"
+    when: never
+  - if: $CI_PIPELINE_SOURCE == "web"
+    when: never
+  - if: $CI_COMMIT_TAG
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    changes:
+      paths: *agent_service_source_changes
+  - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    changes:
+      paths: *agent_service_source_changes
+  - if: $CI_COMMIT_BRANCH =~ /^release\//
+    changes:
+      paths: *agent_service_source_changes
+
+# The release gate, shared by the agent promote lanes (#2324): on a tag
+# pipeline the release diff decides — a target whose inputs did not move
+# since the previous release tag exits 0 BEFORE the promote script runs.
+# VARIANT_SLUG names the lane's target (base, pydantic-ai, deep-agents).
+# The runner checkout carries ONE commit (GIT_DEPTH: 1, pipeline-global):
+# the previous tag resolves over ls-remote (no local history) and the two
+# tag objects are fetched depth-1 for the name-only diff. A fetch failure
+# is LOUD — the job fails; a silently unscoped release is the defect this
+# gate exists to prevent. MR and branch lanes never enter this branch
+# (their candidate tags are the tested surface, they always run). The
+# docker:28 image ships git but no python3 — the gate installs it.
+# NOTE for whoever grows .promote_template's before_script: the three
+# variant promotes override it wholesale (login + this gate) — grow them
+# with it.
+
+# The variant smoke, shared shape: the candidate-tag preamble the file
+# already repeats, then the assert the CONCRETE job carries (its variables)
+# — the variant proves it carries ITS dependency and imports the app
+# through it, the proof the source-tree suite cannot give.
+.agent_variant_smoke: &agent_variant_smoke
+  stage: scan
+  image: docker:28
+  tags: [docker]
+  interruptible: true
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        CANDIDATE_TAG="mr-${CI_MERGE_REQUEST_IID}-${CI_COMMIT_SHORT_SHA}"
+      else
+        CANDIDATE_TAG="pending-${CI_COMMIT_SHORT_SHA}"
+      fi
+      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${SMOKE_TAG_PREFIX}${CANDIDATE_TAG}"
+      echo "Smoke-testing the ${SMOKE_TAG_PREFIX%-} variant in $REGISTRY_REF"
+      docker run --rm --entrypoint python "$REGISTRY_REF" -c "${VARIANT_SMOKE_ASSERT}"
+  rules: *agent_variant_rules
+
+build:agent-service-pydantic:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CONTEXT: "components/agent-service/"
+    DOCKERFILE: "components/agent-service/Dockerfile"
+    BUILD_TARGET: "runtime-pydantic-ai"
+    CANDIDATE_TAG_PREFIX: "pydantic-ai-"
+  rules: *agent_variant_rules
+
+smoke:agent-service-pydantic:
+  <<: *agent_variant_smoke
+  needs:
+    - job: build:agent-service-pydantic
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    SMOKE_TAG_PREFIX: "pydantic-ai-"
+    VARIANT_SMOKE_ASSERT: "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is not None, 'the pydantic-ai variant image does not carry its runtime dependency'; assert importlib.util.find_spec('deepagents') is None and importlib.util.find_spec('langchain_core') is None, 'the pydantic-ai variant image carries the deep-agents runtime — the wrong stage was published'; print('pydantic-ai variant OK')"
+  rules: *agent_variant_rules
+
+scan:agent-service-pydantic:
+  <<: *scan_template
+  needs:
+    - job: build:agent-service-pydantic
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CS_TAG_PREFIX: "pydantic-ai-"
+  rules: *agent_variant_rules
+
+promote:agent-service-pydantic:
+  <<: *promote_template
+  needs:
+    - job: scan:agent-service-pydantic
+      artifacts: true
+    - job: smoke:agent-service-pydantic
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    PROMOTE_TAG_PREFIX: "pydantic-ai-"
+    TAG_SUFFIX: "-pydantic-ai"
+    VARIANT_SLUG: "pydantic-ai"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - *agent_release_gate
+  rules: *agent_variant_rules
+
+build:agent-service-deep-agents:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CONTEXT: "components/agent-service/"
+    DOCKERFILE: "components/agent-service/Dockerfile"
+    BUILD_TARGET: "runtime-deep-agents"
+    CANDIDATE_TAG_PREFIX: "deep-agents-"
+  rules: *agent_variant_rules
+
+smoke:agent-service-deep-agents:
+  <<: *agent_variant_smoke
+  needs:
+    - job: build:agent-service-deep-agents
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    SMOKE_TAG_PREFIX: "deep-agents-"
+    VARIANT_SMOKE_ASSERT: "import importlib.util, app; assert importlib.util.find_spec('deepagents') is not None and importlib.util.find_spec('langchain_core') is not None, 'the deep-agents variant image does not carry its runtime dependency'; assert importlib.util.find_spec('pydantic_ai') is None, 'the deep-agents variant image carries the pydantic-ai runtime — the wrong stage was published'; print('deep-agents variant OK')"
+  rules: *agent_variant_rules
+
+scan:agent-service-deep-agents:
+  <<: *scan_template
+  needs:
+    - job: build:agent-service-deep-agents
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CS_TAG_PREFIX: "deep-agents-"
+  rules: *agent_variant_rules
+
+promote:agent-service-deep-agents:
+  <<: *promote_template
+  needs:
+    - job: scan:agent-service-deep-agents
+      artifacts: true
+    - job: smoke:agent-service-deep-agents
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    PROMOTE_TAG_PREFIX: "deep-agents-"
+    TAG_SUFFIX: "-deep-agents"
+    VARIANT_SLUG: "deep-agents"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - *agent_release_gate
+  rules: *agent_variant_rules
+
+# genie-ai-agent-server — test lane: the service's own suite (health, the
+# observability gate, the span export and its PII redaction).
+test:agent-service:
+  stage: test
+  image: python:3.11-slim
+  before_script:
+    # The test tree (runtime tree + the test-only pins) is the audited one:
+    # every package the lane installs carries a licence row in
+    # docs/dependencies/agent-service-dependency-evidence.json.
+    - pip install --no-cache-dir -r components/agent-service/requirements-test.txt
+  script:
+    - cd components/agent-service
+    - python -m pytest tests/ -q --junitxml=reports/pytest-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: components/agent-service/reports/pytest-report.xml
+    paths:
+      - components/agent-service/reports/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        # The BFF's seam files are in the list: the vocabulary drift guard
+        # (tests/test_wire_contract.py) lives in THIS lane, so the lane must
+        # run when the seam's consumer changes too.
+        paths: *agent_service_seam_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_seam_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_seam_changes
+
+# genie-ai-mock-scheduler — the MCP scheduler sidecar the agent service's
+# integration fixture spawns. Its build/scan/promote lanes mirror the
+# agent-service's exactly: the compose service and the ansible
+# `genieai_images` list both default to the REGISTRY tag, so without a
+# published image a swarm venue flipping AGENT_ENABLED pull-loops an image
+# that exists nowhere.
+build:mock-scheduler:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-mock-scheduler"
+    CONTEXT: "components/mock-scheduler/"
+    DOCKERFILE: "components/mock-scheduler/Dockerfile"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
+
+scan:mock-scheduler:
+  <<: *scan_template
+  needs:
+    - job: build:mock-scheduler
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-mock-scheduler"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
+
+promote:mock-scheduler:
+  <<: *promote_template
+  needs:
+    - job: scan:mock-scheduler
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-mock-scheduler"
+  rules:
+    - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
+
+# The mock scheduler — test lane: the sidecar's own suite (the four
+# scheduler tools' wire contract, the _meta idempotency, the
+# read-after-write rule).
+test:mock-scheduler:
+  stage: test
+  image: python:3.11-slim
+  before_script:
+    # The test tree (runtime tree + the test-only pins): the mcp SDK's
+    # transitive tree is the agent-service evidence's subject (the mock's
+    # deps ride mcp's tree — see components/mock-scheduler/requirements.txt).
+    - pip install --no-cache-dir -r components/mock-scheduler/requirements-test.txt
+  script:
+    - cd components/mock-scheduler
+    - python -m pytest tests/ -q --junitxml=reports/pytest-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: components/mock-scheduler/reports/pytest-report.xml
+    paths:
+      - components/mock-scheduler/reports/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
+
+# genie-ai-ragas-service (OKF RAGAS benchmark sidecar)
 build:ragas-service:
   <<: *build_template
   variables:
@@ -2462,6 +3177,7 @@ build:ragas-service:
     DOCKERFILE: "components/ragas-service/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2486,6 +3202,7 @@ scan:ragas-service:
     IMAGE_NAME: "genie-ai-ragas-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2510,6 +3227,7 @@ promote:ragas-service:
     IMAGE_NAME: "genie-ai-ragas-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2576,14 +3294,14 @@ build:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 scan:db-migrations:
   <<: *scan_template
@@ -2601,14 +3319,14 @@ scan:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 promote:db-migrations:
   <<: *promote_template
@@ -2627,14 +3345,14 @@ promote:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 # genie-ai-document-repository
 build:document-repository:
@@ -3029,6 +3747,7 @@ smoke:dataprep-arango:
       docker run --rm --entrypoint python "$REGISTRY_REF" -c "import docling; from docling_core.types.legacy_doc.base import BaseText; print('docling legacy_doc OK'); import comps.dataprep.src.integrations.genieai_dataprep_arangodb; print('genieai_dataprep_arangodb import OK')"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -4002,6 +4721,74 @@ lint:okf-server:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The agent service is a Python component: its own lint lane runs ruff over
+# the component, with the same rules and the same pin as lint:python — a
+# style drift in the service fails the pipeline instead of surfacing at the
+# next review.
+lint:agent-service:
+  image: python:3.11-slim
+  stage: lint
+  interruptible: true
+  before_script:
+    - pip install --cache-dir .cache/pip "ruff==${RUFF_VERSION}"
+  cache:
+    - key: lint-agent-service-ruff
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - lint-python-
+  script:
+    - cd components/agent-service
+    # The component root, not an enumeration of its directories: an
+    # enumeration drifts the day a directory is added, and the new one is
+    # then never linted. The ruff config is the component's pyproject.toml,
+    # which the root carries.
+    - ruff check .
+    - ruff format --check .
+    # The shared Python integration helpers the agent suites consume (#3022).
+    - ruff check ../../tests/integration-helpers
+    - ruff format --check ../../tests/integration-helpers
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/agent-service/**/*.py"
+        - "components/agent-service/pyproject.toml"
+        - "tests/integration-helpers/**/*.py"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
+lint:retrieval-service:
+  image: python:3.11-slim
+  stage: lint
+  interruptible: true
+  before_script:
+    - pip install --cache-dir .cache/pip "ruff==${RUFF_VERSION}"
+  cache:
+    - key: lint-retrieval-service-ruff
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - lint-python-
+  script:
+    - cd components/retrieval-service
+    # The component root, not an enumeration of its directories: an
+    # enumeration drifts the day a directory is added, and the new one is
+    # then never linted. The ruff config is the component's pyproject.toml,
+    # which the root carries.
+    - ruff check .
+    - ruff format --check .
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/retrieval-service/**/*.py"
+        - "components/retrieval-service/pyproject.toml"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 lint:config-validator:
   extends: .lint_component
   # Companion to config:validate (#1408): the package ships its own
@@ -4130,11 +4917,18 @@ lint:root-scripts:
     - cd components/shared/lib && npm ci
   script:
     - cd ${CI_PROJECT_DIR} && npm run format:scripts:check
+    - cd ${CI_PROJECT_DIR} && npm run format:integration-helpers:check
+    # The lab's README is the directory's manifest: a script the tables do
+    # not name is scratch that salvaged itself into the tree (the 2026-12-04
+    # prune removed 19 of them). Same job as the format gate: the tree it
+    # reads is the one this job's changes list watches.
+    - node scripts/ci/lab-inventory-check.cjs
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "scripts/**/*.js"
         - "scripts/**/*.cjs"
+        - "tests/integration-helpers/**/*.js"
         - "components/shared/lib/package-lock.json"
         # The gate's command and glob live in the root package.json — an
         # edit there (a typoed glob, a moved prettier path) must re-run
@@ -4295,13 +5089,37 @@ docs:validate:
     - ansible localhost -c local -m ansible.builtin.debug -a "msg={{ lookup('ansible.builtin.cartesian', ['a'], ['b']) }}"
     # The collapsed deploy-gpu.yml carries both vendors' plays. Render the
     # GPU-node compose template in BOTH shapes to prove the Jinja
-    # conditionals resolve: every row in the template carries an inline
-    # default, so two template-module runs (gpu_vendor set / unset) render
-    # the ROCm and NVIDIA node files without a host connection.
-    - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-rocm.yaml" -c local -e "gpu_vendor=rocm"
-    - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-nvidia.yaml" -c local
+    # conditionals resolve: two template-module runs (gpu_vendor set /
+    # unset) render the ROCm and NVIDIA node files without a host
+    # connection. The served-model ids are MANDATORY with no template
+    # default, so every render passes them explicitly via -e —
+    # and the missing-variable case below asserts the render FAILS.
+    - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-rocm.yaml" -c local -e "gpu_vendor=rocm vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct vllm_translation_model_id=google/gemma-3-4b-it"
+    - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-nvidia.yaml" -c local -e "vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct vllm_translation_model_id=google/gemma-3-4b-it"
     - grep -q "vllm-reranker" /tmp/gpu-rocm.yaml
     - '! grep -q "vllm-reranker" /tmp/gpu-nvidia.yaml'
+    # The tool-calling pin: the granite4 flags render ONLY when
+    # the served model is Granite 4.x. Asserted STRUCTURALLY (parsed YAML,
+    # not substring grep — a grep passes on a corrupted render): the flags in
+    # the vllm-llm command AND the environment entry still carrying
+    # HUGGING_FACE_HUB_TOKEN, on the granite-4.1-8b renders (nvidia + rocm);
+    # absent on both 3.3 default renders.
+    - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-granite4.yaml" -c local -e "vllm_llm_model_id=ibm-granite/granite-4.1-8b vllm_translation_model_id=google/gemma-3-4b-it"
+    - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-rocm-granite4.yaml" -c local -e "gpu_vendor=rocm vllm_llm_model_id=ibm-granite/granite-4.1-8b vllm_translation_model_id=google/gemma-3-4b-it"
+    - python3 -c "import yaml; s=yaml.safe_load(open('/tmp/gpu-granite4.yaml'))['services']['vllm-llm']; assert '--enable-auto-tool-choice' in s['command'] and '--tool-call-parser granite4' in s['command']; assert any(str(e).startswith('HUGGING_FACE_HUB_TOKEN=') for e in s['environment'])"
+    - python3 -c "import yaml; s=yaml.safe_load(open('/tmp/gpu-rocm-granite4.yaml'))['services']['vllm-llm']; assert '--tool-call-parser granite4' in s['command'] and any(str(e).startswith('HUGGING_FACE_HUB_TOKEN=') for e in s['environment'])"
+    - python3 -c "import yaml; s=yaml.safe_load(open('/tmp/gpu-nvidia.yaml'))['services']['vllm-llm']; assert 'tool-call-parser' not in s['command'] and '--enable-auto-tool-choice' not in s['command']; assert any(str(e).startswith('HUGGING_FACE_HUB_TOKEN=') for e in s['environment'])"
+    - python3 -c "import yaml; s=yaml.safe_load(open('/tmp/gpu-rocm.yaml'))['services']['vllm-llm']; assert 'tool-call-parser' not in s['command'] and '--enable-auto-tool-choice' not in s['command']"
+    # The explicit parser lever (ansible spelling of VLLM_TOOL_CALL_PARSER):
+    # an override on a Granite 3.x model renders the flags
+    # with THAT parser instead of the derived default (absent for 3.x).
+    - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-parser-override.yaml" -c local -e "vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct vllm_translation_model_id=google/gemma-3-4b-it vllm_tool_call_parser=granite"
+    - python3 -c "import yaml; s=yaml.safe_load(open('/tmp/gpu-parser-override.yaml'))['services']['vllm-llm']; assert '--enable-auto-tool-choice' in s['command'] and '--tool-call-parser granite' in s['command']"
+    # The served-model ids are MANDATORY — a render without them must
+    # FAIL, and the error must NAME the variable (never a silent default).
+    # The runner script carries set -e: capture the expected failure with
+    # `|| RC=$?` (a bare `cmd; RC=$?` aborts at cmd with its exit code).
+    - RC=0; ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-missing-model.yaml" -c local -e "gpu_vendor=rocm" > /tmp/gpu-missing-model.out 2>&1 || RC=$?; test "$RC" -ne 0 || { echo "render unexpectedly succeeded without vllm_llm_model_id"; exit 1; }; grep -q "vllm_llm_model_id" /tmp/gpu-missing-model.out || { echo "render failure does not name vllm_llm_model_id"; exit 1; }
     - yamllint -c deploy/ansible/.yamllint deploy/ansible/
     # Renders the #1227 payload probe/heal command builders through real
     # ansible and executes the tokenized output — the two layers
@@ -4309,13 +5127,50 @@ docs:validate:
     # shlex splitting decides what find receives). Mutation-proven red on
     # the paren-glue bug this closes.
     - bash tests/ansible-non-root/check-command-render.sh
+    # The profile/flag gates (#2463): a quoted and an unquoted value must
+    # gate IDENTICALLY (an unquoted YAML integer is not the string the
+    # gate compares against), and a value the gates cannot interpret must
+    # stop the deployment instead of taking a wrong branch in silence.
+    # The gate expressions are EXTRACTED from the playbook and the .env
+    # template and rendered through a real ansible run.
+    - bash tests/ansible-flags/check-flag-gates.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "deploy/**/*"
         - "docs/**/*"
         - "tests/ansible-non-root/**/*"
+        - "tests/ansible-flags/**/*"
         - "CLAUDE.md"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
+# The OKF smoke-harness route-citation gate (#2540): every /api/okf route a
+# run-smoke-* harness cites must resolve to a LIVE route in okf-server's
+# extracted route table — retired (410 stub) or nonexistent citations fail
+# with the offending call named. The harnesses are manual (docker cp + node,
+# no CI job executes them), so a route rename used to kill a harness in
+# silence (twice: #2506, #2540 — the building-gate harness cited the retired
+# POST /api/okf/repos/:id/ingest from the day it was written). Both sides of
+# the comparison are EXTRACTED from source (never copied — the
+# check-flag-gates.sh doctrine), the citation census is pinned so an
+# extraction that silently narrows fails loudly, and the script carries its
+# own mutation gate (fixture harnesses must fail naming the defect).
+lint:smoke-routes:
+  image: python:3.11-slim
+  stage: lint
+  dependencies: []
+  script:
+    - bash tests/okf-smoke-routes/check-smoke-routes.sh
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "data/okf/smoke-test/**/*"
+        - "components/okf-server/src/host/http/routers/**/*"
+        - "components/okf-server/src/host/main.js"
+        - "tests/okf-smoke-routes/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
@@ -4354,90 +5209,6 @@ test:backend:
         - "scripts/*.js"
         - ".gitlab-ci.yml"
       when: on_success
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
-
-# The husk report script (scripts/report-husk-user-docs.js) decides which
-# user documents the deletion wave removes. The unit suite pins the AQL
-# TEMPLATE's substrings and the JS predicate — but a template edit that
-# keeps its substrings, or a constant edit BOTH sides share, passes it
-# green while the query selects the wrong documents (issue #1501). This job
-# runs that AQL against a REAL ArangoDB.
-#
-# The service container is a throwaway on the runner's private network:
-# ARANGO_NO_AUTH gives it no credentials (there is nothing to protect — it
-# is discarded with the job) and the suite creates and drops its OWN
-# database, so no application database is ever touched.
-test:backend-arango:
-  extends: .test_node
-  services:
-    # The engine version TRACKS the production pin (docker-compose.yaml and
-    # components/arangodb/compose.yaml): the gate proves the AQL against
-    # the engine that will run it, so a production bump must bump this tag
-    # too — the two production pin files are in the changes filter below.
-    - name: library/arangodb:3.12.14
-      alias: arangodb
-      variables:
-        ARANGO_NO_AUTH: "1"
-  variables:
-    ARANGO_TEST_URL: "http://arangodb:8529"
-    ARANGO_TEST_USER: "root"
-    # The script's own operator gate requires a password; this database
-    # ignores it (ARANGO_NO_AUTH above).
-    ARANGO_TEST_PASSWORD: "ci-husk-gate-placeholder"
-    # jest-junit's env options override the package.json ones: the report
-    # of THIS job must not overwrite the backend suite's report name.
-    JEST_JUNIT_OUTPUT_NAME: "jest-integration-arango.xml"
-  before_script:
-    # Only the backend's node_modules: the husk gate loads the script and
-    # the driver; the tree suite's virtual shared-lib mock intercepts the
-    # service's '../shared-lib' require (same resolved path as the mock's
-    # '../../shared-lib'), so no real shared/lib dependency is exercised
-    # in this job — that coupling lives in the Docker runtime image (see
-    # components/CLAUDE.md), not here.
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend" && npm ci
-  script:
-    # before_script and script share one shell; this pins the cwd of the
-    # script section explicitly instead of depending on that.
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
-    - mkdir -p reports
-    # The whole integration directory: the husk gate AND the sibling tree
-    # suite, which shares the lifecycle scaffolding (helpers/arango.js) and
-    # therefore the same wait-for-server safety — at zero extra services.
-    # Capped like every other jest invocation (the worker-memory contract):
-    # two files never exceed the two workers the cap allows anyway.
-    - npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-arango.json
-    # The suites SKIP themselves when ARANGO_TEST_URL is unset: a job that
-    # lost the variable would go green having run nothing. LOAD-BEARING
-    # ASSUMPTION: every file in the directory gates itself the same way —
-    # a self-running (non-skipping) file would satisfy this count without
-    # any ArangoDB-backed test. The JSON report says how many tests ran.
-    - node -e "const r = require('./reports/jest-integration-arango.json'); if (!r.numPassedTests) { console.error('no ArangoDB-backed test ran (' + r.numPassedTests + ' passed) — the suites were skipped'); process.exit(1); }"
-  artifacts:
-    when: always
-    expire_in: *retention_short
-    reports:
-      junit: components/gov-chat-backend/reports/jest-integration-arango.xml
-  rules:
-    # MR pipelines: the gate matters when the script, its suite, the driver
-    # version, the engine pin or the job itself changes — nothing else can
-    # move the AQL's semantics, so other backend MRs skip it.
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/gov-chat-backend/scripts/report-husk-user-docs.js"
-        - "components/gov-chat-backend/__tests__/integration/**"
-        # The AQL this gate exercises now lives here too.
-        - "components/gov-chat-backend/src/adapters/arangodb/**"
-        - "components/gov-chat-backend/src/host/catalog/service-category-service.js"
-        - "components/gov-chat-backend/package.json"
-        - "components/gov-chat-backend/package-lock.json"
-        - "docker-compose.yaml"
-        - "components/arangodb/compose.yaml"
-        - ".gitlab-ci.yml"
-      when: on_success
-    # Branch pipelines (main / release/*): run it on every push, like every
-    # sibling test job — the AQL that decides what the deletion wave
-    # removes must be green on the ref that ships it, whatever moved.
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
@@ -4502,24 +5273,22 @@ test:okf-server:
       changes:
         - "components/okf-server/**/*"
         - "components/shared/**/*"
+        # The shared/lib import-contract gate lives in this job's jest roots
+        # (../shared/lib/__tests__), and its subject is every component whose
+        # IMAGE carries shared/lib — a deep import spelled at the wrong depth
+        # resolves under Jest and answers MODULE_NOT_FOUND in the container.
+        # Without this path a document-repository-only MR never runs the gate
+        # that guards it.
+        - "components/document-repository/**/*"
         # The cross-boundary route contract test reads the frontend service
         # sources — without these paths a frontend-only repoint of a URL
         # never runs the guard, which is exactly the drift it exists to
         # catch (the frontend repointed alone).
-        - "components/gov-chat-frontend/src/services/**"
+        - "components/gov-chat-frontend/src/services/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
-
-# The okf-server real-ArangoDB integration suites (the BFF's
-# test:backend-arango model): the adapter statements are proven against the
-# engine that will run them - the driver's bind rules, the two-slot DOCUMENT
-# bind and the lease's conditional writes are things a fake db cannot see.
-# The service container is a throwaway on the runner's private network
-# (ARANGO_NO_AUTH: nothing to protect, discarded with the job) and the suite
-# creates and drops its OWN database.
-
 
 # Resolves the doc-repo service image to a DIGEST for this pipeline.
 # `if-not-present` is the only pull policy the runner allows, so a warm cache
@@ -4604,22 +5373,46 @@ resolve:docrepo-image:
   rules: &docrepo_integration_rules
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
-        - "components/okf-server/src/adapters/**/*"
-        - "components/okf-server/src/ports/**/*"
-        - "components/okf-server/__tests__/integration/**/*"
-        - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
-        - "components/okf-server/__tests__/adapters/doc-repo-client-real.test.js"
-        - "components/okf-server/scripts/ci-bootstrap-docrepo.js"
-        # a doc-repo change rebuilds the candidate this job then tests
+        # Every component whose integration suites run in the job (the
+        # BFF connectors, okf-server, doc-repo, agent-service) and
+        # everything they load: source, suites, helpers, mocks, package
+        # files, the realm config and the service pins. Broad on purpose:
+        # one job means one rule set, and a missed path is a suite that
+        # never runs.
+        - "components/gov-chat-backend/**/*"
         - "components/document-repository/**/*"
-        - "components/okf-server/package.json"
+        - "components/okf-server/**/*"
+        - "components/agent-service/**/*"
         - "components/shared/**/*"
+        - "tests/integration-helpers/**/*"
+        - "configs/keycloak/**/*"
+        - "docker-compose.yaml"
+        - "components/arangodb/compose.yaml"
         - ".gitlab-ci.yml"
+      when: on_success
+    # Tag pipelines too: the agent-service lane this job absorbed ran on
+    # tags, and a release tag validates the real-service suites the same way.
+    - if: $CI_COMMIT_TAG
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
-test:okf-server-integration:
+# ONE real-service integration job for every component (#2909, #3022): the
+# test:backend-arango model, generalized. A component's integration suite is
+# gated on its service's <SERVICE>_TEST_URL and SKIPS itself when it is
+# unset; this job supplies every service and refuses a run where a gated
+# suite skipped (the JS guards count numPendingTests, the pytest guard is
+# tests/integration-helpers/check_report.py). ONE stack serves the BFF
+# connector suites, the okf-server suites, the doc-repo dataprep suite, the
+# agent-service ArangoDB suites and the agent's doc-repo HTTP contract - one
+# job per connector multiplied the same services, the same install order and
+# the same guard.
+#
+# The service containers are throwaways on the runner's private network:
+# ARANGO_NO_AUTH gives ArangoDB no credentials (nothing to protect, the
+# container is discarded with the job) and every suite creates and drops its
+# OWN database, so no application database is ever touched.
+test:integration:
   extends: .test_node
   # After build: the doc-repo service may be this branch's candidate image.
   stage: e2e
@@ -4636,6 +5429,12 @@ test:okf-server-integration:
     - name: quay.io/keycloak/keycloak:26.8.2
       alias: keycloak
       command: ["start-dev", "--http-port=8080"]
+    - name: redis:7.2-alpine
+      # A unique alias: the image-derived hostname ("redis") is registered
+      # too, and the runner warned that the explicit alias collided with it
+      # ("Skipping alias"), leaving which container answers "redis" to
+      # chance. The suite addresses this alias explicitly.
+      alias: redis-cache
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved
@@ -4652,25 +5451,11 @@ test:okf-server-integration:
     # networking; it must stay set for as long as the stack has a service
     # that talks to another one.
     FF_NETWORK_PER_BUILD: "1"
-    # DOCREPO_IMAGE_DIGEST comes from resolve:docrepo-image's dotenv artifact:
-    # the branch candidate's digest when one was built, the current main's
-    # otherwise (operator ruling: always the CURRENT main, never a pin).
-    ARANGO_TEST_URL: "http://arangodb:8529"
-    # Job-level variables are the channel PROVEN to reach the service
-    # containers (KC_HOSTNAME moved the master realm issuer). The Keycloak
-    # bootstrap creds live here for that reason; async bootstrap is off so the
-    # ports open only after initialization (otherwise the master realm answers
-    # WHILE bootstrapping and the admin grant is invalid_grant for minutes).
-    KC_BOOTSTRAP_ADMIN_USERNAME: admin
-    KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
-    KC_SERVER_ASYNC_BOOTSTRAP: "false"
-    # doc-repo's OIDC verifier defaults to a 5s discovery budget: a cold
-    # Keycloak on a shared runner can exceed it (503 AUTH_SERVICE_UNAVAILABLE)
-    KEYCLOAK_DISCOVERY_TIMEOUT_MS: "30000"
     # Everything the SERVICE containers need lives here, at job level: that
     # is the channel proven to reach them (KC_HOSTNAME moved an issuer). The
     # services:variables channel is not relied on.
     ARANGO_NO_AUTH: "1"
+    # --- okf-server's stack ---
     ARANGO_URL: "http://arangodb:8529"
     ARANGO_DB: "_system"
     ARANGO_USER: "root"
@@ -4683,13 +5468,55 @@ test:okf-server-integration:
     # (service containers keep the YAML ones - the asymmetry that broke the
     # admin grant while the Keycloak admin was correct all along).
     OKF_IT_KC_ADMIN_USER: "admin"
-    OKF_IT_KC_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    # Anchored: the three Keycloak passwords below are ONE literal, so they
+    # cannot drift apart (the admin grant and the suite's master-token mint
+    # must agree).
+    OKF_IT_KC_ADMIN_PASSWORD: &kc_bootstrap_pw "ci-keycloak-placeholder"
     DOCREPO_URL: "http://doc-repo:3001"
     DOCREPO_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
+    # Keycloak's bootstrap creds; async bootstrap off so the ports open only
+    # after initialization (otherwise the master realm answers WHILE
+    # bootstrapping and the admin grant is invalid_grant for minutes).
+    KC_BOOTSTRAP_ADMIN_USERNAME: admin
+    KC_BOOTSTRAP_ADMIN_PASSWORD: *kc_bootstrap_pw
+    KC_SERVER_ASYNC_BOOTSTRAP: "false"
+    # doc-repo's OIDC verifier defaults to a 5s discovery budget: a cold
+    # Keycloak on a shared runner can exceed it (503 AUTH_SERVICE_UNAVAILABLE)
+    KEYCLOAK_DISCOVERY_TIMEOUT_MS: "30000"
+    # --- the BFF connector suites' gates (presence runs, absence skips:
+    # the guards below refuse a run where a gated suite skipped) ---
+    ARANGO_TEST_URL: "http://arangodb:8529"
+    ARANGO_TEST_USER: "root"
+    # The husk gate's own operator gate requires a password; the database
+    # ignores it (ARANGO_NO_AUTH above).
+    ARANGO_TEST_PASSWORD: "ci-husk-gate-placeholder"
+    # The suite is realm-relative on top of whatever base it gets.
+    KEYCLOAK_TEST_URL: "http://keycloak:8080"
+    KEYCLOAK_TEST_ADMIN_USER: "admin"
+    # The anchored literal (see OKF_IT_KC_ADMIN_PASSWORD): must stay the
+    # Keycloak bootstrap password, or the master-token mint fails the suite.
+    KEYCLOAK_TEST_ADMIN_PASSWORD: *kc_bootstrap_pw
+    REDIS_TEST_URL: "redis://redis-cache:6379"
+    # The doc-repo stub's gate: presence runs it, absence self-skips. The
+    # value IS the address the strict stub binds - port 0 = an ephemeral
+    # loopback port, so co-scheduled runs never collide on a fixed one.
+    DATAPREP_TEST_URL: "http://127.0.0.1:0"
   before_script:
+    # The Python integration suites run inside this node:22-alpine job: the
+    # slim pinned requirements-integration.txt carries musllinux wheels for
+    # its binary dependencies (pydantic-core, cryptography, cffi).
+    - apk add --no-cache python3 py3-pip
+    - python3 -m pip install --no-cache-dir --break-system-packages -r components/agent-service/requirements-integration.txt
+    # The CI install order (.claude/rules/TESTING.md): shared/lib first, then
+    # the components. The BFF and okf-server suites exercise the REAL
+    # shared-lib barrel (unlike the arango tree suite's virtual mock), so its
+    # own dependencies must be installed.
     - cd components/shared/lib && npm ci
+    - cd - && cd components/gov-chat-backend && npm ci
     - cd - && cd components/okf-server && npm ci
+    - cd - && cd components/document-repository && npm ci
   script:
+    # ---- okf-server: its integration suites + the two real adapters ----
     - cd "$CI_PROJECT_DIR/components/okf-server"
     - mkdir -p reports
     # The schema, from the SAME runner the compose stack and the chart apply
@@ -4702,14 +5529,73 @@ test:okf-server-integration:
     # file; writes docrepo.env with the *_TEST_* variables.
     - node scripts/ci-bootstrap-docrepo.js
     - . ./docrepo.env
-    - npx jest __tests__/integration __tests__/adapters/keycloak-admin-real.test.js __tests__/adapters/doc-repo-client-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-all.json
+    - JEST_JUNIT_OUTPUT_NAME=jest-integration-all.xml npx jest __tests__/integration __tests__/adapters/keycloak-admin-real.test.js __tests__/adapters/doc-repo-client-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-all.json
     # Every suite must have RUN: a silently skipped one (lost env) proves nothing.
     - node -e "const r = require('./reports/jest-integration-all.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
+    # ---- BFF: the whole integration directory (husk gate, tree, dashboard,
+    # provisioning, folders, and the Keycloak/Redis connector suites) ----
+    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
+    - mkdir -p reports
+    - JEST_JUNIT_OUTPUT_NAME=jest-integration-backend.xml npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-backend.json
+    # The suites SKIP themselves when their URL is unset; every gate is set
+    # in this job, so a pending test means one was lost (or a suite grew a
+    # gate this job does not serve) - either way the run is incomplete.
+    - node -e "const r = require('./reports/jest-integration-backend.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
+    # ---- document-repository: the dataprep client against its strict stub ----
+    - cd "$CI_PROJECT_DIR/components/document-repository"
+    - mkdir -p reports
+    # One suite, one worker: the strict stub is IN-PROCESS (its per-test
+    # scripted answers - 429-then-200, the 409 idempotency guard, the
+    # alive/dead probe - are the behavior under test). Jest distributes
+    # FILES across workers, so the single file runs in one worker whatever
+    # the cap says; the invocation carries the same cap flags as every other
+    # capped jest invocation (the #1419 contract pins --maxWorkers=2 and
+    # --workerIdleMemoryLimit=500MB). --coverage=false: this is a single-FILE
+    # run of a component whose jest.config.js collects coverage with global
+    # thresholds - the unloaded src files would report 0% and fail the
+    # threshold check on a run whose nine tests all passed (coverage belongs
+    # to test:doc-repo, which runs the whole tree).
+    - JEST_JUNIT_OUTPUT_NAME=jest-integration-dataprep.xml npx jest src/__tests__/integration/dataprep-client.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --coverage=false --json --outputFile=reports/jest-integration-dataprep.json
+    # The suite SKIPS itself when DATAPREP_TEST_URL is unset: a job that lost
+    # the variable would go green having run nothing. numPendingTests matters:
+    # the file carries one UNGATED passing test (the stub's close() leg), so
+    # numPassedTests alone stays 1 when every wire test skipped.
+    - node -e "const r = require('./reports/jest-integration-dataprep.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
+    # ---- agent-service: the ArangoDB store suites + the real HTTP contracts ----
+    - cd "$CI_PROJECT_DIR/components/agent-service"
+    - mkdir -p reports
+    # The doc-repo HTTP contract reads the bootstrap's bearer and uploaded
+    # file id (the doc-repo container is the one this job already serves).
+    - export AGENT_DOCREPO_TEST_URL="$DOCREPO_URL"
+    - export AGENT_DOCREPO_TEST_BEARER="$DOCREPO_TEST_TOKEN"
+    - export AGENT_DOCREPO_TEST_FILE_ID="$DOCREPO_TEST_FILE_ID"
+    # The OKF HTTP contract (http/test_okf_http_contract.py) is EXPLICITLY
+    # excluded here, not silently skipped (#3022): this job serves no
+    # okf-server HTTP surface and standing one up (schema, realm scopes, a
+    # seeded repo/concept) is out of scope for the lane. The guard below
+    # refuses ANY skipped test, so the excluded file is ignored explicitly
+    # and the rest of tests/integration/http runs.
+    # --confcutdir: the integration suites need none of the unit-test
+    # fixtures in tests/conftest.py, and not loading that file keeps the
+    # lane's slim pinned dependency set closed (requirements-integration.txt).
+    # --timeout: the first suite waits for the ArangoDB service container
+    # (bounded at 120 s; the project default cap is 60 s).
+    - python3 -m pytest --confcutdir=tests/integration tests/integration/arangodb tests/integration/http --ignore="$CI_PROJECT_DIR/components/agent-service/tests/integration/http/test_okf_http_contract.py" -q --timeout=180 --junitxml=reports/pytest-integration.xml
+    - python3 "$CI_PROJECT_DIR/tests/integration-helpers/check_report.py" reports/pytest-integration.xml
   artifacts:
     when: always
     expire_in: *retention_short
     paths:
       - components/okf-server/reports/jest-integration-all.json
+      - components/gov-chat-backend/reports/jest-integration-backend.json
+      - components/document-repository/reports/jest-integration-dataprep.json
+      - components/agent-service/reports/pytest-integration.xml
+    reports:
+      junit:
+        - components/okf-server/reports/jest-integration-all.xml
+        - components/gov-chat-backend/reports/jest-integration-backend.xml
+        - components/document-repository/reports/jest-integration-dataprep.xml
+        - components/agent-service/reports/pytest-integration.xml
   rules: *docrepo_integration_rules
 
 # --- Contract jobs ---
@@ -4754,6 +5640,10 @@ test:python:
       changes:
         - "genie-ai-overlay/**/*.py"
         - "genie-ai-overlay/pyproject.toml"
+        # The env-vars reference page carries the dataprep knob-row pin
+        # (test_dataprep_phase_budget.py): a docs-only MR that deletes a row
+        # must run the suite holding the pin, or the pin is decorative.
+        - "site/content/en/docs/reference/env-vars.md"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
@@ -4801,7 +5691,15 @@ test:rag-benchmarks:
   stage: test
   interruptible: true
   before_script:
-    - pip install --cache-dir .cache/pip pytest openpyxl
+    # The config-B driver consumption test assembles the agent-service's
+    # pipeline IN-PROCESS: it imports the service's assembly, and with it
+    # the service's runtime closure (the telemetry facade → opentelemetry,
+    # the preparation module's detector → langdetect, the TEI adapters →
+    # httpx/numpy/kneed). The service's own requirements file IS that
+    # closure, pinned and audited — the lane installs it rather than
+    # copying a subset of it, which would drift the day the service grows
+    # a dependency.
+    - pip install --cache-dir .cache/pip pytest openpyxl pyyaml -r components/agent-service/requirements.txt
   cache:
     - key: test-rag-benchmarks
       paths:
@@ -4811,6 +5709,15 @@ test:rag-benchmarks:
     - pytest -q --junitxml=../../../reports/rag-benchmarks-report.xml
     - cd ..
     - pytest test_capture_baseline.py -q --junitxml=../../reports/rag-benchmarks-capture-report.xml
+    # The evaluation-protocol suite (stories 4.1 + 4.2 + 4.3 + 4.4 + 4.5): set
+    # validation, run manifests, the partial-order gate, capture-artifact
+    # reuse checks, the three config drivers through fake transports (no live
+    # venue), the security scenario suite (verdicts + findings), the E01 A-vs-B
+    # comparison (the A answer capture + the digest-pinned report), the
+    # threshold registry + counter-metrics (the promotion decision and the
+    # CM-1/CM-2/CM-3 records) and the E02 B-vs-C comparison + the coexistence
+    # criterion (the legacy non-regression under concurrent agentic load).
+    - pytest test_protocol_evalset.py test_protocol_manifest.py test_protocol_gate.py test_protocol_reuse.py test_protocol_drivers.py test_protocol_security.py test_protocol_e01.py test_protocol_thresholds.py test_protocol_counter_metrics.py test_protocol_e02.py test_protocol_coexistence.py test_assessment_grade_set.py test_assessment_candidate_set.py test_eval_text_field.py test_coexistence_limits_v2.py test_assessment_candidate_v2.py -q --junitxml=../../reports/rag-benchmarks-protocol-report.xml
   artifacts:
     when: always
     expire_in: *retention_short
@@ -4818,10 +5725,42 @@ test:rag-benchmarks:
       junit:
         - reports/rag-benchmarks-report.xml
         - reports/rag-benchmarks-capture-report.xml
+        - reports/rag-benchmarks-protocol-report.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "tests/rag-benchmarks/**/*"
+        # The driver consumption test assembles the agent service's OWN
+        # pipeline in-process (the no-agent lane's factory, its assembly,
+        # its ports). A change to the service's signatures can break that
+        # assembly while the service's own suite stays green — the lane that
+        # proves the driver works must therefore run when the SERVICE
+        # changes, not only when the protocol files do.
+        - "components/agent-service/**/*"
+        # The graded assessment set is artifact content this suite gates
+        # (#2145 verbatim gold) — a set-only edit must run the job too.
+        - "_bmad-output/implementation-artifacts/e01-assessment-grade-2026-11-24/**/*"
+        # The gate also reads the #2148 source set (the inherited cases'
+        # byte-identity baseline) — an edit there must run the job too.
+        - "_bmad-output/implementation-artifacts/e01-security-corpus-2026-11-24/**/*"
+        # The #2146 candidate-set gate reads the candidate set (its subject)
+        # and the FINAL A reference set (the addition-only byte-identity
+        # baseline + the draft lineage's manifest); the coexistence draft
+        # tests read the draft artifact — an edit to any of them must run
+        # the job too.
+        - "_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/**/*"
+        - "_bmad-output/implementation-artifacts/coexistence-limits-draft-2026-11-25/**/*"
+        - "_bmad-output/implementation-artifacts/e01-final-reference-2026-11-24/**/*"
+        # The v2 candidate set's contract test gates the set the thresholds
+        # re-signature binds (its census pins and its stated digest) — a
+        # rebuild of THAT set must run the job too.
+        - "_bmad-output/implementation-artifacts/assessment-set-v2-2026-12-01/**/*"
+        # And the E2E fixture the graded gold names as a source document —
+        # rewriting it would invalidate the set's verbatim contract.
+        - "tests/e2e/fixtures/test-document.md"
+        # The protocol mirrors the server's label rule and pins itself
+        # against it — a change to the server's rule must run this job.
+        - "genie-ai-overlay/core/label_contract.py"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
@@ -5042,36 +5981,46 @@ chart:lint:
   image: dtzar/helm-kubectl:4.3.0
   stage: test
   interruptible: true
+  variables:
+    # The depth the chart version gate's history fetch reaches. The gate
+    # must read the change's OWN commit range (the diff-base range), and a
+    # range that outgrows this bound is a LOUD gate failure naming it — so
+    # this number is the operator's sizing knob. Measured cost of the
+    # target-branch fetch in isolation: ~54 MB of git objects at depth
+    # 200. The 2.1 GB that motivated the depth-1 checkout is the FULL
+    # CLONE (its largest single blob is 33.5 MB), and it stays out of
+    # reach because a fetch by NAME never walks to the repository root.
+    CHART_HISTORY_DEPTH: "200"
+    # The depth the chart version gate's job may reach: an ABSOLUTE
+    # ceiling on the commits of history the checkout holds, not a number
+    # of commits to ADD. The gate reads the change's OWN commit range,
+    # and that range starts at a commit the first fetch may not have
+    # reached: the branch's fork point, or the merge request's diff
+    # base. The bound is ADAPTIVE — the gate says "out of reach" (exit
+    # 3) and the job deepens and asks again — so this number is where
+    # the deepening stops, not where it starts.
+    #
+    # The bound is a DEPTH, not a download volume: `--deepen=N` cannot
+    # limit a ref that has no shallow boundary yet (a freshly fetched
+    # branch arrives with its whole history), so a fetch the block did
+    # NOT make by name is not what this number describes. The counter
+    # follows the DEEPEST chain the loop deepens — the merge request's
+    # two chains each gain one step per round, the branch pipeline's
+    # two deepens land on the checkout's own chain and it gains two.
+    #
+    # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd:
+    # the PRD-vs-main fork point sits 990 reachable commits (545
+    # first-parent) behind the tip; #3006 ignores unrelated stale remote
+    # branches, so the loop stops at the readable parent's fork point
+    # (counter 605). 2000 keeps headroom for the next rounds.
+    CHART_HISTORY_MAX_DEPTH: "2000"
   before_script:
-    - apk add --no-cache curl bash tar python3 py3-yaml
-    - |
-      cat > /tmp/strict-yaml.py <<'PY'
-      # Helm's rendered output can concatenate documents (a stray `{{- if }}`
-      # trims the newline before a `---`) or emit duplicate mapping keys;
-      # both are invalid Kubernetes YAML and both pass Helm's own parser and
-      # a default YAML load. This checks both, for every render the job made.
-      import re
-      import sys
-      import yaml
-
-      class Strict(yaml.SafeLoader):
-          pass
-
-      def no_dup(loader, node, deep=False):
-          keys = set()
-          for key_node, _ in node.value:
-              key = loader.construct_object(key_node, deep=deep)
-              if key in keys:
-                  raise ValueError("duplicate key %r at line %s" % (key, key_node.start_mark.line + 1))
-              keys.add(key)
-          return yaml.SafeLoader.construct_mapping(loader, node, deep)
-
-      Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, no_dup)
-
-      for path in sys.argv[1:]:
-          docs = [d for d in yaml.load_all(open(path), Loader=Strict) if d]
-          print("%s: %d documents, strict parse OK" % (path, len(docs)))
-      PY
+    - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
+    # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
+    # gate the script steps below invoke over every render this job made
+    # (helm's parser and a default YAML load keep the LAST copy of a
+    # duplicate mapping key silently; the installer's manifest decode
+    # refuses the document).
     - |
       cat > /tmp/cluster-scope-check.py <<'PY'
       # Cluster-scoped resources are the only thing that can make two
@@ -5148,6 +6097,18 @@ chart:lint:
     # the compose image. They must stay byte-identical or the two
     # delivery paths deploy different realms.
     - cmp -s charts/genieai-assets/files/genie-realm.yaml configs/keycloak/genie-realm.yaml || { echo "realm file drift between the chart copy and the compose copy - update both"; exit 1; }
+    # The agent tool catalog is duplicated for the same reason: the chart's
+    # agent-service mounts it from the assets chart (the ConfigMap the
+    # agent pod reads at assembly), the Compose service mounts it from the
+    # repo tree. The two must stay byte-identical or the two deployment
+    # surfaces decide what a run may call differently.
+    - cmp -s charts/genieai-assets/files/agent-tool-catalog.json configs/agent/tool-catalog.json || { echo "tool catalog drift between the chart copy and the compose copy - update both"; exit 1; }
+    # The searxng settings rides the same contract: the chart's searxng
+    # (the agent web-search sub-tier) serves the JSON API from the assets
+    # copy, the Compose service bind-mounts the repo tree's file. The two
+    # must stay byte-identical or the two deployment surfaces serve
+    # different engines to the same web_search adapter.
+    - cmp -s charts/genieai-assets/files/searxng-settings.yml configs/agent/searxng-settings.yml || { echo "searxng settings drift between the chart copy and the compose copy - update both"; exit 1; }
     # Same contract for the Keycloak theme tarball, content-compared:
     # regenerate to a temp file and hash the member listing + the
     # concatenated member contents. Byte-comparing the .tgz itself would
@@ -5164,6 +6125,13 @@ chart:lint:
     # a copied file the template does not list is never rendered, and a
     # listed file that is missing inlines as an empty dashboard.
     - ./scripts/sync-chart-dashboards.sh --check || { echo "grafana dashboard drift - run 'make chart-dashboards' and commit the result"; exit 1; }
+    # helm lint has no --api-versions flag, so it renders NONE of the
+    # operator-guarded CR templates (the OpenTelemetryCollector, the
+    # VictoriaMetrics/VictoriaLogs and the Grafana CRs — all skip on an
+    # empty Capabilities.APIVersions). Their coverage lives in the helm
+    # template renders below, which declare the operators' API versions
+    # through charts/ci/render-base-flags; a refactor that removed those
+    # renders would silently drop this coverage with it.
     - helm lint charts/genieai-umbrella --strict --kube-version $(cat charts/ci/kube-version)
     # The render-time guards, EXERCISED. `helm lint --strict` downgrades
     # every `fail()` to an INFO line and still exits 0 (helm 3.16.3
@@ -5191,14 +6159,41 @@ chart:lint:
     # the env names the Job actually exports, and the placeholders the
     # realm actually carries.
     - python3 scripts/ci/realm-placeholder-export-check.py /tmp/rendered.yaml charts/genieai-assets/files/genie-realm.yaml
+    # The tool catalog's DECLARATION discipline (issue #2353, live venue
+    # 2026-12-06; issue #2454, the egress and text-field classes): a
+    # STATIC source's kind and text fields are its own ToolDefinition's —
+    # an entry declaring one is drift the loader refuses, and the model
+    # never sees the tool until the entry is fixed AND the pod restarted.
+    # Only DISCOVERED entries (the ones that name the server AND the
+    # tool they are addressed by - the loader's own rule) carry `kind`
+    # (the deployment's declaration) and `text_fields` (where their
+    # scannable text lives).
+    # The `egress` class is REQUIRED and three-class, and `external` is
+    # refused until a pack declares it.
+    # The render-time refusal in agent-service.yaml catches whatever the
+    # render merges; THIS pin holds the shipped file and the sub-tier's
+    # web entry to the same rule, so the drift dies in CI before any
+    # render. The gate's body lives in scripts/ci/agent-tool-catalog-check.py
+    # (promoted out of this job's former inline heredoc) — its branches run
+    # in the pytest sibling, the way arango-credential-check.py's do: a gate
+    # that stops catching a declaration defect is a silently weaker audit.
+    - python3 scripts/ci/agent-tool-catalog-check.py
+    - python3 -m pytest scripts/ci/test_agent_tool_catalog_check.py -q
     # Full-surface render (render-only, no install cost): with defaults
     # opea.enabled / observability.metrics / traces / grafana are all OFF,
     # so ~half the templates never render and a typo in any of them
     # merges green. This is the gate that catches the class of defect the
-    # base render cannot see.
+    # base render cannot see. The agent tier is switched ON here for the
+    # same reason: the agent-service template renders only when the tier
+    # is enabled, and the NetworkPolicy cross-check below reads the
+    # agent's flows out of this render (the doc-repo ingress peer, the
+    # model peers, the backend's pre-wired egress row).
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
+      --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
+      --set agent.webSearch.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-full.yaml
     # Production topology render. The GPU node host is the SAME in every
@@ -5231,35 +6226,217 @@ chart:lint:
       > /tmp/rendered-prod.yaml
     # Same render with the in-cluster GPU tier: every orchestrator's
     # endpoint, model Deployment, NetworkPolicy port and model-cache PVC
-    # differs between the two modes.
+    # differs between the two modes. The agent tier is ON here too: its
+    # egress rules read the model endpoints, so the in-cluster mode is
+    # the surface where the agent's model peers are rendered as pod
+    # selectors — a render that exercises the agent only against a
+    # remote GPU node never covers those four rules.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
       --set opea.gpu.mode=in-cluster
+      --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       > /tmp/rendered-incluster.yaml
+    # The tool-calling pin on the in-cluster vLLM: asserted
+    # STRUCTURALLY on the parsed Deployment args, mirroring the
+    # docs:validate asserts for the ansible surface — the granite4 flags
+    # render with the Granite 4.x default model, an explicit
+    # toolCallParser value overrides, and a non-4.x model id without a
+    # value renders NO flags.
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.enabled=true
+      --set opea.gpu.mode=in-cluster
+      --set opea.models.llm.toolCallParser=hermes
+      > /tmp/rendered-incluster-override.yaml
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.enabled=true
+      --set opea.gpu.mode=in-cluster
+      --set opea.models.llm.modelId=ibm-granite/granite-3.3-2b-instruct
+      > /tmp/rendered-incluster-granite3.yaml
+    # OKF + in-cluster: the ONLY combination where two sections of
+    # networkpolicies.yaml meet across a document separator — the
+    # translation ingress (an in-cluster-only block) ends right before
+    # the OKF tier's first `---`. A `-}}` that trims one newline too
+    # many anywhere in that chain glues `port: 9031` onto the
+    # separator; helm keeps parsing (last document wins), the strict
+    # parse below refuses it, and the vllm-translation-model
+    # NetworkPolicy silently vanishes from a lenient read. No other
+    # gated render turns OKF on beside an in-cluster GPU.
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.enabled=true
+      --set opea.legacyQuery.enabled=true
+      --set opea.gpu.mode=in-cluster
+      --set okf.enabled=true
+      > /tmp/rendered-okf-incluster.yaml
+    # The opea / legacy-query split posture (#2359): with the OPEA tier on
+    # and the legacy-query tier at its default, the chatqna family renders
+    # NOTHING — no Deployment, no Service, no NetworkPolicy — while dataprep
+    # and its policy still render. Without this render, a gate that walks
+    # only the legacy-on surfaces could drift the default posture back to
+    # "opea implies chatqna" and no job would notice.
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.enabled=true
+      --set observability.metrics.enabled=true
+      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+      > /tmp/rendered-legacy-query-off.yaml
+    # The standalone family posture (#2376): the legacy-query gate ON with
+    # the tier OFF — the documented external-GPU rollback path
+    # (values.yaml opea.legacyQuery). The other two split-posture renders
+    # both carry opea.enabled=true, so a gate that AND-keyed the two
+    # switches would pass every one of them; this render is the one an
+    # AND-keyed helper fails.
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.legacyQuery.enabled=true
+      --set observability.metrics.enabled=true
+      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+      > /tmp/rendered-legacy-query-standalone.yaml
+    - |
+      python3 - <<'PY'
+      import json, sys, yaml
+
+      # The family membership's data home is opea.legacyQuery.components in
+      # the chart values (#2376): this scan derives its tuple from it
+      # instead of carrying a hard-coded copy. The membership's own
+      # cross-checks (dataprep must never be listed; every component must
+      # name a dependencyGraph.opea node) are the pre-install hook's
+      # render-time guards — scripts/ci/render-guards-check.sh exercises
+      # them, and every render in this job fails through them before this
+      # block runs, so duplicating them here would be a second copy of one
+      # contract.
+      vals = yaml.safe_load(open('charts/genieai-umbrella/values.yaml'))
+      # A structurally broken values.yaml should crash the job — with a
+      # message naming the contract, not a bare KeyError (the data home is
+      # exactly what a follow-up refactor might rename).
+      legacy_query = ((vals or {}).get('opea') or {}).get('legacyQuery') or {}
+      components = legacy_query.get('components')
+      if not isinstance(components, list):
+          sys.exit('opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this scan derives its family tuple from (#2376)')
+      LEGACY = tuple(sorted(components))
+      opea_graph = (vals or {}).get('dependencyGraph') or {}
+      opea_graph = opea_graph.get('opea')
+      if not isinstance(opea_graph, dict):
+          sys.exit('dependencyGraph.opea is missing or not a mapping in charts/genieai-umbrella/values.yaml - the nodes every gate derives from (#2376)')
+      opea_nodes = set(opea_graph)
+      docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-off.yaml')) if d]
+      names = {d.get('metadata', {}).get('name', '') for d in docs}
+      deployments = {d['metadata']['name'] for d in docs if d.get('kind') == 'Deployment'}
+      policies = {d['metadata']['name'] for d in docs if d.get('kind') == 'NetworkPolicy'}
+      leaked = [n for n in sorted(names) for part in LEGACY if n.endswith('umbrella-' + part)]
+      # umbrella-prefixed only for Deployments: the in-cluster MODEL
+      # Deployments are bare names (tei-reranker, vllm-translation) whose
+      # suffixes would collide with the family scan. The family's
+      # Services, VMServiceScrapes and NetworkPolicies are BARE-named
+      # though — scan those kinds for the exact names, or a dead scrape
+      # (a family scrape that outlived its Deployment) or a family
+      # policy whose gate drifted reaches the default posture
+      # invisible. The translation Deployment is bare-named too (it does
+      # not go through the fullname helper) — exact-match the Deployment
+      # names as well, or a drifted bare-named family Deployment reaches
+      # the default posture invisible.
+      for d in docs:
+          if d.get('kind') not in ('Service', 'VMServiceScrape', 'NetworkPolicy'):
+              continue
+          n = d.get('metadata', {}).get('name', '')
+          if n in LEGACY:
+              leaked.append(n)
+      leaked += [n for n in sorted(deployments) if n in LEGACY]
+      if leaked:
+          sys.exit(f'legacy-query family rendered with the tier off: {leaked}')
+      dataprep = [n for n in deployments if n.endswith('-dataprep')]
+      if not dataprep:
+          sys.exit('dataprep Deployment missing from the opea-only render')
+      if 'dataprep' not in policies:
+          sys.exit('dataprep NetworkPolicy missing from the opea-only render')
+      # The hook's derivation, asserted against the render (#2376): the
+      # dep-graph ConfigMap's enabled.json must give every node the gate
+      # the components list assigns it — off here for the family (the
+      # legacy-query gate is at its default), on for the tier nodes. This
+      # guards the HOOK template only: the expected values derive from
+      # the same list the hook reads, so the assertion is self-consistent
+      # by construction and cannot catch a membership edit. Membership
+      # truth is asserted against the RENDERED Deployments instead (the
+      # leak scan above, and the on-render presence check below).
+      tier_nodes = opea_nodes - set(LEGACY)
+      cm = next((d for d in docs if d.get('kind') == 'ConfigMap' and d['metadata']['name'].endswith('dep-graph')), None)
+      if cm is None:
+          sys.exit('dep-graph ConfigMap missing from the opea-only render')
+      enabled = json.loads(cm['data']['enabled.json'])
+      wrong = {n: enabled.get(f'opea.{n}.enabled') for n in sorted(opea_nodes)
+               if enabled.get(f'opea.{n}.enabled') != (n in tier_nodes)}
+      if wrong:
+          sys.exit(f'enabled.json gates do not follow the two-switch derivation: {wrong}')
+      # And in the legacy-query-ON render the whole derived family renders.
+      # The umbrella-suffix pattern covers the fullname-prefixed family
+      # Deployments; the exact-name pattern covers the bare-named ones
+      # (translation does not go through the fullname helper).
+      on_names = {d['metadata']['name'] for d in yaml.safe_load_all(open('/tmp/rendered-okf-incluster.yaml')) if d and d.get('kind') == 'Deployment'}
+      missing = [c for c in LEGACY if not any(n.endswith('umbrella-' + c) or n == c for n in on_names)]
+      if missing:
+          sys.exit(f'legacy-query family Deployments missing from the legacy-query-on render: {missing}')
+      # The standalone posture: family ON, tier OFF. Every derived member
+      # renders; NOTHING of the tier does — no dataprep Deployment, no
+      # dataprep policy. A gate that AND-keyed the two switches renders
+      # no family here and the checks above all pass, which is why this
+      # render exists.
+      sa_docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-standalone.yaml')) if d]
+      sa_deployments = {d['metadata']['name'] for d in sa_docs if d.get('kind') == 'Deployment'}
+      sa_policies = {d['metadata']['name'] for d in sa_docs if d.get('kind') == 'NetworkPolicy'}
+      sa_missing = [c for c in LEGACY if not any(n.endswith('umbrella-' + c) or n == c for n in sa_deployments)]
+      if sa_missing:
+          sys.exit(f'legacy-query family Deployments missing from the standalone render (tier off, family on): {sa_missing}')
+      sa_tier = [n for n in sa_deployments if n.endswith('-dataprep') or n == 'dataprep']
+      if sa_tier:
+          sys.exit(f'tier workloads rendered in the standalone posture (tier off): {sa_tier}')
+      if 'dataprep' in sa_policies:
+          sys.exit('dataprep NetworkPolicy rendered in the standalone posture (tier off)')
+      sa_cm = next((d for d in sa_docs if d.get('kind') == 'ConfigMap' and d['metadata']['name'].endswith('dep-graph')), None)
+      if sa_cm is None:
+          sys.exit('dep-graph ConfigMap missing from the standalone render')
+      sa_enabled = json.loads(sa_cm['data']['enabled.json'])
+      sa_wrong = {n: sa_enabled.get(f'opea.{n}.enabled') for n in sorted(opea_nodes)
+                  if sa_enabled.get(f'opea.{n}.enabled') != (n in LEGACY)}
+      if sa_wrong:
+          sys.exit(f'enabled.json gates wrong in the standalone render: {sa_wrong}')
+      print('split posture: opea renders dataprep only —', dataprep[0])
+      PY
+    - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='granite4' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster.yaml ' + str(a)"
+    - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-override.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-override.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='hermes' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster-override.yaml ' + str(a)"
+    - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-granite3.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-granite3.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' not in a and '--enable-auto-tool-choice' not in a, 'unexpected tool-call flags in /tmp/rendered-incluster-granite3.yaml ' + str(a)"
     # The image-tag RULES (issue #2000's naming refactor): one version, one
     # variant, one pin. Four renders, one assertion set — the version for
-    # every GENIE.AI image, the variant on the three model-serving images
-    # ONLY, a pin naming the EXACT tag (never the composed one), and the pull
-    # policy judging the BASE tag. Nothing else in this job knows those
+    # every GENIE.AI image; each tier's variant knob composing on ITS tier
+    # ONLY (the OPEA knob on the three model-serving images, the agent knob
+    # on the agent-server image — both suffixes set at once, one render
+    # proves both scoping rules); a pin naming the EXACT tag (never the
+    # composed one); and the pull policy judging the BASE tag. Nothing else in this job knows those
     # rules: `helm lint` only knows the template parses, the values gates
     # only know a value is DECLARED, and the parity gate compares
     # environment variables, not image tags.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0
       > /tmp/rendered-tag-global.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
+      --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set services.backend.image.tag=v1.9.8
@@ -5269,25 +6446,29 @@ chart:lint:
       --set okf.pii.image.tag=v1.9.5
       --set okf.ragas.image.tag=v1.9.4
       --set opea.reranker.image.tag=v1.9.3
+      --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
+      --set agent.server.image.tag=v1.9.2
       > /tmp/rendered-tag-pinned.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
+      --set agent.runtime.id=pydantic-ai --set agent.runtime.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
     - python3 scripts/ci/image-tag-check.py /tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml
     - >-
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 /tmp/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -5296,6 +6477,31 @@ chart:lint:
     # kind CNIs store the objects and drop them, so a laptop cluster looks
     # healthy while carrying a broken egress graph).
     - python3 scripts/ci/networkpolicy-crosscheck.py /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml
+    # The ArangoDB credential gate (#2457, ADR agentic-018 T15): every served
+    # workload authenticates with its OWN user - only the migrate-tier Jobs
+    # read the root Secret. A served service re-pointed at the root
+    # credential renders fine, passes kubeconform, and quietly undoes the
+    # least-privilege posture; this gate reads the render and refuses it.
+    # Every posture, not just the core one: okf, the legacy retriever lane,
+    # dataprep and retrieval-service render only in the full/okf/legacy
+    # renders, and each carries an Arango credential of its own. Each render
+    # listed here MUST carry at least one Arango workload - the gate refuses
+    # a render with nothing to judge, so do not add a posture that renders
+    # none (e.g. a frontend-only one).
+    - python3 scripts/ci/arango-credential-check.py /tmp/rendered.yaml
+    - python3 scripts/ci/arango-credential-check.py /tmp/rendered-full.yaml
+    - python3 scripts/ci/arango-credential-check.py /tmp/rendered-okf-incluster.yaml
+    - python3 scripts/ci/arango-credential-check.py /tmp/rendered-legacy-query-standalone.yaml
+    # ... and its own judging is tested: a gate that stops catching root
+    # credentials is a silently weaker audit, so its branches run here too.
+    - python3 -m pytest scripts/ci/test_arango_credential_check.py -q
+    # The agent tier's own contract (scripts/ci/chart-agent-tier-check.py):
+    # the tier renders whole when it is on, renders nothing when it is off,
+    # and ONE switch drives both the workload and the backend's routing
+    # row. The half-activated deployment — the agent running while the
+    # BFF still answers with the legacy leg, or the reverse — is what the
+    # activation flag exists to prevent, and no other gate reads it.
+    - python3 scripts/ci/chart-agent-tier-check.py /tmp/rendered.yaml /tmp/rendered-full.yaml
     # The schema types every boolean leaf of values.yaml so a wrongly-typed
     # knob fails with the operator's path instead of "wrong type for value;
     # expected bool". This check keeps the two lists from drifting.
@@ -5329,7 +6535,207 @@ chart:lint:
     # Git-path source — the install decision is the source's artifact
     # digest.) The rule is in .claude/rules/K8s-WORKFLOW.md ("Bump per
     # push, not per batch"); this gate makes it enforceable.
-    - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
+    # The gate reads git history, and the runner checkout is depth-1
+    # (global GIT_DEPTH — a full clone is a 2.1 GB download, see the
+    # variables block). A depth-1 checkout GRAFTS its commit: git treats
+    # it as parentless, so the merge result's second parent (HEAD^2)
+    # cannot be resolved and the commit cannot be diffed against its
+    # parent. The fetches below are what un-graft it, and they are
+    # SHALLOW and BOUNDED — the three of them cover different windows:
+    #   * the TARGET BRANCH, deepened from its tip (this step): the
+    #     diff base is an ancestor of that tip (it is the merge-base
+    #     with this change), so deepening the branch brings the base
+    #     AND the ancestry the diff-base range EXCLUDES. The branch is
+    #     fetched BY NAME because a fetch of a SHA walks that SHA's
+    #     ancestry to the REPOSITORY ROOT and brings the root's blobs
+    #     with it — the 2.1 GB full clone the variables block exists to
+    #     avoid (the largest single blob is 33.5 MB; the bulk is
+    #     history);
+    #   * every branch tip at depth 50 (the wildcard step): the
+    #     fork-point scan's candidates — the branch path only needs each
+    #     candidate's fork point to resolve against the branch's own
+    #     (deepened) chain, and 50 covers that window;
+    #   * THIS checkout's own chain (the CI_COMMIT_SHA step): the merge
+    #     result is not one of refs/heads/*, so the two fetches above
+    #     do NOT un-graft it. This fetch may legitimately fail (a merge
+    #     request from a fork: origin is the fork and CI_COMMIT_SHA is
+    #     the merge result minted in the target project — "not our
+    #     ref"); it is therefore allowed to fail, and the gate itself
+    #     FAILS with the remedy when the history it needs is missing.
+    #
+    # The base's presence comes from the UNION of these fetches, not from
+    # any one of them: each covers a different window, and the gate's
+    # range needs the base AND the ancestry it excludes. A range that
+    # outgrows CHART_HISTORY_DEPTH (the job's variable) is a LOUD gate
+    # failure naming the bound, not a silent pass.
+    - |
+      target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+      if [ -n "$target" ]; then
+        refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
+        depth="--deepen=$CHART_HISTORY_DEPTH"
+        # origin first. Then the MR's TARGET project, which is a DIFFERENT
+        # project exactly when the pipeline RUNS in the fork (a detached MR
+        # pipeline) — the one case where origin does not hold the diff
+        # base: the INVARIANT is that CI_MERGE_REQUEST_PROJECT_PATH is the
+        # MR's TARGET project and CI_PROJECT_PATH the project the pipeline
+        # RUNS in. When they are equal (a same-project MR, or a fork MR
+        # whose pipelines run in the target) origin already holds the base
+        # and the target project is not consulted. The target is fetched
+        # anonymously first (a public target needs no credential), then
+        # with the job token: that token's reach is the target's inbound
+        # job-token allowlist, and it is the FORK's token when the
+        # pipeline runs in the fork, so it only works when the target
+        # allowlists the fork's project. A private target that refuses
+        # both fetches leaves the base absent, and the gate says so.
+        # The TARGET project is the authority for the target branch, and
+        # it comes FIRST when the pipeline runs in a fork: origin is the
+        # fork there, and a branch of the same name in the fork is a
+        # DIFFERENT branch — fetching it from origin would put the
+        # fork's chain under the target's ref, and the chain that holds
+        # the diff base would never be the one deepened.
+        if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+          git fetch --quiet $depth "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || git fetch --quiet $depth "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || git fetch --quiet $depth origin "$refspec" \
+            || echo "warning: could not fetch the target branch $target from the target project"
+        else
+          git fetch --quiet $depth origin "$refspec" \
+            || echo "warning: could not fetch the target branch $target from origin"
+        fi
+      fi
+    # Every branch tip at depth 50 — the fork-point scan's candidates.
+    # The BRANCH path (a push: no merge-request base) is the only one
+    # that reads them; the merge-request path works from the diff base
+    # and HEAD^2. This fetch is the job's biggest download (every branch
+    # of the repository, fifty commits deep), so the merge-request path
+    # skips it.
+    - 'if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"; fi'
+    - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
+    # The gate reads THIS change's commit range, and that range starts at
+    # a commit the fetch may not have reached: the branch's fork point (a
+    # branch pipeline) or the merge request's diff base (a merge-request
+    # pipeline). The bound was fixed at depth 50, and a branch that
+    # forked more than that back LOST its fork point: the gate fell
+    # through to comparing the last two chart commits of HEAD — a pair
+    # this change never made, and a pair that can be bumped on the other
+    # side of the history, which launders an unbumped change here into a
+    # green pipeline (#2555).
+    #
+    # The bound is ADAPTIVE now: the gate answers "out of reach" (exit 3)
+    # when the history it needs is not there yet, and the job deepens and
+    # asks again. Both fetches grow: the branch tips (the fork-point
+    # scan's candidates) and the checkout's own chain (the range's
+    # upper end). The deepening stops at CHART_HISTORY_MAX_DEPTH, and
+    # the job then fails with the knob named — a loud failure beats a
+    # verdict about a pair the change never made.
+    #
+    # The loop NEVER exits the shell on success: GitLab runs every
+    # script item in ONE shell, so an `exit` here would skip the
+    # checks that come after this one (the clearable-blocks sweep, the
+    # instance-count check, the cluster-scope check) and turn the job
+    # green without them. Only a FAILURE exits, and then the job is red
+    # anyway.
+    - |
+      # A subshell: `set -u` is scoped to it, so a later script item of
+      # this job (GitLab runs them all in ONE shell) is not left with an
+      # unset-variable trap it did not ask for.
+      (
+      set -u
+      # Name the base when the pipeline knows it: the fork-point scan
+      # cannot tell a CHILD branch forked from this one from this one's
+      # own PARENT (the local graph is the same shape seen from either
+      # side), so a child truncates the judged range (#3028). The PRD
+      # umbrella branch's own pipeline has no merge request naming its
+      # base (it is what merge requests target) and is cut from the
+      # default branch. Every other branch pipeline keeps the scan: its
+      # merge request's pipeline judges the authoritative diff-base
+      # range, and a stacked branch without one still needs the scan
+      # (#2396).
+      if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        case "${CI_COMMIT_BRANCH:-}" in
+          */prd)
+            # An operator-set CHART_BASE_REF (a project CI variable)
+            # wins: a PRD branch cut from something other than the
+            # default branch declares it there. Naming the default
+            # branch is an ASSUMPTION (a PRD stacked on another PRD is
+            # over-included: its parent's stack enters the range and the
+            # verdict can be about an older pair) — a declared base (a
+            # project CI variable, or a pipeline-level one) is the way to
+            # correct it.
+            CHART_BASE_REF="${CHART_BASE_REF:-refs/remotes/origin/${CI_DEFAULT_BRANCH:-main}}"
+            export CHART_BASE_REF
+            ;;
+        esac
+      fi
+      # The depth the fetched history has reached, MEASURED rather than
+      # estimated, in the unit the deepening moves: `--deepen=N` adds N
+      # FIRST-PARENT commits to a ref's chain, so the counter counts
+      # first-parent commits too. Counting every reachable commit would
+      # read a merge-heavy history as far deeper than any deepen can
+      # explain (on this repository: 205 first-parent at depth 200,
+      # 552 reachable) and spend the bound before the loop starts.
+      fetched_depth="$(git rev-list --first-parent --count HEAD 2>/dev/null || echo "${CHART_HISTORY_DEPTH:-200}")"
+      step=50
+      max="${CHART_HISTORY_MAX_DEPTH:-}"
+      case "$max" in
+        '' | *[!0-9]*)
+          echo "CHART_HISTORY_MAX_DEPTH must be a number of commits (got '$max')" >&2
+          exit 1
+          ;;
+      esac
+      case "$fetched_depth" in
+        '' | *[!0-9]*)
+          echo "CHART_HISTORY_DEPTH must be a number of commits (got '$fetched_depth')" >&2
+          exit 1
+          ;;
+      esac
+      while :; do
+        status=0
+        python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status=$?
+        if [ "$status" -ne 3 ]; then
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          break
+        fi
+        # The counter follows what the fetches apply: a counter that
+        # read less than the job fetched would let the bound pass while
+        # the history grew past it. Both deepens of a round advance the
+        # chain the gate reads, so it gains two steps.
+        if [ $((fetched_depth + 2 * step)) -gt "$max" ]; then
+          echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
+          echo "  Either the range's bound (the merge request's diff base, or the branch's fork point) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
+          exit 1
+        fi
+        fetched_depth=$((fetched_depth + 2 * step))
+        # Deepen the chains the job's OWN fetch block fetched — the
+        # target branch's chain (the diff base sits in it, and for a
+        # merge request from a fork that chain lives in the TARGET
+        # project, not in origin) and this checkout's own chain (the
+        # merge result's second parent). Deepening a chain the block
+        # never fetched would move no history the gate reads.
+        target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+        if [ -n "$target" ]; then
+          refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
+          # The same order the fetch block used: the target project
+          # first when the pipeline runs in a fork (origin is the fork
+          # there, and its branch of the same name is a different
+          # branch), origin otherwise.
+          if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+            git fetch --quiet --deepen="$step" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+              || git fetch --quiet --deepen="$step" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+              || git fetch --quiet --deepen="$step" origin "$refspec" \
+              || true
+          else
+            git fetch --quiet --deepen="$step" origin "$refspec" || true
+          fi
+        else
+          git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
+        fi
+        git fetch --quiet --deepen="$step" origin "$CI_COMMIT_SHA" || true
+        step=$((step * 2))
+      done
+      )
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF
     # (the same meaning as `enabled: false`) — and the chart degrades to
@@ -5344,6 +6750,19 @@ chart:lint:
     # services' optional PVC block, the convergence templates, the
     # identity CR's sub-blocks, the edge tier's tls/cors blocks).
     - python3 scripts/ci/clearable-blocks-check.py charts/genieai-umbrella
+    # Every rendered probe states its own timeoutSeconds. The kubelet
+    # defaults it to 1 s, and on a loaded node that default kills healthy
+    # pods: measured on the shared 16-core venue at load 18-20, Keycloak
+    # died on its liveness probe (exit 137) and the Envoy data-plane
+    # proxies restarted mid-E2E-run. A text sweep of values.yaml cannot
+    # see the probes built inside templates (dataprep, pii-service, the
+    # model Deployments), so this gate reads the RENDER: it renders every
+    # tier surface in both GPU modes and refuses any readiness, liveness
+    # or startup probe that carries no timeoutSeconds, naming the
+    # resource and the probe. Operator-managed CRs (the OpenTelemetry
+    # collector, Victoria*, Grafana) are out of reach by construction:
+    # their CRDs expose no probe configuration.
+    - python3 scripts/ci/probe-timeouts-check.py charts/genieai-umbrella
     # The data tier's instance counts resolve the way the values say: the
     # profile map supplies the count when the operator states none, and
     # an explicit data.<tier>.instances WINS over the profile. The prod
@@ -5370,6 +6789,11 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        # The tool-catalog pin reads the kind vocabulary from the loader's
+        # own type: a ToolKind change must rerun the gate that holds the
+        # catalog to it, or the drift it exists to catch ships silently.
+        - components/agent-service/agent/kernel_contracts.py
+        - configs/agent/**/*
         - .gitlab-ci.yml
     - if: '$CI_COMMIT_BRANCH'
       changes:
@@ -5377,6 +6801,8 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        - configs/agent/**/*
+        - components/agent-service/agent/kernel_contracts.py
         - .gitlab-ci.yml
 
 # Chart contract gate — proves the CHART-RENDERED observability config,
@@ -5418,9 +6844,21 @@ chart:contract:
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
     - helm dependency update charts/genieai-umbrella
   script:
+    # The agent tier is ON in this render: the agent is an app workload
+    # that exports over OTLP like the others, so the assertion below
+    # must cover it — a workload whose SDK points at a Service that does
+    # not exist still renders green.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
+      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
+    # Same strict parse the lint job runs: this render is this job's own
+    # surface (agent on, OPEA and observability tiers off), and the steps
+    # below read it with safe_load_all, which keeps the LAST copy of a
+    # duplicate key silently.
+    - python3 scripts/ci/strict-yaml.py /tmp/rendered.yaml
     # Extract the gateway OpenTelemetryCollector's inline config map and
     # swap the in-cluster VL endpoint for the smoke's container placeholder.
     - |
@@ -5461,7 +6899,10 @@ chart:contract:
 
       EXPECTED = 'http://genieai-collector-collector.genieai.svc.cluster.local:4318'
       # Deployments the chart owns and whose SDK exports over OTLP.
-      APPS = ('backend', 'documentrepository', 'frontend')
+      # The agent is one of them (the tier is rendered ON in this job's
+      # render): its SDK exports over OTLP like the others, so the same
+      # assertion covers it.
+      APPS = ('backend', 'documentrepository', 'frontend', 'agentservice')
 
       found = {}
       for doc in yaml.safe_load_all(open('/tmp/rendered.yaml')):
@@ -5614,17 +7055,26 @@ chart:parity:
     - helm dependency update charts/genieai-umbrella
   script:
     # The OPEA tier must be ON: the gate compares the AI services too, and
-    # they only exist when the tier is enabled. A GPU node host is needed
-    # because the external mode refuses to render without one.
+    # they only exist when the tier is enabled. The legacy-query tier is ON
+    # with it (#2359): the chatqna family answers to its own switch now, and
+    # an unrendered family would silently leave five service pairs unjudged.
+    # A GPU node host is needed because the external mode refuses to render
+    # without one. The agent tier is ON for the same reason: the chart
+    # renders the agent-service only when the tier is switched on, and an
+    # unrendered tier is not compared at all.
     - >
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
+      --set opea.legacyQuery.enabled=true
       --set okf.enabled=true
+      --set agent.enabled=true
+      --set agent.webSearch.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
-    # --min-compared is the floor on variables actually compared (327 —
-    # the number the gate compares TODAY, with the OPEA and OKF tiers
-    # switched on; secretProvided, mayDiffer and
+    # --min-compared is the floor on variables actually compared (the
+    # number the gate compares at each re-measure, with the OPEA, OKF and agent
+    # tiers switched on; secretProvided, mayDiffer and
     # codeDefault rows are excluded from the count, so growing ANY of
     # those categories drops the number and trips the floor instead of
     # quietly greening the gate). The floor equals the count, not one
@@ -5645,14 +7095,110 @@ chart:parity:
     # four mayDiffer rows. Eight reclassifications, eight fewer
     # variables in the compared set (the 325 above was the previous
     # FLOOR, not the count it was measured against).
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=327
+    # The agent tier took it 327 → 396: the agent-service became a
+    # PAIRED service (it was unpaired while the chart carried no agent
+    # workload), so its rows are compared for the first time, and the
+    # backend's five AGENT_* rows left composeOnly — four of them now
+    # compare equal on both surfaces (the chart renders the same
+    # values), the fifth (AGENT_ENABLED) follows the tier's switch and
+    # is a mayDiffer row. (One row fewer than the 397 measured before
+    # the fixes: the agent's OTEL_EXPORTER_OTLP_ENDPOINT row was counted
+    # as a GAP — "absent from the chart" counts as compared — while it
+    # now compares as a mayDiffer row, which the count excludes.)
+    # The correction pass moved it 396 → 397: the admission-lane rows
+    # (AGENT_LANE_SLOTS, AGENT_LANE_LOCK_PATH) became RENDERED rows
+    # (they compare equal and count), while the agent's
+    # TRANSLATION_SERVICE_HOST_IP became a mayDiffer row (the chart's
+    # in-cluster translation Service name) and left the count.
+    # The rebase onto the memory port (!1202) moved it 397 → 404: the
+    # seven AGENT_MEMORY_* rows the merged Compose block carries are
+    # RENDERED by the chart now (the shipped defaults, dark until
+    # AGENT_MEMORY_ENABLED=1), so they compare equal and count.
+    # The mandatory-knob guard (issue #2348) moved it 404 → 393: the
+    # eleven agent knobs (the ten budget knobs + AGENT_AUTHORIZED_GRAPHS)
+    # left the compared set for mayDiffer — the render fixture now sets
+    # them (the guard refuses a tier-on render that leaves one unset),
+    # and a fixture-set budget differs from Compose's empty default by
+    # design: the budget is the deployment's own choice.
+    # The web-search sub-tier (#2349) moved it 393 → 391: the parity
+    # render enables agent.webSearch so the searxng pair is JUDGED
+    # instead of silently unrendered, and the agent's three web-search
+    # rows plus searxng's SEARXNG_SECRET are filed mayDiffer — rows the
+    # sub-tier's switch decides. 391 is the measured compared count
+    # (the floor equals the count, the convention above).
+    # The backend translation knobs (#2353) moved it 391 → 389: the
+    # #2353 render guard refuses a tier-on render that leaves either
+    # knob unset, so the parity fixture sets them and the two rows left
+    # the compared set for mayDiffer — the same treatment the eleven
+    # agent.run knobs got from #2348 (a fixture-set budget differs from
+    # Compose's empty default by design). 389 is the measured count.
+    # The parity manifest's shared knob family (#2403) moved it
+    # 389 → 415: the compose agent-service block forwards the
+    # twenty-six retrieval/rerank knobs the legacy lane shares with the
+    # agent, the chart renders the same rows from the same values keys,
+    # and all twenty-six compare equal and count.
+    # The retriever's query-instruction rows (#2429) moved the floor
+    # 415 → 422, re-measured with an instrumented dump of the compared
+    # set at every tree in between. Two of the movers are this change's:
+    # the compose retriever block and the chart retriever template now
+    # carry TEI_EMBED_MODEL and EMBEDDING_QUERY_INSTRUCTIONS, both
+    # compare equal, and both count. The drift since the recorded 415
+    # closes exactly: the tree that recorded 415 (#2403) itself measures
+    # 416 — the record landed one below its own count — then five rows
+    # entered the compared set (agent-run-store-migrations.ARANGO_USER,
+    # agent-run-store-migrations.ARANGO_PASSWORD,
+    # retriever.OKF_IDENTITY_JOIN_URL, retriever.OKF_IDENTITY_CLIENT_ID,
+    # retriever.OKF_KEYCLOAK_TOKEN_URL — the run-store provisioning
+    # service and the identity-join client rows, rendered on both
+    # surfaces) and one row left it for mayDiffer
+    # (agent-service.ARANGO_USERNAME — the agent's own store credential
+    # moved the row to a per-deployment variable chain; both surfaces
+    # still default it to `agent-service`): 416 + 5 − 1 = 420, the
+    # pre-change tree's measured count. +2 of this change = 422.
+    # The agent's runtime row (ADR agentic-018 R5) moved it 423 → 424,
+    # then back to 423: the row is REQUIRED on both surfaces with no
+    # shipped default (the chart's render refuses an unset agent.runtime.id,
+    # the service refuses an empty row at startup), so it left the compared
+    # set for mayDiffer — the two surfaces agree on the contract, not on a
+    # literal, the same posture the budget knobs ship. The floor was one
+    # below its own count (the tree that recorded 422 measures 423) —
+    # 423 was the measured count. The corpus split (#2464) moved it
+    # 423 → 430 by net +7, re-measured on the render, not derived
+    # (--min-compared=430 passes, 431 fails): the agent block stopped
+    # forwarding the RETRIEVER_*/RERANKING_*/TEI_*/CORPUS_* rows and the
+    # run-store Job's ARANGO_DB left, while the retrieval-service block
+    # gained RETRIEVER_ARANGO_K and RETRIEVER_ARANGO_SCORE_THRESHOLD and
+    # its previously composeOnly/notRead rows became compared, and
+    # AGENT_RETRIEVAL_SERVICE_URL joined as mayDiffer (not counted).
+    # When in doubt, trust the measurement: run the gate with the floor
+    # one above and one below.
+    # 430 → 436 (#2726): OKF_AUTHZ_RATE_LIMIT_MAX left the composeOnly
+    # allowlist once the chart carried its value path (+1), and the
+    # render measures 436 on this base (the floor was one below its own
+    # count again: the base tree already measured 435). Re-measured on
+    # the render, not derived.
+    # 436 → 440 (#2824): the agent block forwards AGENT_RETRIEVAL_
+    # TIMEOUT_SECONDS (the retrieval client's per-call HTTP bound, the
+    # knob the parity sweep was not judging) under the same default on
+    # both surfaces (+1), and the base tree measured 439 — the floor was
+    # three below its own count. Re-measured on the render, not derived.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=440
+    # Gate (c) of the parity manifest (the chart-CI half — the
+    # config-validator suite is static and renders nothing): the agent
+    # render above carries every non-waived agent-read knob under the
+    # manifest's default, and no waived knob rides the agent surface.
+    # The manifest and the chart are the same checkout, so the render is
+    # always judged against the contract it was rendered from.
+    - python3 scripts/ci/agent-knob-parity.py /tmp/rendered.yaml
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts
     # reading a claimed-unread variable falsifies the claim. Without
     # those paths in `changes`, the job is not even added to the
     # pipeline and the claim stays unverified while the pipeline stays
-    # green.
+    # green. tests/config-validator rides the same reasoning in
+    # reverse: the parity manifest this job's gate (c) reads lives
+    # there, so a manifest-only edit must retrigger the job.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - charts/**/*
@@ -5662,6 +7208,7 @@ chart:parity:
         - .gitlab-ci.yml
         - components/**/*
         - genie-ai-overlay/**/*
+        - tests/config-validator/**/*
       when: on_success
     - if: '$CI_COMMIT_BRANCH'
       changes:
@@ -5672,6 +7219,7 @@ chart:parity:
         - .gitlab-ci.yml
         - components/**/*
         - genie-ai-overlay/**/*
+        - tests/config-validator/**/*
       when: on_success
 
 chart:crd-validate:
@@ -6152,6 +7700,220 @@ verify:overlay-locks:reranker:
           - ".gitlab-ci.yml"
 
 
+# The licence layer that SURVIVES the retirement of the custom gate (issue
+# #2182): GitLab License Compliance reads the licences the dependency scan
+# reports, and the DPG deny-list rule acts on them. The agent-service tree
+# was NOT in the scanned surface — the analyzer analyses ONE dependency root
+# per run and never picked this one — so the retired custom gate was the
+# only thing carrying these licences. The jobs below put the tree back in
+# the scanned surface, one job per pinned lock (the idiom issue #2241
+# established for the OPEA slim locks), so the surviving layer really does
+# carry what the retired one carried.
+#
+# The reports are advisory inputs to the licence rule (fallback_behavior:
+# fail: open): a job that cannot parse a lock degrades the coverage rather
+# than failing the pipeline. The exact-version disclosure therefore also
+# rides the record THIRD_PARTY.md points at
+# (docs/dependencies/agent-service-dependency-evidence.json).
+.gemnasium-agent-lock-base:
+  extends: gemnasium-python-dependency_scanning
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-agent-service:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements.txt"
+gemnasium-python-agent-service-pydantic:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-pydantic.txt"
+gemnasium-python-agent-service-deep-agents:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-deep-agents.txt"
+# The TEST tree is scanned too: the retired gate verified it beside the
+# runtime tree, so the surviving layer carries what the retired one carried
+# (#2182). The test tree includes the variant's lock through `-r`, and the
+# analyzer resolves what the file names — so this lane also covers the
+# test-only pins' TRANSITIVES (deepagents' tree), which no lock pins yet;
+# the #2330 tree-pin follow-up pins them, and this lane keeps them judged
+# until then.
+gemnasium-python-agent-service-test:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-test.txt"
+
+# The pydantic-ai runtime's lock (issue #2323): the variant's tree must stay
+# the BASE tree plus the runtime's own dependency, exactly as the lock says.
+# The check is the house lock-freshness idiom (the same shape as
+# verify:overlay-lock-base): the lock resolves without re-resolution (an
+# upstream bump does not fail the lane — only a removed package does), and
+# the offline checker proves the base's pins ride unchanged, the compile
+# input is covered, and the two declarations of the runtime's pin agree.
+verify:agent-service-lock:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  variables:
+    UV_VERSION: "0.13.10"
+  before_script:
+    - pip install --no-cache-dir "uv==${UV_VERSION}" "pytest==${PYTEST_VERSION}"
+  script:
+    # Every path is ABSOLUTE (CI_PROJECT_DIR): the script lines share one
+    # shell, so a relative path resolves from wherever the previous line left
+    # the working directory (the first run of this lane died on exactly that:
+    # the `cd` above still held when the checker was invoked).
+    - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-pydantic.txt --dry-run --system
+    - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-deep-agents.txt --dry-run --system
+    - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-test.txt --dry-run --system
+    - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-integration.txt --dry-run --system
+    - python3 "${CI_PROJECT_DIR}/scripts/ci/verify-agent-service-lock.py" "${CI_PROJECT_DIR}/components/agent-service"
+    # The checker's own fail branches: a checker that stops reporting a
+    # broken lock is a silently weaker audit, so the branches are TESTED
+    # (the retired gate's lane ran its test file for the same reason).
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_verify_agent_service_lock.py" -q
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_agent_release_targets.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *agent_service_lock_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_lock_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_lock_changes
+
+
+# The demo seed's OWN contracts: the token-refresh path and the ArangoDB
+# status fallback. Both broke on an acceptance campaign — the
+# seed died mid-poll on each, leaving a half-seeded corpus and nothing
+# saying why. A seed that cannot re-mint and cannot read the statuses is
+# the gate that hides the corpus's own failures, so its gates are TESTED
+# (the same idiom the lock checker above follows).
+verify:demo-seed:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # node: the fallback's proof is EXECUTED against a real node process
+    # (the module resolution the payload's working directory buys). A
+    # lane without node would skip that proof on every run — a
+    # permanently skipping gate that reads as green.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs
+    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}"
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/deploy/demo-seed/test_genie_demo_seed.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *demo_seed_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *demo_seed_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *demo_seed_changes
+
+
+# The chart version gate's OWN branches (#2381): which commits it
+# compares depends on the pipeline shape it runs in — the diff-base
+# range (a merge-request pipeline), the merge-base range (a branch
+# pipeline), or the last two chart commits of HEAD (a checkout without
+# the default branch) — and each choice is a verdict. A gate that
+# starts comparing commits the change never touched reports a bump
+# that is not there: it failed on a chart pair an older branch commit
+# carried. A gate that stops comparing a range it should judge
+# silently stops catching a missing bump. The gate's branches are
+# TESTED (the same idiom the lock checker and the demo seed above
+# follow).
+verify:chart-version-check:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # git builds the histories the gate reads: the test drives the gate
+    # over real commits, and a lane without git would assert nothing.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+    # pyyaml parses the Chart.yaml the gate compares.
+    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}" "pyyaml==6.0.2"
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_chart_version_check.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *chart_version_check_changes
+    # EVERY branch push whose diff touches the gate runs the lane — not
+    # only the default and release branches: the gate itself runs in
+    # chart:lint on the same pushes, and branches pushed directly
+    # (dev/el-salvador, the PRD campaign branch) take the branch path
+    # this lane pins, so their verdicts must not go unchallenged.
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        paths: *chart_version_check_changes
+
+
+# The values/schema booleans gate's own paths: the gate AND the test
+# file that drives its branches — an MR that loosens the gate must run
+# the gate's tests, the property the lock checker's lane carries (#2182).
+.values_schema_bools_check_changes: &values_schema_bools_check_changes
+  [
+    "scripts/ci/values-schema-bools-check.py",
+    "scripts/ci/test_values_schema_bools_check.py",
+    ".gitlab-ci.yml"
+  ]
+
+
+# The values/schema booleans gate: values.schema.json must type every
+# boolean leaf of values.yaml (Helm's `not`/`and`/`ternary` are strict,
+# and the failure they raise names a template instead of the operator's
+# value), AND every knob the boolEnvValue helper serves must still admit
+# the string half — the quoted "true" / "false" the compose parity uses.
+# The served knobs are discovered from the templates, so the gate's
+# branches are TESTED: a resolver that stops resolving a root would
+# silently stop protecting the knobs behind it.
+verify:values-schema-bools-check:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # pyyaml parses the values.yaml the gate reads.
+    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}" "pyyaml==6.0.2"
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_values_schema_bools_check.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *values_schema_bools_check_changes
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        paths: *values_schema_bools_check_changes
+
+
 # The SLIM locks (issue #2000) are verified for all three modules in ONE job:
 # each slim lock must resolve without re-resolution (uv pip sync --dry-run),
 # and each slim requirements.in must be covered by its slim lock — the same
@@ -6389,6 +8151,21 @@ config:validate:
         - "**/*copy)*"
         - "**/Copy of *"
         - ".gitignore"
+        # The OPEA-free gate (tests/config-validator/__tests__/opea-free-gate.test.js)
+        # scans the agent-path packages: an MR that introduces a `comps` import
+        # or an OPEA build-time download in one of them must fail the gate in
+        # its own pipeline, not as a red default-branch pipeline after the
+        # merge. One glob per agent-path package (the manifest's list is
+        # extensible) plus the manifest itself, which is an input to the gate.
+        - "components/agent-service/**/*"
+        - "components/mock-scheduler/**/*"
+        - "components/retrieval-service/**/*"
+        - "scripts/ci/agent-path-packages.json"
+        # The tool catalog (configs/agent/tool-catalog.json) is the
+        # deployment file the suite pins (the shipped-catalog reads, the
+        # agent-service parity tests) and the agent-service loader consumes:
+        # a catalog-only edit must run the gate that pins its content.
+        - "configs/agent/**/*"
         # The #1716 lint-home pins read the root Playwright config (the
         # suppression pin) and the root package.json scripts (the gate and
         # hook pins): an MR that silences the gate from either file must
@@ -6408,7 +8185,7 @@ config:validate:
         # pins above guard: an MR that neuters it must run those pins in
         # its own pipeline.
         - ".husky/pre-commit"
-        - "tests/fixtures/config/**/*"
+        - "tests/config-validator/__tests__/fixtures/**/*"
         - "api-gateway-solution/new-config/**/*"
         - "components/gov-chat-frontend/public/config/**/*"
         - "components/gov-chat-frontend/scripts/validate-config-schema.js"
@@ -6653,7 +8430,6 @@ scheduled:cleanup:
 # --- Manual jobs (on-demand via Run Pipeline → click play) ---
 
 # RAG quality regression — requires GPU runner
-# Enhanced by Epic 8 (RAG Quality)
 manual:rag-quality:
   image: python:3.11-slim
   stage: manual
@@ -6676,7 +8452,7 @@ manual:rag-quality:
         exit 0
       fi
     - |
-      pytest -m rag-quality --junitxml=reports/rag-quality.xml || echo "WARNING: No rag-quality tests found (Epic 8 placeholder)"
+      pytest -m rag-quality --junitxml=reports/rag-quality.xml || echo "WARNING: No rag-quality tests found"
   artifacts:
     when: always
     expire_in: 30 days

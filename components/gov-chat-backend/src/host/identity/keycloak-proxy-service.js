@@ -178,9 +178,10 @@ const keycloakProxyService = {
    * @param {number} status - HTTP status code
    * @param {string} body - Response body text
    * @param {string} path - API path for context
+   * @param {Error} [cause] - the underlying parse/connect error, when there is one
    * @returns {Error} Structured error
    */
-  _mapKeycloakError(status, body, path) {
+  _mapKeycloakError(status, body, path, cause) {
     let message;
     switch (status) {
       case 401:
@@ -190,7 +191,11 @@ const keycloakProxyService = {
         message = 'Insufficient permissions for Keycloak operation';
         break;
       case 404:
-        message = 'User not found in Keycloak';
+        // An admin /users lookup 404 IS a missing user; on the /account
+        // route a 404 means the endpoint itself is missing (wrong realm,
+        // wrong path, a server that no longer serves the REST account
+        // route) — the user-facing diagnostic must not chase a phantom.
+        message = path === '/account' ? 'Keycloak account endpoint not found' : 'User not found in Keycloak';
         break;
       case 409:
         message = 'Conflict in Keycloak operation (e.g. duplicate email)';
@@ -200,7 +205,7 @@ const keycloakProxyService = {
     }
 
     logger.error('[KeycloakProxy] API error', { status, path, body: body.substring(0, 200) });
-    const error = new Error(message);
+    const error = cause ? new Error(message, { cause }) : new Error(message);
     error.status = status;
     error.keycloakBody = body;
     return error;
@@ -353,6 +358,14 @@ const keycloakProxyService = {
   /**
    * Update a user's own profile fields in Keycloak via Account API.
    * Uses the user's own access token (pass-through) — no service account needed.
+   *
+   * The Account API v3 (the KC 26.x server pin) exposes the update as a
+   * POST of the FULL account representation: a partial body is refused
+   * (400, required user attributes missing) and the route has no PUT
+   * (404). The current representation is read first and the JIT fields
+   * are merged over it. `Accept: application/json` is load-bearing on
+   * both calls — without it the account CONSOLE answers instead of the
+   * REST API (measured live on 26.8.2; see the integration suite).
    * @param {string} accessToken - User's OIDC access token
    * @param {Object} data - JIT fields to update (e.g. { email, firstName, lastName })
    */
@@ -360,13 +373,47 @@ const keycloakProxyService = {
     const url = `${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}/account`;
     logger.info('[KeycloakProxy] Updating own profile via Account API', { fields: Object.keys(data) });
 
+    const headers = {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    };
+
+    const current = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    });
+    const currentText = await current.text();
+    if (!current.ok) {
+      throw this._mapKeycloakError(current.status, currentText, '/account');
+    }
+    // The 200 body can still be the account console's HTML (an
+    // intermediary that stripped the Accept header). The failure class is
+    // named HERE — the status→message mapper translates HTTP errors, and a
+    // 200 body that is not JSON is not one — so the diagnostic says what
+    // actually happened instead of "Keycloak API error: 200".
+    let representation;
+    try {
+      representation = JSON.parse(currentText);
+    } catch (err) {
+      const error = new Error('the Keycloak account endpoint answered a non-JSON body', { cause: err });
+      error.status = 502; // upstream answered, but not with the API contract
+      logger.error('[KeycloakProxy] Account API returned a non-JSON 200 body', {
+        contentType: current.headers.get('content-type'),
+        body: currentText.substring(0, 200)
+      });
+      throw error;
+    }
+
     const response = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(data),
+      method: 'POST',
+      headers,
+      // The merge is last-writer-wins over the WHOLE representation (no
+      // ETag/If-Match — the Account API serves none): a concurrent profile
+      // write landing between the read and the post is overwritten by this
+      // stale copy. Accepted: the fields this call writes are the JIT set,
+      // and the pre-fix behavior lost every update outright.
+      body: JSON.stringify({ ...representation, ...data }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });
 

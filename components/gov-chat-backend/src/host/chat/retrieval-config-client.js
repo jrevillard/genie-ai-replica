@@ -167,6 +167,25 @@ function isPostureUnknown(config) {
 }
 
 /**
+ * Is this composition the BFF's own LAST-KNOWN-GOOD copy — the mode the
+ * deployment published at its last successful upstream read, kept trusted
+ * for `LKG_MAX_AGE_MS` after that read? The copy carries the deployment's
+ * REAL mode (stale but trusted), unlike the LOCAL default the client falls
+ * back to when no copy survives: that default's mode is the client's own.
+ * A consumer that must refuse a posture it could not read has to tell the
+ * two apart — the last-known-good posture WAS read, the local default was
+ * never read at all (#2544). The source value is the BFF's OWN vocabulary
+ * (the upstream's `source` names where ITS answer came from and never
+ * carries this value), so the predicate cannot collide with an upstream
+ * field.
+ * @param {object|null} config — a retrieval-config composition
+ * @returns {boolean}
+ */
+function isLastKnownGood(config) {
+  return config?.source === 'bff-last-known-good';
+}
+
+/**
  * Is `mode` a member of the vocabulary the RESPONSE ITSELF declares? The
  * okf-server publishes its mode enum next to the read-model (`modes`), so the
  * BFF checks membership against THAT — no second copy of the vocabulary in
@@ -289,6 +308,8 @@ function freshLastGoodConfig() {
   return Date.now() - _lastGoodConfig.captured_at > LKG_MAX_AGE_MS ? null : _lastGoodConfig;
 }
 
+// Internal — the egress guard (wave 2) pins this through the module's
+// exports only when its test lands; until then no test references it.
 async function fetchUpstream(path, bearerHeader, correlationId) {
   // Egress guard (review 2026-10-29): `path` is a hard-coded constant at
   // every call site today — reject anything that could turn the fixed-base
@@ -577,5 +598,13 @@ module.exports = {
   isPostureUnknown,
   setConnector,
   OKF_SERVER_URL,
-  REQUEST_TIMEOUT_MS
+  REQUEST_TIMEOUT_MS,
+  isLastKnownGood,
+  // Exposed for the tests that pin them — production code reads nothing here.
+  _internals: {
+    effectiveScopesKey,
+    parseOkfScopes,
+    REQUEST_TIMEOUT_MS,
+    LKG_MAX_AGE_MS
+  }
 };

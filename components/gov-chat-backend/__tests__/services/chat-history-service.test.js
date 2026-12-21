@@ -86,6 +86,7 @@ let mockFolders;
 let mockUserFolders;
 let mockFolderConversations;
 let mockConversationCategories;
+let mockConversationFiles;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -104,6 +105,7 @@ beforeEach(() => {
   mockUserFolders = createMockCollection();
   mockFolderConversations = createMockCollection();
   mockConversationCategories = createMockCollection();
+  mockConversationFiles = createMockCollection();
 
   mockDb = {
     collection: jest.fn().mockImplementation((name) => {
@@ -115,7 +117,8 @@ beforeEach(() => {
         folders: mockFolders,
         userFolders: mockUserFolders,
         folderConversations: mockFolderConversations,
-        conversationCategories: mockConversationCategories
+        conversationCategories: mockConversationCategories,
+        conversationFiles: mockConversationFiles
       };
       return map[name] || createMockCollection();
     }),
@@ -241,6 +244,52 @@ describe('ChatHistoryService', () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
       mockConversations.document.mockRejectedValue(new Error('document not found'));
       await expect(chatHistoryService.getConversation('missing', 'caller-1')).rejects.toThrow('document not found');
+    });
+
+    // The files read projects the okf stable ids the snapshot
+    // rows carry: without this projection the ids would be written and never
+    // served, and the restored sidebar would still build the dead download
+    // URL. (The projection is on the FOURTH query — the conversationFiles
+    // one in the Promise.all.)
+    it('the files query projects the okf stable-id fields', async () => {
+      jest.spyOn(connector, 'hasConversationAccess').mockResolvedValue(true);
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      await chatHistoryService.getConversation('conv-1', 'caller-1');
+      const filesQuery = mockDb.query.mock.calls[3][0];
+      const aqlText = filesQuery.strings.join('');
+      for (const field of ['source', 'concept_id', 'repo_id', 'bundle_version']) {
+        expect(aqlText).toContain(field);
+      }
+      // Null-safe on bundle_version (mirrors the write side): only "absent"
+      // becomes null — a pinned version 0 must survive the read.
+      expect(aqlText).toContain('doc.bundle_version == null');
+    });
+
+    // Rollback continuity: the legacy read path serves an agentic-era message
+    // verbatim — the metadata extras (grounding_status, agent_run) ride
+    // through untouched for any consumer, while the render keeps reading the
+    // legacy fields. No agentic-specific read exists on this path (ADR
+    // agentic-003).
+    it('serves an agentic-era message verbatim (extras ride, nothing agentic-specific read)', async () => {
+      const agenticMessage = {
+        _key: 'm-9',
+        sender: 'bot',
+        content: 'a',
+        metadata: {
+          grounding_status: 'grounded',
+          agent_run: { run_id: 'run-9' },
+          abstained: false,
+          source_documents: []
+        }
+      };
+      jest.spyOn(connector, 'hasConversationAccess').mockResolvedValue(true);
+      mockDb.query.mockResolvedValueOnce(createMockCursor([agenticMessage])).mockResolvedValue(createMockCursor([]));
+      const result = await chatHistoryService.getConversation('conv-1', 'caller-1');
+      const msg = result.messages.find((m) => m._key === 'm-9');
+      expect(msg.metadata.grounding_status).toBe('grounded');
+      expect(msg.metadata.agent_run).toEqual({ run_id: 'run-9' });
+      expect(msg.metadata.abstained).toBe(false);
+      expect(msg.metadata.source_documents).toEqual([]);
     });
   });
 
@@ -397,8 +446,104 @@ describe('ChatHistoryService', () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('db hiccup'));
     });
 
+    it('does not fail the message when the query edge write rejects', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const { logger } = require('../../shared-lib');
+      jest
+        .spyOn(chatHistoryService.conversationStore, 'appendQueryToConversation')
+        .mockRejectedValue(new Error('edge hiccup'));
+
+      await expect(
+        chatHistoryService.addMessage({
+          conversationId: 'conv-1',
+          content: 'Hello',
+          sender: 'bot',
+          queryId: 'q-1'
+        })
+      ).resolves.toBeDefined();
+      // The message is stored: a 500 here would make a retry duplicate it.
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('edge hiccup'));
+    });
+
     it('should throw when conversationId is missing', async () => {
       await expect(chatHistoryService.addMessage({ content: 'Hello', sender: 'user' })).rejects.toThrow();
+    });
+
+    // The snapshot row carries the okf-concept stable ids so a
+    // restored conversation's sidebar re-resolves the concept through the
+    // existing conventions instead of building a dead doc-repo download URL.
+    describe('okf snapshot-row identity (rollback continuity)', () => {
+      beforeEach(() => {
+        mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      });
+
+      it('an okf-concept source row saves the stable ids under the names the frontend reads', async () => {
+        await chatHistoryService.addMessage({
+          conversationId: 'conv-1',
+          content: 'a',
+          sender: 'bot',
+          metadata: {
+            source_documents: [
+              {
+                document_id: 'kenya_tax_rules',
+                document_name: 'kenya tax rules',
+                url: '',
+                source: 'okf-concept',
+                concept_id: 'kenya_tax_rules',
+                repo_id: 'r-kenya',
+                bundle_version: 3,
+                score: 0.8
+              }
+            ]
+          }
+        });
+        expect(mockConversationFiles.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            conversationId: 'conv-1',
+            fileId: 'files/kenya_tax_rules',
+            source: 'okf-concept',
+            concept_id: 'kenya_tax_rules',
+            repo_id: 'r-kenya',
+            bundle_version: 3
+          })
+        );
+      });
+
+      it('a legacy document row saves none of the okf identity keys', async () => {
+        await chatHistoryService.addMessage({
+          conversationId: 'conv-1',
+          content: 'a',
+          sender: 'bot',
+          metadata: {
+            source_documents: [{ document_id: 'doc-9', document_name: 'Report.pdf', url: '/files/doc-9', score: 0.7 }]
+          }
+        });
+        const saved = mockConversationFiles.save.mock.calls[0][0];
+        expect(saved).toEqual(
+          expect.not.objectContaining({
+            source: expect.anything(),
+            concept_id: expect.anything(),
+            repo_id: expect.anything(),
+            bundle_version: expect.anything()
+          })
+        );
+      });
+
+      it('a missing bundle_version persists as null, never undefined (the field exists on the row)', async () => {
+        await chatHistoryService.addMessage({
+          conversationId: 'conv-1',
+          content: 'a',
+          sender: 'bot',
+          metadata: {
+            source_documents: [
+              { document_id: 'c_1', document_name: 'c 1', url: '', source: 'okf-concept', concept_id: 'c_1' }
+            ]
+          }
+        });
+        expect(mockConversationFiles.save).toHaveBeenCalledWith(
+          expect.objectContaining({ source: 'okf-concept', concept_id: 'c_1', repo_id: null, bundle_version: null })
+        );
+      });
     });
   });
 
@@ -540,6 +685,82 @@ describe('ChatHistoryService', () => {
       await expect(chatHistoryService.deleteConversation('conv-1', 'user-1', 'user-1')).rejects.toThrow();
       expect(mockTrx.abort).toHaveBeenCalled();
       expect(mockTrx.commit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleteMessage', () => {
+    function commitTrx() {
+      const trx = {
+        step: jest.fn().mockImplementation(async (fn) => fn()),
+        commit: jest.fn().mockResolvedValue(undefined),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      mockDb.beginTransaction.mockResolvedValue(trx);
+      return trx;
+    }
+
+    it('removes the saved message in one committed transaction', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }])) // access edge
+        .mockResolvedValueOnce(createMockCursor(['m-1'])) // the pair-guarded removal
+        .mockResolvedValue(createMockCursor([])); // the graph cleanup's queries
+      const trx = commitTrx();
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'm-1', 'user-1');
+
+      // The pair is the guard AND the removal: both filters must stay in the
+      // one statement, or a caller with an edge on one conversation could
+      // delete a message of another.
+      const removal = mockDb.query.mock.calls[1][0];
+      expect(removal.values).toEqual(['m-1', 'conv-1']);
+      // ANDed, not merely both present: an OR would delete every message of
+      // the conversation.
+      expect(removal.strings.join('')).toMatch(/msg\._key ==\s+AND msg\.conversationId ==/);
+      // access + removal + query edges + file rows + stats
+      expect(mockDb.query).toHaveBeenCalledTimes(5);
+      // The stats write keeps both halves of the projection.
+      const stats = mockDb.query.mock.calls[4][0].strings.join('');
+      expect(stats).toContain('messageCount: doc.messageCount');
+      expect(stats).toContain('lastMessage:');
+      expect(stats).toContain('SORT msg.sequence DESC');
+      expect(trx.commit).toHaveBeenCalled();
+      expect(result).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+    });
+
+    it('deletes nothing when the message belongs to another conversation', async () => {
+      // The removal's own AQL filter is the guard: a foreign id removes no
+      // row, so it answers an empty cursor and nothing follows.
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
+        .mockResolvedValue(createMockCursor([]));
+      const trx = commitTrx();
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'foreign', 'user-1');
+
+      // Nothing after the removal ran: no edge/file cleanup, no stats write.
+      expect(mockDb.query).toHaveBeenCalledTimes(2);
+      expect(trx.commit).toHaveBeenCalled();
+      expect(result.deleted).toBe(false);
+    });
+
+    it('is idempotent: an already-gone message reports deleted=false', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
+        .mockResolvedValue(createMockCursor([]));
+      commitTrx();
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'm-gone', 'user-1');
+
+      expect(mockDb.query).toHaveBeenCalledTimes(2);
+      expect(result.deleted).toBe(false);
+    });
+
+    it('refuses without an edge on the conversation, before any deletion', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await expect(chatHistoryService.deleteMessage('conv-1', 'm-1', 'stranger')).rejects.toThrow();
+
+      expect(mockDb.beginTransaction).not.toHaveBeenCalled();
     });
   });
 
@@ -968,8 +1189,92 @@ describe('ChatHistoryService', () => {
     describe('findOriginatingQuery', () => {
       it('should return null when no originating query found', async () => {
         mockDb.query.mockResolvedValue(createMockCursor([]));
-        const result = await chatHistoryService.findOriginatingQuery('msg-1');
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
         expect(result).toBeNull();
+        // The miss answers from the owner lookup alone — the document is
+        // never fetched.
+        expect(mockDb.query).toHaveBeenCalledTimes(1);
+      });
+
+      it('should return the originating query when caller owns it', async () => {
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['user-1'])) // ownership lookup
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toEqual({
+          query: { _key: 'q-1', userId: 'user-1' },
+          relationship: { responseType: 'primary' }
+        });
+        expect(mockDb.query).toHaveBeenCalledTimes(2);
+      });
+
+      it('should return null when caller does not own the query — the gate answers before any fetch', async () => {
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['other-user'])); // different owner
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toBeNull();
+        // ONE query: the ownership gate fired and the document was never
+        // fetched — this count is what separates the refusal from a fetch
+        // that crashed into the catch's null.
+        expect(mockDb.query).toHaveBeenCalledTimes(1);
+      });
+
+      it('should return the caller-owned document when several queries link one message', async () => {
+        // The engine's row order is not ours to assume: the first owner in
+        // the owner list may be another user's, and the caller must still
+        // get their own document — never a foreign one, never a 404.
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['attacker-user', 'user-1'])) // ownership lookup, foreign row first
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toEqual({
+          query: { _key: 'q-1', userId: 'user-1' },
+          relationship: { responseType: 'primary' }
+        });
+      });
+
+      it('bounds the document fetch to one row (LIMIT 1)', async () => {
+        // The caller reads exactly one document; the AQL carries the bound
+        // explicitly instead of relying on cursor.next() to stop the engine.
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['user-1']))
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        // The arangojs mock above models the driver's aql tag as
+        // {_aql, strings, values}; pin the query TEXT the service authored
+        // (the mock is the harness's, not the driver's).
+        const docQuery = mockDb.query.mock.calls[1][0];
+        expect(docQuery.strings.join('?')).toContain('LIMIT 1');
+      });
+
+      it('answers null when the owner gate passes but the document fetch returns nothing', async () => {
+        // The gate saw an owner row, yet the re-filtered fetch matched no
+        // document: the genuine miss stays a null (the route answers 404) —
+        // distinct from the read FAILURE the rethrow cases pin as a reject.
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockResolvedValueOnce(createMockCursor([]));
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toBeNull();
+        expect(mockDb.query).toHaveBeenCalledTimes(2);
+      });
+
+      it('rethrows a read failure instead of answering it as a miss', async () => {
+        // An ArangoDB outage is not a 404: the route's error path answers
+        // 5xx only if the failure reaches it.
+        const outage = new Error('connect ECONNREFUSED 127.0.0.1:8529');
+        outage.code = 'ECONNREFUSED';
+        mockDb.query.mockRejectedValueOnce(outage);
+        await expect(chatHistoryService.findOriginatingQuery('msg-1', 'user-1')).rejects.toBe(outage);
+      });
+
+      it('rethrows a failure of the document fetch too', async () => {
+        const outage = new Error('socket hang up');
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockRejectedValueOnce(outage);
+        await expect(chatHistoryService.findOriginatingQuery('msg-1', 'user-1')).rejects.toBe(outage);
       });
     });
   });
@@ -998,7 +1303,9 @@ describe('ChatHistoryService', () => {
         };
         return map[name] || createMockCollection();
       });
-      mockDb.query.mockResolvedValue(createMockCursor([]));
+      // owner lookup, then the category-name resolution the conversation
+      // creation performs when the query names a category.
+      mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockResolvedValue(createMockCursor([]));
       const findQuery = jest.spyOn(chatHistoryService.conversationStore, 'findQuery');
       const result = await chatHistoryService.createConversationFromQuery('query-1', 'user-1', { userKey: 'user-1' });
       // The read goes through the port, never the db directly.
@@ -1007,14 +1314,58 @@ describe('ChatHistoryService', () => {
       expect(result).toBeDefined();
     });
 
-    it('should throw NotFoundError when query not found', async () => {
-      const mockQueriesColl = createMockCollection();
-      mockQueriesColl.document.mockRejectedValueOnce(new Error('Not found'));
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueriesColl;
-        return createMockCollection();
+    it('does not fail the stored conversation when the query link rejects', async () => {
+      jest
+        .spyOn(chatHistoryService.conversationStore, 'findQueryOwner')
+        .mockResolvedValue({ found: true, ownerId: 'user-1' });
+      jest.spyOn(chatHistoryService.conversationStore, 'findQuery').mockResolvedValue({
+        _key: 'query-1',
+        userId: 'user-1',
+        text: 'Tax question',
+        timestamp: '2026-01-01T00:00:00.000Z'
       });
-      await expect(chatHistoryService.createConversationFromQuery('missing', 'user-1')).rejects.toThrow();
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      const { logger } = require('../../shared-lib');
+      jest.spyOn(chatHistoryService, 'linkQueryToConversation').mockRejectedValue(new Error('edge hiccup'));
+
+      await expect(
+        chatHistoryService.createConversationFromQuery('query-1', 'user-1', {
+          userKey: 'user-1',
+          responseText: 'answer'
+        })
+      ).resolves.toBeDefined();
+      // The conversation and both messages are stored: a 500 here would make
+      // a retry create a second conversation with duplicate messages.
+      expect(mockConversations.save).toHaveBeenCalledTimes(1);
+      expect(mockMessages.save).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('edge hiccup'));
+    });
+
+    it('should throw NotFoundError when query not found', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
+      await expect(chatHistoryService.createConversationFromQuery('missing', 'user-1')).rejects.toThrow(
+        'Query not found'
+      );
+    });
+
+    it("reads the CALLER'S OWN doc in ONE filter clause — a foreign id and a missing one do the same work (#2468)", async () => {
+      // The #2423 oracle's twin: resolve-then-compare fetched the whole
+      // document before the ownership comparison, so a foreign id did more
+      // work behind the byte-identical 404. The read now carries the owner
+      // among its predicates, and the collection is never read directly.
+      mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1']));
+      await expect(chatHistoryService.createConversationFromQuery('query-2', 'attacker')).rejects.toThrow(
+        'Query not found'
+      );
+
+      // ONE read: the owner lookup. The document the caller may not see is
+      // never fetched.
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const statement = mockDb.query.mock.calls[0][0];
+      expect(statement.strings.join('?')).toContain('FILTER q._key == ?');
+      expect(statement.values).toEqual(['query-2']);
+      expect(mockConversations.save).not.toHaveBeenCalled();
+      expect(mockMessages.save).not.toHaveBeenCalled();
     });
   });
 
@@ -1359,6 +1710,95 @@ describe('ChatHistoryService', () => {
       expect(result.success).toBe(true);
       // folders.remove still called for the folder itself
       expect(mockFolders.remove).toHaveBeenCalledWith('folder-1');
+    });
+  });
+});
+
+// ============================================================
+// The ownership gates behind the id-addressed routes (#2466)
+//
+// ONE ownership-filtered read: the addressed id and the caller's owner
+// edge compare inside the database, so a foreign id and a missing one
+// arrive as the same empty answer. A transport failure rejects — an
+// outage is never disguised as a record that does not exist.
+// ============================================================
+describe('The ownership gates (#2466)', () => {
+  beforeEach(async () => {
+    await chatHistoryService.init();
+  });
+
+  describe('getOwnedConversation', () => {
+    it('filters the owner edge against the caller in one query', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([1]));
+
+      const owned = await chatHistoryService.getOwnedConversation('conv-1', 'user-1');
+
+      expect(owned).toEqual({ _key: 'conv-1' });
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const [queryText] = mockDb.query.mock.calls[0];
+      expect(queryText.strings.join('?')).toContain('FOR edge IN userConversations');
+      expect(queryText.strings.join('?')).toContain('FILTER edge._to == ? AND edge._from == ?');
+      expect(queryText.values).toEqual(['conversations/conv-1', 'users/user-1']);
+    });
+
+    it('normalizes a full document id to its key', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await chatHistoryService.getOwnedConversation('conversations/conv-1', 'user-1');
+
+      const [queryText] = mockDb.query.mock.calls[0];
+      expect(queryText.values[0]).toBe('conversations/conv-1');
+    });
+
+    it('returns null when no owner edge matches (foreign or missing id)', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      const edge = await chatHistoryService.getOwnedConversation('conv-1', 'user-1');
+
+      expect(edge).toBeNull();
+    });
+
+    it('rejects on a transport failure instead of answering null', async () => {
+      mockDb.query.mockRejectedValue(new Error('connection refused'));
+
+      await expect(chatHistoryService.getOwnedConversation('conv-1', 'user-1')).rejects.toThrow('connection refused');
+    });
+  });
+
+  describe('getOwnedFolder', () => {
+    it('filters the folder owner edge against the caller in one query', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([1]));
+
+      const owned = await chatHistoryService.getOwnedFolder('f-1', 'user-1');
+
+      expect(owned).toEqual({ _key: 'f-1' });
+      const [queryText] = mockDb.query.mock.calls[0];
+      expect(queryText.strings.join('?')).toContain('FOR edge IN userFolders');
+      expect(queryText.strings.join('?')).toContain('FILTER edge._to == ? AND edge._from == ?');
+      expect(queryText.values).toEqual(['folders/f-1', 'users/user-1']);
+    });
+
+    it('returns null when no owner edge matches (foreign or missing id)', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      const edge = await chatHistoryService.getOwnedFolder('f-1', 'user-1');
+
+      expect(edge).toBeNull();
+    });
+
+    it('normalizes a full document id to its key, like its conversation twin', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await chatHistoryService.getOwnedFolder('folders/f-1', 'user-1');
+
+      const [queryText] = mockDb.query.mock.calls[0];
+      expect(queryText.values[0]).toBe('folders/f-1');
+    });
+
+    it('rejects on a transport failure instead of answering null', async () => {
+      mockDb.query.mockRejectedValue(new Error('connection refused'));
+
+      await expect(chatHistoryService.getOwnedFolder('f-1', 'user-1')).rejects.toThrow('connection refused');
     });
   });
 });

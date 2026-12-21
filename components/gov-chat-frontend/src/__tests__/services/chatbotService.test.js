@@ -644,6 +644,37 @@ describe('chatbotService', () => {
       expect(error.fromServer).toBe(true);
     });
 
+    it('an error frame carries its code: the terminal vocabulary the store maps on', async () => {
+      const mockFetch = jest.fn();
+      global.fetch = mockFetch;
+
+      const mockReader = {
+        read: jest
+          .fn()
+          .mockResolvedValueOnce({
+            done: false,
+            value: new TextEncoder().encode(
+              'data: {"type":"error","code":"AGENT_RESUME_REFUSED","message":"the pause path is not served"}\n\n'
+            )
+          })
+          .mockResolvedValueOnce({ done: true })
+      };
+
+      mockFetch.mockResolvedValue({ ok: true, body: { getReader: () => mockReader } });
+
+      const onError = jest.fn();
+      chatbotService.submitQueryStream({ query: 'test' }, { onError });
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // Without the code the store cannot tell a re-decidable pause from an
+      // ordinary failure (#2419).
+      const error = onError.mock.calls[0][0];
+      expect(error.code).toBe('AGENT_RESUME_REFUSED');
+      expect(error.message).toBe('the pause path is not served');
+      expect(error.fromServer).toBe(true);
+    });
+
     it('carries the status and the backend reason on a server error', async () => {
       const mockFetch = jest.fn();
       global.fetch = mockFetch;
@@ -829,6 +860,141 @@ describe('chatbotService', () => {
         expect.objectContaining({ signal: controller.signal })
       );
     });
+
+    // The additive agent-path frames: forwarded to their optional
+    // callbacks, inert without them, and never a disturbance to the five
+    // legacy cases.
+    describe('the additive agent frames', () => {
+      const streamOf = (body) => {
+        const mockFetch = jest.fn().mockResolvedValue({
+          ok: true,
+          body: {
+            getReader: () => ({
+              read: jest
+                .fn()
+                .mockResolvedValueOnce({ done: false, value: new TextEncoder().encode(body) })
+                .mockResolvedValueOnce({ done: true })
+            })
+          }
+        });
+        global.fetch = mockFetch;
+      };
+
+      it('forwards agent_activity to onAgentActivity', async () => {
+        streamOf(
+          'data: {"type":"agent_activity","version":1,"status":"started","operation":"search_knowledge","callId":"c1"}\n\n'
+        );
+        const onAgentActivity = jest.fn();
+        chatbotService.submitQueryStream({ query: 'test' }, { onAgentActivity });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(onAgentActivity).toHaveBeenCalledTimes(1);
+        expect(onAgentActivity.mock.calls[0][0]).toEqual({
+          type: 'agent_activity',
+          version: 1,
+          status: 'started',
+          operation: 'search_knowledge',
+          callId: 'c1'
+        });
+      });
+
+      it('forwards agent_pause to onAgentPause (the paused turn’s display frame)', async () => {
+        // Production mutation flipped red: dropping the agent_pause case
+        // from the dispatch switch leaves the pause frame undelivered —
+        // the store never learns the turn paused.
+        streamOf(
+          'data: {"type":"agent_pause","version":1,"pauseId":"p1","kind":"input","items":[{"tool":"book_slot","label":"Book","argument_summary":"slot=10:00"}],"options":["10:00"],"mintedAt":1700000000,"lifetimeS":3600}\n\n'
+        );
+        const onAgentPause = jest.fn();
+        chatbotService.submitQueryStream({ query: 'test' }, { onAgentPause });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(onAgentPause).toHaveBeenCalledTimes(1);
+        expect(onAgentPause.mock.calls[0][0]).toEqual({
+          type: 'agent_pause',
+          version: 1,
+          pauseId: 'p1',
+          kind: 'input',
+          items: [{ tool: 'book_slot', label: 'Book', argument_summary: 'slot=10:00' }],
+          options: ['10:00'],
+          mintedAt: 1700000000,
+          lifetimeS: 3600
+        });
+      });
+
+      it('forwards agent_verdict to onAgentVerdict', async () => {
+        streamOf(
+          'data: {"type":"agent_verdict","version":1,"grounding_status":"grounded","is_grounded":true,"translation_mode":"none"}\n\n'
+        );
+        const onAgentVerdict = jest.fn();
+        chatbotService.submitQueryStream({ query: 'test' }, { onAgentVerdict });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(onAgentVerdict).toHaveBeenCalledTimes(1);
+        expect(onAgentVerdict.mock.calls[0][0]).toEqual({
+          type: 'agent_verdict',
+          version: 1,
+          grounding_status: 'grounded',
+          is_grounded: true,
+          translation_mode: 'none'
+        });
+      });
+
+      it('both frames ride with the legacy frames and every callback fires', async () => {
+        streamOf(
+          'data: {"type":"agent_activity","version":1,"status":"started","operation":"read_source"}\n\n' +
+            'data: {"type":"chunk","content":"partial"}\n\n' +
+            'data: {"type":"agent_verdict","version":1,"grounding_status":"unverified"}\n\n' +
+            'data: {"type":"metadata","confidence_score":0.9}\n\n' +
+            'data: {"type":"done","queryId":"q9"}\n\n'
+        );
+        const callbacks = {
+          onChunk: jest.fn(),
+          onMetadata: jest.fn(),
+          onAgentActivity: jest.fn(),
+          onAgentVerdict: jest.fn(),
+          onDone: jest.fn(),
+          onError: jest.fn()
+        };
+        chatbotService.submitQueryStream({ query: 'test' }, callbacks);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(callbacks.onChunk).toHaveBeenCalledWith('partial');
+        expect(callbacks.onMetadata).toHaveBeenCalledTimes(1);
+        expect(callbacks.onAgentActivity).toHaveBeenCalledTimes(1);
+        expect(callbacks.onAgentVerdict).toHaveBeenCalledTimes(1);
+        expect(callbacks.onDone).toHaveBeenCalledTimes(1);
+        expect(callbacks.onError).not.toHaveBeenCalled();
+      });
+
+      it('the frames are inert when no agent callbacks were registered', async () => {
+        streamOf(
+          'data: {"type":"agent_activity","version":1,"status":"started","operation":"read_source"}\n\n' +
+            'data: {"type":"chunk","content":"still delivered"}\n\n' +
+            'data: {"type":"done","queryId":"q1"}\n\n'
+        );
+        const onChunk = jest.fn();
+        const onDone = jest.fn();
+        const onError = jest.fn();
+        chatbotService.submitQueryStream({ query: 'test' }, { onChunk, onDone, onError });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(onChunk).toHaveBeenCalledWith('still delivered');
+        expect(onDone).toHaveBeenCalledTimes(1);
+        expect(onError).not.toHaveBeenCalled();
+      });
+
+      it('an unknown frame type falls through silently (additive-safe for the future)', async () => {
+        streamOf(
+          'data: {"type":"agent_hologram","version":1,"whatever":true}\n\n' +
+            'data: {"type":"chunk","content":"unaffected"}\n\n' +
+            'data: {"type":"done","queryId":"q2"}\n\n'
+        );
+        const onChunk = jest.fn();
+        const onDone = jest.fn();
+        const onError = jest.fn();
+        chatbotService.submitQueryStream({ query: 'test' }, { onChunk, onDone, onError });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(onChunk).toHaveBeenCalledWith('unaffected');
+        expect(onDone).toHaveBeenCalledTimes(1);
+        expect(onError).not.toHaveBeenCalled();
+      });
+    });
   });
 
   // -----------------------------------------------------------------------
@@ -870,6 +1036,137 @@ describe('chatbotService', () => {
 
       expect(spy).toHaveBeenCalledWith('Error submitting query:', 'Network Error', 'No response data');
       spy.mockRestore();
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // submitDecisionStream — the pause decision's resumed stream
+  // -----------------------------------------------------------------------
+  describe('submitDecisionStream', () => {
+    beforeEach(() => {
+      global.window = {
+        APP_CONFIG: { apiUrl: 'http://localhost:3000/api' }
+      };
+    });
+
+    afterEach(() => {
+      global.fetch.mockRestore?.();
+      delete global.window;
+    });
+
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+    it('POSTs the decision to the decision endpoint and consumes the resumed stream', async () => {
+      // Production mutation flipped red: a wrong URL (the question
+      // endpoint, an unencoded id, a missing /decision segment) misses the
+      // endpoint the BFF contract pins; a body without the { decision }
+      // wrapper earns DECISION_REQUIRED from the route.
+      const mockFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: jest
+              .fn()
+              .mockResolvedValueOnce({
+                done: false,
+                value: new TextEncoder().encode(
+                  'data: {"type":"agent_activity","status":"started","operation":"book_slot"}\n\n'
+                )
+              })
+              .mockResolvedValueOnce({
+                done: false,
+                value: new TextEncoder().encode('data: {"type":"chunk","content":"resumed"}\n\n')
+              })
+              .mockResolvedValueOnce({
+                done: false,
+                value: new TextEncoder().encode('data: {"type":"done","queryId":"q-resumed"}\n\n')
+              })
+              .mockResolvedValueOnce({ done: true })
+          })
+        }
+      });
+      global.fetch = mockFetch;
+
+      const onAgentActivity = jest.fn();
+      const onChunk = jest.fn();
+      const onDone = jest.fn();
+      const onError = jest.fn();
+      const controller = chatbotService.submitDecisionStream(
+        'q-turn-1',
+        'pause-1',
+        { call_index: 0, approve: true },
+        { onAgentActivity, onChunk, onDone, onError }
+      );
+
+      expect(controller).toBeInstanceOf(AbortController);
+      await flush();
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        // The base rides the adapter's ONE resolution (the same frozen base
+        // every other call site in this service posts against).
+        '/api/queries/q-turn-1/agent-pause/pause-1/decision',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer mock-token'
+          }),
+          body: JSON.stringify({ decision: { call_index: 0, approve: true } }),
+          signal: controller.signal
+        })
+      );
+      // The resumed stream drives the exact callbacks a question's stream
+      // does — the consumption code is the question flow's sibling.
+      expect(onAgentActivity).toHaveBeenCalledTimes(1);
+      expect(onChunk).toHaveBeenCalledWith('resumed');
+      expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ type: 'done', queryId: 'q-resumed' }));
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('a refusal (4xx) surfaces onError with the status', async () => {
+      // Production mutation flipped red: swallowing the status (or treating
+      // a 4xx as transport failure) breaks the caller's refused-vs-broken
+      // contract the question stream already carries.
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' })
+      });
+
+      const onError = jest.fn();
+      const onDone = jest.fn();
+      chatbotService.submitDecisionStream('q-turn-1', 'pause-1', { call_index: 0, approve: true }, { onError, onDone });
+      await flush();
+
+      expect(onError).toHaveBeenCalledTimes(1);
+      const error = onError.mock.calls[0][0];
+      expect(error.status).toBe(409);
+      expect(error.message).toBe('this pause was already decided — single use');
+      expect(onDone).not.toHaveBeenCalled();
+    });
+
+    it('handles abort signal and fires neither onAccepted nor onError', async () => {
+      // Production invariant pinned: the store's deciding window (#2810)
+      // rests on this catch swallowing the AbortError BEFORE any callback —
+      // abortStream's clear is the only terminal of a POST aborted
+      // mid-flight, and a callback here would race it.
+      global.fetch = jest.fn().mockRejectedValue(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+
+      const onAccepted = jest.fn();
+      const onError = jest.fn();
+      chatbotService.submitDecisionStream(
+        'q-turn-1',
+        'pause-1',
+        { call_index: 0, approve: true },
+        {
+          onAccepted,
+          onError
+        }
+      );
+      await flush();
+
+      expect(onAccepted).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
     });
   });
 });

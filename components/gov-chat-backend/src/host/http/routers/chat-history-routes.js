@@ -1,18 +1,55 @@
 const express = require('express');
 const router = express.Router();
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
+const { clientFacingMetadata } = require('../../../../services/agent-run-contract');
 const { logger } = require('../../../../shared-lib');
 const { parsePositiveInt } = require('../../../../shared-lib');
+const { AppError } = require('../../../domain/errors');
 
 module.exports = (chatHistoryService) => {
-  // Helper function to extract user ID from the JWT-authenticated request
-  const extractUserId = (req) => {
-    if (!req.user?.iss_sub) {
+  // The caller id, or null after answering the router's ONE 401.
+  //
+  // ONE status for ONE request state: a request whose authenticated user
+  // carries no `iss_sub` is UNAUTHENTICATED, and every guarded route in
+  // this router answers the same 401 `{error:'UNAUTHENTICATED'}` body
+  // (#2426). The answer lives HERE, once — a route's whole guard is
+  // `const userId = callerIdOr401(req, res); if (userId === null) return;`
+  // — so the contract cannot drift per route and the next body change is
+  // one edit, not a twenty-site sweep.
+  function callerIdOr401(req, res) {
+    const userId = req.user?.iss_sub;
+    if (!userId) {
       logger.warn('No user context — JWT middleware should have populated req.user.iss_sub');
+      res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       return null;
     }
-    return req.user.iss_sub;
-  };
+    return userId;
+  }
+
+  // The id-addressed routes' ownership gate (#2466): the addressed record
+  // must belong to the caller before the route reads or writes it. A
+  // foreign id and a missing one share the route's ONE 404 — neither the
+  // service action nor its answer distinguishes them. The gate answers
+  // the default body; the routes whose 404 body differs (the
+  // not-in-folder lookup, the re-parent target) read
+  // getOwnedConversation/getOwnedFolder directly and keep their own.
+  async function ownedConversationOr404(req, res, conversationId) {
+    const owned = await chatHistoryService.getOwnedConversation(conversationId, req.user._key);
+    if (!owned) {
+      res.status(404).json({ message: 'Conversation not found' });
+      return false;
+    }
+    return true;
+  }
+
+  async function ownedFolderOr404(req, res, folderId, message = 'Folder not found') {
+    const owned = await chatHistoryService.getOwnedFolder(folderId, req.user._key);
+    if (!owned) {
+      res.status(404).json({ message });
+      return false;
+    }
+    return true;
+  }
 
   // Apply authentication middleware to all routes
   router.use(keycloakAuthMiddleware.authenticate);
@@ -64,15 +101,9 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/conversations', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -130,6 +161,13 @@ module.exports = (chatHistoryService) => {
   router.get('/conversations/:conversationId', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
+
       logger.info(`Getting conversation ${conversationId}`);
 
       const conversation = await chatHistoryService.getConversation(conversationId, req.user._key);
@@ -186,15 +224,9 @@ module.exports = (chatHistoryService) => {
    */
   router.post('/conversations', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -219,7 +251,7 @@ module.exports = (chatHistoryService) => {
       const conversation = await chatHistoryService.createConversation(conversationData);
 
       if (initialMessage) {
-        await chatHistoryService.addMessage({
+        const initial = await chatHistoryService.addMessage({
           conversationId: conversation._key,
           content: initialMessage,
           sender: 'user',
@@ -229,6 +261,10 @@ module.exports = (chatHistoryService) => {
         // message, not an empty conversation. The count comes from the write
         // above, not from a re-read the background stats touch would race.
         conversation.messageCount = (conversation.messageCount ?? 0) + 1;
+        // The stored first question's key: a retry of the first failed
+        // exchange deletes that saved half through it (the client never
+        // posted this message itself, so it has no other way to know it).
+        conversation.initialMessageId = initial._key;
       }
 
       res.status(201).json(conversation);
@@ -290,17 +326,13 @@ module.exports = (chatHistoryService) => {
     try {
       const { conversationId } = req.params;
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const updateData = { ...req.body, userId: userId };
+
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
 
       logger.info(`Updating conversation ${conversationId} with data:`, updateData);
 
@@ -344,15 +376,9 @@ module.exports = (chatHistoryService) => {
     try {
       const { conversationId } = req.params;
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -413,6 +439,13 @@ module.exports = (chatHistoryService) => {
   router.get('/conversations/:conversationId/messages', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
+
       const limit = parsePositiveInt(req.query.limit, 50, { min: 1, max: 100 });
       const offset = parsePositiveInt(req.query.offset, 0, { min: 0 });
       const newestFirst = req.query.newestFirst === 'true';
@@ -483,15 +516,9 @@ module.exports = (chatHistoryService) => {
   router.post('/conversations/:conversationId/messages', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const { content, sender, queryId, metadata } = req.body || {};
 
@@ -552,6 +579,60 @@ module.exports = (chatHistoryService) => {
 
   /**
    * @swagger
+   * "/api/chat/conversations/{conversationId}/messages/{messageId}":
+   *   delete:
+   *     summary: Delete one saved message
+   *     description: >
+   *       Removes one saved message of the conversation (and the rows that hang
+   *       off it). Idempotent: an already-gone message answers deleted=false.
+   *       The caller must hold an edge on the conversation.
+   *     tags: [Chat History]
+   *     parameters:
+   *       - in: path
+   *         name: conversationId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID of the conversation
+   *       - in: path
+   *         name: messageId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID (key) of the message
+   *     responses:
+   *       200:
+   *         description: Deletion result (deleted is false when the message was already gone)
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Conversation not found, or the caller has no access to it
+   *       500:
+   *         description: Server error
+   */
+  router.delete('/conversations/:conversationId/messages/:messageId', async (req, res, next) => {
+    try {
+      const { conversationId, messageId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      logger.info(`Deleting message ${messageId} of conversation ${conversationId} for user ${userId}`);
+
+      const result = await chatHistoryService.deleteMessage(conversationId, messageId, req.user._key);
+      res.json(result);
+    } catch (error) {
+      logger.error(
+        `Error deleting message ${req.params.messageId} of conversation ${req.params.conversationId}:`,
+        error
+      );
+      next(error);
+    }
+  });
+
+  /**
+   * @swagger
    * "/api/chat/conversations/{conversationId}/messages/read":
    *   post:
    *     summary: Mark messages as read
@@ -588,6 +669,13 @@ module.exports = (chatHistoryService) => {
   router.post('/conversations/:conversationId/messages/read', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
+
       const { messageIds } = req.body;
 
       logger.info(`Marking messages as read in conversation ${conversationId}`);
@@ -628,29 +716,23 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/query/:queryId/messages', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
-      if (!userId) {
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required'
-        });
-      }
+      const userId = callerIdOr401(req, res);
+      if (userId === null) return;
 
       const { queryId } = req.params;
       logger.info(`Finding messages related to query ${queryId} for user ${userId}`);
 
       const result = await chatHistoryService.findMessagesForQuery(queryId, userId);
 
-      if (result === null) {
+      // The shared-404 idiom: a foreign query and a missing one answer the
+      // SAME 404 — a 403 for the foreign one would confirm the id exists and
+      // belongs to someone else (the #2416 oracle). findMessagesForQuery
+      // returns null (missing), {forbidden:true} (foreign) or the messages —
+      // == covers a null OR undefined absence.
+      if (result == null || result.forbidden) {
         return res.status(404).json({
           success: false,
           message: 'Query not found'
-        });
-      }
-      if (result && result.forbidden) {
-        return res.status(403).json({
-          success: false,
-          message: 'Access denied'
         });
       }
 
@@ -687,17 +769,24 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/messages/:messageId/query', async (req, res, next) => {
     try {
+      const userId = callerIdOr401(req, res);
+      if (userId === null) return;
       const { messageId } = req.params;
 
       logger.info(`Finding originating query for message ${messageId}`);
 
-      const query = await chatHistoryService.findOriginatingQuery(messageId);
+      // The service enforces ownership: a foreign query and a missing one
+      // both arrive as null — one 404, existence never revealed.
+      const query = await chatHistoryService.findOriginatingQuery(messageId, userId);
 
       if (!query) {
         return res.status(404).json({ message: 'No originating query found for this message' });
       }
 
-      res.json(query);
+      // The client-facing strip: the pause block's server-side pair (the
+      // signed continuation and the decided single-use fact) never leaves
+      // the server — see clientFacingMetadata in agent-run-contract.js.
+      res.json({ ...query, query: { ...query.query, metadata: clientFacingMetadata(query.query.metadata) } });
     } catch (error) {
       logger.error(`Error finding originating query for message ${req.params.messageId}: ${error.message}`, {
         stack: error.stack
@@ -751,15 +840,9 @@ module.exports = (chatHistoryService) => {
     try {
       const { queryId } = req.params;
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -776,6 +859,14 @@ module.exports = (chatHistoryService) => {
 
       res.status(201).json(result);
     } catch (error) {
+      // The service's ownership gate answers a foreign query and a missing one
+      // with the SAME typed 404 (existence never revealed).
+      if (error instanceof AppError) {
+        logger.warn(`ChatHistoryService.query_conversation_typed_error ${error.statusCode}`, {
+          queryId: req.params.queryId
+        });
+        return res.status(error.statusCode).json({ message: error.message });
+      }
       logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
@@ -825,15 +916,9 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/search', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -885,15 +970,9 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/recent', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -926,15 +1005,9 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/stats', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -977,15 +1050,9 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/folders', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -1051,15 +1118,9 @@ module.exports = (chatHistoryService) => {
    */
   router.post('/folders', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -1148,15 +1209,9 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/folders/search', async (req, res, next) => {
     try {
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -1230,15 +1285,9 @@ module.exports = (chatHistoryService) => {
         return res.status(400).json({ message: 'Invalid folder orders data' });
       }
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -1281,6 +1330,13 @@ module.exports = (chatHistoryService) => {
   router.get('/folders/:folderId', async (req, res, next) => {
     try {
       const { folderId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedFolderOr404(req, res, folderId))) return;
+
       logger.info(`Getting folder ${folderId}`);
 
       const folder = await chatHistoryService.getFolder(folderId, req.user._key);
@@ -1350,17 +1406,13 @@ module.exports = (chatHistoryService) => {
     try {
       const { folderId } = req.params;
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const updateData = { ...req.body, userId: userId };
+
+      if (!(await ownedFolderOr404(req, res, folderId))) return;
 
       logger.info(`Updating folder ${folderId} with data:`, updateData);
 
@@ -1372,6 +1424,10 @@ module.exports = (chatHistoryService) => {
         }
 
         if (updateData.parentFolderId) {
+          // The re-parent target is addressed by id too (#2466): moving a
+          // folder under another user's folder mutates that user's tree.
+          if (!(await ownedFolderOr404(req, res, updateData.parentFolderId, 'Target parent folder not found'))) return;
+
           try {
             const folderPath = await chatHistoryService.getFolderPath(updateData.parentFolderId);
             if (folderPath.some((f) => f._key === folderId)) {
@@ -1430,15 +1486,9 @@ module.exports = (chatHistoryService) => {
       const { folderId } = req.params;
       const deleteContents = req.query.deleteContents === 'true';
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -1479,6 +1529,13 @@ module.exports = (chatHistoryService) => {
   router.get('/folders/:folderId/path', async (req, res, next) => {
     try {
       const { folderId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedFolderOr404(req, res, folderId))) return;
+
       logger.info(`Getting path for folder ${folderId}`);
 
       const path = await chatHistoryService.getFolderPath(folderId);
@@ -1525,15 +1582,9 @@ module.exports = (chatHistoryService) => {
     try {
       const { folderId, conversationId } = req.params;
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -1583,15 +1634,9 @@ module.exports = (chatHistoryService) => {
     try {
       const { folderId, conversationId } = req.params;
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 
@@ -1622,6 +1667,8 @@ module.exports = (chatHistoryService) => {
    *     responses:
    *       200:
    *         description: Folder information
+   *       401:
+   *         description: Unauthorized
    *       404:
    *         description: Conversation not found or not in any folder
    *       500:
@@ -1630,6 +1677,21 @@ module.exports = (chatHistoryService) => {
   router.get('/conversations/:conversationId/folder', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      // This route's 404 answers "not in any folder" — a foreign
+      // conversation shares that body rather than the default one (#2466).
+      const owned = await chatHistoryService.getOwnedConversation(conversationId, req.user._key);
+      if (!owned) {
+        return res.status(404).json({
+          message: 'Conversation not found or not in any folder',
+          inFolder: false
+        });
+      }
+
       logger.info(`Finding folder for conversation ${conversationId}`);
 
       const folder = await chatHistoryService.findConversationFolder(conversationId);
@@ -1697,15 +1759,9 @@ module.exports = (chatHistoryService) => {
       const { conversationId } = req.params;
       const { sourceFolderId, targetFolderId } = req.body;
 
-      const userId = extractUserId(req);
+      const userId = callerIdOr401(req, res);
 
-      if (!userId) {
-        logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
-      }
+      if (userId === null) return;
 
       const userKey = req.user._key;
 

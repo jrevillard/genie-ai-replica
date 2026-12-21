@@ -345,7 +345,8 @@ export default {
         error: 'Gagal menjalankan pemindaian keamanan',
         success: 'Pemindaian keamanan berhasil diselesaikan',
         loading: 'Menjalankan pemindaian keamanan...',
-        refreshFailed: 'Pemindaian selesai, tetapi penyegaran hasil gagal'
+        refreshFailed: 'Pemindaian selesai, tetapi penyegaran hasil gagal',
+        skipped: 'Pemindaian keamanan dilewati: {reason} — tinjau lewat VL LogSQL.'
       },
       cancel: 'Batal',
       save: 'Simpan Perubahan'
@@ -534,6 +535,10 @@ export default {
       ingest: 'Proses',
       confirmIngestSelected: "Apakah Anda yakin ingin memproses {'{'}count{'}'} file yang dipilih?",
       ingestQueuedSuccess: "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses; {'{'}duplicates{'}'} sedang berjalan.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} dari {'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses; {'{'}duplicates{'}'} sedang berjalan. Gagal: {'{'}detail{'}'}",
       ingestQueuedError: 'Terjadi kesalahan selama proses pemrosesan batch.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} dari {'{'}count{'}'} file berhasil diproses. Gagal: {'{'}detail{'}'}",
@@ -1391,6 +1396,8 @@ export default {
       translationFallback: 'Sebagian konten tidak dapat diterjemahkan — menampilkan teks asli.',
       title: 'Jelajahi repositori',
       currentNotice: 'Menampilkan yang terindeks saat ini — belum tentu versi yang dikutip.',
+      versionDrift:
+        'Konsep ini dipublikasikan ulang setelah dikutip — Anda membaca versi {served}, kutipan membawa {requested}.',
       filter: 'Saring konsep…',
       concepts: '{n} konsep',
       loading: 'Memuat {done} dari {total}…',
@@ -1413,6 +1420,38 @@ export default {
     chatUpdated: 'Percakapan diperbarui',
     savingConversation: 'Menyimpan…',
     thinking: 'Berpikir…',
+    agentActivity: {
+      working: 'Sedang bekerja…',
+      stepCompleted: 'Langkah selesai',
+      stepFailed: 'Langkah gagal.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — selesai.',
+      namedFailed: '{operation} — gagal.',
+      verificationUnavailable: 'Verifikasi tidak tersedia — jawaban tidak dapat diperiksa terhadap sumber.',
+      verificationNotApplicable: 'Tidak ada jawaban berbasis bukti yang disusun — verifikasi tidak berlaku.',
+      verificationTranslationScope: 'Verifikasi mencakup jawaban dalam bahasa aslinya — terjemahan tidak diverifikasi.',
+      operations: {
+        search_knowledge: {
+          running: 'Mencari di basis pengetahuan…',
+          completed: 'Pencarian basis pengetahuan selesai',
+          failed: 'Pencarian di basis pengetahuan gagal'
+        },
+        read_source: {
+          running: 'Membaca dokumen sumber…',
+          completed: 'Dokumen sumber dibaca',
+          failed: 'Tidak dapat membaca dokumen sumber'
+        }
+      }
+    },
+    agentPause: {
+      title: 'Keputusan Anda diperlukan',
+      approve: 'Setujui',
+      decline: 'Tolak',
+      decisionFailed: 'Keputusan tidak dapat dikirim. Silakan coba lagi.',
+      decisionInProgress: 'Keputusan masih sedang dicatat — coba lagi sebentar lagi.'
+    },
     newChatTitle: 'Mulai Obrolan Baru',
     exportChat: 'Ekspor Obrolan',
     exportFilename: 'Nama File',
@@ -1566,6 +1605,7 @@ export default {
       viewError: 'Tidak dapat memuat file untuk ditampilkan.',
       ingestSuccess: 'File telah berhasil dimasukkan antrian untuk diproses.',
       ingestError: 'Gagal memulai proses ingest.',
+      ingestAlreadyRunning: 'File ini sedang dalam proses ingest.',
       retractSuccess: 'File telah berhasil ditarik kembali.',
       retractError: 'Gagal menarik kembali file.',
       deleteSuccess: 'File berhasil dihapus.',
@@ -1586,6 +1626,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Hentikan Tugas Crawling',
+      killCrawl: 'Yakin ingin menghentikan tugas perayapan ini? Data sebagian mungkin tersimpan.',
       ingest: 'Apakah Anda yakin ingin memproses file ini? Ini akan memulai alur pemrosesan data.',
       retract: 'Apakah Anda yakin ingin menarik kembali file ini?',
       delete: 'Apakah Anda yakin ingin menghapus file ini secara permanen? Tindakan ini tidak dapat dibatalkan.',
@@ -1801,7 +1842,17 @@ export default {
       runCancelled: 'Eksekusi dibatalkan oleh pengguna',
       runStillExecuting: 'Eksekusi masih berjalan di server.',
       generationStillServerSide: 'Pembuatan masih berjalan di sisi server.',
-      explainStillRunningShort: 'Penjelasan masih berjalan — buka kembali Lab nanti; tidak ada yang hilang.'
+      explainStillRunningShort: 'Penjelasan masih berjalan — buka kembali Lab nanti; tidak ada yang hilang.',
+      dedupNoJobId:
+        'Pemindaian tidak dimulai — server menerima permintaan tetapi tidak mengembalikan tugas untuk dilacak.',
+      dedupFailed: 'Pemindaian duplikat gagal.',
+      dedupJobVanished: 'Tugas deduplikasi menghilang sebelum menjawab.',
+      dedupStillRunning: 'Analisis masih berjalan di server — buka kembali Studio nanti untuk melihat hasilnya.',
+      dedupJobNotVisible: 'Tugas analisis tidak pernah terlihat — coba lagi.',
+      fetchReposFailed: 'Pengambilan repositori gagal.',
+      fetchConceptsFailed: 'Pengambilan konsep gagal.',
+      dedupPruneFailed: 'Penghapusan duplikat gagal.',
+      topicLinkStartFailed: 'Memulai proses penautan topik gagal.'
     },
     models: {
       title: 'Konfigurasi model',
@@ -2007,6 +2058,10 @@ export default {
       dupRepo: 'Nama repositori sudah ada — pilih yang lain.',
       failed: 'Impor tidak dapat dimulai. Periksa dokumen dan coba lagi.'
     },
+    publish: {
+      piiScanError:
+        'Pemindai tidak dapat dijangkau — penerbitan tetap diblokir (gagal-tertutup) sampai pemindaian berhasil.'
+    },
     editor: {
       resizeMeta: 'Seret untuk mengubah ukuran panel metadata',
       resizeTip: 'Seret untuk mengubah ukuran — klik ganda untuk mengatur ulang',
@@ -2078,6 +2133,8 @@ export default {
         sheetApplyCoversAll: '«Terapkan perbaikan» mencakup semuanya.',
         sheetShowMore: 'Tampilkan lebih banyak',
         sheetFilter: 'Saring berdasarkan id konsep',
+        staleAfterTip:
+          'stale_after adalah tanggal kebaruan dan harus ditulis YYYY-MM-DD. Nilai dengan format tanggal lain dinormalisasi saat diterapkan; nilai yang bukan tanggal sama sekali akan dihapus. Tidak ada yang lain di halaman berubah.',
         applySummary: '{n} perbaikan diterapkan.',
         applyFailed: '{n} perbaikan diterapkan — {f} konsep GAGAL. Klik «Terapkan perbaikan» untuk mencoba lagi.',
         failuresMore: 'dan {n} lagi',
@@ -2104,6 +2161,8 @@ export default {
         scanning: 'Memindai repositori untuk duplikat…',
         empty: 'Tidak ada kelompok duplikat.',
         partial: 'Pemindaian kemiripan mencapai batas perbandingannya — kelompok ini mungkin tidak lengkap.',
+        loadPartial:
+          'Pemindaian duplikat tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
         exact: 'Duplikat persis',
         near: 'Duplikat mirip',
         keeper: 'Yang disimpan',
@@ -2862,6 +2921,8 @@ export default {
         clonePh: 'Pilih repositori yang akan dikloning',
         cloning: 'Mengkloning topik ke repositori ini…',
         cloneNeed: 'Pilih dulu repositori yang akan dikloning.',
+        cloneTip:
+          'Klon menyalin topik DAN labelnya ke repositori baru Anda — tidak ada yang diingesti; hasil klon adalah draf biasa yang bebas Anda sunting. Hanya repositori yang belum melayani yang dapat diklon.',
         cloneBusy: 'Repositori sebelumnya masih sedang dihapus — tekan Kembali, lalu Lanjutkan lagi sebentar.',
         cloneFailed: 'Kloning gagal — coba lagi.'
       },
@@ -3010,6 +3071,8 @@ export default {
         topicsOk: 'Topik ditinjau',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Tag frontmatter belum disetujui — LLM dapat menyusunnya di Curate, lalu setujui sebelum menerbitkan.',
         noTopics: 'Belum ada topik — kembali ke Kurasi untuk menghasilkan atau menulisnya.',
         frozen:
           'Repositori ini sedang melayani — hanya ringkasan baca-saja di sini. Buka Editor untuk mengelola versi atau menariknya.',
@@ -3137,6 +3200,8 @@ export default {
     },
     validation: {
       healthAria: 'Kesehatan: {pct} persen, {n} masalah',
+      healthAriaPartial: 'Kesehatan: {pct} persen, {n} masalah — {clause}',
+      healthPartial: 'Kesehatan: belum dapat dipastikan — {clause}',
       frozen:
         'Konten dibekukan pada {v} — pratinjau hanya-baca. Lakukan retract pada versi yang sedang serving untuk membuat perubahan.',
       none: 'Tidak ada',
@@ -3148,6 +3213,13 @@ export default {
         ok: 'Terlihat bagus. Tidak ada yang perlu diperbaiki.'
       },
       summary: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir',
+      summaryPartial: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir — {clause}',
+      summaryIndexFailed: ' · {n} halaman gagal diindeks',
+      partialCauseNearDup:
+        'pemeriksaan duplikat mirip hanya sebagian, jadi beberapa duplikat mirip mungkin belum ditemukan',
+      partialCauseLoad:
+        'laporan hanya membaca sebagian baris repositori, jadi hitungannya hanya mencakup baris-baris itu',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Pemformat hadir di Story 4.2b.'
       },
@@ -3155,8 +3227,14 @@ export default {
         notReady: 'Validasi dihubungkan dalam story berikutnya.'
       },
       piiTitle: 'Data pribadi — tinjau setiap konsep yang ditandai',
-      loading: 'Checking the repository…',
+      loading: 'Memeriksa repositori…',
       loadFailed: 'Tidak dapat memuat laporan validasi.',
+      loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
+      loadGrade: 'Menutupi {covered} dari {eligible} baris.',
+      loadCauseRowsMissing:
+        'Sebagian baris yang layak tidak pernah dibaca — baris yang muncul saat laporan sedang berjalan akan dicakup laporan berikutnya, tetapi baris tanpa id konsep tetap tidak tercakup sampai diberi satu.',
+      loadCauseDuplicateIds:
+        'Repositori memiliki lebih banyak baris daripada yang dibaca — dua baris berbagi satu id konsep, dan hanya kurator yang dapat menghapus duplikatnya.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
@@ -3223,7 +3301,7 @@ export default {
       wireCreated: 'Halaman Sumber dibuat dan {n} halaman ditautkan.',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Memuat konten halaman…',
         truncated: '{n} karakter pertama — buka editor untuk halaman utuh.'
       },
       tip: {
@@ -3236,7 +3314,8 @@ export default {
         citation:
           'Halaman mengutip dokumen di metadatanya tetapi tidak ada yang menautkannya ke halaman Sumber — sehingga sitasi tidak pernah mencapai graf dan tidak dapat ditelusuri atau dikutip saat menjawab. Perbaikan: satu klik menautkan setiap halaman yang mengutip.',
         index_failed:
-          'Halaman diimpor tetapi pembangunan indeks pencariannya gagal — halaman tidak dapat diambil sampai diindeks ulang. Menyimpan halaman di editor akan mencoba lagi.'
+          'Halaman diimpor tetapi pembangunan indeks pencariannya gagal — halaman tidak dapat diambil sampai diindeks ulang. Menyimpan halaman di editor akan mencoba lagi.',
+        list: 'Inilah semua yang akan melemahkan jawaban setelah repositori melayani: frontmatter yang tidak sesuai spesifikasi, halaman yang tidak ditaut oleh halaman lain (pengambilan graf tidak dapat menghubungkannya), halaman yang hampir identik (pencarian mengembalikan materi yang sama berulang kali), sitasi yang tidak tertaut (tidak pernah mencapai graf), dan halaman yang pembangunan indeksnya gagal. Setiap baris menyebutkan apa yang salah dan cara memperbaikinya.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3280,6 +3359,10 @@ export default {
       descFallback:
         'Data pribadi terdeteksi di sini (GDPR Pasal 4(1) — terkait dengan orang yang dapat diidentifikasi).',
       scanError: 'Pemindaian tidak tersedia',
+      voidLegacy:
+        '“Terima semua” yang lama dibuat sebelum penyematan konten dan tidak menyembunyikan apa pun — temuannya ditandai lagi di bawah. Terima ulang agar permanen.',
+      voidEdited:
+        'Konten berubah sejak “Terima semua” untuk seluruh konsep — penerimaan itu tidak lagi cocok. Terima ulang agar permanen.',
       type: {
         PERSON: 'Nama orang',
         LOCATION: 'Lokasi',
@@ -3386,6 +3469,15 @@ export default {
       suggestingElapsed: 'Curating… {s}s',
       suggestEmpty: 'LLM tidak mengembalikan tag. Coba lagi setelah korpus bertambah.',
       suggestCoverage: 'Diturunkan dari {sampled} dari {total} konsep, pada {labels} label hierarki pengetahuan.',
+      suggestValidationSkipped: '{count} tag dilewati',
+      suggestValidationReasonTruncated: 'cuplikan dipotong',
+      suggestValidationReasonBudget: 'anggaran waktu validasi habis',
+      suggestValidationReasonPartial: 'jawaban tidak lengkap',
+      suggestValidationReasonParse: 'jawaban tidak terbaca',
+      suggestValidationReasonError: 'kesalahan validasi',
+      suggestValidationReasonWindowTooSmall: 'jendela model terlalu kecil untuk sampel',
+      suggestValidationReasonWindowUnknown: 'jendela konteks model tidak diketahui',
+      suggestValidationIssues: 'Validasi menandai masalah pada tag yang disarankan — tinjau sebelum menyimpan.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'Saran LLM — hapus untuk menutupnya.',
       removeTag: 'Remove tag',
@@ -3776,6 +3868,7 @@ export default {
         addTag: 'Tambahkan ke tag terlarang',
         suggestNone:
           'Tidak ada tag terlarang yang disarankan — tinjau kueri terhadap cakupan yang dinyatakan secara manual.',
+        explainNone: 'Penjelasan berjalan dan tidak mengusulkan tag terlarang untuk kueri ini.',
         added: 'Ditambahkan ke tag terlarang — bangun ulang head untuk menerapkannya.',
         rebuildRerun: 'Bangun ulang head & jalankan ulang',
         savingTag: 'Menyimpan tag terlarang…',
@@ -3953,6 +4046,7 @@ export default {
         deleteCancel: 'Batal',
         unnamedFallback: 'suite tanpa nama',
         bindingOpen: 'Dibuat untuk deployment — tanpa konteks evaluasi',
+        batchEmpty: 'Penjelasan berjalan dan tidak memberikan saran untuk run suite ini.',
         binding: 'Diukur atas “{name}” (v{version} · {repos} repositori)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -3981,6 +4075,8 @@ export default {
         generateTimeout: 'Suite terlalu lama — mungkin muncul di suite tersimpan; periksa lagi dalam satu menit.',
         probe: 'Uji korpus gagal',
         suiteDelete: 'Tidak dapat menghapus suite',
+        runTimeout:
+          'Run ini memakan waktu tidak biasanya panjang — ia berlanjut di sisi server dan akan muncul di riwayat run; buka kembali suite ini sebentar lagi.',
         noFrontmatter:
           'Repositori ini belum punya tag head — buat tag di panel Frontmatter (atau gunakan Sarankan tag), lalu buat suite.'
       },
@@ -4013,7 +4109,8 @@ export default {
         rowActionsTitle: 'Pembalikan berbasis korpus — korpus menjawab "negatif" ini: ubah menjadi positif',
         flipToPositive: 'Ubah ke positif',
         ungroundedNote:
-          '{n} negatif gagal tanpa dukungan korpus dan tanpa tag pengungkit yang aman — repositori pesaing haruslah yang menang.'
+          '{n} negatif gagal tanpa dukungan korpus dan tanpa tag pengungkit yang aman — repositori pesaing haruslah yang menang.',
+        none: 'Advisor berjalan dan tidak merekomendasikan perubahan tag untuk run terbaru.'
       },
       probe: {
         answerable: 'bisa dijawab',

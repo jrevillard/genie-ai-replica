@@ -18,19 +18,26 @@
 // Exclusivity (D-G): the worker is the ONLY writer of index_status
 // 'indexed'|'failed' on okf_concepts_meta (2.9.1 writes 'parsed' only).
 
+const os = require('node:os');
+const nodeCrypto = require('node:crypto');
 const { aql, literal } = require('arangojs/aql');
-const { stringify } = require('../composition').safeFrontmatter;
+const { stringify } = require('../../../services/safe-frontmatter');
 const { parsePositiveInt } = require('../../../shared-lib/validation-utils');
+// The dataprep ingest-already-running classifier — the ONE canonical copy
+// (doc-repo's ingest path consumes the same; a producer contract change is
+// one edit). Any other 409 fails CLOSED onto this worker's error path (#1259).
+const { isIngestAlreadyRunning } = require('../../../shared-lib/dataprep-ingest-contract');
+const { isDataprepTaskAlive } = require('../../../shared-lib/dataprep-task-status');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { logger } = require('../../../shared-lib/logger');
 const { withSpan } = require('../../../shared-lib/tracing');
 const { getMeter } = require('../../../shared-lib/metrics');
-const auditService = require('../composition').auditService;
-const { authedAxios } = require('../composition').serviceToken;
-const conceptMetaService = require('../composition').conceptMetaService;
+const auditService = require('../../../services/audit-service');
+const { authedAxios } = require('../../../services/service-token');
+const conceptMetaService = require('../../../services/concept-meta-service');
 const config = require('../config');
-const graphLifecycle = require('../composition').graphLifecycleService;
-const { isArangoConflict, isConnectionError } = require('../composition').arangoErrors;
+const graphLifecycle = require('../../../services/graph-lifecycle-service');
+const { isArangoConflict, isConnectionError } = require('../../../services/arango-errors');
 const { withKeyedGate } = require('../../domain/import/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
 
 const DEFAULT_INTERVAL_MS = 15000;
@@ -209,25 +216,35 @@ function rowStaleCutoffAql(row) {
       `CEIL(LENGTH(${row}.body) / ${CHUNK_SIZE_ESTIMATE_CHARS})) * ${windowMsPerChunk()} * 1.5)])])`
   );
 }
+/** The LOST-LEASE test, stated once: a row whose claim field is null was
+ * never claimed, and a row whose claim is older than the row's own stale
+ * window lost the lease. This is the definition the HA posture rests on —
+ * every non-claiming writer composes it instead of restating it, so the
+ * halves (the == null catch for never-claimed rows, the window expiry)
+ * cannot drift apart across the reaper, the sweeps and the claims.
+ * The cutoff rides through `.toAQL()` on purpose: arangojs's AqlLiteral
+ * has NO toString — a plain template literal would stringify it as
+ * "[object Object]" and parse-error every writer this composes into
+ * (an AqlLiteral only degrades to raw text inside an `aql` tag, and
+ * this composition happens OUTSIDE one). */
+function leaseLostAql(row) {
+  return literal(
+    `${row}.worker_claimed_at == null OR DATE_TIMESTAMP(${row}.worker_claimed_at) < ${rowStaleCutoffAql(row).toAQL()}`
+  );
+}
 /** §5.9 liveness probe — is dataprep actively running this fileId's
  * ingestion task? False on ANY failure (dead/unknown/transport = safe to
  * reclaim: the kick path re-parks under §5.5 when dataprep is unreachable). */
 async function dataprepTaskAlive(fileId) {
-  try {
-    const probe = await authedAxios.post(
-      `${config.dataprep.url}/v1/dataprep/task_status`,
-      { fileId },
-      { timeout: 10000 }
-    );
-    return !!(probe.data && probe.data.alive);
-  } catch (err) {
-    logger.warn('Ingest worker: task liveness probe failed — treating task as dead', {
-      file_id: fileId,
-      error: err.message
-    });
-    return false;
-  }
+  return isDataprepTaskAlive(authedAxios, config.dataprep.url, fileId, {
+    onError: (err) =>
+      logger.warn('Ingest worker: task liveness probe failed — treating task as dead', {
+        file_id: fileId,
+        error: err.message
+      })
+  });
 }
+
 /** REVIEW FIX #5: the stuck-parsed reaper's claim-age grace must cover the
  * LONGEST legitimate in-flight wait — in adaptive mode that is the max
  * window (6 h), not the flat 1 h, or live chunk-heavy concepts get
@@ -272,6 +289,11 @@ const CLAIM_KEEP_FIELDS = [
   // stale reclaim — the dataprep-liveness probe the FIFO lane honours,
   // exactly like the fair lane (which reads the full row).
   'worker_claimed_at',
+  // The lease OWNER (ADR agentic-017 D7): which replica holds the claim.
+  // The claim value alone cannot say that — two replicas can stamp the same
+  // millisecond, and a released row re-stamped in that millisecond would
+  // make the old owner's CAS match the NEW owner's claim.
+  'worker_claimed_by',
   'frontmatter',
   'body',
   'ingest_labels',
@@ -283,6 +305,31 @@ const CLAIM_KEEP_FIELDS = [
   'ingest_attempts',
   'next_attempt_after'
 ];
+
+/**
+ * THE LEASE (ADR agentic-017 D7 — "replica id + claim nonce").
+ *
+ * The drain claim is a lease: the row carries WHO holds it, and every write
+ * that releases or re-queues it is CONDITIONAL on still holding it. A lost
+ * lease aborts the run — the worker never continues on a stolen slot, never
+ * clears a foreign claim, never re-queues a row another replica is draining.
+ *
+ * Before the lease, the claim was a bare timestamp: the release writes were
+ * unconditional, so a lane whose claim had gone stale (and been taken over
+ * by another replica) still cleared the row and re-queued it — the new
+ * owner's work was wiped underneath it.
+ *
+ * The lease's EXPIRY is the row's own window (rowStaleCutoffAql — sized to
+ * the concept, not to the fleet), so it needs no renewal: the window is
+ * exactly the time the owner may hold the row. The owner token is what the
+ * writes are conditioned on.
+ */
+const WORKER_INSTANCE = () => `${os.hostname()}:${process.pid}`;
+
+/** One lease token per claim: the replica + a nonce unique to THIS claim. */
+function newLeaseToken() {
+  return { instance: WORKER_INSTANCE(), nonce: nodeCrypto.randomUUID() };
+}
 
 /** Oldest concept awaiting chunking: an okf_concepts_meta row at
  * index_status='parsed' (the orchestrator left it parsed; 'rejected' concepts
@@ -338,7 +385,7 @@ async function claimNextJob(db) {
       // An EMPTY-STRING claim also falls through here: DATE_TIMESTAMP('')
       // returns null and AQL orders null before numbers, so the staleness
       // comparison is true — the same reason the reaper guards != ''.
-      FILTER m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < ${rowStaleCutoffAql('m')}
+      FILTER ${leaseLostAql('m')}
       // Kick-backoff gate (spec #1020 §5.5): a row parked by a 5xx backoff is
       // not claimable until its next_attempt_after. Inert until the first
       // backoff write (all rows have the field null/absent).
@@ -365,7 +412,12 @@ async function claimNextJob(db) {
   // load-bearing) — _stampClaim returns the SERVER-stamped
   // worker_claimed_at, and the job must carry exactly that value: the 429
   // unclaim CASes on it.
-  const stampedClaim = await _stampClaim(db, rows[0].repo_id, rows[0].concept_id, rows[0].worker_claimed_at);
+  // The LEASE token is minted here (replica + claim nonce) and stamped with
+  // the claim: every write that releases or re-queues the row is
+  // conditional on this token, so a lane whose lease was taken over cannot
+  // clear the new owner's claim (ADR agentic-017 D7).
+  const owner = newLeaseToken();
+  const stampedClaim = await _stampClaim(db, rows[0].repo_id, rows[0].concept_id, rows[0].worker_claimed_at, owner);
   if (!stampedClaim) {
     logger.warn('Ingest worker: claim stamp failed — row NOT claimed this cycle', {
       repo_id: rows[0].repo_id,
@@ -378,8 +430,11 @@ async function claimNextJob(db) {
   // comes from the stamp's own RETURN (not from the read + 1): another
   // writer can reset the counter between the read and the stamp, and a
   // mirrored guess would put the backoff exponent out of step.
+  // The LEASE OWNER rides along: the release writes below are conditional
+  // on it, so the job must carry the exact token the stamp wrote.
   return Object.assign({}, rows[0], {
     worker_claimed_at: stampedClaim.claim,
+    worker_claimed_by: owner,
     ingest_attempts: stampedClaim.attempts
   });
 }
@@ -393,8 +448,22 @@ async function claimNextJob(db) {
  * CAS, or a write error that survived the connection retry) — the caller
  * then treats the row as NOT claimed, so every RETURNED job carries its
  * counted attempt and _unclaimAttempt can only ever un-count a real stamp.
+ *
+ * The stamp also writes the LEASE OWNER (the replica + the claim nonce):
+ * the claim is not a bare timestamp any more, so the release writes can be
+ * conditional on still holding it (ADR agentic-017 D7).
  */
-async function _stampClaim(db, repoId, conceptId, priorClaimedAt) {
+async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
+  if (!owner || !owner.nonce) {
+    // Fail CLOSED: a claim without a lease token cannot be released safely
+    // (every release write is conditional on the token), so the row stays
+    // unclaimed rather than becoming a claim nobody may release.
+    logger.error('Ingest worker: claim stamp refused — no lease token', {
+      repo_id: repoId,
+      concept_id: conceptId
+    });
+    return null;
+  }
   // The arangojs aql tag DROPS an undefined bind (the query text loses the
   // placeholder and the server sees a syntax error) — a never-claimed row
   // has NO worker_claimed_at attribute, so KEEP omits it and the raw value
@@ -415,6 +484,7 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt) {
           FILTER m.worker_claimed_at == ${priorClaim}
           UPDATE m WITH {
             worker_claimed_at: DATE_ISO8601(DATE_NOW()),
+            worker_claimed_by: { instance: ${owner.instance}, nonce: ${owner.nonce} },
             ingest_attempts: (m.ingest_attempts == null ? 0 : m.ingest_attempts) + 1
           } IN okf_concepts_meta
           RETURN { claim: NEW.worker_claimed_at, attempts: NEW.ingest_attempts }
@@ -481,6 +551,431 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt) {
 }
 
 /**
+ * The legacy-claim probe with its failure handling, shared by both CAS-miss
+ * sites (the release and the 429 un-count): both CAS on the nonce, and a
+ * miss against a claim that never carried one is the same rolling-upgrade
+ * window on both (#2932). True when the row's CURRENT claim predates the
+ * lease-token scheme: `worker_claimed_at` carries but the claim carries no
+ * nonce (the pre-lease shape — AQL attribute access on a null or scalar
+ * yields null — or any claim written without one).
+ *
+ * The probe is a SECOND read: the row can change between the CAS miss and
+ * the probe (a stale-cutoff re-arm, another replica's fresh claim), so the
+ * answer is the wording's evidence, not a transactional fact — the release
+ * and the un-count stay decided by the CAS alone. A probe that cannot run
+ * is named — never silently — and answers null; the release caller turns
+ * that into its own 'probe_failed' state (the refusal keeps NO cause it
+ * cannot back, #2949), the un-count keeps its default line (its hedge warn
+ * carries the uncertainty).
+ *
+ * @param {object} db
+ * @param {string} repoId
+ * @param {string} conceptId
+ * @param {string} fallbackWording the tail of the probe-failure warn, naming
+ *   THIS path's conservative answer ('the refusal is answered with an
+ *   unknown cause' / 'the miss is answered as released/reclaimed')
+ * @returns {Promise<boolean|null>} true when a nonce-less (pre-lease) claim
+ *   holds the row; false when it does not; null when the probe could not
+ *   run
+ */
+async function _probeLegacyClaim(db, repoId, conceptId, fallbackWording) {
+  try {
+    const probe = await (
+      await db.query(aql`
+      FOR m IN okf_concepts_meta
+        FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
+        FILTER m.worker_claimed_at != null AND m.worker_claimed_by.nonce == null
+        LIMIT 1
+        RETURN 1
+    `)
+    ).all();
+    return probe.length > 0;
+  } catch (probeError) {
+    logger.warn(`Ingest worker: the legacy-claim probe failed — ${fallbackWording}`, {
+      repo_id: repoId,
+      concept_id: conceptId,
+      error: probeError && probeError.message
+    });
+    return null;
+  }
+}
+
+/**
+ * Release the claim on a row — CONDITIONAL on still holding the lease
+ * (ADR agentic-017 D7: "a lost lease aborts the run — never continue on a
+ * stolen slot").
+ *
+ * Before the lease this write was unconditional: a lane whose claim had gone
+ * stale (and had been taken over by another replica) still cleared the row
+ * and re-queued it — the new owner's work was wiped underneath it, and the
+ * two replicas then ingested the same concept. The write now matches only
+ * the row that still carries THIS lane's token.
+ *
+ * WHY THE RAW AQL AND NOT conceptMetaService.upsertConceptMeta: the upsert
+ * is a read-then-update (find the doc, then patch it) and cannot express
+ * the ownership condition — the check and the write would be two steps with
+ * a window between them. The one protection the upsert carries that this
+ * write needs is the "never demote an INDEXED row to parsed" rule; the only
+ * release that touches index_status is the re-index retry, and it states the
+ * status it demotes (requireIndexStatus) — a row that was re-ingested in the
+ * meantime is left alone.
+ *
+ * The patch rides as a BIND PARAMETER (not an inlined literal): the values
+ * are the caller's fields (an upstream error message among them), and one
+ * query text per distinct message would fill the plan cache with one-off
+ * statements. The fixed fields — and updated_at, which the DB clock stamps,
+ * following this file's own rule for its clocks — are MERGED in as an AQL
+ * expression, and they come LAST: AQL's MERGE merges later arguments OVER
+ * earlier ones, so a patch key can never undo the claim clear.
+ *
+ * @param {object} db
+ * @param {string} repoId
+ * @param {string} conceptId
+ * @param {{instance: string, nonce: string}} owner  the lease token
+ * @param {object} [patch]  extra attributes written with the release
+ * @param {object} [opts]
+ * @param {string} [opts.requireIndexStatus]  release only when the row still
+ *   carries this index_status (the re-index retry demotes a 'failed' row back
+ *   to 'parsed' — a row re-ingested meanwhile must not be demoted)
+ * @returns {Promise<ReleaseState>} 'landed' when the write
+ *   landed (the lease was still ours), 'refused' when the CAS matched no row
+ *   (the cause is NOT attributable from this path — the lease was lost, the
+ *   claim was cleared, the row was re-ingested, or the row is gone),
+ *   'probe_failed' when the CAS matched no row AND the legacy probe could
+ *   not run (the cause is unknown — #2949), 'legacy' when
+ *   the CAS matched no row but the row's claim predates the lease-token
+ *   scheme (a LEGACY pre-lease claim — no replica took the row; it re-arms
+ *   at the stale cutoff), 'no_match' when the CAS carried the index-status
+ *   filter and matched no row (the cause is UNATTRIBUTABLE — the lease was
+ *   lost, the row was re-ingested with its claim still ours, or the row is
+ *   gone), 'no_token' when the release was never attempted at all (no lease
+ *   token: nothing was written and nothing was lost)
+ */
+async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}) {
+  const nonce = owner && owner.nonce;
+  if (!nonce) {
+    // Fail CLOSED: without the token the write cannot be expressed, and an
+    // unguarded write could clear a foreign claim. This is NOT a lost lease:
+    // the write was never attempted, so nothing was written and nothing was
+    // lost — the caller says so instead of claiming a lease loss (#2632).
+    logger.error('Ingest worker: claim release refused — no lease token', {
+      repo_id: repoId,
+      concept_id: conceptId
+    });
+    return 'no_token';
+  }
+  const requiredStatus = opts.requireIndexStatus == null ? null : opts.requireIndexStatus;
+  const rows = await (
+    await db.query(aql`
+    FOR m IN okf_concepts_meta
+      FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
+      FILTER m.worker_claimed_by != null AND m.worker_claimed_by.nonce == ${nonce}
+      FILTER ${requiredStatus} == null OR m.index_status == ${requiredStatus}
+      UPDATE m WITH MERGE(${patch}, { worker_claimed_at: null, worker_claimed_by: null, updated_at: DATE_ISO8601(DATE_NOW()) }) IN okf_concepts_meta
+      RETURN OLD._key
+  `)
+  ).all();
+  if (!rows.length) {
+    // The CAS matched no row. Before answering the miss, look at what the
+    // row carries NOW: a row claimed by the pre-lease code carries
+    // worker_claimed_at without a nonce, so this lease-conditional release
+    // could never have matched it. That is a LEGACY claim — no replica took
+    // the row, and it re-arms at the stale cutoff (#2932). The row is NOT
+    // released: the pre-lease claimer may still be draining it, and only
+    // the stale cutoff knows the claimer is gone.
+    // The fallback wording names the answer the CALLER falls back to: the
+    // filtered release (#2945) answers no_match — never a lost lease — so
+    // its hedge says so, and the nonce-only release answers an unknown
+    // cause (#2949).
+    const legacy = await _probeLegacyClaim(
+      db,
+      repoId,
+      conceptId,
+      requiredStatus != null
+        ? 'the miss is answered as unattributable'
+        : 'the refusal is answered with an unknown cause'
+    );
+    if (legacy === null && requiredStatus == null) {
+      // The probe could not run: its hedge warn is already logged. The
+      // definite miss wording needs evidence this path does not have — the
+      // refusal keeps NO cause here, least of all a takeover (#2949). The
+      // filtered release keeps #2945's own answer below: no_match is
+      // unattributable by design, and the probe adds nothing it needs.
+      return 'probe_failed';
+    }
+    if (legacy) {
+      logger.warn(
+        'Ingest worker: claim release refused — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff',
+        {
+          repo_id: repoId,
+          concept_id: conceptId
+        }
+      );
+      return 'legacy';
+    }
+    if (requiredStatus != null) {
+      // The CAS carries the index-status filter, so the miss is
+      // UNATTRIBUTABLE: the lease was lost, the row was re-ingested (its
+      // claim is still OURS — the re-index retry must not demote it), or
+      // the row is gone (a bundle retract deletes meta rows). Name the
+      // miss and those causes; never a replica takeover (#2945). The
+      // causes are the table's own — the warn derives from it, so the
+      // surfaces cannot drift.
+      logger.warn(`Ingest worker: claim release refused — ${RELEASE_STATES.no_match.reason}`, {
+        repo_id: repoId,
+        concept_id: conceptId
+      });
+      return 'no_match';
+    }
+    logger.warn(`Ingest worker: claim release refused — ${RELEASE_STATES.refused.reason}`, {
+      repo_id: repoId,
+      concept_id: conceptId
+    });
+    return 'refused';
+  }
+  return 'landed';
+}
+
+/**
+ * The release-state union, named once: every JSDoc below reads this typedef,
+ * so a new state is one edit here instead of one per signature.
+ *
+ * @typedef {'landed'|'refused'|'probe_failed'|'no_match'|'legacy'|'unknown'|'no_token'} ReleaseState
+ */
+
+/**
+ * The release states, in words, once: the operator-facing outcome (the
+ * bundle ingestion log's row) and the container log's short reason share
+ * this table, so the two surfaces cannot drift when the enum grows.
+ *
+ * A CAS miss has more than one cause the release path cannot attribute: the
+ * lease was lost to another replica, the claim was cleared (a stale-cutoff
+ * re-arm), the row was re-ingested, or the row is gone (a bundle retract
+ * deletes the meta row outright). The REFUSED wording names the miss and
+ * those causes — never a takeover as fact (#2950). A NO-MATCH release also
+ * matched no row, but its CAS carries the index-status filter — the miss may
+ * be a re-ingested row whose claim is still ours, or a row a bundle retract
+ * deleted — so it names the miss instead of attributing a cause (#2945). A
+ * PROBE-FAILED release could not gather even the legacy-claim evidence: the
+ * probe could not run, so the cause is unknown (#2949). A release with NO
+ * TOKEN was never attempted: nothing was written and nothing was lost
+ * (#2632). An UNEXECUTABLE release (the query threw) leaves the write state
+ * unknown; the dataprep failure that triggered the cycle is NOT the cause of
+ * a failed release, and the log must not blame it for one. The LEGACY answer
+ * is the probe's finding AS OF ITS READ: between the CAS miss and the probe
+ * a new-lease replica may have taken the row, so the persisted outcome words
+ * it as of the probe, never as a fact about who drains the row now.
+ */
+const RELEASE_STATES = {
+  landed: { outcome: '', reason: '' },
+  refused: {
+    outcome:
+      'the release was refused (the CAS matched no row — the lease was lost, the claim was cleared, the row was re-ingested, or the row is gone)',
+    reason:
+      'the CAS matched no row — the lease was lost, the claim was cleared, the row was re-ingested, or the row is gone'
+  },
+  probe_failed: {
+    outcome: 'the release was refused (the legacy-claim probe could not run — the cause is unknown)',
+    reason: 'the legacy-claim probe could not run — the cause is unknown'
+  },
+  legacy: {
+    outcome:
+      'the release was refused (a legacy pre-lease claim held the row at the probe — it re-arms at the stale cutoff)',
+    reason: 'a legacy pre-lease claim holds the row, it re-arms at the stale cutoff'
+  },
+  no_match: {
+    outcome:
+      'the release was refused (the CAS matched no row — the lease was lost, the row was re-ingested, or the row is gone)',
+    reason: 'the CAS matched no row — the lease was lost, the row was re-ingested, or the row is gone'
+  },
+  unknown: {
+    outcome: 'the claim release could not be executed (the write state is unknown)',
+    // #2598 — an unexecutable release is not a lost lease: the row's owner
+    // is unknown, not another replica. The deferral sites' parenthetical
+    // says so instead of claiming a takeover nobody observed.
+    reason: 'the write state is unknown'
+  },
+  no_token: {
+    outcome: 'the claim release could not be attempted (no lease token — the write was never attempted)',
+    reason: 'no lease token — the release was never attempted'
+  }
+};
+
+/**
+ * What the release did, in the operator-facing words.
+ * @param {ReleaseState} release
+ * @returns {string} the outcome (empty when the release landed)
+ */
+function releaseOutcome(release) {
+  return RELEASE_STATES[release].outcome;
+}
+
+/**
+ * WHY a release did not land — the parenthetical the container log states.
+ * @param {ReleaseState} release
+ * @returns {string} the reason (empty when the release landed)
+ */
+function releaseLossReason(release) {
+  return RELEASE_STATES[release].reason;
+}
+
+/**
+ * The LOSS-CLASS buckets, stated ONCE: the counter bucket a release state
+ * maps to at EVERY site that counts it — one release state, one dashboard
+ * bucket (#2956). Both consumers (deferralBucket below, _releaseAndCount)
+ * read this map, so a new release state threads its bucket in one place.
+ *
+ * The names name what HAPPENED, not an attributed cause: a REFUSED release
+ * matched no row, and the miss's causes are wider than a lost lease (the
+ * claim was cleared by a stale-cutoff re-arm, the row was re-ingested, a
+ * bundle retract deleted it) — 'lease_lost' claimed one cause as the fact
+ * and filed retracts and re-arms as lease losses on the dashboards
+ * (#2956). A PROBE-FAILED release is a miss whose cause is unknown (the
+ * legacy probe could not run) — one bucket at both sites, instead of the
+ * cycle's outcome here and 'lease_lost' there. An UNKNOWN release (the
+ * query threw) never executed — its owner is unknown, not another replica
+ * (#2598). LEGACY keeps its own bucket (#2932).
+ *
+ * The two sites keep their own rules only for the states that are NOT loss
+ * classes: a LANDED release and a NO-TOKEN one (never attempted — its own
+ * bucket per site), and _releaseAndCount's catch (an unexecutable release
+ * keeps the cycle's own outcome there). A state absent from the map falls
+ * to each site's default ('release_unknown' in deferralBucket — an
+ * unmapped state claims no cause; the cycle's own outcome in
+ * _releaseAndCount). The one KNOWN unmapped loss-class state is NO-MATCH:
+ * only the re-index reset's release carries the index-status filter, no
+ * deferral site does, and the reset counts the miss under its cycle's own
+ * outcome — a deliberate site divergence (the miss is the failure's own
+ * shape there), not an oversight; give no_match a row if a second site
+ * ever reaches it.
+ */
+const RELEASE_LOSS_BUCKETS = {
+  refused: 'release_refused',
+  probe_failed: 'release_probe_failed',
+  legacy: 'legacy_claim',
+  unknown: 'release_unknown'
+};
+
+/**
+ * The counter bucket for a DEFERRAL site whose release did not land.
+ *
+ * A REFUSED release matched no row — the defer did not land, whatever the
+ * cause (see RELEASE_STATES): the miss is the fact, and the site's own
+ * bucket would hide it. A release with
+ * NO lease token was never attempted: nothing was written, no lease was
+ * lost, and the defer did NOT land either — so it gets its own bucket
+ * rather than the site's (which means "the park landed") and rather than
+ * 'lease_lost' (which would claim a loss that never happened) (#2632). A
+ * release blocked by a LEGACY pre-lease claim did make its attempt on a row
+ * nobody took: no lease was lost either, and the row re-arms at the stale
+ * cutoff — its own bucket, for the same reason (#2932).
+ *
+ * An UNEXECUTABLE release (the query threw) has an unknown write state —
+ * the row's owner is unknown, not another replica: its own bucket, never a
+ * lost lease (#2598). A PROBE-FAILED release is a miss whose cause is
+ * unknown — the same bucket here and at the drain's error sites (#2956). A
+ * NO-MATCH release never reaches this table: only the re-index reset's
+ * release carries the index-status filter, and no deferral site does. An
+ * unmapped state (no_match included, should it ever arrive) falls to
+ * 'release_unknown' — an unattributable bucket, never a claimed cause.
+ *
+ * @param {ReleaseState} release
+ * @param {string} ownBucket the site's own bucket ('deferred' / 'deferred_live')
+ * @returns {string} the bucket the cycle is counted under
+ */
+function deferralBucket(release, ownBucket) {
+  if (release === 'no_token') return 'release_not_attempted';
+  if (release === 'landed') return ownBucket;
+  return RELEASE_LOSS_BUCKETS[release] || 'release_unknown';
+}
+
+/**
+ * Release a DEFERRAL site's claim, COUNT the cycle under what the release
+ * really did, and answer whether the defer landed.
+ *
+ * One shape for the deferral sites: a throwing release leaves the write's
+ * state unknown, and the counter states what HAPPENED (see deferralBucket) —
+ * a refused release did not defer the row, a token-less one was never
+ * attempted, and counting either as the site's own bucket would hide it.
+ *
+ * The patch also UN-COUNTS the claim-stamped attempt: a defer consumed NO
+ * kick, and the poison-pill reaper (>= OKF_INGEST_WORKER_MAX_CLAIMS real
+ * attempts) must not dead-letter a healthy row deferred cycle after cycle
+ * while its ingest is running. job.ingest_attempts is the POST-stamp value
+ * (both claim strategies stamp before the job is returned), floored at 0;
+ * the write rides the lease-token CAS, so it lands only while the row still
+ * carries this lane's claim — on a refused release nothing is written and
+ * the count is left to the owner that took the row.
+ *
+ * @param {object} db
+ * @param {object} job the claimed row (its lease token is the release's CAS)
+ * @param {string} conceptId
+ * @param {object} patch the defer's patch (the attempt un-count is added here)
+ * @param {string} ownBucket the site's bucket when the defer LANDED
+ * @returns {Promise<{release: ReleaseState, landed: boolean}>}
+ */
+async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
+  let release = 'unknown'; // a throwing release leaves the write's state unknown
+  try {
+    release = await _releaseClaim(
+      db,
+      job.repo_id,
+      conceptId,
+      job.worker_claimed_by,
+      // The 429 path's _unclaimAttempt decrements the same way.
+      { ...patch, ingest_attempts: Math.max((job.ingest_attempts || 1) - 1, 0) }
+    );
+  } catch {
+    /* best-effort */
+  }
+  recordJob(deferralBucket(release, ownBucket), job.repo_id);
+  return { release, landed: release === 'landed' };
+}
+
+/**
+ * Release the claim and COUNT the cycle under the outcome it really had.
+ *
+ * The counter states what HAPPENED, like the log: a REFUSED release (the
+ * CAS matched no row) did not do what the cycle
+ * was about to record, and counting it as that would hide the loss. Its
+ * bucket names the MISS ('release_refused') — the miss's causes are wider
+ * than a lost lease (#2956). A PROBE-FAILED release is a miss whose cause
+ * is unknown: the same bucket the deferral sites count it under, instead
+ * of the cycle's outcome here and 'lease_lost' there (#2956). A release
+ * that could not be EXECUTED (an ArangoDB outage — the query threw)
+ * leaves the write's state UNKNOWN: that is not a lost lease, and counting
+ * it as one would mask the outage as a lease loss. A release with NO lease
+ * token was never attempted at all: no lease was lost and no write
+ * happened, so counting it as a loss would claim a lease loss that never
+ * occurred (#2632). The cycle keeps its own outcome in both of those cases.
+ *
+ * @param {object} db
+ * @param {string} repoId
+ * @param {string} conceptId
+ * @param {{instance: string, nonce: string}} owner the lease token
+ * @param {string} outcome the cycle's own outcome bucket
+ * @param {object} [patch] the release's patch
+ * @returns {Promise<ReleaseState>} what the release did
+ */
+async function _releaseAndCount(db, repoId, conceptId, owner, outcome, patch = {}) {
+  try {
+    const release = await _releaseClaim(db, repoId, conceptId, owner, patch);
+    recordJob(RELEASE_LOSS_BUCKETS[release] || outcome, repoId);
+    return release;
+  } catch (err) {
+    // The write's state is unknown (an outage) — the cycle keeps its outcome.
+    // The failure is NOT swallowed: every drain failure reaches the log.
+    logger.error('Ingest worker: the claim release could not be executed (the write state is unknown)', {
+      repo_id: repoId,
+      concept_id: conceptId,
+      error: err && err.message
+    });
+    recordJob(outcome, repoId);
+    return 'unknown';
+  }
+}
+
+/**
  * The claim stamp counted the attempt, but the kick was REFUSED (dataprep
  * 429) — no ingest work happened. Un-count it while clearing the claim, so
  * the poison-pill reaper (>= OKF_INGEST_WORKER_MAX_CLAIMS REAL attempts)
@@ -495,14 +990,21 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt) {
  * ONLY when the CAS matches (the row still carries this lane's claim). On a
  * CAS miss the claim is already gone and the counter may keep the +1 (a
  * writer that releases a claim without resetting the counter does not
- * reconcile it).
+ * reconcile it) — with the release-side legacy exception: a miss can also
+ * mean a nonce-less pre-lease claim still holds the row, which no
+ * lease-conditional un-count can ever match (see _releaseClaim's probe).
+ *
+ * The CAS carries the LEASE TOKEN as well as the claim value: the claim
+ * value alone cannot tell two replicas apart — a released row re-stamped in
+ * the same millisecond carries the SAME timestamp, and the old owner's
+ * un-count would then clear the new owner's claim (ADR agentic-017 D7).
  */
-async function _unclaimAttempt(db, repoId, conceptId, claimedAt) {
+async function _unclaimAttempt(db, repoId, conceptId, claimedAt, owner) {
   // The one invariant the JSDoc above does not carry: a CAS match on NOTHING
   // is a designed outcome (the claim was reset/reclaimed), which is why both
   // retryable classes are safe — a losing write can never clear a foreign
   // claim or double-decrement.
-  if (claimedAt == null) {
+  if (claimedAt == null || !owner || !owner.nonce) {
     // Fail CLOSED: without the stamped claim value the CAS cannot be
     // expressed, and an unguarded write could clear a foreign claim (the
     // graph-missing reset requeues rows while lanes hold fresh claims).
@@ -520,8 +1022,10 @@ async function _unclaimAttempt(db, repoId, conceptId, claimedAt) {
         FOR m IN okf_concepts_meta
           FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
           FILTER m.worker_claimed_at == ${claimedAt}
+          FILTER m.worker_claimed_by != null AND m.worker_claimed_by.nonce == ${owner.nonce}
           UPDATE m WITH {
             worker_claimed_at: null,
+            worker_claimed_by: null,
             // AQL's MAX takes ONE array argument — MAX(a, b) is a parse
             // error, not a two-argument maximum.
             ingest_attempts: MAX([(m.ingest_attempts == null ? 0 : m.ingest_attempts) - 1, 0])
@@ -532,11 +1036,24 @@ async function _unclaimAttempt(db, repoId, conceptId, claimedAt) {
       );
       if ((await result.all()).length === 0) {
         // Designed outcome (see above) — surfaced so a strategy that ever
-        // returns a stale claim value is visible at once.
-        logger.warn('Ingest worker: 429 unclaim matched nothing — claim already released/reclaimed', {
-          repo_id: repoId,
-          concept_id: conceptId
-        });
+        // returns a stale claim value is visible at once. A LEGACY pre-lease
+        // claim is the same miss with a different cause: the row's claim
+        // predates the nonce scheme, so this nonce-conditional un-count
+        // could never match it — the claim is NOT gone, and the log says so
+        // instead of claiming a release that never happened (#2932).
+        // null (the probe could not run) falls to the default line on
+        // purpose: the miss is a designed outcome either way, and the
+        // probe's hedge warn above carries the uncertainty.
+        const legacy = await _probeLegacyClaim(db, repoId, conceptId, 'the miss is answered as released/reclaimed');
+        logger.warn(
+          legacy
+            ? 'Ingest worker: 429 unclaim matched nothing — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff'
+            : 'Ingest worker: 429 unclaim matched nothing — claim already released/reclaimed',
+          {
+            repo_id: repoId,
+            concept_id: conceptId
+          }
+        );
       }
       return;
     } catch (err) {
@@ -600,6 +1117,10 @@ async function _unclaimAttempt(db, repoId, conceptId, claimedAt) {
 async function claimNextJobFair(db) {
   const cap = repoIngestCap();
   const run = async () => {
+    // LEASE OWNER for this claim attempt (ADR agentic-017 D7): the fused
+    // UPDATE below stamps it with the claim, so the release writes stay
+    // conditional on still holding the row.
+    const owner = newLeaseToken();
     const rows = await (
       await db.query(aql`
       // Per-row staleness (issue #2005): each row is judged against its OWN
@@ -637,7 +1158,7 @@ async function claimNextJobFair(db) {
       LET cand = FIRST(
         FOR m IN okf_concepts_meta
           FILTER m.repo_id == pick.repo AND m.index_status == 'parsed'
-          FILTER m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < ${rowStaleCutoffAql('m')}
+          FILTER ${leaseLostAql('m')}
           FILTER m.next_attempt_after == null OR DATE_TIMESTAMP(m.next_attempt_after) <= DATE_NOW()
           SORT m.updated_at ASC
           LIMIT 1
@@ -645,9 +1166,12 @@ async function claimNextJobFair(db) {
       )
       FILTER cand != null
       // The stamp carries the DB clock; KEEP(NEW, …) puts the exact stamped
-      // value on the job — the 429 unclaim CASes on it.
+      // value on the job — the 429 unclaim CASes on it. The LEASE OWNER
+      // rides along (ADR agentic-017 D7) so the release writes can be
+      // conditional on still holding the row.
       UPDATE cand WITH {
         worker_claimed_at: DATE_ISO8601(DATE_NOW()),
+        worker_claimed_by: { instance: ${owner.instance}, nonce: ${owner.nonce} },
         ingest_attempts: (cand.ingest_attempts == null ? 0 : cand.ingest_attempts) + 1
       } IN okf_concepts_meta
       RETURN {
@@ -795,8 +1319,8 @@ async function _refreshRagIngestion(db, repoId) {
       return;
     }
     if (!repo || !repo.rag_drain_active) return; // disarmed / already settled
-    const lifecycleService = require('../composition').lifecycleService;
-    await lifecycleService._settleIngest(db, repo, { sub: 'okf-worker' });
+    const lifecycleService = require('../../../services/lifecycle-service');
+    await lifecycleService._settleIngest(repo, { sub: 'okf-worker' });
     // _settleIngest OWNS the terminal rag_ingestion record (status, finished_at,
     // failed_concepts, error — written from live counts). The legacy failed-only
     // annotation that used to run here re-patched the record from the STALE
@@ -960,7 +1484,7 @@ async function _processOneJob() {
     .document(job.repo_id)
     .catch(() => null);
   const hasProgress = !!(repoDoc && repoDoc.rag_ingestion && Number(repoDoc.rag_ingestion.concepts_done) > 0);
-  const graphMissing = !(await graphLifecycle.graphExists(expectedGraph));
+  const graphMissing = !(await graphLifecycle.graphExists(db, expectedGraph));
   if (graphMissing && hasProgress) {
     logger.warn('[INGEST-WORKER] graph missing mid-drain with recorded progress — resetting drain', {
       repo_id: job.repo_id,
@@ -996,9 +1520,16 @@ async function _processOneJob() {
       await db.query(aql`
         FOR m IN okf_concepts_meta
           FILTER m.repo_id == ${job.repo_id} AND m.graph_name == ${expectedGraph}
+          // LEASE GUARD: the reset re-queues the whole graph, but it must
+          // NOT clear a row another replica still holds a LIVE lease on —
+          // that replica is mid-drain, and clearing its claim would let a
+          // third lane take the row (ADR agentic-017 D7). A row whose lease
+          // has expired (its own window, rowStaleCutoffAql) is fair game.
+          FILTER ${leaseLostAql('m')}
           UPDATE m WITH {
             index_status: 'parsed',
             worker_claimed_at: null,
+            worker_claimed_by: null,
             ingest_attempts: 0,
             last_error: null,
             next_attempt_after: null
@@ -1037,26 +1568,30 @@ async function _processOneJob() {
   if (job.next_attempt_after && !graphMissing) {
     if (await dataprepTaskAlive(job.concept_id)) {
       const extendMs = jobWindowMs(job);
-      try {
-        await conceptMetaService.upsertConceptMeta(
-          job.repo_id,
-          { concept_id: job.concept_id, repo_id: job.repo_id },
-          {
-            patch: {
-              worker_claimed_at: null,
-              next_attempt_after: new Date(Date.now() + extendMs).toISOString()
-            }
-          }
-        );
-      } catch {
-        /* best-effort */
-      }
-      recordJob('deferred', job.repo_id);
-      logger.info('Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)', {
-        repo_id: job.repo_id,
-        concept_id: job.concept_id,
-        extend_ms: extendMs
-      });
+      // The log and the counter state what HAPPENED: a refused release (the
+      // CAS matched no row — the cause is not attributable) did not extend the
+      // park, and recording it as a defer would hide the loss. A release
+      // with NO lease token was never attempted (nothing written, nothing
+      // lost, and the park did not extend either): its own bucket, so
+      // 'deferred' keeps meaning "the park landed" (#2632).
+      const { release, landed: extended } = await _releaseDeferralAndCount(
+        db,
+        job,
+        job.concept_id,
+        { next_attempt_after: new Date(Date.now() + extendMs).toISOString() },
+        'deferred'
+      );
+      logger.info(
+        extended
+          ? 'Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)'
+          : `Ingest worker: expired park re-probed ALIVE — the defer did NOT land (${releaseLossReason(release)})`,
+        {
+          repo_id: job.repo_id,
+          concept_id: job.concept_id,
+          extend_ms: extendMs,
+          extended
+        }
+      );
       return { outcome: 'deferred', concept_id: job.concept_id };
     }
   }
@@ -1088,25 +1623,27 @@ async function _processOneJob() {
     if (job.was_stale_reclaim) {
       const alive = await dataprepTaskAlive(fileId);
       if (alive) {
-        try {
-          await conceptMetaService.upsertConceptMeta(
-            job.repo_id,
-            { concept_id: conceptId, repo_id: job.repo_id },
-            {
-              patch: {
-                worker_claimed_at: null,
-                last_worker_error: 'stale-reclaim probe: dataprep task still alive — deferred',
-                next_attempt_after: new Date(Date.now() + 60000).toISOString()
-              }
-            }
-          );
-        } catch {
-          /* best-effort */
-        }
-        logger.info('Ingest worker: stale-reclaim probe found a LIVE dataprep task — deferring', {
-          concept_id: conceptId
-        });
-        recordJob('deferred_live', job.repo_id);
+        // The counter states what HAPPENED, like the log: a refused release
+        // (the CAS matched no row) did not defer this row — the cause is not
+        // attributable — and counting it as a defer would hide the loss. A release
+        // with NO lease token was never attempted (nothing written, nothing
+        // lost, and the row was not deferred): its own bucket (#2632).
+        const { release, landed: parked } = await _releaseDeferralAndCount(
+          db,
+          job,
+          conceptId,
+          {
+            last_worker_error: 'stale-reclaim probe: dataprep task still alive — deferred',
+            next_attempt_after: new Date(Date.now() + 60000).toISOString()
+          },
+          'deferred_live'
+        );
+        logger.info(
+          parked
+            ? 'Ingest worker: stale-reclaim probe found a LIVE dataprep task — deferring'
+            : `Ingest worker: stale-reclaim probe found a LIVE dataprep task — the defer did NOT land (${releaseLossReason(release)})`,
+          { concept_id: conceptId, parked }
+        );
         return { outcome: 'deferred_live', concept_id: conceptId };
       }
     }
@@ -1138,7 +1675,12 @@ async function _processOneJob() {
       }
     } catch (err) {
       const intent = job.last_good_index_at ? 're-index retract' : 'pre-POST retract';
-      logger.warn(`Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}`);
+      // The failure reaches the operator surfaces FIRST: the release attempt
+      // can stall on an ArangoDB outage, and the drain's directive is that
+      // EVERY failure reaches the log — it must not wait behind the release.
+      logger.warn(`Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}`, {
+        concept_id: conceptId
+      });
       writeBundleIngestionLog(
         job.repo_id,
         conceptId,
@@ -1146,22 +1688,16 @@ async function _processOneJob() {
         'System',
         `${intent} failed (aborting cycle, will retry): ` + err.message
       );
-      try {
-        await conceptMetaService.upsertConceptMeta(
-          job.repo_id,
-          { concept_id: conceptId, repo_id: job.repo_id },
-          {
-            patch: {
-              worker_claimed_at: null,
-              last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
-              next_attempt_after: nextAttemptAfter(job.ingest_attempts)
-            }
-          }
-        );
-      } catch {
-        /* best-effort */
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
+        next_attempt_after: nextAttemptAfter(job.ingest_attempts)
+      });
+      // The release's outcome is a SECOND fact: the container log states it
+      // from the release itself (the lost lease, named with the row), and
+      // the operator-facing bundle log gets its own row here.
+      if (release !== 'landed') {
+        writeBundleIngestionLog(job.repo_id, conceptId, 'WARN', 'System', releaseOutcome(release));
       }
-      recordJob('error', job.repo_id);
       return { outcome: 'retract_failed', concept_id: conceptId };
     }
 
@@ -1218,7 +1754,7 @@ async function _processOneJob() {
         // their kick — this reduces, not prevents, concurrent retries.
         const cooldownMs = kick429CooldownMs();
         _dataprepBusyUntil = Date.now() + cooldownMs;
-        await _unclaimAttempt(db, job.repo_id, conceptId, job.worker_claimed_at);
+        await _unclaimAttempt(db, job.repo_id, conceptId, job.worker_claimed_at, job.worker_claimed_by);
         logger.info('Ingest worker: dataprep busy (429) — lane cooling down', {
           concept_id: conceptId,
           cooldown_ms: cooldownMs
@@ -1226,68 +1762,88 @@ async function _processOneJob() {
         recordJob('busy', job.repo_id);
         return { outcome: 'busy', concept_id: conceptId };
       }
+      // #1259: dataprep's ingest IDEMPOTENCY GUARD (409 'ingest_already_running')
+      // is not a rejection — an ingest task for THIS concept is already
+      // running (a timed-out wait's re-kick, or the completion race); the
+      // live task owns the meta row and its callback settles it. The error
+      // path below stamped a false ERROR row and cleared the claim for an
+      // immediate re-POST — whose WS5 retract would destroy the live task's
+      // in-flight chunks. Defer instead (the expired-park extend's own
+      // response to an alive task): release the claim, park one window — the
+      // expired-park probe re-extends for as long as the task lives — and
+      // write NO error anywhere. Fails closed: any other 409 stays on the
+      // error path.
+      if (isIngestAlreadyRunning(err, fileId)) {
+        const parkMs = jobWindowMs(job);
+        // The attempt un-count rides _releaseDeferralAndCount's patch (the
+        // refused kick consumed no attempt — same accounting as the 429
+        // path's _unclaimAttempt).
+        const { release, landed: parked } = await _releaseDeferralAndCount(
+          db,
+          job,
+          conceptId,
+          { next_attempt_after: new Date(Date.now() + parkMs).toISOString() },
+          'deferred'
+        );
+        logger.info(
+          parked
+            ? 'Ingest worker: dataprep 409 already-running — deferred (the live task owns the concept)'
+            : `Ingest worker: dataprep 409 already-running — the defer did NOT land (${releaseLossReason(release)})`,
+          {
+            repo_id: job.repo_id,
+            concept_id: conceptId,
+            park_ms: parkMs,
+            parked
+          }
+        );
+        return { outcome: 'deferred', concept_id: conceptId };
+      }
       // 2-9-5 atomicity pass (2026-08-24): TOUCH the row (the patch stamps
       // updated_at) so claimNextJob's SORT updated_at ASC advances to the NEXT
       // concept next cycle — a poison concept must never starve the queue
       // head-of-line. The row stays 'parsed' and is retried on a later cycle.
-      try {
-        // §5.5 kick backoff — REVIEW FIX #3: axios THROWS on every real 4xx/
-        // 5xx (default validateStatus), so this catch sees BOTH. Park only a
-        // real 5xx (dataprep failing) or a transport error (no response at
-        // all); a 4xx is a deterministic rejection — prompt retry preserves
-        // the reaper's attempt accounting for it (the "5xx-only" gate in the
-        // non-200 branch below is for non-throwing 2xx-shaped bodies only).
-        const errStatus = err && err.response && err.response.status;
-        const parked = errStatus == null || errStatus >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
-        await conceptMetaService.upsertConceptMeta(
-          job.repo_id,
-          { concept_id: conceptId, repo_id: job.repo_id },
-          {
-            patch: {
-              last_worker_error: `dataprep POST failed: ${err.message}`.slice(0, 500),
-              // CLEAR the claim (live-fixed 2026-09-03): the touch above moves
-              // the row to the FIFO BACK, so its legitimate retry is the whole
-              // queue away — but the reaper measures claim age. A stale claim
-              // on an errored row is NOT a lost drain; returning it to the
-              // unclaimed pool lets a lane re-claim it long before the grace
-              // window. (Live: 10 healthy rows dead-lettered after dataprep
-              // was briefly not-ready at worker start.)
-              worker_claimed_at: null,
-              ...(parked ? { next_attempt_after: parked } : {})
-            }
-          }
-        );
-      } catch {
-        /* best-effort — the error log below still records it */
-      }
-      recordJob('error', job.repo_id);
-      logger.error('Ingest worker: dataprep POST failed', { concept_id: conceptId, error: err.message });
+      // §5.5 kick backoff — REVIEW FIX #3: axios THROWS on every real 4xx/
+      // 5xx (default validateStatus), so this catch sees BOTH. Park only a
+      // real 5xx (dataprep failing) or a transport error (no response at
+      // all); a 4xx is a deterministic rejection — prompt retry preserves
+      // the reaper's attempt accounting for it (the "5xx-only" gate in the
+      // non-200 branch below is for non-throwing 2xx-shaped bodies only).
+      const errStatus = err && err.response && err.response.status;
+      const parked = errStatus == null || errStatus >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
       // DIRECTIVE (David, 2026-09-04): EVERY drain failure reaches the
-      // ingestion log — silent catch-and-continue is banned in the drain path.
+      // ingestion log — silent catch-and-continue is banned in the drain
+      // path. It reaches it BEFORE the release: the release attempt can
+      // stall on an ArangoDB outage, and the operator must not wait for it.
+      logger.error('Ingest worker: dataprep POST failed', {
+        concept_id: conceptId,
+        error: err.message
+      });
       writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', 'dataprep kick failed: ' + err.message);
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `dataprep POST failed: ${err.message}`.slice(0, 500),
+        // CLEAR the claim (live-fixed 2026-09-03): the touch above moves
+        // the row to the FIFO BACK, so its legitimate retry is the whole
+        // queue away — but the reaper measures claim age. A stale claim
+        // on an errored row is NOT a lost drain; returning it to the
+        // unclaimed pool lets a lane re-claim it long before the grace
+        // window. (Live: 10 healthy rows dead-lettered after dataprep
+        // was briefly not-ready at worker start.)
+        ...(parked ? { next_attempt_after: parked } : {})
+      });
+      // The release's outcome is a SECOND fact: the container log states it
+      // from the release itself (the lost lease, or the unknown write state
+      // with the real cause — not the dataprep error), and the operator-
+      // facing bundle log gets its own row here.
+      if (release !== 'landed') {
+        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
+      }
       return { outcome: 'error', concept_id: conceptId, error: err.message };
     }
     if (kick.status !== 200 && kick.status !== 202) {
-      try {
-        // §5.5 kick backoff: only a 5xx dataprep parks the row (the service
-        // is failing) — a 4xx is a deterministic rejection, prompt retry
-        // preserves the reaper's attempt accounting for it.
-        const parked = kick.status >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
-        await conceptMetaService.upsertConceptMeta(
-          job.repo_id,
-          { concept_id: conceptId, repo_id: job.repo_id },
-          {
-            patch: {
-              last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
-              worker_claimed_at: null, // claim cleared — see the POST-failed path
-              ...(parked ? { next_attempt_after: parked } : {})
-            }
-          }
-        );
-      } catch {
-        /* best-effort */
-      }
-      recordJob('error', job.repo_id);
+      // §5.5 kick backoff: only a 5xx dataprep parks the row (the service
+      // is failing) — a 4xx is a deterministic rejection, prompt retry
+      // preserves the reaper's attempt accounting for it.
+      const parked = kick.status >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
       logger.error('Ingest worker: dataprep rejected', { concept_id: conceptId, status: kick.status });
       writeBundleIngestionLog(
         job.repo_id,
@@ -1296,6 +1852,17 @@ async function _processOneJob() {
         'System',
         'dataprep rejected the concept (status ' + kick.status + ')'
       );
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
+        ...(parked ? { next_attempt_after: parked } : {})
+      });
+      // The release's outcome is a SECOND fact: the container log states it
+      // from the release itself (the lost lease, or the unknown write state
+      // with the real cause — not the dataprep status), and the operator-
+      // facing bundle log gets its own row here.
+      if (release !== 'landed') {
+        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
+      }
       return { outcome: 'error', concept_id: conceptId, error: `dataprep status ${kick.status}` };
     }
 
@@ -1361,36 +1928,35 @@ async function _processOneJob() {
           // while the park holds, so no live work is destroyed. If the task
           // dies anyway, the park expires after one window and the drain
           // resumes — the reaper's attempt ceiling still bounds total churn.
-          try {
-            await conceptMetaService.upsertConceptMeta(
-              job.repo_id,
-              { concept_id: conceptId, repo_id: job.repo_id },
-              {
-                patch: {
-                  worker_claimed_at: null,
-                  next_attempt_after: new Date(Date.now() + window).toISOString()
-                }
-              }
-            );
-          } catch {
-            /* best-effort */
-          }
-          recordJob('deferred', job.repo_id);
-          logger.info('Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick', {
-            repo_id: job.repo_id,
-            concept_id: conceptId,
-            window_ms: window
-          });
+          // The log and the counter state what HAPPENED: a refused release
+          // (the CAS matched no row — the cause is not attributable) did not
+          // park the row. A release with NO lease token was never attempted
+          // (nothing written, nothing lost, and the row was not parked
+          // either): its own bucket (#2632).
+          const { release, landed: parked } = await _releaseDeferralAndCount(
+            db,
+            job,
+            conceptId,
+            { next_attempt_after: new Date(Date.now() + window).toISOString() },
+            'deferred'
+          );
+          logger.info(
+            parked
+              ? 'Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick'
+              : `Ingest worker: window expired but dataprep task ALIVE — the defer did NOT land (${releaseLossReason(release)})`,
+            {
+              repo_id: job.repo_id,
+              concept_id: conceptId,
+              window_ms: window,
+              parked
+            }
+          );
           return { outcome: 'deferred', concept_id: conceptId };
         }
         // Dead/unknown task (or adaptive off) — release the claim so the row
         // is reclaimable for the next cycle. The next kick's WS5 retract is
         // then CORRECT: nothing alive to destroy.
-        await conceptMetaService.upsertConceptMeta(
-          job.repo_id,
-          { concept_id: conceptId, repo_id: job.repo_id },
-          { patch: { worker_claimed_at: null } }
-        );
+        await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by);
       } catch {
         /* best-effort */
       }
@@ -1408,15 +1974,35 @@ async function _processOneJob() {
     // poison-concept loop — a second consecutive failure dead-letters.
     if (outcome === 'failed' && job.last_good_index_at && !job.reindex_retry) {
       try {
-        await conceptMetaService.upsertConceptMeta(
+        const reset = await _releaseClaim(
+          db,
           job.repo_id,
-          { concept_id: conceptId, repo_id: job.repo_id },
-          { patch: { index_status: 'parsed', reindex_retry: true, worker_claimed_at: null } }
+          conceptId,
+          job.worker_claimed_by,
+          { index_status: 'parsed', reindex_retry: true },
+          { requireIndexStatus: 'failed' }
         );
-        logger.warn('Ingest worker: re-index failed after retract — reset to parsed for ONE retry', {
-          concept_id: conceptId,
-          repo_id: job.repo_id
-        });
+        // The log states what HAPPENED: a no-match release (this release's
+        // CAS carries the status filter, so the miss cannot attribute its
+        // cause — the lease was lost, the row was re-ingested, or the row
+        // is gone) did NOT reset the concept — and saying it did would hide
+        // a self-heal that never ran behind a concept that still carries no
+        // chunks. A release with NO lease token was never attempted:
+        // nothing was written and nothing was lost (#2632).
+        if (reset === 'landed') {
+          logger.warn('Ingest worker: re-index failed after retract — reset to parsed for ONE retry', {
+            concept_id: conceptId,
+            repo_id: job.repo_id
+          });
+        } else {
+          logger.warn(
+            `Ingest worker: re-index failed after retract — the reset did NOT land (${releaseLossReason(reset)})`,
+            {
+              concept_id: conceptId,
+              repo_id: job.repo_id
+            }
+          );
+        }
       } catch (err) {
         logger.error('Ingest worker: re-index retry reset failed', { concept_id: conceptId, error: err.message });
       }
@@ -1596,17 +2182,51 @@ async function _reapStuckParsed() {
   const victims = [];
   for (const m of stuck) {
     try {
-      await conceptMetaService.upsertConceptMeta(
-        m.repo_id,
-        { concept_id: m.concept_id, repo_id: m.repo_id },
-        {
-          patch: {
+      // TWO conditions, and both are load-bearing:
+      //   - the CAS on the claim value the reaper READ: a row that was
+      //     re-claimed between the read and this write moved under the
+      //     reaper;
+      //   - the lease must NOT be held: a row whose claim is still inside
+      //     its own window belongs to a live lane RIGHT NOW (the SELECT's
+      //     attempts branch admits a row on its attempt count alone, so a
+      //     row being ingested on its ninth attempt was selected while
+      //     its lane was still working on it). A lease is only reaped once
+      //     it is LOST, never while it is held (ADR agentic-017 D7).
+      // The read value is normalized: a row whose claim attribute is
+      // ABSENT binds undefined, and the aql tag DROPS an undefined bind —
+      // the placeholder vanishes and the server rejects the query, so the
+      // dead-letter would never land (the trap _stampClaim guards against).
+      const claim = m.worker_claimed_at == null ? null : m.worker_claimed_at;
+      const dead = await (
+        await db.query(aql`
+        FOR row IN okf_concepts_meta
+          FILTER row.repo_id == ${m.repo_id} AND row.concept_id == ${m.concept_id}
+          FILTER row.index_status == 'parsed'
+          FILTER row.worker_claimed_at == ${claim}
+          FILTER ${leaseLostAql('row')}
+          UPDATE row WITH {
             index_status: 'failed',
-            last_error:
-              'ingest drain stuck — no terminal callback within the grace window (reaper dead-letter; recovery = re-ingest)'
+            last_error: 'ingest drain stuck — no terminal callback within the grace window (reaper dead-letter; recovery = re-ingest)',
+            worker_claimed_at: null,
+            worker_claimed_by: null,
+            updated_at: DATE_ISO8601(DATE_NOW())
+          } IN okf_concepts_meta
+          RETURN OLD._key
+      `)
+      ).all();
+      if (!dead.length) {
+        // The row is not reapable: it was re-claimed under the reaper, or
+        // its lease is still held by a live lane. It is not stuck — it is
+        // in flight.
+        logger.info(
+          'Ingest worker reaper: skipped a row that is not reapable (re-claimed, or its lease is still held)',
+          {
+            repo_id: m.repo_id,
+            concept_id: m.concept_id
           }
-        }
-      );
+        );
+        continue;
+      }
       victims.push(`${m.repo_id}/${m.concept_id}`);
       writeBundleIngestionLog(
         m.repo_id,
@@ -1653,17 +2273,29 @@ async function _deadLetterOrphanedRows() {
   const victims = [];
   for (const m of orphans) {
     try {
-      await conceptMetaService.upsertConceptMeta(
-        m.repo_id,
-        { concept_id: m.concept_id, repo_id: m.repo_id },
-        {
-          patch: {
+      // LEASE GUARD: the dead-letter must not clear a row another replica
+      // still holds a LIVE lease on — that replica is mid-drain and owns the
+      // row's outcome. A row whose lease has expired (its own window) is
+      // orphaned work and is dead-lettered (ADR agentic-017 D7).
+      const dead = await (
+        await db.query(aql`
+        FOR row IN okf_concepts_meta
+          FILTER row.repo_id == ${m.repo_id} AND row.concept_id == ${m.concept_id}
+          FILTER ${leaseLostAql('row')}
+          UPDATE row WITH {
             index_status: 'failed',
             last_error: 'repository deleted before the drain ran — concept row orphaned (terminal; not recoverable)',
-            worker_claimed_at: null
-          }
-        }
-      );
+            worker_claimed_at: null,
+            worker_claimed_by: null,
+            updated_at: DATE_ISO8601(DATE_NOW())
+          } IN okf_concepts_meta
+          RETURN OLD._key
+      `)
+      ).all();
+      if (!dead.length) {
+        // A live replica holds this row — it owns the outcome, not the sweep.
+        continue;
+      }
       victims.push(m.repo_id + '/' + m.concept_id);
       writeBundleIngestionLog(
         m.repo_id,
@@ -1777,12 +2409,12 @@ function laneCount() {
 
 /** In-process claim mutex (Node is single-threaded): the claim READ + STAMP
  * must complete for one lane before the next lane claims, or two lanes could
- * pick the same row. One okf-server container is assumed (multi-process
- * deployments would need a DB-side atomic claim — the `fair` strategy's fused
- * statement IS that claim; the mutex stays as a cheap belt-and-braces that
- * also keeps `fifo` single-container-safe). The mechanism is the ONE keyed
- * gate (src/domain/import/keyed-gate.js) — this block was the idiom's FOURTH private
- * copy, consolidated in #2537. */
+ * pick the same row. The per-process gate is a cheap belt-and-braces (the ONE
+ * keyed gate, src/domain/import/keyed-gate.js, #2537); the CROSS-REPLICA claim is the
+ * DB-side CAS: both strategies stamp the row with a conditional write (fifo:
+ * read + CAS stamp; fair: the fused statement), and the stamp carries the
+ * LEASE owner, so a second okf-server replica cannot claim a row this one
+ * holds (ADR agentic-017 D7). */
 const _claimGates = new Map();
 function claimNextSerialized(db) {
   const run = withKeyedGate(_claimGates, 'ingest-claim', () =>
@@ -1930,5 +2562,6 @@ module.exports = {
   getBundleFileId,
   jobWindowMs,
   reapGraceMs,
-  rowStaleCutoffAql
+  rowStaleCutoffAql,
+  leaseLostAql
 };

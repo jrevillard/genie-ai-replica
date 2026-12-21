@@ -30,6 +30,9 @@ jest.mock('crypto', () => ({
 jest.mock(
   '../../shared-lib',
   () => ({
+    // parsePositiveInt comes from the shared mock (the real pure function):
+    // the service destructures it from the barrel for the #2666 knob.
+    ...require('../mocks/shared-lib'),
     logger: {
       info: jest.fn(),
       error: jest.fn(),
@@ -37,7 +40,8 @@ jest.mock(
       debug: jest.fn()
     },
     // Re-export the real one (pure, no deps): the service reads its env
-    // policy at load time.
+    // policy at load time. The knob's parse is a deep real import — it
+    // re-reads env at each isolated registry, which the #2666 suite pins.
     parsePositiveInt: require('../../../shared/lib/validation-utils').parsePositiveInt
   }),
   { virtual: true }
@@ -106,6 +110,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   Object.keys(savedEnvVars).forEach((key) => {
     if (savedEnvVars[key] === undefined) {
       delete process.env[key];
@@ -127,11 +132,183 @@ function setEnv(key, value) {
 }
 
 describe('TranslationService', () => {
+  // A fresh instance per case — `translationBackend` and `gpuNodeHost` are
+  // read at module load, so changing env after the require proves nothing.
+  const serviceWithEnv = (env) => {
+    setEnv('TRANSLATION_BACKEND', env.backend);
+    setEnv('GPU_NODE_HOST', env.gpuNodeHost);
+    jest.isolateModules(() => {
+      translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+        CpuTranslateBackend,
+        GpuTranslateBackend
+      });
+    });
+    translationService.initialized = false;
+    translationService.backend = null;
+    translationService.backendType = null;
+    return translationService;
+  };
+
+  // A service whose bound is read from the env at load: the deadline knob is
+  // read at module load, so changing it means re-requiring under isolation.
+  // Shared by the plain-text bound tests and the in-flight waiter tests.
+  const svcWithBound = (timeoutMs) => {
+    setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
+    jest.isolateModules(() => {
+      translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+        CpuTranslateBackend,
+        GpuTranslateBackend
+      });
+    });
+    translationService.initialized = true;
+    translationService.backend = new CpuTranslateBackend();
+    return translationService;
+  };
+  // The markdown pipeline is injected: the service loads unified and remark
+  // through a dynamic import, which Jest cannot intercept (see the TODO at
+  // the top). ONE injection the markdown-path suites share, so a service
+  // shape change updates one stub instead of leaving a stale copy behind.
+  const withInjectedMarkdownPipeline = (svc) => {
+    svc.unified = () => ({
+      use: () => ({
+        parse: () => ({ type: 'root' }),
+        stringify: () => 'TRANSLATED'
+      })
+    });
+    svc.remarkParse = {};
+    svc.remarkStringify = {};
+    svc.visit = (tree, type, callback) => callback({ value: 'hello' });
+    return svc;
+  };
   describe('constructor', () => {
     it('should create instance with correct defaults', () => {
       expect(translationService.backend).toBeNull();
       expect(translationService.initialized).toBe(false);
       expect(translationService.inFlightTranslations).toBeInstanceOf(Map);
+    });
+  });
+
+  describe('translation timeout bound (#2666)', () => {
+    // The outer race that bounds one translation reads its bound at module
+    // load; the suite re-requires the module under isolation to see it.
+    // translateMarkdown itself is not drivable here (the unified/remark
+    // dynamic imports cannot be intercepted — see the TODO at the top), so
+    // the bound's value is pinned at the module boundary, like the backend
+    // bound is pinned through `_internals`.
+    it('defaults to one hour when TRANSLATION_TIMEOUT_MS is unset', () => {
+      setEnv('TRANSLATION_TIMEOUT_MS', undefined);
+      jest.isolateModules(() => {
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
+      });
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+    });
+
+    it('honors TRANSLATION_TIMEOUT_MS from the environment', () => {
+      setEnv('TRANSLATION_TIMEOUT_MS', '7000');
+      jest.isolateModules(() => {
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
+      });
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(7000);
+    });
+
+    it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
+      // Garbage, zero and negatives must not reach setTimeout: a NaN or a
+      // sub-millisecond bound would fire immediately and refuse every
+      // translation. Scientific notation and decimals are refused too:
+      // parseInt('5e9') is 5 — a 5 ms bound nobody asked for — so only the
+      // plain decimal integer spelling honors the knob.
+      const { logger } = require('../../shared-lib');
+      for (const bad of ['abc', '0', '-5', '5e9', '1e10', '60.5']) {
+        logger.warn.mockClear();
+        logger.info.mockClear();
+        setEnv('TRANSLATION_TIMEOUT_MS', bad);
+        jest.isolateModules(() => {
+          translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+            createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+            CpuTranslateBackend,
+            GpuTranslateBackend
+          });
+        });
+        expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+        // The refused value says so: a misconfigured knob must not silently
+        // become a different bound than the operator set.
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`TRANSLATION_TIMEOUT_MS=${bad}`));
+        // The applied line is absent — an inverted branch would otherwise
+        // slip through on the substring alone.
+        expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS='));
+      }
+    });
+
+    it('pins TRANSLATION_TIMEOUT_MS above the setTimeout ceiling to the ceiling', () => {
+      // Node clamps a setTimeout delay above 2147483647 to 1 ms, so an
+      // "effectively unbounded" value would refuse every translation ~1 ms
+      // after it starts (all that announces it is a per-call stderr
+      // TimeoutOverflowWarning). The knob saturates at the ceiling
+      // instead — the largest bound setTimeout can actually arm. The
+      // 400-digit string is the true Infinity path: parseInt of a value
+      // too large for a double rounds to Infinity, and the max clamp
+      // catches it like any other over-ceiling value.
+      for (const huge of ['5000000000', '9'.repeat(400)]) {
+        setEnv('TRANSLATION_TIMEOUT_MS', huge);
+        jest.isolateModules(() => {
+          translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+            createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+            CpuTranslateBackend,
+            GpuTranslateBackend
+          });
+        });
+        expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+      }
+    });
+
+    it('says at load what the knob resolved to when it is set and honored', () => {
+      // The applied spelling is logged too: an operator reading the boot
+      // log can tell the knob took effect without guessing.
+      const { logger } = require('../../shared-lib');
+      logger.info.mockClear();
+      logger.warn.mockClear();
+      setEnv('TRANSLATION_TIMEOUT_MS', '7000');
+      jest.isolateModules(() => {
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
+      });
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=7000'));
+      // Nothing refused: the honored value draws no knob warn (scoped to
+      // the knob name so an unrelated module-load warn elsewhere cannot
+      // false-fail this assertion).
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS'));
+    });
+
+    it('treats a set-but-empty TRANSLATION_TIMEOUT_MS as unset', () => {
+      // The .env convention: an operator line left empty (`VAR=`) must not
+      // produce a spurious boot warn — empty means unset, silently.
+      const { logger } = require('../../shared-lib');
+      logger.warn.mockClear();
+      logger.info.mockClear();
+      setEnv('TRANSLATION_TIMEOUT_MS', '');
+      jest.isolateModules(() => {
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
+      });
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS='));
     });
   });
 
@@ -285,6 +462,30 @@ describe('TranslationService', () => {
 
       expect(svc.backendType).toBe('cpu');
     });
+  });
+
+  describe('auto mode GPU readiness window', () => {
+    // With the strict health gate a vLLM that is still loading answers its
+    // boot probe non-2xx. The `auto` branch therefore retries the probe with
+    // backoff inside a bounded readiness window before settling on CPU, so a
+    // GPU that becomes usable seconds after start-up is picked up — while a
+    // GPU that is genuinely absent still ends the boot on CPU at a bounded
+    // cost. The window lives only in this branch: the configured-GPU path
+    // refuses to start instead of retrying.
+    const serviceInAuto = () => serviceWithEnv({ backend: 'auto', gpuNodeHost: '' });
+    // Local to the readiness-window cases: `configured GPU API` declares its
+    // own copy, and a helper leaking across describes is how a test starts
+    // proving the wrong block. Every member the port check reads is present
+    // unless a case overrides it away.
+    const gpuApi = (overrides = {}) => ({
+      endpointExplicit: false,
+      init: jest.fn().mockResolvedValue(undefined),
+      getLanguageCode: (l) => l,
+      getSupportedLanguages: jest.fn(() => ({})),
+      getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
+      translate: mockGpuTranslate,
+      ...overrides
+    });
 
     it('never constructs the GPU backend on the CPU branch', async () => {
       // The constructor loads the GPU model's language map: constructing it
@@ -318,15 +519,93 @@ describe('TranslationService', () => {
 
     it('still falls back to CPU in auto mode when no GPU API is configured', async () => {
       // The one branch where CPU is a legitimate outcome rather than a silent
-      // substitution: nothing was configured to be mandatory.
+      // substitution: nothing was configured to be mandatory. The probe
+      // retries inside the readiness window first, so the timers run.
       const svc = serviceWithEnv({ backend: 'auto', gpuNodeHost: '' });
       GpuTranslateBackend.mockImplementationOnce(() =>
         gpuApi({ endpointExplicit: false, init: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) })
       );
+      jest.useFakeTimers();
 
-      await svc.selectBackend();
+      const selection = svc.selectBackend();
+      await jest.advanceTimersByTimeAsync(30000);
+      await selection;
 
       expect(svc.backendType).toBe('cpu');
+    });
+
+    it('selects the GPU when it becomes ready within the readiness window', async () => {
+      const svc = serviceInAuto();
+      const gpu = gpuApi({ endpointExplicit: false });
+      gpu.init.mockRejectedValueOnce(new Error('vLLM service unhealthy: status 503')).mockResolvedValueOnce(undefined);
+      GpuTranslateBackend.mockImplementationOnce(() => gpu);
+      jest.useFakeTimers();
+
+      const selection = svc.selectBackend();
+      await jest.advanceTimersByTimeAsync(30000);
+      await selection;
+
+      expect(svc.backendType).toBe('gpu');
+      expect(svc.backend).toBe(gpu);
+      // The failed boot probe was retried, not accepted as final.
+      expect(gpu.init).toHaveBeenCalledTimes(2);
+      expect(CpuTranslateBackend).not.toHaveBeenCalled();
+    });
+
+    it('falls back to CPU only after the readiness window has elapsed', async () => {
+      const svc = serviceInAuto();
+      const gpu = gpuApi({
+        endpointExplicit: false,
+        init: jest.fn().mockRejectedValue(new Error('vLLM service unreachable: ECONNREFUSED'))
+      });
+      GpuTranslateBackend.mockImplementationOnce(() => gpu);
+      jest.useFakeTimers();
+
+      const selection = svc.selectBackend();
+      // Inside the 30s window: the GPU probe is still being retried.
+      await jest.advanceTimersByTimeAsync(20000);
+      expect(gpu.init.mock.calls.length).toBeGreaterThan(1);
+      expect(CpuTranslateBackend).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(120000);
+      await selection;
+
+      expect(svc.backendType).toBe('cpu');
+      expect(svc.backend.translate).toBe(mockCpuTranslate);
+    });
+
+    it('settles on CPU by 30s so the boot stays inside the container healthcheck budget', async () => {
+      // Backend init runs before the server listens: every probing second is
+      // boot time against the compose healthcheck start_period (90s) and the
+      // chart startupProbe (~120s). A window that grew past that envelope
+      // would restart-loop the task on slow hosts — the bound is part of the
+      // contract.
+      const svc = serviceInAuto();
+      const gpu = gpuApi({
+        endpointExplicit: false,
+        init: jest.fn().mockRejectedValue(new Error('vLLM service unreachable: ECONNREFUSED'))
+      });
+      GpuTranslateBackend.mockImplementationOnce(() => gpu);
+      jest.useFakeTimers();
+
+      const selection = svc.selectBackend();
+      await jest.advanceTimersByTimeAsync(30000);
+      await selection;
+
+      expect(svc.backendType).toBe('cpu');
+    });
+
+    it('does not retry on the configured-GPU path — the refusal stays immediate', async () => {
+      // The readiness window is the `auto` branch's only. A configured GPU API
+      // is mandatory: no answer, no start — the supervisor restart is its retry.
+      const svc = serviceWithEnv({ backend: 'auto', gpuNodeHost: 'gpu-node.internal' });
+      const gpu = gpuApi({ init: jest.fn().mockRejectedValue(new Error('vLLM service health check timeout')) });
+      GpuTranslateBackend.mockImplementationOnce(() => gpu);
+
+      await expect(svc.selectBackend()).rejects.toThrow('health check timeout');
+
+      expect(gpu.init).toHaveBeenCalledTimes(1);
+      expect(CpuTranslateBackend).not.toHaveBeenCalled();
     });
   });
 
@@ -353,6 +632,23 @@ describe('TranslationService', () => {
       const info = translationService.getBackendInfo();
       expect(info.type).toBe('none');
       expect(info.initialized).toBe(false);
+    });
+  });
+
+  describe('createMarkdownTranslator', () => {
+    it('carries the selected backend type — the caller can ask before it schedules a translation', () => {
+      // The agentic path's contract is GPU-only (AD-14): it must be able to
+      // ASK which backend would do the work before it commits to a
+      // translation, and the answer travels with the translator.
+      translationService.initialized = true;
+      translationService.backend = new CpuTranslateBackend();
+      translationService.backendType = 'cpu';
+      const cpuTranslator = translationService.createMarkdownTranslator('en', 'fr');
+      expect(cpuTranslator.backendType).toBe('cpu');
+      expect(typeof cpuTranslator.translate).toBe('function');
+
+      translationService.backendType = 'gpu';
+      expect(translationService.createMarkdownTranslator('en', 'fr').backendType).toBe('gpu');
     });
   });
 
@@ -396,16 +692,192 @@ describe('TranslationService', () => {
       translationService.initialized = true;
       translationService.backend = new CpuTranslateBackend();
       const result = await translationService.translate(['hello', 'world'], 'en', 'fr');
-      expect(translationService.backend.translate).toHaveBeenCalledWith(['hello', 'world'], 'en', 'fr');
+      // The call carries the deadline's options carrier (the #2878 signal
+      // rides in it) as the fourth argument
+      expect(translationService.backend.translate).toHaveBeenCalledWith(
+        ['hello', 'world'],
+        'en',
+        'fr',
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
       expect(result).toEqual(['translated text']);
     });
   });
 
+  describe('the plain-text translation bound (#2797)', () => {
+    // translate() had no deadline of its own: the #2666 knob bounded only the
+    // markdown pipeline, so a POST /api/translate against a backend that never
+    // answered pended forever (on the GPU backend, for N×30s across the
+    // sequential per-text loop). The plain-text path now races the SAME knob.
+
+    it('refuses a plain-text translation that runs past TRANSLATION_TIMEOUT_MS', async () => {
+      // The bound is wired to the KNOB, not to a constant: 50 ms is far inside
+      // the shipped one-hour default, so a rejection this early proves the env
+      // value armed the timer. The catch is attached before the clock moves,
+      // so a rejection never surfaces as an unhandled rejection.
+      const svc = svcWithBound('50');
+      svc.backend.translate.mockImplementation(() => new Promise(() => {}));
+      jest.useFakeTimers();
+      const settled = svc.translate(['hello'], 'en', 'fr').catch((error) => error);
+      // The advance is ASYNC on purpose: the rejection travels through the
+      // race's internals and the async method's own await before it reaches
+      // `settled`, and a sync advance leaves that chain queued behind the
+      // PENDING sentinel below. Flushing the microtasks inside the advance
+      // lets the sentinel mean what it claims — "nothing settled at all".
+      await jest.advanceTimersByTimeAsync(51);
+      const error = await Promise.race([settled, Promise.resolve('PENDING')]);
+      expect(error).not.toBe('PENDING');
+      expect(error.message).toMatch(/Translation timeout after 50ms/);
+    });
+
+    it('resolves a plain-text translation that finishes within the bound', async () => {
+      jest.useFakeTimers();
+      const svc = svcWithBound('5000');
+      svc.backend.translate.mockResolvedValue(['translated text']);
+      const result = await svc.translate(['hello'], 'en', 'fr');
+      expect(result).toEqual(['translated text']);
+    });
+
+    it('clears the deadline timer once the plain-text translation settles', async () => {
+      // Left pending, every translation would keep the bound's timer alive and
+      // the process could not exit while one was outstanding — the same
+      // discipline the markdown race follows.
+      jest.useFakeTimers();
+      const timersBefore = jest.getTimerCount();
+      const svc = svcWithBound('5000');
+      svc.backend.translate.mockResolvedValue(['translated text']);
+      await svc.translate(['hello'], 'en', 'fr');
+      expect(jest.getTimerCount()).toBe(timersBefore);
+    });
+
+    it('the deadline that refuses the caller also ABORTS the work (#2878)', async () => {
+      // The raced promise is stopped, not abandoned: the signal the backend
+      // received is aborted when the bound elapses, so the GPU loop destroys
+      // its in-flight request and never starts the next text — instead of
+      // issuing calls for minutes after the caller saw the refusal.
+      const svc = svcWithBound('50');
+      let capturedSignal = null;
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        capturedSignal = options && options.signal;
+        return new Promise(() => {});
+      });
+      jest.useFakeTimers();
+      const settled = svc.translate(['hello'], 'en', 'fr').catch((error) => error);
+      await jest.advanceTimersByTimeAsync(51);
+      const error = await Promise.race([settled, Promise.resolve('PENDING')]);
+      expect(error).not.toBe('PENDING');
+      expect(error.message).toMatch(/Translation timeout after 50ms/);
+      expect(capturedSignal).toBeTruthy();
+      expect(capturedSignal.aborted).toBe(true);
+    });
+
+    it('passes a signal down to the backend on the plain-text path (#2878)', async () => {
+      const svc = svcWithBound('5000');
+      let capturedOptions = null;
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        capturedOptions = options;
+        return Promise.resolve(['translated text']);
+      });
+      await svc.translate(['hello'], 'en', 'fr');
+      expect(capturedOptions).toBeTruthy();
+      expect(capturedOptions.signal).toBeInstanceOf(AbortSignal);
+      expect(capturedOptions.signal.aborted).toBe(false);
+    });
+  });
+
+  describe('the markdown in-flight waiter bound (#2797)', () => {
+    // A second request for the same document waits on the in-flight promise.
+    // It used to take that promise RAW: only the request that created the
+    // entry carried the deadline, so every waiter could outlive the knob
+    // (the exact failure class #2797 fixes for the plain-text route).
+    const svcWithHangingMarkdown = (timeoutMs) => {
+      const svc = svcWithBound(timeoutMs);
+      svc.backendType = 'stub';
+      svc.backend.translate.mockImplementation(() => new Promise(() => {}));
+      return withInjectedMarkdownPipeline(svc);
+    };
+
+    it('bounds a waiter on an in-flight translation at the deadline too', async () => {
+      const svc = svcWithHangingMarkdown('50');
+      jest.useFakeTimers();
+      const creator = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      const waiter = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      // Same flush discipline as the plain-text bound test above: the sync
+      // advance would leave the rejection chain queued behind the sentinel.
+      await jest.advanceTimersByTimeAsync(51);
+      const creatorError = await Promise.race([creator, Promise.resolve('PENDING')]);
+      expect(creatorError).not.toBe('PENDING');
+      const waiterError = await Promise.race([waiter, Promise.resolve('PENDING')]);
+      expect(waiterError).not.toBe('PENDING');
+      expect(waiterError.message).toMatch(/Translation timeout after 50ms/);
+    });
+  });
+
+  describe('the markdown path caller abort (#2940)', () => {
+    // The streaming relay hands the leg's abort signal to its translator
+    // (#2940). The markdown pipeline already honors the DEADLINE's own signal
+    // (#2878); the caller's signal joins it — either stops every batch.
+    const svcWithCapturingMarkdown = (timeoutMs) => {
+      const svc = svcWithBound(timeoutMs);
+      svc.backendType = 'stub';
+      // The hanging capture both tests share: the signal the batch call
+      // received, and a work promise that never settles on its own — the
+      // caller's abort is what must stop it.
+      const signalRef = { current: null };
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        signalRef.current = options && options.signal;
+        return new Promise(() => {});
+      });
+      return { svc: withInjectedMarkdownPipeline(svc), signalRef };
+    };
+
+    it('joins the caller abort into the signal the backend receives', async () => {
+      const { svc, signalRef } = svcWithCapturingMarkdown('5000');
+      jest.useFakeTimers();
+      const controller = new AbortController();
+      const translator = svc.createMarkdownTranslator('en', 'fr');
+      const settled = translator.translate('hello', { signal: controller.signal }).catch((error) => error);
+      // Let the pipeline reach its first batch call.
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(signalRef.current).toBeTruthy();
+      expect(signalRef.current.aborted).toBe(false);
+      controller.abort();
+      expect(signalRef.current.aborted).toBe(true);
+      // Keep the rejection attached: the hanging work never settles, and the
+      // deadline rejection must never surface as an unhandled rejection.
+      void settled;
+    });
+
+    it('a waiter abort does not stop the shared translation', async () => {
+      // The in-flight waiter does not own the work (the same rule its
+      // deadline already follows): its abort must not stop a translation
+      // another live caller still waits for — only the creator's abort (the
+      // deadline, the leg signal) stops the shared work.
+      const { svc, signalRef } = svcWithCapturingMarkdown('5000');
+      jest.useFakeTimers();
+      const creator = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      const waiterController = new AbortController();
+      const waiter = svc.createMarkdownTranslator('en', 'fr');
+      const settled = waiter.translate('hello', { signal: waiterController.signal }).catch((error) => error);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(signalRef.current).toBeTruthy();
+      waiterController.abort();
+      expect(signalRef.current.aborted).toBe(false);
+      void creator;
+      void settled;
+    });
+  });
+
   describe('auto mode backend commitment', () => {
-    // `auto` probes once at startup and commits to whichever backend answers.
-    // A request that fails afterwards is reported, not rerouted: switching
-    // models mid-answer would serve a different, lower-quality translation of
-    // the same content with nothing in the output to say so.
+    // `auto` settles once at startup — after the bounded readiness window —
+    // and commits to whichever backend answered. A request that fails
+    // afterwards is reported, not rerouted: switching models mid-answer would
+    // serve a different, lower-quality translation of the same content with
+    // nothing in the output to say so.
     const withGpuBackend = () => {
       setEnv('TRANSLATION_BACKEND', 'auto');
       jest.isolateModules(() => {
@@ -459,8 +931,17 @@ describe('TranslationService', () => {
         getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
         translate: mockCpuTranslate
       }));
+      // The GPU probe is retried inside the readiness window before the CPU
+      // fallback even starts, so the timers must run for the CPU attempt to
+      // happen within the test. The expectation is attached before the timer
+      // run: the rejection fires while it advances, and a promise held with
+      // no handler would surface as an unhandled rejection.
+      jest.useFakeTimers();
+      const selection = translationService.selectBackend();
+      const expectation = expect(selection).rejects.toThrow('NLLB worker failed to start');
+      await jest.advanceTimersByTimeAsync(120000);
 
-      await expect(translationService.selectBackend()).rejects.toThrow('NLLB worker failed to start');
+      await expectation;
       expect(translationService.backend).toBeNull();
     });
   });
@@ -482,18 +963,7 @@ describe('TranslationService', () => {
       translationService.initialized = true;
       translationService.backend = backend;
       translationService.backendType = 'stub';
-      // The markdown pipeline is injected: the service loads unified and
-      // remark through a dynamic import, which Jest cannot intercept.
-      translationService.unified = () => ({
-        use: () => ({
-          parse: () => ({ type: 'root' }),
-          stringify: () => 'TRANSLATED'
-        })
-      });
-      translationService.remarkParse = {};
-      translationService.remarkStringify = {};
-      translationService.visit = (tree, type, callback) => callback({ value: 'hello' });
-      return translationService;
+      return withInjectedMarkdownPipeline(translationService);
     };
 
     // A backend whose map sends two languages to the same model code — the

@@ -31,11 +31,10 @@ jest.mock('@/services/studioService', () => ({
     getDraft: jest.fn().mockRejectedValue({ status: 404 })
   }
 }));
-jest.mock('@/services/repoOkfService', () => ({
-  __esModule: true,
+jest.mock('@/services/repoOkfService', () =>
   // {ok:true} — the saveFrontmatter two-write checks the YAML leg's ok flag
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({ ok: true }) })
-}));
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService({ ok: true })
+);
 jest.mock('@/services/crawlerToOkfService', () => ({
   __esModule: true,
   default: { convertCrawlToOkf: jest.fn() }
@@ -48,24 +47,14 @@ jest.mock('@/services/conceptService', () => ({
     update: jest.fn()
   }
 }));
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  // the panel imports isLabelsStale as a NAMED export
-  isLabelsStale: jest.fn(() => false),
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/headTestService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/ragasService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/modelConfigService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
+// the panel imports isLabelsStale as a NAMED export — the factory serves
+// the REAL predicate (the suite's fixtures never drive it true)
+jest.mock('@/services/okfRepoOps', () => require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps());
+jest.mock('@/services/headTestService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/ragasService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/modelConfigService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService()
+);
 
 const Vuex = require('vuex');
 const { mount } = require('@vue/test-utils');

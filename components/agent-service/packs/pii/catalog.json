@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "tools": [
+    {
+      "name": "redact_text",
+      "source": "pii",
+      "server": null,
+      "tool": null,
+      "allow": true,
+      "risk": "read",
+      "requires_approval": false,
+      "egress": "internal",
+      "scopes": []
+    }
+  ]
+}

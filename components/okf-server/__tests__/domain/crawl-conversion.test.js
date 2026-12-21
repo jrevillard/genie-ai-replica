@@ -30,7 +30,14 @@ const FULL_STORE = {
   patchConversionRecord: async () => {},
   stampSourceRow: async () => {},
   sweepInterrupted: async () => {},
-  fetchRepoDoc: async () => null
+  fetchRepoDoc: async () => null,
+  closeConversionOwned: async () => ({ written: true, armed: false }),
+  leaseClaim: async () => {},
+  leaseRelease: async () => {},
+  leaseRenew: async () => {},
+  saveArm: async () => {},
+  readArms: async () => [],
+  removeArm: async () => {}
 };
 
 function fullDeps(store) {
@@ -61,6 +68,9 @@ function fullDeps(store) {
     releaseSlot: noop,
     slotStats: () => ({ running: 0, max: 2, waiting: 0 }),
     claimSweep: () => true,
+    releaseSweep: noop,
+    heldRuns: () => [],
+    runLease: require('../../src/host/http/lib/run-lease'),
     maxSourceBytes: () => 10240 * 1024 * 1024,
     config: { documentRepository: { url: 'http://dr.example' } }
   };

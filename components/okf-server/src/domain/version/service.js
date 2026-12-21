@@ -234,7 +234,7 @@ function createVersionService(deps) {
         repo.conversion.status === 'adding' &&
         repo.conversion.concepts_total != null &&
         !Number.isNaN(startedAtMs) &&
-        Math.abs(Date.now() - startedAtMs) < ZIP_IMPORT_IN_FLIGHT_MAX_AGE_MS
+        Math.abs(Date.parse(nowIso()) - startedAtMs) < ZIP_IMPORT_IN_FLIGHT_MAX_AGE_MS
       );
       if (!zipImportInFlight && (await store.hasPendingBundles(repo_id)).length > 0) {
         try {
@@ -520,8 +520,8 @@ function createVersionService(deps) {
     const patch = {
       bundle_file_id: bundleInfo.file_id,
       bundle_file_name: bundleInfo.file_name || null,
-      bundle_stored_at: bundleInfo.stored_at || new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      bundle_stored_at: bundleInfo.stored_at || nowIso(),
+      updated_at: nowIso()
     };
     const verdict = await store.updateManifest(`${repo_id}_${bundle_version}`, patch);
     if (verdict && verdict.absent) {
@@ -557,8 +557,8 @@ function createVersionService(deps) {
       ingest_status: outcome.ingest_status,
       concepts_indexed: outcome.concepts_indexed || 0,
       concepts_failed: outcome.concepts_failed || 0,
-      settled_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      settled_at: nowIso(),
+      updated_at: nowIso()
     };
     const verdict = await store.updateManifest(`${repo_id}_${bundle_version}`, patch);
     if (verdict && verdict.absent) {

@@ -1,0 +1,20 @@
+# The pydantic-ai runtime's dependency SOURCE — the compile input of
+# requirements-pydantic.txt.
+#
+# The base tree is INCLUDED (-r), never re-declared: the variant's lock
+# therefore carries the base's pins UNCHANGED, and the base image's weight
+# stays exactly what it is (the operator ruling of 2026-12-03: pydantic-ai
+# does NOT enter requirements.txt — the dep lands in a per-variant lock).
+#
+# The pin is EXACT and it lives in two places on purpose: here (the compile
+# input) and in pyproject.toml's [runtime-pydantic-ai] extra (the pip extra
+# a local install uses). Both name the same version; the lock gate
+# (verify:agent-service-lock) fails when they drift apart.
+#
+# pydantic-ai-slim is the DISTRIBUTION that carries the `pydantic_ai`
+# package without the model-provider SDKs the full `pydantic-ai`
+# distribution drags in (anthropic, openai, google-genai, logfire, mcp,
+# evals, cli, web) — the runtime drives the model through the core's own
+# bounded client and needs none of them.
+-r requirements.txt
+pydantic-ai-slim==2.78.0

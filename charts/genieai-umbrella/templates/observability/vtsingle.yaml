@@ -1,7 +1,13 @@
 {{- $obs := .Values.observability | default dict -}}
 {{- $pluggable := .Values.pluggable | default dict -}}
 {{- $obsTraces := $obs.traces | default dict -}}
-{{- if $obsTraces.enabled }}
+{{- /*
+  The CR is rendered ONLY where the vmoperator's CRD is served — see
+  the guard's reasoning in vlsingle.yaml (an unmappable kind aborts
+  the whole atomic upgrade; the absence is RECORDED in the
+  operator-prereqs ConfigMap instead). VTSingle is served at v1.
+*/}}
+{{- if and $obsTraces.enabled (.Capabilities.APIVersions.Has "operator.victoriametrics.com/v1/VTSingle") }}
 {{- /*
   VTSingle CR — single-node VictoriaTraces.
   apiVersion: vmoperator v0.75.0 places VTSingle under
@@ -27,6 +33,13 @@ kind: VTSingle
 metadata:
   name: vtraces
   namespace: {{ .Values.namespace }}
+  annotations:
+    # Same keep policy as the VLSingle CR (see vlsingle.yaml): this CR
+    # owns the traces tier's PVC, and the guard above can flip OFF on
+    # a served-CRD change — without the annotation, helm's upgrade
+    # would delete the CR and the operator would cascade the deletion
+    # to the tier's storage.
+    helm.sh/resource-policy: keep
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "observability") | nindent 4 }}
 spec:
@@ -44,15 +57,13 @@ spec:
     resources:
       requests:
         storage: {{ $obsTraces.storageSize | quote }}
-  {{- /* Extra command-line arguments for the VictoriaTraces binary. The
-  operator renders each key as "-<key>=<value>", so the key carries the
-  flag name WITHOUT its leading dash. Why this tier's default is
-  fs.disableMmap: observability.traces.extraArgs in values.yaml. */ -}}
+  {{- /* Extra command-line arguments for the VictoriaTraces binary,
+  through the shared victoriaExtraArgs helper (one mapping, quoted
+  names and values, the stringify guards) — see genieai-common. Why
+  this tier's default is fs.disableMmap:
+  observability.traces.extraArgs in values.yaml. */ -}}
   {{- with ($obsTraces.extraArgs | default dict) }}
-  extraArgs:
-    {{- range $arg, $value := . }}
-    {{ $arg | quote }}: {{ $value | quote }}
-    {{- end }}
+  {{- include "genieai-common.victoriaExtraArgs" (dict "args" . "path" "observability.traces.extraArgs") }}
   {{- end }}
   replicaCount: 1
 {{- end }}

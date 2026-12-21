@@ -7,10 +7,13 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:genie_ai_mobile/components/shared/confirm_dialog.dart';
+import 'package:genie_ai_mobile/components/chat/agent_activity_line.dart';
+import 'package:genie_ai_mobile/components/chat/agent_pause_card.dart';
 import 'package:genie_ai_mobile/components/chat/answer_sources_bar.dart';
 import 'package:genie_ai_mobile/components/chat/chat_response_feedback_dialog.dart';
 import 'package:genie_ai_mobile/design_system/components/ds_button.dart';
 import 'package:genie_ai_mobile/design_system/components/ds_card.dart';
+import 'package:genie_ai_mobile/design_system/components/ds_spinner.dart';
 import 'package:genie_ai_mobile/design_system/tokens/app_tokens.dart';
 import 'package:genie_ai_mobile/design_system/tokens/color_utils.dart';
 import 'package:genie_ai_mobile/design_system/tokens/radii.dart';
@@ -21,6 +24,7 @@ import 'package:genie_ai_mobile/services/language_refusal.dart';
 import 'package:genie_ai_mobile/services/notification_service.dart';
 import 'package:genie_ai_mobile/services/sse_parser.dart';
 import 'package:genie_ai_mobile/services/translation_status.dart';
+import 'package:genie_ai_mobile/utils/okf_citation.dart';
 import 'package:genie_ai_mobile/utils/theme_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:openapi/api.dart';
@@ -31,6 +35,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:genie_ai_mobile/utils/config_resolver.dart';
 import 'package:genie_ai_mobile/okf/okf_citation.dart';
 import 'package:genie_ai_mobile/okf/okf_citation_open.dart';
+import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
 
 import 'quick_help_scope.dart';
 
@@ -81,6 +86,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // the captions describe, not wedge the scope.
   static const Duration _treeFetchTimeout = Duration(seconds: 15);
 
+  // The turn stream's ONE budget, in both phases: the silence bound
+  // between frames and the question opener's send bound. It matches the
+  // web idle watch's DEFAULT budget (chatbotService's
+  // streamIdleTimeoutMs, 300000): the backend legitimately spends
+  // unbounded-but-finite time before the headers (language resolution,
+  // the query insert, the upstream's accept) and between frames (a slow
+  // model), and failing a slow-but-alive answer early would record a
+  // duplicate on the user's resend. DELIBERATE divergence: the web
+  // budget is a deployment knob (window.APP_CONFIG.streamIdleTimeoutMs);
+  // mobile has no runtime config surface for it, so this constant stands
+  // for every deployment.
+  static const Duration _turnStreamBudget = Duration(seconds: 300);
+
+  // The decision POST's open bound is tight: its deciding flag only
+  // clears when its future settles, and the endpoint answers in one
+  // round trip. The resumed stream it opens rides the turn budget above.
+  static const Duration _decisionOpenTimeout = Duration(seconds: 15);
+
   // Conversation State
   String? _currentConversationId;
   String _conversationTitle = "New Chat";
@@ -91,14 +114,94 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int _sendSeq = 0;
   bool _isLoading = false;
   bool _isStreaming = false;
+  String? _streamingPlaceholderId;
+  // A pause decision POST is in flight: between the tap and the resumed
+  // stream's opening the turn is still on screen and `_isStreaming` is
+  // still false, so this flag is what closes the double-decision window
+  // (the web `agentPauseDeciding` getter's twin).
+  bool _agentPauseDeciding = false;
+  // The save's reentrancy latch (the web twin's isSaving): a second save
+  // entering while one is still posting would create a second conversation
+  // and POST every unsaved turn twice.
+  bool _isSaving = false;
+
+  // Whether a turn is in flight and the transcript may still grow a half:
+  // a load, an open stream, or a pending pause decision. ONE read for the
+  // send, retry and save refusals — a new in-flight phase added to the
+  // send path must refuse the other two the same way (the #3049 save race
+  // was exactly a guard that lagged the send guard by one flag).
+  bool get _turnInFlight => _isLoading || _isStreaming || _agentPauseDeciding;
+
+  // The agent activity line's per-turn state. `active` flips on the first
+  // agent_activity frame of the turn — which is the ONLY turn phase the
+  // line ever renders in: a frame seen after this turn's first chunk is
+  // accepted but unrendered (`chunkSeen`), whatever the line's state —
+  // and while it is active it supersedes the legacy in-flight indicator.
+  // `active` + `chunkSeen` together collapse the turn's trailing slot —
+  // the line never coexists with answer text and never re-opens. The
+  // (operation, status) pair is the single current row (a started frame
+  // replaces it, a completed/failed one holds until the next frame).
+  // Nothing here persists.
+  bool _agentLineActive = false;
+  bool _agentChunkSeen = false;
+  String? _agentOperation;
+  String _agentStatus = 'started';
+
+  /// Whether the line has collapsed this turn: it rendered, and the
+  /// answer has taken over.
+  bool get _agentLineCollapsed => _agentLineActive && _agentChunkSeen;
+
   StreamSubscription<String>? _streamSubscription;
+  // The silence watch of the open turn stream: re-armed on every parsed
+  // frame, it aborts the request and finalizes the turn as errored when
+  // the stream goes silent past [_turnStreamBudget]. A field (not a local)
+  // so dispose() and a new turn can cancel it.
+  Timer? _streamIdleTimer;
+  // The abort trigger of the in-flight turn request (the one [http.AbortableRequest]
+  // watches): kept on the state so dispose() can abort a request still opening,
+  // and so a new send abandons the previous one.
+  Completer<void>? _turnAbort;
+
+  /// Aborts the in-flight turn request, if any. Idempotent: the trigger is
+  /// dropped once completed, and a completed turn clears it without aborting.
+  void _abortTurnRequest() {
+    final abort = _turnAbort;
+    _turnAbort = null;
+    if (abort != null && !abort.isCompleted) abort.complete();
+  }
+
+  /// Stops the stream's silence watch.
+  void _cancelStreamIdleWatch() {
+    _streamIdleTimer?.cancel();
+    _streamIdleTimer = null;
+  }
+
+  /// Ends the current turn's transport: the silence watch, the request and
+  /// the stream subscription. Every termination site outside the frame
+  /// listener calls this, so none can forget a step (a leftover timer fires
+  /// into the NEXT turn's closure and can kill its request).
+  void _abandonTurn() {
+    _cancelStreamIdleWatch();
+    _abortTurnRequest();
+    _streamSubscription?.cancel();
+    _streamSubscription = null;
+  }
+
+  /// The terminal UI state of a turn: not streaming, not loading, no
+  /// activity line. Every terminal path (success, failure, failed open)
+  /// releases through here.
+  void _releaseStreamingState() {
+    setState(() {
+      _isStreaming = false;
+      _isLoading = false;
+      _streamingPlaceholderId = null;
+      _resetAgentActivityLine();
+    });
+  }
 
   bool get _canStream => httpClient != null && streamBaseUrl != null;
   http.Client? get httpClient => widget.httpClient;
   String? get streamBaseUrl => widget.streamBaseUrl;
-
-  // Dirty State Tracking
-  int _lastSavedMessageCount = 0;
 
   // Inputs
   final ScrollController _scrollController = ScrollController();
@@ -257,11 +360,126 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // all.
   _RestoredTitleSource? _restoredTitleSource;
 
-  bool get _hasUnsavedChanges {
-    if (_currentConversationId == null) {
-      return _messages.length > 1;
+  // Per-message, like the web twin: a length watermark counts messages
+  // the save loop skips (or that a cleanup delete removed) as saved. One
+  // predicate for both cases: a brand-new chat has no saved message
+  // either.
+  bool get _hasUnsavedChanges =>
+      _messages.any((m) => m['isSaved'] != true && _isStorableTurn(m));
+
+  /// Whether a message carries the saved halves of the turn it replaces.
+  bool _hasStaleHalves(Map<String, dynamic>? msg) {
+    final carried = msg?['_staleHalves'];
+    return carried is List && carried.isNotEmpty;
+  }
+
+  /// The insertion index of an in-place turn: inside the transcript, never
+  /// past its end. ONE clamp for every insertion path.
+  int _clampInsertIndex(int index) =>
+      index < 0 ? 0 : (index > _messages.length ? _messages.length : index);
+
+  /// Whether a turn belongs in the saved history (the web's
+  /// isStorableTurn): a failed turn is not history, except the
+  /// interrupted one the backend marked (#2857), and an answer the
+  /// server never acknowledged (no done frame, or a blank query id) is
+  /// not either; so are a replacement that still carries its fallback
+  /// halves, a live pause, and a paused exchange. ONE predicate for the
+  /// save loop, the unsaved-changes read, and the wire history.
+  bool _isStorableTurn(Map<String, dynamic> msg) {
+    if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
+    // A retry keeping the original saved pair as the server-side fallback
+    // must not save its replacement beside it; a paused turn never joins
+    // the conversation until its decision resumes to a completed answer.
+    if (_hasStaleHalves(msg)) return false;
+    if (msg['agentPause'] is Map) return false;
+    if (msg['_pausedExchange'] == true) return false;
+    // #3046: a blank query id is no server id — the answer is not history,
+    // and the save loop uploads the same trimmed id this gate read.
+    return msg['role'] == 'user' || _usableQueryId(msg['queryId']) != null;
+  }
+
+  /// The wire history for the conversation-with-labels context (the web
+  /// context builder's twin): only completed storable turns enter it, so
+  /// a failed or interrupted answer and its question stay out of every
+  /// later query (an errored answer also drops its preceding question,
+  /// leaving no unanswered half). Paused exchanges are live-only and stay
+  /// out too. The just-inserted final user question stays (role user,
+  /// not errored), and the synthesized welcome bubble (no queryId) is
+  /// dropped. An in-place retry bounds the history at [upTo] (its own
+  /// question's index + 1): the re-ask's wire history ends at the
+  /// re-asked question, never carrying the later turns.
+  List<Map<String, dynamic>> _messagesForApi({int? upTo}) {
+    final List<Map<String, dynamic>> transcript = upTo == null
+        ? _messages
+        : _messages.take(upTo).toList();
+    // The just-inserted question at the window's tail always rides the
+    // wire — the web twin's exception. A retry's replacement question
+    // carries its fallback halves, which _isStorableTurn refuses for the
+    // save loop, but the re-ask must still be SEEN by the model it asks.
+    final bool hasTailQuestion =
+        transcript.isNotEmpty && transcript.last['role'] == 'user';
+    bool excluded(Map<String, dynamic> msg) =>
+        msg['isError'] == true ||
+        msg['agentPause'] is Map<String, dynamic> ||
+        (!_isStorableTurn(msg) &&
+            !(hasTailQuestion && identical(msg, transcript.last)));
+    final Set<Map<String, dynamic>> excludedMessages = {};
+    for (final m in transcript) {
+      if (m['role'] != 'assistant' || !excluded(m)) continue;
+      final question = _triggeringQuestionOf(m);
+      if (question != null) excludedMessages.add(question);
     }
-    return _messages.length > _lastSavedMessageCount;
+    final List<Map<String, dynamic>> out = [];
+    for (final m in transcript) {
+      if (excluded(m) || excludedMessages.contains(m)) continue;
+      out.add({
+        'role': m['role'],
+        'content': m['actualContent'] ?? m['content'],
+      });
+    }
+    return out;
+  }
+
+  /// Marks the user question that triggered [answer] errored, the web
+  /// failStream's markTriggeringQuestion twin: a failed exchange leaves
+  /// the transcript as a unit, so the save loop and the context skip both
+  /// halves. An interrupted answer is stamped separately, never through a
+  /// failure, and keeps its question storable (#2857). A resumed pause
+  /// decision passes [triggeringQuestion] explicitly: its paused message
+  /// was removed and the placeholder sits after any newer turn, so a
+  /// backward scan would mark the wrong question.
+  void _markTriggeringQuestionFailed(
+    Map<String, dynamic>? answer, {
+    Map<String, dynamic>? triggeringQuestion,
+  }) {
+    // The interrupted turn keeps its question (#2857): the honesty
+    // marker makes that partial pair storable on purpose, and marking
+    // the question would split it. The caller-side sites that can never
+    // see an interrupted answer (a freshly built open-failure bubble)
+    // simply never trigger this return.
+    if (answer != null && _isInterruptedAnswer(answer)) return;
+    final Map<String, dynamic>? question =
+        triggeringQuestion ??
+        (answer == null ? null : _triggeringQuestionOf(answer));
+    question?['isError'] = true;
+  }
+
+  /// The user question that owns [answer]: the stamped trigger id when the
+  /// answer is a resumed pause placeholder (so a newer turn ahead of it in
+  /// the list is never mistaken for its question), otherwise the nearest
+  /// preceding user message. An explicit id that resolves to no user turn
+  /// answers null — never a different question.
+  Map<String, dynamic>? _triggeringQuestionOf(Map<String, dynamic> answer) {
+    final Object? triggerId = answer['_triggeringQuestionId'];
+    if (triggerId == null) return _precedingUserOf(answer);
+    final int answerIndex = _messages.indexOf(answer);
+    final int end = answerIndex >= 0 ? answerIndex : _messages.length;
+    for (int i = 0; i < end; i++) {
+      if (_messages[i]['role'] == 'user' && _messages[i]['id'] == triggerId) {
+        return _messages[i];
+      }
+    }
+    return null;
   }
 
   @override
@@ -282,7 +500,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _titleController.text = _conversationTitle;
 
     _messages.add(_buildWelcomeMessage());
-    _lastSavedMessageCount = 1;
   }
 
   /// The transcript's opening bubble. ONE literal for both add sites (the
@@ -301,7 +518,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
   @override
   void dispose() {
-    _streamSubscription?.cancel();
+    _abandonTurn();
     _scrollController.dispose();
     _inputController.dispose();
     _inputFocusNode.dispose();
@@ -586,6 +803,45 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }
       }
     });
+  }
+
+  /// Whether the streaming placeholder is the transcript's last row: a
+  /// tail row may show the in-flight indicator at the end; an in-place
+  /// retry renders it inside the replaced turn instead.
+  bool get _streamTargetIsTail {
+    final id = _streamingPlaceholderId;
+    if (id == null || _messages.isEmpty) return true;
+    return _messages.last['id'] == id;
+  }
+
+  Widget _buildStreamingIndicator() {
+    final tokens = ThemeManager().tokens;
+    if (_agentLineActive) {
+      return AgentActivityLine(
+        status: _agentStatus,
+        operation: _agentOperation,
+      );
+    }
+    return Padding(
+      // The test handle the web declares on the same surface
+      // (streaming-indicator).
+      key: const ValueKey('streaming-indicator'),
+      padding: const EdgeInsets.symmetric(vertical: DsSpacing.md),
+      child: Row(
+        children: [
+          const DsSpinner(size: DsSpinnerSize.sm, strokeWidth: 2),
+          const SizedBox(width: 12),
+          // The label flexes: the row's full width is the list's, and the
+          // localized strings clip on phone widths otherwise.
+          Expanded(
+            child: Text(
+              _isStreaming ? tr('chatbot.generating') : tr('chatbot.thinking'),
+              style: TextStyle(color: tokens.fg),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// The live hierarchy at locale=en — the label vocabulary the corpus
@@ -932,9 +1188,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int? _restoredScopeEpoch;
 
   Future<void> _loadConversationDirect(String conversationId) async {
-    final seq = ++_loadSeq;
-    setState(() => _isLoading = true);
+    // The reset advances _loadSeq; this load claims the value its own
+    // reset produced, so any later reset or load invalidates it.
     _resetChat(keepLoading: true);
+    final seq = _loadSeq;
+    setState(() => _isLoading = true);
 
     try {
       final cleanId = conversationId.replaceFirst('conversations/', '');
@@ -956,29 +1214,51 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       List<Map<String, dynamic>> loadedMessages = [];
       if (conv['messages'] != null && conv['messages'] is List) {
         loadedMessages = (conv['messages'] as List).map((m) {
-          return {
+          // One shape guard for every metadata read (`_metadataOf`): a
+          // corrupted record (a scalar where the map belongs) must degrade
+          // the FIELDS, not fail the whole conversation load.
+          final Map<String, dynamic>? metadata = _metadataOf(m['metadata']);
+          final entry = {
             'id': m['_id'] ?? m['id'],
             'role': m['sender'] == 'user' ? 'user' : 'assistant',
             'content': m['content'],
             'timestamp': m['timestamp'],
             'isSaved': true,
-            'confidence': m['confidence'],
-            'metadata': m['metadata'],
-            'sources': m['metadata'] != null
-                ? (m['metadata']['sources'] ??
-                      m['metadata']['source_documents'])
-                : [],
+            // The stored record's key: a retry of this turn deletes the
+            // saved half through it.
+            'serverId': m['_key'],
+            // The server's query link: the storable predicate requires
+            // it on an assistant turn, so a restored answer stays in the
+            // follow-up context; it is also the feedback POST's target
+            // and what the footer gates on. Absent on a legacy record
+            // the join could not resolve.
+            'queryId': m['queryId'],
+            // The served record carries the score under the metadata map
+            // (the web twin reads msg.metadata?.confidence_score); the
+            // top-level read is kept for legacy records that wrote it there.
+            'confidence': metadata?['confidence_score'] ?? m['confidence'],
+            'metadata': metadata,
+            // Whatever the live path sets, the restore sets too — the
+            // restored conversation speaks the same verdict truth table
+            // (the is_grounded derivation the web's own restore applies).
+            'isGrounded': metadata?['is_grounded'],
+            // Whether the answer the record carries is an untranslated
+            // English original (the persisted translation_status, where
+            // the lane persisted it): without this, a failed translation
+            // restores as if its answer were a delivered translation —
+            // the untranslated caption vanishes and the scope caption
+            // (which a translation does not inherit) shows in its place.
+            'translationFailed': isTranslationFailed(metadata),
+            'sources':
+                metadata?['sources'] ?? metadata?['source_documents'] ?? [],
           };
+          // The persisted marker rides the metadata map verbatim: the
+          // shared stamp derives the interrupted state from it — the same
+          // read the live finalize folds into the map it builds (#2857).
+          _stampInterruptedAnswer(entry);
+          return entry;
         }).toList();
       }
-
-      setState(() {
-        _currentConversationId = conv['_id'] ?? conv['_key'];
-        _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
-        _titleController.text = _conversationTitle;
-        _messages = loadedMessages;
-        _lastSavedMessageCount = loadedMessages.length;
-      });
 
       // The scope the conversation was asked in: its category, and the
       // labels it was narrowed by. The hierarchy NAMES the scope, so the
@@ -995,32 +1275,49 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           : null;
       final restoredCategoryKey = _conversationCategoryKey(conv);
       await Future.wait([_ensureEnTree(), _ensureQuickHelpConfig()]);
-      // BOTH guards: a NEWER load replaced this one, or the USER set a
-      // scope while the fetches were pending — either way this restore
-      // no longer owns the view.
-      if (!mounted || seq != _loadSeq || scopeEpoch != _scopeEpoch) return;
-      // The outage resolver answers when the tree is DOWN — the same
-      // precedence the grid reads (_treeUnavailable first, never
-      // "resolver exists means healthy") — so a restore can never
-      // resolve against a stale tree.
-      final hierarchy = _treeUnavailable || _scopeResolver == null
-          ? QuickHelpScopeResolver.unavailable()
-          : _scopeResolver!;
-      final scope = ConversationScopeResolver(
-        hierarchy: hierarchy,
-        quickHelpButtons: _quickHelpButtons,
-      ).resolve(tags: restoredTags, categoryKey: restoredCategoryKey);
+      // A NEWER load replaced this one: it owns the view.
+      if (!mounted || seq != _loadSeq) return;
+      // A USER scope action while the fetches were pending keeps that
+      // scope: the transcript still restores, the saved scope does not
+      // override the one the user chose.
+      ConversationScope? scope;
+      if (scopeEpoch == _scopeEpoch) {
+        // The outage resolver answers when the tree is DOWN — the same
+        // precedence the grid reads (_treeUnavailable first, never
+        // "resolver exists means healthy") — so a restore can never
+        // resolve against a stale tree.
+        final hierarchy = _treeUnavailable || _scopeResolver == null
+            ? QuickHelpScopeResolver.unavailable()
+            : _scopeResolver!;
+        scope = ConversationScopeResolver(
+          hierarchy: hierarchy,
+          quickHelpButtons: _quickHelpButtons,
+        ).resolve(tags: restoredTags, categoryKey: restoredCategoryKey);
+      }
+      // The transcript commits WITH the scope, after the scope wait: a
+      // restored turn's Retry must never render before the scope it
+      // rides is restored (the web restore's rule).
       setState(() {
-        _restoredTags = restoredTags;
-        _restoredCategoryKey = restoredCategoryKey;
-        _restoredScopeEpoch = scopeEpoch;
-        _applyRestoredScope(scope);
+        _currentConversationId = conv['_id'] ?? conv['_key'];
+        _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
+        _titleController.text = _conversationTitle;
+        _messages = loadedMessages;
+        if (scope != null) {
+          _restoredTags = restoredTags;
+          _restoredCategoryKey = restoredCategoryKey;
+          _restoredScopeEpoch = scopeEpoch;
+          _applyRestoredScope(scope);
+        }
       });
 
       List<dynamic> accumulatedDocs = [];
       for (final msg in loadedMessages.reversed) {
-        if (msg['role'] == 'assistant' && msg['sources'] != null) {
-          final List sources = msg['sources'];
+        // The one-home sources guard (review round 1): a corrupted
+        // record's sources (a Map, a String) contributes nothing to the
+        // sidebar accumulation — the load degrades the field, it never
+        // throws.
+        final List<dynamic>? sources = _sourcesOf(msg['sources']);
+        if (msg['role'] == 'assistant' && sources != null) {
           accumulatedDocs = _mergeUniqueDocs(accumulatedDocs, sources);
         }
       }
@@ -1056,9 +1353,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   void _resetChat({bool keepLoading = false}) {
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
+    // The reset is a termination site too: an opening request and its
+    // silence watch are abandoned with the transcript. A restore in
+    // flight loses ownership the same way: the loader's own reset runs
+    // BEFORE it claims its seq, so it invalidates only older loads.
+    _loadSeq++;
+    _abandonTurn();
     setState(() {
+      _resetAgentActivityLine();
       _currentConversationId = null;
       _conversationTitle = tr('chatbot.newChatTitle');
       _titleController.text = _conversationTitle;
@@ -1079,28 +1381,299 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _inputController.clear();
 
     _messages.add(_buildWelcomeMessage());
-    _lastSavedMessageCount = 1;
     _updateQuickHelpVisibility();
   }
 
-  void _sendMessage(String text, {String? hiddenPrompt}) async {
-    if (text.trim().isEmpty || _isLoading || _isStreaming) return;
+  /// Clears the activity line's per-turn state. Called at every turn
+  /// boundary — send start, reset, and every terminal path — so a stale
+  /// collapse can never suppress a later turn's in-flight row.
+  void _resetAgentActivityLine() {
+    _agentLineActive = false;
+    _agentChunkSeen = false;
+    _agentOperation = null;
+    _agentStatus = 'started';
+  }
 
-    // The scope the user SEES is the scope the query must carry. A
-    // selection whose scope has no ENGLISH name — an entity without an EN
-    // translation, a label the hierarchy no longer carries — would leave
-    // the query with NO filter at all: the corpus would answer from
-    // outside the scope the selection declared. The send is refused, and
-    // the user is told why (the refusal happens BEFORE the turn is
-    // committed, so the question stays in the composer).
-    // A restored Quick Help scope whose button is broken refuses with
-    // the caption that NAMES what is gone — before the nameable guard,
-    // whose generic message would point at the wrong thing.
-    final quickHelpBroken =
-        (_activeQuickHelpScope?['broken'] as bool?) ?? false;
-    if (quickHelpBroken) {
-      NotificationService.error(_quickHelpErrorCaption(_activeQuickHelpScope!));
+  /// The tri-state grounding verdict a message's metadata carries
+  /// (`grounded` | `ungrounded` | `unverified`), or null when it has none
+  /// — a legacy turn (its metadata never carries the field), which then
+  /// decides its answer warning from `is_grounded` alone. Live and
+  /// restored messages share this one derivation, so the truth table
+  /// renders identically on both.
+  String? _groundingStatusOf(Map<String, dynamic> msg) {
+    final status = _metadataOf(msg['metadata'])?['grounding_status'];
+    return status is String && status.isNotEmpty ? status : null;
+  }
+
+  /// The message's metadata as the typed map, or null — one shape guard
+  /// for every metadata read: a corrupted record (a scalar where the map
+  /// belongs) degrades the fields, not the load.
+  Map<String, dynamic>? _metadataOf(dynamic raw) =>
+      raw is Map<String, dynamic> ? raw : null;
+
+  /// The interrupted-answer stamp (#2857): a truncated agent answer
+  /// persists as a COMPLETE turn whose metadata carries the backend's
+  /// `answer_interrupted` honesty marker (agent-frame-writer.js) — the
+  /// streamed finalize folds the metadata frame's marker into the same
+  /// map, and the non-streaming response and the persisted record carry
+  /// it verbatim. Every surface that receives the message derives the
+  /// interrupted state through this ONE read, so the arms cannot drift:
+  /// the partial answer renders the existing errored state instead of
+  /// reading as final. The errored state is the same surface the web's
+  /// !1565 retry card rides — the answer-level Retry affordance (#2961)
+  /// offers the re-ask on it, mobile included. Idempotent — an
+  /// already-stamped message re-stamps to the same state.
+  void _stampInterruptedAnswer(Map<String, dynamic> msg) {
+    if (!_isInterruptedAnswer(msg)) return;
+    msg['isError'] = true;
+    msg['errorKey'] = 'chatbot.answerInterrupted';
+  }
+
+  /// Persists the current turn's hidden wire query on [msg]'s metadata
+  /// when it differed from the visible text (a Quick Help card): a
+  /// restored retry re-asks the hidden prompt. No-op for an ordinary send.
+  void _stampWireQuery(Map<String, dynamic> msg) {
+    final Map<String, dynamic>? user = _precedingUserOf(msg);
+    final String? wireQuery = _pendingWireQuery(user);
+    if (wireQuery == null) return;
+    final Map<String, dynamic> metadata =
+        _metadataOf(msg['metadata']) ?? <String, dynamic>{};
+    metadata['wire_query'] = wireQuery;
+    msg['metadata'] = metadata;
+  }
+
+  /// The wire query of the turn the answer belongs to, when it differed
+  /// from the visible text (a Quick Help card's hidden prompt): stamped on
+  /// the answer's metadata so a restored retry re-asks the hidden prompt.
+  /// Null for an ordinary send.
+  String? _pendingWireQuery(Map<String, dynamic>? user) {
+    if (user == null) return null;
+    final String display = user['content']?.toString() ?? '';
+    final String? wire = user['actualContent']?.toString();
+    return wire != null && wire.isNotEmpty && wire != display ? wire : null;
+  }
+
+  /// The answer-level Retry (the web `retryAnswer`'s twin, #2961):
+  /// re-asks a failed or interrupted turn's question through the
+  /// existing send path. The failed pair — the question and its errored
+  /// answer — is replaced, not stacked under a second attempt, so no
+  /// half of it leaks into the re-ask's context.
+  ///
+  /// The question is read off the turn's OWN user message, not a stamp
+  /// on the answer: `actualContent` is the wire text a quick-help card
+  /// rode and `content` the visible text, so the re-ask sends the wire
+  /// question while the new bubble shows what the user saw. A restored
+  /// hidden-prompt turn reads the wire query the answer's metadata
+  /// persisted (`wire_query`); a turn saved before that key existed
+  /// re-asks its VISIBLE text, the save persists `content`.
+  ///
+  /// The saved halves stay on the server as the fallback until the
+  /// replacement succeeds: a failed retry keeps them and carries them
+  /// into the next retry, and only a completed replacement deletes them.
+  /// The re-ask rides the FAILED TURN'S scope: the user message carries
+  /// the scope it was sent with (`_captureScope`), and the retry installs
+  /// that stamp for the send, then puts the composer's own scope back
+  /// (the web retry's twin). A turn saved before the stamp existed has
+  /// none, and the re-ask falls back to the composer's current scope.
+  ///
+  /// The send path's refusals run BEFORE the pair leaves the transcript
+  /// (review round 1): the state guards and the same scope predicate the
+  /// composer reads — a bounced send must not take the failed question
+  /// with it.
+  void _retryAnswer(int index) {
+    if (index < 0 || index >= _messages.length) return;
+    if (_messages[index]['isError'] != true) return;
+    if (_turnInFlight) return;
+    // A resumed pause answer carries its triggering question's id: its
+    // placeholder sits after any newer turn, so a backward scan would
+    // find the wrong question. An explicit id that resolves to no user
+    // turn refuses the re-ask rather than re-asking another question.
+    final Map<String, dynamic>? triggeringQuestion = _triggeringQuestionOf(
+      _messages[index],
+    );
+    if (triggeringQuestion == null) return;
+    final int userIndex = _messages.indexOf(triggeringQuestion);
+    if (userIndex < 0) return;
+    final user = _messages[userIndex];
+    final String displayText = user['content']?.toString() ?? '';
+    final Object? persistedWire = _metadataOf(
+      _messages[index]['metadata'],
+    )?['wire_query'];
+    final String? savedWire =
+        persistedWire is String && persistedWire.trim().isNotEmpty
+        ? persistedWire
+        : null;
+    final String wireText =
+        user['actualContent']?.toString() ?? savedWire ?? displayText;
+    // An unwireable question refuses HERE, before the pair leaves the
+    // transcript: the send path refuses an empty display text and the
+    // quick-help press refuses an empty prompt, but _sendMessage never
+    // checks the HIDDEN prompt — an empty wire text with visible text
+    // would go OUT as actualContent ''. No producer creates one today,
+    // and this guard is the direct defense if one ever does.
+    if (displayText.trim().isEmpty || wireText.isEmpty) return;
+    final Map<String, dynamic>? stamp = user['scope'] is Map
+        ? (user['scope'] as Map).cast<String, dynamic>()
+        : null;
+    final Map<String, dynamic> previous = _captureScope();
+    late List<Map<String, dynamic>> removed;
+    // No path may return between the assignment and the read below.
+    late int afterSplice;
+    if (stamp != null) setState(() => _installScopeFields(stamp));
+    try {
+      final String? scopeRefusal = _scopeRefusalCaption();
+      if (scopeRefusal != null) {
+        NotificationService.error(scopeRefusal);
+        return;
+      }
+      removed = [user, _messages[index]];
+      // The saved halves stay on the server until the replacement succeeds:
+      // a failed re-ask keeps them as the honest fallback. A previous failed
+      // retry carries the halves it could not delete yet.
+      final savedHalves = <Map<String, dynamic>>[];
+      final seenIds = <String>{};
+      void collectHalf(dynamic half) {
+        if (half is! Map) return;
+        final serverId = half['serverId']?.toString();
+        if (half['isSaved'] != true || serverId == null || serverId.isEmpty) {
+          return;
+        }
+        if (!seenIds.add(serverId)) return;
+        savedHalves.add(Map<String, dynamic>.from(half));
+      }
+
+      for (final half in removed) {
+        collectHalf(half);
+        final carried = half['_staleHalves'];
+        if (carried is List) {
+          for (final previousHalf in carried) {
+            collectHalf(previousHalf);
+          }
+        }
+      }
+      setState(() {
+        _messages.removeAt(index);
+        _messages.removeAt(userIndex);
+      });
+      afterSplice = _messages.length;
+      // The send reads the wire facts in its synchronous prefix; the
+      // composer's scope goes back in the finally below. The replacement
+      // pair is inserted at the failed turn's position, not appended.
+      _sendMessage(
+        displayText,
+        hiddenPrompt: wireText,
+        insertAt: userIndex,
+        staleHalves: savedHalves,
+      );
+    } finally {
+      setState(() => _installScopeFields(previous));
+    }
+    // A send that appended nothing (a guard refused it) keeps the turn:
+    // restoring is the web twin's contract, and deleting the halves of a
+    // turn that was never re-asked would lose it for good.
+    if (_messages.length == afterSplice) {
+      setState(() {
+        _messages.insert(userIndex, removed[0]);
+        _messages.insert(index, removed[1]);
+      });
       return;
+    }
+  }
+
+  /// Whether the message carries the backend's truncated-stream marker
+  /// (#2857) — the ONE read of the marker, shared by the interrupted
+  /// derivation above and the save loop's exemption for it.
+  bool _isInterruptedAnswer(Map<String, dynamic> msg) =>
+      _metadataOf(msg['metadata'])?['answer_interrupted'] == true;
+
+  /// The message's citation rows as the typed list, or null — the same
+  /// one-home rule for the sources reads (review round 1 + simplify): a
+  /// corrupted record whose sources is a Map/String degrades to "nothing
+  /// served", it never throws in a build or a load. Every `msg['sources']`
+  /// consumer goes through THIS guard.
+  List<dynamic>? _sourcesOf(dynamic raw) => raw is List ? raw : null;
+
+  /// The verdict truth table for one message — the three answer-level
+  /// outcomes, all false for a user message (nothing answer-level ever
+  /// renders on one). Known tri-state values decide; a legacy turn (no
+  /// field) — or a future state this client does not know — falls back
+  /// to `is_grounded` alone, so an unfamiliar verdict can never silently
+  /// retire the answer-level warning. The translated-grounded caption:
+  /// grounded AND a translation DELIVERED (the delivery mode), never on
+  /// an untranslated original. The mechanical insufficiency pair
+  /// (#2363): nothing was drafted from evidence — the delivered text is
+  /// the standard message — so the dedicated no-evidence caption renders
+  /// instead of the generic one.
+  ({bool ungrounded, bool unverified, bool insufficient, bool scopeCaption})
+  _verdictTruthTableOf(Map<String, dynamic> msg, bool isUser) {
+    if (isUser) {
+      return (
+        ungrounded: false,
+        unverified: false,
+        insufficient: false,
+        scopeCaption: false,
+      );
+    }
+    final groundingStatus = _groundingStatusOf(msg);
+    final knownVerdict =
+        groundingStatus == 'grounded' ||
+        groundingStatus == 'ungrounded' ||
+        groundingStatus == 'unverified';
+    final ungrounded =
+        groundingStatus == 'ungrounded' ||
+        (!knownVerdict && msg['isGrounded'] == false);
+    // The no-evidence-served rule (web parity, review-round-1 rule): the
+    // one-home sources guard (`_sourcesOf`) decides "nothing served" — a
+    // corrupted record degrades the field, it never throws inside the
+    // truth table. `insufficient` is the DEDICATED-caption predicate:
+    // EVERY unverified turn with nothing served — the mechanical
+    // insufficiency (required: true), the zero-dispatch social carve-out
+    // (required: false), an older producer's absent decision key — takes
+    // the dedicated caption; silence would leave a self-knowledge factual
+    // draft indistinguishable from a greeting.
+    final servedSources = _sourcesOf(msg['sources'])?.isNotEmpty == true;
+    final decision = _metadataOf(msg['metadata'])?['insufficient_evidence'];
+    final requiredInsufficiency =
+        groundingStatus == 'unverified' &&
+        decision is Map &&
+        decision['required'] == true;
+    final insufficient =
+        groundingStatus == 'unverified' &&
+        (requiredInsufficiency || !servedSources);
+    // The generic caption is the verification-failed-after-evidence note
+    // (web parity, answerUnverified): unverified WITH served sources and
+    // no required insufficiency. Nothing-served shapes take the dedicated
+    // caption above — never silence.
+    final unverified = groundingStatus == 'unverified' && !insufficient;
+    // The translated-grounded caption, web parity (answerTranslationScoped):
+    // grounded AND a translation delivered — the delivery mode the verdict
+    // frame annotated ('streaming-units') or the translation frame marked
+    // ('post-stream'), folded into the saved metadata so a restored answer
+    // scopes exactly like a live one. 'none'/absent = the verified text
+    // was delivered untranslated; a failed translation never earns a mode.
+    final scopeCaption =
+        groundingStatus == 'grounded' &&
+        (msg['metadata']?['translation_mode'] ?? 'none') != 'none';
+    return (
+      ungrounded: ungrounded,
+      unverified: unverified,
+      insufficient: insufficient,
+      scopeCaption: scopeCaption,
+    );
+  }
+
+  /// The send path's scope refusal caption, or null when the wire scope
+  /// is sendable. ONE home for the two gates — the composer and the
+  /// answer-level Retry read the same predicate, so a re-ask is refused
+  /// exactly like a fresh send (review round 1: a bounced send must not
+  /// take the failed question with it). The composer's own refusal
+  /// happens BEFORE the turn is committed, so the question stays in the
+  /// composer; a broken restored Quick Help scope names what is gone
+  /// rather than the generic unnameable message.
+  String? _scopeRefusalCaption() {
+    final scope = _activeQuickHelpScope;
+    if (scope != null && quickHelpScopeBroken(scope)) {
+      return _quickHelpErrorCaption(scope);
     }
     if (!scopeCanGoOnTheWire(
       categoryId: _selectedCategoryId,
@@ -1111,11 +1684,38 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     )) {
       // A hierarchy that could not be loaded is not a configuration
       // problem: naming it as one points the operator at the wrong thing.
-      NotificationService.error(
-        _treeUnavailable
-            ? tr('chatbot.quickHelpScopeUnavailable')
-            : tr('chatbot.scopeNotNameable'),
-      );
+      return _treeUnavailable
+          ? tr('chatbot.quickHelpScopeUnavailable')
+          : tr('chatbot.scopeNotNameable');
+    }
+    return null;
+  }
+
+  void _sendMessage(
+    String text, {
+    String? hiddenPrompt,
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
+    final String trimmedText = text.trim();
+    // The deciding window refuses sends, the web twin's composer guard:
+    // a question sent while the decision POST is in flight would
+    // interleave two answers into one transcript, and the resumed run's
+    // response would rebind the one stream subscription over the
+    // question's (uncancellable by Stop, which aborts only the newest).
+    if (trimmedText.isEmpty || _turnInFlight) {
+      return;
+    }
+
+    // The scope the user SEES is the scope the query must carry. A
+    // selection whose scope has no ENGLISH name — an entity without an EN
+    // translation, a label the hierarchy no longer carries — would leave
+    // the query with NO filter at all: the corpus would answer from
+    // outside the scope the selection declared. The send is refused, and
+    // the user is told why.
+    final String? scopeRefusal = _scopeRefusalCaption();
+    if (scopeRefusal != null) {
+      NotificationService.error(scopeRefusal);
       return;
     }
 
@@ -1126,87 +1726,313 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // manual one) from colliding on one sibling key.
       'id': 'user_${DateTime.now().millisecondsSinceEpoch}_${_sendSeq++}',
       'role': 'user',
-      'content': text.trim(),
-      'actualContent': hiddenPrompt ?? text.trim(),
+      'content': trimmedText,
+      'actualContent': hiddenPrompt ?? trimmedText,
       'timestamp': DateTime.now().toIso8601String(),
+      // The scope this question is ASKED with: a retry of this turn
+      // re-installs it instead of answering over whatever the composer
+      // shows later (the web retry's twin).
+      'scope': _captureScope(),
       'isSaved': false,
+      if (staleHalves != null && staleHalves.isNotEmpty)
+        '_staleHalves': staleHalves,
     };
 
+    final int? userAt = insertAt == null ? null : _clampInsertIndex(insertAt);
     setState(() {
-      _messages.add(userMessage);
+      if (userAt == null) {
+        _messages.add(userMessage);
+      } else {
+        _messages.insert(userAt, userMessage);
+      }
       _isLoading = true;
+      _resetAgentActivityLine();
     });
 
     _inputController.clear();
-    _scrollToBottom();
+    if (userAt == null || userAt == _messages.length - 1) {
+      _scrollToBottom();
+    }
     _updateQuickHelpVisibility();
 
     final String sessionId =
         _currentConversationId ?? 'session_${widget.userId}';
 
-    final List<Map<String, dynamic>> messagesForApi = _messages.map((m) {
-      return {'role': m['role'], 'content': m['actualContent'] ?? m['content']};
-    }).toList();
+    // A retry inserted at the failed turn's position: its wire history
+    // ends at the re-asked question, never carrying the later turns,
+    // filtered to completed storable turns (the web context builder).
+    final List<Map<String, dynamic>> messagesForApi = _messagesForApi(
+      upTo: userAt == null ? null : userAt + 1,
+    );
 
+    // The visible text of the last user turn: the backend records it as the
+    // query text (pickUserText prefers userQuestion over the messages tail,
+    // which carries the hidden prompt for a Quick Help card).
+    final int? assistantAt = userAt == null ? null : userAt + 1;
     if (_canStream) {
-      _sendStreaming(sessionId, messagesForApi);
+      _sendStreaming(
+        sessionId,
+        messagesForApi,
+        trimmedText,
+        insertAt: assistantAt,
+        staleHalves: staleHalves,
+      );
     } else {
-      _sendNonStreaming(sessionId, messagesForApi);
+      _sendNonStreaming(
+        sessionId,
+        messagesForApi,
+        trimmedText,
+        insertAt: assistantAt,
+        staleHalves: staleHalves,
+      );
     }
   }
 
   void _sendStreaming(
     String sessionId,
     List<Map<String, dynamic>> messagesForApi,
-  ) async {
-    // Cancel any previous stream before starting new one
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
+    String userQuestion, {
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
+    // Abandon any previous turn before starting a new one: its request is
+    // aborted (not only unsubscribed) so it cannot stream into nobody.
+    _abandonTurn();
 
     final uri = Uri.parse('$streamBaseUrl/api/queries/stream');
     final facts = _wireScopeFacts;
-    final request = http.Request('POST', uri)
-      ..headers['Content-Type'] = 'application/json'
-      ..headers['Accept'] = 'text/event-stream'
-      ..body = jsonEncode({
-        'sessionId': sessionId,
-        if (_currentConversationId != null)
-          'conversationId': _currentConversationId,
-        if (facts.hasContext) ...{
-          'messages': messagesForApi,
-          'context': {
-            // ENGLISH is the SSOT of the filter wire: chunk_labels carry the
-            // EN translation, so the query speaks EN. The localized name is
-            // display-only.
-            'categoryLabel': facts.categoryLabelEn,
-            'serviceLabels': facts.serviceLabels,
-            'language': I18nService().currentLocale.languageCode.toUpperCase(),
-          },
-          // The mode token comes from the generated contract, ONE spelling
-          // for both send paths — a spec rename moves both.
-          'contextOption': ApiQueriesPostRequestContextOptionEnum
-              .conversationWithContextLabels
-              .value,
-        } else ...{
-          'messages': messagesForApi,
-          'context': {
-            'language': I18nService().currentLocale.languageCode.toUpperCase(),
-          },
-          'contextOption':
-              ApiQueriesPostRequestContextOptionEnum.singleMessage.value,
-        },
-        'timestamp': DateTime.now().toUtc().toIso8601String(),
-      });
 
+    try {
+      final streamedResponse = await _openTurnStream(
+        uri,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+        },
+        payload: jsonEncode({
+          'sessionId': sessionId,
+          if (_currentConversationId != null)
+            'conversationId': _currentConversationId,
+          'userQuestion': userQuestion,
+          if (facts.hasContext) ...{
+            'messages': messagesForApi,
+            'context': {
+              // ENGLISH is the SSOT of the filter wire: chunk_labels carry the
+              // EN translation, so the query speaks EN. The localized name is
+              // display-only.
+              'categoryLabel': facts.categoryLabelEn,
+              'serviceLabels': facts.serviceLabels,
+              'language': I18nService().currentLocale.languageCode
+                  .toUpperCase(),
+            },
+            // The mode token comes from the generated contract, ONE spelling
+            // for both send paths — a spec rename moves both.
+            'contextOption': ApiQueriesPostRequestContextOptionEnum
+                .conversationWithContextLabels
+                .value,
+          } else ...{
+            'messages': messagesForApi,
+            'context': {
+              'language': I18nService().currentLocale.languageCode
+                  .toUpperCase(),
+            },
+            'contextOption':
+                ApiQueriesPostRequestContextOptionEnum.singleMessage.value,
+          },
+          'timestamp': DateTime.now().toUtc().toIso8601String(),
+        }),
+        openTimeout: _turnStreamBudget,
+        onRefusal: (body, statusCode) async {
+          // The backend refuses a language the deployment cannot answer in
+          // before the stream opens. The refusal names the refused side in
+          // its body: the client shows its own text for it.
+          final String? code = languageRefusalCode(body);
+          if (code != null) {
+            throw LanguageRefusal(code);
+          }
+          throw Exception('SSE returned $statusCode');
+        },
+      );
+
+      if (streamedResponse == null) return;
+
+      _beginTurnStream(
+        streamedResponse,
+        insertAt: insertAt,
+        staleHalves: staleHalves,
+      );
+    } catch (e) {
+      debugPrint('[SSE] Connection error: $e');
+      if (!mounted) return;
+      _failOpenTurn(e, insertAt: insertAt);
+    }
+  }
+
+  /// Opens a turn stream: POSTs [uri] with [headers] and [payload] as an
+  /// ABORTABLE request, and on a non-200 answer reads the refusal body
+  /// and hands it to [onRefusal] — each opener's own refusal policy (the
+  /// question send maps it to a LanguageRefusal, the pause decision shows
+  /// its caption). Returns the OPENED stream for the ONE turn-stream
+  /// consumer ([_beginTurnStream]), or null when the widget unmounted
+  /// mid-send or the refusal was handled without a stream. A refusal the
+  /// policy throws (the question send's LanguageRefusal) and a network
+  /// failure both propagate to the caller's own catch.
+  ///
+  /// The request is [http.AbortableRequest]: a send that fails or times
+  /// out aborts the REAL request (a client that supports abortion drops
+  /// the connection instead of keeping its socket and its unread
+  /// response in the pool), and the trigger stays on the state so the
+  /// stream's silence watch and dispose() can abort it too. ONE scaffold
+  /// for both ways a turn stream opens — the web client's openSsePost is
+  /// the same shape: one opener, a per-caller refusal policy.
+  Future<http.StreamedResponse?> _openTurnStream(
+    Uri uri, {
+    required Map<String, String> headers,
+    required String payload,
+    required Future<void> Function(String body, int statusCode) onRefusal,
+    required Duration openTimeout,
+  }) async {
+    final abort = Completer<void>();
+    _turnAbort = abort;
+    final request =
+        http.AbortableRequest('POST', uri, abortTrigger: abort.future)
+          ..headers.addAll(headers)
+          ..body = payload;
+
+    try {
+      final streamedResponse = await httpClient!
+          .send(request)
+          .timeout(openTimeout);
+
+      if (!mounted) {
+        _abortTurnRequest();
+        return null;
+      }
+
+      if (streamedResponse.statusCode != 200) {
+        // The refusal body read carries the same bound as the send: a
+        // server that flushes non-200 headers and then stalls the body
+        // would otherwise re-wedge the caller's window (the deciding
+        // flag only clears when this future settles).
+        final String refusalBody = await streamedResponse.stream
+            .bytesToString()
+            .timeout(openTimeout);
+        await onRefusal(refusalBody, streamedResponse.statusCode);
+        // The refusal was answered in full: nothing left to abort.
+        if (identical(_turnAbort, abort)) _turnAbort = null;
+        return null;
+      }
+      return streamedResponse;
+    } catch (_) {
+      // A newer owner (a reset, a dispose, a new turn) already released the
+      // request: its abort is not this opener's failure to report. Web
+      // parity: an aborted stream is swallowed, never surfaced.
+      if (!identical(_turnAbort, abort)) return null;
+      // The send failed or timed out on its own: abort it for real.
+      _abortTurnRequest();
+      rethrow;
+    }
+  }
+
+  /// A query id a request can be keyed by: non-blank text, trimmed. The
+  /// pause guard, the decision URL and the save predicate all read it, so
+  /// an id cannot pass one gate padded and be served raw by another.
+  static String? _usableQueryId(Object? id) {
+    if (id is! String) return null;
+    final trimmed = id.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// A pause id a card can be decided by: the decision POST is keyed by it
+  /// and its controls are enabled only when it carries non-blank text.
+  /// The SAME primitive as [_usableQueryId] under a pause-specific name —
+  /// one id contract, two named gates, no second implementation to drift.
+  static bool _usablePauseId(Object? id) => _usableQueryId(id) != null;
+
+  /// The turn-pause state a message carries (`agentPause`): the frame's
+  /// fields verbatim — the envelope keys camelCase, the items the core's
+  /// snake_case rows. ONE builder for both arms that receive the frame
+  /// (the live event loop and the end-of-stream flush), so the next
+  /// envelope field is edited once. Null on an id-less frame: every
+  /// decision endpoint is keyed by the pause id, so such a pause is
+  /// undecidable from this client no matter what the UI renders — the
+  /// card would be a permanently-dead surface (#2933). The callers fail
+  /// the turn when this returns null, so the stream's `done` never
+  /// settles it as a silent partial answer (#2944). Blank-after-trim
+  /// counts: a whitespace id strings through the endpoints as %20 and
+  /// serves nothing.
+  Map<String, dynamic>? _pauseStateOf(SseAgentPauseEvent e) {
+    final pauseId = e.pauseId;
+    if (!_usablePauseId(pauseId)) return null;
+    return {
+      'pauseId': pauseId,
+      'kind': e.kind,
+      'items': e.items,
+      'options': ?e.options,
+      'mintedAt': e.mintedAt,
+      'lifetimeS': e.lifetimeS,
+    };
+  }
+
+  /// Consumes an OPENED turn stream: the streaming placeholder, the frame
+  /// loop and the terminal finalize. ONE consumer for both ways a turn
+  /// stream opens — the question send and the pause decision's resumed
+  /// run (the POST /decision response is an SSE stream of exactly the
+  /// same frames, so the resumed answer renders exactly like a new
+  /// answer).
+  void _beginTurnStream(
+    http.StreamedResponse streamedResponse, {
+    Map<String, dynamic>? triggeringQuestion,
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
     String? streamQueryId;
     String accumulatedContent = '';
+    // The last server error frame's prose: an error frame is the turn's
+    // terminal on the web (failStream), so it is carried to the finalize
+    // instead of being printed and forgotten.
+    String? streamErrorMessage;
+    // The turn already ended (failed, timed out or completed): later
+    // frames, the stream's own terminal events and the abort's injected
+    // error are all ignored. The subscription is NOT cancelled
+    // mid-delivery; the stream closes on its own, aborted when possible.
+    bool turnEnded = false;
     List<dynamic>? sources;
     double? confidence;
     bool? isGrounded;
+    // The tri-state grounding verdict the metadata frame carries on the
+    // agentic path (null on a legacy stream — the answer-level warning
+    // then falls back to is_grounded alone).
+    String? groundingStatus;
+    // The mechanical insufficiency decision (#2363), verdict-carrying on
+    // the agentic path (absent on a legacy stream): the dedicated
+    // no-evidence caption keys on `required` beside groundingStatus.
+    Map<String, dynamic>? insufficient;
+    // The backend's honesty marker for a truncated agent stream (#2857):
+    // the metadata frame carries it on a turn that settles COMPLETE with
+    // partial answer text. finalizeTurn folds it into the message's own
+    // metadata map, where the shared interruption derivation stamps the
+    // errored state — the same read the restore arm makes on the
+    // persisted record, so the two arms cannot drift.
+    bool? metadataInterrupted;
+    // The answer-translation delivery mode, the translation-scope
+    // caption's live signal (web parity): the verdict frame annotates
+    // 'streaming-units' when the relay delivered translated units; a
+    // `translation` frame is the post-stream whole-answer delivery.
+    // 'none'/absent = the verified text was delivered untranslated.
+    String? translationMode;
     // What the query-translation step fed the embedder for this answer (the
     // non-streaming path keeps the whole metadata map; this path rebuilds
-    // it, so the field is carried here for the two to agree).
+    // it, so the field is carried here for the two to agree). The METADATA
+    // event's value — the legacy lane's query-side fact. The agentic lane's
+    // answer-side status has its own carrier below.
     String? streamQueryTranslationStatus;
+    // The agentic lane's ANSWER-side V05 status (the done frame's live
+    // carrier `queryTranslationStatus`): the metadata frame is written
+    // before the translation settles, so this lands later than the
+    // query-side fact and saves under its own lane-explicit key — the two
+    // facts must never share one saved key.
+    String? streamAnswerTranslationStatus;
     // Whether the backend could not translate the answer into the requested
     // language. The answer that arrives is then the English original, and the
     // user has to be told — an English answer presented as a translated one
@@ -1214,22 +2040,42 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // outcome: a failure reported for the previous answer must not follow
     // this one.
     bool answerTranslationFailed = false;
+    // The turn's pause (the agent_pause frame's fields): stamped on the
+    // turn's message at the terminal, where the card renders from. Live
+    // SSE state only — nothing of it persists onto a conversation.
+    Map<String, dynamic>? turnPause;
 
     // The millisecond alone suffices (no send counter needed): only one
     // streaming placeholder exists at a time and it mutates in place.
     final String streamingId =
         'stream_${DateTime.now().millisecondsSinceEpoch}';
+    final Map<String, dynamic> placeholder = {
+      'id': streamingId,
+      'role': 'assistant',
+      'content': '',
+      'timestamp': DateTime.now().toIso8601String(),
+      'isSaved': false,
+      if (staleHalves != null && staleHalves.isNotEmpty)
+        '_staleHalves': staleHalves,
+      // A resumed pause decision names its triggering question: the
+      // placeholder may sit after any newer turn, so the failure marking
+      // binds to the paused turn's own question by identity, not by a
+      // backward scan.
+      if (triggeringQuestion?['id'] != null)
+        '_triggeringQuestionId': triggeringQuestion!['id'],
+    };
     setState(() {
       _isStreaming = true;
-      _messages.add({
-        'id': streamingId,
-        'role': 'assistant',
-        'content': '',
-        'timestamp': DateTime.now().toIso8601String(),
-        'isSaved': false,
-      });
+      _streamingPlaceholderId = streamingId;
+      if (insertAt == null) {
+        _messages.add(placeholder);
+      } else {
+        _messages.insert(_clampInsertIndex(insertAt), placeholder);
+      }
     });
-    _scrollToBottom();
+    if (_messages.isNotEmpty && identical(_messages.last, placeholder)) {
+      _scrollToBottom();
+    }
 
     Map<String, dynamic>? findStreamingMessage() {
       try {
@@ -1239,180 +2085,657 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
     }
 
-    try {
-      final streamedResponse = await httpClient!.send(request);
+    /// Ends the turn as errored: the partial answer is kept, the caption
+    /// fills an empty turn, the streaming state is released and the
+    /// request is aborted.
+    void failTurn({String? message, String? errorKey}) {
+      if (turnEnded) return;
+      turnEnded = true;
+      _cancelStreamIdleWatch();
 
-      if (!mounted) return;
-
-      if (streamedResponse.statusCode != 200) {
-        // The backend refuses a language the deployment cannot answer in
-        // before the stream opens. The refusal names the refused side in its
-        // body: the client shows its own text for it.
-        final String body = await streamedResponse.stream.bytesToString();
-        final String? code = languageRefusalCode(body);
-        if (code != null) {
-          throw LanguageRefusal(code);
-        }
-        throw Exception('SSE returned ${streamedResponse.statusCode}');
+      final msg = findStreamingMessage();
+      if (msg != null) {
+        setState(() {
+          msg['content'] = accumulatedContent.isNotEmpty
+              ? accumulatedContent
+              : (message ?? '');
+          msg['isError'] = true;
+          if (errorKey != null) msg['errorKey'] = errorKey;
+          // Every failed stream marks its question with the answer,
+          // bound by identity for resumed pauses (#3038); the helper
+          // keeps the interrupted exemption (#2857). A failed retry
+          // whose saved halves could not be deleted keeps them as the
+          // fallback (!1710) — errored with the dead replacement, and
+          // the storable predicate already refuses a halves' carrier.
+          _markTriggeringQuestionFailed(
+            msg,
+            triggeringQuestion: triggeringQuestion,
+          );
+        });
       }
 
+      _releaseStreamingState();
+
+      final String? caption = errorKey != null
+          ? tr(errorKey)
+          : (message?.isNotEmpty == true ? message : null);
+      if (caption != null) NotificationService.error(caption);
+      _abortTurnRequest();
+    }
+
+    /// The silence watch, the web idle watch's twin: armed before the
+    /// first frame and re-armed on every parsed frame, it ends the turn
+    /// when the stream goes silent past the turn budget.
+    void armStreamIdleWatch() {
+      if (turnEnded) return;
+      _cancelStreamIdleWatch();
+      _streamIdleTimer = Timer(
+        _turnStreamBudget,
+        () => failTurn(errorKey: 'chatbot.streamTimeout'),
+      );
+    }
+
+    /// One policy for a server error frame, live or buffered: its prose
+    /// fills an empty turn, and a frame without prose falls back to the
+    /// generic localized caption.
+    void failFromErrorFrame(String message) {
+      failTurn(
+        message: message.isEmpty ? null : message,
+        errorKey: message.isEmpty ? 'chatbot.processingError' : null,
+      );
+    }
+
+    /// Settles a completed turn: stamps the answer's fields and
+    /// metadata, releases the streaming state and records the turn as
+    /// completed.
+    void finalizeTurn() {
+      if (turnEnded) return;
+      turnEnded = true;
+      // The answer-translation OUTCOME, PRESENCE-KEYED (the
+      // vocabulary the restore reads — isTranslationFailed): the
+      // key is present only when a translation was actually
+      // attempted. 'ok' means the answer WAS translated, 'failed'
+      // means one was attempted and broke, absent means none was
+      // asked for (an English UI) or none was delivered (a skipped
+      // translation). Stamping 'ok' on every turn claimed a
+      // translation that never happened. NOT the V05 status below:
+      // this is the coarse outcome ('ok'/'failed'), that is the
+      // leg's vocabulary — one renamed token apart, so the names
+      // stay far apart on purpose.
+      final String? translationOutcome = answerTranslationFailed
+          ? 'failed'
+          : (translationMode == 'post-stream' ||
+                translationMode == 'streaming-units')
+          ? 'ok'
+          : null;
+
+      final msg = findStreamingMessage();
+      if (msg != null) {
+        setState(() {
+          msg['content'] = accumulatedContent.isNotEmpty
+              ? accumulatedContent
+              : tr('chatbot.noResponse');
+          msg['queryId'] = streamQueryId;
+          msg['sources'] = sources ?? [];
+          msg['confidence'] = confidence;
+          msg['isGrounded'] = isGrounded;
+          msg['translationFailed'] = answerTranslationFailed;
+          msg['metadata'] = {
+            'sources': sources,
+            'confidence_score': confidence,
+            'is_grounded': isGrounded,
+            'grounding_status': groundingStatus,
+            // Presence-keyed by the removeWhere below (absence =
+            // decision never reported — a legacy stream).
+            'insufficient_evidence': insufficient,
+            'query_translation_status': streamQueryTranslationStatus,
+            // The agentic lane's answer-side V05 status (the done
+            // frame's live carrier) under the backend's persisted
+            // lane-explicit key — the taxonomy the legacy lane's
+            // query-side fact above never shares. Diagnostic
+            // persistence: no restore consumer reads it back yet.
+            // Presence-keyed by the removeWhere below.
+            'answer_translation_status': streamAnswerTranslationStatus,
+            // The answer-translation outcome, in the vocabulary the
+            // restore reads (isTranslationFailed): the mobile save
+            // uploads THIS map (messages-post metadata), so the
+            // record it stores must carry what the live turn knew
+            // — the agent lane's server-side doc does not, and a
+            // restored failed translation would otherwise read as
+            // a delivered one.
+            'translation_status': translationOutcome,
+            // The delivery mode, folded when this turn learned it
+            // (web's storableMetadata): the restored conversation's
+            // scope caption reads it — a restored answer scopes its
+            // verdict exactly like a live one.
+            'translation_mode': ?translationMode,
+            // The truncated-stream honesty marker, folded when the
+            // metadata frame carried it (#2857): the shared stamp below
+            // derives the interrupted state from THIS entry — the same
+            // read the restore arm makes on the persisted record.
+            'answer_interrupted': ?metadataInterrupted,
+          }..removeWhere((key, value) => value == null);
+          _stampWireQuery(msg);
+          _stampInterruptedAnswer(msg);
+          if (msg['isError'] == true) _markRetryQuestionFailed(msg);
+          // The turn's pause, beside the message's fields — the
+          // card renders from it and the decision POST reads it.
+          // It rides NO save vocabulary: the pause is live-SSE
+          // state, and a paused turn never joins the conversation.
+          if (turnPause != null) {
+            msg['agentPause'] = turnPause;
+            final user = _precedingUserOf(msg);
+            if (user != null) user['_pausedExchange'] = true;
+          }
+        });
+      }
+
+      _releaseStreamingState();
+
+      // A stream that ends without a usable server query id is not an
+      // acknowledged answer (#3046: blank-after-trim is no id): surface
+      // the failed state so Retry stays reachable and save never treats
+      // it as completed — the SAME gate the save predicate reads.
+      final bool acknowledged = _usableQueryId(streamQueryId) != null;
+      if (msg != null &&
+          msg['isError'] != true &&
+          turnPause == null &&
+          !acknowledged) {
+        setState(() {
+          msg['isError'] = true;
+          msg['errorKey'] = 'chatbot.streamingError';
+          _markRetryQuestionFailed(msg);
+        });
+      }
+      // A finished resumed turn releases its paused marker even when it
+      // settles interrupted: the question and the interrupted answer then
+      // save together (or both stay excluded when a retry carries stale
+      // halves). The stale saved halves leave the server only on a
+      // non-error success (#3000); an interrupted answer keeps the retry
+      // affordance and the fallback; a pause waits for its decision; a
+      // clean EOF without a done frame is not a storable success.
+      if (msg != null && turnPause == null && acknowledged) {
+        final precedingUser = _precedingUserOf(msg);
+        precedingUser?.remove('_pausedExchange');
+        if (msg['isError'] != true) {
+          msg.remove('_staleHalves');
+          _deleteStaleHalvesFor(precedingUser);
+        }
+      }
+
+      // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
+      // persistent mode (parity with web: the selection stays in
+      // selectedContextItems until replaced/removed). Follow-up manual
+      // messages in the same Quick Help session remain filtered by the
+      // labels. Cleared only in _quickHelpPressed (re-set) or on context reset.
+
+      if (sources != null && sources!.isNotEmpty) {
+        _relatedDocuments = _mergeUniqueDocs(sources!, _relatedDocuments);
+        widget.onRelatedDocumentsUpdate(_relatedDocuments);
+      }
+      // The turn completed: its request needs no abort.
+      _turnAbort = null;
+      _updateQuickHelpVisibility();
+    }
+
+    try {
       final parser = SseParser();
+      armStreamIdleWatch();
 
       _streamSubscription = streamedResponse.stream
           .transform(utf8.decoder)
           .listen(
             (chunk) {
-              if (!mounted) return;
-              for (final event in parser.parseChunk(chunk)) {
+              if (!mounted || turnEnded) return;
+              final events = parser.parseChunk(chunk);
+              // Only real frames reset the watch: SSE comments (the
+              // backend's keepalives) parse to no event and must not keep
+              // a silent stream alive.
+              if (events.isNotEmpty) armStreamIdleWatch();
+              for (final event in events) {
                 final msg = findStreamingMessage();
                 if (msg == null) {
-                  _streamSubscription?.cancel();
+                  // The placeholder was dropped (a reset or a new turn):
+                  // the silence watch, the request and the subscription
+                  // go with it.
+                  _abandonTurn();
                   return;
                 }
                 switch (event) {
                   case SseChunkEvent(:final content):
+                    // The turn's first chunk is remembered whatever the
+                    // line's state: a frame that arrives after it is a
+                    // post-chunk frame, and post-chunk frames are accepted
+                    // but unrendered. The line collapses at the FIRST
+                    // chunk — client-side, never to re-open this turn
+                    // (the collapsed slot is dropped by itemCount, so no
+                    // row state needs clearing here).
                     accumulatedContent += content;
                     setState(() {
                       msg['content'] = accumulatedContent;
+                      _agentChunkSeen = true;
                     });
-                    _scrollToBottom();
+                    if (identical(_messages.last, msg)) _scrollToBottom();
+                  case SseAgentActivityEvent(:final operation, :final status):
+                    // The line renders BEFORE the first chunk only: a
+                    // frame seen after it (the answer already streaming)
+                    // never activates the line — the legacy in-flight
+                    // indicator keeps the slot for the rest of the turn.
+                    if (!_agentChunkSeen) {
+                      setState(() {
+                        _agentLineActive = true;
+                        _agentOperation = operation;
+                        _agentStatus = status;
+                      });
+                      if (identical(_messages.last, msg)) _scrollToBottom();
+                    }
+                  case SseAgentPauseEvent pauseEvent:
+                    // The turn pauses: captured, like the verdict — the
+                    // card stamps the turn's message at the terminal
+                    // finalize, where the bubble renders it from. The
+                    // envelope keys are camelCase, the items stay the
+                    // core's snake_case verbatim. An id-less frame is the
+                    // turn's failure instead (#2944): the pause is
+                    // undecidable forever, so the turn ends errored here —
+                    // the generic caption of any turn that ended without
+                    // an answer — never a silent partial answer when the
+                    // stream's done lands.
+                    turnPause = _pauseStateOf(pauseEvent);
+                    if (turnPause == null) {
+                      failTurn(errorKey: 'chatbot.processingError');
+                      return;
+                    }
+                  case SseAgentVerdictEvent(translationMode: final mode):
+                    // The verdict is an answer-level statement, never a
+                    // line state: the answer warning renders from the
+                    // metadata frame (pinned to follow this one), which
+                    // carries the same grounding_status a restored
+                    // conversation persists. The delivery mode it
+                    // annotates feeds the translation-scope caption.
+                    translationMode = mode;
                   case SseMetadataEvent(
                     :final sourceDocuments,
                     :final confidenceScore,
                     isGrounded: final grounded,
                     :final queryTranslationStatus,
+                    groundingStatus: final status,
+                    :final insufficientEvidence,
+                    :final answerInterrupted,
                   ):
                     sources = sourceDocuments;
                     confidence = confidenceScore;
                     isGrounded = grounded;
+                    groundingStatus = status;
+                    insufficient = insufficientEvidence;
                     streamQueryTranslationStatus = queryTranslationStatus;
+                    metadataInterrupted = answerInterrupted;
                   case SseTranslationEvent(:final content):
+                    // A translation frame carries ANSWER text: it marks
+                    // the answer phase just like a chunk, so the line can
+                    // never render under delivered answer content (today
+                    // the envelope puts translation after the last chunk;
+                    // the invariant does not lean on that order). It is
+                    // also the post-stream delivery itself: the caption's
+                    // mode marker, exactly as the web store records it.
                     accumulatedContent = content;
+                    translationMode = 'post-stream';
                     setState(() {
                       msg['content'] = content;
+                      _agentChunkSeen = true;
                     });
-                    _scrollToBottom();
-                  case SseDoneEvent(:final queryId, :final translationFailed):
+                    if (identical(_messages.last, msg)) _scrollToBottom();
+                  case SseDoneEvent(
+                    :final queryId,
+                    :final translationFailed,
+                    :final queryTranslationStatus,
+                  ):
                     streamQueryId = queryId;
                     answerTranslationFailed = translationFailed;
-                  case SseErrorEvent(:final message):
-                    debugPrint('[SSE] Error event: $message');
+                    // The V05 status rides the done frame (the metadata frame
+                    // is written before the translation settles) — the
+                    // agentic lane's ANSWER-side fact, saved under its own
+                    // lane-explicit key, never beside the query-side one.
+                    if (queryTranslationStatus != null) {
+                      streamAnswerTranslationStatus = queryTranslationStatus;
+                    }
+                    // The answer is complete: `done` is terminal, as it is
+                    // on the web (its reader stops there). The turn is
+                    // finalized now, so a connection kept open past the
+                    // last frame can neither flip a finished answer to
+                    // errored nor leave the streaming state pending.
+                    _cancelStreamIdleWatch();
+                    // Close the request for real FIRST: the abort's
+                    // injected error reaches onError asynchronously, after
+                    // the finalize below has marked the turn completed.
+                    _abortTurnRequest();
+                    finalizeTurn();
+                    // Terminal per EVENT, not only per chunk: nothing
+                    // after the done frame may touch the settled turn.
+                    return;
+                  case SseErrorEvent(:final message, :final code):
+                    // The error frame is the turn's terminal (the web
+                    // failStream stops consuming here): finalize as
+                    // errored, never as a normal "No response" answer.
+                    debugPrint('[SSE] Error event: $message ($code)');
+                    failFromErrorFrame(message);
+                    return;
                 }
               }
             },
             onDone: () {
-              if (!mounted) return;
+              // A settled or completed turn already finalized itself; its
+              // stream's end must not re-stamp the message.
+              if (!mounted || turnEnded) return;
+              _cancelStreamIdleWatch();
+              // A buffered done makes the frames after it in the same
+              // buffer post-terminal: the web stops reading at done.
+              flushLoop:
               for (final event in parser.flush()) {
                 switch (event) {
                   case SseChunkEvent(:final content):
                     accumulatedContent += content;
-                  case SseDoneEvent(:final queryId, :final translationFailed):
+                  case SseDoneEvent(
+                    :final queryId,
+                    :final translationFailed,
+                    :final queryTranslationStatus,
+                  ):
                     streamQueryId = queryId;
                     answerTranslationFailed = translationFailed;
+                    // The V05 status rides the done frame (the metadata frame
+                    // is written before the translation settles) — the
+                    // agentic lane's ANSWER-side fact, saved under its own
+                    // lane-explicit key, never beside the query-side one.
+                    if (queryTranslationStatus != null) {
+                      streamAnswerTranslationStatus = queryTranslationStatus;
+                    }
+                    // Terminal: nothing buffered after done is read.
+                    break flushLoop;
                   case SseMetadataEvent(
                     :final sourceDocuments,
                     :final confidenceScore,
                     isGrounded: final grounded,
                     :final queryTranslationStatus,
+                    groundingStatus: final status,
+                    :final insufficientEvidence,
+                    :final answerInterrupted,
                   ):
                     sources = sourceDocuments;
                     confidence = confidenceScore;
                     isGrounded = grounded;
+                    groundingStatus = status;
+                    insufficient = insufficientEvidence;
                     streamQueryTranslationStatus = queryTranslationStatus;
+                    metadataInterrupted = answerInterrupted;
                   case SseTranslationEvent(:final content):
                     accumulatedContent = content;
-                  case SseErrorEvent(:final message):
-                    debugPrint('[SSE] Error event (flush): $message');
+                    // The same delivery marker the live path stamps: the
+                    // whole-answer translation frame IS the delivery, and the
+                    // save reads this variable to know it.
+                    translationMode = 'post-stream';
+                  case SseErrorEvent(:final message, :final code):
+                    debugPrint('[SSE] Error event (flush): $message ($code)');
+                    streamErrorMessage = message;
+                  case SseAgentActivityEvent():
+                    // Buffered activity/verdict frames surface at the
+                    // turn's end, where the line is already gone: accepted
+                    // but unrendered, like any post-chunk frame.
+                    break;
+                  case SseAgentPauseEvent pauseEvent:
+                    // A buffered pause is the turn's OUTCOME, not a
+                    // post-chunk frame to drop: the finalize below stamps
+                    // it on the message either way. An id-less one fails
+                    // the turn instead (#2944, the live arm's rule): no
+                    // card can ever be decided from it.
+                    turnPause = _pauseStateOf(pauseEvent);
+                    if (turnPause == null) {
+                      failTurn(errorKey: 'chatbot.processingError');
+                      return;
+                    }
+                  case SseAgentVerdictEvent(translationMode: final mode):
+                    translationMode = mode;
                 }
               }
 
-              final msg = findStreamingMessage();
-              if (msg != null) {
-                setState(() {
-                  msg['content'] = accumulatedContent.isNotEmpty
-                      ? accumulatedContent
-                      : tr('chatbot.noResponse');
-                  msg['queryId'] = streamQueryId;
-                  msg['sources'] = sources ?? [];
-                  msg['confidence'] = confidence;
-                  msg['isGrounded'] = isGrounded;
-                  msg['translationFailed'] = answerTranslationFailed;
-                  msg['metadata'] = {
-                    'sources': sources,
-                    'confidence_score': confidence,
-                    'is_grounded': isGrounded,
-                    'query_translation_status': streamQueryTranslationStatus,
-                  }..removeWhere((key, value) => value == null);
-                });
+              // A buffered error frame is the turn's outcome too: the
+              // stream ended on a failure, not on a completed answer.
+              if (streamErrorMessage != null) {
+                failFromErrorFrame(streamErrorMessage!);
+                return;
               }
 
-              setState(() {
-                _isStreaming = false;
-                _isLoading = false;
-              });
-
-              // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
-              // persistent mode (parity with web: the selection stays in
-              // selectedContextItems until replaced/removed). Follow-up manual
-              // messages in the same Quick Help session remain filtered by the
-              // labels. Cleared only in _quickHelpPressed (re-set) or on context reset.
-
-              if (sources != null && sources!.isNotEmpty) {
-                _relatedDocuments = _mergeUniqueDocs(
-                  sources!,
-                  _relatedDocuments,
-                );
-                widget.onRelatedDocumentsUpdate(_relatedDocuments);
-              }
-              _updateQuickHelpVisibility();
+              finalizeTurn();
             },
             onError: (error) {
-              if (!mounted) return;
+              if (!mounted || turnEnded) return;
               debugPrint('[SSE] Stream error: $error');
-              final msg = findStreamingMessage();
-              if (msg != null) {
-                setState(() {
-                  msg['content'] = accumulatedContent.isNotEmpty
-                      ? accumulatedContent
-                      : tr('chatbot.processingError');
-                });
-              }
-              setState(() {
-                _isStreaming = false;
-                _isLoading = false;
-              });
+              // A transport failure: the turn ended without an answer
+              // frame, so it is errored with the generic caption (the web
+              // streamHandlers.onError's non-server arm).
+              failTurn(errorKey: 'chatbot.processingError');
             },
             cancelOnError: true,
           );
     } catch (e) {
       debugPrint('[SSE] Connection error: $e');
       if (!mounted) return;
-      final msg = findStreamingMessage();
-      if (msg != null) {
+      failTurn(message: _failureMessage(e));
+    }
+  }
+
+  /// Fails a turn whose answer channel never opened (a streaming
+  /// connection error, a pre-stream refusal, or a failed non-streaming
+  /// request): no placeholder exists yet — the streaming placeholder is
+  /// created inside [_beginTurnStream], after the stream opens — so the
+  /// failure bubble is created HERE, with the same failure text and
+  /// state reset the opened-stream path produces.
+  void _failOpenTurn(Object e, {int? insertAt}) {
+    if (!mounted) return;
+    final String errorKey = _failureErrorKey(e);
+    final Map<String, dynamic> errorMessage = {
+      'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
+      'role': 'assistant',
+      'content': '',
+      'timestamp': DateTime.now().toIso8601String(),
+      'isSaved': false,
+      'isError': true,
+      'errorKey': errorKey,
+    };
+    setState(() {
+      if (insertAt == null) {
+        _messages.add(errorMessage);
+      } else {
+        _messages.insert(_clampInsertIndex(insertAt), errorMessage);
+      }
+      _markTriggeringQuestionFailed(errorMessage);
+    });
+    // Only a tail bubble deserves the bottom-scroll (#3045): since !1710
+    // the insert path above drops the bubble at a failed mid-transcript
+    // turn's position, where scrolling to the tail would hide it.
+    if (_messages.isNotEmpty && identical(_messages.last, errorMessage)) {
+      _scrollToBottom();
+    }
+    _releaseStreamingState();
+    NotificationService.error(tr(errorKey));
+  }
+
+  /// POSTs the pause decision and consumes the resumed run's SSE stream
+  /// through the ONE turn-stream consumer ([_beginTurnStream]) — the
+  /// resumed answer renders exactly like a new answer.
+  ///
+  /// The decision goes to the turn's own endpoint with the ONE decision
+  /// a one-pending-call pause takes today: `{call_index, approve}` for
+  /// the approval pair, `{call_index, chosen_option}` for a picked
+  /// option. On a refusal (foreign turn, already decided, expired) the
+  /// error names itself and the card stays for another attempt where one
+  /// is possible.
+  /// The ONE definition of the pause decision window — the build site's
+  /// `enabled:` binding and the `_sendPauseDecision` guard both read it,
+  /// so the rendered controls and the handler cannot drift (the web twin
+  /// is the store's `agentPauseDecidable` getter). The transport terms
+  /// (`_canStream`, the base URL) stay handler-only: they are the POST's
+  /// own readiness, not a state the controls can render.
+  bool _pauseDecidable(Map<String, dynamic> msg) {
+    final pause = msg['agentPause'];
+    final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
+    return !_agentPauseDeciding &&
+        !_isStreaming &&
+        !_isLoading &&
+        _usablePauseId(pauseId) &&
+        _usableQueryId(msg['queryId']) != null;
+  }
+
+  void _sendPauseDecision(
+    Map<String, dynamic> message,
+    Map<String, dynamic> decision,
+  ) async {
+    final base = streamBaseUrl;
+    if (!_canStream || base == null || !_pauseDecidable(message)) {
+      return;
+    }
+    final Map<String, dynamic>? triggeringQuestion = _triggeringQuestionOf(
+      message,
+    );
+    if (triggeringQuestion == null &&
+        message['_triggeringQuestionId'] != null) {
+      return;
+    }
+
+    setState(() {
+      _agentPauseDeciding = true;
+    });
+
+    _abandonTurn();
+
+    // The guard above proved both ids usable: the URL carries the SAME
+    // trimmed ids it validated, never the raw padded text — both ids come
+    // out of the ONE primitive.
+    final String queryId = _usableQueryId(message['queryId'])!;
+    final pause = message['agentPause'] as Map<String, dynamic>;
+    final String pauseId = _usableQueryId(pause['pauseId'])!;
+
+    // The decision endpoint is served at /api/queries (the query router's
+    // mount) — the SAME mount the turn's own stream call below uses, never
+    // /api/chat/queries.
+    final uri = Uri.parse(
+      '$base/api/queries/$queryId/agent-pause/$pauseId/decision',
+    );
+    try {
+      final streamedResponse = await _openTurnStream(
+        uri,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+        },
+        payload: jsonEncode({'decision': decision}),
+        openTimeout: _decisionOpenTimeout,
+        onRefusal: (body, _) async {
+          // An "already decided" answer means a decision LANDED server
+          // side — a retried send after a timed-out one, or the
+          // double-tap that raced the disabled pair. The winning
+          // decision owns the turn: no retry can change it. The card
+          // STAYS, carrying the server's reason: in the retried-send
+          // flow the first, timed-out decision's answer may never
+          // render anywhere (it streamed into the abandoned first
+          // connection), so removing the card would leave the user's
+          // question without any visible trace or explanation. The
+          // reason also rides the notification service beside the
+          // card, which the app shell's NotificationHost draws as a
+          // transient notice. A further tap re-answers
+          // with the same visible refusal; every other refusal names
+          // its reason the same way and the card stays for another
+          // attempt where one is possible.
+          if (languageRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
+            if (!mounted) return;
+            final String reason = _decisionFailureMessage(body);
+            setState(() {
+              final pause = message['agentPause'];
+              if (pause is Map<String, dynamic>) {
+                pause['refusal'] = reason;
+              }
+            });
+            NotificationService.info(reason);
+            return;
+          }
+          NotificationService.error(_decisionFailureMessage(body));
+        },
+      );
+      if (streamedResponse == null) return;
+
+      final int pausedIndex = _messages.indexOf(message);
+      final Object? rawPausedStale =
+          message['_staleHalves'] ??
+          (pausedIndex > 0 ? _messages[pausedIndex - 1]['_staleHalves'] : null);
+      final List<Map<String, dynamic>>? pausedStaleHalves =
+          rawPausedStale is List
+          ? rawPausedStale
+                .whereType<Map>()
+                .map((m) => Map<String, dynamic>.from(m))
+                .toList()
+          : null;
+      setState(() {
+        // The decided pause leaves the transcript: a paused turn never
+        // joins the conversation, and the resumed run arrives as its own
+        // turn below. The preceding user keeps its paused marker until
+        // the resumed run settles.
+        _messages.remove(message);
+        _resetAgentActivityLine();
+      });
+
+      _beginTurnStream(
+        streamedResponse,
+        triggeringQuestion: triggeringQuestion,
+        insertAt: pausedIndex < 0 ? null : pausedIndex,
+        staleHalves: pausedStaleHalves,
+      );
+    } catch (e) {
+      debugPrint('[SSE] Decision error: $e');
+      if (!mounted) return;
+      NotificationService.error(tr('chatbot.agentPause.decisionFailed'));
+    } finally {
+      // Every exit path — refusal, error, resumed stream handed off —
+      // re-arms the controls. The deciding window spans exactly the POST.
+      if (mounted) {
         setState(() {
-          msg['content'] = accumulatedContent.isNotEmpty
-              ? accumulatedContent
-              : _failureMessage(e);
+          _agentPauseDeciding = false;
         });
       }
-      setState(() {
-        _isStreaming = false;
-        _isLoading = false;
-      });
-      NotificationService.error(_failureMessage(e));
     }
+  }
+
+  /// The decision POST's refusal text: the endpoint's own reason
+  /// (`message`) when it names one, the generic caption otherwise.
+  String _decisionFailureMessage(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        final message = decoded['message'];
+        if (message is String && message.isNotEmpty) return message;
+      }
+    } catch (_) {}
+    return tr('chatbot.agentPause.decisionFailed');
   }
 
   void _sendNonStreaming(
     String sessionId,
     List<Map<String, dynamic>> messagesForApi,
-  ) async {
+    String userQuestion, {
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
+    // The transcript generation this request answers: a reset or a
+    // conversation load advances _loadSeq while the request is in flight,
+    // and the late outcome must not land in the new one. A failure after
+    // the answer is committed (a parent callback threw) must not stack an
+    // errored answer over the delivered one.
+    final int seq = _loadSeq;
+    bool answerCommitted = false;
     try {
       final queriesApi = ref.read(queriesApiProvider);
 
       final facts = _wireScopeFacts;
       final request = ApiQueriesPostRequest(
         sessionId: sessionId,
+        userQuestion: userQuestion,
         messages: messagesForApi
             .map(
               (m) => ApiQueriesPostRequestMessagesInner(
@@ -1447,6 +2770,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       );
 
       final res = await queriesApi.apiQueriesPostWithHttpInfo(request);
+      if (!mounted || seq != _loadSeq) return;
 
       if (res.statusCode != 200 && res.statusCode != 201) {
         // The backend refuses a language the deployment cannot answer in with
@@ -1472,10 +2796,30 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       // What happened to the language of the answer: chatqna reports whether
       // it translated it. An answer that was not translated is flagged, so
+      // What happened to the language of the answer: the metadata's
+      // translation_status (the lanes that persist it) or the body's root
+      // latch (the agent lane's metadata does not carry the field). An
+      // answer that was not translated is flagged, so
       // the English original is never read as a translation of it.
-      final bool translationFailed = isTranslationFailed(metadata);
+      final bool translationFailed =
+          isTranslationFailed(metadata) ||
+          response['translationFailed'] == true;
+      // The record the save uploads must carry what this turn knew: stamp
+      // the outcome into the metadata when the lane did not, so a restored
+      // conversation derives the same fact the live one showed.
+      if (metadata != null && !metadata.containsKey('translation_status')) {
+        // Only ever 'failed': the backend's own key is presence-keyed (it
+        // carries 'ok' when a translation was delivered and stays absent when
+        // none was), and an 'ok' written here would claim a translation that
+        // never happened — the streaming path's rule (#2143).
+        if (translationFailed) {
+          metadata['translation_status'] = 'failed';
+        }
+      }
 
       final assistantMessage = {
+        if (staleHalves != null && staleHalves.isNotEmpty)
+          '_staleHalves': staleHalves,
         // The bubble handle's discriminator: the queryId when the answer
         // carries one, a generated id otherwise — a null here would make
         // the handle collide with the next id-less entry (the feedback
@@ -1492,25 +2836,62 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'sources': responseSources,
         'confidence': metadata?['confidence_score'],
         'metadata': metadata,
+        // Whatever the live path sets, this path sets too — the truth
+        // table's legacy fallback (is_grounded alone) works on the JSON
+        // path the same as on the stream and a restore.
+        'isGrounded': metadata?['is_grounded'],
         'translationFailed': translationFailed,
         'isSaved': false,
       };
+      // The non-streaming response keeps the backend's metadata map
+      // verbatim, marker included: the shared stamps derive the
+      // interrupted state and hidden wire query from it like the stream.
+      _stampInterruptedAnswer(assistantMessage);
 
       final List<dynamic> newDocs = responseSources;
 
       setState(() {
-        _messages.add(assistantMessage);
+        if (insertAt == null) {
+          _messages.add(assistantMessage);
+        } else {
+          _messages.insert(_clampInsertIndex(insertAt), assistantMessage);
+        }
+        answerCommitted = true;
         _relatedDocuments = _mergeUniqueDocs(newDocs, _relatedDocuments);
         _isLoading = false;
       });
+      // After insertion: the wire query belongs to this answer's own
+      // preceding user, not the last user of the whole transcript.
+      _stampWireQuery(assistantMessage);
+      if (assistantMessage['isError'] != true &&
+          _usableQueryId(assistantMessage['queryId']) == null) {
+        setState(() {
+          assistantMessage['isError'] = true;
+          assistantMessage['errorKey'] = 'chatbot.streamingError';
+          _markRetryQuestionFailed(assistantMessage);
+        });
+      }
 
-      widget.onRelatedDocumentsUpdate(_relatedDocuments);
-      _scrollToBottom();
-      _updateQuickHelpVisibility();
+      if (assistantMessage['isError'] != true &&
+          _usableQueryId(assistantMessage['queryId']) != null) {
+        final precedingUser = _precedingUserOf(assistantMessage);
+        assistantMessage.remove('_staleHalves');
+        precedingUser?.remove('_pausedExchange');
+        _deleteStaleHalvesFor(precedingUser);
+      }
+
+      if (_messages.isNotEmpty && identical(_messages.last, assistantMessage)) {
+        _scrollToBottom();
+      }
+      try {
+        _updateQuickHelpVisibility();
+      } finally {
+        widget.onRelatedDocumentsUpdate(_relatedDocuments);
+      }
     } catch (e) {
-      setState(() => _isLoading = false);
-      NotificationService.error(_failureMessage(e));
       debugPrint("[CHATBOT] Send error: $e");
+      if (!mounted || seq != _loadSeq) return;
+      if (!answerCommitted) _failOpenTurn(e, insertAt: insertAt);
     }
   }
 
@@ -1519,28 +2900,65 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// A refused language is the caller's side of the boundary: the deployment
   /// cannot answer in that language, and saying so is more useful than a
   /// generic failure. Every other failure is shown as the generic one.
-  String _failureMessage(Object error) {
-    if (error is LanguageRefusal && error.code == unsupportedLanguageCode) {
-      return tr('chatbot.unsupportedLanguage');
+  String _failureMessage(Object error) => tr(_failureErrorKey(error));
+
+  /// The i18n key a failed query maps to: a refused language is the
+  /// caller's side of the boundary, every other failure is the generic
+  /// caption. The errored bubble carries the KEY so a locale change
+  /// re-renders the caption at build time, like the streaming
+  /// error-frame path.
+  String _failureErrorKey(Object error) =>
+      error is LanguageRefusal && error.code == unsupportedLanguageCode
+      ? 'chatbot.unsupportedLanguage'
+      : 'chatbot.processingError';
+
+  /// The text a message shows the reader: its body, or the localized
+  /// caption when an errored answer carries only its `errorKey`.
+  String _visibleContentOf(Map<String, dynamic> msg) {
+    final String content = msg['content']?.toString() ?? '';
+    if (content.trim().isNotEmpty) return content;
+    final key = msg['errorKey'];
+    return key is String ? tr(key) : '';
+  }
+
+  /// The identity a citation row is deduplicated by.
+  ///
+  /// An OKF concept's identity is the (repository, concept) PAIR: the same
+  /// concept id can live in two repositories, and the open key carries the
+  /// repository for that reason. Every other row keeps its own id.
+  String? _citationKey(dynamic doc) {
+    if (doc is Map<String, dynamic>) {
+      final OkfConceptRef? conceptRef = okfConceptRef(doc);
+      if (conceptRef != null) return conceptRef.openKey;
+      // A malformed row can name its id with a non-string (a bare
+      // number): the String? return type would throw on the implicit
+      // cast, so the value coerces like the merge's other identities.
+      return (doc['id'] ?? doc['_id'] ?? doc['document_id'])?.toString();
     }
-    return tr('chatbot.processingError');
+    // A non-map row (a malformed backend entry) has no known identity:
+    // null sends the merge to its containment path instead of throwing
+    // on the index.
+    return null;
   }
 
   List<dynamic> _mergeUniqueDocs(
     List<dynamic> priorityDocs,
     List<dynamic> secondaryDocs,
   ) {
-    final List<dynamic> merged = List.from(priorityDocs);
+    // A citation row is an object: a non-map entry (a malformed backend
+    // payload) carries no citable identity and no renderable fields, so
+    // it is dropped — letting it through would move the same throw this
+    // merge guards against to the sidebar's render, whose row parameter
+    // is typed.
+    final List<dynamic> merged = priorityDocs.whereType<Map>().toList();
 
     for (var doc in secondaryDocs) {
-      final String? docId = doc['id'] ?? doc['_id'] ?? doc['document_id'];
+      if (doc is! Map) continue;
+      final String? docId = _citationKey(doc);
       bool exists = false;
 
       if (docId != null) {
-        exists = merged.any((m) {
-          final String? mId = m['id'] ?? m['_id'] ?? m['document_id'];
-          return mId == docId;
-        });
+        exists = merged.any((m) => _citationKey(m) == docId);
       } else {
         exists = merged.contains(doc);
       }
@@ -1613,6 +3031,48 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // Its dead tags' caption left with it too: a live selection, a new
     // chat or a scope-less press carries nothing that died.
     _deadScopeTags = const [];
+  }
+
+  /// The scope a question is sent with, as one plain value: what a retry
+  /// re-installs before re-asking. The field list is the one the wire
+  /// facts, the send guard and the context bar read; [_installScopeFields]
+  /// writes exactly these back.
+  Map<String, dynamic> _captureScope() => {
+    'categoryId': _selectedCategoryId,
+    'categoryName': _selectedCategoryName,
+    'categoryNameEn': _selectedCategoryNameEn,
+    'serviceLabels': List<String>.of(_activeServiceLabels),
+    'sidebarLabels': List<String>.of(_sidebarServiceLabelsEn),
+    'sidebarCount': _sidebarServiceCount,
+    // A copy, like the lists: the resolver's state map must not be
+    // aliased by a snapshot that outlives it.
+    'quickHelpScope': _activeQuickHelpScope == null
+        ? null
+        : Map<String, dynamic>.of(_activeQuickHelpScope!),
+    'quickHelpIdentity': _activeQuickHelpIdentity,
+  };
+
+  /// Installs a captured scope. A restore, not a user selection: the
+  /// title-source flags and the dead-tags caption belong to whoever
+  /// selected the scope, so they stay with the composer's own state —
+  /// and the scope epoch is left alone, or a retry would disown the
+  /// restored scope's outage recovery.
+  void _installScopeFields(Map<String, dynamic> scope) {
+    _selectedCategoryId = scope['categoryId'] as String?;
+    _selectedCategoryName = (scope['categoryName'] as String?) ?? '';
+    _selectedCategoryNameEn = (scope['categoryNameEn'] as String?) ?? '';
+    _activeServiceLabels = List<String>.of(
+      (scope['serviceLabels'] as List?)?.cast<String>() ?? const [],
+    );
+    _sidebarServiceLabelsEn = List<String>.of(
+      (scope['sidebarLabels'] as List?)?.cast<String>() ?? const [],
+    );
+    _sidebarServiceCount = (scope['sidebarCount'] as int?) ?? 0;
+    final quickHelpScope = scope['quickHelpScope'];
+    _activeQuickHelpScope = quickHelpScope is Map
+        ? Map<String, dynamic>.of(quickHelpScope.cast<String, dynamic>())
+        : null;
+    _activeQuickHelpIdentity = scope['quickHelpIdentity'] as String?;
   }
 
   /// The icon a Quick Help card shows: the warning of a broken scope,
@@ -1860,11 +3320,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       builder: (context) => ChatResponseFeedbackDialog(
         message: message,
         onSubmit: (feedbackData) async {
-          final String? queryId = message['queryId'] ?? message['id'];
+          // The server query id, never the bubble id: a local-only bubble's
+          // id is not a query, and the footer does not offer the button on
+          // one. No caller may reintroduce that fallback.
+          final String? queryId = _usableQueryId(message['queryId']);
 
           if (queryId == null) {
             NotificationService.error(tr('feedback.error'));
-            return;
+            return false;
           }
 
           try {
@@ -1887,9 +3350,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             }
 
             NotificationService.success(tr('feedback.success'));
+            return true;
           } catch (e) {
             debugPrint("[FEEDBACK] Error submitting: $e");
             NotificationService.error(tr('feedback.error'));
+            return false;
           }
         },
       ),
@@ -1927,8 +3392,50 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   Future<void> saveConversation({String? folderId}) async {
-    if (_messages.isEmpty) {
-      NotificationService.info("Nothing to save");
+    if (_isSaving) return;
+    // A turn in flight is not history yet: the user question is storable but
+    // its answer has no queryId, so a mid-stream save would persist the
+    // question alone and leave it orphaned on the server if the stream then
+    // failed. The pause-decision POST is a turn in flight too (the same
+    // read the send path refuses on). Refuse, and let the user save once
+    // the turn has settled.
+    if (_turnInFlight) {
+      NotificationService.info(tr('chatbot.saveWhileGenerating'));
+      return;
+    }
+    // The storable set is taken ONCE, before ANY await: the create/patch
+    // and every message POST await the network, and a send started during
+    // those windows appends a question whose answer is still streaming.
+    // Reading the live list would save that half; the snapshot cannot see
+    // a message that did not exist when it was taken. The gate below and
+    // the loop read THIS ONE list — the refusal and what the save stores
+    // cannot disagree.
+    final List<Map<String, dynamic>> storable = [
+      for (final msg in _messages)
+        // A failed turn is not history: saving it used to reload as a
+        // normal answer. The interrupted turn is the exception (#2857):
+        // its metadata carries the backend's honesty marker, the restore
+        // derives the interrupted state from it, and on a mobile-created
+        // conversation this loop is the answer's ONLY persistence path —
+        // the query that carried it named no conversation yet. Skipping
+        // it lost the partial answer for good.
+        if (msg['isSaved'] != true && _isStorableTurn(msg)) msg,
+    ];
+
+    // A transcript that HOLDS turns but has none storable saves nothing
+    // new (a failed exchange marks both of its halves; stale retry halves
+    // and a live pause are excluded too) — the save is refused whether it
+    // would create or patch, on either twin's shape. A scope-only save
+    // (a Quick Help press with no question asked) still saves: the scope
+    // tags ARE the payload there (#1194), and an EXISTING conversation
+    // whose rows are all saved still patches — the patch path re-tags
+    // and re-categorizes the restored scope.
+    final bool hasUnsavedTurns = _messages.any((m) => m['isSaved'] != true);
+    if (hasUnsavedTurns && storable.isEmpty) {
+      NotificationService.info(tr('chatbot.nothingToSave'));
+      // The web twin closes its save dialog on this refusal too: there
+      // is nothing the retrying dialog could save.
+      setState(() => _showSaveDialog = false);
       return;
     }
 
@@ -1938,6 +3445,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           : _titleController.text.trim();
     });
 
+    _isSaving = true;
     try {
       dynamic conversationResponse;
       final chatHistoryApi = ref.read(chatHistoryApiProvider);
@@ -1984,9 +3492,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         '',
       );
 
-      for (int i = 0; i < _messages.length; i++) {
-        final msg = _messages[i];
-        if (msg['isSaved'] == true) continue;
+      for (int i = 0; i < storable.length; i++) {
+        final msg = storable[i];
 
         // CRITICAL: We save msg['content'] (Visible prompt), NOT actualContent (hidden prompt).
         // This ensures the user sees exactly what they clicked in history.
@@ -1999,7 +3506,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                           .user
                     : ApiChatConversationsConversationIdMessagesPostRequestSenderEnum
                           .assistant,
-                queryId: msg['queryId']?.toString(),
+                // The id this loop validated: trimmed, blank as absent.
+                queryId: _usableQueryId(msg['queryId']),
                 metadata: msg['metadata'] as Map<String, dynamic>?,
               );
 
@@ -2012,8 +3520,29 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           if (res.statusCode != 200 && res.statusCode != 201) {
             throw Exception("Add message failed: ${res.statusCode}");
           }
+          // The stored message's key: a retry of this turn deletes the
+          // saved half through it (the client has no other way to name
+          // the server copy). Decoded BEFORE the flag is set: a 2xx body
+          // that is not JSON must not leave a half marked saved with no
+          // key, half-way through the update.
+          String? serverId;
+          try {
+            final saved = jsonDecode(res.body);
+            if (saved is Map) {
+              serverId =
+                  saved['_key']?.toString() ??
+                  saved['_id']?.toString().split('/').last;
+            }
+          } catch (_) {
+            // Saved, key unknown: nothing to delete it by later.
+          }
           setState(() {
-            _messages[i]['isSaved'] = true;
+            // The MAP reference, not _messages[i]: the awaited POST lets
+            // the transcript mutate (the answer-level Retry removes a
+            // failed pair), and an index read after the gap would mark a
+            // shifted row — the map itself cannot shift.
+            msg['isSaved'] = true;
+            if (serverId != null) msg['serverId'] = serverId;
           });
         } catch (msgError) {
           debugPrint("[SAVE] Error saving message index $i: $msgError");
@@ -2024,7 +3553,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _currentConversationId =
             conversationResponse['_id'] ?? _currentConversationId;
         _showSaveDialog = false;
-        _lastSavedMessageCount = _messages.length;
       });
 
       NotificationService.success(tr('chatbot.chatSaved'));
@@ -2032,6 +3560,77 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     } catch (e) {
       debugPrint("[SAVE] ERROR: $e");
       NotificationService.error(tr('chatbot.errorUpdatingChat'));
+    } finally {
+      _isSaving = false;
+    }
+  }
+
+  /// The bare key of the open conversation: `conversations/` stripped, the
+  /// id shape the chat-history API paths take.
+  String? get _conversationKey =>
+      _currentConversationId?.replaceFirst('conversations/', '');
+
+  /// The nearest user message before [message] in the open transcript.
+  Map<String, dynamic>? _precedingUserOf(Map<String, dynamic>? message) {
+    if (message == null) return null;
+    final index = _messages.indexOf(message);
+    if (index < 0) return null;
+    for (int i = index - 1; i >= 0; i--) {
+      if (_messages[i]['role'] == 'user') return _messages[i];
+    }
+    return null;
+  }
+
+  /// A failed replacement of a saved turn must not become storable beside
+  /// the original saved pair still kept on the server as the fallback.
+  void _markRetryQuestionFailed(Map<String, dynamic>? answer) {
+    final user = _precedingUserOf(answer);
+    if (user != null && _hasStaleHalves(user)) {
+      user['isError'] = true;
+    }
+  }
+
+  /// A failed retry carries the saved halves it could not delete yet on its
+  /// user message; a successful replacement deletes them now (#3000).
+  void _deleteStaleHalvesFor(Map<String, dynamic>? user) {
+    if (user == null) return;
+    final carried = user['_staleHalves'];
+    if (carried is! List || carried.isEmpty) return;
+    final halves = carried
+        .whereType<Map>()
+        .map((half) => Map<String, dynamic>.from(half))
+        .toList();
+    user.remove('_staleHalves');
+    unawaited(_deleteSavedHalves(halves));
+  }
+
+  /// Deletes the server copies of saved halves a retry removed from the
+  /// transcript, one at a time: each delete runs its own multi-collection
+  /// transaction on the conversation, and two concurrent ones abort each
+  /// other. An unsaved half has no server copy, and one failure stays its
+  /// own (the other half is still tried).
+  Future<void> _deleteSavedHalves(List<Map<String, dynamic>> halves) async {
+    final String? conversationId = _conversationKey;
+    if (conversationId == null) return;
+    final chatHistoryApi = ref.read(chatHistoryApiProvider);
+    for (final half in halves) {
+      final serverId = half['serverId']?.toString();
+      if (half['isSaved'] != true || serverId == null) continue;
+      try {
+        final res = await chatHistoryApi
+            .apiChatConversationsConversationIdMessagesMessageIdDeleteWithHttpInfo(
+              conversationId,
+              serverId,
+            );
+        if (res.statusCode != 200 && res.statusCode != 204) {
+          throw Exception("Delete message failed: ${res.statusCode}");
+        }
+      } catch (e) {
+        // Best effort, like the web twin: the pair is gone locally and the
+        // re-ask is out; a failed cleanup only leaves the server copy to
+        // reappear on the next reload.
+        debugPrint('[RETRY] Could not delete saved message $serverId: $e');
+      }
     }
   }
 
@@ -2192,8 +3791,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     for (final msg in _messages) {
       final bool isUser = msg['role'] == 'user';
       final String sender = isUser ? "You" : "Genie";
-      final String content = msg['content'] ?? '';
-      if (content.trim().isEmpty) continue;
+      final String content = _visibleContentOf(msg);
+      if (content.isEmpty) continue;
 
       final PdfColor bgColor = isUser
           ? ColorUtils.toPdfColor(tokens.accent10)
@@ -2292,7 +3891,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // Skip system/welcome messages if desired, or keep them all
       final String role = msg['role'] == 'user' ? "Me" : "Genie";
       // Share visible content
-      final String content = msg['content'] ?? "";
+      final String content = _visibleContentOf(msg);
 
       // clear formatting for cleaner text sharing if needed
       buffer.writeln("*$role*: $content\n");
@@ -2331,8 +3930,19 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// ladder; an OKF row that cannot be browsed gets the notice, never a
   /// silent external launch). What remains here is this surface's own
   /// external-URL rung and the final honest notice.
-  void _openCitation(Map<String, dynamic> doc) {
-    if (openOkfCitation(context, doc, logTag: 'chat.citation')) return;
+  ///
+  /// The opener resolves a concept's repository LIVE when the citation row
+  /// carries none, so it is asynchronous: the external-URL rung runs after
+  /// that resolution answered.
+  Future<void> _openCitation(Map<String, dynamic> doc) async {
+    final handled = await openOkfCitation(
+      context,
+      doc,
+      logTag: 'chat.citation',
+      repository: ref.read(conceptBrowserRepositoryProvider),
+    );
+    if (!mounted) return;
+    if (handled) return;
     final url = (doc['url'] ?? doc['sourceUrl'] ?? '').toString();
     final uri = Uri.tryParse(url);
     if (uri != null &&
@@ -2502,34 +4112,80 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                   controller: _scrollController,
                   padding: const EdgeInsets.all(DsSpacing.md),
                   itemCount:
-                      _messages.length + (_isLoading || _isStreaming ? 1 : 0),
+                      _messages.length +
+                      ((_isLoading || _isStreaming) &&
+                              !_agentLineCollapsed &&
+                              _streamTargetIsTail
+                          ? 1
+                          : 0),
                   itemBuilder: (context, index) {
                     if (index == _messages.length &&
-                        (_isLoading || _isStreaming)) {
-                      return Padding(
-                        // The test handle the web declares on the same
-                        // surface (streaming-indicator).
-                        key: const ValueKey('streaming-indicator'),
-                        padding: const EdgeInsets.symmetric(
-                          vertical: DsSpacing.md,
-                        ),
-                        child: Row(
-                          children: [
-                            const CircularProgressIndicator(strokeWidth: 2),
-                            const SizedBox(width: 12),
-                            Text(
-                              _isStreaming
-                                  ? tr('chatbot.generating')
-                                  : tr('chatbot.thinking'),
-                              style: TextStyle(color: tokens.fg),
-                            ),
-                          ],
-                        ),
-                      );
+                        (_isLoading || _isStreaming) &&
+                        _streamTargetIsTail) {
+                      // The agent activity line: from the turn's first
+                      // agent_activity frame it supersedes the legacy
+                      // in-flight indicator; the collapse removed the slot
+                      // entirely (never reached here).
+                      return _buildStreamingIndicator();
                     }
 
                     final msg = _messages[index];
                     final bool isUser = msg['role'] == 'user';
+                    final verdict = _verdictTruthTableOf(msg, isUser);
+                    // The one-home sources guard, computed once per tile
+                    // in the builder's scope: a corrupted record whose
+                    // sources is not a List degrades to "no bar", never a
+                    // throw in the build.
+                    final List<dynamic>? barSources = _sourcesOf(
+                      msg['sources'],
+                    );
+                    // The turn's live pause: the card replaces the answer
+                    // body (a paused turn has no answer — the resumed run
+                    // streams a fresh one into its own turn).
+                    final Map<String, dynamic>? pauseState =
+                        (!isUser && msg['agentPause'] is Map<String, dynamic>)
+                        ? msg['agentPause'] as Map<String, dynamic>
+                        : null;
+                    // The turn ended on a failure (transport, timeout or a
+                    // server error frame): the answer reads as errored, not
+                    // as a normal "No response" success.
+                    final bool isErrored = !isUser && msg['isError'] == true;
+                    // Retrying an unsupported-language refusal re-sends the
+                    // refused language; the remedy is changing language.
+                    final bool offersRetry =
+                        isErrored &&
+                        msg['errorKey'] != 'chatbot.unsupportedLanguage';
+                    // The feedback POST's own predicate: a usable server
+                    // query id (the done frame's, or a restored record's).
+                    // A local-only bubble (the welcome greeting, the
+                    // in-flight placeholder) has none, and neither has an
+                    // errored turn that never reached a done frame.
+                    final bool hasQueryId =
+                        _usableQueryId(msg['queryId']) != null;
+                    // The footer renders only when it has something to
+                    // say: the button's query id, a verdict caption, or a
+                    // confidence. Every bubble gets the same rule, so a
+                    // fact-less one (the welcome greeting) renders no
+                    // empty row.
+                    final bool hasFooterFacts =
+                        hasQueryId ||
+                        verdict.ungrounded ||
+                        verdict.insufficient ||
+                        verdict.unverified ||
+                        msg['confidence'] != null;
+                    // An errored turn without a query id reports nothing,
+                    // whatever a stale field suggests: no footer.
+                    final bool showFooter =
+                        !isUser && (!isErrored || hasQueryId) && hasFooterFacts;
+                    // The retry-in-place placeholder (#3023 follow-up): a
+                    // streaming answer whose turn was replaced in place is
+                    // not the transcript tail, so the tile carries its own
+                    // streaming marker instead of the list-tail one.
+                    final bool isStreamingMid =
+                        _streamingPlaceholderId != null &&
+                        !isUser &&
+                        msg['id'] == _streamingPlaceholderId &&
+                        !identical(_messages.last, msg);
 
                     return Align(
                       alignment: isUser
@@ -2567,33 +4223,106 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            MarkdownBody(
-                              data: msg['content'] ?? '',
-                              styleSheet: MarkdownStyleSheet(
-                                p: TextStyle(
-                                  color: isUser ? tokens.accentFg : tokens.fg,
-                                  fontSize: tokens.textMd,
-                                  height: 1.5,
-                                ),
-                                codeblockDecoration: BoxDecoration(
-                                  color: isUser
-                                      ? tokens.accentFg.withValues(alpha: 0.1)
-                                      : (isDark ? tokens.fg30 : tokens.muted20),
-                                  borderRadius: BorderRadius.circular(
-                                    DsRadii.md,
+                            if (pauseState != null)
+                              AgentPauseCard(
+                                pause: pauseState,
+                                // The web binding's twin: the decision
+                                // controls live only in the settled,
+                                // well-formed window — never mid-stream,
+                                // mid-decision, or on a terminal frame
+                                // that names no pause/turn id.
+                                enabled: _pauseDecidable(msg),
+                                onDecide: (decision) =>
+                                    _sendPauseDecision(msg, decision),
+                              )
+                            else
+                              MarkdownBody(
+                                data: msg['content'] ?? '',
+                                styleSheet: MarkdownStyleSheet(
+                                  p: TextStyle(
+                                    color: isUser
+                                        ? tokens.accentFg
+                                        : (isErrored
+                                              ? tokens.danger
+                                              : tokens.fg),
+                                    fontSize: tokens.textMd,
+                                    height: 1.5,
+                                  ),
+                                  codeblockDecoration: BoxDecoration(
+                                    color: isUser
+                                        ? tokens.accentFg.withValues(alpha: 0.1)
+                                        : (isDark
+                                              ? tokens.fg30
+                                              : tokens.muted20),
+                                    borderRadius: BorderRadius.circular(
+                                      DsRadii.md,
+                                    ),
                                   ),
                                 ),
+                                selectable: true,
+                                onTapLink: (text, href, title) {
+                                  if (href != null) {
+                                    launchUrl(
+                                      Uri.parse(href),
+                                      mode: LaunchMode.externalApplication,
+                                    );
+                                  }
+                                },
                               ),
-                              selectable: true,
-                              onTapLink: (text, href, title) {
-                                if (href != null) {
-                                  launchUrl(
-                                    Uri.parse(href),
-                                    mode: LaunchMode.externalApplication,
-                                  );
-                                }
-                              },
-                            ),
+
+                            // The errored turn's caption (the web answer-
+                            // error row's twin): the server prose stays in
+                            // the answer body when the frame carried one,
+                            // and this row names the localized reason the
+                            // body cannot (timeout, generic failure).
+                            if (isStreamingMid && !_agentLineCollapsed)
+                              _buildStreamingIndicator(),
+
+                            if (isErrored && msg['errorKey'] is String)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: DsSpacing.sm,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline,
+                                      size: 16,
+                                      color: tokens.danger,
+                                    ),
+                                    const SizedBox(width: DsSpacing.xs),
+                                    Expanded(
+                                      child: Text(
+                                        tr(msg['errorKey'] as String),
+                                        style: TextStyle(
+                                          color: tokens.danger,
+                                          fontSize: tokens.textSm,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+
+                            // The answer-level Retry (the web retry card's
+                            // twin, #2961): the failed turn's re-ask rides
+                            // the errored state itself, below the caption
+                            // row above.
+                            if (offersRetry)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: DsSpacing.xs,
+                                ),
+                                child: DsButton(
+                                  label: tr('chatbot.retry'),
+                                  icon: Icons.refresh,
+                                  variant: DsButtonVariant.ghost,
+                                  small: true,
+                                  overrideFg: tokens.danger,
+                                  onPressed: () => _retryAnswer(index),
+                                ),
+                              ),
 
                             // The per-answer related-sources bar (#1937):
                             // the same citation rows the web chat renders
@@ -2601,9 +4330,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                             // agnostic; _openCitation decides what a tap
                             // means (browse / launch / honest notice).
                             if (!isUser &&
-                                (msg['sources'] as List?)?.isNotEmpty == true)
+                                barSources != null &&
+                                barSources.isNotEmpty)
                               AnswerSourcesBar(
-                                sources: msg['sources'] as List,
+                                sources: barSources,
                                 labelBuilder: (n) => tr(
                                   'chatbot.sourcesBarLabel',
                                   args: {'n': n},
@@ -2643,9 +4373,45 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                 ),
                               ),
 
-                            // Footer: Confidence & Feedback
-                            if (!isUser)
+                            // The translated-grounded caption: the
+                            // verification covered the answer in its
+                            // original language, and the text above is a
+                            // translation of it — the user reads the
+                            // scope of the grounded claim, never a
+                            // translated answer silently inheriting it.
+                            if (verdict.scopeCaption)
                               Padding(
+                                padding: const EdgeInsets.only(
+                                  top: DsSpacing.sm,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.translate,
+                                      size: 14,
+                                      color: tokens.fg50,
+                                    ),
+                                    const SizedBox(width: DsSpacing.xs),
+                                    Expanded(
+                                      child: Text(
+                                        tr(
+                                          'chatbot.agentActivity.verificationTranslationScope',
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: tokens.textXs,
+                                          color: tokens.fg50,
+                                          fontStyle: FontStyle.italic,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+
+                            // Footer: Confidence & Feedback
+                            if (showFooter)
+                              Padding(
+                                key: const ValueKey('feedback-footer'),
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.md,
                                 ),
@@ -2653,44 +4419,92 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
                                   children: [
-                                    if (msg['isGrounded'] == false)
-                                      Text(
-                                        tr('chatbot.aiGeneratedNoDocs'),
-                                        style: TextStyle(
-                                          fontSize: tokens.textXs,
-                                          color: tokens.warning,
-                                          fontStyle: FontStyle.italic,
+                                    // The verdict truth table, answer
+                                    // level: ungrounded keeps the existing
+                                    // warning; unverified is its own
+                                    // NEUTRAL note — it must never read
+                                    // as "not based on library documents",
+                                    // which claims a different fact. The
+                                    // text flexes: the bubble is narrower
+                                    // than the phone, and the long
+                                    // localized labels clip otherwise.
+                                    if (verdict.ungrounded)
+                                      Expanded(
+                                        child: Text(
+                                          tr('chatbot.aiGeneratedNoDocs'),
+                                          style: TextStyle(
+                                            fontSize: tokens.textXs,
+                                            color: tokens.warning,
+                                            fontStyle: FontStyle.italic,
+                                          ),
+                                        ),
+                                      )
+                                    else if (verdict.insufficient)
+                                      // The mechanical insufficiency pair
+                                      // (#2363): nothing was drafted from
+                                      // evidence — the generic caption
+                                      // would read as a failure of a
+                                      // verification that never applied.
+                                      Expanded(
+                                        child: Text(
+                                          tr(
+                                            'chatbot.agentActivity.verificationNotApplicable',
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: tokens.textXs,
+                                            color: tokens.fg50,
+                                            fontStyle: FontStyle.italic,
+                                          ),
+                                        ),
+                                      )
+                                    else if (verdict.unverified)
+                                      Expanded(
+                                        child: Text(
+                                          tr(
+                                            'chatbot.agentActivity.verificationUnavailable',
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: tokens.textXs,
+                                            color: tokens.fg50,
+                                            fontStyle: FontStyle.italic,
+                                          ),
                                         ),
                                       )
                                     else if (msg['confidence'] != null)
-                                      Text(
-                                        "${tr('sidebar.confidence')}: ${((msg['confidence'] as num) * 100).toStringAsFixed(1)}%",
-                                        style: TextStyle(
-                                          fontSize: tokens.textXs,
-                                          color: tokens.fg50,
-                                          fontStyle: FontStyle.italic,
-                                        ),
-                                      ),
-                                    // Feedback Button
-                                    Tooltip(
-                                      message: tr('feedback.title'),
-                                      child: InkWell(
-                                        onTap: () => _openFeedbackDialog(msg),
-                                        borderRadius: BorderRadius.circular(
-                                          DsRadii.lg,
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(
-                                            DsSpacing.xs,
-                                          ),
-                                          child: Icon(
-                                            Icons.thumb_up_alt_outlined,
-                                            size: 16,
+                                      Expanded(
+                                        child: Text(
+                                          "${tr('sidebar.confidence')}: ${((msg['confidence'] as num) * 100).toStringAsFixed(1)}%",
+                                          style: TextStyle(
+                                            fontSize: tokens.textXs,
                                             color: tokens.fg50,
+                                            fontStyle: FontStyle.italic,
                                           ),
                                         ),
                                       ),
-                                    ),
+                                    // Feedback Button: offered only when
+                                    // there is a query to attach it to
+                                    // (the POST's own predicate, and the
+                                    // web twin's gate).
+                                    if (hasQueryId)
+                                      Tooltip(
+                                        message: tr('feedback.title'),
+                                        child: InkWell(
+                                          onTap: () => _openFeedbackDialog(msg),
+                                          borderRadius: BorderRadius.circular(
+                                            DsRadii.lg,
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(
+                                              DsSpacing.xs,
+                                            ),
+                                            child: Icon(
+                                              Icons.thumb_up_alt_outlined,
+                                              size: 16,
+                                              color: tokens.fg50,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),

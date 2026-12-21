@@ -30,6 +30,11 @@ const DELIMITER = '---';
 function declaredLanguage(content) {
   const text = String(content == null ? '' : content).replace(/^\uFEFF/, '');
   if (!text.startsWith(DELIMITER)) return '';
+  // gray-matter's own delimiter rule (index.js:77): a character from the
+  // delimiter right after the opening one means it is NOT front matter
+  // ("----\n…" is content) — mirror it, or a 4-dash horizontal rule reads as
+  // a language "-" and throws (#2033).
+  if (text.charAt(DELIMITER.length) === DELIMITER.slice(-1)) return '';
   const after = text.slice(DELIMITER.length);
   const newline = after.search(/\r?\n/);
   const line = newline === -1 ? after : after.slice(0, newline);
@@ -42,7 +47,20 @@ const ALLOWED_LANGUAGES = new Set(['', 'yaml', 'yml', 'json']);
 // default engines with the caller's, so `false` here replaces the eval-based
 // ones and their dispatch throws instead of evaluating.
 function safeEngines(options) {
-  return { ...(options.engines || {}), javascript: false, coffee: false };
+  // A whitelist, not a denylist of today's aliases: every name the library
+  // ships AND every alias getEngine() may resolve (js|javascript,
+  // coffee|coffeescript|cson, yaml|yml) is disabled except the two data-only
+  // ones, so a key added upstream or a caller alias cannot re-enable eval
+  // (#2008 finding 1). The alias keys matter as much as the canonical ones:
+  // getEngine reads options.engines[name] BEFORE the alias, so `yml` (an
+  // allowed language) reaches a caller-supplied `yml` engine directly.
+  const shipped = matter.engines || {};
+  const engines = {};
+  for (const name of Object.keys(shipped)) engines[name] = false;
+  for (const name of ['js', 'javascript', 'coffee', 'coffeescript', 'cson', 'yaml', 'yml', 'json']) {
+    engines[name] = false;
+  }
+  return { ...(options.engines || {}), ...engines, yaml: shipped.yaml, json: shipped.json };
 }
 
 // The options we forward: the caller's, minus the ones that would select an
@@ -52,6 +70,7 @@ function safeOptions(options) {
   const forwarded = { ...options };
   delete forwarded.language;
   delete forwarded.lang;
+  delete forwarded.parsers;
   forwarded.engines = safeEngines(options);
   return forwarded;
 }
@@ -82,7 +101,13 @@ export function safeMatter(content, options = {}) {
  * @returns {string} the document, front matter included
  */
 export function safeStringify(content, data, options = {}) {
-  return matter.stringify(content, data, safeOptions(options));
+  // A pre-parsed file object, never the raw string: gray-matter's stringify
+  // wrapper parses a STRING content first (`if (typeof file === 'string')
+  // file = matter(file, options)`), which silently consumed and merged the
+  // body's own front matter into the written one and selected an engine from
+  // the body's `---js` line past the whitelist (#2008 finding 3). The body is
+  // kept verbatim by handing over {content, data}.
+  return matter.stringify({ content: String(content == null ? '' : content), data: {} }, data, safeOptions(options));
 }
 
 export { declaredLanguage };

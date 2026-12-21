@@ -538,6 +538,42 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
     expect(res.total).toBe(2);
     expect(res.plan.index).toBeUndefined();
   });
+
+  it('#2695 the authoring surface is read in PAGES and still sees the whole corpus', async () => {
+    // A full page plus a short tail: the pager must make a SECOND pass
+    // (keyset on concept_id), and the pass must work on rows from both.
+    const full = Array.from({ length: 400 }, (_, i) => concept(`p${String(i).padStart(3, '0')}`, `Subject ${i}`));
+    const tail = [
+      concept('zz-alpha', 'Alpha subject', { summary: 'alpha' }),
+      concept('zz-beta', 'Beta subject', { summary: 'beta' })
+    ];
+    const pages = [full, tail];
+    let walks = 0;
+    const walkTexts = [];
+    db.getConnection.mockResolvedValue({
+      query: queryMock((q, bind) => {
+        if (String(q).includes('okf_concepts_meta')) {
+          const rows = pages[walks] || [];
+          walks += 1;
+          walkTexts.push(String(q));
+          // the second pass continues from the last id of the first
+          if (walks === 2) expect(bind.last).toBe('p399');
+          return { all: async () => rows };
+        }
+        return { all: async () => [] };
+      })
+    });
+    const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' }, { dryRun: true });
+    expect(walks).toBe(2); // a full page, then the short tail ends the walk
+    expect(res.total).toBe(402); // the tail rows reached the pass too
+    // The eligibility filter is COMPOSED, not a literal here: an undefined
+    // ELIGIBLE_ROW would render `FILTER undefined` and still satisfy every
+    // assertion above (the mocks must carry the real text).
+    for (const text of walkTexts) {
+      expect(text).toContain('m.repo_id == @r AND m.index_status != "rejected"');
+      expect(text).not.toContain('undefined');
+    }
+  });
 });
 
 // #1181 — the topic-link client's model-id policy (!631): the pin wins,

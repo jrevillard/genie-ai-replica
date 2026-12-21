@@ -555,6 +555,7 @@
   },
   "unpaired": {
     "arango-vector-db": "the chart's ArangoDB is a kube-arangodb operator custom resource, configured through the CR rather than through an environment; the operator owns the database and its creation",
+    "arango-bootstrap": "the chart's pre-install/pre-upgrade hook that applies the ArangoDeployment CR before the release resources land (#3052) has no Compose counterpart — Compose runs ArangoDB as a plain container, so there is no operator CR to pre-apply and no hook lifecycle to mirror",
     "certbot": "the chart terminates TLS with cert-manager; there is no certbot container",
     "chatqna-xeon-nginx-server": "the OPEA demo UI is not deployed by the chart",
     "chatqna-xeon-ui-server": "the OPEA demo UI is not deployed by the chart",

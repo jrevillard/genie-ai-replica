@@ -312,10 +312,18 @@ parameter change moves the values digest and triggers the release.
 
 ## Migrations
 
-`templates/migrate/db-migrations-job.yaml` is a `post-install,post-upgrade`
-hook Job that runs the ArangoDB collection / index migrations using the
+`templates/migrate/db-migrations-job.yaml` is a `pre-install,pre-upgrade`
+hook Job (weight 5) that runs the ArangoDB collection / index migrations using the
 `genie-ai-db-migrations` image (same registry / tag conventions as the
 service images, configurable via `services.backend.migrationsImage`).
+Since chart 0.2.272 (#3052) the whole migrate chain is pre-phase —
+db-migrations (w5), run-store-migrations (w6), provision-service-users
+(w7) — so the collections, the agent store and the per-service ArangoDB
+users all exist before any workload rolls, on a fresh install AND on an
+upgrade. The migrations are forward-only and irreversible: a rollback of
+a 0.2.272+ revision runs the OLD app against a forward-migrated schema,
+and no schema-affecting hook re-runs on rollback — schema-restore is a
+deploy-time operation, not a hook.
 
 ## Pre-install hooks
 
@@ -323,12 +331,15 @@ The chart's pre-install / pre-upgrade hooks run in ascending
 `helm.sh/hook-weight` order. Regular resources land only AFTER all hooks,
 so anything a hook needs must itself be a lower-weight hook:
 
-1. `-30` — ServiceAccount (hook-owned, `before-hook-creation,hook-succeeded`).
-2. `-30` — Role + RoleBinding (namespaced, hook-owned, `before-hook-creation,hook-succeeded`).
-3. **REGULAR** — ClusterRole + ClusterRoleBinding (cluster-scoped; the helm-test pod's `kubectl get ns` call relies on these — they must exist AFTER install/upgrade. The dep-check Job runs before they appear, but the Job only needs the namespaced Role).
+1. `-11` — ServiceAccount (hook-owned, `before-hook-creation` — it lingers past the release by design, so the helm-test pod can still bind to it; the weight sits before the pre-upgrade clusterprofile-detect Job, removing the same-weight tie-break from the contract).
+2. `-30` — Role + RoleBinding (namespaced, hook-owned, `before-hook-creation` — they linger past the release by design).
+3. `-30` — ClusterRole + ClusterRoleBinding (cluster-scoped, hook-owned `before-hook-creation`; they LINGER past the release by design — the helm-test pod's `kubectl get ns` call relies on them after install/upgrade. The `-5` dep-check Job itself makes no API calls at all — it mounts two JSON files — so the only `kubectl get ns` consumers, clusterprofile-detect (-10) and the helm-test pod, all run after `-30` and always find the ClusterRole in place).
 4. `-20` — dep-graph ConfigMap (`dependency-graph.json` + `enabled.json`).
 5. `-10` — cluster-profile drift detection (pre-upgrade only; emits a Warning Event on namespace-label / render mismatch).
 6. `-5`  — dependency-graph validation (services / data require their deps; iterates the `dependencyGraph` map).
+7. `-4` / `-3` — arango-bootstrap (#3052): a ConfigMap carrying the rendered ArangoDeployment CR plus a kubectl Job that applies it BEFORE the release resources land, so the operator reconciles the database while the migrate chain runs. The CR renders from one shared helper (`_lib/_arango-deployment-manifest.tpl`) that also feeds the main-manifest resource — no drift; the CR itself stays a regular resource.
+8. `-2` — the three migrate egress fences (NetworkPolicies selecting the migrate Jobs' labels; `before-hook-creation,hook-succeeded` — the fence exists exactly while the fenced pods do, delete-then-create inside the -2 hook step at each release's hook phase. Their enforce-by time leans on the pods' own startup latency outrunning the CNI's asynchronous policy programming).
+9. `5` / `6` / `7` — the migrate chain: db-migrations, run-store-migrations, provision-service-users (the last creates the per-service ArangoDB users; #2457, #3052).
 
 ## Values surface
 

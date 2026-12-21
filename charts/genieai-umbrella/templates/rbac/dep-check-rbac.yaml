@@ -1,4 +1,5 @@
 {{- $ns := .Values.namespace -}}
+{{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -17,6 +18,20 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get"]
+  {{- /* The arango-bootstrap hook Job applies the ArangoDeployment CR
+     (templates/hooks/pre-install-arango-apply.yaml) BEFORE the release
+     resources land, so the pre-phase migrate chain runs against a
+     database a fresh install has already begun bootstrapping (#3052).
+     Gated on the data tier like the hook itself: with ArangoDB off the
+     hook does not render, and a write grant with no consumer is pure
+     review surface (this file's own rule). The Job reuses this
+     hook-owned SA on purpose (one hook identity, not a second one) —
+     the "-dep-check" name predates the grant. */ -}}
+  {{- if ($dataArangodb.enabled | default false) }}
+  - apiGroups: ["database.arangodb.com"]
+    resources: ["arangodbdeployments"]
+    verbs: ["get", "create", "patch", "update"]
+  {{- end }}
   # Events for the clusterprofile-detect hook's Event create
   - apiGroups: [""]
     resources: ["events"]

@@ -888,9 +888,9 @@ services:
     # reach ANY external HTTPS API on a NetworkPolicy-enforced cluster
     # (#1631).
     externalApiCIDRs: []
-    # One-shot migrations Job (post-install/post-upgrade hook) that
-    # creates the ArangoDB collections; same registry/tag conventions
-    # as the service images.
+    # One-shot migrations Job (pre-install/pre-upgrade hook, weight 5 —
+    # #3052) that creates the ArangoDB collections; same registry/tag
+    # conventions as the service images.
     migrationsImage: { repository: genie-ai-db-migrations, tag: "" }   # "" = the global imageTag
     # Remote translation API (OpenAI-compatible vLLM). endpoint empty is
     # NOT automatically the CPU model: with the OPEA tier on, the

@@ -1039,6 +1039,7 @@ const Map<String, dynamic> esLocale = {
         'Este idioma no está disponible para este despliegue.',
     "noResponse": "No se recibió ninguna respuesta.",
     "streamTimeout": "El asistente no responde: la solicitud ha expirado.",
+    "streamingError": "Se interrumpió la respuesta. Inténtelo de nuevo.",
     "attachFile": "Adjuntar archivo",
     "fileTooLarge":
         "El archivo es demasiado grande. El tamaño máximo es {maxSize}.",

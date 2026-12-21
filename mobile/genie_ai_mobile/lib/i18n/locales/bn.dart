@@ -1039,6 +1039,8 @@ const Map<String, dynamic> bnLocale = {
     "unsupportedLanguage": 'এই ভাষা এই ডিপ্লয়মেন্টে উপলব্ধ নয়।',
     "noResponse": "কোনো উত্তর পাওয়া যায়নি।",
     "streamTimeout": "সহকারী সাড়া দিচ্ছে না — অনুরোধের সময় শেষ হয়েছে।",
+    "streamingError":
+        "প্রতিক্রিয়া ব্যাহত হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।",
     "attachFile": "ফাইল যুক্ত করুন",
     "fileTooLarge": "ফাইলটি খুব বড়। সর্বোচ্চ আকার হলো {maxSize}।",
     "saveChat": "চ্যাট সংরক্ষণ করুন",

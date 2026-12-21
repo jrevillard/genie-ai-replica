@@ -1023,6 +1023,7 @@ const Map<String, dynamic> thLocale = {
     "unsupportedLanguage": 'ภาษานี้ไม่พร้อมใช้งานในการติดตั้งนี้',
     "noResponse": "ไม่ได้รับคำตอบ",
     "streamTimeout": "ผู้ช่วยไม่ตอบสนอง — คำขอหมดเวลาแล้ว",
+    "streamingError": "การตอบกลับถูกขัดจังหวะ โปรดลองอีกครั้ง",
     "attachFile": "แนบไฟล์",
     "fileTooLarge": "ไฟล์มีขนาดใหญ่เกินไป ขนาดสูงสุดคือ {maxSize}",
     "saveChat": "บันทึกแชท",

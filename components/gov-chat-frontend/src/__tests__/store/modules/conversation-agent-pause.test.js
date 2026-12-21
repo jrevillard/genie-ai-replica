@@ -26,7 +26,12 @@ jest.mock('@/services/conceptService', () => ({
 
 const { createStore } = require('vuex');
 const conversationModule = require('@/store/modules/conversation.js').default;
-const { persistConversation, rehydrateConversation, STORAGE_KEY } = require('@/store/modules/conversation.js');
+const {
+  persistConversation,
+  rehydrateConversation,
+  isStorableTurn,
+  STORAGE_KEY
+} = require('@/store/modules/conversation.js');
 // The REAL status module — sendStream's metadata path commits its
 // mutations, and the sibling conversation suite wires it the same way.
 const statusModule = require('@/store/modules/status.js').default;
@@ -722,6 +727,8 @@ describe('conversation store — agent pause', () => {
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       expect(entry.relatedDocuments).toEqual([]);
       expect(store.state.conversation.agentActivity.collapsed).toBe(false);
+      expect(entry.isStreaming).toBe(false);
+      expect(entry.streamingQueryId).not.toBe('q-x');
     });
 
     it('a send inside the decision window is refused by the store (#2923)', async () => {
@@ -758,13 +765,17 @@ describe('conversation store — agent pause', () => {
           isStreaming: false
         }
       ]);
+      store.commit('conversation/setStreaming', { isStreaming: true, streamingQueryId: 'q-b' });
       callbacks.onMetadata({
         confidence_score: 0.1,
         source_documents: [{ document_id: 'd-1', document_name: 'Doc', url: 'd-1.pdf' }]
       });
+      callbacks.onDone({ queryId: 'q-x' });
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       expect(entry.messages.at(-1).content).toBe('B’s answer');
       expect(entry.relatedDocuments).toEqual([]);
+      expect(entry.isStreaming).toBe(true);
+      expect(entry.streamingQueryId).toBe('q-b');
     });
 
     it('aborting the decision POST clears the in-flight window (the abort is its only terminal)', async () => {
@@ -996,6 +1007,67 @@ describe('conversation store — agent pause', () => {
   });
 
   describe('the abandoned pause', () => {
+    it('a resumed paused turn stays non-storable until its done succeeds', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      const holder = messages.find((m) => m.sender === 'bot');
+      expect(holder.queryId).toBeUndefined();
+      expect(holder.isStreaming).toBe(true);
+      expect(isStorableTurn(messages[0])).toBe(false);
+      expect(isStorableTurn(holder)).toBe(false);
+
+      callbacks.onDone({ queryId: 'q-resumed' });
+      expect(holder.queryId).toBe('q-resumed');
+      expect(isStorableTurn(messages[0])).toBe(true);
+      expect(isStorableTurn(holder)).toBe(true);
+    });
+
+    it('a resumed pause settling interrupted clears the question marker and keeps stale halves non-storable', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
+      const halves = [
+        { isSaved: true, serverId: 'm-u' },
+        { isSaved: true, serverId: 'm-b' }
+      ];
+      messages[0]._staleHalves = halves;
+      messages[1]._staleHalves = halves;
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      expect(messages[0]._pausedExchange).toBe(true);
+      callbacks.onMetadata({ source_documents: [], answer_interrupted: true });
+      callbacks.onDone({ queryId: 'q-resumed-int' });
+
+      const holder = messages.find((m) => m.sender === 'bot');
+      expect(holder.isError).toBe(true);
+      expect(messages[0]._pausedExchange).toBeUndefined();
+      expect(messages[0]._staleHalves).toEqual(halves);
+      expect(holder._staleHalves).toEqual(halves);
+      expect(isStorableTurn(messages[0])).toBe(false);
+      expect(isStorableTurn(holder)).toBe(false);
+    });
+
+    it('an abandoned non-retry pause stays non-storable', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.commit('conversation/abandonAgentPause');
+      const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
+      expect(isStorableTurn(messages[0])).toBe(false);
+      expect(isStorableTurn(messages[1])).toBe(false);
+    });
     it('an abort abandons a pending pause', async () => {
       // Production mutation flipped red: dropping abandonAgentPause from
       // abortStream leaves the card up on a turn whose stream is dead.
@@ -1017,9 +1089,36 @@ describe('conversation store — agent pause', () => {
       await startPausedTurn(store);
       expect(isStorableTurn(lastMessage(store))).toBeFalsy();
       store.commit('conversation/beginAgentResume', 'pause-1');
+      // The resumed stream has not completed yet (#3001): it stays
+      // non-storable until its done supplies the acknowledged answer.
+      expect(isStorableTurn(lastMessage(store))).toBeFalsy();
+      store.commit('conversation/setLastBotProperty', ['queryId', 'q-resumed', lastMessage(store)]);
+      store.commit('conversation/finishStream', { queryId: 'q-resumed', target: lastMessage(store) });
       expect(isStorableTurn(lastMessage(store))).toBeTruthy();
     });
 
+    it('rehydrating an in-place retry mid-stream interrupts its placeholder, not only the tail', () => {
+      const store = createStoreWithConversation();
+      const openId = store.state.conversation.openId;
+      const entry = store.state.conversation.conversations[openId];
+      entry.messages = [
+        { sender: 'user', content: 'retry question' },
+        { sender: 'bot', content: '', isStreaming: true, timestamp: '2026-11-22T00:00:00.000Z' },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3', timestamp: '2026-11-22T00:00:02.000Z' }
+      ];
+      entry.isStreaming = true;
+      persistConversation(store.state.conversation);
+
+      const restored = createStoreWithConversation();
+      rehydrateConversation(restored.state.conversation);
+      const messages = restored.state.conversation.conversations[openId].messages;
+      expect(messages[1].isStreaming).toBe(false);
+      expect(messages[1].isError).toBe(true);
+      expect(messages[0].isError).toBe(true);
+      expect(messages[3].isStreaming).toBeFalsy();
+      expect(messages[3].isError).toBeUndefined();
+    });
     it('the stored payload never carries the pause surface', async () => {
       // Production mutation flipped red: dropping the agentPause strip from
       // persistConversation puts the card back after a reload — exactly the
@@ -1065,6 +1164,27 @@ describe('conversation store — agent pause', () => {
       rehydrateConversation(store.state.conversation);
       for (const msg of store.state.conversation.conversations[store.state.conversation.openId].messages) {
         expect(msg.agentPause).toBeUndefined();
+      }
+    });
+
+    it('a paused turn persists and rehydrates without the paused-exchange marker', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const openId = store.state.conversation.openId;
+      expect(store.state.conversation.conversations[openId].messages[0]._pausedExchange).toBe(true);
+
+      persistConversation(store.state.conversation);
+      const payload = JSON.parse(sessionStorage.getItem(STORAGE_KEY));
+      for (const msg of payload.conversations[openId].messages) {
+        expect(msg._pausedExchange).toBeUndefined();
+      }
+
+      const restored = createStoreWithConversation();
+      rehydrateConversation(restored.state.conversation);
+      const messages = restored.state.conversation.conversations[openId].messages;
+      for (const msg of messages) {
+        expect(msg._pausedExchange).toBeUndefined();
+        expect(isStorableTurn(msg)).toBe(true);
       }
     });
   });

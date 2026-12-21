@@ -1050,6 +1050,8 @@ const Map<String, dynamic> deLocale = {
     "noResponse": "Keine Antwort erhalten.",
     "streamTimeout":
         "Der Assistent antwortet nicht – die Anfrage hat das Zeitlimit überschritten.",
+    "streamingError":
+        "Die Antwort wurde unterbrochen. Bitte versuchen Sie es erneut.",
     "attachFile": "Datei anhängen",
     "fileTooLarge": "Datei ist zu groß. Maximale Größe ist {maxSize}.",
     "saveChat": "Chat speichern",

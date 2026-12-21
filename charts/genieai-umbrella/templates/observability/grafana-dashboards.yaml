@@ -32,7 +32,7 @@
        reconcile (same idiom as the keycloak theme ConfigMap). The
        operator reads `json` FIRST when both fields are set — render
        exactly one; the file header carries the v5.25.0 verification. */}}
-  gzipJson: {{ .assets.Files.Get .path | b64enc | required (printf "missing %s in genieai-assets — run 'make chart-dashboards' and commit the copies" .path) }}
+  gzipJson: {{ .assets.Files.Get .path | b64enc | required (printf "missing %s in genieai-assets — run 'make chart-dashboards' and commit the copies, then 'helm dependency update' (the render reads the vendored tgz, not the working tree)" .path) }}
 {{- end -}}
 
 {{- define "genieai-umbrella.dashboardDatasources" -}}

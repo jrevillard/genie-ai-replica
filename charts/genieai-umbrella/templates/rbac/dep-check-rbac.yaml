@@ -29,7 +29,7 @@ rules:
      the "-dep-check" name predates the grant. */ -}}
   {{- if ($dataArangodb.enabled | default false) }}
   - apiGroups: ["database.arangodb.com"]
-    resources: ["arangodbdeployments"]
+    resources: ["arangodeployments"]
     verbs: ["get", "create", "patch", "update"]
   {{- end }}
   # Events for the clusterprofile-detect hook's Event create

@@ -5,6 +5,8 @@ const {
   sendMessage,
   waitForBotResponse,
   getLastBotMessage,
+  readStreamingState,
+  lastBotGroundingStatusOf,
   LOGIN_BUDGET_TIMEOUT_MS,
   ANSWER_BUDGET_MS
 } = require('../helpers/chatbot');
@@ -50,17 +52,33 @@ test.describe('Chatbot — a real answer cites the web through the real agent ch
       timeout: 45000
     });
 
-    // The card list starts COLLAPSED for an ungrounded answer (#2366: no
-    // library document backs it), so the section being visible is not the
-    // cards being visible. The question is chosen to be unanswerable from
-    // the corpus, so the collapsed state is this spec's premise: it is
-    // asserted, then the toggle is the user's door that opens it.
+    // The card list's DEFAULT state follows the turn's recorded verdict,
+    // not this spec's guess about the corpus (#2366: the store opens the
+    // basis of every answer whose grounding_status is not 'ungrounded').
+    // The question is unanswerable from the corpus, but the agent's
+    // evidence pool is POOL-WIDE — retrieval rows AND SearXNG rows are
+    // citable evidence, so a web-only-sourced answer is verdicted
+    // `grounded` by design and its panel opens (#3054, operator ruling:
+    // spec-side). The premise is therefore the verdict itself: read it
+    // from the metadata frame, assert the panel follows it, and never
+    // assume which verdict this venue records.
+    const read = await page.evaluate(readStreamingState);
+    const groundingStatus = lastBotGroundingStatusOf(read);
+    expect(
+      ['grounded', 'unverified', 'ungrounded'],
+      `the turn carries a tri-state grounding verdict (observed: ${JSON.stringify(groundingStatus)})`
+    ).toContain(groundingStatus);
     const toggle = page.locator('[data-testid="answer-sources-toggle"]');
-    await expect(toggle, 'the sources list is collapsed for an ungrounded answer').toHaveAttribute(
+    await expect(toggle, `the sources panel follows the recorded verdict (${groundingStatus})`).toHaveAttribute(
       'aria-expanded',
-      'false'
+      groundingStatus === 'ungrounded' ? 'false' : 'true'
     );
-    await toggle.click();
+    if (groundingStatus === 'ungrounded') {
+      // The user's door: an ungrounded answer keeps its rows collapsed,
+      // and this spec opens them through the app's own toggle before
+      // reading the cards.
+      await toggle.click();
+    }
 
     // At least one projected source card renders. The card set is
     // handle-resolved; the count is not pinned to one — the agent may cite

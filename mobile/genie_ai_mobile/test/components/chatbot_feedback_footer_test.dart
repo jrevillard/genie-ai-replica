@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
 import 'package:http/http.dart' as http;
+import 'package:openapi/api.dart';
 
 import '../helpers/chatbot_harness.dart';
 
@@ -55,6 +56,25 @@ class _FooterStreamMockClient extends QuickHelpTreeMockClient {
         '_key': 'conv-new',
         '_id': 'conversations/conv-new',
       }, 201);
+    }
+    return super.send(request);
+  }
+}
+
+/// The restore mock that records every feedback POST's path: the
+/// submit-path pin reads the wire, not the widget tree — the visibility
+/// pins above cannot see a regression that reintroduces the bubble-id
+/// fallback.
+class _FeedbackCapturingClient extends ChatbotMockClient {
+  _FeedbackCapturingClient(super.tree, {super.conversationMessages});
+
+  final List<String> feedbackPostUrls = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/feedback')) {
+      feedbackPostUrls.add(request.url.path);
+      return httpResponseJson(<String, dynamic>{}, 200);
     }
     return super.send(request);
   }
@@ -274,6 +294,54 @@ void main() {
       expect(find.text('Legacy restored answer'), findsOneWidget);
       expect(find.textContaining('90.0%'), findsOneWidget);
       expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'the feedback dialog posts the message queryId, not the bubble id',
+    (tester) async {
+      final mock = _FeedbackCapturingClient(
+        tree,
+        conversationMessages: [
+          {
+            '_id': 'messages/msg-1',
+            'sender': 'assistant',
+            'content': 'Restored answer',
+            'queryId': 'q-restored',
+            'confidence': 0.9,
+          },
+        ],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.thumb_up_alt_outlined));
+      await tester.pumpAndSettle();
+
+      // The dialog rates through its Positive thumb (which also selects the
+      // 4 rating) — that is what enables the Submit button.
+      await tester.tap(find.text('Positive feedback'));
+      await tester.pump();
+      // The dialog scrolls: on the phone surface the Submit button sits
+      // below the fold, so it is scrolled into view before the tap.
+      await tester.ensureVisible(find.text('Submit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Submit'));
+      await tester.pumpAndSettle();
+
+      // The POST's target is the message's server query id. The bubble id
+      // fallback (the synthetic stream_<ms>, the message key, the
+      // timestamp) must never appear on this wire.
+      expect(mock.feedbackPostUrls, ['/api/queries/q-restored/feedback']);
     },
   );
 }

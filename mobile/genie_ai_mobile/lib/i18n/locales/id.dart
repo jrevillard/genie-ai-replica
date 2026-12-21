@@ -1033,6 +1033,7 @@ const Map<String, dynamic> idLocale = {
     "unsupportedLanguage": 'Bahasa ini tidak tersedia untuk deployment ini.',
     "noResponse": "Tidak ada respons yang diterima.",
     "streamTimeout": "Asisten tidak merespons — permintaan kehabisan waktu.",
+    "streamingError": "Respons terputus. Silakan coba lagi.",
     "attachFile": "Lampirkan Berkas",
     "fileTooLarge": "Berkas terlalu besar. Ukuran maksimum adalah {maxSize}.",
     "saveChat": "Simpan Obrolan",

@@ -1035,6 +1035,7 @@ const Map<String, dynamic> ruLocale = {
     "unsupportedLanguage": 'Этот язык недоступен в текущем развёртывании.',
     "noResponse": "Ответ не получен.",
     "streamTimeout": "Ассистент не отвечает — время ожидания запроса истекло.",
+    "streamingError": "Ответ был прерван. Повторите попытку.",
     "attachFile": "Прикрепить файл",
     "fileTooLarge": "Файл слишком большой. Максимальный размер {maxSize}.",
     "saveChat": "Сохранить чат",

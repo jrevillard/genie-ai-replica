@@ -129,9 +129,9 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
   }
 }
 
-/// The ONE override that plays [frames] on the question path: every mock
-/// that varies the frame sequence mixes it in, so the stream mechanics
-/// (path predicate + response shape) are defined once.
+/// The ONE override that plays [frames] on the question path: the mocks
+/// that take a frames list mix it in, so the stream mechanics (path
+/// predicate + response shape) are defined once for them.
 mixin _PlaysQuestionFrames on _PauseMockClient {
   List<Map<String, dynamic>> get frames;
 

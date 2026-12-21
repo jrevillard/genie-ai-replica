@@ -1056,7 +1056,8 @@ const Map<String, dynamic> deLocale = {
     "fileTooLarge": "Datei ist zu groß. Maximale Größe ist {maxSize}.",
     "saveChat": "Chat speichern",
     "chatSaved": "Chat gespeichert",
-    "saveWhileGenerating": "Warten Sie, bis die Antwort abgeschlossen ist, bevor Sie speichern.",
+    "saveWhileGenerating":
+        "Warten Sie, bis die Antwort abgeschlossen ist, bevor Sie speichern.",
     "chatTitle": "Chat-Titel",
     "chatTitlePlaceholder": "Gib einen Titel für diesen Chat ein",
     "selectFolder": "Ordner auswählen",

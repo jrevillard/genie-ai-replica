@@ -129,12 +129,11 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
   }
 }
 
-/// A stream that emits [frames] on the question path: the input-pause and
-/// malformed-pause tests vary only the frame sequence.
-class _FramesPauseMockClient extends _PauseMockClient {
-  _FramesPauseMockClient(super.tree, this.frames);
-
-  final List<Map<String, dynamic>> frames;
+/// The ONE override that plays [frames] on the question path: every mock
+/// that varies the frame sequence mixes it in, so the stream mechanics
+/// (path predicate + response shape) are defined once.
+mixin _PlaysQuestionFrames on _PauseMockClient {
+  List<Map<String, dynamic>> get frames;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -143,6 +142,16 @@ class _FramesPauseMockClient extends _PauseMockClient {
     }
     return super.send(request);
   }
+}
+
+/// A stream that emits [frames] on the question path: the input-pause and
+/// malformed-pause tests vary only the frame sequence.
+class _FramesPauseMockClient extends _PauseMockClient
+    with _PlaysQuestionFrames {
+  _FramesPauseMockClient(super.tree, this.frames);
+
+  @override
+  final List<Map<String, dynamic>> frames;
 }
 
 /// The pause mock that also plays the SAVE side: every messages-post
@@ -197,18 +206,12 @@ class _InterruptedSavingPauseMockClient extends _SavingPauseMockClient {
 
 /// The saving mock that plays a chosen question stream: the save capture
 /// of [_SavingPauseMockClient] over the frame sequence a test needs.
-class _SavingFramesMockClient extends _SavingPauseMockClient {
+class _SavingFramesMockClient extends _SavingPauseMockClient
+    with _PlaysQuestionFrames {
   _SavingFramesMockClient(super.tree, this.frames);
 
-  final List<Map<String, dynamic>> frames;
-
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.url.path.endsWith('/api/queries/stream')) {
-      return _sse(_frames(frames));
-    }
-    return super.send(request);
-  }
+  final List<Map<String, dynamic>> frames;
 }
 
 /// The mock whose decision POST hangs until the test releases it: the
@@ -468,9 +471,9 @@ void main() {
   setUp(resetChatbotTestState);
   tearDown(resetChatbotTestState);
 
-  /// Mounts the chatbot on the [mock]'s paused stream: the question is
-  /// sent, the pause lands, the turn finalizes. Returns nothing — the
-  /// card is on screen. [chatKey] captures the component state for the
+  /// Mounts the chatbot on the [mock]'s question stream — paused or not:
+  /// the question is sent, the mock's frames play, the turn finalizes.
+  /// Returns nothing. [chatKey] captures the component state for the
   /// tests that assert on the settled message records.
   Future<void> mountPaused(
     WidgetTester tester,
@@ -1048,20 +1051,7 @@ void main() {
         {'type': 'chunk', 'content': 'the answer'},
         {'type': 'done', 'queryId': ''},
       ]);
-      usePhoneSurface(tester);
-      mockChatbotConfigAsset(tester, config);
-      await pumpChatBot(
-        tester,
-        mock,
-        chatKey: chatKey,
-        httpClient: mock,
-        streamBaseUrl: 'http://mock',
-      );
-      await tester.tap(find.text('Births Card'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'a question');
-      await tester.tap(find.byIcon(Icons.send));
-      await tester.pumpAndSettle();
+      await mountPaused(tester, mock, chatKey: chatKey);
 
       // The answer RENDERED: the test is about the save predicate, not
       // about a dropped answer that would trivially save nothing.
@@ -1085,20 +1075,7 @@ void main() {
         {'type': 'chunk', 'content': 'the answer'},
         {'type': 'done', 'queryId': ' q-padded '},
       ]);
-      usePhoneSurface(tester);
-      mockChatbotConfigAsset(tester, config);
-      await pumpChatBot(
-        tester,
-        mock,
-        chatKey: chatKey,
-        httpClient: mock,
-        streamBaseUrl: 'http://mock',
-      );
-      await tester.tap(find.text('Births Card'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'a question');
-      await tester.tap(find.byIcon(Icons.send));
-      await tester.pumpAndSettle();
+      await mountPaused(tester, mock, chatKey: chatKey);
 
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();

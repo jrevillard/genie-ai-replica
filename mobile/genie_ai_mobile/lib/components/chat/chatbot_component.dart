@@ -1856,8 +1856,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
   /// A pause id a card can be decided by: the decision POST is keyed by it
   /// and its controls are enabled only when it carries non-blank text.
-  static bool _usablePauseId(Object? id) =>
-      id is String && id.trim().isNotEmpty;
+  /// The SAME primitive as [_usableQueryId] under a pause-specific name —
+  /// one id contract, two named gates, no second implementation to drift.
+  static bool _usablePauseId(Object? id) => _usableQueryId(id) != null;
 
   /// The turn-pause state a message carries (`agentPause`): the frame's
   /// fields verbatim — the envelope keys camelCase, the items the core's
@@ -2494,10 +2495,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _abandonTurn();
 
     // The guard above proved both ids usable: the URL carries the SAME
-    // trimmed ids it validated, never the raw padded text.
+    // trimmed ids it validated, never the raw padded text — both ids come
+    // out of the ONE primitive.
     final String queryId = _usableQueryId(message['queryId'])!;
     final pause = message['agentPause'] as Map<String, dynamic>;
-    final String pauseId = (pause['pauseId'] as String).trim();
+    final String pauseId = _usableQueryId(pause['pauseId'])!;
 
     // The decision endpoint is served at /api/queries (the query router's
     // mount) — the SAME mount the turn's own stream call below uses, never

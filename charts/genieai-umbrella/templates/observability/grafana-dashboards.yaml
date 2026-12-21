@@ -66,7 +66,7 @@
 
   Dashboards: configs/grafana/provisioning/dashboards/*.json +
   dashboards/observability/*.json — carried by the genieai-assets cargo
-  dependency as deterministic .json.gz copies (make chart-dashboards)
+  dependency as .json.gz copies (make chart-dashboards)
   and rendered as `spec.gzipJson` (base64 of the gzip) via
   `$assets.Files.Get` + `b64enc`. Raw JSON cannot ride the manifest:
   the 9 dashboards inline ~797 KiB, which pushed the helm release
@@ -83,12 +83,13 @@
   Alert rules: configs/grafana/provisioning/alerting/alert-rules.yml
   is the only file with `groups:` (contact-points and
   notification-policies are separate Grafana resources — the
-  bitnami/grafana-operator 4.9.x does not yet ship CRs for them
+  grafana-operator (the official chart, pinned at 5.25.0 in
+  scripts/install-prereqs.sh) does not yet ship CRs for them
   under the same stable API; provisioning them via Helm is deferred
   to a follow-up).
 
-  One GrafanaAlertRuleGroup per `groups[]` entry: the bitnami
-  operator's GrafanaAlertRuleGroup CR takes spec.rules (not nested
+  One GrafanaAlertRuleGroup per `groups[]` entry: the operator's
+  GrafanaAlertRuleGroup CR takes spec.rules (not nested
   groups), so the file's `groups[].rules[]` is split per group.
 */}}
 {{- /* Per-tier gating: a dashboard whose datasource does not exist in this

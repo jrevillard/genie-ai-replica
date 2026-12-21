@@ -17,7 +17,7 @@ description: |
   RENDERS still rides the snapshot's manifest. The dashboards are the
   proof — their ~797 KiB of inline JSON pushed releases over the cap a
   second time even after this split (#3051), so they are vendored here
-  as .json.gz copies (deterministic gzip, `make chart-dashboards`) and
+  as .json.gz copies (`make chart-dashboards`) and
   rendered as spec.gzipJson, ~10x smaller on the manifest.
 
   This is cargo, deliberately: no templates, no values. The bytes in

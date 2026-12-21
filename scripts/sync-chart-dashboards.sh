@@ -16,7 +16,8 @@
 #      snapshot's 1 MiB Secret cap — issue #3051);
 #   2. the template's dashboard list matches the files on disk — a copied
 #      file the template does not list is never rendered, and a listed
-#      file that is missing renders an empty dashboard.
+#      file that is missing leaves the CR with json and gzipJson both
+#      empty (no content source — the operator fails that CR's reconcile).
 #
 # Usage: scripts/sync-chart-dashboards.sh [--check]
 #   (no flag)  write the copy into the chart
@@ -41,11 +42,11 @@ mode=write
 }
 
 # Compress one dashboard JSON into the chart's .json.gz copy.
-# Deterministic on purpose (compresslevel 9, no stored name, mtime 0):
-# the same source compresses to the same bytes on every host and gzip
-# build, so a re-run of this script diffs clean. The operator
-# decompresses the copy again — only the bytes matter, never the gzip
-# header fields.
+# Stable per build (compresslevel 9, no stored name, mtime 0): re-running
+# this script on the same host produces the same bytes. Deflate output
+# still differs across zlib builds, which is why compare_gz DECOMPRESSES
+# instead of byte-comparing — drift in the compressed bytes is harmless
+# as long as they decompress to the source.
 gzip_json() {
   python3 - "$1" "$2" <<'PY'
 import gzip, sys
@@ -121,6 +122,13 @@ compare_gz() {
       echo "DRIFT: $gz has no source in ${src}/$1" >&2
       rc=1
     fi
+  done
+  # The chart carries .json.gz only since #3051: a plain-.json copy in
+  # the vendored dirs is stale by definition, whatever its source says.
+  for stale in "${out}/$2"/*.json; do
+    [ -f "$stale" ] || continue
+    echo "DRIFT: $(basename "$stale") is a plain-.json copy (the chart carries .json.gz only) — run 'make chart-dashboards'" >&2
+    rc=1
   done
 }
 

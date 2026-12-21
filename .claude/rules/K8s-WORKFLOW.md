@@ -232,8 +232,9 @@ source and the Kubernetes deployment serves the copy, and the two answer
 the same question differently. The dashboards check also compares the
 chart's dashboard list in `templates/observability/grafana-dashboards.yaml`
 against the files on disk — a copied file the list does not mention is
-never rendered, and a listed file that is missing inlines as an empty
-dashboard.
+never rendered, and a listed file that is missing leaves the CR with
+json and gzipJson both empty (no content source — the operator fails
+that CR's reconcile).
 
 ## Render gates
 

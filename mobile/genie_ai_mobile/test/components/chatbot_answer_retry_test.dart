@@ -28,7 +28,6 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
   final List<StreamController<Uint8List>> controllers;
   final List<String> streamBodies = [];
   final List<String> messageBodies = [];
-  int conversationPosts = 0;
 
   /// How many conversation-create POSTs arrived.
   int createdConversations = 0;
@@ -52,7 +51,6 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
     }
     if (request.method == 'POST' &&
         request.url.path.contains('/api/chat/conversations')) {
-      conversationPosts++;
       createdConversations++;
       return httpResponseJson(<String, dynamic>{
         '_key': 'conv-new',
@@ -1419,7 +1417,6 @@ void main() {
 
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
-      expect(mock.conversationPosts, 0);
       expect(mock.createdConversations, 0);
       expect(mock.messageBodies, isEmpty);
       expect(mock.deletedPaths, isEmpty);

@@ -159,7 +159,6 @@ class _SavingStreamMockClient extends _AgentStreamMockClient {
   _SavingStreamMockClient(super.tree);
 
   final List<Map<String, dynamic>> savedMessageBodies = [];
-  int conversationPosts = 0;
 
   /// How many conversation-create POSTs arrived.
   int createdConversations = 0;
@@ -168,7 +167,6 @@ class _SavingStreamMockClient extends _AgentStreamMockClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' &&
         request.url.path.endsWith('/api/chat/conversations')) {
-      conversationPosts++;
       createdConversations++;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
     }
@@ -960,7 +958,6 @@ void main() {
     // and, with no storable turn left, creates no empty conversation
     // (#3038, and #3049's unit rule — a question saved alone here would
     // orphan on the server).
-    expect(saving.conversationPosts, 0);
     expect(saving.createdConversations, 0);
     expect(saving.savedMessageBodies, isEmpty);
   });
@@ -990,7 +987,6 @@ void main() {
     // conversation that carries the card's tags (pinned at the HTTP
     // boundary by chatbot_quickhelp_tag_test) and persists NO message —
     // the welcome bubble must not be invented into history.
-    expect(saving.conversationPosts, 1);
     expect(saving.createdConversations, 1);
     expect(saving.savedMessageBodies, isEmpty);
   });
@@ -1080,7 +1076,7 @@ void main() {
     // One conversation is created, and it carries ONLY the good pair:
     // the failed turn's question and answer stay out of the saved
     // history (#3026's save side, the web storable-turn loop twin).
-    expect(saving.conversationPosts, 1);
+    expect(saving.createdConversations, 1);
     expect(saving.savedMessageBodies.map((body) => body['sender']).toList(), [
       'user',
       'assistant',

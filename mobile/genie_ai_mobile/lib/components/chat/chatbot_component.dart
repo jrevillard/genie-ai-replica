@@ -382,10 +382,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// isStorableTurn): a failed turn is not history, except the
   /// interrupted one the backend marked (#2857), and an answer the
   /// server never acknowledged (no done frame, or a blank query id) is
-  /// not either; a
-  /// replacement that still carries its fallback halves, a live pause,
-  /// and a paused exchange are not either. ONE predicate for the save
-  /// loop, the unsaved-changes read, and the wire history.
+  /// not either; so are a replacement that still carries its fallback
+  /// halves, a live pause, and a paused exchange. ONE predicate for the
+  /// save loop, the unsaved-changes read, and the wire history.
   bool _isStorableTurn(Map<String, dynamic> msg) {
     if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
     // A retry keeping the original saved pair as the server-side fallback
@@ -453,6 +452,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     Map<String, dynamic>? answer, {
     Map<String, dynamic>? triggeringQuestion,
   }) {
+    // The interrupted turn keeps its question (#2857): the honesty
+    // marker makes that partial pair storable on purpose, and marking
+    // the question would split it. The caller-side sites that can never
+    // see an interrupted answer (a freshly built open-failure bubble)
+    // simply never trigger this return.
+    if (answer != null && _isInterruptedAnswer(answer)) return;
     final Map<String, dynamic>? question =
         triggeringQuestion ??
         (answer == null ? null : _triggeringQuestionOf(answer));
@@ -1418,10 +1423,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// !1565 retry card rides — the answer-level Retry affordance (#2961)
   /// offers the re-ask on it, mobile included. Idempotent — an
   /// already-stamped message re-stamps to the same state.
-  /// The failed exchange leaves the transcript as a unit (the web twin's
-  /// markTriggeringQuestion, one home for its four call sites): the user
-  /// question that triggered the dead answer at/below index
-  /// [fromExclusiveEnd] is marked errored too, so a save skips BOTH
   void _stampInterruptedAnswer(Map<String, dynamic> msg) {
     if (!_isInterruptedAnswer(msg)) return;
     msg['isError'] = true;
@@ -2100,20 +2101,16 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               : (message ?? '');
           msg['isError'] = true;
           if (errorKey != null) msg['errorKey'] = errorKey;
-          // The interrupted turn keeps its question: the honesty marker
-          // makes that partial pair storable on purpose (#2857), and
-          // marking the question would split it. Every other failed
-          // stream marks its question with the answer, bound by identity
-          // for resumed pauses (#3038); a failed retry whose saved halves
-          // could not be deleted keeps them as the fallback (!1710) —
-          // errored with the dead replacement, and the storable predicate
-          // already refuses a halves' carrier.
-          if (!_isInterruptedAnswer(msg)) {
-            _markTriggeringQuestionFailed(
-              msg,
-              triggeringQuestion: triggeringQuestion,
-            );
-          }
+          // Every failed stream marks its question with the answer,
+          // bound by identity for resumed pauses (#3038); the helper
+          // keeps the interrupted exemption (#2857). A failed retry
+          // whose saved halves could not be deleted keeps them as the
+          // fallback (!1710) — errored with the dead replacement, and
+          // the storable predicate already refuses a halves' carrier.
+          _markTriggeringQuestionFailed(
+            msg,
+            triggeringQuestion: triggeringQuestion,
+          );
         });
       }
 

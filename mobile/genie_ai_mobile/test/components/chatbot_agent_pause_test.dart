@@ -166,7 +166,6 @@ class _SavingPauseMockClient extends _PauseMockClient {
   _SavingPauseMockClient(super.tree);
 
   final List<Map<String, dynamic>> savedMessageBodies = [];
-  int conversationPosts = 0;
 
   /// How many conversation-create POSTs arrived.
   int createdConversations = 0;
@@ -175,7 +174,6 @@ class _SavingPauseMockClient extends _PauseMockClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' &&
         request.url.path.endsWith('/api/chat/conversations')) {
-      conversationPosts++;
       createdConversations++;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
     }
@@ -392,13 +390,6 @@ class _DyingDecisionAfterNewerTurnMockClient
 
   @override
   http.StreamedResponse decisionResponse() => _dyingDecisionResponse();
-}
-
-/// The successful-resume mock: the decision resumes to a normal answer
-/// after a newer question was sent.
-class _SuccessfulResumeAfterNewerTurnMockClient
-    extends _NewerTurnAfterPauseMockClient {
-  _SuccessfulResumeAfterNewerTurnMockClient(super.tree);
 }
 
 /// The chained-pause mock: the first decision resumes into a second
@@ -1078,7 +1069,9 @@ void main() {
     'a successful resumed answer keeps its question in the next context',
     (tester) async {
       final chatKey = GlobalKey<ChatBotComponentState>();
-      final mock = _SuccessfulResumeAfterNewerTurnMockClient(tree);
+      // The successful-resume mock: the decision resumes to a normal
+      // answer after a newer question was sent.
+      final mock = _NewerTurnAfterPauseMockClient(tree);
       await mountPaused(tester, mock, chatKey: chatKey);
 
       await tester.enterText(find.byType(TextField).first, 'newer question');
@@ -1219,7 +1212,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(mock.savedMessageBodies, isEmpty);
-      expect(mock.conversationPosts, 0);
+      expect(mock.createdConversations, 0);
     },
   );
 

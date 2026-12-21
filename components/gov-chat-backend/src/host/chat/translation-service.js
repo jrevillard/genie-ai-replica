@@ -149,7 +149,9 @@ class TranslationService {
     // instance, same resilience options). The factory resolves the endpoint,
     // so the logged endpoint is read back from the client that dialled it.
     this.cacheClient = adapterDeps().createRedisCacheClient();
-    // The port's surface; `on`/`options` are the concrete adapter's extras
+    // The port's surface: `on` is part of the contract (the port file owns
+    // the member list — a driver 'error' event with no listener kills the
+    // process); reading `.options` below is the concrete adapter's extra
     // this transitional wiring still reads.
     assertPort(this.cacheClient, 'cache-client', CACHE_CLIENT_MEMBERS);
     logger.info(

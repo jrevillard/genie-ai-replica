@@ -32,6 +32,7 @@ const PORT_MEMBERS = Object.freeze([
   'saveQuery',
   'updateQuery',
   'findQuery',
+  'findOwnedQuery',
   'removeQuery',
   'searchQueries',
   'findInspectorQueries'

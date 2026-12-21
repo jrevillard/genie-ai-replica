@@ -96,7 +96,9 @@ const KNOWN_DOMAIN_ENV = {};
 // stores is dissolution work, not forward-port scope.
 const KNOWN_DOMAIN_DB_ACCESS = {
   'src/domain/head-suite/service.js': ['getDb'],
-  'src/domain/ragas/suite.js': ['db.collection', 'getDb'],
+  // ragas/suite.js: the rescore-refusal lease clear moved onto getDb in the
+  // #3072 review (the only raw db.collection use is gone) — the debt shrank.
+  'src/domain/ragas/suite.js': ['getDb'],
   'src/domain/validation/service.js': ['db.query', 'getDb']
 };
 const KNOWN_DOMAIN_NET = {};
@@ -1529,7 +1531,22 @@ describe('architecture: import boundaries', () => {
   });
 
   test('S1: the services/ barrel edges are exactly the wired shim set', () => {
-    expect(gate.serviceBarrelEdges()).toEqual(['services/authz-resolver-service.js', 'services/concept-ceiling.js']);
+    // #3072 review: the crawl-conversion and service-token shims resolve
+    // through the composition barrel — ONE instance per process (the token
+    // cache, the conversion registry and the semaphore are process state a
+    // second instance would fork). The head-suite/head-test/ragas-suite
+    // shims join them for their INSTANCE-valued seams (norm, pairing,
+    // route knobs, split operation): the domain modules export factories,
+    // the composed instance is what the live consumers share.
+    expect(gate.serviceBarrelEdges()).toEqual([
+      'services/authz-resolver-service.js',
+      'services/concept-ceiling.js',
+      'services/crawl-conversion-service.js',
+      'services/head-suite-service.js',
+      'services/head-test-service.js',
+      'services/ragas-suite-service.js',
+      'services/service-token.js'
+    ]);
     const dir = fixture({
       'services/other.js': "require('../src/host/composition');\n",
       'services/with-ext.js': "require('../src/host/composition.js');\n"

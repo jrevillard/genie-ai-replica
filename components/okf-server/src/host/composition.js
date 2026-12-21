@@ -835,6 +835,9 @@ function repoService() {
   if (!_repo) {
     const { getMeter } = require('../../shared-lib/metrics');
     const nodeCrypto = require('node:crypto');
+    // The lease vocabulary module (#2625) — read through a const at call
+    // time so a spy on its exports lands on the live binding.
+    const runLeaseModule = require('./http/lib/run-lease');
     _repo = require('../domain/repository/service').createRepositoryService({
       store: require('../adapters/arangodb/repository-store').createRepositoryStore({
         ensureTreeIndex: (db, collection, fields) => conceptMetaService().ensureTreeIndex(db, collection, fields)
@@ -852,6 +855,17 @@ function repoService() {
       // conversion records whose holder is gone — the crawl domain owns the
       // primitives, the composition hands the delegate over.
       healStrandedConversions: async () => crawlConversionService().healStrandedConversions(),
+      // The delete grace window is the env's knob, parsed by the domain
+      // (#2901: the env read lives at the wiring; the getter keeps it lazy).
+      deleteGraceHours: () => process.env.OKF_DELETE_GRACE_HOURS,
+      // The lease vocabulary stays the shared host lib (#2625); the domain
+      // receives the one field it strips — without this the conversion
+      // lease stamp would leak into every full-document repo response.
+      // The module is read through a const at call time (injected whole,
+      // never destructured — the sibling wirings' convention): a caller's
+      // spy on runLease.stripLease lands on the live binding.
+      stripLease: (...a) => runLeaseModule.stripLease(...a),
+      conversionLeaseField: runLeaseModule.LEASE_FIELD.CONVERSION,
       availability: require('../domain/ragas/availability-service'),
       conceptMeta: conceptMetaService(),
       frontmatter: frontmatterService(),
@@ -1304,6 +1318,11 @@ function crawlConversionService() {
     const { createCrawlConversionStore } = require('../adapters/arangodb/crawl-conversion-store');
     const { createCrawlSourceStream } = require('../adapters/crawl/source-stream');
     const { createDocRepoClient } = require('../adapters/doc-repo/client');
+    // The RAW runtime primitives are injected under reserveConversion/
+    // releaseConversion: the #2482 lease wraps (stamp at claim, release +
+    // idle-stop) live INSIDE the domain factory, so every consumer gets the
+    // leased reservation and a second wiring cannot un-lease a conversion
+    // (review round #3072 — altitude fix).
     const svc = domain.createCrawlConversionService({
       store: createCrawlConversionStore({ getDb: () => dbService.getConnection('default') }),
       stream: createCrawlSourceStream({ authedAxios, config }),
@@ -1334,8 +1353,8 @@ function crawlConversionService() {
     if (svc.failedConversionRecord === undefined) svc.failedConversionRecord = domain.failedConversionRecord;
     if (svc.isTerminal === undefined) svc.isTerminal = domain.isTerminal;
     if (svc.live === undefined) svc.live = runtime.live;
-    if (svc.reserveConversion === undefined) svc.reserveConversion = runtime.reserveConversion;
-    if (svc.releaseConversion === undefined) svc.releaseConversion = runtime.releaseConversion;
+    // reserveConversion/releaseConversion need no surface backfill: the
+    // domain factory owns the #2482 lease wraps and returns them wrapped.
     if (svc.acquireSlot === undefined) svc.acquireSlot = runtime.acquireSlot;
     if (svc.releaseSlot === undefined) svc.releaseSlot = runtime.releaseSlot;
     if (svc.maxSourceBytesFromEnv === undefined) svc.maxSourceBytesFromEnv = runtime.maxSourceBytes;

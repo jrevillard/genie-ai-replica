@@ -57,39 +57,48 @@ const { withSpan } = require('../shared-lib/tracing');
 // function before the spy is installed.
 const nodeCrypto = require('node:crypto');
 const dbService = require('../shared-lib/db-connection-service');
-const { AsyncJobGate } = require('./async-job-gate');
-const runLease = require('../lib/run-lease');
+const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
+const runLease = require('../src/host/http/lib/run-lease');
 // ONE query-normalization helper (review !622 round 9, #78698): see
 // ragas-suite-service — the attribution service owns the canonical form.
-const { norm } = require('./ragas-attribution-service');
+// INSTANCE-valued seams resolve LAZILY through the composition barrel
+// (review round #3072): the domain modules export factories, the composed
+// instance is the one the live consumers share.
+const ragasAttributionSvc = () => require('../src/host/composition').ragasAttributionService;
+const norm = (...a) => ragasAttributionSvc().norm(...a);
 const normText = norm; // legacy name at the collapse-order call sites
 
 const frontmatterService = require('./frontmatter-service');
 // #2476 — the call-budget home: the generation grant is 5x the EFFECTIVE
 // default (env-tunable), read from the same module the call resolves through.
 const modelCache = require('./vllm-model-cache');
-const { slugify } = require('./slug');
+const { slugify } = require('../src/domain/repository/slug');
 const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
 // #2061 phase 3 (E-7): the pairing between a suite's binding and a run —
 // the drift tiers, the cross-context block and the skip-with-reason rule.
-const pairingService = require('./evaluation-pairing-service');
+const pairingService = () => require('../src/host/composition').pairingService;
 // …and the Evaluation Context itself: the rebind reads the stored context
 // (the OPEN-context check) and the binding (the snapshot to stamp).
 const evaluationContextService = require('./evaluation-context-service');
 // ONE rerank client (review !622 round 9, #78662): the private copy is
 // gone — batching, the pool, the shared retry ladder and the abort-retryable
 // rule all come from ./rerank-client now.
-const { rerankTexts } = require('./rerank-client');
+const { rerankTexts } = require('../src/adapters/http/rerank-client');
 // #2322 — the suite xlsx legs ride the SAME sidecar client as the ragas
 // service (one egress guard, one typed-unavailable mapping).
-const { sidecar } = require('./ragas-sidecar-client');
+const { sidecar } = require('../src/adapters/http/ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
-const { detectForbiddenCollisions, isSteal, lostPositive, claimedNegative } = require('./forbidden-collision-detector');
+const {
+  detectForbiddenCollisions,
+  isSteal,
+  lostPositive,
+  claimedNegative
+} = require('../src/domain/head/forbidden-collision-detector');
 // #2338 WI-7 — the six-class failure classifier (deterministic, pure)
-const { classifyFailureRows, FAILURE_CLASSES } = require('./head-failure-classes');
+const { classifyFailureRows, FAILURE_CLASSES } = require('../src/domain/head/failure-classes');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -131,10 +140,15 @@ function classifyLlmFailure(e) {
 // Story 1-8d — the advisor predicts the production gate LOCALLY (embed +
 // cosine), so it can simulate tag-set changes before recommending them.
 // #2061 phase 1b: the thresholds come from the ONE shared loader
-// (services/route-knobs.js) — the GATE_* copies of the retriever's env
+// (src/domain/route-knobs.js) — the GATE_* copies of the retriever's env
 // values are gone, so the advisor can no longer drift away from the run it
-// is advising on. Read per call, like the run leg.
-const { routeKnobs, routeParity, intEnv } = require('./route-knobs');
+// is advising on. Read per call, like the run leg. routeKnobs/routeParity
+// are the COMPOSED instance's members (lazy accessor); intEnv is a pure
+// module export.
+const routeKnobsSvc = () => require('../src/host/composition').routeKnobs;
+const routeKnobs = (...a) => routeKnobsSvc().routeKnobs(...a);
+const routeParity = (...a) => routeKnobsSvc().routeParity(...a);
+const { intEnv } = require('../src/domain/route-knobs');
 // Story 1-8e — ANTI-TREADMILL DAMPING (David 2026-10-09: the live cycle
 // added one admin tag per advisor round for +1 suppressed negative each —
 // "this type of gating must not become a long term full time job"). A tag
@@ -2518,7 +2532,7 @@ function pairingFor(suite, repoId, opts = {}) {
   // positional, so a caller that filtered its rows before pairing would
   // skip the wrong row (a measurable one skipped, an unmeasurable one run).
   const rows = Array.isArray(opts.rows) ? opts.rows : [...(payload.positive || []), ...(payload.negative || [])];
-  const pairingResult = pairingService.pair({
+  const pairingResult = pairingService().pair({
     suiteContext,
     suiteRepoId: repoId,
     runContext,
@@ -4818,7 +4832,7 @@ async function recommendTagSet(repoId, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.recommend', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     // #2061 phase 1b: the gate thresholds are resolved PER CALL through the
-    // ONE shared loader (services/route-knobs.js) — the module-load copies are
+    // ONE shared loader (src/domain/route-knobs.js) — the module-load copies are
     // gone. The advisor therefore simulates the thresholds a run would use
     // RIGHT NOW, even after a retune that needed no restart.
     const knobs = routeKnobs();

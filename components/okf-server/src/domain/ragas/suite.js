@@ -2091,15 +2091,12 @@ function createRagasSuite({
       // window: the refused run would read 'running' until the lease aged.
       // A refused run is terminal, so it carries no lease — the rule the
       // terminal releases follow.
-      await db
-        .collection(COLLECTION)
-        .update(newRunKey, { liveness: null })
-        .catch((e) =>
-          logger.warn('ragas-suite.rescore.refusal_lease_cleared_failed', {
-            run_key: newRunKey,
-            error: e.message
-          })
-        );
+      await store.updateDoc(newRunKey, { liveness: null }).catch((e) =>
+        logger.warn('ragas-suite.rescore.refusal_lease_cleared_failed', {
+          run_key: newRunKey,
+          error: e.message
+        })
+      );
       throw err;
     }
     const samples = scorable.map(({ r }) => {

@@ -807,7 +807,10 @@ function createRepositoryService(deps) {
         if (!refreshed) {
           throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
         }
-        return toResponse(refreshed);
+        // Same strip as create/get/list: a repo updated mid-conversion
+        // carries a fresh conversion_liveness stamp — the holding
+        // instance's id never leaves the host (#2625).
+        return toResponse(refreshed, stripLease);
       });
     },
 

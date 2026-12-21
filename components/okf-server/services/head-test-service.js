@@ -113,7 +113,11 @@ function queryInstructionFor(modelId) {
 //              the averaged forbidden centroid but not its single dominant
 //              forbidden tag. Legit claims never exceed 0.529 on any forbidden
 //              tag -> 0.55 separates.
-const { routeKnobs, floatEnv, intEnv } = require('./route-knobs');
+// routeKnobs = the COMPOSED instance's member (lazy accessor, review round
+// #3072); floatEnv/intEnv are pure module exports.
+const routeKnobsSvc = () => require('../src/host/composition').routeKnobs;
+const routeKnobs = (...a) => routeKnobsSvc().routeKnobs(...a);
+const { floatEnv, intEnv } = require('../src/domain/route-knobs');
 // #2343 — intEnv: garbage env degrades to the default (parseInt('garbage') = NaN
 // used to make the sibling bound NaN, and NaN fails every comparison)
 const SIBLING_LIMIT = intEnv(process.env.OKF_HEAD_TEST_SIBLING_LIMIT, 20);

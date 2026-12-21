@@ -10,7 +10,7 @@
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-const { slugify } = require('./slug');
+const { slugify } = require('../src/domain/repository/slug');
 const { workingGraphName } = require('./graph-lifecycle-service');
 
 const { createConceptRename, deriveConceptId } = require('../src/domain/concept-rename/service');

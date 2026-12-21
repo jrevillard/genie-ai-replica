@@ -79,14 +79,14 @@ const { withSpan } = require('../shared-lib/tracing');
 // The canonical lane pool (2026-11-14) — this file's own copy was one of the
 // four legacy duplicates the pool module's header names, and migrating it here
 // is what gives the batch INDEX the resume cursor needs.
-const { runPool } = require('./run-pool');
-const { loadConceptMeta } = require('../lib/concept-meta-loader');
+const { runPool } = require('../src/domain/run-pool');
+const { loadConceptMeta } = require('../src/host/http/lib/concept-meta-loader');
 // The in-process reservation gate (the repo's ONE async-job gate). This
 // file's own Set was a fresh copy of the check-then-set pattern the gate
 // module's header names — and the gate re-checks SYNCHRONOUSLY after the
 // caller's awaited pre-checks, which is exactly what a second start must not
 // slip through.
-const { AsyncJobGate } = require('./async-job-gate');
+const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
 
 /**
  * The relation vocabulary. Every entry is a domain-neutral predicate: it says
@@ -277,8 +277,8 @@ async function callVllm(messages, { timeoutMs = TIMEOUT_MS } = {}) {
   // negotiation (a 400 that names a param drops exactly that param) and
   // budget ladder. Same URL rule, same body — one client, not four.
   const r = await require('./adaptive-llm-call').adaptiveChatCompletion({
-    // Shared URL rule (services/llm-url.js) — versioned base or bare host.
-    url: require('./llm-url').openAiChatUrl(rawBase),
+    // Shared URL rule (src/domain/model-config/llm-url.js) — versioned base or bare host.
+    url: require('../src/domain/model-config/llm-url').openAiChatUrl(rawBase),
     headers,
     body: {
       model,

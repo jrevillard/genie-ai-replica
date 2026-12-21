@@ -4,14 +4,16 @@
 // snake_case response → next(err) on failure. No business logic.
 
 const repoService = require('../services/repository-service');
-const sendConditional = require('../lib/conditional-get'); // #2191 — explicit 304 on matched If-None-Match
+const sendConditional = require('../src/host/http/lib/conditional-get'); // #2191 — explicit 304 on matched If-None-Match
 const { RepoError } = repoService;
 const { assertRepoReadable } = require('../services/repo-read-fence');
 const conceptMetaService = require('../services/concept-meta-service');
 const piiService = require('../services/pii-service');
 const ingestService = require('../services/ingest-service');
 const dedupService = require('../services/concept-dedup-service');
-const splitOperation = require('../services/concept-split-operation');
+// INSTANCE-valued seam: resolved lazily through the composition barrel
+// (review round #3072) — the domain module exports a factory.
+const splitOperation = () => require('../src/host/composition').splitOperation;
 const versionService = require('../services/version-service');
 const auditService = require('../services/audit-service');
 const conceptRenameService = require('../services/concept-rename-service');
@@ -30,9 +32,9 @@ const {
   lifecycleSchema,
   piiAckSchema,
   sinceQuerySchema
-} = require('../validators/repository-validator');
+} = require('../src/host/http/validators/repository-validator');
 const lifecycleService = require('../services/lifecycle-service');
-const { intentName, nameFromSource, slugFor } = require('../services/slug');
+const { intentName, nameFromSource, slugFor } = require('../src/domain/repository/slug');
 const { assertWritable, withRepoTransition } = lifecycleService; // #2537 — the direct-mint wrap
 const bundleExportService = require('../services/bundle-export-service');
 const conformanceService = require('../services/conformance-service');
@@ -84,7 +86,7 @@ class ValidationError extends Error {
 /** Extract the acting principal + request IP for audit/metadata — the shared
  * helper (controllers/actor-from.js); the local byte-identical copy was the
  * exact duplication that file exists to prevent (review !622 wave 2, #78671). */
-const { actorFrom } = require('./actor-from');
+const { actorFrom } = require('../src/host/http/controllers/actor-from');
 
 /**
  * Default-deny authorization context (Story 6.1 — replaces the no-op
@@ -189,7 +191,16 @@ const call =
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
 // #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
-const { requireSuperadminGate } = require('./evaluation-context-controller');
+// Resolved LAZILY (review round #3072): a top-level getter would compose the
+// evaluation-context subtree at module load — before a consumer's jest.mock
+// lands (the composition header's own rule).
+let _superadminGate = null;
+function superadminGate() {
+  if (!_superadminGate) {
+    _superadminGate = require('../src/host/composition').evaluationContextController.requireSuperadminGate;
+  }
+  return _superadminGate;
+}
 
 async function createRepo(req, res, next) {
   try {
@@ -2149,7 +2160,7 @@ async function splitConcept(req, res, next) {
     // The service's opts contract is { actor } (audit-context only, never an
     // authz input) — actorFrom() is spread flat by mistake elsewhere (the
     // resplit audit-actor nit); here the shape is explicit.
-    const summary = await splitOperation.splitConcept(repoDoc, concept_id, { actor: actorFrom(req) });
+    const summary = await splitOperation().splitConcept(repoDoc, concept_id, { actor: actorFrom(req) });
     // AUDIT: a split rewrites one concept into several and re-queues them for
     // the drain — a content-mutating steward action; it goes in the log.
     auditService
@@ -2196,7 +2207,7 @@ async function previewConceptSplit(req, res, next) {
     const { repo_id, concept_id } = req.params;
     const repoDoc = await repoService.getById(repo_id, { authz: authzForService(req) });
     if (!repoDoc) throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
-    const out = await splitOperation.previewConceptSplit(repoDoc, concept_id);
+    const out = await splitOperation().previewConceptSplit(repoDoc, concept_id);
     if (!out.ok) {
       // The typed refusal, mapped to its own status with the house error
       // envelope ({error, message}) — the dialog renders the message
@@ -2630,7 +2641,7 @@ async function experimentFromRequest(req) {
   if (!body.allow_cross_context) return null;
   // #2342 — the refusal rides the one gate factory (the message stays
   // per-surface: this leg speaks for the EXPERIMENT)
-  requireSuperadminGate.throw(
+  superadminGate().throw(
     req,
     'lifting the cross-context block is a superadmin power — record the experiment as a superadmin ' +
       '(the tools-admin role or a wildcard okf:*:*:admin scope)'
@@ -2778,7 +2789,7 @@ const bindTestSuite = call(
   async (req) => {
     // #2342 — the refusal rides the one gate factory (the message stays
     // per-surface: this leg speaks for the BIND)
-    requireSuperadminGate.throw(
+    superadminGate().throw(
       req,
       'binding a suite to an evaluation context is a superadmin power (the tools-admin role or a ' +
         'wildcard okf:*:*:admin scope) — the bind says what the suite was measured for, and nobody ' +
@@ -2970,10 +2981,11 @@ async function headTuningLedger(req, res, next) {
  * speaks for the LEDGER: the operator whose export was refused must not
  * be sent hunting in the eval-context UI).
  */
-const requireSuperadminLedger = requireSuperadminGate(
-  'requireSuperadminLedger',
-  'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
-);
+const requireSuperadminLedger = (..._args) =>
+  superadminGate()(
+    'requireSuperadminLedger',
+    'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
+  );
 
 async function headTuningLedgerBulk(req, res, next) {
   try {

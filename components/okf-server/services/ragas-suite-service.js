@@ -39,7 +39,7 @@
 
 const { logger } = require('../shared-lib/logger');
 const { isArangoNotFound } = require('./arango-errors');
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const { withSpan } = require('../shared-lib/tracing');
 const { createHash } = require('node:crypto');
 const dbService = require('../shared-lib/db-connection-service');
@@ -49,8 +49,8 @@ const modelCache = require('./vllm-model-cache');
 const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
 // #2061 phase 3 (E-7): the pairing between a suite's binding and a run.
-const pairingService = require('./evaluation-pairing-service');
-const availabilityService = require('./ragas-availability-service');
+const pairingService = () => require('../src/host/composition').pairingService;
+const availabilityService = require('../src/domain/ragas/availability-service');
 // #2061 phase 3 (E-7): the code a SKIPPED question carries. It is NOT a
 // pipeline failure — the question was never attempted, because the
 // repository it was minted from left the carrier. It must therefore never
@@ -64,14 +64,17 @@ const SKIPPED_POOL_EVAPORATED = 'SKIPPED_POOL_EVAPORATED';
 const isSkipCode = (code) => code === SKIPPED_DEPENDENCY_NOT_IN_CARRIER || code === SKIPPED_POOL_EVAPORATED;
 // ONE rerank client (review !622 round 9, #78662): the private copy moved
 // to ./rerank-client verbatim — batching, pool, retry ladder and all.
-const { rerankTexts } = require('./rerank-client');
+const { rerankTexts } = require('../src/adapters/http/rerank-client');
 const modelConfigService = require('./model-config-service');
-const ragasAttributionService = require('./ragas-attribution-service');
-const { AsyncJobGate } = require('./async-job-gate');
+// INSTANCE-valued seams resolve lazily through the composition barrel
+// (review round #3072): the domain module exports a factory, the composed
+// instance is what the live consumers share.
+const ragasAttributionService = () => require('../src/host/composition').ragasAttributionService;
+const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
 // ONE query-normalization helper (review !622 round 9, #78698): the six
 // scattered copies differed on collapse-vs-lowercase order — invisible drift
 // on a helper that feeds comparison keys. The attribution service owns it.
-const norm = ragasAttributionService.norm;
+const norm = (...a) => ragasAttributionService().norm(...a);
 // Serve-mode calls hit chatqna, whose handler 401s ANY unauthenticated
 // request (genieai_chatqna.py handle_request) — the same service-account
 // bearer the doc-repo calls use authenticates the benchmark's serve leg.
@@ -91,7 +94,7 @@ const LEASE_FRESH_MS = runLease.leaseFreshMs();
 
 // only sidecar is consumed here — the secret/base/guard live in the
 // shared client module (editing them there, never here, keeps one contract)
-const { sidecar } = require('./ragas-sidecar-client');
+const { sidecar } = require('../src/adapters/http/ragas-sidecar-client');
 // Generation and evaluation are LONG jobs (minutes to hours for large
 // suites), so they run sidecar-side as 202+poll background jobs — no HTTP
 // connection is held open. This budget is the poller's LIVENESS HORIZON —
@@ -2455,7 +2458,7 @@ function pairingFor(suite, repoId, opts = {}) {
   const payload = (suite && suite.payload) || {};
   const suiteContext = payload.context || null;
   const runContext = carrier && carrier.context ? carrier.context : null;
-  const pairingResult = pairingService.pair({
+  const pairingResult = pairingService().pair({
     suiteContext,
     suiteRepoId: repoId,
     runContext,
@@ -4801,7 +4804,7 @@ async function collectAttributionEvidence(db, suite, runDoc) {
       ? runDoc.payload.fidelity.retrieval.graphs
       : null) || (await graphNamesFor(db, suite.repo_ids || [suite.repo_id]));
 
-  const evidence = await ragasAttributionService.collectEvidence(db, { rows: failing, graphs });
+  const evidence = await ragasAttributionService().collectEvidence(db, { rows: failing, graphs });
   if (evidence.truncated) {
     logger.warn('ragas attribution: corpus probe hit its chunk guard — carrier coverage may be incomplete', {
       suite_key: suite.suite_key,

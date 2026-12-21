@@ -121,3 +121,44 @@ rows): `services/` shim restore set (25 files re-added beyond the delta's
 6 conflicts — see the `A` entries in the commit), the deleted
 `zz-*` debug specs (removed after use), and the four `src/*/CLAUDE.md`
 zone docs main added (carried — main-only, no PRD counterpart).
+
+## Review round (2026-12-21, commit `745b25d5b`)
+
+The global review (xhigh, six angles) found **4 important + 1 nit**; all
+4 important findings fixed in the review-round commit, full okf-server
+suite green after (4642/0). The nit — the chart-version mandatory-bump
+rule vs the carried comment-only template delta — is resolved by
+precedent: forward-port `3ee534594` (#2991) carried the same shape
+without a bump and landed green.
+
+| Finding | Fix |
+|---|---|
+| ragas rescore refusal referenced an unbound `db` (PRD's refusal block kept over main's store-mediated head): every all-abstention re-score threw before its 409, and the refused placeholder kept its lease | The refusal clears the lease through the injected `getDb`, like the sibling heartbeats; the D-DB debt ratchet shrank (`db.collection` gone from the domain) |
+| composition's repoService factory missed the two PRD grafts only the dead shim wired: no `stripLease`/`conversionLeaseField` (the conversion lease stamp leaked into full-document repo responses — host+PID disclosure) and no `deleteGraceHours` getter (the knob silently ignored) | The three lines wired from the host run-lease lib and the env getter, as the shim spelled them |
+| composition's crawl factory exposed the raw runtime `reserveConversion`/`releaseConversion` (register-only): a conversion ran unstamped — a peer replica reaps it mid-run | The #2482 lease wraps hoisted INTO the domain factory (the altitude fix): the raw runtime fns arrive injected, the factory wraps its own reservation, so every consumer gets the leased contract and no second wiring can un-lease a conversion |
+| the ingest worker resolved seven `services/*` shims while the API composed from the barrel: two instances per process forked the token cache (duplicate Keycloak mints, day one) and the conversion registry/semaphore (latent) | The crawl-conversion and service-token shims resolve through the composition barrel — ONE instance per process (transparent proxy, MR4c spy semantics). The lifecycle shim keeps its own instance: its suites seam-mock its sibling deps, and its settle path is store-CAS-serialized (the transition-gate Map guards API flows only), so its split is latent, not live |
+
+The review also found the restored PRD flat layer un-loadable: requires
+into paths dissolved on main (`../lib/*`, `../validators/*`, `../config`)
+and into PRD-only siblings that never existed anywhere. Nothing live
+loads these files (that is why the green suite hid them) — every require
+is repointed to its merged home and the load gate
+(`flat-layer-loadable.test.js`) fails the next regression.
+
+
+## Simplify phase (same commit)
+
+Four cleanup angles over the resolution-authored code; applied: the lease
+wraps hoisted from the composition into the domain factory (deletes the
+`svcRef` lazy cycle and the unconditional surface override); the five
+instance-valued flat-layer seams (`norm`, `pairingService`, `routeKnobs`/
+`routeParity`, `splitOperation`, `collectEvidence`) re-bound through lazy
+composition accessors — the domain modules export factories, the composed
+instances are what the live consumers share; the flat-layer gate now
+asserts the member surface, not just require-resolution; six stale
+comment paths beside the repoints updated; the run-lease module hoisted
+to one const in the repoService factory; the superadmin gate memoized on
+first use. Skipped, out of forward-port scope: a shared
+`transparentShim(build)` factory — ~30 carried shims re-declare the
+proxy inline and it is the shim layer's convention; extracting it is
+dissolution work, not a forward-port.

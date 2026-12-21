@@ -14,13 +14,13 @@
 // injected siblings; authedAxios/config/logger/tracing are this shim's
 // wiring.
 
-const config = require('../config');
+const config = require('../src/host/config');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { authedAxios } = require('./service-token');
 const { withSpan } = require('../shared-lib/tracing');
 const crawlConversion = require('./crawl-conversion-service');
-const { MAX_PARTS } = require('./concept-splitter');
+const { MAX_PARTS } = require('../src/domain/concept-split/concept-splitter');
 // ONE identity: the pure vocabulary lives in the domain module; the
 // shim re-exports the SAME objects.
 const {

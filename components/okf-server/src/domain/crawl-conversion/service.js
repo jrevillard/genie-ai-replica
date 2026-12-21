@@ -19,8 +19,8 @@
 // doc-repo metadata client is the MR 4a hexagon (injected built); ingest
 // arrives as the sibling module (still legacy until its own slice); the
 // in-process registry, the FIFO semaphore and the sweep latch live in the
-// domain runtime module and arrive INJECTED (reserveConversion/
-// releaseConversion/acquireSlot/releaseSlot/slotStats/claimSweep). The env knobs (dlog,
+// domain runtime module and arrive INJECTED (rawReserveSlot/
+// releaseSlot/acquireSlot/releaseSlot/slotStats/claimSweep). The env knobs (dlog,
 // maxSourceBytes) are injected for the same reason. Every op on the port
 // THROWS — the keep-soft (non-fatal) semantics are carried HERE.
 
@@ -224,7 +224,7 @@ function failedConversionRecord(err, extra = {}) {
 /**
  * @param {{store: object, stream: object, docRepo: object, ingest: object,
  *   identity: object, logger: object, withSpan: Function, dlog: Function,
- *   reserveConversion: Function, releaseConversion: Function,
+ *   rawReserveSlot: Function, rawReleaseSlot: Function,
  *   acquireSlot: Function, releaseSlot: Function, slotStats: Function,
  *   claimSweep: Function, releaseSweep: Function, heldRuns: Function,
  *   maxSourceBytes: Function, config: object}} deps
@@ -239,8 +239,8 @@ function createCrawlConversionService(deps) {
     logger,
     withSpan,
     dlog,
-    reserveConversion,
-    releaseConversion,
+    reserveConversion: rawReserveSlot,
+    releaseConversion: rawReleaseSlot,
     acquireSlot,
     releaseSlot,
     slotStats,
@@ -389,6 +389,24 @@ function createCrawlConversionService(deps) {
       leaseTimer = null;
     }
   }
+
+  // THE #2482 RESERVATION CONTRACT (review round #3072 — hoisted from the
+  // wiring): a claim is what makes this process the owner of the conversion
+  // (the lease stamps at claim time), and the claim's end is the lease's end
+  // (release + the idle-stop of the renewal beat). The raw runtime fns
+  // arrive injected; the wrap is the domain's own, so EVERY consumer — the
+  // internal start paths and the surface — gets the leased reservation and
+  // a second wiring cannot un-lease a conversion by passing raw fns.
+  const reserveConversion = (repoId) => {
+    const settle = rawReserveSlot(repoId);
+    stampConversionLease(repoId);
+    return settle;
+  };
+  const releaseConversion = (repoId, settle) => {
+    rawReleaseSlot(repoId, settle);
+    releaseConversionLease(repoId);
+    stopLeaseHeartbeatIfIdle();
+  };
 
   // ── the durable arm registry (#2525) ────────────────────────────────────
   //
@@ -1154,8 +1172,10 @@ function createCrawlConversionService(deps) {
     closeConversionDurably,
     armInterruptedSweep,
     warnForeignClose,
-    // The lease delegates (#2482): the shim's reservation drives them, and
-    // the documents path shares the slot through the same shim.
+    // The lease delegates (#2482): the wrapped reservation drives them, and
+    // the documents path shares the slot through the same instance.
+    reserveConversion,
+    releaseConversion,
     stampConversionLease,
     releaseConversionLease,
     stopLeaseHeartbeatIfIdle,

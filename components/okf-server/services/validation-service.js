@@ -36,7 +36,7 @@
 const { withSpan } = require('../shared-lib/tracing');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
-const { loadConceptMeta, yieldNow, BODY_HEAD_CHARS } = require('../lib/concept-meta-loader');
+const { loadConceptMeta, yieldNow, BODY_HEAD_CHARS } = require('../src/host/http/lib/concept-meta-loader');
 const { ELIGIBLE_ROW } = require('./concept-meta-service');
 
 const norm = (id) => String(id || '').replace(/^concepts\//, '');

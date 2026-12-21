@@ -359,16 +359,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// Whether a turn belongs in the saved history (the web's
   /// isStorableTurn): a failed turn is not history, except the
   /// interrupted one the backend marked (#2857), and an answer the
-  /// server never acknowledged (no done frame) is not either. ONE
-  /// predicate for the save loop and the unsaved-changes read.
+  /// server never acknowledged (no done frame, or a blank query id) is
+  /// not either. ONE predicate for the save loop and the unsaved-changes
+  /// read.
   /// Whether a message carries the saved halves of the turn it replaces.
   bool _hasStaleHalves(Map<String, dynamic>? msg) {
     final carried = msg?['_staleHalves'];
     return carried is List && carried.isNotEmpty;
   }
-
-  bool _hasQueryId(Object? queryId) =>
-      queryId != null && queryId.toString().isNotEmpty;
 
   /// The insertion index of an in-place turn: inside the transcript, never
   /// past its end. ONE clamp for every insertion path.
@@ -383,7 +381,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (_hasStaleHalves(msg)) return false;
     if (msg['agentPause'] is Map) return false;
     if (msg['_pausedExchange'] == true) return false;
-    return msg['role'] == 'user' || _hasQueryId(msg['queryId']);
+    // #3046: a blank query id is no server id — the answer is not history,
+    // and the save loop uploads the same trimmed id this gate read.
+    return msg['role'] == 'user' || _usableQueryId(msg['queryId']) != null;
   }
 
   @override
@@ -1842,19 +1842,20 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
   }
 
-  /// A pause id a card can be decided by: the decision POST is keyed by it
-  /// and its controls are enabled only when it carries non-blank text.
-  static bool _usablePauseId(Object? id) =>
-      id is String && id.trim().isNotEmpty;
-
-  /// A query id a feedback POST can target: the endpoint is keyed by it, so
-  /// blank-after-trim is not one. ONE definition for the footer's gate, the
-  /// POST and the pause card's query check, so they cannot drift.
+  /// A query id a request can be keyed by: non-blank text, trimmed. The
+  /// pause guard, the decision URL and the save predicate all read it, so
+  /// an id cannot pass one gate padded and be served raw by another.
   static String? _usableQueryId(Object? id) {
     if (id is! String) return null;
     final trimmed = id.trim();
     return trimmed.isEmpty ? null : trimmed;
   }
+
+  /// A pause id a card can be decided by: the decision POST is keyed by it
+  /// and its controls are enabled only when it carries non-blank text.
+  /// The SAME primitive as [_usableQueryId] under a pause-specific name —
+  /// one id contract, two named gates, no second implementation to drift.
+  static bool _usablePauseId(Object? id) => _usableQueryId(id) != null;
 
   /// The turn-pause state a message carries (`agentPause`): the frame's
   /// fields verbatim — the envelope keys camelCase, the items the core's
@@ -2123,10 +2124,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       _releaseStreamingState();
 
-      // A stream that ends without a server query id is not an
-      // acknowledged answer: surface the failed state so Retry stays
-      // reachable and save never treats it as completed.
-      final bool acknowledged = _hasQueryId(streamQueryId);
+      // A stream that ends without a usable server query id is not an
+      // acknowledged answer (#3046: blank-after-trim is no id): surface
+      // the failed state so Retry stays reachable and save never treats
+      // it as completed — the SAME gate the save predicate reads.
+      final bool acknowledged = _usableQueryId(streamQueryId) != null;
       if (msg != null &&
           msg['isError'] != true &&
           turnPause == null &&
@@ -2421,16 +2423,16 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _failOpenTurn(Object e, {int? insertAt}) {
     if (!mounted) return;
     final String errorKey = _failureErrorKey(e);
+    final Map<String, dynamic> errorMessage = {
+      'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
+      'role': 'assistant',
+      'content': '',
+      'timestamp': DateTime.now().toIso8601String(),
+      'isSaved': false,
+      'isError': true,
+      'errorKey': errorKey,
+    };
     setState(() {
-      final Map<String, dynamic> errorMessage = {
-        'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
-        'role': 'assistant',
-        'content': '',
-        'timestamp': DateTime.now().toIso8601String(),
-        'isSaved': false,
-        'isError': true,
-        'errorKey': errorKey,
-      };
       if (insertAt == null) {
         _messages.add(errorMessage);
       } else {
@@ -2438,7 +2440,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
       _markRetryQuestionFailed(errorMessage);
     });
-    _scrollToBottom();
+    // Only a tail bubble deserves the bottom-scroll (#3045): since !1710
+    // the insert path above drops the bubble at a failed mid-transcript
+    // turn's position, where scrolling to the tail would hide it.
+    if (_messages.isNotEmpty && identical(_messages.last, errorMessage)) {
+      _scrollToBottom();
+    }
     _releaseStreamingState();
     NotificationService.error(tr(errorKey));
   }
@@ -2484,11 +2491,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
     _abandonTurn();
 
-    final pause = message['agentPause'];
-    final queryId = message['queryId'] as String;
-    final pauseId = pause is Map<String, dynamic>
-        ? pause['pauseId'] as String
-        : null;
+    // The guard above proved both ids usable: the URL carries the SAME
+    // trimmed ids it validated, never the raw padded text — both ids come
+    // out of the ONE primitive.
+    final String queryId = _usableQueryId(message['queryId'])!;
+    final pause = message['agentPause'] as Map<String, dynamic>;
+    final String pauseId = _usableQueryId(pause['pauseId'])!;
 
     // The decision endpoint is served at /api/queries (the query router's
     // mount) — the SAME mount the turn's own stream call below uses, never
@@ -2740,7 +2748,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // preceding user, not the last user of the whole transcript.
       _stampWireQuery(assistantMessage);
       if (assistantMessage['isError'] != true &&
-          !_hasQueryId(assistantMessage['queryId'])) {
+          _usableQueryId(assistantMessage['queryId']) == null) {
         setState(() {
           assistantMessage['isError'] = true;
           assistantMessage['errorKey'] = 'chatbot.streamingError';
@@ -2749,7 +2757,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
 
       if (assistantMessage['isError'] != true &&
-          _hasQueryId(assistantMessage['queryId'])) {
+          _usableQueryId(assistantMessage['queryId']) != null) {
         final precedingUser = _precedingUserOf(assistantMessage);
         assistantMessage.remove('_staleHalves');
         precedingUser?.remove('_pausedExchange');
@@ -3350,7 +3358,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                           .user
                     : ApiChatConversationsConversationIdMessagesPostRequestSenderEnum
                           .assistant,
-                queryId: msg['queryId']?.toString(),
+                // The id this loop validated: trimmed, blank as absent.
+                queryId: _usableQueryId(msg['queryId']),
                 metadata: msg['metadata'] as Map<String, dynamic>?,
               );
 

@@ -160,10 +160,14 @@ class _SavingStreamMockClient extends _AgentStreamMockClient {
 
   final List<Map<String, dynamic>> savedMessageBodies = [];
 
+  /// How many conversation-create POSTs arrived.
+  int createdConversations = 0;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' &&
         request.url.path.endsWith('/api/chat/conversations')) {
+      createdConversations++;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
     }
     if (request.method == 'POST' &&
@@ -930,11 +934,15 @@ void main() {
       saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
       isEmpty,
     );
-    // Positive control: the save ran and kept the user's question.
+    // The failed exchange leaves the transcript as a unit: the question
+    // that triggered the dead answer is marked errored with it (#3049),
+    // so NEITHER half is storable and the save creates no conversation —
+    // a question saved alone here would orphan on the server.
     expect(
       saving.savedMessageBodies.where((body) => body['sender'] == 'user'),
-      hasLength(1),
+      isEmpty,
     );
+    expect(saving.createdConversations, 0);
   });
 
   testWidgets('the save skips an answer the server never acknowledged', (

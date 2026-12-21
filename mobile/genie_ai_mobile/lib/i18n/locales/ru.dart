@@ -1040,6 +1040,8 @@ const Map<String, dynamic> ruLocale = {
     "fileTooLarge": "Файл слишком большой. Максимальный размер {maxSize}.",
     "saveChat": "Сохранить чат",
     "chatSaved": "Чат сохранен",
+    "saveWhileGenerating": "Дождитесь завершения ответа перед сохранением.",
+    "nothingToSave": "Нечего сохранять",
     "chatTitle": "Название чата",
     "chatTitlePlaceholder": "Введите название для этого чата",
     "selectFolder": "Выберите папку",

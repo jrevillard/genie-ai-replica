@@ -1054,6 +1054,8 @@ const Map<String, dynamic> frLocale = {
         "Le fichier est trop volumineux. La taille maximale est {maxSize}.",
     "saveChat": "Enregistrer le chat",
     "chatSaved": "Chat enregistré",
+    "saveWhileGenerating": "Attendez la fin de la réponse avant d'enregistrer.",
+    "nothingToSave": "Rien à enregistrer",
     "chatTitle": "Titre du chat",
     "chatTitlePlaceholder": "Entrez un titre pour ce chat",
     "selectFolder": "Sélectionner un dossier",

@@ -89,9 +89,6 @@ function countUnvalidatedTags(entries) {
   );
 }
 
-const REPOS = 'okf_repositories';
-const META = 'okf_concepts_meta';
-
 class LifecycleError extends Error {
   constructor(code, message, status) {
     super(message);

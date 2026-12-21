@@ -10,6 +10,7 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
+const { isDerivationRequest } = require('./http/middleware/derivation-rate-limit');
 const { logger } = require('../../shared-lib/logger'); // shared logger — imported directly, not the full index
 const metricsMiddleware = require('../../shared-lib/metrics-middleware'); // shared OTel HTTP metrics → OTLP (MELT)
 const healthRoutes = require('./http/routers/health-routes.js');
@@ -35,7 +36,10 @@ function createApp() {
   // batches legitimately carry tens of MB; the outer nginx already allows
   // client_max_body_size 50m. (10mb 413'd a 200-concept batch — 2026-09-01.)
   app.use(express.json({ limit: '50mb' }));
-  app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 1000 }));
+  // The authorization derivation has its OWN per-subject budget (#2629),
+  // mounted after the auth gate on its route: the shared IP-keyed surface
+  // bucket would turn a fleet-scale run into refused runs (#2486).
+  app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 1000, skip: isDerivationRequest }));
   app.use(metricsMiddleware()); // OTel HTTP metrics → OTLP → VictoriaMetrics (MELT)
   app.use((req, res, next) => {
     req.startedAt = Date.now();
@@ -58,13 +62,32 @@ function createApp() {
 if (require.main === module) {
   const app = createApp();
   const PORT = process.env.PORT || 3002;
-  const { ensureCollections } = require('./db/collections.js');
-  // Ensure the four OKF control-plane collections exist BEFORE accepting requests
-  // (settles first; non-fatal — logged on failure so boot doesn't hang). The shared
-  // db-connection-service retries transient failures.
-  ensureCollections()
-    .catch((err) => logger.error('OKF collection ensure failed (non-fatal)', { error: err.message }))
-    .finally(() => {
+  const { assertSchema } = require('./db/collections.js');
+  // Demand the OKF schema BEFORE accepting requests: the migrate tier is its
+  // only creator (#2457 - a runtime ensure needs DDL rights the serving
+  // credential does not hold), so a missing collection is a misprovisioned
+  // deployment and the boot REFUSES with it named - exit 1, never listen.
+  // A process that listens without its schema answers /health OK and then
+  // fails request after request; the deploy's restart policy retries the
+  // exit, and the log names the gap. An ArangoDB that is momentarily down at
+  // boot takes the same path (the shared service's own error is the cause).
+  // Bounded retry first: a cluster restart brings ArangoDB up after this pod,
+  // and the shared service's own retry only covers request-time reconnects -
+  // a hard exit on the first refusal would crash-loop through the database's
+  // startup. After the window the refusal is real (a misprovisioned schema
+  // does not heal) and the exit names it.
+  const demand = (attempt = 1) =>
+    assertSchema().catch((err) => {
+      // Five attempts (~30 s of backoff) stay inside the startup probe's
+      // window (5 s x 24 = 120 s, and liveness is suspended while it runs),
+      // so the named exit is reachable instead of a probe kill.
+      if (attempt >= 5) throw err;
+      logger.warn('OKF schema not reachable yet, retrying', { attempt, error: err.message });
+      return new Promise((resolve) => setTimeout(resolve, 3000 * attempt)).then(() => demand(attempt + 1));
+    });
+  demand().then(
+    (collections) => {
+      logger.info('OKF control-plane schema present', { collections });
       app.listen(PORT, () => logger.info(`OKF Server listening on port ${PORT}`));
       // Story 2.9.4: the ingestion worker drains Pending OKF files docs
       // (crawlWorker pattern). Opt-out via OKF_INGEST_WORKER_ENABLED=false.
@@ -117,7 +140,12 @@ if (require.main === module) {
       windowRefresh.ready.catch((err) =>
         logger.error('OKF ceiling window probe failed (non-fatal)', { error: err.message })
       );
-    });
+    },
+    (err) => {
+      logger.error('OKF schema not provisioned', { error: err.message });
+      process.exit(1);
+    }
+  );
 }
 
 module.exports = { createApp };

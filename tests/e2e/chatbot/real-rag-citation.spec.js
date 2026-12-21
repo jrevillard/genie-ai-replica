@@ -6,6 +6,7 @@ const {
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
   waitForBotResponse,
   getLastBotMessage,
@@ -44,12 +45,23 @@ const FIXTURE_NAME = `${FIXTURE_SEED}-${RUN_ID}.md`;
 const FACT_TOKEN = 'QZK-7319';
 const QUESTION = 'What is the maintenance access code for the XR-7 controller?';
 
+// The corpus's TYPOGRAPHY is not the fact, and it is not stable: the served
+// passage carries a model-written document context, the answer goes through
+// a translation leg and a markdown round-trip, and any of them may render a
+// dash typographically (U+2011 NON-BREAKING HYPHEN where the corpus wrote
+// U+002D HYPHEN-MINUS). The FACT is what this spec asserts; the dash family
+// is the one difference that does not change it. Every other byte is
+// compared as it is, and the raw answer travels in the failure message so a
+// real difference stays visible.
+const TYPOGRAPHIC_DASHES = /[\u2010-\u2015\u2212]/g;
+const normalizeTypography = (text) => text.replace(TYPOGRAPHIC_DASHES, '-');
+
 // Real dataprep work (ClamAV, chunking, labeling, indexing) and a real RAG
 // answer (retrieval, reranking, LLM generation, translation) each wait on a
 // possibly loaded shared venue — both waits are bounded, and an expiry is
-// the failure, never a tolerance.
+// the failure, never a tolerance. The answer bound is the shared
+// ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
 const INGEST_BUDGET_MS = 240000;
-const ANSWER_BUDGET_MS = 120000;
 
 test.describe('Chatbot — a real answer cites its real source', () => {
   // The venue premise runs FIRST: without a dataprep chain that lands
@@ -65,7 +77,7 @@ test.describe('Chatbot — a real answer cites its real source', () => {
     // otherwise, and a hook cut mid-probe ERRORS the group instead of
     // skipping it — and the canary's cleanup, which sits AFTER the wait,
     // would never run: the canary would stay in the venue's corpus.
-    test.setTimeout(SESSION_MINT_TIMEOUT_MS + INGEST_PROBE_BUDGET_MS + 120000);
+    test.setTimeout(SESSION_MINT_TIMEOUT_MS + INGEST_PROBE_BUDGET_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, ingestChainReady, ingestChainMissingReason)();
     // The fixture lands in the LEGACY corpus, but an OKF-enabled venue's
     // chat sessions are CLAIM-scoped: under heads-supersede the legacy
@@ -137,7 +149,10 @@ test.describe('Chatbot — a real answer cites its real source', () => {
       // The answer is grounded: the unique fact only the fixture carries
       // is IN the answer text.
       const botText = await getLastBotMessage(page);
-      expect(botText, 'the answer carries the fact only the fixture holds').toContain(FACT_TOKEN);
+      expect(
+        normalizeTypography(botText),
+        `the answer carries the fact only the fixture holds (raw answer: ${JSON.stringify(botText)})`
+      ).toContain(FACT_TOKEN);
 
       // And the citation: the metadata frame's source cards name the file
       // the chunks came from. The card set is handle-resolved; the filter

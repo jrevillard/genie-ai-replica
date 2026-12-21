@@ -152,18 +152,21 @@ spec:
               port: {{ .port }}
             initialDelaySeconds: {{ .readinessDelay }}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /health
               port: {{ .port }}
             initialDelaySeconds: {{ .livenessDelay }}
             periodSeconds: 30
+            timeoutSeconds: 5
           startupProbe:
             httpGet:
               path: /health
               port: {{ .port }}
             failureThreshold: {{ .startup.failureThreshold }}
             periodSeconds: {{ .startup.periodSeconds }}
+            timeoutSeconds: 5
       volumes:
         {{- if $opeaModelsCache.enabled }}
         # Shared model-weights cache (see templates/opea/models/model-cache-pvc.yaml).

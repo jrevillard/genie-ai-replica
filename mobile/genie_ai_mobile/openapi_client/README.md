@@ -87,6 +87,7 @@ Class | Method | HTTP request | Description
 *ChatHistoryApi* | [**apiChatConversationsConversationIdFolderGet**](doc//ChatHistoryApi.md#apichatconversationsconversationidfolderget) | **GET** /api/chat/conversations/{conversationId}/folder | Get conversation's folder
 *ChatHistoryApi* | [**apiChatConversationsConversationIdGet**](doc//ChatHistoryApi.md#apichatconversationsconversationidget) | **GET** /api/chat/conversations/{conversationId} | Get conversation details
 *ChatHistoryApi* | [**apiChatConversationsConversationIdMessagesGet**](doc//ChatHistoryApi.md#apichatconversationsconversationidmessagesget) | **GET** /api/chat/conversations/{conversationId}/messages | Get conversation messages
+*ChatHistoryApi* | [**apiChatConversationsConversationIdMessagesMessageIdDelete**](doc//ChatHistoryApi.md#apichatconversationsconversationidmessagesmessageiddelete) | **DELETE** /api/chat/conversations/{conversationId}/messages/{messageId} | Delete one saved message
 *ChatHistoryApi* | [**apiChatConversationsConversationIdMessagesPost**](doc//ChatHistoryApi.md#apichatconversationsconversationidmessagespost) | **POST** /api/chat/conversations/{conversationId}/messages | Add message to conversation
 *ChatHistoryApi* | [**apiChatConversationsConversationIdMessagesReadPost**](doc//ChatHistoryApi.md#apichatconversationsconversationidmessagesreadpost) | **POST** /api/chat/conversations/{conversationId}/messages/read | Mark messages as read
 *ChatHistoryApi* | [**apiChatConversationsConversationIdMovePost**](doc//ChatHistoryApi.md#apichatconversationsconversationidmovepost) | **POST** /api/chat/conversations/{conversationId}/move | Move conversation
@@ -122,6 +123,7 @@ Class | Method | HTTP request | Description
 *OkfApi* | [**apiOkfReposRepoIdConceptsConceptIdGet**](doc//OkfApi.md#apiokfreposrepoidconceptsconceptidget) | **GET** /api/okf/repos/{repo_id}/concepts/{concept_id} | Fetch a concept's citizen card
 *QueriesApi* | [**apiQueriesGet**](doc//QueriesApi.md#apiqueriesget) | **GET** /api/queries | Search queries
 *QueriesApi* | [**apiQueriesPost**](doc//QueriesApi.md#apiqueriespost) | **POST** /api/queries | Create a new query
+*QueriesApi* | [**apiQueriesQueryIdAgentPausePauseIdDecisionPost**](doc//QueriesApi.md#apiqueriesqueryidagentpausepauseiddecisionpost) | **POST** /api/queries/{queryId}/agent-pause/{pauseId}/decision | Decide a paused agent turn
 *QueriesApi* | [**apiQueriesQueryIdAnsweredPatch**](doc//QueriesApi.md#apiqueriesqueryidansweredpatch) | **PATCH** /api/queries/{queryId}/answered | Mark query as answered
 *QueriesApi* | [**apiQueriesQueryIdConversationPost**](doc//QueriesApi.md#apiqueriesqueryidconversationpost) | **POST** /api/queries/{queryId}/conversation | Create conversation from query
 *QueriesApi* | [**apiQueriesQueryIdConversationsGet**](doc//QueriesApi.md#apiqueriesqueryidconversationsget) | **GET** /api/queries/{queryId}/conversations | Get conversations for a query
@@ -207,6 +209,8 @@ Class | Method | HTTP request | Description
  - [ApiQueriesGet200ResponseQueriesInner](doc//ApiQueriesGet200ResponseQueriesInner.md)
  - [ApiQueriesPostRequest](doc//ApiQueriesPostRequest.md)
  - [ApiQueriesPostRequestMessagesInner](doc//ApiQueriesPostRequestMessagesInner.md)
+ - [ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest](doc//ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest.md)
+ - [ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequestDecision](doc//ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequestDecision.md)
  - [ApiQueriesQueryIdAnsweredPatch200Response](doc//ApiQueriesQueryIdAnsweredPatch200Response.md)
  - [ApiQueriesQueryIdConversationPost201Response](doc//ApiQueriesQueryIdConversationPost201Response.md)
  - [ApiQueriesQueryIdFeedbackPost200Response](doc//ApiQueriesQueryIdFeedbackPost200Response.md)
@@ -244,6 +248,7 @@ Class | Method | HTTP request | Description
  - [CategoryTree](doc//CategoryTree.md)
  - [CategoryTreeChildrenInner](doc//CategoryTreeChildrenInner.md)
  - [ConceptCard](doc//ConceptCard.md)
+ - [ConceptCardBundleVersionMismatch](doc//ConceptCardBundleVersionMismatch.md)
  - [ConceptCardLink](doc//ConceptCardLink.md)
  - [ConceptCardSource](doc//ConceptCardSource.md)
  - [ConceptTreePage](doc//ConceptTreePage.md)

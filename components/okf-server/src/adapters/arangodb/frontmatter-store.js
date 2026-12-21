@@ -11,6 +11,7 @@
 // vocabulary (FrontmatterError).
 
 const { assertPort } = require('../../domain/port-check');
+const { ELIGIBLE_ROW } = require('../../domain/eligible-row');
 const { PORT_MEMBERS } = require('../../ports/frontmatter-store');
 
 function createFrontmatterStore({ getDb }) {
@@ -39,7 +40,7 @@ function createFrontmatterStore({ getDb }) {
   async function sampleConceptsByLabel(repoId, perLabel) {
     const db = await getDb();
     const cq = await db.query(
-      `FOR m IN okf_concepts_meta FILTER m.repo_id == @rid
+      `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW}
        LET primary = (LENGTH(m.labels) > 0 && m.labels[0] != null) ? m.labels[0] : "(unlabeled)"
        COLLECT label = primary INTO rows = m
        LET s = (
@@ -48,7 +49,20 @@ function createFrontmatterStore({ getDb }) {
                   tags: r2.tags, labels: r2.labels, summary: r2.summary }
        )
        RETURN { label: label, total: LENGTH(rows), sample: s }`,
-      { rid: repoId, perLabel }
+      { r: repoId, perLabel }
+    );
+    return cq.all();
+  }
+
+  async function sampleConceptBodies(repoId, n) {
+    const db = await getDb();
+    const cq = await db.query(
+      `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} AND m.body != null AND LENGTH(m.body) > 0
+       LET cut = LENGTH(m.body) > 1500
+       SORT cut ASC, MD5(m.concept_id) LIMIT @n
+       RETURN { body: LEFT(m.body, 1500), truncated: cut,
+                title: m.title, tags: m.tags, labels: m.labels, summary: m.summary }`,
+      { r: repoId, n }
     );
     return cq.all();
   }
@@ -77,6 +91,7 @@ function createFrontmatterStore({ getDb }) {
     ensureIndex,
     getRepoById,
     sampleConceptsByLabel,
+    sampleConceptBodies,
     updateRepoField,
     readRepoFrontmatter,
     queryRetiredFrontmatterRows

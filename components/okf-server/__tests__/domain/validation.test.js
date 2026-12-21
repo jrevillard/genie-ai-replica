@@ -38,6 +38,11 @@ function make({ rows, repo, patchCalls } = {}) {
       }
     },
     store,
+    // The merged domain reads the eligible ids through the connection
+    // (#2698) — the suite's fake db answers the one aggregate query empty.
+    getDb: async () => ({
+      query: async () => ({ all: async () => [] })
+    }),
     logger,
     withSpan
   });
@@ -114,9 +119,9 @@ const BASE_ROWS = [
 ];
 
 describe('validation domain factory (L11)', () => {
-  test('computeReport composes the four check families with severities and remedies', () => {
+  test('computeReport composes the four check families with severities and remedies', async () => {
     const { svc } = make();
-    const report = svc.computeReport(BASE_ROWS);
+    const report = await svc.computeReport(BASE_ROWS);
     const byType = {};
     for (const i of report.issues) byType[i.type] = (byType[i.type] || 0) + 1;
     expect(byType).toMatchObject({
@@ -139,7 +144,7 @@ describe('validation domain factory (L11)', () => {
     expect(report.summary.warnings).toBe(3);
   });
 
-  test('findNearDuplicateGroupsDetailed honors the cap, reports partial results, and warns', () => {
+  test('findNearDuplicateGroupsDetailed honors the cap, reports partial results, and warns', async () => {
     const { svc, calls } = make();
     const rows = BASE_ROWS.concat(
       Array.from({ length: 8 }, (_, i) => ({
@@ -153,7 +158,7 @@ describe('validation domain factory (L11)', () => {
         body_len: 401
       }))
     );
-    const res = svc.findNearDuplicateGroupsDetailed(rows, { cap: 3 });
+    const res = await svc.findNearDuplicateGroupsDetailed(rows, { cap: 3 });
     expect(res.comparisons).toBe(3);
     expect(res.cap).toBe(3);
     expect(res.complete).toBe(false);
@@ -163,7 +168,7 @@ describe('validation domain factory (L11)', () => {
     for (const w of calls.warns) expect(String(w[0])).toMatch(/comparison cap/);
   });
 
-  test('citationState hub detection follows the #2198 exact-title rule', () => {
+  test('citationState hub detection follows the #2198 exact-title rule', async () => {
     const { svc } = make();
     // A SUBSTRING title match is not a hub (the '28-living-reference' bug).
     const r1 = svc.citationState([

@@ -2577,6 +2577,97 @@ describe('AdminDashboard', () => {
   });
 
   // -----------------------------------------------------------------------
+  // loadDocuments — response ordering
+  // -----------------------------------------------------------------------
+  describe('loadDocuments — response ordering', () => {
+    it('a slow earlier response does not overwrite the newer search result', async () => {
+      const documentFileService = require('../../services/documentFileService');
+      const wrapper = createAdminDashboardWrapper();
+
+      const deferred = (value) => {
+        let resolve;
+        const promise = new Promise((r) => (resolve = r));
+        return { promise, resolve: () => resolve(value) };
+      };
+      const stale = deferred({
+        data: [{ id: 'stale', file_name: 'test-document.md' }],
+        pagination: { totalFiles: 1, currentPage: 1 }
+      });
+      const fresh = deferred({ data: [], pagination: { totalFiles: 0, currentPage: 1 } });
+      documentFileService.getFiles.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+
+      // Two loads overlap — an earlier one (a navigation load, a refresh)
+      // still in flight when a later one fires. The later one resolves
+      // first; the earlier one lands after it.
+      const staleLoad = wrapper.vm.loadDocuments();
+      const freshLoad = wrapper.vm.loadDocuments();
+
+      fresh.resolve();
+      await freshLoad;
+      expect(wrapper.vm.documents).toEqual([]);
+
+      stale.resolve();
+      await staleLoad;
+      // The superseded rows must NOT come back: the table would show
+      // documents the newer load says are not there.
+      expect(wrapper.vm.documents).toEqual([]);
+      expect(wrapper.vm.isDocumentsLoading).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('the loading flag belongs to the newest call while an earlier one lands', async () => {
+      const documentFileService = require('../../services/documentFileService');
+      const wrapper = createAdminDashboardWrapper();
+      const deferred = () => {
+        let resolve;
+        const promise = new Promise((r) => (resolve = r));
+        return { promise, resolve };
+      };
+      const stale = deferred();
+      const fresh = deferred();
+      documentFileService.getFiles.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+
+      const staleLoad = wrapper.vm.loadDocuments();
+      const freshLoad = wrapper.vm.loadDocuments();
+
+      // The superseded response lands while the newest call is still in
+      // flight: the spinner must stay up — it belongs to the newest call.
+      stale.resolve({ data: [{ id: 'stale' }], pagination: { totalFiles: 1, currentPage: 1 } });
+      await staleLoad;
+      expect(wrapper.vm.isDocumentsLoading).toBe(true);
+
+      fresh.resolve({ data: [], pagination: { totalFiles: 0, currentPage: 1 } });
+      await freshLoad;
+      expect(wrapper.vm.isDocumentsLoading).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('a superseded error neither blanks the table nor raises the load error', async () => {
+      const documentFileService = require('../../services/documentFileService');
+      const wrapper = createAdminDashboardWrapper();
+      const notify = jest.spyOn(wrapper.vm, 'showNotification').mockImplementation(() => {});
+      const stale = Promise.reject(new Error('the superseded load failed'));
+      stale.catch(() => {}); // awaited below through loadDocuments(); this keeps Node quiet meanwhile
+      const fresh = Promise.resolve({
+        data: [{ id: 'fresh', file_name: 'test-document.md' }],
+        pagination: { totalFiles: 1, currentPage: 1 }
+      });
+      documentFileService.getFiles.mockReturnValueOnce(stale).mockReturnValueOnce(fresh);
+
+      const staleLoad = wrapper.vm.loadDocuments();
+      const freshLoad = wrapper.vm.loadDocuments();
+
+      await freshLoad;
+      await staleLoad;
+      // The newer load filled the table; the older call's failure belongs
+      // to a request nobody is waiting for.
+      expect(wrapper.vm.documents).toEqual([{ id: 'fresh', file_name: 'test-document.md' }]);
+      expect(notify).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // selectAllDocuments
   // -----------------------------------------------------------------------
   describe('selectAllDocuments', () => {
@@ -2693,6 +2784,85 @@ describe('AdminDashboard', () => {
         '1774623200119_e9887fa8',
         '1774620171830_9589f57b'
       ]);
+    });
+
+    it('ingest: the aggregate toast names the already-in-flight duplicates (#1261)', async () => {
+      // The backend counts a duplicate (409 already-running) as a QUEUED row
+      // with `duplicate: true` — so with 2 new files and 1 duplicate the old
+      // toast read "3 file(s) have been queued", telling the operator an
+      // ingest started for a file whose ingest was already running.
+      // REAL vue-i18n + the shipped en catalogue: the default wrapper's
+      // $i18n mock has no .t, so translate() falls into its fallback path
+      // and this toast rendered numbers there while the real app — whose
+      // catalogue keys use the escaped-brace form vue-i18n answers as
+      // literal tokens — would have shown raw '{count}'. This rig pins the
+      // path the user actually sees.
+      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      wrapper.vm.documents = [
+        { _key: 'k1', file_id: 'file-a', dataprep: { status: 'retracted' } },
+        { _key: 'k2', file_id: 'file-b', dataprep: { status: 'retracted' } },
+        { _key: 'k3', file_id: 'file-c', dataprep: { status: 'Ingesting' } }
+      ];
+      wrapper.vm.selectedDocuments = ['file-a', 'file-b', 'file-c'];
+      documentFileService.ingestMultipleFiles.mockResolvedValueOnce({
+        success: true,
+        successCount: 3, // the backend counts the duplicate as queued
+        failureCount: 0,
+        results: [
+          { fileId: 'file-a', success: true },
+          { fileId: 'file-b', success: true },
+          { fileId: 'file-c', success: true, duplicate: true, message: 'An ingest for this file is already running.' }
+        ]
+      });
+
+      await wrapper.vm.handleBatchAction('ingest');
+      expect(wrapper.vm.confirmDialogState.visible).toBe(true);
+      await wrapper.vm.confirmDialogState.onConfirm();
+      await new Promise((r) => setTimeout(r, 0));
+
+      const toasts = mockEventBusEmit.mock.calls.filter((c) => c[0] === 'notification:show');
+      const successToast = toasts.find(([, p]) => p.type === 'success');
+      expect(successToast).toBeTruthy();
+      // The aggregate must distinguish the two facts — 2 newly queued, 1
+      // already in flight — and no raw placeholder may survive either. Each
+      // number is anchored to ITS slot: a bare contains('2')/contains('1')
+      // passes on the inverted message ("1 queued; 2 in flight").
+      expect(successToast[1].message).toMatch(/^2 file\(s\) queued/);
+      expect(successToast[1].message).toMatch(/; 1 already in flight\.$/);
+      expect(successToast[1].message).not.toMatch(/\{count\}|\{duplicates\}/);
+    });
+
+    it('ingest: a batch whose every file is already in flight is NOT a green success', async () => {
+      // queued === 0: the batch did not queue anything — a green success
+      // toast reading "0 file(s) queued" frames a no-op as an accomplishment.
+      // The facts stay (0 queued, N in flight); the SEVERITY drops to info.
+      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      wrapper.vm.documents = [
+        { _key: 'k1', file_id: 'file-a', dataprep: { status: 'Ingesting' } },
+        { _key: 'k2', file_id: 'file-b', dataprep: { status: 'Ingesting' } }
+      ];
+      wrapper.vm.selectedDocuments = ['file-a', 'file-b'];
+      documentFileService.ingestMultipleFiles.mockResolvedValueOnce({
+        success: true,
+        successCount: 2, // every selected file is a duplicate
+        failureCount: 0,
+        results: [
+          { fileId: 'file-a', success: true, duplicate: true, message: 'An ingest for this file is already running.' },
+          { fileId: 'file-b', success: true, duplicate: true, message: 'An ingest for this file is already running.' }
+        ]
+      });
+
+      await wrapper.vm.handleBatchAction('ingest');
+      expect(wrapper.vm.confirmDialogState.visible).toBe(true);
+      await wrapper.vm.confirmDialogState.onConfirm();
+      await new Promise((r) => setTimeout(r, 0));
+
+      const toasts = mockEventBusEmit.mock.calls.filter((c) => c[0] === 'notification:show');
+      const infoToast = toasts.find(([, p]) => p.type === 'info');
+      expect(infoToast).toBeTruthy();
+      expect(infoToast[1].message).toMatch(/^0 file\(s\) queued/);
+      expect(infoToast[1].message).toMatch(/; 2 already in flight\.$/);
+      expect(toasts.find(([, p]) => p.type === 'success')).toBeUndefined();
     });
 
     it('retract: passes file_id values to documentFileService.retractMultipleFiles', async () => {
@@ -2946,6 +3116,48 @@ describe('AdminDashboard', () => {
         (c) => c[0] === 'notification:show' && c[1].type === 'warning'
       );
       expect(warnEvent).toBeTruthy();
+    });
+
+    it('ingest partial-failure with duplicates: the toast counts NEWLY queued, names the in-flight ones', async () => {
+      // A batch MIXING duplicates and real failures falls into the partial
+      // branch, whose toast read "{successCount} of {count} ingested" with
+      // successCount INCLUDING the duplicate rows (#1261's carve-out) — the
+      // operator read one queued file that was never queued by this batch,
+      // and the duplicate went unnamed. Same defect the all-success branch
+      // fixed, in the branch that fix did not touch.
+      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      wrapper.vm.documents = [
+        { _key: 'k1', file_id: 'file-a', dataprep: { status: 'retracted' } },
+        { _key: 'k2', file_id: 'file-b', dataprep: { status: 'Ingesting' } },
+        { _key: 'k3', file_id: 'file-c', dataprep: { status: 'retracted' } }
+      ];
+      wrapper.vm.selectedDocuments = ['file-a', 'file-b', 'file-c'];
+      documentFileService.ingestMultipleFiles.mockResolvedValueOnce({
+        success: true,
+        successCount: 2, // the backend counts the duplicate as queued
+        failureCount: 1,
+        results: [
+          { fileId: 'file-a', success: true },
+          { fileId: 'file-b', success: true, duplicate: true, message: 'An ingest for this file is already running.' },
+          { fileId: 'file-c', success: false, error: 'dataprep unreachable' }
+        ]
+      });
+
+      await wrapper.vm.handleBatchAction('ingest');
+      expect(wrapper.vm.confirmDialogState.visible).toBe(true);
+      await wrapper.vm.confirmDialogState.onConfirm();
+      await new Promise((r) => setTimeout(r, 0));
+
+      const toasts = mockEventBusEmit.mock.calls.filter((c) => c[0] === 'notification:show');
+      const warnToast = toasts.find(([, p]) => p.type === 'warning');
+      expect(warnToast).toBeTruthy();
+      // 1 newly queued of the 3 selected; the duplicate named; the real
+      // failure kept for retry. Each number anchored to ITS slot.
+      expect(warnToast[1].message).toMatch(/^1 of 3 file\(s\) queued for ingestion/);
+      expect(warnToast[1].message).toMatch(/; 1 already in flight\. Failed: /);
+      expect(warnToast[1].message).toContain('dataprep unreachable');
+      expect(warnToast[1].message).not.toMatch(/\{queued\}|\{count\}|\{duplicates\}|\{detail\}/);
+      expect(wrapper.vm.selectedDocuments).toEqual(['file-c']);
     });
 
     it('ingest all-success: clears selection, success toast', async () => {

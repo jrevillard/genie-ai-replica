@@ -48,6 +48,19 @@ void main() {
       expect((events[0] as SseDoneEvent).queryId, 'abc123');
     });
 
+    test('degrades a badly typed field instead of dropping the frame', () {
+      // A numeric queryId (a proxy that rewrites the body, a deployment that
+      // sends a number) must cost THAT field, not the whole frame: the
+      // translation flag and the status still reach the client.
+      final events = parser.parseChunk(
+        'data: {"type":"done","queryId":123,"translationFailed":true}\n\n',
+      );
+      expect(events, hasLength(1));
+      expect(events[0], isA<SseDoneEvent>());
+      expect((events[0] as SseDoneEvent).queryId, isNull);
+      expect((events[0] as SseDoneEvent).translationFailed, isTrue);
+    });
+
     test('carries the translation failure flag on the done event', () {
       final events = parser.parseChunk(
         'data: {"type":"done","queryId":"abc123","translationFailed":true}\n\n',
@@ -143,6 +156,209 @@ void main() {
       );
       final meta = events[0] as SseMetadataEvent;
       expect(meta.extra, isEmpty);
+    });
+
+    test('parses grounding_status in metadata event', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,'
+        '"grounding_status":"unverified"}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.groundingStatus, 'unverified');
+    });
+
+    test('leaves grounding_status null when absent (legacy metadata)', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,"is_grounded":false}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.groundingStatus, isNull);
+    });
+
+    test('keeps grounding_status out of extra', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,'
+        '"grounding_status":"grounded","is_grounded":true}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.extra, isEmpty);
+    });
+
+    test('parses answer_interrupted in metadata event', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,'
+        '"answer_interrupted":true}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.answerInterrupted, isTrue);
+    });
+
+    test('leaves answer_interrupted null when absent', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.answerInterrupted, isNull);
+    });
+
+    test('keeps answer_interrupted out of extra', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,'
+        '"answer_interrupted":true}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.extra, isEmpty);
+    });
+
+    test('parses agent_activity started frame', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_activity","version":1,"status":"started","operation":"search_knowledge","callId":"c1"}\n\n',
+      );
+      expect(events, hasLength(1));
+      final activity = events[0] as SseAgentActivityEvent;
+      expect(activity.status, 'started');
+      expect(activity.operation, 'search_knowledge');
+      expect(activity.callId, 'c1');
+    });
+
+    test('parses agent_activity completed and failed frames', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_activity","version":1,"status":"completed","operation":"search_knowledge","callId":"c1"}\n'
+        'data: {"type":"agent_activity","version":1,"status":"failed","operation":"read_source","callId":"c2"}\n\n',
+      );
+      expect(events, hasLength(2));
+      expect((events[0] as SseAgentActivityEvent).status, 'completed');
+      final failed = events[1] as SseAgentActivityEvent;
+      expect(failed.status, 'failed');
+      expect(failed.operation, 'read_source');
+    });
+
+    test('degrades a missing agent_activity status to started', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_activity","version":1,"operation":"search_knowledge"}\n\n',
+      );
+      expect((events[0] as SseAgentActivityEvent).status, 'started');
+    });
+
+    test('parses the agent_pause frame: camelCase envelope, verbatim items', () {
+      // The wire contract: the ENVELOPE keys are the BFF's camelCase of the
+      // core's display-safe scalars; the fields INSIDE each item stay the
+      // core's snake_case, forwarded verbatim (the BFF never re-derives, so
+      // the client reads item.argument_summary).
+      final events = parser.parseChunk(
+        'data: {"type":"agent_pause","version":1,"pauseId":"p-1","kind":"approval",'
+        '"items":[{"tool":"book_slot","label":"Book the slot","argument_summary":"{\\"slot_id\\":\\"tue-1000\\"}","risk":"write"}],'
+        '"mintedAt":1764300000.5,"lifetimeS":3600}\n\n',
+      );
+      expect(events, hasLength(1));
+      final pause = events[0] as SseAgentPauseEvent;
+      expect(pause.pauseId, 'p-1');
+      expect(pause.kind, 'approval');
+      expect(pause.items, hasLength(1));
+      // The item is the core's payload VERBATIM — snake_case keys survive
+      // the parser boundary untouched.
+      expect(pause.items[0]['tool'], 'book_slot');
+      expect(pause.items[0]['label'], 'Book the slot');
+      expect(pause.items[0]['argument_summary'], '{"slot_id":"tue-1000"}');
+      expect(pause.items[0]['risk'], 'write');
+      expect(pause.mintedAt, 1764300000.5);
+      expect(pause.lifetimeS, 3600);
+      // An approval pause names no options: the key is absent on the wire.
+      expect(pause.options, isNull);
+    });
+
+    test('parses an input pause: the options ride the frame', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_pause","version":1,"pauseId":"p-2","kind":"input",'
+        '"items":[{"tool":"book_slot","label":"Pick a slot","argument_summary":"{}"}],'
+        '"options":["Tue 10:00","Wed 14:00"],"mintedAt":1764300000,"lifetimeS":3600}\n\n',
+      );
+      final pause = events[0] as SseAgentPauseEvent;
+      expect(pause.kind, 'input');
+      expect(pause.options, ['Tue 10:00', 'Wed 14:00']);
+    });
+
+    test(
+      'degrades a badly typed agent_pause field instead of dropping the frame',
+      () {
+        // A numeric lifetimeS (a proxy rewriting the body) costs THAT field,
+        // not the frame: the pauseId and the items must still reach the
+        // client — the card cannot render from a dropped frame.
+        final events = parser.parseChunk(
+          'data: {"type":"agent_pause","version":1,"pauseId":"p-3","kind":"approval",'
+          '"items":"not-a-list","lifetimeS":"3600"}\n\n',
+        );
+        expect(events, hasLength(1));
+        final pause = events[0] as SseAgentPauseEvent;
+        expect(pause.pauseId, 'p-3');
+        expect(pause.items, isEmpty);
+        expect(pause.lifetimeS, isNull);
+      },
+    );
+
+    test('parses agent_verdict frame with projection extra', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_verdict","version":1,"grounding_status":"grounded","is_grounded":true,'
+        '"translation_mode":"none","policy":"verdict-marked","marking":{"required":false,"reason":null}}\n\n',
+      );
+      expect(events, hasLength(1));
+      final verdict = events[0] as SseAgentVerdictEvent;
+      expect(verdict.groundingStatus, 'grounded');
+      expect(verdict.isGrounded, isTrue);
+      // The delivery mode the BFF annotates normalizes into its field.
+      expect(verdict.translationMode, 'none');
+      // The projection keys beyond the normalized set ride verbatim.
+      expect(verdict.extra, {
+        'policy': 'verdict-marked',
+        'marking': {'required': false, 'reason': null},
+      });
+    });
+
+    test('defaults agent_verdict is_grounded to false when absent', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_verdict","version":1,"grounding_status":"unverified"}\n\n',
+      );
+      final verdict = events[0] as SseAgentVerdictEvent;
+      expect(verdict.groundingStatus, 'unverified');
+      expect(verdict.isGrounded, isFalse);
+      expect(verdict.extra, isEmpty);
+    });
+
+    test('keeps the metadata frame when a string field is not a string', () {
+      // A malformed field degrades THAT field; it must never throw and drop
+      // the whole event (the metadata frame carries the sources, the
+      // confidence and the verdict the answer renders from).
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,'
+        '"query_translation_status":42,"grounding_status":true}\n\n',
+      );
+      expect(events, hasLength(1));
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.queryTranslationStatus, isNull);
+      expect(meta.groundingStatus, isNull);
+    });
+
+    test('keeps the metadata frame when a list field is not a list', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":"not-a-list",'
+        '"confidence_score":0.9,"is_grounded":"yes"}\n\n',
+      );
+      expect(events, hasLength(1));
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.sourceDocuments, isEmpty);
+      expect(meta.isGrounded, isFalse);
+    });
+
+    test('keeps the verdict frame when a string field is not a string', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_verdict","version":1,"grounding_status":7,'
+        '"is_grounded":"yes","translation_mode":true}\n\n',
+      );
+      expect(events, hasLength(1));
+      final verdict = events[0] as SseAgentVerdictEvent;
+      expect(verdict.groundingStatus, isNull);
+      expect(verdict.isGrounded, isFalse);
+      expect(verdict.translationMode, isNull);
     });
 
     test('parses translation event', () {

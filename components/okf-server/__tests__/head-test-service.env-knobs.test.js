@@ -31,6 +31,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../src/domain/frontmatter/service', () => ({
+  ...jest.requireActual('../src/domain/frontmatter/service'),
   createFrontmatterService: () => {
     const actual = jest.requireActual('../src/domain/frontmatter/service');
     return {

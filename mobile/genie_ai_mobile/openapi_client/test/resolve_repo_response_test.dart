@@ -21,7 +21,8 @@ void main() {
       // TODO
     });
 
-    // String bundleVersion
+    // The repository's version counter — a NUMBER (the publish counter), like the card's own bundle_version.
+    // int bundleVersion
     test('to test the property `bundleVersion`', () async {
       // TODO
     });

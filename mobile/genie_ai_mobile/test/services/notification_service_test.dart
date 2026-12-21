@@ -88,7 +88,7 @@ void main() {
         await sub.cancel();
       });
 
-      test('info dispatches with success type (default)', () async {
+      test('info dispatches with info type', () async {
         final completer = Completer<NotificationEvent>();
         final sub = NotificationService.events.listen(completer.complete);
 
@@ -96,7 +96,7 @@ void main() {
 
         final event = await completer.future;
         expect(event.message, 'Information');
-        expect(event.type, NotificationType.success);
+        expect(event.type, NotificationType.info);
         await sub.cancel();
       });
 

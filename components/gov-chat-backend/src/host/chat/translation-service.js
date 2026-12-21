@@ -1,5 +1,8 @@
 const { assertPort } = require('../../domain/port-check');
-const { logger, parsePositiveInt } = require('../../../shared-lib');
+const { logger, parsePositiveInt, joinAbortSignal } = require('../../../shared-lib');
+// The knob's parse is a leaf of shared-lib, imported deep: it stays real
+// under the suites that mock the barrel.
+const { parseTranslationTimeoutMs } = require('../../../shared-lib/translation-timeout-knob');
 const nodeCrypto = require('crypto'); // For generating cache key
 
 const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
@@ -30,6 +33,49 @@ const intraOpNumThreads = parseInt(process.env.TRANSLATION_THREADS, 10) || DEFAU
 const numParallelBatches = parsePositiveInt(process.env.TRANSLATION_BATCHES, DEFAULT_BATCHES, { min: 1 });
 const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
 const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
+
+// The outer race below bounds ONE translation (the whole markdown pipeline,
+// backend calls included). The TRANSLATION_TIMEOUT_MS parse is the shared
+// translation-timeout-knob rule (#2799) — the same value the CPU backend's
+// per-call wait arms, so all the bounds move together. Default 1 hour for
+// large documents; the knob shortens it for a deployment whose callers
+// carry a tighter HTTP deadline (#2666).
+const { value: TRANSLATION_TIMEOUT_MS, raw: rawTimeoutMs } = parseTranslationTimeoutMs();
+// Say what the knob resolved to: a misconfigured value (garbage → default,
+// above the ceiling → saturation) must not silently become a different
+// bound than the operator set.
+if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
+  if (String(TRANSLATION_TIMEOUT_MS) === rawTimeoutMs) {
+    logger.info(`[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS}ms (knob applied)`);
+  } else {
+    logger.warn(
+      `[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${rawTimeoutMs} is not honored as written — the bound is ${TRANSLATION_TIMEOUT_MS}ms (a plain integer in [1, 2147483647] is required)`
+    );
+  }
+}
+
+// The `auto` readiness window. A vLLM that is still loading answers its boot
+// health check non-2xx: a single probe would then pin the CPU model for the
+// life of the process even though the GPU becomes usable seconds later. The
+// `auto` branch therefore retries its probe with backoff until this deadline,
+// then settles — the CPU fallback after the window is final, so a GPU that is
+// genuinely absent still ends the boot on CPU at a bounded time cost. Code
+// constants, not env knobs: the trade-off is boot latency against GPU pickup,
+// and it has no per-deployment answer an operator could size better than this.
+//
+// The window is bounded by the container healthcheck budget, not only by this
+// constant: backend init runs before the HTTP server listens, so every second
+// spent probing is a second of boot. 30s picks up an in-cluster worker that
+// becomes ready within low tens of seconds while keeping the worst boot
+// (window + one in-flight probe budget + CPU model load) inside the envelope
+// the compose healthcheck `start_period` (90s) and the chart startupProbe
+// (~120s) were sized for. A probe that hangs for its full
+// TRANSLATION_PROBE_TIMEOUT_SECONDS budget consumes the window in one
+// attempt and lands on CPU after a single probe — the one-shot behavior this
+// window replaces, never worse.
+const AUTO_GPU_READINESS_WINDOW_MS = 30000;
+const AUTO_GPU_RETRY_BACKOFF_START_MS = 2000;
+const AUTO_GPU_RETRY_BACKOFF_MAX_MS = 10000;
 
 // A GPU API is "configured" when the deployment named one. Two independent
 // signals say so, and either is enough: a remote GPU node host, or an explicit
@@ -176,29 +222,60 @@ class TranslationService {
         // (`_resolve_docling_device`). A backend that dies later is a failure
         // to report, not a reason to switch models for the rest of the
         // process's life.
+        //
+        // The probe is retried inside the bounded readiness window (constants
+        // above); the CPU fallback once it elapses is final.
+        //
         // Each backend is assigned only after its init resolves. An instance
         // whose worker never started is not a backend, and `selectBackend`
         // short-circuits on `this.backend` — caching one that failed to
         // initialise would hand it to every later request for the life of the
         // process, with the service reporting itself ready.
-        try {
-          logger.info('[TRANSLATION-SERVICE] Auto mode: Probing GPU backend');
-          this.backend = await startBackend(new (adapterDeps().GpuTranslateBackend)());
-          this.backendType = 'gpu';
-          logger.info('[TRANSLATION-SERVICE] Auto mode: GPU backend selected');
-          return this.backend;
-        } catch (gpuError) {
-          // Only "the GPU did not answer" selects the CPU. A TypeError is a
-          // wiring/programming defect (a backend that does not implement the
-          // port, a bad call shape): falling back would hide a real bug behind
-          // a working-looking CPU translation.
-          if (gpuError instanceof TypeError) throw gpuError;
-          logger.warn(`[TRANSLATION-SERVICE] Auto mode: GPU unavailable (${gpuError.message}), selecting CPU`);
-          this.backend = await startBackend(new (adapterDeps().CpuTranslateBackend)());
-          this.backendType = 'cpu';
-          logger.info('[TRANSLATION-SERVICE] Auto mode: CPU backend selected');
-          return this.backend;
+        const readinessDeadline = Date.now() + AUTO_GPU_READINESS_WINDOW_MS;
+
+        // One instance for the whole window, checked once before the first
+        // attempt: the probe retries init() on the same backend (a failed
+        // init is retried, not a fresh model load), and a wiring defect (a
+        // connector missing a port member) is refused up front instead of
+        // being mistaken for "the GPU did not answer".
+        const gpuBackend = new (adapterDeps().GpuTranslateBackend)();
+        assertPort(gpuBackend, 'translation', BACKEND_PORT_MEMBERS);
+        let backoffMs = AUTO_GPU_RETRY_BACKOFF_START_MS;
+        let probes = 0;
+        for (;;) {
+          probes += 1;
+          try {
+            logger.info(`[TRANSLATION-SERVICE] Auto mode: Probing GPU backend (probe ${probes})`);
+            await gpuBackend.init();
+            this.backend = gpuBackend;
+            this.backendType = 'gpu';
+            logger.info(`[TRANSLATION-SERVICE] Auto mode: GPU backend selected (probe ${probes} succeeded)`);
+            return this.backend;
+          } catch (gpuError) {
+            // Only "the GPU did not answer" selects the CPU. A TypeError is a
+            // wiring/programming defect (a backend that does not implement the
+            // port, a bad call shape): falling back would hide a real bug behind
+            // a working-looking CPU translation.
+            if (gpuError instanceof TypeError) throw gpuError;
+            const remainingMs = readinessDeadline - Date.now();
+            if (remainingMs <= 0) {
+              logger.warn(
+                `[TRANSLATION-SERVICE] Auto mode: GPU unavailable (${gpuError.message}) after ${probes} probe(s) within the ${AUTO_GPU_READINESS_WINDOW_MS / 1000}s readiness window, selecting CPU`
+              );
+              break;
+            }
+            logger.warn(
+              `[TRANSLATION-SERVICE] Auto mode: GPU probe ${probes} failed (${gpuError.message}), retrying within the readiness window`
+            );
+            await new Promise((resolve) => setTimeout(resolve, Math.min(backoffMs, remainingMs)));
+            backoffMs = Math.min(backoffMs * 2, AUTO_GPU_RETRY_BACKOFF_MAX_MS);
+          }
         }
+
+        this.backend = await startBackend(new (adapterDeps().CpuTranslateBackend)());
+        this.backendType = 'cpu';
+        logger.info('[TRANSLATION-SERVICE] Auto mode: CPU backend selected');
+        return this.backend;
       }
 
       if (decision === BACKEND_DECISION.INVALID) {
@@ -384,16 +461,23 @@ class TranslationService {
    * not the codes the model expects. Those codes exist only here, and only
    * the resolution may produce them.
    *
+   * The translator also carries WHICH backend will do the work
+   * (`backendType`: 'gpu' or 'cpu') — the selected backend is decided once,
+   * at startup, and a caller whose own contract forbids the CPU model (the
+   * agentic path: AD-14's GPU-only rule) must be able to ASK before it
+   * schedules a translation. The legacy callers ignore the field.
+   *
    * @param {string} sourceLang - The source language as it arrived from the caller.
    * @param {string} targetLang - The target language as it arrived from the caller.
-   * @returns {{translate: (markdownContent: string) => Promise<string>}} A
-   *   translator bound to the resolved pair.
+   * @returns {{translate: (markdownContent: string, options?: {signal?: AbortSignal}) => Promise<string>, backendType: string|null}} A
+   *   translator bound to the resolved pair, carrying the selected backend's type.
    * @throws {UnsupportedLanguageError} When either language is unknown.
    */
   createMarkdownTranslator(sourceLang, targetLang) {
     const pair = this.resolveLanguagePair(sourceLang, targetLang);
     return {
-      translate: (markdownContent) => this._translateMarkdownWithPair(markdownContent, pair)
+      translate: (markdownContent, options) => this._translateMarkdownWithPair(markdownContent, pair, options),
+      backendType: this.backendType
     };
   }
 
@@ -431,7 +515,26 @@ class TranslationService {
       `[TRANSLATION-SERVICE] Translating ${texts.length} texts from ${languageForLog(resolvedSourceLang)} to ${languageForLog(resolvedTargetLang)}`
     );
 
-    return this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang);
+    // The same deadline the markdown pipeline races (#2666): a plain-text
+    // request must not outlive the bound the operator set, whichever backend
+    // carries it (#2797) — the GPU backend loops its texts one call at a
+    // time, so without this race hundreds of texts run N×30s and blow the
+    // very HTTP deadline the knob was configured to meet.
+    //
+    // The work is handed over with the deadline's own AbortSignal, so the
+    // bound that refuses the caller also stops the work the bound was set
+    // for (#2878). A promise handed over without a signal would be ABANDONED
+    // rather than cancelled: an abandoned GPU loop keeps issuing vLLM calls
+    // for minutes after the refusal — taking capacity away from chat
+    // answering on a shared GPU.
+    const controller = new AbortController();
+    return this._boundByDeadline(
+      this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang, {
+        signal: controller.signal
+      }),
+      `${languageForLog(resolvedSourceLang)}->${languageForLog(resolvedTargetLang)} (${texts.length} texts)`,
+      { controller }
+    );
   }
 
   /**
@@ -453,6 +556,13 @@ class TranslationService {
    *   lines name it. Defaults to the model-specific code.
    * @param {string} [targetLang] - The canonical target language, as the log
    *   lines name it. Defaults to the model-specific code.
+   * @param {Object} [options] - Additive per-call options; null and
+   *   undefined are both "no options".
+   * @param {AbortSignal} [options.signal] - The caller's abort. Honored by
+   *   the GPU backend: the abort destroys the in-flight request and ends
+   *   its loop (#2878) — the bound that refuses the caller is the one that
+   *   stops the work. The CPU backend accepts the carrier and keeps its
+   *   own per-call-knob behaviour (an abort does not stop its worker).
    * @returns {Promise<string[]>} The translated texts.
    */
   async _translateWithBackend(
@@ -460,7 +570,8 @@ class TranslationService {
     sourceLangCode,
     targetLangCode,
     sourceLang = sourceLangCode,
-    targetLang = targetLangCode
+    targetLang = targetLangCode,
+    options
   ) {
     // The codes are the ones the loaded backend's own map produces: they
     // come from `resolveLanguagePair`, which reads them out of that map and
@@ -469,7 +580,7 @@ class TranslationService {
 
     try {
       // Delegate to backend
-      const translatedTexts = await this.backend.translate(texts, sourceLangCode, targetLangCode);
+      const translatedTexts = await this.backend.translate(texts, sourceLangCode, targetLangCode, options);
       return translatedTexts;
     } catch (error) {
       // The backend chosen at startup is the backend we use. `auto` decides
@@ -488,6 +599,62 @@ class TranslationService {
         backend: this.backendType
       });
       throw error;
+    }
+  }
+
+  /**
+   * @method _boundByDeadline
+   * @description Races one translation against the TRANSLATION_TIMEOUT_MS
+   * deadline — the operator knob the whole translation family shares
+   * (#2666). The race covers BOTH routes: the markdown pipeline and the
+   * plain-text path (#2797). The timer is cleared once the race settles:
+   * left pending, every translation would keep an hour-long timer alive,
+   * and the process could not exit while one was outstanding.
+   *
+   * The bound that refuses the caller also STOPS the work (#2878): the
+   * owner of the work hands its AbortSignal over with the promise, and
+   * this race aborts it when the bound elapses. A promise handed over
+   * without a signal would be abandoned rather than cancelled — the GPU
+   * backend's sequential per-text loop would keep issuing vLLM calls for
+   * minutes after the refusal, taking capacity away from chat answering
+   * on a shared GPU. The abort belongs to the timer: the callback that
+   * fires the refusal is the one that aborts, so a bound that elapses
+   * always stops the work it bounded.
+   * @param {Promise} translationPromise - The translation to bound.
+   * @param {string} label - What the refusal names: the markdown path
+   *   passes its in-flight key, the plain-text path its language pair and
+   *   text count.
+   * @param {Object} [options] - Trailing options; both fields optional.
+   * @param {Function} [options.onTimeout] - Cleanup fired before the
+   *   rejection resolves (the markdown path drops its in-flight entry).
+   * @param {AbortController} [options.controller] - The owner of the work's
+   *   controller: aborting it stops the work. Absent when the caller does
+   *   not own the work (the markdown in-flight waiter) — its deadline
+   *   refuses the waiter alone.
+   * @returns {Promise} The translation's settlement, or the deadline
+   *   refusal.
+   */
+  async _boundByDeadline(translationPromise, label, { onTimeout, controller } = {}) {
+    let timeoutHandle;
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        // The work is stopped, not merely abandoned: the backend destroys
+        // the in-flight request and its loop ends here. The abort comes
+        // first — the cleanup below only drops bookkeeping.
+        if (controller) {
+          controller.abort();
+        }
+        if (onTimeout) {
+          onTimeout();
+        }
+        reject(new Error(`[TRANSLATION-SERVICE] Translation timeout after ${TRANSLATION_TIMEOUT_MS}ms for ${label}`));
+      }, TRANSLATION_TIMEOUT_MS);
+    });
+
+    try {
+      return await Promise.race([translationPromise, timeoutPromise]);
+    } finally {
+      clearTimeout(timeoutHandle);
     }
   }
 
@@ -519,9 +686,29 @@ class TranslationService {
    * @param {string} markdownContent - The markdown content as a string.
    * @param {{sourceLang: string, targetLang: string, sourceLangCode: string, targetLangCode: string}} pair
    *   The resolved language pair.
+   * @param {Object} [options] - Additive per-call options; null and
+   *   undefined are both "no options".
+   * @param {AbortSignal} [options.signal] - The caller's abort (#2940: the
+   *   streaming relay hands the leg's signal over). It is joined into the
+   *   deadline's on the CREATOR path only: the caller's abort stops the
+   *   work the way the deadline does. A waiter does not own the shared work —
+   *   the same rule its deadline already follows — so its signal is not
+   *   threaded into it, and a waiter's abort cannot stop a translation
+   *   another live caller still waits for.
+   *
+   *   Two known bounds, accepted as documentation rather than widened here:
+   *   the CPU backend's translate takes no options (only the GPU backend
+   *   honors the signal — on a CPU-selected deployment the in-flight unit's
+   *   ONNX work runs to completion; the relay's post-abort scheduling guard
+   *   still holds everywhere), and the join widens the deadline's own
+   *   in-flight exposure (#2878): two concurrent streams whose units share
+   *   one in-flight key see the creator's leg abort stop the shared work,
+   *   and the live waiter's unit goes out in English with the failure
+   *   latch — a bounded window over identical unit text, and a completed
+   *   translation becomes a cache hit.
    * @returns {Promise<string>} The translated markdown content as a string.
    */
-  async _translateMarkdownWithPair(markdownContent, pair) {
+  async _translateMarkdownWithPair(markdownContent, pair, options) {
     const { sourceLang: resolvedSourceLang, targetLang: resolvedTargetLang, sourceLangCode, targetLangCode } = pair;
 
     // --- REDIS CACHE LOGIC (GET) ---
@@ -560,13 +747,37 @@ class TranslationService {
         `[TRANSLATION-SERVICE] In-flight translation HIT for ${inFlightKey}. Waiting for existing promise...`
       );
       const existingPromise = this.inFlightTranslations.get(inFlightKey);
-      return await existingPromise;
+      // The waiter carries the deadline too: taking the raw promise let every
+      // later request for the same document outlive the knob (the bound held
+      // only for the request that created the entry — #2797). No onTimeout:
+      // the entry belongs to the creator, whose own timer deletes it.
+      //
+      // The waiter does not own the work, so it does not stop it either: the
+      // shared translation carries the CREATOR's signal, and the creator's
+      // deadline is the earlier of the two (it started first). When that
+      // deadline elapses the shared work is aborted and this waiter sees the
+      // abort — which is the honest answer: the work outlived the bound.
+      return await this._boundByDeadline(existingPromise, inFlightKey);
     }
 
     // --- IN-FLIGHT TRACKING: Create new translation promise ---
     logger.info(
       `[TRANSLATION-SERVICE] Starting markdown translation from ${languageForLog(resolvedSourceLang)} to ${languageForLog(resolvedTargetLang)}`
     );
+
+    // The deadline's own AbortSignal rides down to the batches: the bound
+    // that refuses the caller also stops the work it bounded (#2878). The
+    // creator owns the shared work, so the creator owns its bound — one
+    // abort stops every batch.
+    const controller = new AbortController();
+
+    // The caller's own abort (#2940) joins the deadline's: either stops
+    // every batch. An already-aborted signal aborts the work before it
+    // starts; a live one aborts it the moment the caller's leg dies. The
+    // listener is removed when the work settles — a settled translation
+    // must not keep the caller's signal wired to a dead controller.
+    const { signal } = options || {};
+    const removeCallerAbortListener = joinAbortSignal(signal, () => controller.abort());
 
     // Create the translation promise
     const translationPromise = (async () => {
@@ -616,13 +827,15 @@ class TranslationService {
           // The languages were resolved once, before the cache lookup: the
           // batches go straight to the backend with the codes already checked.
           // The canonical codes travel along so a failure names the same
-          // languages as the rest of the log lines.
+          // languages as the rest of the log lines. The deadline's signal
+          // travels with them: one abort stops every batch.
           return this._translateWithBackend(
             batch,
             sourceLangCode,
             targetLangCode,
             resolvedSourceLang,
-            resolvedTargetLang
+            resolvedTargetLang,
+            { signal: controller.signal }
           );
         });
 
@@ -690,6 +903,8 @@ class TranslationService {
           duration: Date.now() - startTime
         });
         throw error; // Re-throw to reject the promise
+      } finally {
+        removeCallerAbortListener();
       }
     })();
 
@@ -716,26 +931,19 @@ class TranslationService {
         }
       });
 
-    // Add timeout to prevent hanging (default 1 hour for large documents)
-    const timeoutMs = 3600000; // 1 hour
-    let timeoutHandle;
-    const timeoutPromise = new Promise((_, reject) => {
-      timeoutHandle = setTimeout(() => {
+    // Return the promise with the deadline applied. The timeout drops the
+    // in-flight entry — only when the entry still holds THIS promise, since
+    // a later request for the same document may already have registered a
+    // new one under the same key. The timeout also aborts the controller:
+    // the shared work is stopped, not abandoned.
+    return await this._boundByDeadline(translationPromise, inFlightKey, {
+      onTimeout: () => {
         if (this.inFlightTranslations.get(inFlightKey) === translationPromise) {
           this.inFlightTranslations.delete(inFlightKey);
         }
-        reject(new Error(`[TRANSLATION-SERVICE] Translation timeout after ${timeoutMs}ms for ${inFlightKey}`));
-      }, timeoutMs);
+      },
+      controller
     });
-
-    // Return the promise with timeout. The timer is cleared once the race is
-    // settled: left pending, every translation would keep an hour-long timer
-    // alive, and the process could not exit while one was outstanding.
-    try {
-      return await Promise.race([translationPromise, timeoutPromise]);
-    } finally {
-      clearTimeout(timeoutHandle);
-    }
   }
 
   /**
@@ -771,3 +979,6 @@ class TranslationService {
 module.exports = new TranslationService();
 module.exports.BACKEND_PORT_MEMBERS = BACKEND_PORT_MEMBERS;
 module.exports.CACHE_PORT_MEMBERS = CACHE_PORT_MEMBERS;
+// Exposed for the tests that pin them — production code reads nothing here
+// (same convention as the CPU backend's `_internals`).
+module.exports._internals = { TRANSLATION_TIMEOUT_MS };

@@ -55,7 +55,12 @@ containers must be recreated.
   answer; a pin copied from a larger endpoint re-breaks ingestion
   mid-drain, exactly like the doc-context budget trap in `ENVIRONMENT.md`.
   A late failure is classified `embed_input_too_long` in the ingestion log
-  with measured length vs cap.
+  with measured length vs cap. Every embed input is bounded, not just the
+  chunk: the contextual prefix riding a chunk is budgeted against the room
+  the clamped chunk left (the prefix yields, the chunk content is never
+  cut), and the graph node/edge descriptions the extraction LLM wrote are
+  truncated against the same ceiling at insertion (on realistic windows
+  neither cut fires).
 
 ## The measured numbers (local build, 13 repositories, 2026-11-28)
 

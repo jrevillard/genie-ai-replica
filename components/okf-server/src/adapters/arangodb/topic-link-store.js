@@ -8,11 +8,17 @@
 
 const { PORT_MEMBERS } = require('../../ports/topic-link-store');
 const { assertPort } = require('../../domain/port-check');
+const { ELIGIBLE_ROW } = require('../../domain/eligible-row');
 
 const REPOS_COLLECTION = 'okf_repositories';
 
+// One PAGE per pass, keyset on concept_id (#2695): the whole eligible corpus
+// is read in bounded passes, never one unbounded read. The cursor is the
+// database's own order on concept_id (unique per repository).
+const CONCEPT_PAGE = 400;
 const CONCEPTS_AQL =
-  'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
+  `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
+  'AND m.concept_id > @last SORT m.concept_id LIMIT @page ' +
   'RETURN { concept_id: m.concept_id, title: m.title, summary: m.summary, labels: m.labels, ' +
   'tags: m.tags, links: m.links, is_index: m.is_index, body: m.body }';
 
@@ -72,7 +78,16 @@ function createTopicLinkStore({ getDb }) {
   };
   const writeLease = async (aql, binds) => (await queryRows(aql, binds)).length > 0;
   const store = {
-    loadConcepts: (repoId) => queryRows(CONCEPTS_AQL, { r: repoId }),
+    loadConcepts: async (repoId) => {
+      const out = [];
+      let last = '';
+      for (;;) {
+        const page = await queryRows(CONCEPTS_AQL, { r: repoId, last, page: CONCEPT_PAGE });
+        out.push(...page);
+        if (page.length < CONCEPT_PAGE) return out;
+        last = page[page.length - 1].concept_id;
+      }
+    },
     patchRunState: async (repoId, patch) => {
       await queryRows(RUN_STATE_AQL, { collection: REPOS_COLLECTION, repo_id: repoId, patch });
     },

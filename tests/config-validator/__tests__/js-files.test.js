@@ -1,4 +1,6 @@
-const { stripJsComments } = require('../validators/js-files');
+const path = require('path');
+
+const { stripJsComments, toPosix } = require('../validators/js-files');
 
 /**
  * Unit spec for the comment stripper the e2e gates read with.
@@ -112,5 +114,22 @@ describe('the stripper removes prose and keeps code', () => {
     const out = stripJsComments('function f() { a / b; }\n// the edge was https://localhost/\n');
     expect(out).not.toContain('the edge was');
     expect(out).toContain('a / b;');
+  });
+});
+
+describe('toPosix answers the separator-independent spelling (#2552)', () => {
+  test('a native-separator path normalizes to the POSIX form the gates compare against', () => {
+    // `path.relative` answers OS-native separators; every exclusion list
+    // and expected value in these gates is spelled with '/'. The
+    // normalization is what keeps a Windows checkout matching the same
+    // lists a Linux CI run matches. The input is built with the RUNNING
+    // platform's separator — the normalizer reads `path.sep`, so a literal
+    // Windows spelling is only convertible ON Windows.
+    expect(toPosix(['services', 'chatbotService.js'].join(path.sep))).toBe('services/chatbotService.js');
+    expect(toPosix(['tests', 'e2e', 'auth', 'g1-swagger-authorize.spec.js'].join(path.sep))).toBe(
+      'tests/e2e/auth/g1-swagger-authorize.spec.js'
+    );
+    // A POSIX path is a fixed point — the normalizer adds no slashes.
+    expect(toPosix('services/chatbotService.js')).toBe('services/chatbotService.js');
   });
 });

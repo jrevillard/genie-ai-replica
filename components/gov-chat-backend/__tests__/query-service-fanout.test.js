@@ -558,6 +558,28 @@ describe('QueryService fan-out carrier — createQuery non-stream path (Story 1.
     expect(payload.context.mode).toBe('okf_only');
     expect(payload.context.exclude_legacy).toBe(true);
   });
+
+  it('the worker result completes the minted doc through the persist tail (Story 2.4b: one tail)', async () => {
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(okfConfig({ config: { mode: 'legacy' } }));
+
+    await queryService.createQuery(makeQueryData(), BEARER);
+
+    // The legacy non-stream branch answers through the SAME persist tail the
+    // agentic branch uses: the doc `save` minted is completed with the
+    // worker's response + metadata, answered, and the sticky routed set
+    // rides the update payload.
+    expect(queryService.queryStore.saveQuery).toHaveBeenCalledTimes(1);
+    expect(queryService.queryStore.updateQuery).toHaveBeenCalledWith(
+      'query-1',
+      expect.objectContaining({
+        response: 'ok',
+        responseTime: 5,
+        isAnswered: true,
+        metadata: {},
+        okfRoutedGraphs: []
+      })
+    );
+  });
 });
 
 describe('QueryService sticky routing (Story 1.3 — conversation continuity)', () => {
@@ -684,6 +706,53 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
     expect(mockDb.query).toHaveBeenCalledWith(expect.any(String), {
       sessionId: 'session-1',
       userId: null
+    });
+  });
+
+  it('STICKY_NO_USER: a sessionId without a userId skips the sticky lookup entirely (#2973)', async () => {
+    // The lookup binds the userId, and `q.userId == null` matches no
+    // persisted query document: a session-only binding would pay the
+    // indexed read for a set that is silently empty.
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    const mockDb = stickyDb([['OKF_agro_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1'] });
+
+    const posture = await queryService.resolveFanoutPosture(BEARER, {
+      queryId: 'query-1',
+      queryData: { sessionId: 'session-1', userId: null }
+    });
+
+    expect(posture.stickyGraphs).toEqual([]);
+    expect(mockDb.query).not.toHaveBeenCalled();
+    // The skip is named: an operator can tell it from an empty result.
+    expect(logger.debug).toHaveBeenCalledWith(
+      'QueryService.sticky_skipped_incomplete_binding',
+      expect.objectContaining({ queryId: 'query-1' })
+    );
+  });
+
+  it('STICKY_USER_BOUND: the same session WITH a userId does run the lookup (#2973)', async () => {
+    // The mirror of STICKY_NO_USER: without it, a gate that always skipped
+    // would keep the suite green.
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    const mockDb = stickyDb([['OKF_agro_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1'] });
+
+    const posture = await queryService.resolveFanoutPosture(BEARER, {
+      queryId: 'query-1',
+      queryData: { sessionId: 'session-1', userId: 'user-1' }
+    });
+
+    expect(posture.stickyGraphs).toEqual(['OKF_agro_v1']);
+    expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('q.userId == @userId'), {
+      sessionId: 'session-1',
+      userId: 'user-1'
     });
   });
 

@@ -95,5 +95,11 @@ describe('tracing.js boots and installs a baggage-carrying propagator', () => {
     // what the installed propagator emitted, not what the source said it would.
     expect(result.carrierKeys).toEqual(expect.arrayContaining(['traceparent', 'baggage']));
     expect(result.baggage).toBe('genie.query_id=q-probe');
+
+    // The identity contract (#2519): the resource the live SDK carries after
+    // start() merged the detectors is `backend` — the same name the meter
+    // scope uses, read here from the RUNTIME, not from tracing.js's source
+    // text (metrics-scope.test.js keeps that source gate as a second net).
+    expect(result.serviceName).toBe('backend');
   });
 });

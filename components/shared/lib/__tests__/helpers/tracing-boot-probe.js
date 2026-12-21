@@ -15,6 +15,13 @@
 // actually installed emits for a context carrying `genie.query_id`. A
 // trace-context-only propagator loads fine and silently drops `baggage`.
 //
+// It also reports the RESOURCE's `service.name` (`sdk._resource.attributes`),
+// read from the live SDK after `start()` merged the component's resource with
+// the detectors — the runtime fact the identity contract pins (#2519). A
+// source-text gate over tracing.js cannot see this value: a commented-out
+// binding satisfies a regex, and the text form cannot catch a runtime
+// divergence between the resource and the meter scope.
+//
 // Three things Jest normally provides are reproduced here, because plain node
 // has none of them:
 //
@@ -85,6 +92,32 @@ async function waitForPropagator(propagation, timeoutMs) {
   return propagation.fields();
 }
 
+// `sdk.start()` merges the component's resource with the detectors without
+// awaiting, so the merged attributes land a tick later — poll, like the
+// propagator above. `null` means the attribute never appeared within the
+// wait: the probe reports what it OBSERVED, never a fabricated value.
+// The read goes through the SDK's PRIVATE `_resource` field — the only
+// handle NodeSDK exposes — so a `null` here can also mean the accessor
+// broke (an sdk-node upgrade that renamed the field), never that the
+// component carries no name.
+async function waitForResourceServiceName(sdk, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  // A component whose tracing.js exports no `sdk` is a STRUCTURED
+  // observation (serviceName null), not a crash: the deref is guarded so
+  // the payload keeps the fields collected above it. Only `sdk` is
+  // pre-checked — `_resource` is re-read EVERY iteration on purpose: the
+  // merge during start() replaces the object, and the poll exists for that
+  // late arrival, so hoisting the deref would freeze the pre-merge resource
+  // and poll a dead object.
+  if (!sdk) return null;
+  while (true) {
+    const name = sdk._resource && sdk._resource.attributes ? sdk._resource.attributes['service.name'] : undefined;
+    if (typeof name === 'string' && name.length > 0) return name;
+    if (Date.now() > deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 async function main() {
   const result = {};
   try {
@@ -107,7 +140,15 @@ async function main() {
     );
     const { context, propagation, trace } = api;
 
-    result.propagatorFields = (await waitForPropagator(propagation, 5000)).sort();
+    // The two post-start() waits are independent polls over the same booted
+    // SDK — run them together, so a propagator that never registers does not
+    // stack its deadline on the resource poll's.
+    const [propagatorFields, serviceName] = await Promise.all([
+      waitForPropagator(propagation, 5000),
+      waitForResourceServiceName(sdk, 5000)
+    ]);
+    result.propagatorFields = propagatorFields.sort();
+    result.serviceName = serviceName;
 
     const spanContext = trace.setSpanContext(context.active(), {
       traceId: TRACE_ID,

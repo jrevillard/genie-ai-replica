@@ -44,9 +44,13 @@
 //   The folder and its ancestors, root first. Rejects when the folder does
 //   not exist, and when the stored hierarchy is cyclic (the message names
 //   the cycle).
-// @property {(messageId: string) => Promise<Object|null>} findOriginatingQuery
-//   The query a message answers, with the relationship that links them,
-//   null when the message answers none.
+// @property {(messageId: string) => Promise<Array<string>>} findMessageQueryOwner
+//   The userId of every query linked to the message (one per queryMessages
+//   edge) - the owner gate's read, never the full documents.
+// @property {(messageId: string, userId: string) => Promise<Object|null>} findOriginatingQuery
+//   The CALLER-OWNED query a message answers, with the relationship that
+//   links them (bounded to one row), null when the message answers none of
+//   the caller's.
 // @property {(userKey: string) => Promise<{total: number, active: number, archived: number, starred: number, messageCount: number, avgMessagesPerConversation: number, categoryDistribution: Array<{category: string, count: number}>, timeDistribution: Array<{hour: number, count: number}>, lastUpdated: string}|null>} getConversationStats
 //   Totals, per-category and per-hour distributions of a user's
 //   conversations. `lastUpdated` is stamped at read time by the store.
@@ -88,6 +92,9 @@
 // @property {(folderId: string, userKey: string) => Promise<boolean>} hasFolderAccess
 // @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationAccess
 //   Whether the user holds the edge to that folder / conversation.
+// @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationOwnership
+//   Whether the user's conversation edge carries the OWNER role (a shared
+//   viewer/editor edge is access, not ownership - #2441).
 // @property {(folderId: string, conversationId: string) => Promise<Object|null>} findFolderConversation
 //   The membership edge of that conversation in that folder, or null.
 // @property {(membership: {folderId: string, conversationId: string, addedBy: string}) => Promise<Object>} saveFolderConversation
@@ -124,6 +131,13 @@
 //   Removes, in one transaction, the conversation's messages and message-query
 //   edges, its ownership, category and folder edges, its file mappings and
 //   the document itself. Returns the number of messages removed.
+// @property {(conversationId: string, messageId: string) => Promise<number>} deleteMessageGraph
+//   Removes, in one transaction, ONE message of the conversation: the
+//   message-query edges pointing at it, its reference-document rows, the
+//   document itself, and one from the conversation's message count. A
+//   message that is not in that conversation removes nothing (returns 0) —
+//   the pair is the guard, so a foreign id can never delete across
+//   conversations.
 // @property {(queryId: string) => Promise<Object>} findQuery
 //   The stored query document. Rejects when it does not exist.
 // @property {(graph: {folderId: string, reparentChildren?: boolean}) => Promise<void>} deleteFolderGraph
@@ -152,6 +166,7 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'countUserFolders',
   'findConversationFolder',
   'findFolderPath',
+  'findMessageQueryOwner',
   'findOriginatingQuery',
   'getConversationStats',
   'findRecentConversations',
@@ -168,6 +183,7 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'updateFolder',
   'hasFolderAccess',
   'hasConversationAccess',
+  'hasConversationOwnership',
   'findMembershipEdgeByConversation',
   'findMembershipEdgeInFolder',
   'saveFolderConversation',
@@ -184,7 +200,8 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'saveConversationCategory',
   'updateConversationFields',
   'replaceConversationCategory',
-  'deleteConversationGraph'
+  'deleteConversationGraph',
+  'deleteMessageGraph'
 ]);
 
 module.exports = { CONVERSATION_STORE_METHODS };

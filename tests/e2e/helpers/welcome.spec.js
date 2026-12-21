@@ -56,7 +56,8 @@ function fakeBanner({
   visibility = 'visible',
   animations = [],
   mounted = true,
-  lang = 'en'
+  lang = 'en',
+  fonts = 'loaded'
 } = {}) {
   const element = {
     getBoundingClientRect: () => ({ width, height }),
@@ -73,6 +74,8 @@ function fakeBanner({
       // TypeError.
       getAttribute: (name) => (name === 'lang' ? lang : null)
     },
+    // What the document reports for its font loading.
+    fonts: { status: fonts },
     querySelector: (selector) => {
       selectors.push(selector);
       return mounted && selector === BANNER_HANDLE ? element : null;
@@ -106,7 +109,7 @@ function fakeBanner({
  * (not only the condition on its own).
  */
 function fakeBrowser({ closeFails = false, lang = 'en', banner } = {}) {
-  const log = { closes: 0, contexts: 0, waits: [] };
+  const log = { closes: 0, contexts: 0, waits: [], reloads: [] };
   const { doc, storage, selectors } = fakeBanner({ lang, ...banner });
   log.selectors = selectors;
   const page = {
@@ -124,7 +127,8 @@ function fakeBrowser({ closeFails = false, lang = 'en', banner } = {}) {
       log.waits.push(selector);
       return null;
     },
-    async reload() {
+    async reload(options) {
+      log.reloads.push(options);
       return null;
     },
     async waitForFunction(expression) {
@@ -288,6 +292,21 @@ test.describe('the composer session waits for the composer', () => {
   });
 });
 
+test.describe('the reload waits for the document, not for an idle network', () => {
+  test('the session reloads on the load event', async () => {
+    const { browser, log } = fakeBrowser();
+
+    await withWelcomeSession(browser, {}, async () => 'the measurement');
+
+    // A `networkidle` reload couples every session to the slowest
+    // request the page happens to keep open, and nothing the welcome
+    // screen is measured for reads those: on a non-English locale the
+    // sidebar's FAQ translation alone outlasted the 30 s budget, which
+    // is why the sessions timed out in a full run and passed alone.
+    expect(log.reloads, 'the reload must not wait on the network').toEqual([{ waitUntil: 'load', timeout: 30000 }]);
+  });
+});
+
 test.describe('the seeded locale is proved, not assumed', () => {
   test('a seeded locale with no reload is refused BEFORE a context exists', async () => {
     const { browser, log } = fakeBrowser();
@@ -361,6 +380,13 @@ test.describe('the session refuses a banner the gate rejects', () => {
 
   test('a banner whose entrance animation still runs does not open the session', async () => {
     await refuses({ animations: [{ playState: 'running' }] });
+  });
+
+  test('a page whose fonts are still loading does not open the session', async () => {
+    // A title measured before its font resolves is measured in the
+    // fallback's metrics, so the session refuses it the way it refuses
+    // a moving banner.
+    await refuses({ fonts: 'loading' });
   });
 
   test('a visible, settled banner opens the session', async () => {

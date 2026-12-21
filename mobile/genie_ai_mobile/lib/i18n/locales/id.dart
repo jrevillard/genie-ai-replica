@@ -300,6 +300,10 @@ const Map<String, dynamic> idLocale = {
     "faq": "Pertanyaan yang Sering Diajukan",
     "faqTranslationUnavailable":
         "Terjemahan tidak tersedia — versi aslinya dalam bahasa Inggris ditampilkan.",
+    "okfConceptTruncated":
+        "Pratinjau dipotong — dokumen lebih panjang dari yang dapat ditampilkan di sini.",
+    "okfSourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
+    "documentOpenError": "Gagal membuka dokumen",
     "tab": {
       "all": "Semua Obrolan",
       "folders": "Folder",
@@ -1024,12 +1028,19 @@ const Map<String, dynamic> idLocale = {
     "fileReceived": "Berkas berhasil diterima.",
     "fileUploadError": "Kesalahan mengunggah berkas.",
     "processingError": "Kesalahan memproses permintaan Anda.",
+    "retry": "Coba lagi",
+    "answerInterrupted": "Respons ini terputus dan mungkin tidak lengkap.",
     "unsupportedLanguage": 'Bahasa ini tidak tersedia untuk deployment ini.',
+    "nothingToSave":
+        "Belum ada yang bisa disimpan — semua jawaban gagal. Coba percakapan tersebut lagi dulu.",
     "noResponse": "Tidak ada respons yang diterima.",
+    "streamTimeout": "Asisten tidak merespons — permintaan kehabisan waktu.",
+    "streamingError": "Respons terputus. Silakan coba lagi.",
     "attachFile": "Lampirkan Berkas",
     "fileTooLarge": "Berkas terlalu besar. Ukuran maksimum adalah {maxSize}.",
     "saveChat": "Simpan Obrolan",
     "chatSaved": "Obrolan Disimpan",
+    "saveWhileGenerating": "Tunggu jawaban selesai sebelum menyimpan.",
     "chatTitle": "Judul Obrolan",
     "chatTitlePlaceholder": "Masukkan judul untuk obrolan ini",
     "selectFolder": "Pilih Folder",
@@ -1078,6 +1089,37 @@ const Map<String, dynamic> idLocale = {
     "exportError": "Gagal mengekspor obrolan. Silakan coba lagi.",
     "thinking": "Genie sedang berpikir...",
     "generating": "Menghasilkan respons...",
+    "agentActivity": {
+      "working": "Sedang bekerja…",
+      "stepCompleted": "Langkah selesai.",
+      "stepFailed": "Satu langkah gagal.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — selesai.",
+      "namedFailed": "{operation} — gagal.",
+      "verificationUnavailable": "Verifikasi respons tidak dapat diselesaikan.",
+      "verificationNotApplicable":
+          "Tidak ada jawaban berbasis bukti yang disusun — verifikasi tidak berlaku.",
+      "verificationTranslationScope":
+          "Verifikasi mencakup jawaban dalam bahasa aslinya — terjemahan tidak diverifikasi.",
+      "operations": {
+        "search_knowledge": {
+          "running": "Mencari di basis pengetahuan…",
+          "completed": "Pencarian di basis pengetahuan selesai.",
+          "failed": "Pencarian di basis pengetahuan gagal.",
+        },
+        "read_source": {
+          "running": "Membaca sumber…",
+          "completed": "Sumber dibaca.",
+          "failed": "Gagal membaca sumber.",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "Asisten memerlukan keputusan Anda untuk melanjutkan:",
+      "approve": "Setujui",
+      "decline": "Tolak",
+      "decisionFailed": "Keputusan tidak dapat dikirim. Silakan coba lagi.",
+    },
     "contextPrefix": "Konteks:",
     "removeContext": "Hapus Konteks",
     "dialogs": {
@@ -1182,6 +1224,8 @@ const Map<String, dynamic> idLocale = {
     "title": "Jelajahi repositori",
     "currentNotice":
         "Menampilkan yang terindeks saat ini — belum tentu versi yang dikutip.",
+    "versionDrift":
+        "Konsep ini dipublikasikan ulang setelah dikutip — Anda membaca versi {served}, kutipan membawa {requested}.",
     "selectHint": "Pilih konsep dari pohon untuk membacanya di sini.",
     "showMore": "Tampilkan lebih banyak",
     "back": "Kembali",

@@ -5,6 +5,7 @@ import contextlib
 import copy
 import json
 from datetime import date
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -39,6 +40,47 @@ def _translation_count_capability_available():
     chatqna_module._TRANSLATION_COUNT_UNAVAILABLE = False
     yield
     chatqna_module._TRANSLATION_COUNT_UNAVAILABLE = original
+
+
+# ---------------------------------------------------------------------------
+# Entry-module init order
+# ---------------------------------------------------------------------------
+
+
+class TestInitOrder:
+    """chatqna/metrics.py creates its instruments at module level from
+    `get_meter()`, so the instrumentation scope those instruments carry is
+    the one `get_meter` resolves at the moment the import runs. The entry
+    module must therefore run `setup_tracing("genieai-chatqna")` — which
+    stores the fixed per-service name the scope reads — BEFORE the
+    `from metrics import ...`; an import auto-sorter that hoists the metrics
+    import back to the top pins every chatqna instrument to the scope
+    "unknown" while its traces carry the real name."""
+
+    def test_setup_tracing_precedes_the_metrics_import(self):
+        source = Path(chatqna_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+
+        metrics_import_line = None
+        setup_line = None
+        for node in tree.body:
+            if metrics_import_line is None and isinstance(node, ast.ImportFrom) and node.module == "metrics":
+                metrics_import_line = node.lineno
+            if (
+                setup_line is None
+                and isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "setup_tracing"
+            ):
+                setup_line = node.lineno
+        assert metrics_import_line is not None, "the entry module stopped importing metrics"
+        assert setup_line is not None, "the entry module stopped calling setup_tracing"
+        assert setup_line < metrics_import_line, (
+            f"setup_tracing (line {setup_line}) must run before the metrics import (line "
+            f"{metrics_import_line}): the import creates chatqna's instruments with the scope "
+            "get_meter resolves at that moment"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -666,6 +708,46 @@ class TestAlignInputs:
             user_msg = result["messages"][1]["content"]
             assert "HISTTOK" in user_msg  # history intact
             assert "RAGTOK" in user_msg  # KB content preserved
+
+        def test_the_budget_follows_the_named_model_not_the_first_listed(self, count_patch, monkeypatch):
+            """A multi-model endpoint lists several models; the request names
+            one of them (VLLM_MODEL_ID). The history budget must be sized
+            against THAT model's window — the first-listed entry's window
+            would let the prompt grow past what the served model accepts,
+            and vLLM rejects the whole request."""
+            self_mock = MagicMock()
+            self_mock.services = {"llm_node": create_mock_service_node(FakeServiceType.LLM)}
+            llm_params = {"max_tokens": 1024, "top_p": 0.9}
+            inputs = {"inputs": "RAGTOK" * 80, "stream": False, "frequency_penalty": 0.0, "temperature": 0.7}
+            history = "USER: HISTTOK |<-MSG->| USER: HISTTOK |<-MSG->| USER: HISTTOK"
+
+            counting_tok = _counting_tokenizer()
+            models_resp = MagicMock()
+            models_resp.json.return_value = {
+                "data": [
+                    {"id": "big", "max_model_len": 65536},
+                    {"id": "small", "max_model_len": 2048},
+                ]
+            }
+            with (
+                patch("chatqna.genieai_chatqna.ServiceType", FakeServiceType),
+                count_patch(counting_tok),
+                # The model the request names — the seam align_inputs builds
+                # its payload from (the conftest stands in for the model-id
+                # probe with a synthetic id, which this test replaces).
+                patch("chatqna.genieai_chatqna._get_llm_model", return_value="small"),
+                patch("chatqna.genieai_chatqna._LLM_DISCOVERY_ENDPOINT", "https://gpu-host/llm"),
+                patch("httpx.get", return_value=models_resp),
+            ):
+                result = align_inputs(
+                    self_mock, inputs, "llm_node", MagicMock(), llm_params, full_chat_history_string=history
+                )
+            user_msg = result["messages"][1]["content"]
+            assert "HISTTOK" not in user_msg, (
+                "the history was kept against the first-listed window (65536) while the request names "
+                "the 2048-token model — the prompt would be rejected by the model that answers"
+            )
+            assert "RAGTOK" in user_msg
 
         def test_history_wiped_only_when_budget_truly_exhausted_and_reported(self, count_patch):
             """When prompt+answer genuinely exhaust the window, history is dropped —
@@ -1921,14 +2003,14 @@ class TestTranslationHelpers:
     # in the predominant language of the document/answer is there ON PURPOSE
     # (quoted statutes, foreign-language names, terms of art) and must pass
     # through VERBATIM. The canonical wording lives in the Node translation
-    # service (components/gov-chat-backend/services/translation/
+    # service (components/gov-chat-backend/src/domain/translation/
     # preserve-instruction.js); the Python helpers mirror it. Pinned at every
     # prompt shape the translation model can receive here.
     # ------------------------------------------------------------------
 
     def test_preserve_instruction_mirrors_the_canonical_wording(self):
         # the FULL sentence, pinned: the JS module
-        # (components/gov-chat-backend/services/translation/preserve-instruction.js)
+        # (components/gov-chat-backend/src/domain/translation/preserve-instruction.js)
         # is the canonical wording origin; fragment asserts let wording
         # drift (or a malformed sentence) past green.
         text = chatqna_module._preserve_instruction("English")
@@ -3430,6 +3512,32 @@ class TestHandleRequestAuth:
             await svc.handle_request(req)
         assert exc_info.value.status_code == 401
         assert "Token validation failed" in str(exc_info.value.detail)
+
+    @pytest.mark.asyncio
+    async def test_jwks_unavailable_raises_503(self):
+        """#2708: the route maps the validator's typed JwksUnavailableError
+        to 503 'Authentication provider unavailable' — an IdP outage is
+        never the 401 that logs the user out. The conftest mock stands in
+        for the TOP-LEVEL keycloak_token_validator module, so the route's
+        bound JwksUnavailableError is a mock attribute: the test injects the
+        REAL exception class (the chatqna package module's) alongside the
+        raising validate_token — importing the module normally would not
+        exercise the production binding."""
+        from chatqna.keycloak_token_validator import JwksUnavailableError as RealJwksUnavailableError
+
+        svc = create_chatqna_service()
+        req = create_mock_request(data={}, headers={"Authorization": "Bearer valid.token.realm.down"})
+        with (
+            patch(
+                "chatqna.genieai_chatqna.validate_token",
+                new=AsyncMock(side_effect=RealJwksUnavailableError("keycloak unreachable")),
+            ),
+            patch("chatqna.genieai_chatqna.JwksUnavailableError", RealJwksUnavailableError),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            await svc.handle_request(req)
+        assert exc_info.value.status_code == 503
+        assert "Authentication provider unavailable" in str(exc_info.value.detail)
 
     @pytest.mark.asyncio
     async def test_bearer_scheme_is_case_insensitive(self):

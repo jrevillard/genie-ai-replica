@@ -27,8 +27,18 @@ class FakeConceptBrowserRepository implements ConceptBrowserRepository {
   final Map<String, Object> cardThrows = {};
   final Map<String, Completer<ConceptTreePage>> heldTrees = {};
   final Map<String, Completer<ConceptCard>> heldCards = {};
+
+  // The bundle_version pin each card fetch carried, in call order — the
+  // controller's pin contract read back by the tests.
+  final List<String?> cardPins = [];
+
+  // The repository resolution (a citation row that lost its repo identity):
+  // the concept id -> serving repository, and the per-concept throwable.
+  final Map<String, String> repoByConcept = {};
+  final Map<String, Object> resolveThrows = {};
   int treeCalls = 0;
   int cardCalls = 0;
+  int resolveCalls = 0;
 
   Completer<ConceptTreePage> holdTree(String repoId) {
     final completer = Completer<ConceptTreePage>();
@@ -58,13 +68,28 @@ class FakeConceptBrowserRepository implements ConceptBrowserRepository {
   }
 
   @override
-  Future<ConceptCard> fetchCard(String repoId, String conceptId) async {
+  Future<ConceptCard> fetchCard(
+    String repoId,
+    String conceptId, {
+    String? bundleVersion,
+  }) async {
     cardCalls++;
+    cardPins.add(bundleVersion);
     final held = heldCards[conceptId];
     if (held != null) return held.future;
     final throwable = cardThrows[conceptId];
     if (throwable != null) throw throwable;
     return cardsByRepo[repoId]![conceptId]!;
+  }
+
+  @override
+  Future<String?> resolveRepo(String conceptId) async {
+    resolveCalls++;
+    final throwable = resolveThrows[conceptId];
+    if (throwable != null) throw throwable;
+    // An unknown concept resolves to nothing — the honest "no visible
+    // repository holds it" answer.
+    return repoByConcept[conceptId];
   }
 }
 
@@ -88,11 +113,15 @@ ConceptCard card(
   String? body,
   List<String>? links,
   List<ConceptCardLink> objectLinks = const [],
+  int? bundleVersion,
+  ConceptCardBundleVersionMismatch? mismatch,
 }) => ConceptCard(
   repoId: repoId,
   conceptId: id,
   title: 'Title $id',
   body: body ?? 'Body of $id',
+  bundleVersion: bundleVersion,
+  bundleVersionMismatch: mismatch,
   // String links keep the string-id shape the tree serves; objectLinks
   // build the author-link rows the CARD serves ({to_concept_id, label}).
   links: [

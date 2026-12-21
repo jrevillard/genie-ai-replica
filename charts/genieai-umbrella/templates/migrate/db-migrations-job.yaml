@@ -7,11 +7,19 @@
 {{- /*
 The migrations image (components/gov-chat-backend/Dockerfile.migrations)
 creates the ArangoDB collections the backend's user provisioning writes
-to. The helm hook ordering gates the backend on this Job's success
-(the equivalent of a depends_on condition) — this Job (weight 5) runs before
-the Keycloak convergence Job (weight 10) on install and upgrade, and
-the backend starts unconditionally but fails its first authenticated
-request without the collections, which is what this Job prevents.
+to. PRE-PHASE since #3052: the Job is pre-install,pre-upgrade, and Helm
+runs pre-phase hooks BEFORE the release manifest is applied — the
+workloads do not roll until this Job and the two behind it have
+completed, which makes the depends_on the backend needs real on install
+AND upgrade (the post-phase placement only gated on helm --wait, which
+the missing per-service users deadlocked: chart 0.2.271). The chain
+order behind it is unchanged: run-store-migrations (weight 6, whose
+interim corpus grant needs the corpus database this Job may create) and
+provision-service-users (weight 7, whose DDL indexes the collections
+this Job creates). ArangoDB itself is reachable by the time this Job's
+init container probes: the arango-bootstrap hook (weight -3) applied the
+ArangoDeployment CR before it, and the operator reconciles while the
+waitForArango probe waits.
 
 The Job is gated on arangodb.enabled TOO: without ArangoDB there is
 nothing to migrate, and a Job that runs anyway would lose its init
@@ -19,6 +27,18 @@ container's env rows while the workload survived — the clearable-blocks
 gate rightly calls that an unowned drop. With ArangoDB cleared the
 whole Job vanishes; the backend then fails its own named connection
 error on first query.
+
+ROLLBACK SEMANTICS, STATED (#3052 review round 1): the migrations are
+forward-only and irreversible (003/004 drop legacy indexes and fields),
+and this chain now runs BEFORE the upgrade is confirmed. An upgrade
+whose workloads later fail --wait therefore rolls back onto a schema
+that is already forward-migrated, and no schema-affecting hook re-runs
+on rollback (the
+post-rollback annotation the pre-0.2.272 revisions carried re-ran the
+same forward-only scripts — it never restored anything, so dropping it
+removes an illusion, not a safety net). The accepted contract: a
+rollback of a 0.2.272+ revision runs the OLD app against the NEW
+schema; schema-restore is a deploy-time operation, not a hook.
 */ -}}
 {{- $ns := .Values.namespace -}}
 {{- /* Same precedence as the service factory: the documented install
@@ -40,7 +60,7 @@ metadata:
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade,post-rollback
+    "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-weight": "5"
     "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
 spec:
@@ -49,10 +69,14 @@ spec:
     metadata:
       labels:
         # component "migrate-db", NOT "backend": a pod labeled like the
-        # backend Service's own selector joins its EndpointSlice, so during
-        # the post-install hook window real /api traffic load-balances to a
-        # migrations process that exits when it finishes. The egress this
-        # loses is granted back by migrate/db-migrations-networkpolicy.yaml.
+        # backend Service's own selector joins its EndpointSlice — on a
+        # PRE-UPGRADE run the previous revision's backend Service is still
+        # being served while this hook runs, so real /api traffic would
+        # load-balance to a migrations process that exits when it finishes
+        # (on a fresh install no backend Service exists yet, but the label
+        # keeps the one story true for both phases). The egress this loses
+        # is granted back by the migrate/db-migrations-networkpolicy.yaml
+        # fence, itself a pre-phase hook since #3052.
         {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-db") | nindent 8 }}
     spec:
       restartPolicy: Never
@@ -81,53 +105,7 @@ spec:
       KEYCLOAK_AVAILABILITYCHECK). */ -}}
       {{- if $dataArangodb.enabled }}
       initContainers:
-        - name: wait-for-arango
-          {{- /* busybox — see the toolingImage helper for why not curlimages/curl. */}}
-          image: {{ include "genieai-umbrella.toolingImage" . }}
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          env:
-            # The probe below must present the same credentials the migration
-            # run itself uses: an auth-enabled ArangoDB (the default here)
-            # answers 401 to an anonymous /_api/version, and an
-            # unauthenticated wget probe can then never see the 200 it
-            # waits for.
-            - name: ARANGO_USER
-              value: "root"
-            - name: ARANGO_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: arango-root-secret
-                  key: password
-          command:
-            - sh
-            - -c
-            - |
-              url="{{ include "genieai-umbrella.arangoURL" . }}/_api/version"
-              # busybox wget has no --user/--password: the basic-auth pair
-              # rides in the userinfo form instead (busybox wget decodes
-              # %XX escapes there). The root Secret is operator-provided
-              # (bootstrap.passwordSecretNames in the ArangoDeployment),
-              # so its charset is not ours to guarantee: encode the four
-              # userinfo-delimiter characters, % first.
-              prefix="${url%%://*}"
-              upw="$ARANGO_USER:$ARANGO_PASSWORD"
-              upw="${upw//%/%25}"; upw="${upw//@/%40}"; upw="${upw//:/%3A}"; upw="${upw//\//%2F}"
-              authurl="${prefix}://${upw}@${url#*://}"
-              i=0
-              while [ "$i" -lt 100 ]; do
-                if wget -q -O /dev/null "$authurl" >/dev/null 2>&1; then
-                  echo "arangodb is up: $url"
-                  exit 0
-                fi
-                i=$((i+1))
-                sleep 3
-              done
-              echo "arangodb did not answer $url within 300s" >&2
-              exit 1
+        {{- include "genieai-umbrella.waitForArangoInitContainer" . | nindent 8 }}
       {{- end }}
       containers:
         - name: db-migrations

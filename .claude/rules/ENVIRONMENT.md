@@ -21,8 +21,12 @@ Services read variables via `env_file` in `docker-compose.yaml` or system enviro
 # Core services only
 docker compose up -d
 
-# Full stack with OPEA
+# Full stack with OPEA (ingestion tier: dataprep; pair with --profile gpu-models for local serving)
 docker compose --profile opea up -d
+
+# The retired chatqna family (#2359) — the BFF legacy relay's stack
+# (compose: --profile legacy-query AND DEPLOY_LEGACY_QUERY=1; Swarm: the env only)
+docker compose --profile legacy-query up -d
 
 # Rebuild a specific service
 docker compose build [service_name]
@@ -60,16 +64,22 @@ In Swarm mode, only nginx and ArangoDB are exposed on the host. All other servic
 | PostgreSQL | 5432 |
 
 ### Internal — OPEA/AI (`DEPLOY_OPEA` controlled, container-only)
-| Service | Port |
-|---------|------|
-| vLLM | 8000 |
-| TEI Embedding | 80 |
-| Embedding | 6000 |
-| TEI Reranker | 80 |
-| Retriever | 7000 |
-| Reranker | 8000 |
-| ChatQnA | 8888 |
-| Translation | 9031 |
+| Service | Port | Profile |
+|---------|------|---------|
+| vLLM | 8000 | `gpu-models` |
+| TEI Embedding | 80 | `gpu-models` |
+| TEI Reranker | 80 | `gpu-models` |
+| Dataprep | 5000 | `opea` |
+
+### Internal — Legacy query (`DEPLOY_LEGACY_QUERY` controlled, container-only, RETIRED from the default deployment — #2359)
+| Service | Port | Profile |
+|---------|------|---------|
+| Embedding (wrapper) | 6000 | `legacy-query` |
+| Retriever | 7000 | `legacy-query` |
+| Reranker (wrapper) | 8000 | `legacy-query` |
+| ChatQnA | 8888 | `legacy-query` |
+| Translation (wrapper) | 9031 | `legacy-query` |
+| TextGen | 9000 | `legacy-query` |
 
 ### Internal — Observability (`ENABLE_OBSERVABILITY` controlled, container-only)
 | Service | Port | Notes |
@@ -87,8 +97,8 @@ All services use the fluentd logging driver to forward stdout/stderr to the Coll
 ### Disabled (`replicas: 0`, not running)
 | Service | Port | Reason |
 |---------|------|--------|
-| Guardrail | 9090 | Disabled |
-| OPEA UI/Nginx | 5173 | Disabled |
+| Guardrail | 9090 | Disabled (hardcoded `replicas: 0`) |
+| OPEA UI/Nginx | 5173 | Disabled (`legacy-query` profile, replicas pinned 0) |
 | Certbot | — | One-shot, `CERTBOT_REPLICAS:-0` |
 
 ## The concept-document ceiling and the document-context budget
@@ -215,7 +225,7 @@ Following DRY principle, defaults live in code/docker-compose, not in env files.
 - `DATAPREP_CONTEXTUAL_MODEL` - Model for context generation (empty = reuse `VLLM_LLM_MODEL_ID`); must support guided JSON.
 - `DATAPREP_CONTEXTUAL_DOC_BUDGET` - Max chars of document text fed to the context LLM as part of its system prompt. **Default `0` = derive from the serving model's window, discovered at runtime from `VLLM_ENDPOINT`** (issue #1182; same discovery chatqna uses, TTL-cached via `core/model_cache.py`) — the context call is `system prompt + document context + batch chunk text` and reserves `DATAPREP_CONTEXTUAL_MAX_TOKENS` **per chunk in the batch**, so everything but the document context is subtracted from the window. Deriving is what makes one setting correct across hardware that differs 32×: ~250k chars at the default 65536-token window (also `env.rtx6000`, which serves 65536), and **none** on `env.t4` (2048), where the output reservation alone exceeds the window. When discovery has no answer, dataprep falls back to a fail-closed 2048-token window **with a warning naming the remedy**; `DATAPREP_MAX_MODEL_LEN` overrides it. **Never hardcode this from another deployment**: a budget sized for a large GPU overflows a small one, and the rejected calls fall back to raw chunks *silently*. Set `>0` to a maximum — the served window still caps it, so a budget copied from a larger-window deployment cannot overflow a small one — and `<0` to disable contextualization. Truncation (document longer than the budget) is now recorded in the admin Ingestion Log — check it after changing this.
 - `VLLM_MAX_MODEL_LEN` - The serving model's context window (`env.t4` 2048, `env.rtx6000` 65536, compose default 65536) — passed to vLLM as `--max-model-len`. **Dataprep does NOT read it** (issue #1182): the doc-context budget derives from the window the endpoint actually serves, discovered at runtime from `VLLM_ENDPOINT`. **Deployment sizes with the model**: a customer who provisions a larger-parameter model and raises this to, say, 131072 gets a proportionally larger document-context budget — dataprep picks up the served window within the discovery TTL (60s), no restart, nothing to re-tune. Raising it is only useful if the GPU has the memory for the KV cache — the window costs memory roughly linearly, which is why `env.t4` is pinned to 2048.
-- `DATAPREP_MAX_MODEL_LEN` - The context window (tokens) dataprep sizes document contexts against. **Default `0` = discover it at runtime** from `VLLM_ENDPOINT` (issue #1182; TTL-cached via `core/model_cache.py`). Set `>0` to state the window the endpoint serves — the only lever on a strict OpenAI-compatible provider (its `/v1/models` carries no `max_model_len`, so discovery never answers) and on a deployment whose `DATAPREP_CONTEXTUAL_MODEL` is not the model the endpoint lists first. **Not the vLLM memory knob** — that is `VLLM_MAX_MODEL_LEN` (`--max-model-len`), which dataprep does not read.
+- `DATAPREP_MAX_MODEL_LEN` - The context window (tokens) dataprep sizes document contexts against. **Default `0` = discover it at runtime** from `VLLM_ENDPOINT` (issue #1182; TTL-cached via `core/model_cache.py`): the window of the model the requests name (`DATAPREP_CONTEXTUAL_MODEL`, else `VLLM_MODEL_ID`), even when the endpoint lists that model after another one. Set `>0` to state the window — the only lever on a strict OpenAI-compatible provider (its `/v1/models` carries no `max_model_len`, so discovery never answers). An override wins over discovery, so it also disables the per-model lookup: state it only when discovery cannot answer. **Not the vLLM memory knob** — that is `VLLM_MAX_MODEL_LEN` (`--max-model-len`), which dataprep does not read.
 - `DATAPREP_CONTEXTUAL_MAX_TOKENS` - Max output tokens for the context-generation LLM call (doc-level + per-chunk). The model writes ~196 tokens; the legacy hard cap of 200 left no headroom, so the JSON `{"context":"..."}` was truncated mid-string under concurrent vLLM load → JSONDecodeError → raw-chunk fallback. 512 gives comfortable margin at no extra cost (default 512).
 - `CONTEXTUAL_STRATEGY` - `per_chunk` (default; one call/chunk, section-tailored context — the Anthropic recipe) or `doc_level` (one call/doc, same context on every chunk — N× cheaper, still propagates the doc subject).
 - `CONTEXTUAL_LABEL_RAW` - Decoupled mode (default `true`): label the RAW chunk, use the generated context ONLY for the embedding (keeps label precision while propagating the subject via vectors).
@@ -236,7 +246,7 @@ Following DRY principle, defaults live in code/docker-compose, not in env files.
 - `DOC_REPO_INGEST_BUSY_RETRIES` / `DOC_REPO_INGEST_BUSY_BASE_MS` / `DOC_REPO_INGEST_BUSY_BUDGET_MS` - how the doc-repo BATCH ingest (`POST /api/files/ingest`) absorbs a busy dataprep (#1019): retries per busy file (default 5, clamp 0..20), exponential-backoff base (default 2000ms, 30s cap), and the whole-batch busy-wait budget (default 45000ms — kept under the Kong files-route 60s read timeout). A row still busy when the budget or the attempts run out reports its 429 with `busyRetries`; the file stays Pending. Single-file ingest never retries.
 - `KEYCLOAK_SUPPORTED_LOCALES` - Keycloak login-page locales (JSON array, e.g. `["en","es"]`; unset = curated default)
 - `STREAMING_TRANSLATION_ENABLED` - Stream the target-language chat translation during generation instead of English-then-flip (issue #829). `1`/`0`; default `1` — the frontend never translates chat answers client-side, so with `0` non-English UIs get English answers
-- `TRANSLATION_BACKEND` - Which backend translates the answer. A deployment that **names** a translation API (`GPU_NODE_HOST` set, or `VLLM_TRANSLATION_ENDPOINT` pointing at something other than the in-cluster worker) always uses it: the GPU is mandatory, the backend waits for it at startup and refuses to start when it does not answer, rather than translate with a model the deployment did not ask for. Where no API is named, this variable chooses between the two backends that exist — `auto` (the code's default when unset) probes the in-cluster worker once and keeps the GPU if it answers, the CPU model (Xenova/nllb-200-distilled-600M, ~6 Gi at ONNX load) if it does not; `cpu` takes the CPU model; `gpu` skips the probe and requires the GPU.
+- `TRANSLATION_BACKEND` - Which backend translates the answer. A deployment that **names** a translation API (`GPU_NODE_HOST` set, or `VLLM_TRANSLATION_ENDPOINT` pointing at something other than the in-cluster worker) always uses it: the GPU is mandatory, the backend waits for it at startup and refuses to start when it does not answer, rather than translate with a model the deployment did not ask for. Where no API is named, this variable chooses between the two backends that exist — `auto` (the code's default when unset) probes the in-cluster worker with backoff inside a 30s readiness window (a GPU that is still loading at boot is picked up once it answers) and keeps the GPU if it answers within the window, the CPU model (Xenova/nllb-200-distilled-600M, ~6 Gi at ONNX load) if it does not; `cpu` takes the CPU model; `gpu` skips the probe and requires the GPU.
 - `CONFIG_DIR_FRONTEND` / `CONFIG_DIR_KEYCLOAK` - Host paths bind-mounted read-only into the frontend (`/app/dist/config`) and Keycloak (`/opt/keycloak/themes`, the themes root — every theme under it is served) containers. Hold the theme CSS, runtime JSON config, logo, splash assets and the whole `genie` Keycloak theme. Seeded from the deployed branch by the `config_bootstrap` role and **mirrored on every deploy** — the branch is the source of truth, so edits made directly on the node are overwritten by the next deploy; keep changes in the repository. Set by Ansible (`deploy/ansible/templates/env.j2`, from `config_dir` in `group_vars/all.yml`); the root `env` template carries the local-dev defaults. **A bind mount never falls back to image contents** — Docker creates a missing source path as an empty root-owned directory that shadows the image, so an unseeded host yields an unbranded frontend and Keycloak with no error anywhere.
 - `HUGGING_FACE_HUB_TOKEN` - Required for pulling models
 - `VLLM_API_KEY` - GPU node API key, sent as `Authorization: Bearer` by all clients. OpenAI-compatible clients (ChatOpenAI, AsyncOpenAI) use `api_key` param natively; OPEA TEI wrapper services (embedding, reranker) use `HF_TOKEN` env var (automatically set from `VLLM_API_KEY` in docker-compose.yaml)

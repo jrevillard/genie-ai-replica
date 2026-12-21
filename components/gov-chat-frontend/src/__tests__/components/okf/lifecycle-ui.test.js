@@ -30,45 +30,37 @@ jest.mock('@/services/repoOkfService', () => ({
 }));
 
 const mockOpsLifecycle = jest.fn().mockResolvedValue({ ok: true });
-const mockOpsDelete = jest.fn().mockResolvedValue({ status: 'deleted' });
 const mockOpsVersions = jest
   .fn()
   .mockResolvedValue([{ bundle_version: 1, okf_tag: 'okf:v1', trigger: 'publish', concept_count: 2 }]);
 
-jest.mock('@/services/okfRepoOps', () => {
-  // BOTH surfaces: components import .default; the store's ensureServices()
-  // requires the NAMESPACE (no .default) and uses the named exports.
-  const impl = {
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     exportRepoZip: jest.fn().mockResolvedValue('demo-v1.zip'),
-    publish: jest.fn(),
-    ingest: jest.fn(),
-    retract: jest.fn(),
     lifecycle: mockOpsLifecycle,
-    deleteRepo: mockOpsDelete,
+    deleteRepo: jest.fn().mockResolvedValue({ status: 'deleted' }),
     listVersions: mockOpsVersions,
-    // The real predicate (same logic as okfRepoOps.isBuilding) — the building
-    // UI must react to REAL shapes, not a jest.fn(). P0-UI: publish is
-    // NEVER building (serving truth / re-drain shown via the chip instead).
-    isBuilding: (repo) =>
-      !!repo &&
-      repo.lifecycle_state !== 'publish' &&
-      ((repo.conversion && !['done', 'failed'].includes(repo.conversion.status)) ||
-        !!(repo.rag_ingestion && repo.rag_ingestion.status === 'draining')),
-    // Mirrors okfRepoOps.isRedraining (P0-UI): publish-state repo whose
-    // drain is genuinely running — keys on the drain flags, not ingested_at.
-    isRedraining: (repo) =>
-      !!repo &&
-      repo.lifecycle_state === 'publish' &&
-      (repo.rag_drain_active === true || !!(repo.rag_ingestion && repo.rag_ingestion.status === 'draining')),
-    // The REAL pure predicate (no copy to drift) — FrontmatterPanel's #932
-    // marker computes from it.
-    isLabelsStale: jest.requireActual('@/services/okfRepoOps').isLabelsStale,
     // Subject Areas load from the Knowledge Hierarchy — canned for the
     // dashboard mount (no network in jsdom).
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }])
-  };
-  return { __esModule: true, default: impl, ...impl };
-});
+  })
+);
+
+// The dialog-opening paths reach three network-capable services the suite
+// does not mock otherwise (bisection, #2718: the service hierarchy read from
+// the RepoEditor grid, the concept reads behind the editor panes, and the
+// frontmatter reads behind the store's dynamic import — together they were
+// ~15 real localhost XHR attempts per run, each logged by jsdom as an
+// AggregateError, and a machine listening on the target port would have
+// ANSWERED them). Mocked default: the mounted flows render their empty
+// states and nothing leaves the process.
+jest.mock('@/services/serviceTreeService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService()
+);
+jest.mock('@/services/conceptService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/frontmatterService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService()
+);
 
 const okfRepoOps = require('@/services/okfRepoOps').default;
 const repoOkfService = require('@/services/repoOkfService').default;

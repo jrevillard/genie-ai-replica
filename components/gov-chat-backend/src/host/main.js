@@ -435,10 +435,37 @@ function createApp({ services = {} } = {}) {
     try {
       const now = new Date();
       const formattedDate = now.toISOString().replace('T', ' ').substring(0, 19);
+      // The translation backend's supervisor state (#2842): a CPU worker that
+      // hit the re-spawn bound stays unavailable until the process restarts,
+      // and that fact must be observable here, not only in the log. The
+      // injected service may be absent (the route is static and answers
+      // before initialization): then every field is reported as not known.
+      let translation;
+      try {
+        const info = services.translationService?.getBackendInfo?.() ?? {};
+        // Normalized to null, not omitted: the backends report different
+        // field sets (the GPU one has no worker supervisor), and an absent
+        // key reads as "fine" while null reads as "not reported".
+        translation = {
+          backend: info.type ?? null,
+          initialized: info.initialized ?? null,
+          workerReady: info.workerReady ?? null,
+          respawnAttempts: info.respawnAttempts ?? null,
+          gaveUp: info.gaveUp ?? null
+        };
+      } catch (infoError) {
+        // The endpoint is public: the detail stays in the log, the caller
+        // gets a fixed marker.
+        logger.warn('Translation backend info unavailable', {
+          error: String(infoError?.message ?? infoError)
+        });
+        translation = { error: 'unavailable' };
+      }
       res.json({
         status: 'ok',
         serverTime: formattedDate,
-        uptime: Math.floor(process.uptime()) + ' seconds'
+        uptime: Math.floor(process.uptime()) + ' seconds',
+        translation
       });
     } catch (error) {
       logger.error('Health check endpoint error:', {
@@ -524,13 +551,25 @@ function createApp({ services = {} } = {}) {
     // Typed errors with an explicit `body` (e.g. VlUnavailableError)
     // forward that body verbatim so the route layer's contract shape
     // reaches the client — `{error, message}` instead of just `{message}`.
+    // The body is the error AUTHOR's own client-facing contract (every
+    // current author — the VictoriaLogs typed trio — writes fixed prose), so
+    // it is not masked here; the unvouched arm below is.
     if (err.statusCode) {
       if (err.body && typeof err.body === 'object') {
         return res.status(err.statusCode).json(err.body);
       }
-      return res.status(err.statusCode).json({ message: err.message });
+      // A 4xx message is the typed client contract (AppError's own
+      // sentences). A 5xx-carrying fault is an UNEXPECTED internal fault (a
+      // driver, transport or upstream error wrapped with a status): its raw
+      // text can name internal hosts, ports and query text, so it stays in
+      // the log line above and the client gets the fixed sentence — the same
+      // masking the untyped arm applies (#2964). The status itself is kept:
+      // it is the outage family a monitor reads, and it is not text.
+      if (err.statusCode < 500) {
+        return res.status(err.statusCode).json({ message: err.message });
+      }
     }
-    res.status(500).json({
+    res.status(err.statusCode || 500).json({
       message: 'An unexpected error occurred',
       error: process.env.NODE_ENV === 'development' ? err.message : undefined
     });

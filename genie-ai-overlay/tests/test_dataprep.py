@@ -10,6 +10,7 @@ utility methods with fully mocked ArangoDB, LangChain, aiohttp, and OpenAI deps.
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -1379,6 +1380,33 @@ class TestDataprepInputTooLong:
         assert _is_vllm_input_overflow(exc) is True
 
     @pytest.mark.asyncio
+    async def test_overflow_matcher_survives_a_marker_wrapped_across_lines(self):
+        """Unit-level: the aggregated body may wrap a marker phrase across
+        lines — a newline inside 'context length' must not evade the matcher
+        while the embed-cap classifier one consumer over catches the same
+        body. The haystack is normalized at the aggregation point, so every
+        marker consumer sees the same single-line text."""
+
+        class _WrappedBodyError(Exception):
+            """str() carries only the status phrase; the body lives on
+            .response.text, wrapped across lines mid-marker."""
+
+            def __init__(self, body_text):
+                self.response = type("Resp", (), {"text": body_text})()
+
+            def __str__(self):
+                return "Error code: 400"
+
+        from dataprep.genieai_dataprep_arangodb import _is_vllm_input_overflow
+
+        exc = _WrappedBodyError(
+            "This model's maximum context\nlength is 65536 tokens. However, you\n"
+            "requested 160 output tokens and your prompt contains at least\n65437 input tokens."
+        )
+        assert "context\nlength" in exc.response.text  # the wrap is real
+        assert _is_vllm_input_overflow(exc) is True
+
+    @pytest.mark.asyncio
     async def test_overflow_message_helper_skips_overbroad_string_too_long(self):
         """Unit-level: 'string too long' is overbroad per reviewer Finding 5
         (fires on tool_calls[id] oversize, not just context overflow). It is NOT
@@ -1565,6 +1593,65 @@ class TestLabelWithEmbedding:
             dp._label_with_embedding(["chunk"], ["A"])
 
         dp._initialize_embeddings.assert_called_once()
+
+    def test_over_ceiling_labels_truncated_for_the_embed_input_only(self):
+        # #2848: the label vocabulary rides embed_documents like every other
+        # embed input — a payload-supplied file_label over the embed window
+        # ceiling would 422 the whole file out of a path with no classifier.
+        # The EMBED input is truncated head-kept; label SELECTION keeps the
+        # full text.
+        dp = create_dataprep()
+        long_label = "L" * 600 + "TAIL"
+        captured = {}
+
+        embeddings = MagicMock()
+
+        def capture_embed_documents(labels):
+            captured["labels"] = list(labels)
+            return [[1.0, 0.0] for _ in labels]
+
+        embeddings.embed_documents.side_effect = capture_embed_documents
+        embeddings.embed_query.return_value = [0.9, 0.1]
+        dp.embeddings = embeddings
+
+        ceiling = (512 - dp_module.EMBED_INPUT_MARGIN) * dp_module.EMBED_CHARS_PER_TOKEN
+        with (
+            patch.object(dp_module, "resolve_embed_window", return_value=512),
+            patch.object(dp_module, "EMBEDDING_LABEL_THRESHOLD", 0.5),
+            patch.object(dp_module, "dot", return_value=0.95),
+            patch.object(dp_module, "norm", return_value=1.0),
+        ):
+            result = dp._label_with_embedding(["chunk"], [long_label, "Short"])
+
+        assert captured["labels"][0] == "L" * ceiling  # embed input truncated
+        assert captured["labels"][1] == "Short"  # under the ceiling untouched
+        assert long_label in result[0]["labels"]  # selection keeps the FULL text
+
+    def test_labels_pass_through_when_window_unknown(self):
+        # The kick gate refuses unknown windows at ingest; the label path
+        # must not guess a cap on a mid-pass discovery loss.
+        dp = create_dataprep()
+        captured = {}
+
+        embeddings = MagicMock()
+
+        def capture_embed_documents(labels):
+            captured["labels"] = list(labels)
+            return [[1.0, 0.0] for _ in labels]
+
+        embeddings.embed_documents.side_effect = capture_embed_documents
+        embeddings.embed_query.return_value = [0.9, 0.1]
+        dp.embeddings = embeddings
+
+        with (
+            patch.object(dp_module, "resolve_embed_window", return_value=None),
+            patch.object(dp_module, "EMBEDDING_LABEL_THRESHOLD", 0.5),
+            patch.object(dp_module, "dot", return_value=0.95),
+            patch.object(dp_module, "norm", return_value=1.0),
+        ):
+            dp._label_with_embedding(["chunk"], ["L" * 600])
+
+        assert captured["labels"] == ["L" * 600]
 
 
 # ---------------------------------------------------------------------------
@@ -3441,7 +3528,9 @@ def _scaffold():
     return dp_module._doc_context_scaffold_chars(create_mock_ingest_input())
 
 
-def _model_endpoint(monkeypatch, window=65536, endpoint="http://gpu-test", dead=False, model_id="test-model"):
+def _model_endpoint(
+    monkeypatch, window=65536, endpoint="http://gpu-test", dead=False, model_id="test-model", entries=None
+):
     """Aim dataprep's window discovery at a fake /v1/models endpoint.
 
     Same seam the chatqna window tests use: the real core.model_cache runs
@@ -3467,9 +3556,11 @@ def _model_endpoint(monkeypatch, window=65536, endpoint="http://gpu-test", dead=
         monkeypatch.setattr("httpx.get", _raise)
         return endpoint
 
-    entry = {"id": model_id} if window is None else {"id": model_id, "max_model_len": window}
+    if entries is None:
+        entry = {"id": model_id} if window is None else {"id": model_id, "max_model_len": window}
+        entries = [entry]
     resp = MagicMock()
-    resp.json.return_value = {"data": [entry]}
+    resp.json.return_value = {"data": entries}
 
     def _fake_get(_url, **_kwargs):
         return resp
@@ -3694,11 +3785,83 @@ class TestContextualRetrieval:
         raw-chunk fallback). The disagreement is surfaced."""
         monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 65536)
         endpoint = _model_endpoint(monkeypatch, 2048)  # the endpoint serves 2048
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
         dp_module.logger.warning.reset_mock()
         window, _ = dp_module._serving_model_window(endpoint)
         assert window == 65536
         warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
         assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w for w in warnings)
+
+    def test_override_mismatch_is_judged_against_the_named_model_window(self, monkeypatch):
+        """#2883: with DATAPREP_MAX_MODEL_LEN set and a model named, the
+        mismatch warning compares the override against THAT model's own
+        window — not the first-listed entry's. An override matching the
+        named model's window is CORRECT and must not be flagged (the
+        first-listed comparison warned about a correct override and could
+        hide a real one); one disagreeing with it is flagged, naming the
+        model the comparison used."""
+        endpoint = _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 2048},
+                {"id": "contextual-model", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 65536)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="contextual-model")
+        assert window == 65536
+        assert dp_module.logger.warning.call_args_list == []
+
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 4096)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="contextual-model")
+        assert window == 4096
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("DATAPREP_MAX_MODEL_LEN" in w and "contextual-model" in w and "4096" in w for w in warnings)
+
+    def test_override_mismatch_falls_back_to_the_first_listed_window(self, monkeypatch):
+        """#2883: when the named model's own lookup has no answer (the name
+        is unlisted), the comparison falls back to the first-listed entry's
+        window — the only comparison there is — and the warning says the
+        first-listed window is what it used."""
+        endpoint = _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 2048},
+                {"id": "contextual-model", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 4096)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="unlisted-model")
+        assert window == 4096
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w and "first-listed" in w for w in warnings)
+
+    def test_override_mismatch_names_an_ambiguous_model_as_ambiguous(self, monkeypatch):
+        """An ambiguous named model (its base name fits several ids) decided
+        the comparison by coin flip — the resolver's contract says the
+        consumer must SAY so, and the mismatch warning must not present the
+        first-listed window as confirmed truth ("align the override" would
+        align with a window nobody confirmed)."""
+        endpoint = _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "org-a/granite", "max_model_len": 2048},
+                {"id": "org-b/granite", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 4096)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="granite")
+        assert window == 4096
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w and "ambiguous" in w for w in warnings)
 
     def test_unknown_window_falls_back_to_the_smallest_profile(self, monkeypatch):
         """Fails closed: defaulting high would size for hardware nobody runs.
@@ -3765,6 +3928,118 @@ class TestContextualRetrieval:
         monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "test-model")
         dp_module.logger.warning.reset_mock()
         dp_module._build_vllm_client_and_window()
+        assert dp_module.logger.warning.call_args_list == []
+
+    def test_named_contextual_model_window_is_discovered_when_listed(self, monkeypatch):
+        """#1202: a multi-model endpoint lists several entries; the window must
+        be the one DATAPREP_CONTEXTUAL_MODEL actually serves — even when it is
+        not the entry the payload lists first — and no mismatch alarm fires
+        (the window IS that model's own)."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 2048},
+                {"id": "contextual-model", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 65536
+        assert dp_module.logger.warning.call_args_list == []
+
+    def test_an_ambiguous_named_model_alarms_at_the_consumer(self, monkeypatch):
+        """The named model's base name fits several ids ("org-a/granite",
+        "org-b/granite"): the window served is the first-listed one, and the
+        guard must say so — the base-name tolerance it applies to a normal
+        alias would hide a coin flip between two models whose windows differ
+        by 32x (the contexts would be sized for the wrong one and every
+        request rejected)."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "org-a/granite", "max_model_len": 2048},
+                {"id": "org-b/granite", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "granite")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 2048
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("granite" in w for w in warnings), warnings
+
+    def test_a_nonfirst_named_model_with_an_identical_window_does_not_alarm(self, monkeypatch):
+        """A named contextual model listed after the first entry whose window
+        VALUE equals the first entry's: the window it is served IS its own
+        (resolved from its entry, not from the first-listed one) — warning
+        "the discovered window may not be the one your model serves" would be
+        factually false. The tier source, not a value comparison, decides."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 4096},
+                {"id": "contextual-model", "max_model_len": 4096},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 4096
+        assert dp_module.logger.warning.call_args_list == []
+
+    def test_the_named_model_read_adds_no_model_id_lookup(self, monkeypatch):
+        """The name the generation requests carry is read from the env only:
+        with no DATAPREP_CONTEXTUAL_MODEL and no VLLM_MODEL_ID, the generation
+        names the first-listed model anyway — the one plain discovery answers
+        for — so a model-id read here would add an un-negatively-cached probe
+        per client build on a down endpoint (#1127's territory). One client
+        build costs exactly ONE model-id lookup: the client build's own."""
+        _model_endpoint(monkeypatch, dead=True)
+        monkeypatch.delenv("VLLM_MODEL_ID", raising=False)
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "")
+        import core.model_cache as core_mc
+        from core.model_cache import ModelDiscoveryError
+
+        reads = {"n": 0}
+
+        def _counting_get_model_id(*_args, **_kwargs):
+            reads["n"] += 1
+            return None  # a probe with no answer: require_model_id raises
+
+        monkeypatch.setattr(core_mc, "get_model_id", _counting_get_model_id)
+        dp_module.logger.warning.reset_mock()
+        with pytest.raises(ModelDiscoveryError):
+            dp_module._build_vllm_client_and_window()
+        assert reads["n"] == 1, reads["n"]
+
+    def test_the_unlisted_model_warning_ships_once_per_ingest(self, monkeypatch, caplog):
+        """DATAPREP_CONTEXTUAL_MODEL names a model the payload does not list:
+        the per-model fallback warns once (core.model_cache) plus the mismatch
+        alarm — not the same 'does not list' line twice, which is exactly the
+        volume that trains operators to skip log lines."""
+        _model_endpoint(monkeypatch, 65536)
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "other-model")
+        dp_module.logger.warning.reset_mock()
+        with caplog.at_level(logging.WARNING, logger="core.model_cache"):
+            dp_module._build_vllm_client_and_window()
+        does_not_list = [r for r in caplog.records if "does not list" in r.getMessage()]
+        assert len(does_not_list) == 1, [r.getMessage() for r in does_not_list]
+
+    def test_named_contextual_model_listed_first_is_still_served_from_the_map(self, monkeypatch):
+        """The no-alarm case now rides the same per-model lookup: the named
+        model's window comes from the entry map, not from name comparison."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "contextual-model", "max_model_len": 16384},
+                {"id": "other-model", "max_model_len": 2048},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 16384
         assert dp_module.logger.warning.call_args_list == []
 
     @pytest.mark.asyncio

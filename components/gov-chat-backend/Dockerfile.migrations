@@ -2,7 +2,24 @@ FROM node:22-alpine
 WORKDIR /app
 COPY components/gov-chat-backend/scripts/migrations ./scripts/migrations
 COPY components/gov-chat-backend/scripts/migrations/run-migrations.js .
-RUN npm install arangojs dotenv
+# The agent run store's provisioning (ADR-017 D2): a one-shot entry of its
+# own (scripts/run-store/000-provision-agent-store.js + manifest.json),
+# run by the same image from a second container/Job.
+COPY components/gov-chat-backend/scripts/run-store ./scripts/run-store
+# The per-service Arango users (#2457): one provisioner + its manifest + the
+# DDL modules, run by this image from a third one-shot (scripts/provision).
+COPY components/gov-chat-backend/scripts/provision ./scripts/provision
+# Pinned, not floating: a bare `npm install arangojs dotenv` resolves whatever
+# the registry serves at build time, so the migration runner could change under
+# a rebuild with no diff anywhere (and the layer caches until the line itself
+# changes). The two DIRECT dependencies are pinned to the EXACT versions the
+# backend's own lockfile resolves (components/gov-chat-backend/package-lock.json)
+# — a major-only pin (arangojs@8) resolves whatever 8.x the registry serves,
+# which is not what the lockfile pins. The image carries no lockfile of its
+# own, so their TRANSITIVE tree still resolves at build time: the runner is
+# pinned, not bit-reproducible. Bump the pins together with the backend's
+# lockfile.
+RUN npm install --no-save arangojs@8.8.1 dotenv@16.6.1
 
 # Non-root (#1227): the runner only reads its own files and talks to
 # ArangoDB over the network — no writable path, no privileged port.

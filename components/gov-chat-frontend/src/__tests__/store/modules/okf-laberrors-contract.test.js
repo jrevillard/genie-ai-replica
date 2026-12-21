@@ -26,7 +26,7 @@ const { deepGet } = require('../../helpers/i18nKeys');
 //      its EXACT size (the old >=20 floor could not trip on one dropped
 //      key).
 //
-// localeConsistency keeps the OTHER 13 locales key-identical to en, so
+// localeConsistency keeps the OTHER 11 locales key-identical to en, so
 // owning en's side owns all locales.
 
 const fs = require('node:fs');
@@ -93,7 +93,7 @@ describe('okf.labErrors.* message contract (G1 — the store keys have a mutatio
     // number DELIBERATELY when a new labErrors key is authored (or delete
     // one here in the same change as its last emission site); the per-key
     // assertions below print the whole set when it drifts.
-    expect(usedKeys.length).toBe(21);
+    expect(usedKeys.length).toBe(30);
   });
 
   test.each(usedKeys)('%s exists in the shipped en catalogue as a non-empty string', (key) => {
@@ -111,5 +111,54 @@ describe('okf.labErrors.* message contract (G1 — the store keys have a mutatio
   test('a non-labErrors message (server reason) passes through verbatim', () => {
     const serverReason = 'vLLM upstream overloaded (503)';
     expect(translateLabError(serverReason, () => 'TRANSLATOR MUST NOT BE CALLED')).toBe(serverReason);
+  });
+
+  // #2843 — the walk above owns the keys that ARE authored; it cannot see a
+  // wait.fail producer that authors NO key (a raw English fallback literal
+  // falls outside `okf.labErrors.*`). This scan pins the CLASS: every
+  // wait.fail argument in the store must carry no string literal at all
+  // (identifiers only: `err.message`, `LAB_ERROR_KEYS.x`, `out.message`) or
+  // only literals that ARE okf.labErrors.* keys. A future producer reverting to a
+  // literal — or a new one written with one — lands here, not silently on
+  // the overlay. The site count is pinned for the same reason as the key
+  // set above: a scan over zero sites proves nothing.
+  test('every wait.fail argument in the store authors a key or passes an identifier, never an English literal', () => {
+    const src = fs.readFileSync(path.join(SRC_ROOT, 'store', 'modules', 'okf.js'), 'utf8');
+    const offenders = [];
+    let sites = 0;
+    const re = /wait\.fail\(/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      sites++;
+      let depth = 1;
+      let i = m.index + m[0].length;
+      const start = i;
+      while (i < src.length && depth > 0) {
+        if (src[i] === '(') depth++;
+        else if (src[i] === ')') depth--;
+        i++;
+      }
+      const arg = src.slice(start, i - 1);
+      // The overlay resolves only the okf.labErrors. prefix (this file's
+      // header), and keys must be STATIC literals: a backtick in the
+      // argument is a computed form the scan cannot own — flagged like the
+      // template-literal detector above, not parsed.
+      for (const lit of arg.match(/'[^']*'|"[^"]*"/g) || []) {
+        if (!lit.slice(1, -1).startsWith('okf.labErrors.')) {
+          offenders.push({
+            line: src.slice(0, m.index).split('\n').length,
+            literal: lit
+          });
+        }
+      }
+      if (arg.includes('`')) {
+        offenders.push({
+          line: src.slice(0, m.index).split('\n').length,
+          literal: '<template literal>'
+        });
+      }
+    }
+    expect(sites).toBe(12);
+    expect(offenders).toEqual([]);
   });
 });

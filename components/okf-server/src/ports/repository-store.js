@@ -125,8 +125,4 @@ const PORT_MEMBERS = [
   'appendLedgerRows'
 ];
 
-/** The deps mini-contract (not the port's own members): what the
- * composition root must inject beside the getDb. */
-const DEPS_MEMBERS = ['ensureTreeIndex'];
-
-module.exports = { PORT_MEMBERS, DEPS_MEMBERS };
+module.exports = { PORT_MEMBERS };

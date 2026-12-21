@@ -55,6 +55,16 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
+      {{- /* The stop grace: how long kubelet waits between SIGTERM and
+      SIGKILL. The agent tier sizes it to ONE TURN (ADR-018: a French
+      turn held its admission slot 47 s against the 30 s default, so a
+      rollout would kill a mid-turn pod); every other service leaves it
+      unset and gets the kubelet default. The gate reads PRESENCE, not
+      truthiness — an explicit 0 means "no grace" and is a legal value
+      (the same falsy-0 trap the PDB generator's comment documents). */}}
+      {{- if and (hasKey $svc "terminationGracePeriodSeconds") (not (kindIs "invalid" (index $svc "terminationGracePeriodSeconds"))) }}
+      terminationGracePeriodSeconds: {{ index $svc "terminationGracePeriodSeconds" }}
+      {{- end }}
       # Pod-level securityContext: seccompProfile is part of the
       # `restricted` profile the services opt into (the namespace itself
       # enforces `baseline` — see _model-deployment.tpl for why it cannot
@@ -84,6 +94,43 @@ spec:
       volumes:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- /* The pod spread constraint (a per-service knob): a tier that
+      runs several replicas declares it so the replicas land on DIFFERENT
+      nodes — without it, a second replica buys nothing against a node
+      loss. Absent for every other service (the knob is optional, and the
+      render is byte-identical when it is).
+      The release labels are MERGED into whatever label selector the
+      constraint carries — an ABSENT one, an explicitly null one, or a
+      partial one is completed with them. Upstream resolves a nil selector
+      to labels.Nothing(), which matches NO pods: such a constraint counts
+      nothing and never binds. And a constraint that does not carry the
+      release's labels would count pods this workload does not own — on a
+      multi-release cluster another release's pods would be spread against
+      this workload's disruption budget. An operator who names extra labels
+      narrows the constraint; nobody can empty it. */}}
+      {{- with $svc.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- $spreadLabels := dict
+            "app.kubernetes.io/name" (include "genieai-common.name" $ctx)
+            "app.kubernetes.io/instance" $ctx.Release.Name
+            "app.kubernetes.io/component" $component
+        -}}
+        {{- $filled := list -}}
+        {{- range . -}}
+        {{- $own := deepCopy (.labelSelector | default dict) -}}
+        {{- /* `merge` and a deepCopy of the destination: sprig's merge
+            functions mutate their first argument in place, and $spreadLabels
+            outlives this loop iteration — without the copy, a constraint
+            whose operator labels override a release label would leak that
+            override into every LATER constraint's selector. `merge` (not
+            `mergeOverwrite`) keeps the RELEASE labels authoritative on a
+            conflict: the operator narrows, never empties. */}}
+        {{- $match := merge (deepCopy $spreadLabels) ($own.matchLabels | default dict) -}}
+        {{- $_ := set $own "matchLabels" $match -}}
+        {{- $filled = append $filled (merge (omit (deepCopy .) "labelSelector") (dict "labelSelector" $own)) -}}
+        {{- end -}}
+        {{- toYaml $filled | nindent 8 }}
+      {{- end }}
       {{- with $global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -99,8 +146,22 @@ spec:
       {{- /* The pull policy judges MUTABILITY, and the variant suffix must
       not change it: "main-slim" is as mutable as "main", "v2.1.0-slim" as
       immutable as "v2.1.0". The policy therefore reads the BASE tag. */}}
+      {{- /* The strip tries EACH tier's suffix straight from the values
+      (the OPEA tier's knob, then the agent tier's — the same paths the
+      tier helpers compose FROM, so one channel carries the value):
+      imageTagBase strips only when the tag actually carries it, so a
+      service never carries both and a tier at "" changes nothing. A
+      third variant tier costs one symmetric line here and its own
+      composition helper — nothing else. The values.schema enums keep
+      the two vocabularies tail-disjoint: a custom suffix that is a
+      TAIL of the other tier's (opea "-agents" inside agent
+      "-deep-agents") would let the first strip eat the second's tail
+      and flip the pull policy. */}}
       {{- $opeaVals := $ctx.Values.opea | default dict }}
       {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
+      {{- $agentVals := $ctx.Values.agent | default dict }}
+      {{- $agentRuntime := index $agentVals "runtime" | default dict }}
+      {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $baseTag "suffix" (index $agentRuntime "imageTagSuffix" | default "")) }}
       containers:
         - name: {{ $objectName }}
           image: {{- if $registry }} {{ $registry }}/{{ $svc.image.repository }}{{ else }} {{ $svc.image.repository }}{{ end }}:{{ $imgTag }}
@@ -179,17 +240,22 @@ spec:
           clearable block follows — a bare $svc.probes.readiness crashed
           the render with a nil-pointer error instead. */ -}}
           {{- $probes := $svc.probes | default dict -}}
+          {{- /* The 5 s default is applied HERE, once, for every service the
+          factory renders: the Kubernetes default timeout is 1 s and a
+          loaded node kills a pod whose probe needed longer. A probe that
+          carries its own timeoutSeconds keeps it (sprig merge keeps the
+          destination's non-empty values). */ -}}
           {{- with $probes.readiness }}
           readinessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- toYaml (merge (dict "timeoutSeconds" 5) .) | nindent 12 }}
           {{- end }}
           {{- with $probes.liveness }}
           livenessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- toYaml (merge (dict "timeoutSeconds" 5) .) | nindent 12 }}
           {{- end }}
           {{- with $probes.startup }}
           startupProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- toYaml (merge (dict "timeoutSeconds" 5) .) | nindent 12 }}
           {{- end }}
 {{- end -}}
 
@@ -197,15 +263,37 @@ spec:
 genieai-umbrella.imagePullPolicy — the pull policy for a service image.
 Takes `{"tag": <tag>, "pullPolicy": <override or nil>}`.
 
-A mutable branch tag moves under its own name, and IfNotPresent keeps
-serving whatever digest the first deploy cached — a green reconcile over
-stale code. So the default follows the tag: `main`, `latest` and
-`stable*` are Always; a pinned tag (a version, a SHA) is IfNotPresent.
-An explicit per-service `image.pullPolicy` (or the global one) wins over
-both.
+A tag that moves under its own name — a branch tag, a sha-suffixed branch
+tag, `main`, `latest`, `stable*` — keeps serving whatever digest the first
+deploy cached when it pulls IfNotPresent: a green reconcile over stale
+code. Measured on the shared venue: the branch tag
+`feat-agentic-foundations-prd` is floating, and both the agent image and
+the run-store migration hook Job ran STALE digests — the migration
+provisioned an OLD manifest, succeeded, and was deleted by its
+hook-succeeded policy, and the agent then refused every run.
+
+So the default follows the tag the other way round from a name
+allow-list: ONLY a RELEASE VERSION names one build, and everything else
+is mutable. A release version is `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`,
+each optionally prefixed with `v` and followed by a `-prerelease` /
+`+build` suffix — `2.1.0`, `v2.1.0-rc.1`, `1.3` and `7.2-alpine` are
+pinned (IfNotPresent); `main`, `latest`, `stable-debian`, a branch tag
+and a sha-suffixed branch tag are not (Always).
+
+The TWO-component half is load-bearing, not a nicety. The third-party
+images carry their own version axis — the translation image is pinned
+`1.3`, redis `7.2-alpine` — and those call sites hand the helper only the
+global pullPolicy, so a rule that read them as mutable flipped them to
+Always with no per-image way back except flipping every image. On a
+mirrored, air-gapped or rate-limited registry (Docker Hub answers an
+anonymous client with 100 pulls per 6 h) the cached digest used to be
+enough; re-pulling a PINNED third-party image on every pod start is a
+regression, not a fix. The root cause this rule fixes is the GENIE.AI
+floating branch tags, which are not versions. An explicit per-service
+`image.pullPolicy` (or the global one) still wins over both.
 */}}
 {{- define "genieai-umbrella.imagePullPolicy" -}}
 {{- $tag := .tag | default "latest" -}}
-{{- $mutable := or (eq $tag "main") (eq $tag "latest") (hasPrefix "stable" $tag) -}}
-{{- .pullPolicy | default (ternary "Always" "IfNotPresent" $mutable) -}}
+{{- $release := regexMatch "^v?[0-9]+([.][0-9]+){1,2}([-+].*)?$" $tag -}}
+{{- .pullPolicy | default (ternary "IfNotPresent" "Always" $release) -}}
 {{- end -}}

@@ -146,17 +146,129 @@
                  first streaming frame; sources, actions and the confidence block
                  render inside it below the bubble. -->
             <div v-if="msg.sender === 'bot'" class="answer-card" data-testid="answer-card">
+              <!-- The agent activity line: the transient "what
+                   the agent is doing" status, the card's first child. It
+                   exists only between the turn's first agent_activity frame
+                   and its first chunk (the store latches it shut at the
+                   chunk), and only on the turn in flight (msg.isStreaming —
+                   the state is module-level, so the gate keeps older answer
+                   cards from repeating the live region); the states run
+                   running/completed/failed, failed in the warning family.
+                   Non-interactive, decorative marker, the state carried by
+                   the word in every locale. -->
+              <div
+                v-if="msg.isStreaming && agentActivity.visible"
+                class="agent-activity"
+                :class="`agent-activity--${agentActivity.status}`"
+                role="status"
+                aria-live="polite"
+                data-testid="agent-activity-line"
+              >
+                <div class="agent-activity__row" :data-testid="agentActivityOpHandle">
+                  <span class="agent-activity__marker" aria-hidden="true">
+                    <DsSpinner v-if="agentActivity.status === 'running'" size="sm" />
+                    <span v-else-if="agentActivity.status === 'completed'" class="agent-activity__dot"></span>
+                    <AlertTriangle v-else :size="14" aria-hidden="true" />
+                  </span>
+                  <span class="agent-activity__label">{{ agentActivityLabel }}</span>
+                </div>
+              </div>
+              <!-- The agent pause card: the turn asked for a human decision.
+                   It renders from the LIVE agent_pause frame — the state rides
+                   the streaming message and never persists (a reload loses the
+                   card by design; the pause lives on the queries record, and
+                   the endpoint stays valid). Each item shows its LABEL as the
+                   primary text — the bounded argument summary may sit under it
+                   as secondary text, never as the label. Approval kinds get
+                   approve/decline; input kinds get one button per option. -->
+              <div v-if="msg.agentPause" class="agent-pause" data-testid="agent-pause-card" role="group">
+                <div class="agent-pause__title">
+                  {{ translate('chatbot.agentPause.title', 'Your decision is needed') }}
+                </div>
+                <ul class="agent-pause__items">
+                  <li
+                    v-for="(item, pi) in msg.agentPause.items"
+                    :key="pi"
+                    class="agent-pause__item"
+                    :data-testid="`agent-pause-item-${pi}`"
+                  >
+                    <span class="agent-pause__item-label">{{ item.label }}</span>
+                    <span v-if="item.argument_summary" class="agent-pause__item-summary">{{
+                      item.argument_summary
+                    }}</span>
+                  </li>
+                </ul>
+                <div class="agent-pause__actions">
+                  <template v-if="msg.agentPause.kind === 'approval'">
+                    <DsButton
+                      variant="primary"
+                      small
+                      data-testid="agent-pause-approve"
+                      :disabled="!agentPauseDecidable(msg)"
+                      @click="decidePause(msg, { approve: true })"
+                    >
+                      {{ translate('chatbot.agentPause.approve', 'Approve') }}
+                    </DsButton>
+                    <DsButton
+                      variant="secondary"
+                      small
+                      data-testid="agent-pause-decline"
+                      :disabled="!agentPauseDecidable(msg)"
+                      @click="decidePause(msg, { approve: false })"
+                    >
+                      {{ translate('chatbot.agentPause.decline', 'Decline') }}
+                    </DsButton>
+                  </template>
+                  <template v-else>
+                    <DsButton
+                      v-for="(option, oi) in msg.agentPause.options"
+                      :key="oi"
+                      variant="secondary"
+                      small
+                      :data-testid="'agent-pause-option-' + oi"
+                      :disabled="!agentPauseDecidable(msg)"
+                      @click="decidePause(msg, { chosen_option: option })"
+                    >
+                      {{ option }}
+                    </DsButton>
+                  </template>
+                </div>
+                <!-- A refusal the endpoint wrote a reason for (410 expired,
+                     404 foreign turn): the reason renders HERE, on the card
+                     — the card stays (the retry IS the card), the question
+                     level Retry affordance is never armed for a decision
+                     refusal. -->
+                <div
+                  v-if="msg.agentPause.refusal"
+                  class="agent-pause__refusal"
+                  data-testid="agent-pause-refusal"
+                  role="alert"
+                >
+                  {{ msg.agentPause.refusal }}
+                </div>
+              </div>
               <div v-if="msg.isError" class="answer-error" data-testid="answer-error">
                 <AlertTriangle :size="16" aria-hidden="true" />
-                <span>{{ translate('chatbot.errorUnableToComplete', 'Unable to complete the response.') }}</span>
-                <button type="button" class="answer-retry" data-testid="answer-retry" @click="retryAnswer(index)">
+                <span>{{
+                  translate(
+                    isUnsupportedLanguageError(msg) ? 'chatbot.unsupportedLanguage' : 'chatbot.errorUnableToComplete',
+                    'Unable to complete the response.'
+                  )
+                }}</span>
+                <button
+                  v-if="!isUnsupportedLanguageError(msg)"
+                  type="button"
+                  class="answer-retry"
+                  data-testid="answer-retry"
+                  @click="retryAnswer(index)"
+                >
                   <RotateCcw :size="14" aria-hidden="true" />
                   <span>{{ translate('chatbot.retry', 'Retry') }}</span>
                 </button>
               </div>
-              <div v-else class="message-bubble" data-testid="message-bubble-bot">
+              <div v-if="!msg.isError && !msg.agentPause" class="message-bubble" data-testid="message-bubble-bot">
                 <div
-                  v-if="msg.isStreaming && !msg.content"
+                  v-if="msg.isStreaming && !msg.content && !agentActivity.visible"
                   class="streaming-indicator"
                   data-testid="streaming-indicator"
                 >
@@ -188,7 +300,7 @@
                     <button
                       type="button"
                       class="answer-source-card"
-                      :data-testid="`answer-source-card-${di}`"
+                      :data-testid="`answer-source-card-${sourceKind(d)}-${di}`"
                       @click="openSourceDocument(d)"
                     >
                       <span class="file-type-badge" :data-tone="fileBadge(d).tone">{{ fileBadge(d).label }}</span>
@@ -240,11 +352,13 @@
                         </button>
                       </template>
                     </div>
-                    <!-- W9 (concept tree browse): the browse affordance on a
-                         WORKING okf-concept card (repo identity present) — a
-                         sibling of the card button, never nested inside it.
-                         No repo identity (pre-CAP-1 row) or a legacy
-                         document: no affordance, no dead entry. -->
+                    <!-- W9 (concept tree browse): the browse affordance on an
+                         okf-concept card that names its concept — a sibling
+                         of the card button, never nested inside it. A
+                         repo-less row (pre-CAP-1) resolves its repository
+                         live at the click (#2184); a legacy document, a row
+                         without a concept id and a row the store settled as
+                         unavailable get no affordance, no dead entry. -->
                     <div v-if="canBrowseSource(d)" class="answer-source-browse">
                       <button
                         type="button"
@@ -259,12 +373,72 @@
                   </template>
                 </div>
               </div>
-              <!-- Not grounded: the answer came from the LLM's own knowledge, not library documents -->
-              <div v-if="msg.isGrounded === false" class="answer-warning" data-testid="answer-warning" role="note">
+              <!-- Not grounded: the answer came from the LLM's own knowledge, not library documents.
+                   One guard: `unverified` (verification could not run) is NOT the
+                   ungrounded claim — it renders the neutral note below instead. Legacy metadata
+                   carries no grounding_status, so the legacy warning is untouched. -->
+              <div
+                v-if="msg.isGrounded === false && msg.metadata?.grounding_status !== 'unverified'"
+                class="answer-warning"
+                data-testid="answer-warning"
+                role="note"
+              >
                 <AlertTriangle :size="15" aria-hidden="true" />
                 <span>{{
                   translate('chatbot.aiGeneratedNoDocs', 'AI-generated — not based on library documents')
                 }}</span>
+              </div>
+              <!-- The verdict truth table, answer level. Unverified splits in
+                   two (#2363): the mechanical insufficiency pair renders the
+                   dedicated no-evidence caption (nothing was drafted from
+                   evidence — verification never applied); the remaining
+                   unverified shapes render the neutral note (the verification
+                   pipeline could not run — never the ungrounded warning's
+                   claim). Grounded AND a translation delivered: the scope
+                   caption — the verdict certifies the source-language answer,
+                   not the translation. -->
+              <div
+                v-if="answerInsufficient(msg)"
+                class="answer-note"
+                data-testid="answer-insufficiency-note"
+                role="note"
+              >
+                <Info :size="15" aria-hidden="true" />
+                <span>
+                  {{
+                    translate(
+                      'chatbot.agentActivity.verificationNotApplicable',
+                      'No evidence-based answer was drafted — verification not applicable.'
+                    )
+                  }}
+                </span>
+              </div>
+              <div v-if="answerUnverified(msg)" class="answer-note" data-testid="answer-verification-note" role="note">
+                <Info :size="15" aria-hidden="true" />
+                <span>
+                  {{
+                    translate(
+                      'chatbot.agentActivity.verificationUnavailable',
+                      'Verification unavailable — the answer could not be checked against the sources.'
+                    )
+                  }}
+                </span>
+              </div>
+              <div
+                v-if="answerTranslationScoped(msg)"
+                class="answer-note"
+                data-testid="answer-translation-scope"
+                role="note"
+              >
+                <Languages :size="15" aria-hidden="true" />
+                <span>
+                  {{
+                    translate(
+                      'chatbot.agentActivity.verificationTranslationScope',
+                      'The verification covered the original-language answer — the translation was not verified.'
+                    )
+                  }}
+                </span>
               </div>
               <!-- The translation backend did not answer. The text above is the
                    original response, not a translation of it. -->
@@ -572,6 +746,7 @@ import {
   Brain,
   FileDown,
   FileText,
+  Info,
   Save,
   ChevronDown,
   ChevronUp,
@@ -590,15 +765,23 @@ import {
   X
 } from '@lucide/vue';
 import { formatFileSize } from '../utils/fileUtils.js';
-import { isStorableTurn, translateSources } from '../store/modules/conversation';
+import { isStorableTurn, markPersistedInterruptions, translateSources } from '../store/modules/conversation';
 import {
   isExternalUrl,
   openRepositoryDocument,
   openOkfConcept,
   openOkfSource,
+  resolveOkfRepoId,
+  okfRepoFailureNotice,
   fileTypeBadge
 } from '../utils/document-opener.js';
-import { isOkfConceptSource, okfConceptBadge, canBrowseSource } from '../utils/okfCitation.js';
+import {
+  isOkfConceptSource,
+  okfConceptBadge,
+  webSourceBadge,
+  canBrowseSource,
+  sourceKind
+} from '../utils/okfCitation.js';
 import { eventBus } from '../eventBus.js';
 import notificationService from '../services/notificationService';
 import { mapGetters, mapActions } from 'vuex';
@@ -619,16 +802,18 @@ import DsPill from './ds/Pill.vue';
 // sidebar's browse-document emit).
 import ConceptBrowserDialog from './okf/ConceptBrowserDialog.vue';
 import {
-  SIDEBAR_DEFAULTS,
   SIDEBAR_MIN_WIDTHS,
+  closedForViewport,
+  initialRightCollapsed,
+  initialRightWidth,
+  resizeForcesClose,
   SIDEBAR_INFLOW_MIN_WIDTH,
   KEY_WIDTH_LEFT,
   computeMaxFor,
   clampWidth,
   persistWidth,
   persistOpen,
-  readStoredWidth,
-  readStoredOpen
+  readStoredWidth
 } from '../composables/sidebarLayout.js';
 import DsButton from './ds/Button.vue';
 import DsCard from './ds/Card.vue';
@@ -643,6 +828,35 @@ import { resolveConfigText } from '../utils/configResolver';
 // is scoped by the labels the deployment declared for it; a sidebar item is
 // scoped by the label the knowledge tree shows.
 const QUICK_HELP_SOURCE = 'quickHelp';
+
+// The state-generic activity labels, keyed by the rendered state the store
+// already normalized the wire status into (running/completed/failed).
+const GENERIC_ACTIVITY_KEYS = {
+  running: 'chatbot.agentActivity.working',
+  completed: 'chatbot.agentActivity.stepCompleted',
+  failed: 'chatbot.agentActivity.stepFailed'
+};
+
+// The NAMED frames for an operation the catalogue does not curate: the tool
+// identifier, humanized (web_search -> "Web search"), rides a translated
+// template. The frame still carries the lifecycle (running/completed/failed)
+// and the raw identifier keeps its own data-testid handle.
+const NAMED_ACTIVITY_KEYS = {
+  running: 'chatbot.agentActivity.namedRunning',
+  completed: 'chatbot.agentActivity.namedCompleted',
+  failed: 'chatbot.agentActivity.namedFailed'
+};
+
+// web_search -> "Web search": the display copy of a raw tool identifier.
+// First letter of the first word only — the rest stays as the deployment
+// wrote it, so a curated camelCase or acronym identifier is not mangled.
+function humanizeOperation(name) {
+  const words = String(name)
+    .split(/[_\-\s]+/)
+    .filter(Boolean);
+  if (!words.length) return String(name);
+  return [words[0].charAt(0).toUpperCase() + words[0].slice(1), ...words.slice(1)].join(' ');
+}
 
 // One Quick Help selection, in the shape every context item uses — whether it
 // was picked from the overlay, restored from a saved conversation, or re-added
@@ -770,6 +984,15 @@ const tightListRenderer = Object.assign(new Renderer(), {
 
 marked.use({ renderer: tightListRenderer });
 
+// A user question that names a conversation: a retry replacement still
+// carries its stale marker while it is in flight, so storable is not the
+// right test here; paused and failed exchanges are not history.
+function isConversationQuestion(msg) {
+  return Boolean(
+    msg && msg.sender === 'user' && !msg.isError && !msg.agentPause && !msg._pausedExchange && !msg._pausedAbandoned
+  );
+}
+
 export default {
   name: 'ChatBotComponent',
   components: {
@@ -785,6 +1008,7 @@ export default {
     Sparkles,
     User,
     X,
+    Info,
     RotateCcw,
     Check,
     ThumbsUp,
@@ -808,6 +1032,11 @@ export default {
   },
 
   data() {
+    // The viewport the right sidebar's restored state is settled for.
+    const viewport = typeof window !== 'undefined' ? window.innerWidth : 1920;
+    // Read once: the clamp of the right width and the max computed below
+    // both need the left panel's stored width.
+    const leftStoredWidth = readStoredWidth('left');
     return {
       newMessage: '',
       feedbackDialog: {
@@ -866,6 +1095,10 @@ export default {
       isSaving: false, // Loading state for save operation to prevent double-save
       lastSaveSucceeded: false, // The save's own verdict for the leave arms
       loadSeq: 0, // Incremented per conversation load; stale responses are dropped
+      // The load token currently resolving and committing the restored
+      // scope: sends stay refused while it equals loadSeq (a newer load or
+      // reset moves it on).
+      restoringLoadToken: null,
       hiddenPromptForNextMessage: null, // The hidden prompt of a dual-prompt send
       // The text that prompt was armed FOR: a refused send leaves the
       // prompt armed (retrying the same question must keep it), and the
@@ -873,19 +1106,23 @@ export default {
       // by a prompt it never belonged to.
       hiddenPromptForText: null,
       // Right sidebar width / collapsed state, both persisted in
-      // localStorage and restored clamped against the current viewport.
-      rightSidebarWidth: SIDEBAR_DEFAULTS.right,
-      rightSidebarCollapsed: false,
+      // localStorage and restored HERE, clamped against the current
+      // viewport — in `data()`, so the first render already paints the
+      // panel the user left. Restoring in `mounted` painted the
+      // expanded default first and the panel's width transition then
+      // animated default → stored on every reload.
+      rightSidebarWidth: initialRightWidth(viewport, leftStoredWidth),
+      rightSidebarCollapsed: initialRightCollapsed(viewport),
       // The left sidebar's width, mirrored here so the max computed
       // has a reactive dependency. App.vue is the single writer.
-      leftWidthSnapshot: SIDEBAR_DEFAULTS.left,
+      leftWidthSnapshot: leftStoredWidth,
       // rAF handle for the resize coalescing; 0 = no pending frame.
       resizeRaf: 0
     };
   },
 
   computed: {
-    ...mapGetters('conversation', ['openConversation']),
+    ...mapGetters('conversation', ['openConversation', 'agentActivity', 'agentPauseDeciding', 'agentPauseDecidable']),
     openMessages() {
       return this.openConversation.messages;
     },
@@ -907,8 +1144,27 @@ export default {
     isStreaming() {
       return this.openConversation.isStreaming;
     },
-    streamingQueryId() {
-      return this.openConversation.streamingQueryId;
+    // The per-operation handle exists only when the frame named an
+    // operation; a null operation omits it (the container handle alone).
+    agentActivityOpHandle() {
+      const op = this.agentActivity.operation;
+      return op ? `agent-activity-op-${op}` : null;
+    },
+    // State carried by the word: a curated catalogue entry renders its own
+    // copy; a catalogue miss rides the NAMED frame with the identifier
+    // humanized into it; no operation at all renders the state-generic
+    // label. The store already normalizes the wire status to running/
+    // completed/failed, so the suffix reads straight off it.
+    agentActivityLabel() {
+      const st = this.agentActivity;
+      const suffix = st.status || 'running';
+      if (st.operation) {
+        const opKey = `chatbot.agentActivity.operations.${st.operation}.${suffix}`;
+        const specific = this.$t(opKey);
+        if (specific !== opKey) return specific;
+        return this.$t(NAMED_ACTIVITY_KEYS[suffix], { operation: humanizeOperation(st.operation) });
+      }
+      return this.translate(GENERIC_ACTIVITY_KEYS[suffix]);
     },
     conversationId() {
       return this.openConversation.conversationId;
@@ -1020,7 +1276,7 @@ export default {
 
     chatPreview() {
       // A failed exchange is never stored, so it is never the preview.
-      const userMessage = this.openMessages.find((msg) => msg.sender === 'user' && !msg.isError);
+      const userMessage = this.openMessages.find((msg) => isConversationQuestion(msg));
       if (userMessage) {
         return userMessage.content.length > 50 ? userMessage.content.substring(0, 47) + '...' : userMessage.content;
       }
@@ -1112,15 +1368,18 @@ export default {
     openConversation: {
       deep: true,
       handler() {
-        if (this.isStreaming) this.scrollToBottom();
         const last = this.openMessages.at(-1);
-        if (last && last.sender === 'bot' && last.isError && last.timestamp !== this._lastNotifiedErrorAt) {
-          this._lastNotifiedErrorAt = last.timestamp;
+        if (this.isStreaming && last && last.isStreaming) this.scrollToBottom();
+        for (const msg of this.openMessages) {
+          if (!msg || msg.sender !== 'bot' || !msg.isError || this._notifiedErrors.has(msg)) continue;
+          this._notifiedErrors.add(msg);
+          if (msg._suppressErrorNotify) continue;
           // The failure's reason was chosen by the store (refused request
           // vs. dead deployment vs. server prose); the key rides on the
-          // message so the notification renders in this view's locale.
+          // message so the notification renders in this view's locale. A
+          // mid-transcript failed retry notifies too, not only the tail.
           notificationService.error(
-            last.errorKey ? this.translate(last.errorKey) : this.translate('chatbot.streamingError')
+            msg.errorKey ? this.translate(msg.errorKey) : this.translate('chatbot.streamingError')
           );
         }
       }
@@ -1138,10 +1397,12 @@ export default {
 
   created() {
     // A failure restored from storage was already surfaced in the session
-    // it died in: seed the watcher's guard so the restored turn does not
+    // it died in: seed the watcher's set so the restored turn does not
     // re-notify on the first unrelated mutation after the reload.
-    const restored = this.openMessages.at(-1);
-    if (restored && restored.isError) this._lastNotifiedErrorAt = restored.timestamp;
+    this._notifiedErrors = new WeakSet();
+    for (const msg of this.openMessages) {
+      if (msg && msg.sender === 'bot' && msg.isError) this._notifiedErrors.add(msg);
+    }
     eventBus.$on('chat-deleted', (deletedChatId) => {
       // The in-flight window has conversationId nulled and the target in
       // currentChatId — the deleted chat must be recognised in both.
@@ -1173,19 +1434,19 @@ export default {
   },
 
   mounted() {
-    // Restore the right sidebar's persisted width and collapsed state.
-    // The width is clamped on the way IN, not just on drag: a value
-    // saved at 1920 px must not be applied blind at 1400 px, where it
-    // would push the centre below its usable floor.
-    this.leftWidthSnapshot = readStoredWidth('left');
-    this.rightSidebarWidth = clampWidth('right', readStoredWidth('right'), this.leftWidthSnapshot, window.innerWidth);
-    // #2233 — below the in-flow breakpoint the drawer STARTS CLOSED
-    // (a view default, never persisted): the stored wide-viewport
-    // preference must not mount the off-canvas sheet over the chat.
-    this.rightSidebarCollapsed =
-      typeof window !== 'undefined' && window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH
-        ? true
-        : !readStoredOpen('right', true);
+    // The crossing tracker (#2379) is a PLAIN instance property, not a
+    // data() field: Vue 3 makes every data() field reactive, nothing
+    // renders from this one, and one future template read would turn
+    // every width write during a drag into a render dependency. This
+    // assignment is the seed — the only reader is handleResize, which
+    // is reachable only through the listener attached right below, so
+    // no earlier value is ever observed. It is read here rather than in
+    // data(), beside the sidebar's first-render state: the seed has to
+    // be the width the listener starts from. `mounted` runs in the same
+    // flush as the first render, so it is also the viewport that state
+    // was settled for — the handler's first crossing check compares
+    // against the viewport the panel was rendered for, never a stale one.
+    this.lastViewportWidth = window.innerWidth;
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);
     // Bound, because the eventBus invokes handlers as bare functions —
@@ -1268,14 +1529,28 @@ export default {
     // drifting apart).
     isOkfConceptSource,
 
+    // The source KIND in the card's test id (answer-source-card-<kind>-<i>):
+    // a suite addresses a card by its type, never by the rendered badge
+    // copy — the badge label is design text, not a declared handle (#2826).
+    // The classification lives in okfCitation.js beside the predicates and
+    // badges it is built from (one definition for every surface).
+    sourceKind,
+
     // The badge of a source card, from the file's own extension — the
     // repository type label when the fetch landed, the name otherwise.
+    // It reads the SAME classification as the card's handle (sourceKind):
+    // a kind added there can never disagree with the badge it names.
     fileBadge(doc) {
+      const kind = this.sourceKind(doc);
       // An OKF concept is not a file: it has no extension and no size, so
       // the extension fallback would render the first four characters of
       // its name ("HADI" for "hadith nawawi 36"). The badge names the
       // family the citation actually is.
-      if (isOkfConceptSource(doc)) return okfConceptBadge();
+      if (kind === 'okf') return okfConceptBadge();
+      // A web citation is not a file either: its url has no extension, so
+      // the fallback would render the url path's first characters. The
+      // badge names the variant — the mirror of the OKF branch above.
+      if (kind === 'web') return webSourceBadge();
       return fileTypeBadge(doc.fileName || doc.title || doc._type || doc.type);
     },
 
@@ -1295,18 +1570,44 @@ export default {
       // CAP-3 (chat-source resolution): an OKF concept has no doc-repository
       // file — the /api/files family 404s it by construction. Concepts open
       // as rendered markdown through okf-server under the caller's own
-      // scope; a concept without repo identity (persisted pre-CAP-1 row) or
-      // an unavailable one (restricted / retracted / deleted) degrades to an
-      // honest notice, never a dead link or a generic error.
+      // scope; a concept without repo identity (a persisted pre-CAP-1 row)
+      // RESOLVES its repository live (#2184), and a concept the server
+      // refuses (restricted / retracted / deleted) degrades to an honest
+      // notice, never a dead link or a generic error.
       if (isOkfConceptSource(doc)) {
-        if (!doc.repoId || !doc.id) {
+        // A row the store settled as DEFINITIVELY unavailable (restricted /
+        // retracted / deleted) never re-queries the resolver, and a row
+        // without a concept id has nothing to open.
+        if (doc.titleResolved === false || !doc.id) {
           notificationService.info(
             this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
           );
           return;
         }
+        // ONE concept key for the whole row: the resolution and the open
+        // must address the SAME concept, or the resolver validates one
+        // while the open asks for another (the mobile twin's rule).
+        const conceptId = doc.conceptId || doc.id;
+        let repoId = doc.repoId;
+        if (!repoId) {
+          const outcome = await resolveOkfRepoId(conceptId);
+          if (!outcome.repoId) {
+            this.notifyOkfRepoFailure(outcome.status);
+            return;
+          }
+          repoId = outcome.repoId;
+          // The row keeps NO graft. The store's repair dispatch owns that
+          // write at LOAD time (it reaches every message's sources); on a
+          // live answer it never runs, and the mobile twin writes back
+          // neither. A click-path write would have to go through the
+          // store's patchSource, which reaches only the sidebar's rows and
+          // the LAST message's sources — on a restored transcript (whose
+          // rows are per-message copies) that would leave two copies of one
+          // citation, one with a repository and one without. One cheap
+          // resolve-repo call per tap is the smaller cost.
+        }
         try {
-          await openOkfConcept(doc.repoId, doc.id);
+          await openOkfConcept(repoId, conceptId);
         } catch (err) {
           if (err && err.code === 'OKF_CONCEPT_UNAVAILABLE') {
             notificationService.info(
@@ -1359,17 +1660,58 @@ export default {
       }
     },
 
+    // The ONE answer a surface owes when a repository could not be
+    // resolved (#2184): the honest notice for a refusal, the generic open
+    // error for anything else (a failure proves nothing about availability,
+    // and an unanswered click is never an answer).
+    notifyOkfRepoFailure(status) {
+      const notice = okfRepoFailureNotice(status);
+      const message = this.translate(notice.key, notice.fallback);
+      if (notice.level === 'info') notificationService.info(message);
+      else notificationService.error(message);
+    },
+
     // ── W9 (concept tree browse) ─────────────────────────────────────────
     // canBrowseSource is the SHARED predicate (utils/okfCitation.js — one
-    // definition for both surfaces, review r0): a WORKING okf-concept row
-    // with repo identity; a pre-CAP-1 row never renders a dead affordance.
+    // definition for both surfaces, review r0): an okf-concept row that
+    // names its concept; a legacy document never renders a dead affordance.
     canBrowseSource,
 
     // Opens the shared modal at the cited concept (the okf store resets the
     // slice, starts the progressive index assembly and the first CAP-2 hop).
-    browseSourceTree(doc) {
+    // A row that carries NO repo identity (#2184 — the mobile opener's
+    // behaviour) resolves the repository LIVE through okf-server before the
+    // browser opens; an unresolved row answers the shared table
+    // (notifyOkfRepoFailure): the honest notice for a refusal, the generic
+    // open error for anything else.
+    // The ONE resolution point for BOTH surfaces: the sidebar emits
+    // browse-document into handleBrowseDocument, which lands here.
+    async browseSourceTree(doc) {
       if (!this.canBrowseSource(doc)) return;
-      this.$store.dispatch('okf/openConceptBrowser', { repoId: doc.repoId, conceptId: doc.id });
+      let repoId = doc.repoId;
+      const bundleVersion = doc.bundleVersion;
+      // ONE concept key for the whole row (the resolution and the browser
+      // must address the same concept).
+      const conceptId = doc.conceptId || doc.id;
+      if (!repoId) {
+        const outcome = await resolveOkfRepoId(conceptId);
+        if (!outcome.repoId) {
+          this.notifyOkfRepoFailure(outcome.status);
+          return;
+        }
+        repoId = outcome.repoId;
+        // The row keeps NO graft — see the open path's note: the store's
+        // repair dispatch owns that write.
+        // The resolution carries NO version pin: the resolver answers the
+        // CURRENT bundle, and pinning to it could never produce a verdict
+        // (the mobile opener's rule, okf_citation_open.dart).
+      }
+      // The citation's version rides as the pin (#2113): the browser flags
+      // the drift when the repository moved past the cited text.
+      this.$store.dispatch(
+        'okf/openConceptBrowser',
+        bundleVersion ? { repoId, conceptId, bundleVersion } : { repoId, conceptId }
+      );
     },
 
     closeConceptBrowser() {
@@ -1415,12 +1757,33 @@ export default {
       if (this.resizeRaf) return;
       this.resizeRaf = requestAnimationFrame(() => {
         this.resizeRaf = 0;
+        const width = window.innerWidth;
+        const forcesClose = resizeForcesClose(this.lastViewportWidth, width);
+        this.lastViewportWidth = width;
         this.refreshLeftWidth(this.leftWidthSnapshot);
         // `refreshLeftWidth` already rebinds, but the viewport itself
         // also moved — and that is the viewport half of "the clamp
         // applies on restore, not only on drag". Storage is
         // deliberately NOT rewritten: a width the user chose at a wide
         // viewport comes back when they widen the window again.
+        //
+        // The right drawer closes only on the WIDE→NARROW crossing
+        // (#2379), the same gate the mount-time default settles the
+        // first view with: a panel opened at a wide viewport must not
+        // ride the resize down as a fixed sheet docked over the chat,
+        // but a resize at an UNCHANGED narrow width — a soft keyboard,
+        // an orientation change, a zoom step — must not close a drawer
+        // the user deliberately opened, because nothing widened and
+        // nothing will bring it back. View default, never persisted —
+        // the same rule the left panel's resize close follows.
+        if (forcesClose) {
+          // At a crossing the width is already narrow, so
+          // closedForViewport answers `true` whatever the stored state
+          // says — the arguments are carried for contract symmetry with
+          // the left panel's openForViewport pass, not to re-derive
+          // anything from the stored preference.
+          this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, width);
+        }
       });
     },
     handleStorage(e) {
@@ -2209,6 +2572,103 @@ export default {
       return value !== key ? value : fallback || key;
     },
 
+    // Retrying an unsupported-language refusal re-sends the refused
+    // language; the remedy is changing language, so no Retry is offered.
+    isUnsupportedLanguageError(msg) {
+      return Boolean(msg) && msg.errorKey === 'chatbot.unsupportedLanguage';
+    },
+
+    // The verdict truth table, read per answer. The tri-state rides
+    // msg.metadata.grounding_status (the agent metadata assembly writes it;
+    // legacy metadata has no such field, so every predicate reads "legacy"
+    // and the render is exactly what it always was). The caption's
+    // translation signal prefers the property the verdict frame wrote ahead
+    // of the metadata frame (msg.translationMode) and falls back to the
+    // metadata row (the carrier of an answer restored from the transcript,
+    // folded in at save time).
+    answerInsufficient(msg) {
+      // The no-evidence-served pair (#2363, review-round-1 fix): EVERY
+      // unverified turn that carries no served rows renders the dedicated
+      // caption — the mechanical insufficiency (required: true, the
+      // delivered text is the standard message) AND the zero-dispatch turn
+      // (the social carve-out, required: false or the decision key absent
+      // on an older producer). Rendering nothing there would leave a
+      // factual draft answered from the model's own knowledge visually
+      // indistinguishable from a greeting — the caption is the honest
+      // "nothing here was verified against evidence" marker on both, and
+      // the acceptance line allows it on the greeting ("no caption (or
+      // the dedicated one)").
+      const meta = msg.metadata;
+      if (meta?.grounding_status !== 'unverified') return false;
+      if (meta?.insufficient_evidence?.required === true) return true;
+      return !this._answerHasServedSources(msg);
+    },
+    answerUnverified(msg) {
+      // The generic caption is the verification-failed-after-evidence
+      // note: unverified WITH served sources (the judge could not
+      // complete over them). Nothing-served unverified shapes render the
+      // dedicated caption above — never silence, never this note.
+      const meta = msg.metadata;
+      if (meta?.grounding_status !== 'unverified') return false;
+      return !this.answerInsufficient(msg);
+    },
+    _answerHasServedSources(msg) {
+      // A non-array (or absent) sources shape is treated as "nothing
+      // served" on BOTH clients (web and mobile share the rule): a
+      // corrupted or dropped key degrades to the dedicated caption, the
+      // same verdict wording on every surface.
+      return Array.isArray(msg.sources) && msg.sources.length > 0;
+    },
+    answerTranslationScoped(msg) {
+      return (
+        msg.metadata?.grounding_status === 'grounded' &&
+        (msg.translationMode ?? msg.metadata?.translation_mode ?? 'none') !== 'none'
+      );
+    },
+
+    // The transcript's metadata blob is what a server-side restore reads
+    // back, so the caption's delivery carrier rides inside it: the live
+    // message holds the mode as a property (the verdict frame wrote it),
+    // persistence folds it into the saved copy, and a restored answer
+    // scopes its verdict exactly like a live one.
+    storableMetadata(message) {
+      const metadata = { ...(message.metadata || {}) };
+      if (message.translationMode) metadata.translation_mode = message.translationMode;
+      // The answer-translation OUTCOME, presence-keyed (the mobile's rule,
+      // the noagent lane's vocabulary): the key is present only when a
+      // translation was actually attempted. 'ok' means the answer WAS
+      // translated, 'failed' means one was attempted and broke, absent
+      // means none was asked for (an English UI) or none was delivered (a
+      // skipped translation). Without it the restored conversation loses
+      // the live warning: the answer stays English and the caption that
+      // said so is gone.
+      if (message.translationFailed) {
+        metadata.translation_status = 'failed';
+      } else if (message.translationMode && message.translationMode !== 'none') {
+        // 'post-stream' (the translation frame delivered the whole answer)
+        // or 'streaming-units' (the relay delivered translated units).
+        // 'none' is the agent's finalize-time payload: nothing was
+        // translated.
+        metadata.translation_status = 'ok';
+      }
+      // The agentic lane's ANSWER-side V05 status under the backend's
+      // persisted key (presence-keyed — the key is there only when the
+      // done frame carried one). `query_translation_status` stays the
+      // legacy lane's query-side fact on the metadata frame itself; the
+      // two lanes never share a doc.
+      if (message.answerTranslationStatus) {
+        metadata.answer_translation_status = message.answerTranslationStatus;
+      }
+      // A hidden-prompt turn (a Quick Help card) is the only one that
+      // carries _query: the wire text the visible question did not. It
+      // rides the saved answer so a restored retry re-asks the same wire
+      // query instead of the visible text.
+      if (message._query) {
+        metadata.wire_query = message._query;
+      }
+      return metadata;
+    },
+
     // A Quick Help card press (tile or composer) is a MODE SWITCH: it
     // replaces the SIDEBAR selection — the two are alternative ways of
     // scoping the same query (the mobile rules this already). Keeping
@@ -2534,8 +2994,30 @@ export default {
 
     // The one send pathway: takes the query text (and what the user saw, for
     // the dual-prompt case) and runs it. The composer and the retry share it.
-    async sendMessageFromText(content) {
+    // A retry inserts its replacement pair at the failed turn's position
+    // instead of appending at the tail; `staleHalves` are the saved halves
+    // the retry is keeping server-side until this replacement succeeds.
+    async sendMessageFromText(content, displayText = content, options = {}) {
       if (!content) return;
+      // A restore in flight owns the transcript: a send would go out with
+      // the cleared scope and be replaced when the restored messages land.
+      if (this.restoringLoadToken === this.loadSeq) return;
+
+      // A decision POST in flight owns the turn boundary: its acceptance is
+      // about to reset the paused turn and stream the resumed answer into
+      // it, so a send in this window would interleave two answers into one
+      // transcript (the mobile twin refuses the same window). Refused
+      // BEFORE any commit — no orphan placeholder — naming the in-flight
+      // decision.
+      if (this.agentPauseDeciding) {
+        notificationService.error(
+          this.translate(
+            'chatbot.agentPause.decisionInProgress',
+            'A decision is still being recorded — try again in a moment.'
+          )
+        );
+        return;
+      }
 
       // For dual-prompt mechanism: use hidden prompt for backend, visible text for display
       // The hidden prompt is bound to the text it was armed with: a
@@ -2545,7 +3027,7 @@ export default {
         this.hiddenPromptForNextMessage && this.hiddenPromptForText?.trim() === content
           ? this.hiddenPromptForNextMessage
           : content;
-      const messageForDisplay = content;
+      const messageForDisplay = displayText;
 
       const useConversationContext = this.selectedContextItems.length > 0;
       const contextOption = useConversationContext ? 'conversation-with-labels' : 'single-message';
@@ -2583,14 +3065,48 @@ export default {
       // A previous stream still running is replaced by the new one —
       // aborted BEFORE the new turns are pushed, so the interruption
       // marks the turn the old fetch was writing, not the new one.
-      this.$store.dispatch('conversation/abortStream');
+      // keepPause: a pending pause card from an earlier turn survives the
+      // newer one (its decision stays bindable to its own message).
+      this.$store.dispatch('conversation/abortStream', { keepPause: true });
 
-      this.$store.commit('conversation/appendUserMessage', {
+      const insertAt = Number.isInteger(options.insertAt) ? options.insertAt : null;
+      const staleHalves = Array.isArray(options.staleHalves) ? options.staleHalves : [];
+      const userMessage = {
         sender: 'user',
         content: messageForDisplay,
         timestamp: new Date().toISOString(),
-        isSaved: false
-      });
+        isSaved: false,
+        // The scope this question was asked in, stamped on the question
+        // itself: a retry re-asks with the failed turn's scope, not with
+        // whatever the composer carries when the user clicks Retry.
+        _scope: this.captureScope()
+      };
+      // Placeholder bot message for streaming content; the outgoing query
+      // text stays on the message so a failed turn can retry itself.
+      const botMessage = {
+        sender: 'bot',
+        content: '',
+        // Only a hidden-prompt turn carries _query — the wire text the
+        // visible question did not — so persisted metadata can fold it
+        // into wire_query and a restored retry re-asks the hidden prompt.
+        _query: messageForBackend !== messageForDisplay ? messageForBackend : null,
+        timestamp: new Date().toISOString(),
+        isSaved: false,
+        metadata: {},
+        isStreaming: true,
+        translationFailed: false
+      };
+      if (staleHalves.length) {
+        userMessage._staleHalves = staleHalves;
+        botMessage._staleHalves = staleHalves;
+        if (options.staleConversationId) botMessage._staleConversationId = options.staleConversationId;
+      }
+      if (insertAt !== null) {
+        this.$store.commit('conversation/insertMessages', [insertAt, [userMessage, botMessage]]);
+      } else {
+        this.$store.commit('conversation/appendUserMessage', userMessage);
+        this.$store.commit('conversation/appendBotMessage', botMessage);
+      }
 
       this.newMessage = '';
       this.showQuickHelp = false;
@@ -2599,25 +3115,21 @@ export default {
       this.hiddenPromptForNextMessage = null;
       this.hiddenPromptForText = null;
 
-      // Placeholder bot message for streaming content; the outgoing query
-      // text stays on the message so a failed turn can retry itself.
-      this.$store.commit('conversation/appendBotMessage', {
-        sender: 'bot',
-        content: '',
-        _query: messageForBackend,
-        timestamp: new Date().toISOString(),
-        isSaved: false,
-        metadata: {},
-        isStreaming: true,
-        translationFailed: false
-      });
-
       if (contextOption === 'conversation-with-labels') {
         // Storable turns only: streaming placeholders are UI stubs, and
         // a synthesized greeting (no queryId) or a failed exchange never
         // delivered model output — none of it enters the model's context.
-        const baseMessages = this.openMessages
-          .filter((msg) => msg && !msg.isStreaming && isStorableTurn(msg))
+        // A retry inserts at the failed turn's position: its context ends
+        // at the re-asked question, never carrying the later turns.
+        const historyMessages = insertAt !== null ? this.openMessages.slice(0, insertAt + 1) : this.openMessages;
+        const baseMessages = historyMessages
+          .filter(
+            (msg, index) =>
+              msg &&
+              !msg.isStreaming &&
+              (isStorableTurn(msg) ||
+                (insertAt !== null && index === historyMessages.length - 1 && msg.sender === 'user'))
+          )
           .map((msg) => ({
             role: msg.sender === 'user' ? 'user' : 'assistant',
             content: msg.content
@@ -2657,8 +3169,14 @@ export default {
         };
       }
 
-      this.$store.dispatch('conversation/sendStream', queryData);
-      this.scrollToBottom();
+      const streamTarget = insertAt !== null ? this.openMessages[insertAt + 1] : undefined;
+      if (streamTarget) {
+        this.$store.dispatch('conversation/sendStream', { queryData, target: streamTarget });
+      } else {
+        this.$store.dispatch('conversation/sendStream', queryData);
+      }
+      const insertedAtTail = insertAt === null || insertAt + 2 >= this.openMessages.length;
+      if (insertedAtTail) this.scrollToBottom();
       if (this.currentChatId) {
         this.updateChatInHistory();
       }
@@ -2715,21 +3233,140 @@ export default {
       }
     },
 
-    retryAnswer(index) {
+    async retryAnswer(index) {
       const msg = this.openMessages[index];
-      const q = msg._query;
       // The failed turn is its question plus the failed answer — replaced,
-      // not stacked. The visible text lives on the user turn being dropped.
-      const before = this.openMessages[index - 1];
-      const dropUser = before && before.sender === 'user';
-      const display = dropUser ? before.content : q;
-      this.$store.commit('conversation/spliceMessages', [dropUser ? index - 1 : index, dropUser ? 2 : 1]);
-      this.sendMessageFromText(q);
-      if (display !== q) {
-        // The retry re-runs the hidden-prompt query, but shows what the user
-        // saw — the display text rides the same mechanism the composer uses.
-        this.$store.commit('conversation/setMessageProperty', [this.openMessages.length - 2, 'content', display]);
+      // not stacked. Scan backward for the nearest user turn (the mobile
+      // twin's loop): a restored transcript may carry other assistant rows
+      // between the question and the interrupted marker.
+      let userIndex = -1;
+      for (let i = index - 1; i >= 0; i--) {
+        if (this.openMessages[i]?.sender === 'user') {
+          userIndex = i;
+          break;
+        }
       }
+      const dropUser = userIndex >= 0;
+      const userMessage = dropUser ? this.openMessages[userIndex] : null;
+      // A restored turn carries no _query: a hidden-prompt turn persisted
+      // its wire query in the answer metadata, and an older or ordinary
+      // save re-asks the preceding user message's content (the mobile
+      // twin's fallback).
+      const savedWire = msg.metadata?.wire_query;
+      const wireQuery = typeof savedWire === 'string' && savedWire.trim() ? savedWire : undefined;
+      const q = msg._query ?? wireQuery ?? (dropUser ? userMessage.content : undefined);
+      const display = dropUser ? userMessage.content : q;
+      // The question's own scope, stamped at send time, is what the re-ask
+      // must ride: the composer may have moved on since the failure (a
+      // sidebar selection, a restored transcript), and a retry answered
+      // over a different corpus is invisible. A turn with no stamp (a
+      // restored transcript) keeps the composer's scope. The send is
+      // awaited: the borrow lasts exactly as long as it reads the scope,
+      // and the composer's own state is handed back whatever the send does.
+      const scope = dropUser ? userMessage._scope : null;
+      const start = dropUser ? userIndex : index;
+      const removed = dropUser ? this.openMessages.slice(start, index + 1) : [msg];
+      // The saved halves stay on the server until the replacement succeeds:
+      // a failed re-ask keeps them as the honest fallback. A previous failed
+      // retry carries the halves it could not delete yet.
+      const savedHalves = [];
+      const seenIds = new Set();
+      const collectHalf = (half) => {
+        if (!half || half.isSaved !== true || !half.serverId || seenIds.has(half.serverId)) return;
+        seenIds.add(half.serverId);
+        savedHalves.push(half);
+      };
+      for (const half of removed) {
+        collectHalf(half);
+        if (Array.isArray(half._staleHalves)) {
+          for (const carried of half._staleHalves) collectHalf(carried);
+        }
+      }
+      const conversationId = this.conversationId;
+      // Nothing is borrowed when the turn carries no stamp: no snapshot, no
+      // restore commit.
+      const previous = scope ? this.captureScope() : null;
+      this.$store.commit('conversation/spliceMessages', [start, removed.length]);
+      const afterSplice = this.openMessages.length;
+      if (scope) this.installScope(scope);
+      // ONE restore site: a send that refused or threw appended nothing, so
+      // the failed turn goes back (and nothing saved was deleted). Same
+      // contract as the mobile twin's retry.
+      let sent = false;
+      try {
+        await this.sendMessageFromText(q, display, {
+          insertAt: start,
+          staleHalves: savedHalves,
+          staleConversationId: conversationId
+        });
+        sent = this.openMessages.length !== afterSplice;
+      } finally {
+        if (previous) this.installScope(previous);
+        // A throw AFTER the append keeps the new pair: restoring would
+        // duplicate it.
+        if (!sent && this.openMessages.length === afterSplice) this.restoreTurn(start, removed);
+      }
+    },
+
+    // Persist ONE turn and record what the server said about it. The save
+    // paths (new conversation, existing one) share the block: the isSaved
+    // flag settles hasUnsavedChanges, and the server key lets a retry delete
+    // the stale half instead of leaving it to reappear on the next reload.
+    async persistMessage(messageIndex, messageData) {
+      const saved = await this.chatHistoryService.addMessage(messageData);
+      this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+      if (saved && saved._key) {
+        this.$store.commit('conversation/setMessageProperty', [messageIndex, 'serverId', saved._key]);
+      }
+    },
+
+    // Put a removed failed turn back where it was (the send refused, or it
+    // threw before appending anything).
+    restoreTurn(start, removed) {
+      const restored = [...this.openMessages];
+      restored.splice(start, 0, ...removed);
+      this.$store.commit('conversation/setMessages', restored);
+    },
+
+    // The composer's scope, as a plain snapshot: the category key plus the
+    // selected items. Cloned because both sides mutate their own copy
+    // (the chips are reactive objects).
+    captureScope() {
+      return {
+        categoryId: this.currentCategoryId,
+        contextItems: JSON.parse(JSON.stringify(this.selectedContextItems))
+      };
+    },
+
+    // Put a captured scope back on the composer. The one writer of both
+    // halves, so a retry can borrow a turn's scope and hand the composer's
+    // own back without either drifting.
+    installScope(scope) {
+      this.currentCategoryId = scope.categoryId ?? null;
+      this.$store.commit('conversation/setContextItems', JSON.parse(JSON.stringify(scope.contextItems || [])));
+    },
+
+    // The pause decision: one call_index today (the core mints one pending
+    // call per pause — the endpoint refuses a larger arity with its own
+    // error), the decision field by kind. The URL builds from the CURRENT
+    // turn's queryId — the id the paused turn's done frame set on this
+    // message — and the resumed stream replaces the turn's streaming state
+    // exactly as a new answer would (the store action drives it).
+    decidePause(msg, decisionFields) {
+      const pause = msg.agentPause;
+      // The ONE window definition lives in the store getter
+      // (agentPauseDecidable) — the bindings and this guard read the same
+      // predicate, so a programmatic call (the malformed-frame defense
+      // drive) sees exactly what the buttons show. The in-flight refusal
+      // above names itself with an error; this one stays silent — the
+      // window shapes (streaming open, ids absent) have no user-facing
+      // message to give.
+      if (!this.agentPauseDecidable(msg)) return;
+      this.$store.dispatch('conversation/decideAgentPause', {
+        queryId: msg.queryId,
+        pauseId: pause.pauseId,
+        decision: { call_index: 0, ...decisionFields }
+      });
     },
 
     async copyAnswer(msg) {
@@ -2788,22 +3425,22 @@ export default {
         // question into the cleared transcript — that generation belongs
         // to the replaced conversation, and dies with it.
         this.$store.dispatch('conversation/abortStream');
+        // From here until the scope commits, a send would race the
+        // restored transcript (its scope is cleared and its messages
+        // about to be replaced): sends are refused while this token wins.
+        this.restoringLoadToken = token;
 
-        this.$store.commit('conversation/setConversationId', conversation._key);
-        this.currentChatId = conversation._key;
-        this.$store.commit('conversation/setTitle', conversation.title || this.generateChatTitle());
+        const restoredConversationKey = conversation._key;
+        const restoredTitle = conversation.title || this.generateChatTitle();
         // The conversation is linked to its category through an edge, so the
         // key of the category comes back with it. The scope a saved query was
         // asked in is part of the conversation.
-        this.currentCategoryId = conversation.categoryId || conversation.categories?.[0]?._key || null;
+        let restoredCategoryId = conversation.categoryId || conversation.categories?.[0]?._key || null;
 
         // Populate related documents from history (files property from
         // backend) — the same sidebar-card shape the live stream builds.
-        if (conversation.files && Array.isArray(conversation.files)) {
-          this.$store.commit('conversation/setRelatedDocuments', translateSources(conversation.files));
-        } else {
-          this.$store.commit('conversation/setRelatedDocuments', []);
-        }
+        const restoredRelatedDocuments =
+          conversation.files && Array.isArray(conversation.files) ? translateSources(conversation.files) : [];
 
         // Whatever the live path sets on a message (onMetadata), the
         // reload path sets too — the restored conversation speaks the
@@ -2823,8 +3460,15 @@ export default {
           confidenceScore: msg.metadata?.confidence_score ?? msg.queryInfo?.confidenceScore ?? null,
           metadata: msg.metadata || null,
           isGrounded: msg.metadata?.is_grounded,
+          // The answer-translation outcome the save recorded: the live
+          // warning survives the reload (the key is presence-keyed — only
+          // an attempted-and-failed translation is a warning).
+          translationFailed: msg.metadata?.translation_status === 'failed',
           userFeedback: msg.metadata?.userFeedback || null,
           isSaved: true,
+          // The stored document's key: the saved halves of a failed turn
+          // are deleted through it on retry.
+          serverId: msg._key,
           sources:
             Array.isArray(msg.metadata?.source_documents) && msg.metadata.source_documents.length
               ? translateSources(msg.metadata.source_documents)
@@ -2839,14 +3483,6 @@ export default {
             isSaved: true
           });
         }
-        this.$store.commit('conversation/setMessages', restoredMessages);
-
-        // #1817: graft the raw identity onto the rebuilt rows and repair the
-        // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
-        // reference-source rows). Non-blocking by contract — every failure
-        // degrades that row to the honest "unavailable" card.
-        this.$store.dispatch('conversation/repairRestoredOkfIdentity').catch(() => {});
-
         let restoredContextItems = [];
         // The backend ALWAYS returns an array (`tags: []` when none were
         // saved), so the array test alone cannot route a category-scoped
@@ -2862,8 +3498,7 @@ export default {
         // a configuration problem. BOTH branches wait — but a scope-LESS
         // conversation (no tags, no category edge) has nothing to
         // resolve and skips the wait.
-        const carriesScope =
-          (Array.isArray(conversation.tags) && conversation.tags.length > 0) || this.currentCategoryId;
+        const carriesScope = (Array.isArray(conversation.tags) && conversation.tags.length > 0) || restoredCategoryId;
         if (carriesScope) {
           await Promise.all([this.ensureQuickHelpLoaded(), this.ensureServiceCategoriesLoaded()]);
         }
@@ -2927,7 +3562,7 @@ export default {
               // started before the card was used), and the restored scope is
               // the card's.
               if (button.category) {
-                this.currentCategoryId = button.category;
+                restoredCategoryId = button.category;
               }
               return;
             }
@@ -2947,7 +3582,7 @@ export default {
                 restoredContextItems.push(
                   categoryOnlyItem(legacyCategory[1], this.getCategoryDisplayName(legacyCategory[1]) || tag)
                 );
-                this.currentCategoryId = legacyCategory[1];
+                restoredCategoryId = legacyCategory[1];
               }
               return;
             }
@@ -2964,22 +3599,46 @@ export default {
             restoredContextItems.push({
               service: this.displayNameForEnLabel(enLabel || tag) || tag,
               serviceKey: enLabel,
-              category: this.currentCategoryId || 'general',
+              category: restoredCategoryId || 'general',
               unresolved: enLabel === null,
               selected: true
             });
           });
-        } else if (this.currentCategoryId) {
+        } else if (restoredCategoryId) {
           // The scope of this item IS the category — 'category.<id>' is
           // not a label, and putting it on the wire would filter on a
           // label no chunk carries (the query would abstain instead of
           // answering from the category it was scoped by).
           restoredContextItems = [
-            categoryOnlyItem(this.currentCategoryId, this.getCategoryDisplayName(this.currentCategoryId))
+            categoryOnlyItem(restoredCategoryId, this.getCategoryDisplayName(restoredCategoryId))
           ];
         }
+        // The conversation, its transcript and its scope commit TOGETHER,
+        // after the scope wait: a restored turn's Retry cannot render (and
+        // a send cannot slip out) before the scope it rides is restored,
+        // and a load superseded during the wait leaves nothing behind.
+        // #2830 — the third reload arm: a truncated answer persists as a
+        // complete turn whose metadata carries the marker; the derivation
+        // is the ONE shared one (the store's markPersistedInterruptions),
+        // so this surface cannot drift from the other two.
+        markPersistedInterruptions(restoredMessages);
+        this.$store.commit('conversation/setConversationId', restoredConversationKey);
+        this.currentChatId = restoredConversationKey;
+        this.$store.commit('conversation/setTitle', restoredTitle);
+        this.currentCategoryId = restoredCategoryId;
+        this.$store.commit('conversation/setRelatedDocuments', restoredRelatedDocuments);
+        this.$store.commit('conversation/setMessages', restoredMessages);
+        // The restored rows are seeded so the watcher does not toast a
+        // failure that happened in an earlier session.
+        for (const msg of this.openMessages) {
+          if (msg && msg.sender === 'bot' && msg.isError) this._notifiedErrors.add(msg);
+        }
+        // #1817: graft the raw identity onto the rebuilt rows and repair the
+        // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
+        // reference-source rows). Non-blocking by contract — every failure
+        // degrades that row to the honest "unavailable" card.
+        this.$store.dispatch('conversation/repairRestoredOkfIdentity').catch(() => {});
         this.$store.commit('conversation/setContextItems', restoredContextItems);
-
         this.$store.commit('conversation/setSavedState');
 
         this.newMessage = '';
@@ -3003,6 +3662,8 @@ export default {
           this.resetToWelcome();
           notificationService.error(this.translate('chatbot.loadError'));
         }
+      } finally {
+        if (this.restoringLoadToken === token) this.restoringLoadToken = null;
       }
     },
 
@@ -3010,7 +3671,7 @@ export default {
       // A failed exchange is deliberately never persisted, so it is not
       // a pending change either.
       if (!this.conversationId && !this.currentChatId) {
-        const hasUserMessages = this.openMessages.some((msg) => msg.sender === 'user' && !msg.isError);
+        const hasUserMessages = this.openMessages.some((msg) => isStorableTurn(msg) && msg.sender === 'user');
         const hasContextItems = this.selectedContextItems.length > 0;
         return hasUserMessages || hasContextItems;
       }
@@ -3111,7 +3772,7 @@ export default {
         // The first user question that ever got an answer rides as the
         // conversation's initialMessage — a failed first exchange is
         // left out entirely, so it cannot reopen looking answered.
-        const firstUserIndex = this.openMessages.findIndex((m) => m.sender === 'user' && !m.isError);
+        const firstUserIndex = this.openMessages.findIndex((m) => isStorableTurn(m) && m.sender === 'user');
         const firstUserMessage = firstUserIndex >= 0 ? this.openMessages[firstUserIndex].content : '';
 
         const conversationData = {
@@ -3152,6 +3813,15 @@ export default {
             // streaming placeholder stays unsaved: it is not storable yet.
             if (message.sender === 'user') {
               this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+              // The first question was stored by createConversation itself;
+              // its key rides the response, so a retry can delete it too.
+              if (conversation.initialMessageId) {
+                this.$store.commit('conversation/setMessageProperty', [
+                  messageIndex,
+                  'serverId',
+                  conversation.initialMessageId
+                ]);
+              }
             }
             continue;
           }
@@ -3164,10 +3834,9 @@ export default {
               content: message.content,
               sender: message.sender === 'user' ? 'user' : 'assistant',
               queryId: message.queryId || null,
-              metadata: message.metadata || {}
+              metadata: this.storableMetadata(message)
             };
-            await this.chatHistoryService.addMessage(messageData);
-            this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+            await this.persistMessage(messageIndex, messageData);
           }
         }
 
@@ -3243,10 +3912,9 @@ export default {
               content: message.content,
               sender: message.sender === 'user' ? 'user' : 'assistant',
               queryId: message.queryId || null,
-              metadata: message.metadata || {}
+              metadata: this.storableMetadata(message)
             };
-            await this.chatHistoryService.addMessage(messageData);
-            this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+            await this.persistMessage(messageIndex, messageData);
           }
         }
 
@@ -3274,7 +3942,7 @@ export default {
 
     generateChatTitle() {
       // Consistent with the preview: failed exchanges are not metadata.
-      const userMessage = this.openMessages.find((msg) => msg.sender === 'user' && !msg.isError);
+      const userMessage = this.openMessages.find((msg) => isConversationQuestion(msg));
       if (userMessage) {
         return userMessage.content.length > 20 ? userMessage.content.substring(0, 17) + '...' : userMessage.content;
       }
@@ -4251,6 +4919,140 @@ export default {
   color: var(--muted);
   font-size: var(--text-sm);
   padding: var(--space-xs) 0;
+}
+
+/* The agent activity line, the answer card's first child.
+   Running and completed stay quiet (the muted indicator family); failed
+   wears the warning recipe — amber, never danger: a failed step is a
+   state, not an accusation — and its label wraps instead of truncating. */
+.agent-activity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agent-activity__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  padding: var(--space-xs) 0;
+}
+
+.agent-activity--failed .agent-activity__row {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+  font-size: var(--text-xs);
+}
+
+.agent-activity__label {
+  min-width: 0;
+  /* The failed label wraps instead of truncating — nothing truncates:
+     the line is transient, and a long operation name stays readable. */
+  overflow-wrap: anywhere;
+}
+
+.agent-activity__marker {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+/* The completed marker: the static nav-status dot idiom. */
+.agent-activity__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+/* Reduced motion stops the one moving part the line owns, HERE and only
+   here — the DsSpinner primitive keeps its animation everywhere else. */
+@media (prefers-reduced-motion: reduce) {
+  .agent-activity__marker :deep(.ds-spinner) {
+    animation: none;
+  }
+}
+
+/* The agent pause card: the paused turn's decision surface, the sibling
+   of the activity line above it. The info recipe (not warning, not
+   danger): a pending decision is a question to the user, not a fault. */
+.agent-pause {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.agent-pause__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.agent-pause__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.agent-pause__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.agent-pause__item-label {
+  font-size: var(--text-sm);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.agent-pause__item-summary {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.agent-pause__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding-top: var(--space-xs);
+}
+
+/* A decision refusal's reason (410 expired, 404 foreign turn): the
+   endpoint's own wording, rendered on the card it refused. */
+.agent-pause__refusal {
+  font-size: var(--text-xs);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+/* The answer-level verdict notes: the unverified note and the
+   translation-scope caption. Both neutral (muted, surface): an unknown
+   verification state is information, not a warning. */
+.answer-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
 
 .confidence-score {

@@ -248,6 +248,64 @@ class ChatHistoryApi {
     }
   }
 
+  /// Delete one saved message
+  ///
+  /// Removes one saved message of the conversation (and the rows that hang off it). Idempotent: an already-gone message answers deleted=false. The caller must hold an edge on the conversation. 
+  ///
+  /// Note: This method returns the HTTP [Response].
+  ///
+  /// Parameters:
+  ///
+  /// * [String] conversationId (required):
+  ///   ID of the conversation
+  ///
+  /// * [String] messageId (required):
+  ///   ID (key) of the message
+  Future<Response> apiChatConversationsConversationIdMessagesMessageIdDeleteWithHttpInfo(String conversationId, String messageId,) async {
+    // ignore: prefer_const_declarations
+    final path = r'/api/chat/conversations/{conversationId}/messages/{messageId}'
+      .replaceAll('{conversationId}', conversationId)
+      .replaceAll('{messageId}', messageId);
+
+    // ignore: prefer_final_locals
+    Object? postBody;
+
+    final queryParams = <QueryParam>[];
+    final headerParams = <String, String>{};
+    final formParams = <String, String>{};
+
+    const contentTypes = <String>[];
+
+
+    return apiClient.invokeAPI(
+      path,
+      'DELETE',
+      queryParams,
+      postBody,
+      headerParams,
+      formParams,
+      contentTypes.isEmpty ? null : contentTypes.first,
+    );
+  }
+
+  /// Delete one saved message
+  ///
+  /// Removes one saved message of the conversation (and the rows that hang off it). Idempotent: an already-gone message answers deleted=false. The caller must hold an edge on the conversation. 
+  ///
+  /// Parameters:
+  ///
+  /// * [String] conversationId (required):
+  ///   ID of the conversation
+  ///
+  /// * [String] messageId (required):
+  ///   ID (key) of the message
+  Future<void> apiChatConversationsConversationIdMessagesMessageIdDelete(String conversationId, String messageId,) async {
+    final response = await apiChatConversationsConversationIdMessagesMessageIdDeleteWithHttpInfo(conversationId, messageId,);
+    if (response.statusCode >= HttpStatus.badRequest) {
+      throw ApiException(response.statusCode, await _decodeBodyBytes(response));
+    }
+  }
+
   /// Add message to conversation
   ///
   /// Adds a new message to a conversation

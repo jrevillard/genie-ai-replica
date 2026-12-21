@@ -48,7 +48,18 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   // The host move's own edges onto the unmigrated services area — the
   // ratchet shrinks as the deferred-leaf wave dissolves them.
   'src/host/http/controllers/authz-resolver-controller.js -> services/authz-resolver-service',
-  'src/host/composition.js -> services/authz-resolver-service'
+  'src/host/composition.js -> services/authz-resolver-service',
+  // The ingest worker's edges onto the interim service shims (the merged
+  // tree keeps the shims as the wiring layer the worker's suite mocks —
+  // #2711 carry-over). They shrink when the worker composes from the
+  // barrel like the rest of the host.
+  'src/host/workers/ingestWorker.js -> services/arango-errors',
+  'src/host/workers/ingestWorker.js -> services/audit-service',
+  'src/host/workers/ingestWorker.js -> services/concept-meta-service',
+  'src/host/workers/ingestWorker.js -> services/graph-lifecycle-service',
+  'src/host/workers/ingestWorker.js -> services/lifecycle-service',
+  'src/host/workers/ingestWorker.js -> services/safe-frontmatter',
+  'src/host/workers/ingestWorker.js -> services/service-token'
 ];
 // Non-literal loads (variable/template specifiers, aliased require,
 // createRequire, Module._load, computed import()) that exist under src today,
@@ -79,7 +90,17 @@ const KNOWN_ADAPTER_PACKAGES = {
 // EQUALITY is asserted, so each list only shrinks as the debt is paid
 // (#3009 / #3010 move DB access behind ports and wire the clock/net seams).
 const KNOWN_DOMAIN_ENV = {};
-const KNOWN_DOMAIN_DB_ACCESS = {};
+// The forward-port carries the PRD bodies' raw-DB edges (the ragas suite's
+// direct collection writes and validation's listEligibleIds read) as pinned
+// debt: the PRD gate acknowledged the same edges; re-homing them onto the
+// stores is dissolution work, not forward-port scope.
+const KNOWN_DOMAIN_DB_ACCESS = {
+  'src/domain/head-suite/service.js': ['getDb'],
+  // ragas/suite.js: the rescore-refusal lease clear moved onto getDb in the
+  // #3072 review (the only raw db.collection use is gone) — the debt shrank.
+  'src/domain/ragas/suite.js': ['getDb'],
+  'src/domain/validation/service.js': ['db.query', 'getDb']
+};
 const KNOWN_DOMAIN_NET = {};
 const KNOWN_DOMAIN_CLOCK = {
   'src/domain/backing-file/service.js': ['new Date()'],
@@ -87,9 +108,9 @@ const KNOWN_DOMAIN_CLOCK = {
   'src/domain/crawl-conversion/service.js': ['Date.now', 'new Date()'],
   'src/domain/evaluation-context/service.js': ['new Date()'],
   'src/domain/frontmatter/service.js': ['Date.now', 'new Date()'],
-  'src/domain/import/job-registry.js': ['Date.now', 'new Date()'],
   'src/domain/import/keyed-gate.js': ['Date.now'],
   'src/domain/ingest/service.js': ['Date.now', 'new Date()'],
+  'src/domain/lifecycle/service.js': ['Date.now'],
   'src/domain/model-config/adaptive-llm-call.js': ['Date.now'],
   'src/domain/model-config/service.js': ['Date.now', 'new Date()'],
   'src/domain/pii/service.js': ['Date.now', 'new Date()'],
@@ -108,8 +129,8 @@ const KNOWN_DOMAIN_RANDOM = {
 };
 const KNOWN_DOMAIN_TIMERS = {
   'src/domain/concept-dedup/service.js': ['setImmediate'],
+  'src/domain/crawl-conversion/service.js': ['setInterval', 'setTimeout'],
   'src/domain/frontmatter/service.js': ['setTimeout'],
-  'src/domain/head-suite/service.js': ['setInterval'],
   'src/domain/head-test/service.js': ['setTimeout'],
   'src/domain/import/keyed-gate.js': ['setTimeout'],
   'src/domain/model-config/llm-window-service.js': ['setInterval'],
@@ -118,7 +139,8 @@ const KNOWN_DOMAIN_TIMERS = {
   'src/domain/pii/service.js': ['setTimeout'],
   'src/domain/ragas/suite.js': ['setTimeout'],
   'src/domain/repository/service.js': ['setTimeout'],
-  'src/domain/topic-link/service.js': ['setInterval']
+  'src/domain/topic-link/service.js': ['setInterval'],
+  'src/domain/validation/service.js': ['setImmediate']
 };
 const KNOWN_DOMAIN_CONSOLE = {};
 
@@ -665,7 +687,11 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   // module.exports at its END, so a service that loads it while the barrel
   // is still evaluating reads an undefined member. C4 covers the other
   // direction (host -> legacy); this is the reverse one. Equality-pinned by
-  // the test: the ceiling shim's LAZY delegation is the only edge today.
+  // the test: the authz-resolver shim (main's composition-mediated deps —
+  // the resolver consumes retrieval-config/scope-authz/acl-gate through the
+  // barrel so a suite's factory mocks bind) and the ceiling shim's LAZY
+  // delegation, whose members read the barrel lazily — never during the
+  // barrel's own evaluation.
   function serviceBarrelEdges() {
     const composition = path.join(src, 'host', 'composition');
     const v = [];
@@ -1505,7 +1531,22 @@ describe('architecture: import boundaries', () => {
   });
 
   test('S1: the services/ barrel edges are exactly the wired shim set', () => {
-    expect(gate.serviceBarrelEdges()).toEqual(['services/authz-resolver-service.js']);
+    // #3072 review: the crawl-conversion and service-token shims resolve
+    // through the composition barrel — ONE instance per process (the token
+    // cache, the conversion registry and the semaphore are process state a
+    // second instance would fork). The head-suite/head-test/ragas-suite
+    // shims join them for their INSTANCE-valued seams (norm, pairing,
+    // route knobs, split operation): the domain modules export factories,
+    // the composed instance is what the live consumers share.
+    expect(gate.serviceBarrelEdges()).toEqual([
+      'services/authz-resolver-service.js',
+      'services/concept-ceiling.js',
+      'services/crawl-conversion-service.js',
+      'services/head-suite-service.js',
+      'services/head-test-service.js',
+      'services/ragas-suite-service.js',
+      'services/service-token.js'
+    ]);
     const dir = fixture({
       'services/other.js': "require('../src/host/composition');\n",
       'services/with-ext.js': "require('../src/host/composition.js');\n"

@@ -49,7 +49,7 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   default: { convertCrawlToOkf: jest.fn() }
 }));
 
-jest.mock('@/services/okfRepoOps', () => ({ __esModule: true }));
+jest.mock('@/services/okfRepoOps', () => require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps());
 
 jest.mock('@/services/headTestService', () => ({
   __esModule: true,

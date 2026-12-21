@@ -43,3 +43,43 @@ _bmad-output/
 - Do NOT archive from a worktree — always archive on `main` to keep history linear
 - Do NOT rename archived files — keep original names, the directory path provides context
 - Do NOT delete `research/` or other shared resources that may span initiatives
+
+## The not-yet-merged initiative: branch-local cleanup
+
+The archive-by-move above applies to an initiative whose artifacts already
+landed on `main`. An initiative delivered on a long-lived branch (e.g.
+`feat/agentic-foundations/prd`) faces the opposite problem: its BMAD working
+files would land on `main` THROUGH the merge. For that case the cleanup runs
+ON THE BRANCH, before the merge — deletion, not archival. Deleting from the
+branch removes the files from the eventual diff; archiving them first would
+re-add all of them to `main` under the archive path.
+
+Mechanics (executed 2026-12-06 on `chore/docs-cycle-cleanup`, the cleanup
+branch over `feat/agentic-foundations/prd`):
+
+1. **Candidate** = a tracked file under the BMAD roots (`_bmad-output/`,
+   `docs/superpowers/`) that is ABSENT from `origin/main` ("prd-only").
+   Files `main` already carries are not this cleanup's to delete.
+2. **Keep** a candidate when a permanent surface names it by full path — an
+   ADR, a `docs/baselines/` checklist, a LIVE test reading the artifact as
+   input data (e.g. `tests/rag-benchmarks/test_assessment_grade_set.py`
+   reads six campaign set directories — those directories are test
+   fixtures, not scratch), a committed deck or its source links, a code
+   comment carrying a `See <path>` pointer — plus the explicit ledgers:
+   `deferred-work.md` (its `source_spec:` pointers must stay actionable),
+   the completion plan, the acceptance REPORT, cited `research/` and
+   design docs.
+3. **Never let an index keep anything.** BMAD-internal state files
+   (`sprint-status.yaml`, `epics.md`, memlogs) and inventory documents (a
+   list of a campaign's artifacts) are not evidence — their references may
+   dangle; they are state, not product docs. (The completion plan of rule 2
+   is kept as a ledger the checklist cites, not as evidence.)
+4. **Repairs ship in the same MR**: a permanent file whose link target is
+   deleted is repointed in the same commit (the deck's archify link now
+   points at the committed asset under
+   `docs/presentations/agentic-migration/src/assets/archify/`); when a run
+   deletes a directory that a CI `changes:` entry names, that entry is
+   pruned too.
+
+After the merge, the surviving evidence set archives on `main` by the move
+procedure above, like any earlier initiative.

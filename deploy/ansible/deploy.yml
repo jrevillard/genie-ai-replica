@@ -28,6 +28,83 @@
       ansible.builtin.debug:
         msg: "Deploying to {{ inventory_hostname }} (groups: {{ group_names | join(', ') }})"
 
+# The profile/flag gates of this playbook read their flag through ONE
+# spelling — `| string | trim` before every comparison — and this play
+# refuses a value that spelling cannot interpret BEFORE any gate runs.
+# An operator who writes the value UNQUOTED in group_vars
+# (agent_enabled: 1) hands the gate an INTEGER, and Jinja does not
+# coerce an int to a string for equality (`1 == '1'` is False): a bare
+# comparison against the string literal then takes the wrong branch
+# SILENTLY — the agent profile is dropped (the deployment runs green and
+# serves no agent tier), the observability profile is dropped with it,
+# the opea/legacy-query profiles come ON when they should be off, and
+# the agent's unservable-search-mode refusal never fires. A value no
+# gate can read must stop the deployment, not park a tier in silence.
+- name: GENIE.AI - Validate the deployment profile flags
+  hosts: all
+  gather_facts: false
+  # `always`: the gates live in TAGGED plays (install, prepare, deploy),
+  # and a tagged re-run (--tags install) would otherwise skip this
+  # validation and gate on an uninterpretable value again.
+  tags: always
+  vars:
+    # flag -> the value spellings its gate can interpret.
+    # A switch (gated `== '1'`): 0 or 1 — the compose side reads the
+    # same variable as a replica count, so a value above 1 would say
+    # "on" there and "off" here.
+    # A count (gated `!= '0'`): a non-negative integer — the replica
+    # count the compose side reads.
+    profile_flag_domains:
+      agent_enabled:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      agent_web_search_enabled:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      enable_observability:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      okf_enabled:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      deploy_opea:
+        pattern: '^[0-9]+$'
+        accepted: 'a non-negative integer (0 = not deployed)'
+      deploy_legacy_query:
+        pattern: '^[0-9]+$'
+        accepted: 'a non-negative integer (0 = not deployed)'
+      certbot_replicas:
+        pattern: '^[0-9]+$'
+        accepted: 'a non-negative integer (0 = not deployed)'
+      certbot_staging:
+        # An unquoted YAML boolean is a BOOLEAN, and the operator may write
+        # either spelling: the case-insensitive pattern accepts "true",
+        # "True", "false", "False" and the 1/0 pair (quoted or not). A value
+        # outside this set is refused rather than silently choosing the
+        # production-certificate path (#2480).
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (staging) or false (production), or 1 / 0 — quoted or not'
+  tasks:
+    - name: Refuse a profile flag value this deployment cannot interpret
+      ansible.builtin.assert:
+        that:
+          # the flag is read the way the gates read it — the plain
+          # variable, with the whole precedence chain (extra vars, play
+          # vars, facts) — so the validated value is the consumed one.
+          # An UNSET flag is the deployment's own default; a flag set to
+          # an empty value is a value no gate can read, and is refused
+          # like any other.
+          - item.key not in hostvars[inventory_hostname]
+            or (lookup('vars', item.key) | string | trim) is match(item.value.pattern)
+        fail_msg: >-
+          {{ item.key }} is set to "{{ lookup('vars', item.key, default='') }}",
+          which this deployment cannot interpret. Accepted: {{ item.value.accepted }}.
+          Set it to an accepted value in group_vars/<env>/vars.yml.
+        quiet: true
+      loop: "{{ profile_flag_domains | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
 - name: GENIE.AI - System preparation and Docker installation
   hosts: all
   tags: [install]
@@ -43,7 +120,7 @@
     - name: Skip NVIDIA toolkit when deploy_opea is 0
       ansible.builtin.debug:
         msg: "DEPLOY_OPEA=0 — skipping NVIDIA Container Toolkit installation"
-      when: deploy_opea == "0"
+      when: (deploy_opea | default('1') | string | trim) == "0"
 
     - block:
         - name: Ensure NVIDIA Container Toolkit GPG key
@@ -149,7 +226,7 @@
           failed_when: "'nvidia' not in nvidia_verify.stdout"
           changed_when: false
 
-      when: deploy_opea != "0"
+      when: (deploy_opea | default('1') | string | trim) != "0"
 
   handlers:
     - name: Restart Docker
@@ -292,14 +369,25 @@
 
     - name: Define deploy files
       ansible.builtin.set_fact:
-        _deploy_files: "{{ _deploy_files_default | union(_deploy_files_obs | default([])) | union(_deploy_files_certbot | default([])) }}"
+        _deploy_files: "{{ _deploy_files_default | union(_deploy_files_obs | default([])) | union(_deploy_files_certbot | default([])) | union(_deploy_files_agent | default([])) | union(_deploy_files_searxng | default([])) }}"
       vars:
         _deploy_files_default:
           - src: "{{ compose_file }}"
             dest: "{{ deploy_dir }}/{{ compose_file }}"
         # otel-collector is always-on — config bind-mount ships in every deploy; grafana dashboards stay gated.
         _deploy_files_obs: [{'src': 'configs/otel/otel-collector-config.yaml', 'dest': '{{ deploy_dir }}/configs/otel/otel-collector-config.yaml'}]
-        _deploy_files_certbot: "{{ [{'src': 'api-gateway-solution/certbot/entrypoint.sh', 'dest': deploy_dir + '/api-gateway-solution/certbot/entrypoint.sh', 'mode': '0755'}] if certbot_replicas | default('0') != '0' else [] }}"
+        _deploy_files_certbot: "{{ [{'src': 'api-gateway-solution/certbot/entrypoint.sh', 'dest': deploy_dir + '/api-gateway-solution/certbot/entrypoint.sh', 'mode': '0755'}] if (certbot_replicas | default('0') | string | trim) != '0' else [] }}"
+        # The tool catalog — the agent's deployment file. Seeded only when
+        # the agent service is enabled: the bind mount's source has to
+        # exist on the node (swarmkit silently creates a missing bind
+        # source ROOT-owned, and the service then reads a directory).
+        _deploy_files_agent: "{{ [{'src': 'configs/agent/tool-catalog.json', 'dest': deploy_dir + '/configs/agent/tool-catalog.json'}] if (agent_enabled | default('0') | string | trim) == '1' else [] }}"
+        # The searxng settings — the agent's web-search deployment file. The
+        # JSON API rides THIS file; seeded only when web search is enabled
+        # (the bind mount's source has to exist on the node — swarmkit
+        # silently creates a missing bind source ROOT-owned, and the
+        # service then serves the upstream default, whose JSON API is off).
+        _deploy_files_searxng: "{{ [{'src': 'configs/agent/searxng-settings.yml', 'dest': deploy_dir + '/configs/agent/searxng-settings.yml'}] if (agent_web_search_enabled | default('0') | string | trim) == '1' else [] }}"
 
     - name: Ensure deploy directory exists
       become_user: root
@@ -352,7 +440,7 @@
         label: "{{ item.src }}"
 
     - name: Download Grafana dashboards (observability)
-      when: enable_observability | default('0') == '1'
+      when: (enable_observability | default('0') | string | trim) == '1'
       block:
         - name: Ensure grafana provisioning dir exists
           ansible.builtin.file:
@@ -672,6 +760,12 @@
           - kc_dataprep_client_secret is defined and kc_dataprep_client_secret | length > 0
           - kc_mobile_client_id is defined and kc_mobile_client_id | length > 0
           - kc_mobile_redirect_scheme is defined and kc_mobile_redirect_scheme | length > 0
+          # The agent's own store credential (ADR-017 D2): required only when
+          # the agent runs - its absence is a crash-looping one-shot and, until
+          # the store is provisioned, corpus reads that come back empty (the
+          # agent's own store demand stays dark unless the deployment declares
+          # AGENT_MEMORY_ENABLED=1) - not a boot failure of the whole stack.
+          - (agent_enabled | default('0') | string | trim) != '1' or (agent_arango_password | default('') | length > 0)
         fail_msg: >-
           Missing required vault variable(s).
           Edit the vault file for your environment (group_vars/&lt;env&gt;.vault) and set all secrets:
@@ -679,7 +773,8 @@
           postgres_password,
           kong_db_password, keycloak_admin_password, genie_admin_password, genie_admin_email,
           keycloak_db_password, keycloak_client_secret, keycloak_proxy_client_secret,
-          kc_dataprep_client_secret, kc_mobile_client_id, kc_mobile_redirect_scheme.
+          kc_dataprep_client_secret, kc_mobile_client_id, kc_mobile_redirect_scheme,
+          agent_arango_password (when agent_enabled=1).
         quiet: true
 
     - name: Initialize shared facts (registry URL, image tag)
@@ -717,6 +812,70 @@
           reranker; both flags set renders conflicting endpoints.
         quiet: true
 
+    - name: Refuse the retrieval knobs the agent lane cannot serve (#2425)
+      # The chart refuses these at render; this deployment path has no
+      # render step, so the refusal belongs here — otherwise the
+      # agent-service boots and every agentic run is refused with a 503
+      # naming the knob, while the legacy lane runs the same values fine.
+      # The four knobs are the agent adapter's OWN refused surface (the
+      # chart refuses the same four); the accepted spellings mirror the
+      # adapter, which uppercases the filter strategy before comparing it.
+      # default(..., true) fires on an EMPTY value too — the shipped
+      # compose row `${VAR:-default}` resolves it the same way, and an
+      # empty knob is not a refusal the deployment should stop for. The
+      # whole task is agent-only (when:), the way the completion check
+      # below is: with the tier off there is nothing to refuse.
+      ansible.builtin.assert:
+        that:
+          - retriever_arango_search_mode | default('vector', true) == 'vector'
+          - retriever_arango_search_start | default('chunk', true) == 'chunk'
+          - retriever_arango_distance_strategy | default('COSINE', true) | trim | upper in ['COSINE', 'EUCLIDEAN_DISTANCE']
+          - retriever_arango_filter_strategy | default('OR', true) | trim | upper in ['AND', 'OR']
+        fail_msg: >-
+          The agent tier is enabled (agent_enabled=1) with a retrieval knob the
+          agent lane cannot serve. The agent's recorded retrieval surface serves
+          vector / chunk / COSINE / AND|OR only, and its adapter refuses every
+          other value at load: the agent-service boots and every agentic run is
+          refused with a 503 naming the knob. The knobs are
+          RETRIEVER_ARANGO_SEARCH_MODE, RETRIEVER_ARANGO_SEARCH_START,
+          RETRIEVER_ARANGO_DISTANCE_STRATEGY and RETRIEVER_ARANGO_FILTER_STRATEGY
+          (the failing one is named in the condition above). Set the knob to the
+          value above — the search-mode row is the legacy lane's own, and the
+          agent lane already runs hybrid retrieval by default while
+          RETRIEVER_HYBRID_RETRIEVAL_ENABLED is on — or switch the agent tier off.
+        quiet: true
+      when: (agent_enabled | default('0') | string | trim) == '1'
+
+    - name: Refuse an agent runtime id the deployment does not name (#2507)
+      # The chart refuses an empty runtime at render (agent.runtime.id); this
+      # deployment path has no render step, so the refusal belongs here —
+      # otherwise the .env renders an empty AGENT_RUNTIME_ID, the
+      # agent-service boots with its runtime unresolved (its readiness answer
+      # is a 503 naming the refusal) and every agentic run is refused, while
+      # the deploy itself runs green. The VALUE is the deployment's own
+      # choice (the image it pulls names the runtime it serves: the base
+      # image's reference loop, or a variant's harness), so only the EMPTY
+      # value is refused here. The whole task is agent-only (when:): with the
+      # tier off there is nothing to refuse.
+      ansible.builtin.assert:
+        that:
+          # default(..., true) — the boolean fires on an EMPTY/null value too:
+          # without it a YAML null (agent_runtime_id: ~) renders the literal
+          # "None" (length 4) and the gate accepts it (the #2425 task above
+          # carries the same second argument for the same reason).
+          - (agent_runtime_id | default('', true) | string | trim) | length > 0
+        fail_msg: >-
+          The agent tier is enabled (agent_enabled=1) but agent_runtime_id is
+          empty. The deployment must name the runtime it serves: the service
+          resolves the runtime at startup, so an unset value leaves its
+          readiness answer a 503 naming the refusal and every agentic run
+          refused, while the deploy itself runs green. Set agent_runtime_id
+          in group_vars/<env>/vars.yml — the value must match the IMAGE the
+          deployment pulls (custom-minimal-loop / pydantic-ai /
+          deep-agents) — or switch the agent tier off.
+        quiet: true
+      when: (agent_enabled | default('0') | string | trim) == '1'
+
     - name: Generate .env file from template
       ansible.builtin.template:
         src: env.j2
@@ -726,10 +885,23 @@
 
     - name: Build docker compose profiles list
       ansible.builtin.set_fact:
+        # The AGENT and OKF profiles (#2437, #2465): `docker compose
+        # config` DROPS a profile-gated service unless the profile is
+        # active, so without the flag the whole agent tier
+        # (agent-service, its run-store one-shot, searxng, pii-service,
+        # mock-scheduler) or OKF tier (okf-server, ragas-service) never
+        # reaches the resolved compose file the stack deploys — the
+        # deployment runs green and serves no such tier at all. Gated on
+        # the deployment's own `agent_enabled` / `okf_enabled` (default
+        # "0"), like every profile above: a deployment that never opts
+        # in keeps today's service list.
         _compose_profiles: >-
-          {% if deploy_opea is not defined or deploy_opea != '0' %}--profile opea {% endif %}
-          {% if certbot_replicas is defined and certbot_replicas != '0' %}--profile letsencrypt {% endif %}
-          {% if enable_observability is defined and enable_observability == '1' %}--profile observability {% endif %}
+          {% if (deploy_opea | default('1') | string | trim) != '0' %}--profile opea {% endif %}
+          {% if (deploy_legacy_query | default('0') | string | trim) != '0' %}--profile legacy-query {% endif %}
+          {% if (certbot_replicas | default('0') | string | trim) != '0' %}--profile letsencrypt {% endif %}
+          {% if (enable_observability | default('0') | string | trim) == '1' %}--profile observability {% endif %}
+          {% if (agent_enabled | default('0') | string | trim) == '1' %}--profile agent {% endif %}
+          {% if (okf_enabled | default('0') | string | trim) == '1' %}--profile okf {% endif %}
 
     - name: Validate compose configuration
       ansible.builtin.shell: >
@@ -818,6 +990,22 @@
         owner: "{{ ansible_user }}"
         group: "{{ ansible_user }}"
 
+    - name: Refuse an empty per-service ArangoDB password (#2457)
+      # The provisioning one-shot requires every password and the served
+      # services authenticate with them: an empty one (a vault.yml that was
+      # not updated) must fail HERE, by name, not as a crash-loop absorbed by
+      # the stabilization timeout.
+      ansible.builtin.assert:
+        that: "{{ item.value | default('') | length > 0 }}"
+        fail_msg: "{{ item.name }} is empty: set it in the deployment's vault (the per-service ArangoDB users' passwords)."
+        quiet: true
+      loop:
+        - { name: backend_arango_password, value: "{{ backend_arango_password | default('') }}" }
+        - { name: document_repository_arango_password, value: "{{ document_repository_arango_password | default('') }}" }
+        - { name: dataprep_arango_password, value: "{{ dataprep_arango_password | default('') }}" }
+        - { name: retrieval_service_arango_password, value: "{{ retrieval_service_arango_password | default('') }}" }
+        - { name: okf_server_arango_password, value: "{{ okf_server_arango_password | default('') }}" }
+
     - name: Deploy Docker stack
       ansible.builtin.shell: |
         docker stack deploy --resolve-image always -c {{ deploy_dir }}/docker-compose.resolved.yaml {{ stack_name }}
@@ -867,6 +1055,13 @@
       # replicas (" 0/1"), anchored to the replicas column: a bare '0/'
       # substring also lives inside "10/10" or "20/30", which would wedge
       # the gate on any stack scaled to 10+ replicas.
+      # The agent's run-store one-shot (#2437) is exempted BY NAME below: it
+      # completes and sits at 0/1 forever, which this gate reads as an
+      # unhealthy service. The comments live HERE, outside the `until:`
+      # block scalar - YAML has no comments inside a scalar, so a comment
+      # line inside it becomes expression text, and a bare '#' is a Jinja
+      # syntax error at run time (the file still parses, and a syntax
+      # check still passes - only a real deploy reaches the break).
       until: >
         replica_check.stdout_lines
         | reject('search', 'kong-config')
@@ -880,6 +1075,8 @@
         | reject('search', 'document-repository-init')
         | reject('search', 'backend-init')
         | reject('search', 'secrets-ssl-init')
+        | reject('search', 'agent-run-store-migrations')
+        | reject('search', 'provision-service-users')
         | reject('search', '0/0')
         | select('search', '(^|\s)0/\d')
         | length == 0
@@ -887,6 +1084,46 @@
       delay: 30
       changed_when: false
       when: _compose_changed | bool
+
+    - name: Verify the agent run-store one-shot completed successfully (#2437)
+      # The replica gate above exempts the one-shot BY NAME (it completes and
+      # sits at 0/1 forever). That exemption cannot tell a COMPLETED
+      # one-shot from a FAILED one — both read 0/1 — so the completion is
+      # checked here, on the task's own state: a failed provisioning leaves
+      # the agent's store unprovisioned, and a green deployment must not
+      # hide that. The check reads the NEWEST task only (head -n 1):
+      # `docker service ps` keeps task history, so a previously-completed
+      # attempt must not vouch for a newer running or failed one. The
+      # expected string is the one Docker actually prints: the swarm task
+      # state is `complete` (api/types/swarm/task.go) and the CLI renders
+      # it capitalize-first — "Complete 30 seconds ago"; no task state is
+      # spelled "Completed", so matching that would never terminate. The
+      # wait is bounded by the deployment's own stabilization timeout.
+      ansible.builtin.shell: >
+        docker service ps {{ stack_name }}_agent-run-store-migrations
+        --format '{{ "{{" }}.CurrentState{{ "}}" }}' | head -n 1
+      register: agent_run_store_tasks
+      changed_when: false
+      until: agent_run_store_tasks.stdout | default('') is search('Complete')
+      retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
+      delay: 30
+      when: (agent_enabled | default('0') | string | trim) == '1'
+
+    - name: Verify the per-service-users one-shot completed successfully (#2457)
+      # Same shape as the agent run-store check above: the replica gate
+      # exempts the one-shot BY NAME (it completes and sits at 0/1 forever),
+      # which cannot tell a COMPLETED one-shot from a FAILED one - and a
+      # failed provisioning leaves every served service without its Arango
+      # user. The NEWEST task only, and the state string Docker actually
+      # prints ("Complete ...").
+      ansible.builtin.shell: >
+        docker service ps {{ stack_name }}_provision-service-users
+        --format '{{ "{{" }}.CurrentState{{ "}}" }}' | head -n 1
+      register: provision_service_users_tasks
+      changed_when: false
+      until: provision_service_users_tasks.stdout | default('') is search('Complete')
+      retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
+      delay: 30
 
     - name: Smoke test - backend health
       ansible.builtin.uri:

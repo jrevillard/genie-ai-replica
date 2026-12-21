@@ -2,10 +2,12 @@
 genieai-umbrella.imageTagBase — the tag WITHOUT the variant suffix.
 
 The variant suffix ("-slim") rides on the VERSION tag, and the pull policy
-decides Always-vs-IfNotPresent on MUTABILITY: "main" and "latest" move
-with the branch's builds, a release tag (vX.Y.Z) does not. The suffix must
-not change that verdict — "main-slim" is as mutable as "main", and
-"v2.1.0-slim" as immutable as "v2.1.0" — so the policy judges the BASE
+decides Always-vs-IfNotPresent on MUTABILITY: every tag that is not a
+release version (`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, optionally
+`v`-prefixed and `-prerelease` / `+build`-suffixed) moves with its
+branch's builds, a release version does not. The
+suffix must not change that verdict — "main-slim" is as mutable as "main",
+and "v2.1.0-slim" as immutable as "v2.1.0" — so the policy judges the BASE
 tag.
 
 */}}
@@ -81,5 +83,37 @@ suffix resolves to "" instead of crashing the template engine. */ -}}
 {{- else -}}
 {{- $tag -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+genieai-umbrella.agentImageTag — the tag the agent-server image is
+pulled with: the version tag, plus the VARIANT suffix for the runtime
+variant the CI publishes per harness (agent.runtime.imageTagSuffix — the
+"-pydantic-ai" / "-deep-agents" builds).
+
+The same three rules the opeaImageTag helper enforces, on the agent
+tier's own values knob: the per-service pin (agent.server.image.tag)
+names the EXACT tag and is therefore never given the suffix; the knob
+applies to the ONE agent image (a build fact — the CI publishes a
+variant build for exactly one); the suffix composes onto the version
+tag, and the pull policy keeps judging the BASE tag.
+*/}}
+{{- define "genieai-umbrella.agentImageTag" -}}
+{{- $root := .root -}}
+{{- $serviceTag := .serviceTag | default "" -}}
+{{- if $serviceTag -}}
+{{- $serviceTag -}}
+{{- else -}}
+{{- $tag := include "genieai-umbrella.imageTag" (dict "root" $root "serviceTag" "") -}}
+{{- /* Parent-first: a CLEARED `agent` (null) reads as an empty map, so
+the suffix resolves to "" instead of crashing the template engine. */ -}}
+{{- $agentVals := $root.Values.agent | default dict -}}
+{{- /* The suffix rides the tier's ONE runtime value (agent.runtime) —
+the value that carries the image's variant AND the runtime the
+deployment serves. */ -}}
+{{- $agentRuntime := index $agentVals "runtime" | default dict -}}
+{{- $suffix := index $agentRuntime "imageTagSuffix" | default "" -}}
+{{- printf "%s%s" $tag $suffix -}}
 {{- end -}}
 {{- end -}}

@@ -157,22 +157,6 @@ function createProducerDocumentsService(deps) {
     return store.patchConversionReturningOld(repoId, patch, new Date().toISOString());
   }
 
-  /**
-   * Close a refused start — ONE atomic statement: the record is written only
-   * while it is still THIS run's ('queued' with this run's started_at). The
-   * conversion record is a SHARED slot — the zip-ingest path (which takes no
-   * reservation) writes its own fields into it — so a read-then-write would
-   * clobber a writer that slipped in between.
-   * @param {string} repoId
-   * @param {string} startedAt the started_at of the run that owns the record
-   * @param {object} patch the record to write
-   * @param {boolean|null} restore replace the conversion object rather than merging it (null merges)
-   * @returns {Promise<boolean>} true when the record was written
-   */
-  async function closeConversionIfOwned(repoId, startedAt, patch, restore) {
-    return store.closeConversionIfOwned(repoId, startedAt, patch, restore, new Date().toISOString());
-  }
-
   async function patchConversion(repoId, patch) {
     await store.patchConversion(repoId, patch, new Date().toISOString());
   }
@@ -538,8 +522,13 @@ function createProducerDocumentsService(deps) {
 
   async function runDocumentsConversion(job) {
     const { repo_id, file_ids, requested_name, classification, actor } = job;
-    const startedAt = new Date().toISOString();
-    await patchConversion(repo_id, {
+    // The run's token: the started_at the entry's queued write stamped. Every
+    // write of this run carries it - a patch without it would leave the slot
+    // owned by whichever writer overwrote it last (a zip import takes it with
+    // its own), and this run's ownership-scoped close would match nothing.
+    const startedAt = job.started_at || new Date().toISOString();
+    const patchConversionOwned = (fields) => patchConversion(repo_id, { ...fields, started_at: startedAt });
+    await patchConversionOwned({
       status: 'converting',
       stage: 'converting',
       requested_name,
@@ -606,8 +595,12 @@ function createProducerDocumentsService(deps) {
           // The doc-repo field coercion is SHARED (doc-repo-client): the
           // importer, the crawl stamper and this conversion all read the same
           // doc-repo file, and a per-caller copy of the mapping drifts.
-          meta.file_type = docRepo.docRepoFileFields(f).file_type;
-          const size = Number.isFinite(f.size) ? f.size : null;
+          const fields = docRepo.docRepoFileFields(f);
+          meta.file_type = fields.file_type;
+          // The size rides the SHARED coercion too (#1743): doc-repo writes
+          // `file_size`, and a raw `f.size` read here was always undefined -
+          // the DOC_SOURCE_TOO_LARGE fast path never fired.
+          const size = fields.size_bytes;
           if (size && size > cap) {
             throw Object.assign(new Error(`document too large (${size} > ${cap}) — raise OKF_MAX_CRAWL_SOURCE_MB`), {
               code: 'DOC_SOURCE_TOO_LARGE'
@@ -688,7 +681,7 @@ function createProducerDocumentsService(deps) {
           });
         }
         filesDone += 1;
-        await patchConversion(repo_id, {
+        await patchConversionOwned({
           status: 'converting',
           files_done: filesDone,
           per_file: perFile.slice()
@@ -703,7 +696,7 @@ function createProducerDocumentsService(deps) {
 
       // WHOLE-CORPUS LINKING (David: "processed, linked … as a whole"): one pass
       // across ALL drafts — a file may link any other.
-      await patchConversion(repo_id, { status: 'cross-linking', stage: 'cross-linking' });
+      await patchConversionOwned({ status: 'cross-linking', stage: 'cross-linking' });
       const linkCount = resolveCrossFileLinks(allDrafts);
 
       // Batched ingest (crawl-parity sizes).
@@ -713,7 +706,7 @@ function createProducerDocumentsService(deps) {
       // denominator is known and the bar is a REAL count, not a guess. Without it
       // the concepts stage had no bar at all and Step 4 sat at 100% on files
       // while the topics were still being written.
-      await patchConversion(repo_id, {
+      await patchConversionOwned({
         status: 'classifying',
         stage: 'classifying',
         concepts_total: allDrafts.length
@@ -723,7 +716,7 @@ function createProducerDocumentsService(deps) {
       for (let i = 0; i < allDrafts.length; i += BATCH) {
         await flush(allDrafts.slice(i, i + BATCH));
         batches += 1;
-        await patchConversion(repo_id, { concepts_done: Math.min(allDrafts.length, i + BATCH), batches_done: batches });
+        await patchConversionOwned({ concepts_done: Math.min(allDrafts.length, i + BATCH), batches_done: batches });
       }
 
       // Rooted-graph index concept LAST (links resolve per-path) — the file set
@@ -770,7 +763,7 @@ function createProducerDocumentsService(deps) {
       // WHOLE-CORPUS LABELING: ONE curation pass over the whole import — the
       // SAME shared finalize every adapter uses (crawl parity; fail-soft).
       if (classification) {
-        await patchConversion(repo_id, { status: 'classifying', stage: 'curating' });
+        await patchConversionOwned({ status: 'classifying', stage: 'curating' });
         try {
           const cRepo = await store.fetchRepoDoc(repo_id);
           await ingest.runImportCuration(repo_id, cRepo, classification);
@@ -788,7 +781,7 @@ function createProducerDocumentsService(deps) {
       // links intact and the import still reports done.
       let topicLinks = null;
       if (topicLinkAuthoring.enabled()) {
-        await patchConversion(repo_id, { status: 'linking-topics', stage: 'linking-topics' });
+        await patchConversionOwned({ status: 'linking-topics', stage: 'linking-topics' });
         try {
           const cRepo = await store.fetchRepoDoc(repo_id);
           // Per-batch progress so Step 4 can draw a REAL bar for this stage
@@ -806,7 +799,7 @@ function createProducerDocumentsService(deps) {
           const writeLinkProgress = (p) => {
             linkWrites = linkWrites
               .then(() =>
-                patchConversion(repo_id, {
+                patchConversionOwned({
                   link_progress: {
                     phase: p.phase || null,
                     batches_done: p.batches_done || 0,
@@ -847,7 +840,7 @@ function createProducerDocumentsService(deps) {
       }
 
       const failedFiles = perFile.filter((p) => p.status === 'failed').length;
-      await patchConversion(repo_id, {
+      const closed = await crawlConversion.closeConversionDurably(repo_id, startedAt, {
         status: 'done',
         stage: 'done',
         files_done: filesDone,
@@ -870,15 +863,32 @@ function createProducerDocumentsService(deps) {
           updated: ingestSummary.updated,
           skipped_dedup: ingestSummary.skipped_dedup
         },
+        // A stale failure from a foreign flip must not survive a completed
+        // run - the same clearing the run's start write does.
+        error: null,
         finished_at: new Date().toISOString()
       });
+      if (!closed.written && !closed.armed) {
+        crawlConversion.warnForeignClose(repo_id, 'Documents', "the run's outcome");
+      }
       logger.info(
         `Documents conversion DONE repo=${repo_id} files=${filesDone}/${file_ids.length} concepts=${allDrafts.length} links=${linkCount}` +
           (topicLinks ? ` authored=${topicLinks.written}` : '')
       );
     } catch (err) {
       logger.error(`Documents conversion FAILED repo=${repo_id} code=${err.code || '-'}: ${err.message}`);
-      await patchConversion(repo_id, crawlConversion.failedConversionRecord(err, { per_file: perFile.slice() }));
+      // The durable close: the failure is RECORDED (a keep-soft write left the
+      // repository reading 'running' with no worker), the write is ownership-
+      // scoped, and a write that fails twice arms the strand for a sweep to
+      // close - the arm is persisted, so any replica closes it (#2524, #2525).
+      const closed = await crawlConversion.closeConversionDurably(
+        repo_id,
+        startedAt,
+        crawlConversion.failedConversionRecord(err, { per_file: perFile.slice() })
+      );
+      if (!closed.written && !closed.armed) {
+        crawlConversion.warnForeignClose(repo_id, 'Documents', 'the failure');
+      }
       throw err;
     }
   }
@@ -928,13 +938,18 @@ function createProducerDocumentsService(deps) {
     // the conversion (job.source_metas). The cache is null-prototype: a plain
     // object resolves a prototype-named file id to an INHERITED value (issue
     // #1685).
+    // ONE token per run: the `started_at` the queued write stamps, carried by
+    // every write of this run. It identifies the run that owns the conversion
+    // slot - what the terminal close is scoped to (#2524) and what the armed
+    // sweep matches (#2523). The runner must not mint a second one.
+    const runStartedAt = new Date().toISOString();
     const queued = {
       status: 'queued',
       stage: 'queued',
       files_done: 0,
       files_total: file_ids.length,
       error: null,
-      started_at: new Date().toISOString()
+      started_at: runStartedAt
     };
     const metaByKey = Object.create(null);
     // The content claim (issue #1744) — released on every path below.
@@ -1057,23 +1072,24 @@ function createProducerDocumentsService(deps) {
             per_file: [],
             started_at: queued.started_at
           });
-      try {
-        // ONE atomic statement: the record is written only while it is still
-        // THIS run's. The conversion record is a shared slot — the zip-ingest
-        // path (which takes no reservation) writes its own fields into it — so
-        // a blind write would clobber that writer.
-        const written = await closeConversionIfOwned(repo_id, queued.started_at, close, restore);
-        if (!written) {
+      // The SHARED durable close (crawl-conversion owns the slot and the ONE
+      // primitive): written only while the record is still THIS run's, one
+      // retry spent, and a write that fails twice ARMS the strand - the arm is
+      // persisted, so ANY replica's next sweep closes it (#2524, #2525).
+      const closed = await crawlConversion.closeConversionDurably(repo_id, queued.started_at, close, {
+        replace: restore
+      });
+      if (!closed.written) {
+        if (closed.armed) {
+          // The write failed twice and the strand is armed: an operator reading
+          // "not this run's" would debug a concurrency story instead of the
+          // outage that happened.
+          logger.warn('Failed-start record could not be written — the strand is armed for a sweep to close', {
+            repo_id
+          });
+        } else {
           logger.warn("Conversion record is not this run's — left untouched", { repo_id });
         }
-      } catch (patchErr) {
-        // The request is already an error; this is the SECOND failure — the
-        // repository keeps a 'queued' record it never closes, which blocks its
-        // transitions. It must not be a quiet warning.
-        logger.error('Failed-start record could not be written — the repository keeps a queued conversion', {
-          repo_id,
-          error: patchErr.message
-        });
       }
       // The reservation must not outlive a failed start — the repo is free again.
       claims.releaseContent(repo_id, claimed);
@@ -1084,7 +1100,15 @@ function createProducerDocumentsService(deps) {
     // this repository's own content, so the claim has done its job.
     claims.releaseContent(repo_id, claimed);
 
-    const job = { repo_id, file_ids, source_metas: metaByKey, requested_name, classification, actor: actor || null };
+    const job = {
+      repo_id,
+      file_ids,
+      source_metas: metaByKey,
+      requested_name,
+      classification,
+      actor: actor || null,
+      started_at: queued.started_at
+    };
     const runner = (async () => {
       let acquired = false;
       try {

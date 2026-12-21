@@ -1,8 +1,10 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // ADAPTER (doc-repo tool dir) — THE doc-repo client (MR 4a of the
-// okf-server hexagonal carry-over, #2711). The HTTP GET lives here, not in
-// the domain: the domain only consumes fetchDocMeta/docRepoFileFields. One metadata GET + the envelope unwrap (issue #1686).
+// okf-server hexagonal carry-over, #2711; moved out of domain/ per #2901
+// — the BFF keeps such HTTP clients under adapters/). The HTTP GET lives
+// here, not in the domain: the domain only consumes fetchDocMeta/
+// docRepoFileFields. One metadata GET + the envelope unwrap (issue #1686).
 //
 // Three services read doc-repo metadata: the importer (producer-service), the
 // crawl provenance stamper (crawl-conversion-service) and the SOURCES-BUSY
@@ -39,7 +41,12 @@ function docRepoFileFields(f) {
   return {
     file_name: f.file_name || null,
     file_type: f.file_type || f.type || f.mimetype || null,
-    size_bytes: Number.isFinite(f.size) ? f.size : Number.isFinite(f.size_bytes) ? f.size_bytes : null,
+    // `file_size` is what doc-repo WRITES (fileService, metadataService,
+    // crawlWorker — #1743); the `size`/`size_bytes` fallbacks only matter for
+    // an older doc-repo build. Without the `file_size` read every size_bytes
+    // stamp is null on the wire and the size caps never fire from metadata.
+    // Precedence = array order: the first numeric-looking value wins.
+    size_bytes: [f.file_size, f.size, f.size_bytes].find(Number.isFinite) ?? null,
     uploaded_date: f.uploaded_date || null
   };
 }

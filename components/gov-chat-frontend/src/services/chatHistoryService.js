@@ -172,6 +172,29 @@ class ChatHistoryService {
   }
 
   /**
+   * Delete ONE saved message of a conversation. Idempotent server-side: a
+   * message already gone answers deleted=false.
+   * @param {String} conversationId - ID of the conversation
+   * @param {String} messageId - Key of the message
+   * @returns {Promise} { conversationId, messageId, deleted }
+   */
+  async deleteMessage(conversationId, messageId) {
+    if (!conversationId) {
+      throw new Error('Conversation ID is required');
+    }
+    if (!messageId) {
+      throw new Error('Message ID is required');
+    }
+    try {
+      const response = await apiClient.remove(`/chat/conversations/${conversationId}/messages/${messageId}`);
+      return response.data;
+    } catch (error) {
+      console.error(`Error deleting message ${messageId} of conversation ${conversationId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Get all folders for the authenticated user
    * @param {Object} options - Filter options
    * @param {Boolean} options.includeArchived - Whether to include archived folders
@@ -291,24 +314,6 @@ class ChatHistoryService {
       return response.data;
     } catch (error) {
       console.error(`Error adding conversation ${conversationId} to folder ${folderId}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * Get the folder containing a conversation
-   * @param {String} conversationId - Conversation ID
-   * @returns {Promise} Folder information or null if not in a folder
-   */
-  async getConversationFolder(conversationId) {
-    try {
-      const response = await apiClient.read(`/chat/conversations/${conversationId}/folder`);
-      return response.data;
-    } catch (error) {
-      if (error.response && error.response.status === 404) {
-        return { inFolder: false, folder: null };
-      }
-      console.error(`Error finding folder for conversation ${conversationId}:`, error);
       throw error;
     }
   }

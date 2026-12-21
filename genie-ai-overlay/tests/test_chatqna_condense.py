@@ -107,28 +107,9 @@ class TestParseCondenseResponse:
         """`` ```\\n{...}\\n``` `` — no ``json`` language tag."""
         assert _parse_condense_response('```\n{"standalone_query": "maize"}\n```') == "maize"
 
-    def test_tolerant_env_int_helper_falls_back_on_empty(self):
-        """Finding #3: the bare ``int(os.getenv(...))`` form crashed the
-        service at import when the condense knob was set to empty.
-        ``_env_int`` (now defined above the MULTI_TURN_* constants) must
-        return the default for empty / unset / non-numeric values."""
-        from chatqna.genieai_chatqna import _env_int
-
-        # Default path (unset).
-        assert _env_int("UNSET_VAR_THAT_DOES_NOT_EXIST_XYZ", 4) == 4
-        # Empty string (compose's default injection for semantic knobs).
-        with patch.dict("os.environ", {"MULTI_TURN_CONDENSE_HISTORY_TURNS": ""}, clear=False):
-            assert _env_int("MULTI_TURN_CONDENSE_HISTORY_TURNS", 8) == 8
-        # Non-numeric value — must not raise, must fall back to default.
-        with patch.dict("os.environ", {"MULTI_TURN_CONDENSE_HISTORY_TURNS": "abc"}, clear=False):
-            assert _env_int("MULTI_TURN_CONDENSE_HISTORY_TURNS", 8) == 8
-        # Valid value — passes through unchanged.
-        with patch.dict("os.environ", {"MULTI_TURN_CONDENSE_HISTORY_TURNS": "7"}, clear=False):
-            assert _env_int("MULTI_TURN_CONDENSE_HISTORY_TURNS", 8) == 7
-
     def test_tolerant_env_float_helper_falls_back_on_empty(self):
-        """``_env_float`` mirrors ``_env_int``'s tolerant contract for the
-        condense timeout knob (MULTI_TURN_CONDENSE_TIMEOUT_SECONDS)."""
+        """``_env_float`` mirrors ``core.env.int_env``'s tolerant contract for
+        the condense timeout knob (MULTI_TURN_CONDENSE_TIMEOUT_SECONDS)."""
         from chatqna.genieai_chatqna import _env_float
 
         # Default path (unset).

@@ -45,7 +45,7 @@ from typing import Any
 # the gold set.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from arango import source_chunks
-from chunk_identity import content_hash, normalize
+from chunk_identity import TEXT_FIELD, content_hash, normalize
 from harness import write_json
 
 
@@ -93,8 +93,13 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--chunk-text-field",
-        default="chunk_text",
-        help="Document field carrying the chunk text (default: chunk_text). Match your ingestion schema.",
+        # Per-parse env read: the identity home (TEXT_FIELD) supplies the
+        # default, an env var set after import still overrides.
+        default=os.getenv("ARANGO_TEXT_FIELD") or TEXT_FIELD,
+        help="Document field carrying the chunk text (default: the identity home's"
+        " TEXT_FIELD, overridable per-parse via $ARANGO_TEXT_FIELD — the raw layer; the"
+        " gold's content_hash must hash the same field run_eval's key→hash map hashes"
+        " — one identity layer, never mixed).",
     )
     p.add_argument(
         "--min-preview-len",
@@ -218,7 +223,6 @@ def main() -> int:
         "unresolved": 0,
         "skipped_short": 0,
         "total_previews": 0,
-        "deduped_passages": 0,
     }
     for entry in entries:
         expected = entry.get("expected_chunks", [])
@@ -256,36 +260,6 @@ def main() -> int:
                 stats["unresolved"] += 1
         entry["expected_chunks"] = new_expected
 
-    # F7 (MR !505 review): when two previews resolve to the SAME chunk-key
-    # set, the second is a near-duplicate of the first and would inflate
-    # passage-level recall (the eval would credit two gold passages for one
-    # retrieved set). Drop duplicates across the WHOLE payload, keeping the
-    # first passage_id seen. Operates at the passage_id level (a passage
-    # that was split into N chunks is a single unit, not N).
-    seen_passage_keys: set[frozenset[str]] = set()
-    deduped_entries: list[dict[str, Any]] = []
-    for entry in entries:
-        new_expected: list[dict[str, Any]] = []
-        for ec in entry.get("expected_chunks", []):
-            pid = ec.get("passage_id")
-            if pid is None:
-                # Unresolved / skipped rows have no passage; pass through.
-                new_expected.append(ec)
-                continue
-            keys = frozenset(
-                c["chunk_key"] for c in entry["expected_chunks"]
-                if c.get("passage_id") == pid and c.get("chunk_key")
-            )
-            if not keys:
-                new_expected.append(ec)
-                continue
-            if keys in seen_passage_keys:
-                stats["deduped_passages"] += 1
-                continue
-            seen_passage_keys.add(keys)
-            new_expected.append(ec)
-        entry["expected_chunks"] = new_expected
-
     payload["match_run"] = {
         "ran_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "graph_source": args.graph_source,
@@ -304,7 +278,6 @@ def main() -> int:
     sys.stderr.write(
         f"[match] resolved={stats['resolved']} split_passages={stats['split_passages']} "
         f"unresolved={stats['unresolved']} skipped_short={stats['skipped_short']} "
-        f"deduped_passages={stats['deduped_passages']} "
         f"total_previews={stats['total_previews']} -> {out_path}\n"
     )
     return 0

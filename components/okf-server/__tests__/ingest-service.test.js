@@ -18,125 +18,89 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../src/domain/repository/parser', () => {
-  const real = jest.requireActual('../src/domain/repository/parser');
-  return {
-    ParseError: real.ParseError,
-    createOkfParser: () => ({
-      parseConcept: jest.fn(async (markdown, ctx) => ({
-        concept_id: ctx.path.replace(/.md$/, ''), // basename contract (2026-08-30)
-        repo_id: ctx.repo_id,
-        path: ctx.path,
-        frontmatter: { title: 'T', type: 'service' },
-        body: markdown,
-        status: 'stable',
-        sources: [],
-        links: []
-      }))
-    })
-  };
-});
-jest.mock('../src/domain/conformance/service', () => {
-  const real = jest.requireActual('../src/domain/conformance/service');
-  return {
-    HARD_ERROR_CODES: real.HARD_ERROR_CODES,
-    createConformanceService: () => ({
-      validateConcept: jest.fn(() => ({ issues: [], hardErrors: [], valid: true })),
-      persistConformanceIssues: jest.fn(async () => undefined)
-    })
-  };
-});
-jest.mock('../src/domain/concept-meta/service', () => {
-  const real = jest.requireActual('../src/domain/concept-meta/service');
-  return {
-    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
-    createConceptMetaService: () => ({
-      // Real contentHash is exported by the 2.9.2 writer; the mock is
-      // body-dependent so the slug-collision tests are deterministic.
-      contentHash: jest.fn((body) => `H${String(body).length}`),
-      getConceptMeta: jest.fn(async () => null),
-      upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
-        action: 'created',
-        doc: {
-          repo_id,
-          concept_id: parsed.concept_id,
-          content_hash: `hash-${parsed.concept_id}`,
-          index_status: 'parsed',
-          ...opts
-        }
-      }))
-    })
-  };
-});
-jest.mock('../src/domain/pii/service', () => {
-  const real = jest.requireActual('../src/domain/pii/service');
-  return {
-    subtractAccepted: real.subtractAccepted,
-    createPiiService: () => ({
-      scanConcept: jest.fn(async (repo_id, concept_id) => ({
-        repo_id,
-        concept_id,
-        pii_state: 'clean',
-        pii_hits_summary: {}
-      }))
-    })
-  };
-});
-jest.mock('../src/domain/service-token/client', () => ({
-  createServiceTokenClient: () => ({
-    authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'file-x' } })) }
-  })
+jest.mock('../services/parser-service', () => ({
+  parseConcept: jest.fn(async (markdown, ctx) => ({
+    concept_id: ctx.path.replace(/.md$/, ''), // basename contract (2026-08-30)
+    repo_id: ctx.repo_id,
+    path: ctx.path,
+    frontmatter: { title: 'T', type: 'service' },
+    body: markdown,
+    status: 'stable',
+    sources: [],
+    links: []
+  }))
 }));
-jest.mock('../src/domain/repository/service', () => ({
-  createRepositoryService: () => ({
-    getById: jest.fn(async (repo_id) => ({
+jest.mock('../services/conformance-service', () => ({
+  validateConcept: jest.fn(() => ({ issues: [], hardErrors: [], valid: true })),
+  persistConformanceIssues: jest.fn(async () => undefined)
+}));
+jest.mock('../services/concept-meta-service', () => ({
+  // Real contentHash is exported by the 2.9.2 writer; the mock is
+  // body-dependent so the slug-collision tests are deterministic.
+  contentHash: jest.fn((body) => `H${String(body).length}`),
+  getConceptMeta: jest.fn(async () => null),
+  upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
+    action: 'created',
+    doc: {
       repo_id,
-      domain: 'social',
-      graph_name: `OKF_${repo_id}`,
-      version: 3,
-      okf_tag: 'okf:v3',
-      lifecycle_state: 'register'
-    }))
-  })
+      concept_id: parsed.concept_id,
+      content_hash: `hash-${parsed.concept_id}`,
+      index_status: 'parsed',
+      ...opts
+    }
+  }))
 }));
-jest.mock('../src/domain/audit/service', () => ({
-  createAuditService: () => ({
-    writeAudit: jest.fn().mockResolvedValue(null)
-  })
+jest.mock('../services/pii-service', () => ({
+  scanConcept: jest.fn(async (repo_id, concept_id) => ({
+    repo_id,
+    concept_id,
+    pii_state: 'clean',
+    pii_hits_summary: {}
+  }))
+}));
+jest.mock('../services/service-token', () => ({
+  authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'file-x' } })) }
+}));
+jest.mock('../services/repository-service', () => ({
+  getById: jest.fn(async (repo_id) => ({
+    repo_id,
+    domain: 'social',
+    graph_name: `OKF_${repo_id}`,
+    version: 3,
+    okf_tag: 'okf:v3',
+    lifecycle_state: 'register'
+  }))
+}));
+jest.mock('../services/audit-service', () => ({
+  writeAudit: jest.fn().mockResolvedValue(null)
 }));
 // The repo-level LLM curation pass — mocked so the async-curation test can
 // gate it (the per-concept curation composes inside ingest-service itself
 // and does not touch this module). The default mirrors the real service's
 // mode rule (llm|hybrid pass through; anything else is heuristics) because
 // the audit row nests the pass summary under its METHOD key.
-jest.mock('../src/domain/llm-curation/service', () => {
-  const real = jest.requireActual('../src/domain/llm-curation/service');
-  return {
-    TYPE_ENUM: real.TYPE_ENUM,
-    createLlmCuration: () => ({
-      curateRepoConcepts: jest.fn(async (repo, { classification } = {}) => ({
-        method: classification === 'llm' || classification === 'hybrid' ? classification : 'heuristics',
-        total: 0,
-        curated: 0,
-        pre_labelled: 0,
-        labeled: 0,
-        described: 0,
-        typed: 0,
-        fallbacks: 0
-      }))
-    })
-  };
-});
+jest.mock('../services/llm-curation-service', () => ({
+  curateRepoConcepts: jest.fn(async (repo, { classification } = {}) => ({
+    method: classification === 'llm' || classification === 'hybrid' ? classification : 'heuristics',
+    total: 0,
+    curated: 0,
+    pre_labelled: 0,
+    labeled: 0,
+    described: 0,
+    typed: 0,
+    fallbacks: 0
+  }))
+}));
 
 const matter = require('gray-matter');
-const ingestService = require('../src/host/composition').ingestService;
-const parserService = require('../src/host/composition').parserService;
-const conformanceService = require('../src/host/composition').conformanceService;
-const conceptMeta = require('../src/host/composition').conceptMetaService;
-const piiService = require('../src/host/composition').piiService;
+const ingestService = require('../services/ingest-service');
+const parserService = require('../services/parser-service');
+const conformanceService = require('../services/conformance-service');
+const conceptMeta = require('../services/concept-meta-service');
+const piiService = require('../services/pii-service');
 const { logger } = require('../shared-lib/logger');
 
-const { authedAxios } = require('../src/host/composition').serviceToken;
+const { authedAxios } = require('../services/service-token');
 
 const REPO = '11111111-2222-3333-4444-555555555555';
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
@@ -220,7 +184,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
   });
 
   test('unminted repo (no version/okf_tag) → no tag in labels, bundle_version null (legacy shape)', async () => {
-    const repoService = require('../src/host/composition').repoService;
+    const repoService = require('../services/repository-service');
     repoService.getById.mockResolvedValueOnce({
       repo_id: REPO,
       domain: 'social',
@@ -330,7 +294,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
   });
 
   test('audit row written (actor = sub string) — carries the per-bundle totals', async () => {
-    const { writeAudit } = require('../src/host/composition').auditService;
+    const { writeAudit } = require('../services/audit-service');
     await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Aud')] }, ACTOR);
     expect(writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -849,7 +813,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       sources: [],
       links: []
     }));
-    const { writeAudit } = require('../src/host/composition').auditService;
+    const { writeAudit } = require('../services/audit-service');
     const summary = await ingestService.ingestRepoConcepts(
       REPO,
       { concepts: [conceptInput('A'), conceptInput('B')], classification: 'heuristics' },
@@ -874,7 +838,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       sources: [],
       links: []
     }));
-    const { writeAudit } = require('../src/host/composition').auditService;
+    const { writeAudit } = require('../services/audit-service');
     const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('C')] }, ACTOR);
     expect(summary.curation_counts).toEqual({});
     expect(conceptMeta.upsertConceptMeta.mock.calls[0][1].curation).toBeUndefined();
@@ -889,7 +853,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // import itself had succeeded server-side long before. The response must
     // no longer wait: rows stored -> 202 with curation flagged `running`;
     // the pass continues detached and the caller can await its tail.
-    const llmCuration = require('../src/host/composition').llmCuration;
+    const llmCuration = require('../services/llm-curation-service');
     let release;
     const gate = new Promise((r) => {
       release = r;
@@ -917,7 +881,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     expect(summary.curation).toEqual({ status: 'running', method: 'llm' });
     // The 202 body is JSON-safe — the tail promise never serializes into it.
     expect(JSON.parse(JSON.stringify(summary))._curationDone).toBeUndefined();
-    const { writeAudit } = require('../src/host/composition').auditService;
+    const { writeAudit } = require('../services/audit-service');
     const row = writeAudit.mock.calls.map((c) => c[0]).find((r) => r.action === 'repo.import');
     expect(row.description).toContain('RUNNING IN BACKGROUND');
     // The pass lands when its work does — the tail carries the real summary.
@@ -937,7 +901,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // deleting `curationTail.then(closeZipRecord)` (the only writer of the
     // terminal `done` status on this path) turns this red, instead of leaving
     // every llm/hybrid zip import stuck on the Studio Building card forever.
-    const llmCuration = require('../src/host/composition').llmCuration;
+    const llmCuration = require('../services/llm-curation-service');
     llmCuration.curateRepoConcepts.mockRejectedValueOnce(new Error('vLLM down'));
     const AdmZip = require('adm-zip');
     const zip = new AdmZip();
@@ -948,7 +912,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       ACTOR
     );
     await summary._curationDone;
-    const { writeAudit } = require('../src/host/composition').auditService;
+    const { writeAudit } = require('../services/audit-service');
     const row = writeAudit.mock.calls.map((c) => c[0]).find((r) => r.action === 'repo.import');
     expect(row.description).not.toContain('RUNNING IN BACKGROUND'); // the pass landed (as null)
     expect(row.description).not.toContain('curation pass ('); // no pass summary to report
@@ -958,12 +922,15 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // close writes the terminal state the Studio Building card waits for.
     const { __mockDb } = require('../shared-lib/db-connection-service');
     const terminal = __mockDb.query.mock.calls.filter(([text, bind]) => {
-      if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-      const patch = bind && bind.p;
+      if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+      // the progress MERGE writes carry the patch under `p`; the durable
+      // close (the ownership-scoped one) carries it under `patch`
+      const patch = (bind && bind.p) || (bind && bind.patch);
       return patch && (patch.status === 'done' || patch.status === 'failed');
     });
     expect(terminal.length).toBeGreaterThanOrEqual(1);
-    expect(terminal[terminal.length - 1][1].p.finished_at).toBeTruthy();
+    const lastTerminalBind = terminal[terminal.length - 1][1];
+    expect((lastTerminalBind.p || lastTerminalBind.patch).finished_at).toBeTruthy();
   });
 
   test('a tail REJECTION (contract drift) is logged, not crashed, and the close still lands', async () => {
@@ -974,7 +941,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // rejection loud (logger.error) WITHOUT an unhandled rejection crashing
     // okf-server under Node 22 (round 3), and the zip record close must
     // still land after the rejection so the Studio card clears.
-    const llmCuration = require('../src/host/composition').llmCuration;
+    const llmCuration = require('../services/llm-curation-service');
     llmCuration.curateRepoConcepts.mockRejectedValueOnce(new Error('vLLM down'));
     const { logger } = require('../shared-lib/logger');
     const prevWarn = logger.warn.getMockImplementation();
@@ -998,8 +965,8 @@ describe('ingestService curation provenance (D-G #985)', () => {
       // The close still lands after the rejection.
       const { __mockDb } = require('../shared-lib/db-connection-service');
       const terminal = __mockDb.query.mock.calls.filter(([text, bind]) => {
-        if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-        const patch = bind && bind.p;
+        if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+        const patch = (bind && bind.p) || (bind && bind.patch);
         return patch && (patch.status === 'done' || patch.status === 'failed');
       });
       expect(terminal.length).toBeGreaterThanOrEqual(1);
@@ -1027,16 +994,114 @@ describe('ingestService curation provenance (D-G #985)', () => {
 
     const { __mockDb } = require('../shared-lib/db-connection-service');
     const failed = __mockDb.query.mock.calls.filter(([text, bind]) => {
-      if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-      return bind && bind.p && bind.p.status === 'failed';
+      if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+      const patch = (bind && bind.p) || (bind && bind.patch);
+      return patch && patch.status === 'failed';
     });
     expect(failed.length).toBeGreaterThanOrEqual(1);
-    expect(failed[failed.length - 1][1].p).toMatchObject({
+    const lastFailedBind = failed[failed.length - 1][1];
+    expect(lastFailedBind.p || lastFailedBind.patch).toMatchObject({
       status: 'failed',
       stage: 'failed',
       code: 'CONVERSION_FAILED',
       summary: null
     });
+  });
+
+  test('every conversion write of the zip run carries the run token, and the close is the OWNERSHIP-scoped statement', async () => {
+    // The record's started_at names the run that owns the shared slot: the
+    // terminal close is scoped to it and the armed sweep matches it. A zip
+    // write without the token would leave the slot owned by whichever
+    // converting run overwrote it last — and this import's close would then
+    // match nothing, while a converting run's close could land on the
+    // import's live record (#2523's false failure).
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('t1.md', Buffer.from('# T1\nBody.'));
+    const summary = await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    if (summary._curationDone) await summary._curationDone;
+
+    const { __mockDb } = require('../shared-lib/db-connection-service');
+    const writes = __mockDb.query.mock.calls.filter(
+      ([text]) => typeof text === 'string' && text.includes('UPDATE doc WITH { conversion')
+    );
+    // The MERGE writes carry the patch under `p`; the ownership-scoped close
+    // carries it under `patch` and names the run's token in its filter.
+    const merges = writes.filter(([, bind]) => bind && bind.p);
+    expect(merges.length).toBeGreaterThanOrEqual(2); // the 'adding' write + a progress write
+    const mergeTokens = new Set(merges.map(([, bind]) => bind.p.started_at));
+    expect(mergeTokens.size).toBe(1); // ONE token for the whole import
+    expect([...mergeTokens][0]).toBeTruthy();
+
+    const closes = writes.filter(([text, bind]) => text.includes('RETURN 1') && bind && bind.patch);
+    expect(closes.length).toBe(1); // the terminal close, and it is the ownership-scoped statement
+    const closeBind = closes[0][1];
+    expect(closeBind.startedAt).toBe([...mergeTokens][0]); // scoped to THIS import's token
+  });
+
+  test("the zip run's sweep-gate entry is taken once and released once — with ITS OWN handle", async () => {
+    // The sweep's idle gate reads this registry: an entry taken without a
+    // matching release blinds the gate (a whole-collection re-run could flip
+    // a live import to failed), and a release without a matching begin — or
+    // a release of the wrong import — STEALS that import's entry (the zip
+    // path takes no reservation, so two imports on one repository are
+    // allowed). The release is therefore handle-scoped: it removes exactly
+    // the entry its import took, and a repeated release is a no-op.
+    const crawlConversion = require('../services/crawl-conversion-service');
+    const beginSpy = jest.spyOn(crawlConversion, 'beginZipRun');
+    const endSpy = jest.spyOn(crawlConversion, 'endZipRun');
+    try {
+      const AdmZip = require('adm-zip');
+      const zip = new AdmZip();
+      zip.addFile('t1.md', Buffer.from('# T1\nBody.'));
+      // The normal path: the close is synchronous, so the entry is released
+      // before the call returns — with the handle the begin returned.
+      await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
+
+      beginSpy.mockClear();
+      endSpy.mockClear();
+      // The async-curation path: the close rides the background tail, so the
+      // entry must still be held after the call returned. The gate makes that
+      // deterministic — the tail cannot land until the test releases it.
+      const llmCuration = require('../services/llm-curation-service');
+      let release;
+      const gate = new Promise((r) => {
+        release = r;
+      });
+      llmCuration.curateRepoConcepts.mockImplementation(() =>
+        gate.then(() => ({ method: 'llm', total: 1, curated: 1, labeled: 1, described: 1, typed: 1, fallbacks: 0 }))
+      );
+      const zip2 = new AdmZip();
+      zip2.addFile('t2.md', Buffer.from('# T2\nBody.'));
+      const summary = await ingestService.ingestRepoConcepts(
+        REPO,
+        { zip: zip2.toBuffer().toString('base64'), classification: 'llm' },
+        ACTOR
+      );
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).not.toHaveBeenCalled(); // the tail is gated: the close has not run
+      release();
+      await summary._curationDone;
+      await new Promise((resolve) => setImmediate(resolve)); // the tail's close chain
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
+
+      beginSpy.mockClear();
+      endSpy.mockClear();
+      // A CORRUPT zip: the import dies before its close — the entry is still
+      // released (a dead import must not keep the #2520 retry idle), and
+      // with the same handle.
+      await expect(ingestService.ingestRepoConcepts(REPO, { zip: 'not-a-zip-at-all' }, ACTOR)).rejects.toThrow();
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
+    } finally {
+      beginSpy.mockRestore();
+      endSpy.mockRestore();
+    }
   });
 
   test('a zip conversion-record write failure is non-fatal (the import continues)', async () => {

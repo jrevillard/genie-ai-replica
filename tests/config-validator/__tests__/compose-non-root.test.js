@@ -41,6 +41,10 @@ describe('compose non-root contract (#1227)', () => {
     // checkpoint instead.
     expect([...real.alwaysOn].sort()).toEqual(
       [
+        // agent-service is NOT here: it sits behind the `agent` compose
+        // profile (the okf-server/certbot shape), so it left the
+        // always-on scope. Its non-root pin stays enforced — in its own
+        // dedicated gate (agent-service.test.js, user: "10001:10001").
         'arango-vector-db',
         'arango-vector-db-init',
         'backend',
@@ -60,6 +64,9 @@ describe('compose non-root contract (#1227)', () => {
         'otel-collector-init',
         'postgres',
         'postgres-init',
+        // #2457: the per-service ArangoDB users' one-shot - always on, non-root
+        // (the migrations image's node user, like db-migrations).
+        'provision-service-users',
         'redis-cache',
         'secrets-ssl-init',
         'victorialogs',

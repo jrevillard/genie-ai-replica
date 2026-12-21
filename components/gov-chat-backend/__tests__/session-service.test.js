@@ -820,58 +820,6 @@ describe('SessionService', () => {
       await expect(sessionService.cleanupExpiredSessions()).rejects.toThrow('Query failed');
     });
   });
-
-  describe('getSessionStats', () => {
-    beforeEach(async () => {
-      await sessionService.init();
-    });
-
-    it('should retrieve session statistics (lines 374-431)', async () => {
-      const stats = {
-        totalSessions: 100,
-        activeSessions: 25,
-        uniqueUsers: 40,
-        avgSessionDuration: 1800000,
-        sessionsByDevice: [
-          { deviceType: 'mobile', count: 60 },
-          { deviceType: 'desktop', count: 40 }
-        ]
-      };
-
-      mockDb.query.mockResolvedValueOnce({
-        next: jest.fn().mockResolvedValueOnce(stats)
-      });
-
-      const result = await sessionService.getSessionStats('2024-01-01', '2024-12-31');
-
-      expect(result).toEqual(stats);
-      expect(mockDb.query).toHaveBeenCalled();
-    });
-
-    it('should throw error when stats query fails', async () => {
-      mockDb.query.mockRejectedValueOnce(new Error('Stats query failed'));
-
-      await expect(sessionService.getSessionStats('2024-01-01', '2024-12-31')).rejects.toThrow('Stats query failed');
-    });
-
-    it('should handle edge case with no sessions', async () => {
-      const emptyStats = {
-        totalSessions: 0,
-        activeSessions: 0,
-        uniqueUsers: 0,
-        avgSessionDuration: null,
-        sessionsByDevice: []
-      };
-
-      mockDb.query.mockResolvedValueOnce({
-        next: jest.fn().mockResolvedValueOnce(emptyStats)
-      });
-
-      const result = await sessionService.getSessionStats('2024-01-01', '2024-12-31');
-
-      expect(result).toEqual(emptyStats);
-    });
-  });
 });
 
 describe('the session-store port shape', () => {

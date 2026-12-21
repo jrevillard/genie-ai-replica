@@ -82,3 +82,45 @@ single value, matching `genieai-common.labels`.
 app.kubernetes.io/component: {{ .component | default "umbrella" | quote }}
 genieai.io/component: {{ .component | default "umbrella" | quote }}
 {{- end -}}
+
+{{/*
+The Victoria tiers' `spec.extraArgs` mapping (VLSingle / VMSingle /
+VTSingle). The vmoperator renders each key as "-<key>=<value>", so keys
+carry the flag name WITHOUT its leading dash.
+
+Exactly ONE mapping: the release's post-render decode (helm-controller's
+kustomize step) refuses a duplicate mapping key and the upgrade fails.
+NAME and VALUE are quoted: the operator decodes extraArgs as a map of
+strings, and an unquoted key that reads like a YAML scalar (`true:`,
+`123:`) parses as a bool or an int.
+
+The guards refuse the inputs the range would otherwise stringify into a
+bogus flag — each fails the render instead of installing a pod that
+crashloops on a flag the binary does not know:
+  * a non-map value (helm's `--set x.extraArgs={}` lands as {"0": ""});
+  * a nested map or list value (helm's `--set x.extraArgs.key=false`
+    merges the key as a nested map — the natural spelling of the
+    documented escape hatch);
+  * an empty string value (every flag renders as -<key>=<value>, so an
+    empty value names no flag).
+
+Context: (dict "args" <the map> "path" <the values path, for the
+messages>).
+*/}}
+{{- define "genieai-common.victoriaExtraArgs" -}}
+{{- $args := .args -}}
+{{- $path := .path -}}
+{{- if not (kindIs "map" $args) }}
+{{- fail (printf "%s must be a map of flag name to string value, got %s" $path (typeOf $args)) }}
+{{- end }}
+  extraArgs:
+{{- range $arg, $value := $args }}
+{{- if or (kindIs "map" $value) (kindIs "slice" $value) }}
+{{- fail (printf "%s.%s must be a scalar: a nested map or list renders a bogus flag (an unescaped --set merges the key as a nested map), got %s" $path $arg (typeOf $value)) }}
+{{- end }}
+{{- if eq (toString $value) "" }}
+{{- fail (printf "%s.%s is empty: every flag renders as -<key>=<value>, so an empty value names no flag" $path $arg) }}
+{{- end }}
+    {{ $arg | quote }}: {{ $value | quote }}
+{{- end }}
+{{- end -}}

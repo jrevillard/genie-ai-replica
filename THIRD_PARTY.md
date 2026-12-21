@@ -9,18 +9,19 @@ This document provides a non-exhaustive list of third-party artefacts (software,
 ## Table of Contents
 
 1. [Core AI/ML Frameworks](#core-aiml-frameworks)
-2. [Databases & Data Storage](#databases--data-storage)
-3. [Backend Frameworks & Runtime](#backend-frameworks--runtime)
-4. [Frontend Frameworks](#frontend-frameworks)
-5. [API Gateway & Infrastructure](#api-gateway--infrastructure)
-6. [Container & Orchestration](#container--orchestration)
-7. [Security & Authentication](#security--authentication)
-8. [Document Processing & Search](#document-processing--search)
-9. [Mobile Development](#mobile-development)
-10. [Monitoring & Logging](#monitoring--logging)
-11. [Python Libraries](#python-libraries)
-12. [Node.js Libraries](#nodejs-libraries)
-13. [Vue.js Libraries](#vuejs-libraries)
+2. [AI Models](#ai-models)
+3. [Databases & Data Storage](#databases--data-storage)
+4. [Backend Frameworks & Runtime](#backend-frameworks--runtime)
+5. [Frontend Frameworks](#frontend-frameworks)
+6. [API Gateway & Infrastructure](#api-gateway--infrastructure)
+7. [Container & Orchestration](#container--orchestration)
+8. [Security & Authentication](#security--authentication)
+9. [Document Processing & Search](#document-processing--search)
+10. [Mobile Development](#mobile-development)
+11. [Monitoring & Logging](#monitoring--logging)
+12. [Python Libraries](#python-libraries)
+13. [Node.js Libraries](#nodejs-libraries)
+14. [Vue.js Libraries](#vuejs-libraries)
 
 ---
 
@@ -97,6 +98,58 @@ OPEA provides microservices for:
 **License URL:** https://github.com/xenova/transformers.js/blob/main/LICENSE
 
 **Usage:** Browser/Node.js transformer models for client-side ML inference.
+
+---
+
+## AI Models
+
+The models on the OPEA-free agent path (the pre-existing legacy model legs
+keep their licence records in
+`site/content/en/docs/rag-pipeline/choosing-models.md` — until this section,
+THIRD_PARTY.md carried no model entries at all). Licences per the
+repository's model-licence table and the upstream
+model cards; the full redistribution assessment is
+[`docs/baselines/v07b-license-assessment-2026-11-24.md`](docs/baselines/v07b-license-assessment-2026-11-24.md).
+
+### IBM Granite (granite-4.1-8b)
+**Component Type:** LLM model weights (served by vLLM)
+**Version:** ibm-granite/granite-4.1-8b (Hugging Face)
+**Repository:** https://huggingface.co/ibm-granite/granite-4.1-8b
+**License:** Apache 2.0
+**License URL:** https://huggingface.co/ibm-granite/granite-4.1-8b/blob/main/LICENSE
+
+**Usage:** The agent loop's language model on the OPEA-free path.
+
+---
+
+### BAAI bge family (bge-large-en-v1.5, bge-reranker-v2-m3)
+**Component Type:** Embedding and reranker model weights (served by TEI)
+**Version:** BAAI/bge-large-en-v1.5, BAAI/bge-reranker-v2-m3 (Hugging Face)
+**Repository:** https://huggingface.co/BAAI
+**License:** MIT
+**License URL:** https://huggingface.co/BAAI/bge-large-en-v1.5/blob/main/LICENSE
+
+**Usage:** The embedding and reranking models behind the document capability
+contract's retrieval adapters.
+
+---
+
+### Gemma (gemma-3-4b-it)
+**Component Type:** LLM model weights (served by vLLM — the translation leg)
+**Version:** google/gemma-3-4b-it (Hugging Face)
+**Repository:** https://huggingface.co/google/gemma-3-4b-it
+**License:** Gemma Terms of Use (NOT an open-source licence; use and
+  redistribution are subject to Google's terms and the Gemma prohibited-use
+  policy; deployments above 700M monthly active users must request a direct
+  licence from Google)
+**License URL:** https://huggingface.co/google/gemma-3-4b-it/blob/main/LICENSE
+
+**Usage:** The model the translation leg serves by default
+(`VLLM_TRANSLATION_MODEL_ID`) — answer translation and the agent loop's
+query-preparation translation. **Restricted terms** (see the Licence field
+above): the redistribution consequence is recorded as a blocker owned by the
+licensing reviewer in
+[`docs/baselines/v07b-license-assessment-2026-11-24.md`](docs/baselines/v07b-license-assessment-2026-11-24.md).
 
 ---
 
@@ -654,6 +707,31 @@ commercial licence is held.
 
 ---
 
+### pytest
+**Component Type:** Test Framework
+**Version:** 9.1.1
+**Repository:** https://pytest.org/
+**License:** MIT License
+**License URL:** https://github.com/pytest-dev/pytest/blob/main/LICENSE
+
+**Usage:** Test runner of the Python components (the agent service ships it as
+a test-only dependency; it never reaches a runtime image).
+
+---
+
+### pytestarch
+**Component Type:** Architecture Test Framework
+**Version:** 5.1.1
+**Repository:** https://github.com/zyskarch/pytestarch
+**License:** Apache 2.0
+**License URL:** `docs/dependencies/agent-service-dependency-evidence.json`
+
+**Usage:** Enforces the dependency rules of the agent service
+(`components/agent-service/tests/test_architecture.py`): a core module
+imports no I/O library and nothing of another layer. A test-only dependency of
+the agent service - it never reaches a runtime image. Its one requirement,
+`networkx` (3.6.1, BSD-3-Clause), is pinned to the last line that accepts
+Python 3.11.
 ### html2text (fat lock only)
 **Component Type:** HTML-to-Markdown Converter (Python, transitive)
 **Version:** 2025.4.15 (in the fat `requirements-cpu.txt` lock of the dataprep image)
@@ -699,12 +777,15 @@ none of them.
 
 ### langdetect
 **Component Type:** Language Detection Library
-**Version:** ^0.2.1
+**Version:** 1.0.9 (Python — the pinned version of the agent service and the overlay); ^0.2.1 (npm — document-repository)
 **Repository:** https://github.com/Mimino666/langdetect
 **License:** Apache 2.0 (or BSD-like)
 **License URL:** https://github.com/Mimino666/langdetect/blob/master/LICENSE
 
-**Usage:** Automatic language detection for text content.
+**Usage:** Automatic language detection for text content. The Python pin is
+license-verified for its exact version in
+`docs/dependencies/agent-service-dependency-evidence.json` (the artifact
+LICENSE carries the vendored Cybozu Labs Apache-2.0 NOTICE).
 
 ---
 
@@ -714,6 +795,155 @@ none of them.
 **License:** MIT License
 
 **Usage:** BM25 ranking for hybrid search retrieval.
+
+---
+
+### OpenTelemetry Python (agent service)
+**Component Type:** Observability SDK and exporters
+**Version:** api/sdk/exporter/proto 1.27.0; instrumentation packages 0.48b0
+**Repository:** https://github.com/open-telemetry/opentelemetry-python
+**License:** Apache 2.0
+**License URL:** https://github.com/open-telemetry/opentelemetry-python/blob/main/LICENSE
+
+**Usage:** Traces and metrics for `components/agent-service`, exported over
+OTLP/HTTP to the in-cluster collector. The instrumentation packages are a
+pre-1.0 release - the exact versions the OPEA overlay already ships - and
+carry an explicit operational-risk acceptance in
+`docs/dependencies/agent-service-dependency-evidence.json`.
+
+---
+
+### Pydantic / Pydantic Core
+**Component Type:** Data Validation Library
+**Version:** 2.14.4 / 2.50.5
+**Repository:** https://github.com/pydantic/pydantic
+**License:** MIT License
+**License URL:** https://github.com/pydantic/pydantic/blob/main/LICENSE
+
+**Usage:** Request and response models of the FastAPI services. Pydantic Core
+ships a compiled Rust binary; it performs no network access.
+
+---
+
+### Agent service dependency tree
+**Component Type:** Python dependency tree
+**Version:** the exact pins of `components/agent-service/requirements.txt`
+**License:** MIT, Apache 2.0, BSD 2-Clause, BSD 3-Clause, MPL 2.0, ISC and
+  PSF-2.0 - per package, verified for the exact version
+**License URL:** `docs/dependencies/agent-service-dependency-evidence.json`
+
+**Usage:** The full pin set of `components/agent-service` (FastAPI, Uvicorn,
+Starlette, the OpenTelemetry packages, Pydantic and their transitive
+dependencies). The per-package licence, its source, the defaults audit and
+the release channel are recorded in
+[`docs/dependencies/agent-service-dependency-evidence.json`](docs/dependencies/agent-service-dependency-evidence.json);
+the procedure that produced it is
+[`docs/dependencies/pre-adoption-checklist.md`](docs/dependencies/pre-adoption-checklist.md).
+
+---
+
+### Pydantic AI (agent service runtime)
+**Component Type:** Agent harness — the pydantic-ai `AGENT_RUNTIME_ID` option
+**Version:** pydantic-ai-slim 2.78.0 (with pydantic-graph 2.78.0,
+  genai-prices 0.2.5, griffelib 2.4.1, logfire-api 6.1.0 and httpx2 2.16.2)
+**Repository:** https://github.com/pydantic/pydantic-ai
+**License:** MIT (pydantic-ai-slim, pydantic-graph, genai-prices,
+  logfire-api), ISC (griffelib) and BSD-3-Clause (httpx2) - per package,
+  verified for the exact version
+**License URL:** `docs/dependencies/agent-service-dependency-evidence.json`
+
+**Usage:** The harness behind the agent service's pydantic-ai runtime
+(`components/agent-service/agent/runtimes/pydantic_ai.py`). It reaches the
+model ONLY through the core's bounded client, so the budget, cancellation and
+tracing gates keep their single home; its tool calls are external and come
+back as deferred requests the core's dispatcher measures. The dependency is
+NOT in the base image: it lives in the variant lock
+(`components/agent-service/requirements-pydantic.txt`), and a base image
+asked for that runtime refuses at the runtime's selection — when the
+orchestrator is assembled, before any run executes — naming the package it
+does not carry. The exact-version licences are recorded in
+[`docs/dependencies/agent-service-dependency-evidence.json`](docs/dependencies/agent-service-dependency-evidence.json)
+and reported by GitLab License Compliance on the scanned lock.
+
+---
+
+### python-arango
+**Component Type:** ArangoDB Python Driver
+**Version:** 8.3.7
+**Repository:** https://github.com/joowani/python-arango
+**License:** MIT License
+**License URL:** https://github.com/joowani/python-arango/blob/main/LICENSE
+
+**Usage:** The ArangoDB driver of the agent service's retrieval adapters
+(`search_knowledge`). The JavaScript driver above (arangojs) serves the Node
+services; this is the Python twin on the agent path.
+
+---
+
+### kneed
+**Component Type:** Knee-Point Detection
+**Version:** 0.9.0
+**Repository:** https://github.com/arlyon/kneed
+**License:** BSD 3-Clause
+**License URL:** `docs/dependencies/agent-service-dependency-evidence.json`
+(licence file sha256 recorded)
+
+**Usage:** The `knee_threshold` reranking-selection strategy of the agent
+service — the same pin the deployed reranker serves (behavior frozen to the
+recorded V02 semantics).
+
+---
+
+### NumPy
+**Component Type:** Numerical Library
+**Version:** 1.26.4
+**Repository:** https://github.com/numpy/numpy
+**License:** BSD 2-Clause
+**License URL:** https://github.com/numpy/numpy/blob/main/LICENSE.txt
+
+**Usage:** The adaptive selection math of the agent service and the reranker.
+
+---
+
+### SciPy
+**Component Type:** Scientific Computing Library
+**Version:** 1.17.1
+**Repository:** https://github.com/scipy/scipy
+**License:** BSD 2-Clause
+**License URL:** https://github.com/scipy/scipy/blob/main/LICENSE.txt
+
+**Usage:** kneed's dependency tree on the agent service (the knee-detection math).
+
+---
+
+### setuptools
+**Component Type:** Python Packaging Runtime Dependency
+**Version:** 81.0.0
+**Repository:** https://github.com/pypa/setuptools
+**License:** MIT License
+**License URL:** https://github.com/pypa/setuptools/blob/main/LICENSE
+
+**Usage:** A RUNTIME dependency of the agent service: the OpenTelemetry
+instrumentation 0.48b0 line resolves its entry points through `pkg_resources`,
+which setuptools ships. 81.0.0 is the newest release that still carries it
+(setuptools 82 dropped `pkg_resources`).
+
+---
+
+### rag-benchmarks eval tree
+**Component Type:** Python dependency tree (eval-only, never in a runtime image)
+**Version:** the 7 top-level pins of `tests/rag-benchmarks/eval/requirements.txt`
+**License:** MIT, Apache 2.0 and BSD 3-Clause - per package, verified for the exact version
+**License URL:** `docs/dependencies/rag-benchmarks-eval-dependency-evidence.json`
+
+**Usage:** The evaluation harness's judge stack (ragas, the langchain
+integration packages, the OpenAI SDK, openpyxl). The per-package licence, its
+source (sha256 where the artifact licence file is the proof) and the defaults
+audit are recorded in
+[`docs/dependencies/rag-benchmarks-eval-dependency-evidence.json`](docs/dependencies/rag-benchmarks-eval-dependency-evidence.json).
+The TRANSITIVE trees of this file are unpinned and are recorded as an open
+supply-chain gap in
+[`docs/baselines/v07b-license-assessment-2026-11-24.md`](docs/baselines/v07b-license-assessment-2026-11-24.md).
 
 ---
 
@@ -1271,10 +1501,13 @@ none of them.
 ## License Summary
 
 ### Permissive Licenses (Most Business-Friendly)
-- **MIT License**: Vue.js, Express, Axios, Socket.io, most Node.js libraries, Flutter, Dart
-- **Apache 2.0**: OPEA, vLLM, VictoriaMetrics, OTel Collector, Kong, Hugging Face libraries, Keycloak, Nginx, Kubernetes, ECharts
+- **MIT License**: Vue.js, Express, Axios, Socket.io, most Node.js libraries, Flutter, Dart; the BAAI bge models (bge-large-en-v1.5, bge-reranker-v2-m3)
+- **Apache 2.0**: OPEA, vLLM, ArangoDB 3.12.x, VictoriaMetrics, OTel Collector, Kong, Hugging Face libraries, Keycloak, Nginx, Kubernetes, ECharts; IBM Granite (granite-4.1-8b)
 - **BSD 2-Clause/3-Clause**: Redis 7.2 (pinned), PostgreSQL, NGINX, ioredis, geoip-lite, pypdf, Flutter/Dart packages
 - **ISC License**: D3.js
+
+### Custom / Restricted-Terms Model Licences
+- **Gemma Terms of Use**: google/gemma-3-4b-it (the translation leg) — restricted terms, see the AI Models section and `docs/baselines/v07b-license-assessment-2026-11-24.md`
 
 ### Copyleft Licenses (Require Attribution/Derivative Works)
 - **GPL 2.0**: ClamAV - requires derivative works to be licensed under GPL

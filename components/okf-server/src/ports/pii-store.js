@@ -26,7 +26,13 @@ const PORT_MEMBERS = [
   'getScanRun',
   'replaceScanRun',
   'updateScanRunProgress',
-  'sweepRunningScans'
+  'sweepRunningScans',
+  'saveScanClaim',
+  'getScanClaim',
+  'stealScanClaim',
+  'releaseScanClaim',
+  'sweepScanClaims',
+  'startScanHeartbeat'
 ];
 module.exports = { PORT_MEMBERS };
 
@@ -53,4 +59,16 @@ module.exports = { PORT_MEMBERS };
  *   replaceScanRun / updateScanRunProgress — the run-doc CRUD.
  * @callback sweepRunningScans — mark every 'running' run failed (boot self-heal);
  *   resolves the count swept.
+ * @callback saveScanClaim — save the repo's concept-scan claim doc (one per
+ *   repo); resolves TRUE when taken, FALSE when a claim already holds the key
+ *   (the unique-constraint race), and rethrows any other driver error.
+ * @callback getScanClaim — the repo's claim doc; not-found resolves null.
+ * @callback stealScanClaim — remove the repo's claim when its lease is stale
+ *   (the reap rule); resolves the count removed.
+ * @callback releaseScanClaim — remove the claim ONLY when it still names this
+ *   scan (a peer's taken-over claim is never erased).
+ * @callback sweepScanClaims — remove every claim whose holder is gone (boot
+ *   self-heal, the same reap rule); resolves the count removed.
+ * @callback startScanHeartbeat — start the lease heartbeat on the scan doc and
+ *   its repo claim; resolves the release callback.
  */

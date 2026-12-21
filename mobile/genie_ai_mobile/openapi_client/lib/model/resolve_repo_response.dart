@@ -19,7 +19,8 @@ class ResolveRepoResponse {
 
   String repoId;
 
-  String? bundleVersion;
+  /// The repository's version counter — a NUMBER (the publish counter), like the card's own bundle_version.
+  int? bundleVersion;
 
   @override
   bool operator ==(Object other) => identical(this, other) || other is ResolveRepoResponse &&
@@ -64,7 +65,7 @@ class ResolveRepoResponse {
 
       return ResolveRepoResponse(
         repoId: mapValueOfType<String>(json, r'repo_id')!,
-        bundleVersion: mapValueOfType<String>(json, r'bundle_version'),
+        bundleVersion: mapValueOfType<int>(json, r'bundle_version'),
       );
     }
     return null;

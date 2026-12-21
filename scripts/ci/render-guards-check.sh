@@ -188,6 +188,39 @@ expect_render_contains() {
   echo "PASS: ${label} — rendered output carries the assertion"
 }
 
+# expect_render_contains_all <label> <needle> [more-needles...] -- [flags...]
+#   The render-global sibling of expect_doc_contains_all: ONE render,
+#   every needle checked against the whole output (the needles must be
+#   unique across the render — they name one document's fact each). One
+#   helm template instead of one per needle: the flags are shared, only
+#   the assertions differ.
+expect_render_contains_all() {
+  local label="$1"; shift
+  local needles=()
+  while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
+  shift
+  local misses=0 needle count
+  render_capture "$@"
+  if [ "${GUARD_RC}" -ne 0 ]; then
+    echo "FAIL: ${label} — the render FAILED:"
+    printf '%s\n' "${GUARD_OUTPUT}" | head -6
+    fails=$((fails + 1))
+    return
+  fi
+  for needle in "${needles[@]}"; do
+    count="$(printf '%s' "${GUARD_OUTPUT}" | grep -cF -- "${needle}")" || true
+    if [ "${count:-0}" -lt 1 ]; then
+      echo "FAIL: ${label} — the render does not contain: ${needle}"
+      misses=1
+    fi
+  done
+  if [ "${misses}" -eq 1 ]; then
+    fails=$((fails + 1))
+    return
+  fi
+  echo "PASS: ${label} — rendered output carries every assertion"
+}
+
 # expect_route_match <label> <path-value> [flags...]
 #   The backend's HTTPRoute rule must carry an EXACT match on <path-value>.
 #
@@ -261,34 +294,20 @@ expect_route_match() {
   echo "PASS: ${label} — the backend route carries an Exact match on ${value}"
 }
 
-# expect_doc_contains_all <label> <kind[:name-substring]> [needle...] -- [flags...]
-#   The render must SUCCEED and the FIRST document matching the selector
-#   must carry EVERY needle. Render-global needles are blind when a
-#   value also appears in unrelated workloads (`cpu: 500m` matches the
-#   frontend and keycloak blocks too); scoping the search to one
-#   document makes each needle discriminate on its own. The selector is
-#   `kind` — first document of that kind — or `kind:name-substring` —
-#   first document of that kind whose `name:` carries the substring
-#   (the render carries one NetworkPolicy per service, so a bare kind
-#   would always land on whichever one renders first).
-expect_doc_contains_all() {
-  local label="$1" spec="$2"; shift 2
+# doc_for <kind[:name-substring]>
+#   Slice the FIRST matching document out of GUARD_OUTPUT (a previous
+#   render_capture call). The selector is `kind` — first document of that
+#   kind — or `kind:name-substring` — first document of that kind whose
+#   `name:` carries the substring (the render carries one NetworkPolicy
+#   per service, so a bare kind would always land on whichever one renders
+#   first). Prints the document body on stdout, empty when nothing matches.
+doc_for() {
+  local spec="$1"
   local kind="${spec%%:*}" namesub=""
   [ "${spec}" != "${kind}" ] && namesub="${spec#*:}"
-  local needles=()
-  while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
-  shift
-  local doc misses=0 needle count
-  render_capture "$@"
-  if [ "${GUARD_RC}" -ne 0 ]; then
-    echo "FAIL: ${label} — the render FAILED:"
-    printf '%s\n' "${GUARD_OUTPUT}" | head -6
-    fails=$((fails + 1))
-    return
-  fi
-  doc="$(printf '%s' "${GUARD_OUTPUT}" | awk -v k="${kind}" -v n="${namesub}" '
+  printf '%s' "${GUARD_OUTPUT}" | awk -v k="${kind}" -v n="${namesub}" '
     $0 == "---" {
-      if (f && (n == "" || matchname)) { printf "%s", buf; exit }
+      if (f && (n == "" || matchname)) { printf "%s", buf; done=1; exit }
       f=0; matchname=0; buf=""; next
     }
     $0 == "kind: " k { f=1 }
@@ -296,16 +315,59 @@ expect_doc_contains_all() {
       buf = buf $0 "\n"
       if (n != "" && index($0, "  name: ") == 1 && index($0, n) > 0) matchname=1
     }
-    END { if (f && (n == "" || matchname)) printf "%s", buf }
-  ')"
+    # `exit` still runs END (awk semantics): without the done flag the
+    # matched document would print TWICE — harmless for a presence
+    # assertion, fatal for a count.
+    END { if (!done && f && (n == "" || matchname)) printf "%s", buf }
+  '
+}
+
+# expect_doc_contains_all <label> <kind[:name-substring]> [needle...] -- [flags...]
+#   The render must SUCCEED and the FIRST document matching the selector
+#   must carry EVERY needle. Render-global needles are blind when a
+#   value also appears in unrelated workloads (`cpu: 500m` matches the
+#   frontend and keycloak blocks too); scoping the search to one
+#   document makes each needle discriminate on its own.
+#
+#   A needle prefixed "N:" (a count, then a colon) requires EXACTLY N
+#   matching lines instead of at least one — the form that pins a
+#   per-field assignment (one readiness path, two /health paths) where a
+#   presence check would pass a document that moved the field somewhere
+#   else. The count is grep -c's own unit: LINES with a match — two
+#   needles on one line count once.
+expect_doc_contains_all() {
+  local label="$1" spec="$2"; shift 2
+  local kind="${spec%%:*}"
+  local needles=()
+  while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
+  shift
+  local doc misses=0 needle count exact
+  render_capture "$@"
+  if [ "${GUARD_RC}" -ne 0 ]; then
+    echo "FAIL: ${label} — the render FAILED:"
+    printf '%s\n' "${GUARD_OUTPUT}" | head -6
+    fails=$((fails + 1))
+    return
+  fi
+  doc="$(doc_for "${spec}")"
   if [ -z "${doc}" ]; then
     echo "FAIL: ${label} — the render carries no ${spec} document"
     fails=$((fails + 1))
     return
   fi
   for needle in "${needles[@]}"; do
+    exact=""
+    if [[ "${needle}" =~ ^([0-9]+):(.*)$ ]]; then
+      exact="${BASH_REMATCH[1]}"
+      needle="${BASH_REMATCH[2]}"
+    fi
     count="$(printf '%s' "${doc}" | grep -cF -- "${needle}")" || true
-    if [ "${count:-0}" -lt 1 ]; then
+    if [ -n "${exact}" ]; then
+      if [ "${count:-0}" -ne "${exact}" ]; then
+        echo "FAIL: ${label} — the ${kind} document carries ${count:-0} matching lines for: ${needle} (expected exactly ${exact})"
+        misses=1
+      fi
+    elif [ "${count:-0}" -lt 1 ]; then
       echo "FAIL: ${label} — the ${kind} document does not contain: ${needle}"
       misses=1
     fi
@@ -316,6 +378,104 @@ expect_doc_contains_all() {
   fi
   echo "PASS: ${label} — the ${kind} document carries every assertion"
 }
+
+# scan_bare_stringify [templates-dir]
+#   The env rows whose value expression stringifies a values-sourced
+#   NUMBER the unsafe way — the #2800 class. A values-sourced number
+#   decodes as float64, and a bare `| toString` / `printf "%v"` spells
+#   integers >= 1e6 in scientific notation ("1e+06"): every render gate
+#   stays green (they compare PARSED values, not rendered strings) and
+#   a prefix-parsing consumer in the pod reads 1. The remedies are the
+#   row helpers — `numEnvValue`, or an explicit `int | toString` — and
+#   this scan is the gate that refuses the spelling everywhere, not
+#   only on the route family the #2061 pin covers.
+#
+#   The scan is grep-class, so its bounds are printed facts, not
+#   silences: a row is judged dangerous only when its OWN expression
+#   carries the evidence — a values reference (`$var` / `.Values.`)
+#   stringified bare, with a NUMERIC default literal (digits) or a
+#   `printf "%v"`. A string knob through bare `toString` (a non-numeric
+#   default, the common shape) is safe — float64 notation cannot fire
+#   on text — and passes. A numeric default smuggled in through an
+#   earlier binding assignment is INVISIBLE here (the row carries no
+#   default literal); the render guards' expect_env_values cases remain
+#   the bound for rendered output.
+#
+#   The verdict is a template scan, not a render, so it runs before the
+#   render cases: a chart carrying one of these rows fails in one
+#   poll instead of after the render machinery.
+scan_bare_stringify() {
+  # POSIX ERE only, and no GNU-only flags: the CI image carries busybox
+  # grep (no --include, no \s). The file filter is a find; `$` is spelled
+  # [$] because a mid-pattern $ is an anchor to some engines; \s is
+  # [[:space:]]. Output order is sorted, so the verdict does not depend
+  # on the directory walk's order.
+  local dir="${1:-${CHART}/templates}"
+  find "${dir}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.tpl' \) -print0 \
+    | LC_ALL=C sort -z \
+    | xargs -r -0 grep -HnE '\(dict "name" "[A-Za-z0-9_]+" "value" ' \
+    | grep -E 'toString|printf "%v"' \
+    | grep -v 'numEnvValue' \
+    | grep -vE '\| int \| toString|int [$][A-Za-z_][A-Za-z0-9_]*[[:space:]]*\|[[:space:]]*toString|int \([^)]*\)[[:space:]]*\|[[:space:]]*toString' \
+    | grep -E '[$][A-Za-z_][A-Za-z0-9_]*|\.Values\.' \
+    | grep -E '\| default "?[0-9][0-9.]*"?|printf "%v"' \
+    || true
+}
+
+# The scan's own firing proof, run on a throwaway fixture every
+# invocation: the dangerous shapes (numeric default through bare
+# toString, values ref through printf "%v") are flagged by name, and
+# the shapes that must stay legal (numEnvValue, int | toString, a
+# string knob's bare toString, a %s printf) are silent. A scan whose
+# predicate regressed — loosened until the legal shapes fire, or
+# tightened until the dangerous ones pass — fails here, in the same
+# run that would otherwise ship it green.
+stringify_fixture="$(mktemp -d)"
+mkdir "${stringify_fixture}/templates"
+cat > "${stringify_fixture}/templates/rows.yaml" <<'FIXTURE'
+rows:
+  - (dict "name" "DANGER_TOSTRING" "value" ($svc.docBudget | default "2000000" | toString))
+  - (dict "name" "DANGER_UNQUOTED" "value" ($svc.docBudget | default 2000000 | toString))
+  - (dict "name" "DANGER_PRINTF" "value" (printf "%v" $svc.docBudget))
+  - (dict "name" "SAFE_NUM" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $svc.docBudget "default" "2000000")))
+  - (dict "name" "SAFE_INT" "value" ($svc.timeout | int | toString))
+  - (dict "name" "SAFE_INT_DEFAULT" "value" ($svc.timeout | default "30" | int | toString))
+  - (dict "name" "SAFE_INT_PAREN" "value" (int ($svc.timeout | default "30") | toString))
+  - (dict "name" "SAFE_STR" "value" ($svc.realm | default "genie" | toString))
+  - (dict "name" "SAFE_PRINTF" "value" (printf "%s" $svc.name))
+  - (dict "name" "SAFE_NUM_TOSTRING" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $svc.docBudget "default" "2000000")) | toString)
+FIXTURE
+stringify_hits="$(scan_bare_stringify "${stringify_fixture}")"
+stringify_misses=0
+for expected in DANGER_TOSTRING DANGER_UNQUOTED DANGER_PRINTF; do
+  if ! printf '%s\n' "${stringify_hits}" | grep -cF -- "${expected}" >/dev/null; then
+    echo "FAIL: the bare-stringify scan no longer flags ${expected} — the #2800 class is regrowable again"
+    stringify_misses=1
+  fi
+done
+for safe in SAFE_NUM SAFE_INT SAFE_INT_DEFAULT SAFE_INT_PAREN SAFE_STR SAFE_PRINTF SAFE_NUM_TOSTRING; do
+  if printf '%s\n' "${stringify_hits}" | grep -cF -- "${safe}" >/dev/null; then
+    echo "FAIL: the bare-stringify scan flags the legal shape ${safe} — it is too wide to keep"
+    stringify_misses=1
+  fi
+done
+if [ "${stringify_misses}" -eq 0 ]; then
+  echo "PASS: the bare-stringify scan flags the dangerous rows and stays silent on the legal ones"
+else
+  fails=$((fails + 1))
+fi
+rm -rf "${stringify_fixture}"
+
+# The real chart against the same predicate: any hit is a row the
+# #2800 sweep missed or a row that grew back.
+bare_hits="$(scan_bare_stringify)"
+if [ -n "${bare_hits}" ]; then
+  echo "FAIL: env rows stringify a values-sourced number the unsafe way — a value >= 1e6 renders '1e+06' and a prefix-parsing consumer reads 1 (#2800 class). Route the row through numEnvValue or an explicit int | toString:"
+  printf '%s\n' "${bare_hits}"
+  fails=$((fails + 1))
+else
+  echo "PASS: no env row stringifies a values-sourced number through bare toString / printf \"%v\""
+fi
 
 # 1. The public hostname is deployment data: the issuer is unresolvable
 #    without it.
@@ -362,6 +522,7 @@ expect_fail "a boolean per-service progress deadline" \
 expect_fail "a boolean deadline on a schema-less service (template guard, not schema)" \
   "of type bool" \
   $(valid_flags) --set opea.enabled=true \
+  --set opea.legacyQuery.enabled=true \
   --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   --set services.chatqna.progressDeadlineSeconds=true
 
@@ -708,6 +869,49 @@ expect_render_lacks \
   "vllm-api-key" \
   $(valid_flags) --set services.backend.enabled=false --set services.backend.translation.endpoint=https://gpu.guard.example.org:444/v1
 
+# 33d. The legacy-only posture (#2385): the family gate ON with the tier
+#      OFF — the family's chatqna/embedding/retriever/reranker render and
+#      mount the GPU Secret through NON-optional secretKeyRefs, so the
+#      data-deps test must require it. The requirement follows each
+#      consumer's OWN two-switch gate (opeaGate), not the raw tier
+#      switch — this render is the one a tier-keyed assertion misses.
+expect_render_contains \
+  "the GPU Secret is asserted in the legacy-only posture" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  $(valid_flags) --set opea.legacyQuery.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 33e. dataprep is deliberately absent from the legacy-query membership
+#      (#2376): it follows opea.enabled, so the family-only posture
+#      renders no dataprep and its Secret is NOT asserted there. The
+#      convergence tier is off so the fixture's own kc-dataprep
+#      envSecrets row cannot mask the dataprep branch's absence.
+expect_render_lacks \
+  "no dataprep Secret in the family-only posture" \
+  'required_secrets="$required_secrets kc-dataprep-client-secret"' \
+  $(valid_flags) --set data.keycloak.convergence.enabled=false --set opea.legacyQuery.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 33f. The tier-on posture keeps asserting dataprep's Secret from the
+#      dataprep branch itself, not only through the convergence rows:
+#      convergence off, tier on — the dataprep Deployment renders and
+#      mounts it non-optionally.
+expect_render_contains \
+  "the dataprep Secret is asserted with the tier on (convergence off)" \
+  'required_secrets="$required_secrets kc-dataprep-client-secret"' \
+  $(valid_flags) --set data.keycloak.convergence.enabled=false --set opea.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 33g. The agent-only posture (#2393) is folded into the agent tier's
+#      complete-knob case below: it renders the SAME flag set this case
+#      used, so the test-pod assertion rides that render instead of
+#      spending a second full one.
+
+# 33h. The OKF-only posture (#2393): okf.enabled renders okf-server and
+#      the ragas sidecar, both mounting vllm-api-key non-optionally -
+#      with the OPEA and agent tiers off and no translation endpoint.
+expect_render_contains \
+  "the GPU Secret is asserted in the OKF-only posture" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
 # 34. An operator-supplied Secret name reaches the test pods' shell:
 #     a value that is not a Kubernetes Secret name fails the RENDER
 #     naming the values key, never the shell inside the pod. One case
@@ -953,9 +1157,562 @@ expect_route_match "the OpenAPI document is routed to the backend" \
   "/api-docs.json" \
   $(valid_flags)
 
-# 33. The documented valid configuration must still render: a guard that
+# 33. The agent tier's dependency guard: the run surface's port assembly
+#     requires the document repository (AGENT_DOCREPO_URL), and the tier
+#     is not in the pre-install dependency hook's namespace — so the
+#     render refuses BY NAME instead of installing cleanly and failing
+#     every document tool call at runtime with a connection error.
+expect_fail "the agent tier without its document repository" \
+  "the agent's port assembly requires the document repository" \
+  $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
+
+# 34. The tier's HA posture (ADR-018 R1): the admission lane is a
+#     store-backed GLOBAL bound (ADR-017 D7 - one slot pool in the
+#     agent's own database, shared by every replica), so the old
+#     single-replica enforcement is gone: TWO replicas render (the
+#     values default, the schema floor) behind a PodDisruptionBudget
+#     whose minAvailable is the resolved count minus one, and a
+#     single-replica value is what the schema refuses by name now.
+expect_ok "the agent tier with its two-replica posture" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+expect_render_contains "the agent tier's PDB reads the replica arithmetic" \
+  "minAvailable: 1" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+# 34b. The agent's GPU peer must be NAMEABLE (issue #2454): a
+#      NetworkPolicy cannot express a hostname, so a DNS node host with
+#      no allowed CIDRs would render a rule admitting EVERY destination
+#      on the port - the agent's policy refuses the render instead. The
+#      OPEA tier's own rules keep the shared helper's approximation, so
+#      the case drops the CI fixture's allowed CIDRs to reach the
+#      agent's guard.
+expect_fail "the agent's GPU peer that cannot be named" \
+  "cannot be named as a CIDR" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.guard.example.org:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v allowedCIDRs)
+
+expect_fail "the agent tier pinned below the two-replica floor" \
+  "minimum: got 1, want 2" \
+  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=1 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
+
+# 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the
+#      run surface reads fail-closed (a run against a deployment missing
+#      one answers 503 naming it) plus AGENT_AUTHORIZED_GRAPHS (the probe
+#      leg's graph set) are REQUIRED once the tier is on - and the tier
+#      renders without them, so an operator discovers them from the 503
+#      instead of from the install. The render must refuse BY NAME before
+#      anything installs.
+#
+#      The knobs the operator sets under agent.server.env are the rows
+#      the guard must see: the case with TEN of eleven set proves the
+#      guard reads the operator's rows and names ONLY the missing one.
+expect_fail "the agent tier without its mandatory knobs" \
+  "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -E 'backend.env.AGENT_TRANSLATION|agent.runtime.id')
+
+expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
+  "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'env\.AGENT_AUTHORIZED_GRAPHS=')
+
+#     The same render carries the test-pod half (#2393): agent.enabled
+#     mounts vllm-api-key through NON-optional secretKeyRefs while the
+#     OPEA tier is off and no translation endpoint is named, so the
+#     required-Secret assertion must be present - the gate reads the
+#     tier's own switch, not the OPEA gate.
+expect_render_contains_all "the agent tier with its complete knob set renders and asserts its GPU Secret" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  -- \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# 34d. The runtime the deployment serves (ADR agentic-018 R5): ONE value
+#      carries the runtime id AND the image suffix, and there is NO default
+#      when the tier is served - a deployment that names no runtime serves
+#      the base loop in silence, on any image. The render refuses the
+#      ABSENCE, refuses a DISSONANT pair (an id and a suffix naming two
+#      different runtimes), and refuses an operator row that contradicts the
+#      value (the operator's rows merge LAST, so a leftover row would
+#      silently replace the row the value renders).
+expect_fail "the agent tier without a runtime" \
+  "agent.runtime.id is required when the agent tier is served" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id')
+
+expect_fail "the agent tier with a dissonant runtime pair" \
+  "agent.runtime names a dissonant pair" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-pydantic-ai
+
+expect_fail "the agent tier with a harness id on the base image" \
+  "agent.runtime names a dissonant pair" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=pydantic-ai
+
+# 34d-2. The probe split and the runtime row, pinned on ONE render of the
+#      base pair, BY COUNT: readiness judges the runtime (/ready, exactly
+#      one) and liveness and startup judge the process (/health, exactly
+#      two) — a presence check would pass a render that moved /ready onto
+#      a sibling probe (re-arming the crash loop a configuration refusal
+#      used to ride), so the counts are what catch a single-probe revert.
+#      The case's render also IS the base-pair acceptance (a failed render
+#      fails the case before any needle is counted), so no separate
+#      expect_ok rides beside it. The row assertion keeps the chart
+#      rendering AGENT_RUNTIME_ID from the value (the parity gate no
+#      longer compares the literal: after the mayDiffer move, no other
+#      gate reads the rendered row).
+expect_doc_contains_all "the agent tier's probes split and the runtime row renders" \
+  "Deployment:agentservice" \
+  "1:path: /ready" \
+  "2:path: /health" \
+  "1:name: AGENT_RUNTIME_ID" \
+  "1:value: custom-minimal-loop" \
+  -- $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=custom-minimal-loop
+
+expect_fail "the agent tier with a contradicting operator runtime row" \
+  "agent.server.env sets AGENT_RUNTIME_ID" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=custom-minimal-loop --set agent.server.env.AGENT_RUNTIME_ID=deep-agents
+
+expect_ok "the agent tier with a variant runtime pair renders" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
+
+# 34e. The backend translation leg's knobs (issue #2353 — the #2348 class,
+#      one service over): the two REQUIRED agentic translation knobs are
+#      read fail-closed by the backend leg; a deployment missing one
+#      skips answer translation (the answer stays English) with an ERROR
+#      log line as the only signal. The render refuses BY NAME. The
+#      second case proves the guard reads the operator's rows: ten rows
+#      of eleven would name only the missing one — here, one of two.
+expect_fail "the agent tier without the backend translation knobs" \
+  "agentic translation knobs are not set (services.backend.env): AGENT_TRANSLATION_MAX_TOKENS, AGENT_TRANSLATION_MAX_CALLS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'backend.env.AGENT_TRANSLATION')
+
+expect_fail "the agent tier with one backend translation knob names only the missing one" \
+  "agentic translation knobs are not set (services.backend.env): AGENT_TRANSLATION_MAX_CALLS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'backend.env.AGENT_TRANSLATION') \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000
+
+# 34c. The web-search sub-tier (issue #2349) is the AGENT tier's: the
+#      adapter is fail-closed (the query passes the pii-service, only the
+#      redacted text reaches the meta-search), the catalog entry it needs
+#      rides the agent's tool-catalog ConfigMap, and the searxng/pii pair
+#      it dials are the agent template's own workloads. A sub-tier switched
+#      on without its parent renders a pii-service and a searxng an agent
+#      that does not exist would never call - the half-wired declaration
+#      the tier's own guards exist to prevent. The render refuses BY NAME.
+expect_fail "the web-search tier without the agent tier" \
+  "agent.webSearch.enabled is true but agent.enabled is not" \
+  $(valid_flags) --set agent.webSearch.enabled=true
+
+# 34d. The sub-tier ON renders the whole delivery TOGETHER (the issue's
+#      "never a half-wired declaration"): the searxng workload, the
+#      pii-service (the deployment gate widens to the union with the
+#      web-search flag - the chart mirror of the ansible
+#      PII_SERVICE_ENABLED derivation), the agent's egress rows and the
+#      catalog entry the loader honours only when the web source is
+#      declared. ONE render carries all four assertions (the flags are
+#      shared, only the needles differ).
+expect_render_contains_all "the web-search tier renders the whole delivery" \
+  'image: "searxng/searxng:' \
+  "name: test-genieai-umbrella-pii-service" \
+  "value: http://searxng:8080" \
+  '"name":"web_search"' \
+  -- \
+  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# 35. The Victoria extraArgs guards (genieai-common.victoriaExtraArgs,
+#     shared by the VLSingle / VMSingle / VTSingle templates): the range
+#     would stringify any scalar soup into a flag the binary does not
+#     know and the pod crashloops on it. Three inputs, three named
+#     render failures.
+#     a) the escape hatch spelled through --set without escaping the
+#        dot: helm merges `fs.disableMmap=false` as a NESTED MAP and the
+#        range would render `-fs=map[disableMmap:false]`;
+expect_fail "a nested-map extraArgs value (the unescaped --set trap)" \
+  "must be a scalar: a nested map or list renders a bogus flag" \
+  $(valid_flags) --set 'observability.logs.extraArgs.fs.disableMmap=false'
+#     b) clearing the knob with `={}` lands as {"0": ""} — a range over
+#        it would render `-0=`;
+expect_fail "an extraArgs cleared through --set {}" \
+  "must be a map of flag name to string value" \
+  $(valid_flags) --set 'observability.logs.extraArgs={}'
+#     c) an empty string value renders `-flag=`, which names no flag
+#        (through the logs tier: enabled by default, so this fixture —
+#        which turns no tier on — still reaches the template).
+expect_fail "an empty extraArgs value" \
+  "is empty: every flag renders as -<key>=<value>" \
+  $(valid_flags) --set 'observability.logs.extraArgs.x='
+
+# 36. The legacy-query membership's data home (opea.legacyQuery.components,
+#     #2376) carries three hook guards (pre-install-dependency-check.yaml):
+#     a component must name a dependencyGraph.opea node (dead data
+#     otherwise), dataprep must never be listed (it follows opea.enabled —
+#     the two-switch model), and enabling the gate with an empty list would
+#     enable nothing. The cross-checks fire regardless of the tier switches,
+#     so the fixtures stay minimal.
+#     a) a component no graph node declares:
+expect_fail "a legacy-query component no graph node declares" \
+  "names 'bogus' but dependencyGraph.opea has no 'bogus' node" \
+  $(valid_flags) --set 'opea.legacyQuery.components={bogus}'
+#     b) dataprep listed (it is the tier's own citizen):
+expect_fail "dataprep listed in the legacy-query components" \
+  "dataprep must not be listed in opea.legacyQuery.components" \
+  $(valid_flags) --set 'opea.legacyQuery.components={dataprep}'
+#     c) the gate on with nothing to own:
+expect_fail "the legacy-query gate on with an empty components list" \
+  "opea.legacyQuery.components is empty" \
+  $(valid_flags) --set opea.legacyQuery.enabled=true --set opea.legacyQuery.components=null
+
+# 37. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
+
+# expect_env_values <label> <deployment> <env> <expected>
+#                    [<deployment> <env> <expected>...] -- [flags...]
+#   The render must SUCCEED and every named workload must carry its env
+#   row with the expected value. ONE render, every lane assertion — the
+#   flags are shared, only the deployment/env/value triples differ (the
+#   expect_render_contains_all precedent): a knob routed to the wrong
+#   lane renders a correct-looking value in the WRONG document, which a
+#   render-global needle cannot see, and re-rendering per assertion
+#   spends a full chart render per lane. Workloads scanned: Deployments
+#   and Jobs (the convergence job's rows live in a Job). The awk reads
+#   the WHOLE render (each result prints at END) — an early exit under
+#   pipefail SIGPIPEs the 700 KB render's writer, the same trap
+#   expect_fail documents for grep -q. The row value reaches bash raw
+#   and the compare happens there — no in-awk sentinel a value could
+#   collide with.
+expect_env_values() {
+  local label="$1"; shift
+  local triples=()
+  while [ "${1:-}" != "--" ]; do
+    triples+=("$1")
+    shift
+  done
+  shift
+  render_capture "$@"
+  if [ "${GUARD_RC}" -ne 0 ]; then
+    echo "FAIL: ${label} — the render FAILED:"
+    printf '%s\n' "${GUARD_OUTPUT}" | head -6
+    fails=$((fails + 1))
+    return
+  fi
+  local i=0
+  while [ "${i}" -lt "${#triples[@]}" ]; do
+    local deploy="${triples[$i]}" env_name="${triples[$((i + 1))]}" expected="${triples[$((i + 2))]}"
+    i=$((i + 3))
+    local found
+    found="$(printf '%s\n' "${GUARD_OUTPUT}" | awk -v want="${deploy}" -v env="${env_name}" '
+      /^kind: /           { kind = $2; name = "" }
+      (kind == "Deployment" || kind == "Job") && name == "" && /^  name: / { name = $2 }
+      name == want && !done && (i = index($0, "- name: ")) > 0 {
+        # Literal string compare on the remainder, not a regex built from
+        # the env name: a name carrying a regex metachar would match the
+        # wrong rows or none, silently.
+        if (substr($0, i + 8) == env) {
+          getline v
+          sub(/^[[:space:]]*value: ?/, "", v)
+          gsub(/"/, "", v)
+          result = v
+          done = 1
+        }
+      }
+      END { print done ? result : "<absent>" }
+    ')"
+    if [ "${found}" != "${expected}" ]; then
+      echo "FAIL: ${label} — ${deploy} carries ${env_name}=${found}, expected ${expected}"
+      fails=$((fails + 1))
+    else
+      echo "PASS: ${label} — ${deploy} renders ${env_name}=${expected}"
+    fi
+  done
+}
+
+# 38. The knob-contract renders (#2427, #2433): ONE values key routes
+#     RERANKING_STRATEGY to every lane that reads it, and the boolean
+#     env knobs accept the spellings the compose lane accepts (a quoted
+#     capitalized "true" is ON; "1" is OFF — every consumer parses
+#     `.lower() == "true"`). The tier flags below are the smallest set
+#     that renders all three lanes at once: chatqna AND the retriever
+#     ride the legacy-query components list (the default membership is
+#     [chatqna, embedding, retriever, reranker, translation], so their
+#     gate answers to opea.legacyQuery.enabled — opea.enabled alone
+#     leaves them unrendered), and the agent tier needs its budget rows
+#     (render-agent-flags).
+tier_flags() {
+  valid_flags
+  printf '%s\n' --set opea.enabled=true --set opea.legacyQuery.enabled=true \
+    --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  cat "$(dirname "${CHART}")/ci/render-agent-flags"
+}
+#     a) the retrieval tier's key is the single home: one override moves
+#        chatqna, the retriever and the retrieval service that serves the
+#        agent's corpus reads together (compose parity — one .env line
+#        tunes those lanes; #2464 moved the family behind retrieval-service);
+expect_env_values "the RERANKING_STRATEGY override reaches every lane that reads it" \
+  test-genieai-umbrella-chatqna RERANKING_STRATEGY threshold \
+  test-genieai-umbrella-retriever RERANKING_STRATEGY threshold \
+  test-genieai-umbrella-retrievalservice RERANKING_STRATEGY threshold \
+  -- $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
+#     a2) the embedding query instruction is one key for both consumers
+#        (#2451): the retriever's query leg and the retrieval service the
+#        agent reads through render opea.embedding.queryInstructions, the
+#        same key the compose lane's EMBEDDING_QUERY_INSTRUCTIONS row tunes;
+expect_env_values "the embedding query instruction reaches both consumers" \
+  test-genieai-umbrella-retriever EMBEDDING_QUERY_INSTRUCTIONS "Search query" \
+  test-genieai-umbrella-retrievalservice EMBEDDING_QUERY_INSTRUCTIONS "Search query" \
+  -- $(tier_flags) --set 'opea.embedding.queryInstructions=Search query'
+#     b) the legacy chatqna key stays effective for its deprecation
+#        window: an existing overlay must keep tuning its lane;
+expect_env_values "the deprecated chatqna key still routes chatqna" \
+  test-genieai-umbrella-chatqna RERANKING_STRATEGY adaptive \
+  -- $(tier_flags) --set opea.chatqna.rerankingStrategy=adaptive
+#     c) the boolean spellings: quoted "True" is ON on both lanes that
+#        render the knob;
+expect_env_values "a quoted capitalized boolean renders ON" \
+  test-genieai-umbrella-retriever RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
+  test-genieai-umbrella-retrievalservice RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
+  -- $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=True
+#     d) "1" is OFF — accepting it would CREATE a divergence: compose
+#        reads `=1` as OFF (`.lower() == "true"` never matches), and the
+#        schema must keep refusing numbers outright;
+expect_env_values "the \"1\" spelling stays OFF" \
+  test-genieai-umbrella-retriever RETRIEVER_HYBRID_RETRIEVAL_ENABLED "false" \
+  -- $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=1
+expect_fail "a numeric boolean knob is still refused" \
+  "want boolean" \
+  $(tier_flags) --set opea.retriever.retrieverHybridRetrievalEnabled=1
+#     e) the smtp boolean rows ride the same helper: a quoted
+#        capitalized spelling renders ON — the realm's smtpServer
+#        fields parse Boolean.parseBoolean (case-insensitive "true"
+#        only), exactly the helper's predicate. The row lives in the
+#        convergence JOB, which this helper scans beside the
+#        Deployments. The base fixture already carries the smtp block
+#        (from/host/port/starttls); the --set-string appends after it
+#        and overrides the spelling.
+expect_env_values "a quoted capitalized smtp flag renders ON" \
+  test-genieai-umbrella-keycloak-convergence EMAIL_SMTP_STARTTLS "true" \
+  -- $(valid_flags) --set-string data.keycloak.smtp.starttls=True
+
+# 38b. The pii-service is DEPLOYED by the union of its two consumers
+#      (#2772): with the OKF pillar alone the sidecar runs, so the agent
+#      is handed its URL and BOTH NetworkPolicy halves admit the traffic
+#      - an OKF-only deployment that names the service but drops its
+#      packets is the half-wired declaration this guards. The web-search
+#      sub-tier is OFF in these renders: the rows below must not depend on
+#      it. The URL row is asserted on the agent's Deployment document
+#      (`agentservice` - the values key `agentService`; `agent-service`
+#      names only the NetworkPolicy and the PDB). Kept after the
+#      expect_env_values definition: a call before it is a silent no-op
+#      under `set -uo pipefail` (no -e).
+okf_agent_flags() {
+  valid_flags
+  printf '%s\n' --set agent.enabled=true --set okf.enabled=true \
+    --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  cat "$(dirname "${CHART}")/ci/render-agent-flags"
+}
+expect_env_values "the OKF pillar alone wires the agent to the pii-service" \
+  test-genieai-umbrella-agentservice PII_SERVICE_URL http://pii-service:8000 \
+  -- $(okf_agent_flags)
+
+# The two policy halves, per DOCUMENT (a render-global needle cannot tell
+# which policy carries the row): the agent-service policy's egress row to
+# the pii-service, and the pii-service policy's ingress row from the agent.
+# The needle is the row HEADER plus its first field line (grep -F has no
+# multi-line match): the peer podSelector's component label sits two lines
+# under the `- to:` that only an egress/ingress row carries.
+expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (agent egress)" \
+  "NetworkPolicy:agent-service" \
+  "genieai.io/component: pii-service" \
+  -- $(okf_agent_flags)
+expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (pii ingress)" \
+  "NetworkPolicy:pii-service" \
+  "genieai.io/component: agent-service" \
+  -- $(okf_agent_flags)
+# The peer row follows the agent's DEPLOYMENT too: with the agent tier off
+# (the OKF pillar alone still runs the sidecar) no agent-service pod exists,
+# so the policy must not admit one. `0:` is the count form's absence.
+expect_doc_contains_all "the OKF pillar without the agent admits no agent-to-pii traffic" \
+  "NetworkPolicy:pii-service" \
+  "0:genieai.io/component: agent-service" \
+  -- \
+  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 38c. The ragas sidecar's credential-scoping anchor (#2771): VLLM_ENDPOINT
+#      is what the #1209 rule compares the judge base against. A deleted row
+#      passes every other gate while the rule goes inert again - the
+#      injected GPU bearer then travels to whatever RAGAS_JUDGE_BASE_URL
+#      names. The value is the OPEA tier's LLM endpoint (external nodeHost
+#      here), the same base the judge URL is derived from.
+expect_env_values "the ragas sidecar carries its credential-scoping anchor" \
+  test-genieai-umbrella-ragas-service VLLM_ENDPOINT https://gpu.ci-render.local:444/llm \
+  -- $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 38. The OKF tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13, ruling
+#     R1): okf-server is the single authorization authority and must answer
+#     while a pod is lost, so it runs TWO replicas behind a
+#     PodDisruptionBudget. The budget is not "present" — its minAvailable
+#     is the ARITHMETIC replicas - 1, so a voluntary disruption (a node
+#     drain) can never take the resolver down. The gate reads the
+#     arithmetic and refuses anything else BY NAME.
+#
+#     The tier is dark by default (okf.enabled), so these cases switch it
+#     on; the GPU endpoint is what the tier's sibling templates require.
+okf_flags() {
+  echo "--set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444"
+}
+
+expect_fail "the OKF tier with a budget that is not replicas - 1" \
+  "podDisruptionBudget.minAvailable must be replicas - 1 (1), got 2" \
+  $(valid_flags) $(okf_flags) --set okf.server.podDisruptionBudget.minAvailable=2
+
+# The schema types the replica count (integer|null, minimum 1), so a value
+# it cannot interpret is refused BEFORE the template reads it - with the
+# path that names it. The template's own check stays as the second line of
+# defence (the chart's other count guards work the same way: the schema
+# refuses the nonsense, the template refuses the wrong arithmetic).
+expect_fail "the OKF tier with a replica count the schema cannot interpret" \
+  "at '/okf/server/replicas': got string, want null or integer" \
+  $(valid_flags) $(okf_flags) --set okf.server.replicas=abc
+
+expect_fail "the OKF tier with a replica count below the HA floor" \
+  "at '/okf/server/replicas': minimum: got 0, want 2" \
+  $(valid_flags) $(okf_flags) --set okf.server.replicas=0
+
+# The FLOOR is judged on the RESOLVED count (ADR agentic-018 T13: replicas
+# >= 2): an unset count resolves through the cluster profile, and the tier
+# renders nothing less than two - the single authorization authority must
+# answer while a pod is lost. Both spellings of "unset" are refused here.
+expect_fail "the OKF tier with an unset per-service replica count" \
+  "the HA posture needs at least 2 replicas" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=null
+
+#     An explicit 1 is refused by the SCHEMA (the floor is typed too); the
+#     case above proves the render-time floor on the RESOLVED count.
+expect_fail "the OKF tier with an explicit single replica" \
+  "at '/services/okf-server/replicas': minimum: got 1, want 2" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=1
+
+#     The shipped posture renders: two replicas, and the budget beside
+#     them. The values are asserted per DOCUMENT (the render carries
+#     several replicas: lines and several budgets), so each needle
+#     discriminates on its own.
+expect_doc_contains_all "the OKF tier's budget keeps one pod standing" \
+  "PodDisruptionBudget:test-genieai-umbrella-okf-server" \
+  "minAvailable: 1" \
+  -- $(valid_flags) $(okf_flags)
+
+#     The replicas are APART: without a spread constraint both pods can
+#     land on one node, and the second replica then buys nothing against a
+#     node loss - the whole point of the HA posture. The two-replicas
+#     needle rides this same document/render (one render serves all three
+#     Deployment assertions).
+#     The constraint must be a LIVE one: a spread constraint without a
+#     label selector matches NO pods upstream (LabelSelectorAsSelector(nil)
+#     is labels.Nothing()), counts nothing and never binds - so the guard
+#     asserts the selector the factory fills in, beside the constraint's
+#     own fields. The component needle is the UNQUOTED spelling on purpose:
+#     the pod template's label block quotes that value, so only the
+#     constraint's selector can satisfy this needle - a guard satisfied by
+#     the pod labels would pass an inert or partial selector.
+expect_doc_contains_all "the OKF tier's replicas are spread apart" \
+  "Deployment:test-genieai-umbrella-okf-server" \
+  "replicas: 2" \
+  "topologySpreadConstraints:" \
+  "maxSkew: 1" \
+  "topologyKey: kubernetes.io/hostname" \
+  "whenUnsatisfiable: ScheduleAnyway" \
+  "labelSelector:" \
+  "matchLabels:" \
+  "app.kubernetes.io/component: okf-server" \
+  -- $(valid_flags) $(okf_flags)
+
+#     Two constraints at once — the multi-constraint render no other gate
+#     sees. Two properties, both about the factory's fill-in:
+#     1. The RELEASE labels are authoritative: constraint 0 tries to
+#        override `component` with `other` — if the operator's value won,
+#        the constraint would select pods that do not exist and bind
+#        nothing (and the unquoted selector needle would go missing too).
+#     2. No leak BETWEEN constraints: constraint 1 carries no selector of
+#        its own and must NOT inherit constraint 0's operator extras
+#        (`pool: blue`). Sprig's merge functions mutate their destination
+#        in place — a shared dict passed as destination leaks the first
+#        constraint's labels into every later one.
+#     The counts are a different API from expect_doc_contains_all's
+#     presence-only needles (>=2 present, ==0 override, ==1 extra), so the
+#     case keeps its own arithmetic — but the render goes through
+#     render_capture and the document through the SHARED doc_for slicer,
+#     so the mechanics stay in one copy.
+render_capture $(valid_flags) $(okf_flags) \
+  --set 'okf.server.topologySpreadConstraints[0].maxSkew=1' \
+  --set 'okf.server.topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname' \
+  --set 'okf.server.topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' \
+  --set 'okf.server.topologySpreadConstraints[0].labelSelector.matchLabels.pool=blue' \
+  --set 'okf.server.topologySpreadConstraints[0].labelSelector.matchLabels.app\.kubernetes\.io/component=other' \
+  --set 'okf.server.topologySpreadConstraints[1].maxSkew=1' \
+  --set 'okf.server.topologySpreadConstraints[1].topologyKey=kubernetes.io/namespaces' \
+  --set 'okf.server.topologySpreadConstraints[1].whenUnsatisfiable=DoNotSchedule'
+okf_spread_doc=""
+if [ "${GUARD_RC}" -eq 0 ]; then okf_spread_doc="$(doc_for "Deployment:test-genieai-umbrella-okf-server")"; fi
+okf_component="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'app.kubernetes.io/component: okf-server')"
+okf_override="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'app.kubernetes.io/component: other')"
+okf_pool="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'pool: blue')"
+if [ "${GUARD_RC}" -ne 0 ]; then
+  echo "FAIL: the OKF tier's spread fill-in — the two-constraint render FAILED:"
+  printf '%s\n' "${GUARD_OUTPUT}" | head -6
+  fails=$((fails + 1))
+elif [ "${okf_component:-0}" -lt 2 ] || [ "${okf_override:-0}" -ne 0 ] || [ "${okf_pool:-0}" -ne 1 ]; then
+  echo "FAIL: the OKF tier's spread fill-in — release labels must win the conflict (component: okf-server in BOTH selectors, got ${okf_component}), the operator override must lose (component: other x${okf_override}), and constraint 0's extras must NOT leak into constraint 1 (pool: blue x${okf_pool}):"
+  printf '%s\n' "${okf_spread_doc}" | grep -A12 "topologySpreadConstraints:" | head -30
+  fails=$((fails + 1))
+else
+  echo "PASS: the OKF tier's spread fill-in — release labels win the conflict, the operator override loses, and nothing leaks between constraints"
+fi
+
+#     The derivation budget (#2726): OKF_AUTHZ_RATE_LIMIT_MAX reaches the
+#     workload with the shipped default, and an explicit 0 renders
+#     VERBATIM - it is the documented "disabled" spelling the raw-capacity
+#     probe run requires, and Sprig's `default` treats 0 as empty, so a
+#     `| default` regression would silently ship 20000 instead.
+#     ONE render, both assertions: the 0 override also carries the row,
+#     and the default case is the same render without the override.
+expect_env_values "the OKF derivation budget" \
+  test-genieai-umbrella-okf-server OKF_AUTHZ_RATE_LIMIT_MAX 0 \
+  -- $(valid_flags) $(okf_flags) --set okf.server.authzRateLimitMax=0
+
+expect_env_values "the OKF derivation budget carries its default" \
+  test-genieai-umbrella-okf-server OKF_AUTHZ_RATE_LIMIT_MAX 20000 \
+  -- $(valid_flags) $(okf_flags)
+
+# 40. The run-event trace's sink guard (ADR-018 R2, #2409): the trace
+#     is a diagnostic whose retention is the LOG sink's figure — a
+#     deployment that serves agent runs with the logs tier OFF would
+#     emit the trace nowhere (best-effort delivery to no sink at all).
+#     The render refuses by name: agent.enabled with
+#     observability.logs.enabled=false fails, the logs tier on renders.
+expect_fail "the agent tier without the log sink its trace needs" \
+  "the agent serves runs whose run-event trace needs the log sink" \
+  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=false \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+expect_ok "the agent tier with the log sink its trace needs" \
+  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
 if [ "${fails}" -ne 0 ]; then
   echo
   echo "${fails} render guard(s) did not behave as documented."

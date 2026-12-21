@@ -29,10 +29,6 @@
 // port IMPORTS - nothing - not who requires it: both the domain factory and
 // the adapter require PORT_MEMBERS, and assertPort checks it at each end).
 
-// The store port members. assertPort() checks this in the domain factory
-// and the adapter, so the single contract cannot drift per consumer.
-const PORT_MEMBERS = ['append', 'listByRepo', 'listByAction'];
-
 /**
  * @typedef {Function} AuditStoreAppend
  * @param {object} row the full audit row (see the shape above)
@@ -50,5 +46,9 @@ const PORT_MEMBERS = ['append', 'listByRepo', 'listByAction'];
  * @param {{action: string, limit: number}} q
  * @returns {Promise<Array<object>>} newest-first projected rows
  */
+
+// #2903 — the port-member convention: ONE home (this file) for the member list
+// assertPort checks; the domain and the adapter both import it.
+const PORT_MEMBERS = ['append', 'listByRepo', 'listByAction'];
 
 module.exports = { PORT_MEMBERS };

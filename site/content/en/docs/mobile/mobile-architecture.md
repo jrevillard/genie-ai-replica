@@ -206,13 +206,13 @@ For the user-visible flow of these features — login screen tap, browser handov
 
 | Item | Value |
 |------|-------|
-| Shipped locales | 14 — `ar, bn, zh, en, fr, de, id, man, pt, ru, st, es, sw, th` |
+| Shipped locales | 12 — `ar, bn, zh, en, fr, de, id, pt, ru, es, sw, th` |
 | Source of truth | `lib/i18n/locales/<code>.dart` (one file per locale) |
 | Active set per flavor | `KeycloakConfig.supportedLocaleCodes` (defaults to `allSupportedLocaleCodes`; e.g. `el-salvador` restricts to `['en','es']`) |
 | Selection at runtime | `LanguageSelector` (`components/shared/language_selector.dart`) → `i18n_service.dart` |
 | Fallback | `fallback_localizations.dart` resolves missing keys to English |
 
-> Deployment-level locale whitelist is **config-driven**, not file-presence-driven — all 14 locale files stay in the source. A flavor restricts the active set via `KeycloakConfig.supportedLocaleCodes`.
+> Deployment-level locale whitelist is **config-driven**, not file-presence-driven — all 12 locale files stay in the source. A flavor restricts the active set via `KeycloakConfig.supportedLocaleCodes`.
 
 See [Restrict active locales](/docs/configure/locale-whitelist/) for the canonical deployer reference.
 

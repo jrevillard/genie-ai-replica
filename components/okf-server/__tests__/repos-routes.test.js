@@ -7,6 +7,9 @@
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
 jest.mock('../src/domain/repository/service', () => ({
   createRepositoryService: () => ({
+    // #2554 — the read-path self-heal runs before the marker read; the suite's
+    // factory mock must answer it (a no-op heal).
+    healStrandedConversions: jest.fn(),
     catalogueVersion: jest.fn(),
     create: jest.fn(),
     cloneRepository: jest.fn(),

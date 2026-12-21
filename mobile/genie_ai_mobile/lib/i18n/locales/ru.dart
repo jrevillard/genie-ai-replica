@@ -300,6 +300,10 @@ const Map<String, dynamic> ruLocale = {
     "faq": "Часто задаваемые вопросы",
     "faqTranslationUnavailable":
         "Перевод недоступен — показан оригинал на английском.",
+    "okfConceptTruncated":
+        "Предпросмотр обрезан — документ длиннее, чем можно показать здесь.",
+    "okfSourceUnavailable": "Этот источник недоступен для просмотра.",
+    "documentOpenError": "Не удалось открыть документ",
     "tab": {
       "all": "Все чаты",
       "folders": "Папки",
@@ -1026,12 +1030,19 @@ const Map<String, dynamic> ruLocale = {
     "fileReceived": "Файл успешно получен.",
     "fileUploadError": "Ошибка загрузки файла.",
     "processingError": "Ошибка обработки вашего запроса.",
+    "retry": "Повторить",
+    "answerInterrupted": "Этот ответ был прерван и может быть неполным.",
     "unsupportedLanguage": 'Этот язык недоступен в текущем развёртывании.',
+    "nothingToSave":
+        "Пока нечего сохранять — все ответы завершились ошибкой. Сначала повторите запрос.",
     "noResponse": "Ответ не получен.",
+    "streamTimeout": "Ассистент не отвечает — время ожидания запроса истекло.",
+    "streamingError": "Ответ был прерван. Повторите попытку.",
     "attachFile": "Прикрепить файл",
     "fileTooLarge": "Файл слишком большой. Максимальный размер {maxSize}.",
     "saveChat": "Сохранить чат",
     "chatSaved": "Чат сохранен",
+    "saveWhileGenerating": "Дождитесь завершения ответа перед сохранением.",
     "chatTitle": "Название чата",
     "chatTitlePlaceholder": "Введите название для этого чата",
     "selectFolder": "Выберите папку",
@@ -1081,6 +1092,37 @@ const Map<String, dynamic> ruLocale = {
         "Не удалось экспортировать чат. Пожалуйста, попробуйте снова.",
     "thinking": "Genie думает...",
     "generating": "Генерация ответа...",
+    "agentActivity": {
+      "working": "Работаю…",
+      "stepCompleted": "Шаг завершён.",
+      "stepFailed": "Шаг завершился с ошибкой.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — выполнено.",
+      "namedFailed": "{operation} — сбой.",
+      "verificationUnavailable": "Не удалось завершить проверку ответа.",
+      "verificationNotApplicable":
+          "Ответ, основанный на доказательствах, не был сформирован — проверка неприменима.",
+      "verificationTranslationScope":
+          "Проверка охватывала ответ на исходном языке — перевод не проверялся.",
+      "operations": {
+        "search_knowledge": {
+          "running": "Ищу в базе знаний…",
+          "completed": "Поиск в базе знаний завершён.",
+          "failed": "Поиск в базе знаний завершился ошибкой.",
+        },
+        "read_source": {
+          "running": "Читаю источник…",
+          "completed": "Источник прочитан.",
+          "failed": "Не удалось прочитать источник.",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "Чтобы продолжить, ассистенту нужно ваше решение:",
+      "approve": "Одобрить",
+      "decline": "Отклонить",
+      "decisionFailed": "Не удалось передать решение. Попробуйте ещё раз.",
+    },
     "contextPrefix": "Контекст:",
     "removeContext": "Удалить контекст",
     "dialogs": {
@@ -1184,6 +1226,8 @@ const Map<String, dynamic> ruLocale = {
     "title": "Обзор репозитория",
     "currentNotice":
         "Показано то, что проиндексировано сейчас, — не обязательно та версия, на которую была ссылка.",
+    "versionDrift":
+        "Этот концепт был переопубликован после цитирования — вы читаете версию {served}, в цитировании была указана {requested}.",
     "selectHint": "Выберите концепт в дереве, чтобы прочитать его здесь.",
     "showMore": "Показать больше",
     "back": "Назад",

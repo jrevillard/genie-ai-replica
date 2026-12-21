@@ -83,11 +83,17 @@ class _AnswerSourcesBarState extends State<AnswerSourcesBar> {
                     color: tokens.muted,
                   ),
                   const SizedBox(width: DsSpacing.xs),
-                  Text(
-                    widget.labelBuilder(rows.length),
-                    style: TextStyle(
-                      fontSize: tokens.textSm,
-                      color: tokens.muted,
+                  // Flexible, not bare: the label wraps instead of
+                  // overflowing — a long locale's wording (or a large
+                  // user font scale) must never blow the bubble's row
+                  // layout; the count stays readable on the wrapped line.
+                  Flexible(
+                    child: Text(
+                      widget.labelBuilder(rows.length),
+                      style: TextStyle(
+                        fontSize: tokens.textSm,
+                        color: tokens.muted,
+                      ),
                     ),
                   ),
                 ],

@@ -186,9 +186,11 @@ async function withWelcome(browser, { holdHierarchy = false } = {}, fn) {
     await stubQuickHelpHierarchy(page, HIERARCHY, gate);
   };
 
-  // A held hierarchy must not be reloaded for: the reload waits for
-  // networkidle, and the held answer never settles it. A held run relies
-  // on the spec's own wait — the helper's reload is skipped.
+  // A held hierarchy is not reloaded for: the run measures the boot it
+  // holds the answer for, and a reload would re-enter the hold. (The
+  // helper's reload waits for the document's load event, which a held
+  // request does not defer — the skip is this spec's own choice.) A held
+  // run relies on the spec's own wait — the helper's reload is skipped.
   return withComposerSession(browser, { setupPage, reload: !holdHierarchy }, (page) => fn(page, release));
 }
 

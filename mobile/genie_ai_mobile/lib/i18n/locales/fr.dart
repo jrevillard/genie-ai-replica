@@ -302,6 +302,11 @@ const Map<String, dynamic> frLocale = {
     "faq": "Foire aux questions",
     "faqTranslationUnavailable":
         "Traduction indisponible — la version originale en anglais est affichée.",
+    "okfConceptTruncated":
+        "L’aperçu est tronqué — le document est plus long que ce qui peut être affiché ici.",
+    "okfSourceUnavailable":
+        "Cette source n’est pas disponible pour consultation.",
+    "documentOpenError": "Impossible de consulter le document",
     "tab": {
       "all": "Tous les chats",
       "folders": "Dossiers",
@@ -1036,14 +1041,22 @@ const Map<String, dynamic> frLocale = {
     "fileReceived": "Fichier reçu avec succès.",
     "fileUploadError": "Erreur lors du téléchargement du fichier.",
     "processingError": "Erreur lors du traitement de votre demande.",
+    "retry": "Réessayer",
+    "answerInterrupted":
+        "Cette réponse a été interrompue et peut être incomplète.",
     "unsupportedLanguage":
         "Cette langue n'est pas disponible pour ce déploiement.",
+    "nothingToSave":
+        "Rien à enregistrer pour l'instant — toutes les réponses ont échoué. Réessayez d'abord la conversation.",
     "noResponse": "Aucune réponse reçue.",
+    "streamTimeout": "L'assistant ne répond pas — la requête a expiré.",
+    "streamingError": "La réponse a été interrompue. Veuillez réessayer.",
     "attachFile": "Joindre un fichier",
     "fileTooLarge":
         "Le fichier est trop volumineux. La taille maximale est {maxSize}.",
     "saveChat": "Enregistrer le chat",
     "chatSaved": "Chat enregistré",
+    "saveWhileGenerating": "Attendez la fin de la réponse avant d'enregistrer.",
     "chatTitle": "Titre du chat",
     "chatTitlePlaceholder": "Entrez un titre pour ce chat",
     "selectFolder": "Sélectionner un dossier",
@@ -1093,6 +1106,39 @@ const Map<String, dynamic> frLocale = {
     "exportError": "Échec de l'exportation du chat. Veuillez réessayer.",
     "thinking": "Genie réfléchit...",
     "generating": "Génération de la réponse...",
+    "agentActivity": {
+      "working": "Travail en cours…",
+      "stepCompleted": "Étape terminée.",
+      "stepFailed": "Une étape a échoué.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — terminé.",
+      "namedFailed": "{operation} — échec.",
+      "verificationUnavailable":
+          "La vérification de la réponse n'a pas pu être effectuée.",
+      "verificationNotApplicable":
+          "Aucune réponse fondée sur des preuves n’a été produite — vérification non applicable.",
+      "verificationTranslationScope":
+          "La vérification a porté sur la réponse dans la langue d’origine — la traduction n’a pas été vérifiée.",
+      "operations": {
+        "search_knowledge": {
+          "running": "Recherche dans la base de connaissances…",
+          "completed": "Recherche dans la base de connaissances terminée.",
+          "failed": "La recherche dans la base de connaissances a échoué.",
+        },
+        "read_source": {
+          "running": "Lecture de la source…",
+          "completed": "Source lue.",
+          "failed": "Échec de la lecture de la source.",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "L'assistant a besoin de votre décision pour continuer :",
+      "approve": "Approuver",
+      "decline": "Refuser",
+      "decisionFailed":
+          "La décision n'a pas pu être transmise. Veuillez réessayer.",
+    },
     "contextPrefix": "Contexte :",
     "removeContext": "Retirer le contexte",
     "dialogs": {
@@ -1198,6 +1244,8 @@ const Map<String, dynamic> frLocale = {
     "title": "Parcourir le dépôt",
     "currentNotice":
         "Affiche ce qui est indexé actuellement — pas nécessairement la version citée.",
+    "versionDrift":
+        "Ce concept a été republié depuis sa citation — vous lisez la version {served}, la citation portait {requested}.",
     "selectHint":
         "Sélectionnez un concept dans la vue arborescente pour le lire ici.",
     "showMore": "Afficher plus",

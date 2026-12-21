@@ -68,16 +68,63 @@ function inDegreeMap(rows) {
  * Pure grouping over {concept_id, title, links, body, updated_at} rows.
  * Returns { groups, near_dup_complete, comparisons, cap } — groups carry
  * members (+title/body_len), the suggested keeper and the signal
- * ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
+ * ('exact' | 'near'). Empty ids never reach here (the pager skips them).
+ * DUPLICATE ids REFUSE the analysis (#2805): the id-keyed union-find
+ * collapsed the copies into ONE group whose signal could say 'exact'
+ * although the bodies differ, and the group's members are keyed by
+ * concept_id downstream (the prune cascade deletes BY ID), so no grouping
+ * of such a corpus is sound - the analysis errors out and names the ids
+ * instead. The unique index on (repo_id, concept_id) makes this a corrupt
+ * corpus only; the report's load_partial_reason 'duplicate_ids' stays its
+ * discovery surface (#2694).
  * The sha256 hasher and the near-duplicate finder arrive injected (C3:
  * the domain imports nothing but the port check).
  */
-function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
+async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   const bodyHash = (text) => sha256Hex(normalizeBody(text));
   const nearCap = opts.nearCap || undefined;
-  const near = nearDupFinder(
-    rows.map((r) => ({
-      concept_id: norm(r.concept_id),
+  // #2699 - each body is hashed ONCE: the exact pass and the group signal
+  // read the same hashes, keyed by ROW identity.
+  const idOf = rows.map((r) => norm(r.concept_id));
+  // The corpus is NAMED before it is grouped: two rows sharing one
+  // concept_id are a corrupt corpus (see above), and the analysis refuses
+  // rather than propose a prune over it.
+  const seenIds = new Set();
+  const duplicated = [];
+  for (const id of idOf) {
+    if (seenIds.has(id)) {
+      if (!duplicated.includes(id)) duplicated.push(id);
+      continue;
+    }
+    seenIds.add(id);
+  }
+  if (duplicated.length) {
+    // The message lands in the job doc and every poll response: the first
+    // ids name the corruption, and both the COUNT and the LENGTH are
+    // bounded - a corrupt corpus can carry thousands of ids, or a few
+    // pathologically long ones.
+    const NAMED = 5;
+    const NAMED_MAX_CHARS = 200;
+    let named = duplicated
+      .slice(0, NAMED)
+      .map((id) => `'${id}'`)
+      .join(', ');
+    if (named.length > NAMED_MAX_CHARS) named = `${named.slice(0, NAMED_MAX_CHARS).trimEnd()}…`;
+    const more = duplicated.length > NAMED ? ` … (+${duplicated.length - NAMED} more)` : '';
+    const err = new Error(
+      `the dedup analysis refuses a corpus with duplicate concept_ids: ${named}${more} ` +
+        '— repair the repository (the unique index on (repo_id, concept_id) makes this a corrupt corpus) and run the analysis again'
+    );
+    err.code = 'DEDUP_DUPLICATE_IDS';
+    throw err;
+  }
+  const hashByRow = new Map(rows.map((r) => [r, bodyHash(r.body)]));
+  // AWAIT the finder: it is async (it breathes on the event loop while it
+  // scans) - reading .groups off it un-awaited built the envelope from
+  // undefined and every analysis died (live finding 2026-12-02, #2263).
+  const near = await nearDupFinder(
+    rows.map((r, i) => ({
+      concept_id: idOf[i],
       body_len: String(r.body || '').length,
       body_head: String(r.body || '').slice(0, HEAD_CHARS)
     })),
@@ -85,7 +132,7 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   );
 
   // Union-find over the two passes' groups.
-  const parent = new Map(rows.map((r) => [norm(r.concept_id), norm(r.concept_id)]));
+  const parent = new Map(idOf.map((id) => [id, id]));
   const find = (x) => {
     while (parent.get(x) !== x) {
       parent.set(x, parent.get(parent.get(x)));
@@ -101,10 +148,9 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
 
   const byHash = new Map();
   for (const r of rows) {
-    const id = norm(r.concept_id);
-    const h = bodyHash(r.body);
+    const h = hashByRow.get(r);
     if (!byHash.has(h)) byHash.set(h, []);
-    byHash.get(h).push(id);
+    byHash.get(h).push(norm(r.concept_id));
   }
   for (const [, ids] of byHash) {
     for (let i = 1; i < ids.length; i += 1) union(ids[0], ids[i]);
@@ -114,11 +160,8 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   }
 
   const byRoot = new Map();
-  const hashOf = new Map();
   for (const r of rows) {
-    const id = norm(r.concept_id);
-    hashOf.set(id, bodyHash(r.body));
-    const root = find(id);
+    const root = find(norm(r.concept_id));
     if (!byRoot.has(root)) byRoot.set(root, []);
     byRoot.get(root).push(r);
   }
@@ -127,7 +170,7 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   const groups = [];
   for (const members of byRoot.values()) {
     if (members.length < 2) continue;
-    const hashes = new Set(members.map((m) => hashOf.get(norm(m.concept_id))));
+    const hashes = new Set(members.map((m) => hashByRow.get(m)));
     const exactShared = members.length !== hashes.size;
     const sorted = [...members].sort((a, b) => {
       const da = inc.get(norm(a.concept_id)) || 0;
@@ -165,6 +208,12 @@ function createConceptDedup(deps) {
     store,
     jobs,
     nearDupFinder,
+    // The corpus evidence pair (#2694) - both injected, one home each:
+    // listEligibleIds reads the eligible corpus, gradeLoad is
+    // validation-service's SHARED grader (the report and the analysis must
+    // publish the same conjunct and the same reasons).
+    listEligibleIds,
+    gradeLoad,
     deleteConcept,
     audit,
     logger,
@@ -184,17 +233,24 @@ function createConceptDedup(deps) {
   }
 
   async function loadDedupRows(repo_id, onProgress) {
+    // #2579 - the concept_id KEYSET, not an offset: an offset page shifts when
+    // the corpus moves under it (a concept written or removed mid-load shifts
+    // every page: a row read twice, or missed), and the panel could propose
+    // or prune a group built from a duplicated (or missing) concept. The
+    // validation loader walks the same keyset over the same collection - ONE
+    // pager, ONE guarantee. The ordering is the database's: AQL and
+    // JavaScript do not agree on how strings compare, so the cursor is never
+    // checked here.
     const out = [];
-    let offset = 0;
+    let lastId = '';
     for (;;) {
-      const page = await store.loadDedupPage(repo_id, offset, PAGE);
+      const page = await store.loadDedupPage(repo_id, lastId, PAGE);
       out.push(...page);
       if (onProgress) onProgress(out.length);
       await yieldNow(); // the event loop breathes between pages
-      if (page.length < PAGE) break;
-      offset += PAGE;
+      if (page.length < PAGE) return out;
+      lastId = page[page.length - 1].concept_id;
     }
-    return out;
   }
 
   async function runAnalysis(job, repo_id) {
@@ -213,6 +269,12 @@ function createConceptDedup(deps) {
       const rows = await loadDedupRows(repo_id, (done) => {
         job.progress = { phase: 'load', done, total: null };
       });
+      // #2694 - the id read starts ALONGSIDE the grouping: the walk ordering
+      // the grader needs (ids read AFTER the rows) is kept, while the DB wait
+      // overlaps the CPU-bound pass. The no-op catch keeps a grouping failure
+      // from leaving an UNHANDLED rejection; the await below still rethrows.
+      const eligibleIdsPromise = listEligibleIds(repo_id);
+      eligibleIdsPromise.catch(() => {});
       job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
       await yieldNow();
       // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —
@@ -220,6 +282,20 @@ function createConceptDedup(deps) {
       // done-log threw "Cannot read properties of undefined (reading 'length')":
       // every uncached analysis died (live finding 2026-12-02, #2263).
       const analysis = await withSpan('okf.dedup.analyze', async () => groupDuplicates(sha256Hex, nearDupFinder, rows));
+      const eligibleIds = await eligibleIdsPromise;
+      const grade = gradeLoad(rows, eligibleIds);
+      if (!grade.load_complete) {
+        // A WARN, like the validation report's: under an active import the
+        // corpus moves under every walk, and an ERROR per analysis would be
+        // the noise that report's own comment exists to avoid.
+        logger.warn('OKF dedup load: the analysis did not cover every row of the repository - it is partial', {
+          repo_id,
+          loaded: rows.length,
+          eligible: eligibleIds.length,
+          missed: grade.missed,
+          reason: grade.load_partial_reason
+        });
+      }
       const result = {
         repo_id,
         version,
@@ -228,7 +304,13 @@ function createConceptDedup(deps) {
         groups: analysis.groups,
         near_dup_complete: analysis.near_dup_complete,
         comparisons: analysis.comparisons,
-        cap: analysis.cap
+        cap: analysis.cap,
+        // #2694 - false when the walk did not cover every eligible row; the
+        // reason names which half of the gap ('rows_missing' = an eligible
+        // id the walk did not read, 'duplicate_ids' = every id read but
+        // fewer rows).
+        load_complete: grade.load_complete,
+        load_partial_reason: grade.load_partial_reason
       };
       resultCache.set(repo_id, { version, result });
       job.progress = { phase: 'done', done: 1, total: 1 };
@@ -244,6 +326,18 @@ function createConceptDedup(deps) {
       job.status = 'error';
       job.error = err.message;
       logger.error('OKF dedup analysis failed', { repo_id, error: err.message });
+    } finally {
+      // #2481: the terminal mirror is awaited so any replica's poll reads the
+      // final state (the lease would otherwise read it as failed later).
+      job.finished_at = clockNow().toISOString();
+      // A failed terminal mirror leaves a running doc until the registry's
+      // retries land (or give up): say so at the worker, the only place that
+      // knows the job itself succeeded.
+      if ((await jobs.settle(job, { immediate: true })) === false) {
+        logger.warn('OKF dedup analysis: terminal state not yet mirrored to the shared doc', {
+          job_id: job.job_id
+        });
+      }
     }
   }
 
@@ -252,10 +346,13 @@ function createConceptDedup(deps) {
     const job = jobs.create({ repo_id });
     // Detached: the route answers 202 immediately; the poll reports progress.
     runAnalysis(job, repo_id);
-    return jobs.get(job.job_id);
+    // The arm answer is the live snapshot: jobs.get is async (the registry
+    // reads a mirrored doc for the cross-replica poll), so returning it
+    // verbatim would hand the route a PROMISE with no job_id on it.
+    return { ...job };
   }
 
-  function getAnalysisJob(job_id) {
+  async function getAnalysisJob(job_id) {
     return jobs.get(job_id);
   }
 

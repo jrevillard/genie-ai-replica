@@ -45,7 +45,8 @@ const CONCEPT_ROWS = [
     type: 'topic',
     tags: ['diabetes', 'ncd'],
     labels: ['Health'],
-    summary: 'NCD management at primary care'
+    summary: 'NCD management at primary care',
+    body: 'Diabetes management guidance for primary care.'
   },
   {
     concept_id: 'c2',
@@ -53,7 +54,8 @@ const CONCEPT_ROWS = [
     type: 'topic',
     tags: ['hypertension'],
     labels: [],
-    summary: 'Blood pressure protocol'
+    summary: 'Blood pressure protocol',
+    body: 'Screening protocol for hypertension.'
   }
 ];
 
@@ -77,6 +79,11 @@ function seedDb({ concepts = CONCEPT_ROWS } = {}) {
     const text = typeof q === 'string' ? q : q && q.query ? q.query : '';
     if (text.includes('okf_repositories')) {
       return Promise.resolve({ all: async () => [REPO_ROW] });
+    }
+    if (text.includes('LEFT(m.body')) {
+      return Promise.resolve({
+        all: async () => concepts.filter((c) => c.body).map((c) => ({ body: c.body, truncated: false }))
+      });
     }
     if (text.includes('okf_concepts_meta')) {
       return Promise.resolve({ all: async () => groupConcepts(concepts) });
@@ -115,7 +122,7 @@ beforeEach(() => {
   // dedicated resolution tests): every legacy test flows through the
   // /v1/models probe unless it pins or overrides the model.
   axios.get.mockReset();
-  axios.get.mockResolvedValue({ data: { data: [{ id: 'test/served-model' }] } });
+  axios.get.mockResolvedValue({ data: { data: [{ id: 'test/served-model', max_model_len: 8192 }] } });
   delete process.env.VLLM_LLM_MODEL_ID;
   delete process.env.VLLM_MODEL_ID;
   require('../src/host/composition').vllmModelCache.clearModelCache();
@@ -612,25 +619,62 @@ describe('1-8g-m — suggestTags integration', () => {
 
   test('async suggest job (David 2026-10-20: let thinking models think): 202-style lifecycle with the old response shape', async () => {
     seedDb();
-    axios.post.mockResolvedValue(
-      vllmResponse(
+    axios.post.mockImplementation(async (_url, body) => {
+      const prompt = body.messages[0].content;
+      if (prompt.includes('does this chunk match the tag')) {
+        const tag = (prompt.match(/tag "([^"]+)"/) || [])[1];
+        return vllmResponse(
+          JSON.stringify({
+            results: CONCEPT_ROWS.map((_, i) => ({
+              index: i + 1,
+              match: tag === 'f1' ? 'no' : 'yes',
+              reason: 'checked against the concept bodies'
+            }))
+          })
+        );
+      }
+      return vllmResponse(
         JSON.stringify({ topic: ['t1'], entity: [], scope: 's', forbidden: ['f1'], summary: 'sum', keyword: [] })
-      )
-    );
+      );
+    });
     const job = svc.startSuggestTags(REPO_ID);
     expect(job.status).toBe('running');
     expect(job.job_id).toMatch(/^sg/);
     // poll until the fire-and-forget worker lands
     let final = null;
     for (let i = 0; i < 100; i += 1) {
-      final = svc.getSuggestJob(job.job_id);
+      final = await svc.getSuggestJob(job.job_id);
       if (final.status !== 'running') break;
       await new Promise((r) => setTimeout(r, 5));
     }
     expect(final.status).toBe('done');
     expect(final.suggested.topic).toEqual(['t1']);
-    expect(final.validation).toBeDefined(); // the route payload shape, on the job
-    expect(svc.getSuggestJob('sg-nope')).toBeNull();
+    expect(final.validation).toEqual({ validated: true, inconsistencies: [] });
+    expect(await svc.getSuggestJob('sg-nope')).toBeNull();
+  });
+
+  test('a validation fault in the suggest job is recorded as validation_error without losing its message', async () => {
+    seedDb();
+    const baseImpl = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation((q) => {
+      const text = typeof q === 'string' ? q : q && q.query ? q.query : '';
+      if (text.includes('LEFT(m.body')) return Promise.reject(new Error('sample store down'));
+      return baseImpl(q);
+    });
+    axios.post.mockResolvedValue(vllmResponse(JSON.stringify({ topic: ['t1'], forbidden: [], summary: 'sum' })));
+    const job = svc.startSuggestTags(REPO_ID);
+    let final = null;
+    for (let i = 0; i < 100; i += 1) {
+      final = await svc.getSuggestJob(job.job_id);
+      if (final.status !== 'running') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(final.status).toBe('done');
+    expect(final.validation).toEqual({
+      validated: false,
+      inconsistencies: [],
+      validation_error: 'sample store down'
+    });
   });
 
   test('a failed suggest LLM call fails the JOB (honest message), never the process', async () => {
@@ -639,7 +683,7 @@ describe('1-8g-m — suggestTags integration', () => {
     const job = svc.startSuggestTags(REPO_ID);
     let final = null;
     for (let i = 0; i < 100; i += 1) {
-      final = svc.getSuggestJob(job.job_id);
+      final = await svc.getSuggestJob(job.job_id);
       if (final.status !== 'running') break;
       await new Promise((r) => setTimeout(r, 5));
     }
@@ -652,7 +696,7 @@ describe('1-8g-m — suggestTags integration', () => {
     axios.post.mockResolvedValue(vllmResponse(JSON.stringify({ topic: ['x'], forbidden: [], summary: '' })));
     const job = svc.startSuggestTags(REPO_ID);
     for (let i = 0; i < 100; i += 1) {
-      if (svc.getSuggestJob(job.job_id).status !== 'running') break;
+      if ((await svc.getSuggestJob(job.job_id)).status !== 'running') break;
       await new Promise((r) => setTimeout(r, 5));
     }
     // the job path's LLM call carries the raised clock — thinking models

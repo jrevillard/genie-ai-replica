@@ -1,13 +1,13 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// Ensures the four OKF control-plane collections exist in the same ArangoDB
-// database as the graphs (ADR-okf-018), with app-layer indexes — via the SHARED
-// db-connection-service. Called once on boot (fire-and-forget — must NOT crash
-// boot if Arango is momentarily down; the shared service handles reconnection).
+// The OKF control-plane schema, in the same ArangoDB database as the graphs
+// (ADR-okf-018): the collection names and their app-layer index definitions.
+// Nothing here creates anything at runtime (#2457) - the migrate tier is the
+// only creator, and assertSchema DEMANDS the schema at boot: a missing
+// collection or index refuses the boot with its name instead of serving
+// half-working. The SHARED db-connection-service handles reconnection.
 
 const dbService = require('../../../shared-lib/db-connection-service');
-const { logger } = require('../../../shared-lib/logger');
-const { withSpan } = require('../../../shared-lib/tracing');
 
 // repo_id IS the document _key (natural uniqueness) — no separate repo_id index.
 // okf_bundle_manifest (Story B+C): the settled bundle's self-description —
@@ -36,10 +36,30 @@ const COLLECTIONS = [
   // #2335 WI-4a: the head-tuning ledger — append-only applied-edit rows.
   // One row per field change; queried by repo (the Lab's drawer) and by
   // applied_at (the bulk TSV export's since cursor).
-  'okf_head_tuning_ledger'
+  'okf_head_tuning_ledger',
+  // #2481: the detached 202+poll jobs (the shared job registry) live in their
+  // doc so a poll on a second replica reads the same answer. TTL index on
+  // expires_at is provisioned by the migrate tier.
+  'okf_async_jobs',
+  // The crawl-conversion ARM records (one row per in-flight conversion
+  // arm; the store reads and writes it, the boot sweep closes its strands).
+  'okf_conversion_arms'
+];
+
+// Control-plane collections ensured beside COLLECTIONS (the migrate tier
+// carries the same list; __tests__/db-collections-schema.test.js pins the
+// two sides equal).
+const EXTRA_COLLECTIONS = [
+  'okf_repo_frontmatter',
+  'okf_repositories_frontmatter_summary',
+  'okf_model_configs',
+  'okf_studio_drafts',
+  'okf_head_test_runs'
 ];
 
 const INDEXES = {
+  // #2481/#2832: the detached Studio jobs expire from their doc's stamp.
+  okf_async_jobs: [{ type: 'ttl', fields: ['expires_at'], expireAfter: 0, sparse: true }],
   // #2335 WI-4a: the ledger's two read shapes.
   okf_head_tuning_ledger: [
     { type: 'persistent', fields: ['repo_id'] },
@@ -118,46 +138,63 @@ async function getDb() {
 }
 
 /**
- * Ensure a single collection + its indexes exist. Idempotent.
- * @param {object} db
- * @param {string} name
+ * Demand the OKF schema (collections AND control-plane indexes) without
+ * creating anything: the migrate tier is its only creator (#2457 - a runtime
+ * ensure needs DDL rights the serving credential does not hold), so a missing
+ * collection or index is a MISPROVISIONED deployment and the boot must say so
+ * by name instead of half-working.
+ *
+ * The INDEX check compares the DEFINITION, not the fields (the DDL's own
+ * comparison): a non-unique index where the service relies on uniqueness
+ * boots green and silently loses the guarantee.
+ *
+ * EXTERNAL collections are indexed, not owned: checked only when the owning
+ * service has created them.
+ *
+ * @returns {Promise<string[]>} the demanded collection names
  */
-async function ensureCollection(db, name) {
-  const col = db.collection(name);
-  if (!(await col.exists())) {
-    await col.create();
-    logger.info('OKF collection created', { collection: name });
+async function assertSchema() {
+  const db = await getDb();
+  const existing = new Set((await db.listCollections()).map((c) => c.name));
+  const missing = [...COLLECTIONS, ...EXTRA_COLLECTIONS].filter((name) => !existing.has(name));
+  if (missing.length) {
+    throw new Error(
+      `the OKF schema is not provisioned (missing: ${missing.join(', ')}): ` +
+        "the deployment's migrate tier provisions it (ADR-018 T15) - run the migrations for this deployment before starting okf-server"
+    );
   }
-  for (const idx of INDEXES[name] || []) {
-    await col.ensureIndex(idx);
-  }
-}
-
-/**
- * Ensure all four OKF control-plane collections + indexes exist. Traced + logged.
- * Fire-and-forget on boot; safe to await from tests.
- * @returns {Promise<string[]>} the ensured collection names
- */
-async function ensureCollections() {
-  return withSpan('okf.db.ensureCollections', async (span) => {
-    span.setAttribute('okf.collection_count', COLLECTIONS.length);
-    const db = await getDb();
-    for (const name of COLLECTIONS) {
-      await ensureCollection(db, name);
-    }
-    // EXTERNAL collections: index them only when they exist (another service
-    // owns the schema and creates the collection itself).
-    for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
-      const col = db.collection(name);
-      if (await col.exists()) {
-        for (const idx of idxs) {
-          await col.ensureIndex(idx);
-        }
+  const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
+  for (const [name, idxs] of Object.entries(INDEXES)) {
+    const have = new Set(((await db.collection(name).indexes()) || []).map(shape));
+    for (const idx of idxs) {
+      if (!have.has(shape(idx))) {
+        throw new Error(
+          `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
+            "the deployment's migrate tier creates it (ADR-018 T15)"
+        );
       }
     }
-    logger.info('OKF control-plane collections ensured', { collections: COLLECTIONS });
-    return COLLECTIONS;
-  });
+  }
+  for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
+    const col = db.collection(name);
+    if (!(await col.exists())) continue;
+    const have = new Set((await col.indexes()).map((i) => (i.fields || []).join(',')));
+    for (const idx of idxs) {
+      if (!have.has(idx.fields.join(','))) {
+        throw new Error(
+          `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
+            "the deployment's migrate tier creates it (ADR-018 T15)"
+        );
+      }
+    }
+  }
+  return [...COLLECTIONS, ...EXTRA_COLLECTIONS];
 }
 
-module.exports = { ensureCollections, ensureCollection, COLLECTIONS, INDEXES };
+module.exports = {
+  assertSchema,
+  COLLECTIONS,
+  EXTRA_COLLECTIONS,
+  INDEXES,
+  EXTERNAL_INDEXES
+};

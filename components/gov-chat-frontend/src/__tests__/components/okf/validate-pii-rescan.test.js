@@ -383,6 +383,28 @@ describe('OkfStepValidate — repo-wide PII re-scan (2026-10-12)', () => {
     expect(w.vm.piiRescanTally).toMatchObject({ scanned: 1, clean: 0, hit: 0, error: 0, missing: 0 });
     expect(w.text()).not.toContain('undefined');
   });
+
+  // #2733 — the settle path parks on its re-read; a switch parked INSIDE it
+  // must not land the previous repository's completion note on the new one.
+  it('a re-scan settling mid-switch leaves no previous-repository note', async () => {
+    // BOTH refreshes (the settle path's and the watch's) park on this gate;
+    // release them in arrival order so the poll's own re-read resolves too.
+    const resolvers = [];
+    const { w } = mountStep([{ concept_id: 'c3', title: 'Three', pii_state: 'error' }], {
+      'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+      'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE }),
+      'okf/fetchConcepts': () => new Promise((res) => resolvers.push(res))
+    });
+    await settle(w);
+    await w.vm.onRescanAllPii();
+    await settle(w); // terminal reached, tally in; the settle re-read is gated
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 3 } });
+    resolvers.forEach((res) => res({ ok: true, concepts: [] }));
+    await settle(w);
+    expect(w.vm.piiRescanNote).toBe('');
+    expect(w.vm.piiRescanBusy).toBe(false);
+    expect(w.text()).not.toContain('Re-scanned 3 page(s)');
+  });
 });
 
 // ─── #2432 — the follow settles the store's in-flight flag ─────────────────

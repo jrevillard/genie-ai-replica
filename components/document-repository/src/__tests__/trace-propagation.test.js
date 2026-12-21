@@ -29,5 +29,8 @@ describe('document-repository tracing.js', () => {
     expect(result.propagatorFields).toEqual(expect.arrayContaining(['traceparent', 'baggage']));
     expect(result.carrierKeys).toEqual(expect.arrayContaining(['traceparent', 'baggage']));
     expect(result.baggage).toBe('genie.query_id=q-probe');
+    // The identity contract (#2519), read from the live SDK's resource: the
+    // pinned runtime name, not a source-text fact.
+    expect(result.serviceName).toBe('document-repository');
   });
 });

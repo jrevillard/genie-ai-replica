@@ -2,6 +2,8 @@
 
 require('../setup-env');
 
+const { NotFoundError } = require('../../src/domain/errors');
+
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
@@ -38,6 +40,7 @@ jest.mock('../../src/host/chat/history/chat-history-service', () => {
     deleteConversation: jest.fn(),
     getConversationMessages: jest.fn(),
     addMessage: jest.fn(),
+    deleteMessage: jest.fn(),
     markMessagesAsRead: jest.fn(),
     findMessagesForQuery: jest.fn(),
     findOriginatingQuery: jest.fn(),
@@ -59,6 +62,8 @@ jest.mock('../../src/host/chat/history/chat-history-service', () => {
     getFolderPath: jest.fn(),
     moveConversation: jest.fn(),
     findConversationFolder: jest.fn(),
+    getOwnedConversation: jest.fn(),
+    getOwnedFolder: jest.fn(),
     db: { collection: jest.fn(() => ({ document: jest.fn() })) }
   };
 });
@@ -131,6 +136,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // The ownership gate (#2466) is OPEN by default: these are wiring
+  // tests, and each gate test below overrides it for its own scenario.
+  chatHistoryService.getOwnedConversation.mockResolvedValue({ _key: 'conv-1' });
+  chatHistoryService.getOwnedFolder.mockResolvedValue({ _key: 'f-1' });
   tokenVerifier.verify.mockResolvedValue({
     sub: 'user-123',
     iss: 'http://localhost:8080/realms/genie',
@@ -196,6 +205,10 @@ describe('Auth guard (DW-119)', () => {
     );
     // The client renders this body: a stored message must not read as empty.
     expect(response.body.messageCount).toBe(1);
+    // The stored first question's key rides the response: the client never
+    // posted that message itself, so a retry of the first failed exchange
+    // deletes its saved half through this id.
+    expect(response.body.initialMessageId).toBe('m-1');
   });
 
   it('should return 401 on GET /api/chat/folders without token', async () => {
@@ -284,6 +297,30 @@ describe('POST /api/chat/conversations/:conversationId/messages', () => {
 });
 
 // ============================================================
+// DELETE /api/chat/conversations/:conversationId/messages/:messageId
+// ============================================================
+describe('DELETE /api/chat/conversations/:conversationId/messages/:messageId', () => {
+  it('deletes one message for a caller with an edge on the conversation', async () => {
+    chatHistoryService.deleteMessage.mockResolvedValue({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+
+    const response = await authDelete('/api/chat/conversations/conv-1/messages/m-1');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+    expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-1', mockUser._key);
+  });
+
+  it('answers 404 and deletes nothing when the caller has no edge', async () => {
+    const { NotFoundError } = require('../../src/domain/errors');
+    chatHistoryService.deleteMessage.mockRejectedValue(new NotFoundError('Conversation conv-1 not found'));
+
+    const response = await authDelete('/api/chat/conversations/conv-1/messages/m-1');
+
+    expect(response.status).toBe(404);
+  });
+});
+
+// ============================================================
 // PATCH /api/chat/conversations/:conversationId
 // ============================================================
 describe('PATCH /api/chat/conversations/:conversationId', () => {
@@ -300,15 +337,6 @@ describe('PATCH /api/chat/conversations/:conversationId', () => {
       'conv-1',
       expect.objectContaining({ title: 'Updated', userId: mockUser.iss_sub })
     );
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
   });
 
   it('should pass next on service error', async () => {
@@ -340,15 +368,6 @@ describe('DELETE /api/chat/conversations/:conversationId', () => {
 
     expect(response.status).toBe(200);
     expect(chatHistoryService.deleteConversation).toHaveBeenCalledWith('conv-1', mockUser.iss_sub, mockUser._key);
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authDelete('/api/chat/conversations/conv-1');
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
   });
 });
 
@@ -395,15 +414,6 @@ describe('GET /api/chat/folders', () => {
       mockUser.iss_sub,
       expect.objectContaining({ includeArchived: true, parentFolderId: 'pf-1' })
     );
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authGet('/api/chat/folders');
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
   });
 });
 
@@ -472,15 +482,6 @@ describe('POST /api/chat/folders', () => {
     expect(response.status).toBe(404);
     expect(response.body.message).toBe('Parent folder not found');
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/folders', { name: 'Test' });
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
-  });
 });
 
 // ============================================================
@@ -544,15 +545,6 @@ describe('PATCH /api/chat/folders/:folderId', () => {
     expect(response.status).toBe(404);
     expect(response.body.message).toBe('Target parent folder not found');
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPatch('/api/chat/folders/f-1', { name: 'X' });
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
-  });
 });
 
 // ============================================================
@@ -574,15 +566,6 @@ describe('DELETE /api/chat/folders/:folderId', () => {
     await authDelete('/api/chat/folders/f-1?deleteContents=true');
 
     expect(chatHistoryService.deleteFolder).toHaveBeenCalledWith('f-1', mockUser.iss_sub, true, mockUser._key);
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authDelete('/api/chat/folders/f-1');
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
   });
 });
 
@@ -609,15 +592,6 @@ describe('GET /api/chat/folders/search', () => {
     const response = await authGet('/api/chat/folders/search');
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('Search term is required');
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authGet('/api/chat/folders/search?q=test');
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
   });
 });
 
@@ -658,17 +632,6 @@ describe('POST /api/chat/folders/reorder', () => {
     const response = await authPost('/api/chat/folders/reorder', { folderOrders: [] });
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('Invalid folder orders data');
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/folders/reorder', {
-      folderOrders: [{ folderId: 'f-1', order: 1 }]
-    });
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
   });
 });
 
@@ -711,15 +674,6 @@ describe('POST /api/chat/folders/:folderId/conversations/:conversationId', () =>
       mockUser._key
     );
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/folders/f-1/conversations/conv-1');
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
-  });
 });
 
 // ============================================================
@@ -738,15 +692,6 @@ describe('DELETE /api/chat/folders/:folderId/conversations/:conversationId', () 
       mockUser.iss_sub,
       mockUser._key
     );
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authDelete('/api/chat/folders/f-1/conversations/conv-1');
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
   });
 });
 
@@ -796,18 +741,6 @@ describe('POST /api/chat/conversations/:conversationId/move', () => {
       mockUser._key
     );
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/conversations/conv-1/move', {
-      sourceFolderId: 'f-1',
-      targetFolderId: 'f-2'
-    });
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.message).toContain('User ID is required');
-  });
 });
 
 // ============================================================
@@ -825,15 +758,15 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     expect(chatHistoryService.findMessagesForQuery).toHaveBeenCalledWith('q-1', mockUser.iss_sub);
   });
 
-  it('should return 403 when caller does not own the query', async () => {
+  it('should answer a foreign query with the same 404 a missing one gets (no existence oracle)', async () => {
     chatHistoryService.findMessagesForQuery.mockResolvedValue({ forbidden: true });
 
     const response = await authGet('/api/chat/query/q-other/messages');
 
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(404);
     expect(response.body).toEqual({
       success: false,
-      message: 'Access denied'
+      message: 'Query not found'
     });
   });
 
@@ -849,17 +782,45 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     });
   });
 
-  it('should return 400 when userId is missing', async () => {
+  it('should return 401 when userId is missing', async () => {
     userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
 
     const response = await authGet('/api/chat/query/q-1/messages');
 
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required'
-    });
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
     expect(chatHistoryService.findMessagesForQuery).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// POST /api/chat/query/:queryId/conversation
+// ============================================================
+describe('POST /api/chat/query/:queryId/conversation', () => {
+  it('should return 201 with the created conversation', async () => {
+    const created = { conversation: { _key: 'conv-1' }, userMessage: { _key: 'm-1' } };
+    chatHistoryService.createConversationFromQuery.mockResolvedValue(created);
+
+    const response = await authPost('/api/chat/query/q-1/conversation', {});
+
+    expect(response.status).toBe(201);
+    expect(response.body).toEqual(created);
+    // The route hands the CALLER identity down: the service's ownership read
+    // filters on it, never on the addressed record's own userId (#2468).
+    expect(chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
+      'q-1',
+      mockUser.iss_sub,
+      expect.objectContaining({ userKey: mockUser._key })
+    );
+  });
+
+  it('should answer the service typed 404 for a foreign or missing query alike', async () => {
+    chatHistoryService.createConversationFromQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPost('/api/chat/query/q-other/conversation', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
   });
 });
 
@@ -957,5 +918,340 @@ describe('Input validation edge cases', () => {
       expect(response.status).toBe(400);
       expect(response.body).toEqual({ message: 'Search term cannot be empty' });
     });
+  });
+});
+
+// ============================================================
+// The identity guard's ONE answer (#2426): ONE request state — an
+// authenticated user whose provisioned document carries no `iss_sub` —
+// and ONE answer. A route that answered 400 for it while its siblings
+// answered 401 told a client two different things about one situation.
+// This table is the policy's pin: it covers every guarded route — the
+// per-route identity tests were folded into it — so a route cannot grow
+// back a private answer unnoticed.
+// ============================================================
+describe('The identity guard answers the same 401 on every guarded route (#2426)', () => {
+  const GUARDED_ROUTES = [
+    ['get', '/api/chat/conversations', null],
+    ['post', '/api/chat/conversations', { title: 'Test' }],
+    ['patch', '/api/chat/conversations/conv-1', { title: 'X' }],
+    ['delete', '/api/chat/conversations/conv-1', null],
+    ['get', '/api/chat/conversations/conv-1', null],
+    ['get', '/api/chat/conversations/conv-1/messages', null],
+    ['post', '/api/chat/conversations/conv-1/messages', { content: 'hi', sender: 'assistant' }],
+    ['post', '/api/chat/conversations/conv-1/messages/read', {}],
+    ['get', '/api/chat/conversations/conv-1/folder', null],
+    ['get', '/api/chat/query/q1/messages', null],
+    ['get', '/api/chat/messages/m1/query', null],
+    ['post', '/api/chat/query/q1/conversation', {}],
+    ['get', '/api/chat/search?q=test', null],
+    ['get', '/api/chat/recent', null],
+    ['get', '/api/chat/stats', null],
+    ['get', '/api/chat/folders', null],
+    ['get', '/api/chat/folders/f-1', null],
+    ['get', '/api/chat/folders/f-1/path', null],
+    ['post', '/api/chat/folders', { name: 'Test' }],
+    ['get', '/api/chat/folders/search?q=test', null],
+    ['post', '/api/chat/folders/reorder', { folderOrders: [{ folderId: 'f-1', order: 1 }] }],
+    ['patch', '/api/chat/folders/f-1', { name: 'X' }],
+    ['delete', '/api/chat/folders/f-1', null],
+    ['post', '/api/chat/folders/f-1/conversations/conv-1', {}],
+    ['delete', '/api/chat/folders/f-1/conversations/conv-1', null],
+    ['post', '/api/chat/conversations/conv-1/move', { targetFolderId: 'f-2' }]
+  ];
+
+  it.each(GUARDED_ROUTES)('%s %s answers the same 401 UNAUTHENTICATED body', async (method, path, body) => {
+    // The state: the token verified and the user provisioned, but the
+    // provisioned document carries no `iss_sub`.
+    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
+
+    const call = request(app)[method](path).set('Authorization', `Bearer ${validToken}`);
+    const response = body === null ? await call : await call.send(body);
+
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+  });
+});
+
+// ============================================================
+// The ownership gate on the id-addressed routes (#2466)
+//
+// Every id-addressed read/write verifies, before the action, that the
+// addressed record belongs to the caller (the userConversations /
+// userFolders owner edge). A foreign id and a missing one share the
+// route's one 404 — neither the service action nor its answer may
+// distinguish them.
+// ============================================================
+describe('Ownership gate (#2466)', () => {
+  beforeEach(() => {
+    chatHistoryService.getOwnedConversation.mockResolvedValue({ _key: 'conv-1' });
+    chatHistoryService.getOwnedFolder.mockResolvedValue({ _key: 'f-1' });
+  });
+
+  describe('GET /conversations/:conversationId', () => {
+    it('answers 404 and skips the read for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/conversations/conv-1');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ message: 'Conversation not found' });
+      expect(chatHistoryService.getConversation).not.toHaveBeenCalled();
+    });
+
+    it('gates with the caller user key, then reads', async () => {
+      chatHistoryService.getConversation.mockResolvedValue({ _key: 'conv-1' });
+
+      const response = await authGet('/api/chat/conversations/conv-1');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      // The read re-checks access itself (getConversation takes the caller
+      // key), so the route forwards it rather than relying on the gate alone.
+      expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+    });
+  });
+
+  describe('PATCH /conversations/:conversationId', () => {
+    it('answers 404 and skips the update for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.updateConversation).not.toHaveBeenCalled();
+    });
+
+    it('gates with the caller user key, then updates', async () => {
+      chatHistoryService.updateConversation.mockResolvedValue({ _key: 'conv-1', title: 'X' });
+
+      const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+    });
+  });
+
+  describe('GET /conversations/:conversationId/messages', () => {
+    it('answers 404 and skips the read for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/conversations/conv-1/messages');
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.getConversationMessages).not.toHaveBeenCalled();
+    });
+
+    it('gates, then reads the messages', async () => {
+      chatHistoryService.getConversationMessages.mockResolvedValue({ messages: [] });
+
+      const response = await authGet('/api/chat/conversations/conv-1/messages');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      expect(chatHistoryService.getConversationMessages).toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /conversations/:conversationId/messages/read', () => {
+    it('answers 404 and skips the write for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authPost('/api/chat/conversations/conv-1/messages/read', {});
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.markMessagesAsRead).not.toHaveBeenCalled();
+    });
+
+    it('gates, then marks as read', async () => {
+      chatHistoryService.markMessagesAsRead.mockResolvedValue({ count: 1 });
+
+      const response = await authPost('/api/chat/conversations/conv-1/messages/read', {});
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      expect(chatHistoryService.markMessagesAsRead).toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /conversations/:conversationId/folder', () => {
+    it('answers the not-in-folder 404 body for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/conversations/conv-1/folder');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ message: 'Conversation not found or not in any folder', inFolder: false });
+      expect(chatHistoryService.findConversationFolder).not.toHaveBeenCalled();
+    });
+
+    it('gates, then finds the folder', async () => {
+      chatHistoryService.findConversationFolder.mockResolvedValue({ _key: 'f-1' });
+
+      const response = await authGet('/api/chat/conversations/conv-1/folder');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      expect(response.body).toEqual({ folder: { _key: 'f-1' }, inFolder: true });
+    });
+  });
+
+  describe('GET /folders/:folderId', () => {
+    it('answers 404 and skips the read for a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/folders/f-1');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ message: 'Folder not found' });
+      expect(chatHistoryService.getFolder).not.toHaveBeenCalled();
+    });
+
+    it('gates with the caller user key, then reads', async () => {
+      chatHistoryService.getFolder.mockResolvedValue({ _key: 'f-1' });
+
+      const response = await authGet('/api/chat/folders/f-1');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenCalledWith('f-1', mockUser._key);
+    });
+  });
+
+  describe('PATCH /folders/:folderId', () => {
+    it('answers 404 and skips the update for a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder.mockResolvedValue(null);
+
+      const response = await authPatch('/api/chat/folders/f-1', { name: 'X' });
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.updateFolder).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 when the re-parent target is a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder
+        .mockResolvedValueOnce({ _key: 'f-1' }) // the addressed folder is the caller's
+        .mockResolvedValueOnce(null); // the target parent is not
+      // A resolvable cycle-check path: without it the route's own
+      // try/catch answered the same 404 for an unrelated reason and this
+      // test passed with the gate deleted.
+      chatHistoryService.getFolderPath.mockResolvedValue([{ _key: 'f-root' }]);
+
+      const response = await authPatch('/api/chat/folders/f-1', { parentFolderId: 'f-2' });
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.updateFolder).not.toHaveBeenCalled();
+    });
+
+    it('gates both the folder and the re-parent target, then updates', async () => {
+      chatHistoryService.getFolderPath.mockResolvedValue([{ _key: 'f-root' }]);
+      chatHistoryService.updateFolder.mockResolvedValue({ _key: 'f-1', name: 'X' });
+
+      const response = await authPatch('/api/chat/folders/f-1', { parentFolderId: 'f-2' });
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenNthCalledWith(1, 'f-1', mockUser._key);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenNthCalledWith(2, 'f-2', mockUser._key);
+    });
+  });
+
+  describe('GET /folders/:folderId/path', () => {
+    it('answers 404 and skips the read for a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/folders/f-1/path');
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.getFolderPath).not.toHaveBeenCalled();
+    });
+
+    it('gates, then reads the path', async () => {
+      chatHistoryService.getFolderPath.mockResolvedValue([{ _key: 'f-1' }]);
+
+      const response = await authGet('/api/chat/folders/f-1/path');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenCalledWith('f-1', mockUser._key);
+      expect(chatHistoryService.getFolderPath).toHaveBeenCalledWith('f-1');
+    });
+  });
+});
+
+// ============================================================
+// The global error middleware's typed arms (#2964) — reached through a
+// route that delegates to next(error) after its own logging.
+// ============================================================
+describe('global error middleware: statusCode-carrying faults', () => {
+  it('a fault wrapped with a 5xx statusCode answers the fixed sentence, never its raw text (#2964)', async () => {
+    const fault = new Error('connect ECONNREFUSED arango-internal.db.svc.cluster.local:8529');
+    fault.statusCode = 502;
+    chatHistoryService.getConversation.mockRejectedValue(fault);
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(502);
+    expect(response.body.message).toBe('An unexpected error occurred');
+    expect(JSON.stringify(response.body)).not.toContain('ECONNREFUSED');
+    expect(JSON.stringify(response.body)).not.toContain('arango-internal');
+  });
+
+  it('a 4xx-carrying error keeps its own message (the client contract)', async () => {
+    const fault = new Error('quota exhausted for this key');
+    fault.statusCode = 429;
+    chatHistoryService.getConversation.mockRejectedValue(fault);
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(429);
+    expect(response.body.message).toBe('quota exhausted for this key');
+  });
+
+  it('a 5xx error carrying a vouched body keeps the body contract verbatim', async () => {
+    // The body arm is the error author's own client-facing contract (the
+    // VlUnavailableError envelope): it flows verbatim — the guard masks
+    // the UNvouched `{message: err.message}` arm only.
+    const fault = new Error('VictoriaLogs is currently unreachable');
+    fault.statusCode = 503;
+    fault.body = { error: 'vl_unreachable', message: 'VictoriaLogs is currently unreachable' };
+    chatHistoryService.getConversation.mockRejectedValue(fault);
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'vl_unreachable',
+      message: 'VictoriaLogs is currently unreachable'
+    });
+  });
+
+  it('a generic fault answers the masked 500 sentence, and only development exposes its message', async () => {
+    chatHistoryService.getConversation.mockRejectedValue(new Error('secret details'));
+    const origEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const production = await authGet('/api/chat/conversations/conv-1');
+      expect(production.status).toBe(500);
+      expect(production.body).toEqual({ message: 'An unexpected error occurred' });
+
+      process.env.NODE_ENV = 'development';
+      const development = await authGet('/api/chat/conversations/conv-1');
+      expect(development.status).toBe(500);
+      expect(development.body).toEqual({ message: 'An unexpected error occurred', error: 'secret details' });
+      // The response masks the text in production, but the log keeps the
+      // message and the stack: that payload is what an incident reads.
+      const { logger } = require('../../shared-lib');
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Error processing'),
+        expect.objectContaining({ error: 'secret details', stack: expect.any(String) })
+      );
+    } finally {
+      process.env.NODE_ENV = origEnv;
+    }
+  });
+
+  it('an unmatched route answers the terminal 404 handler', async () => {
+    const response = await request(app).get('/api/this-route-does-not-exist');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Resource not found' });
   });
 });

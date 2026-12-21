@@ -292,6 +292,10 @@ class ApiClient {
           return ApiQueriesPostRequest.fromJson(value);
         case 'ApiQueriesPostRequestMessagesInner':
           return ApiQueriesPostRequestMessagesInner.fromJson(value);
+        case 'ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest':
+          return ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest.fromJson(value);
+        case 'ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequestDecision':
+          return ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequestDecision.fromJson(value);
         case 'ApiQueriesQueryIdAnsweredPatch200Response':
           return ApiQueriesQueryIdAnsweredPatch200Response.fromJson(value);
         case 'ApiQueriesQueryIdConversationPost201Response':
@@ -366,6 +370,8 @@ class ApiClient {
           return CategoryTreeChildrenInner.fromJson(value);
         case 'ConceptCard':
           return ConceptCard.fromJson(value);
+        case 'ConceptCardBundleVersionMismatch':
+          return ConceptCardBundleVersionMismatch.fromJson(value);
         case 'ConceptCardLink':
           return ConceptCardLink.fromJson(value);
         case 'ConceptCardSource':

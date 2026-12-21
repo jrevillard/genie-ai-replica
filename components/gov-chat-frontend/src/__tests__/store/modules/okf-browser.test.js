@@ -273,6 +273,28 @@ describe('okf store — browser slice (W9 concept tree browse)', () => {
     expect(store.state.okf.browser.error).toBe('network down');
   });
 
+  test('browserLoadConcept forwards the citation version as the pin (#2113)', async () => {
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(2, offset, 2));
+    mockFetchConcept.mockResolvedValue({ concept_id: 'c1', title: 'C1', body: '# body', links: [] });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'c1', bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserLoadConcept', { repoId: 'r1', conceptId: 'c1', bundleVersion: 'bv-3' });
+    expect(mockFetchConcept).toHaveBeenLastCalledWith('r1', 'c1', { bundleVersion: 'bv-3' });
+    // The flag the pinned read returns rides the stored card untouched.
+    mockFetchConcept.mockResolvedValueOnce({
+      concept_id: 'c1',
+      title: 'C1',
+      body: '# body',
+      links: [],
+      bundle_version_mismatch: { requested: 'bv-3', served: 'bv-7' }
+    });
+    await store.dispatch('okf/browserLoadConcept', { repoId: 'r1', conceptId: 'c1', bundleVersion: 'bv-3' });
+    expect(store.state.okf.browser.selectedConcept.bundle_version_mismatch).toEqual({
+      requested: 'bv-3',
+      served: 'bv-7'
+    });
+  });
+
   test('a hop for a superseded repo is dropped (STALE)', async () => {
     const store = buildStore();
     await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'c1' });
@@ -384,7 +406,7 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
     mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
     const store = buildStore();
-    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'a' });
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'a', bundleVersion: 'bv-3' });
     await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'b' });
     await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'c' });
     let b = store.state.okf.browser;
@@ -402,6 +424,14 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     b = store.state.okf.browser;
     expect(b.history).toEqual(['a', 'd']);
     expect(b.historyIndex).toBe(1);
+    // The OWNER-boundary proof of the truncation: stepping back to the
+    // surviving entry replays ITS pin (the tail's pins died with it), and
+    // stepping forward to the fresh free entry reads unpinned.
+    mockFetchConcept.mockClear();
+    await store.dispatch('okf/browserBack');
+    expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'a', { bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserForward');
+    expect(mockFetchConcept).toHaveBeenLastCalledWith('r1', 'd');
   });
 
   test('a repeat visit of the CURRENT entry does not grow the stack', async () => {
@@ -447,6 +477,66 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     expect(res.ok).toBe(false);
     expect(res.code).toBe('STALE');
     expect(store.state.okf.browser.history).toEqual(['a']);
+  });
+
+  test('the back hop replays the seed entry citation pin (#2326)', async () => {
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
+    mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
+    const store = buildStore();
+    // The citation's version rides the SEED entry — the entry the reader
+    // steps back to is the cited concept.
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'a', bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'b' });
+    mockFetchConcept.mockClear();
+    await store.dispatch('okf/browserBack');
+    expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'a', { bundleVersion: 'bv-3' });
+  });
+
+  test('the forward hop re-enters a tree-visited entry unpinned', async () => {
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
+    mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'a', bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'b' });
+    await store.dispatch('okf/browserBack');
+    mockFetchConcept.mockClear();
+    await store.dispatch('okf/browserForward');
+    // 'b' was a free tree tap — unpinned (the reader browsing freely reads
+    // the repository as it is now, under the currentNotice).
+    expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'b');
+  });
+
+  test('a repeat visit of the CURRENT cited entry replays its pin', async () => {
+    // The tree row of the cited concept is tappable while it is selected.
+    // The visit no-ops (the entry is already the current one), so the read
+    // must replay the ENTRY's recorded pin — an unpinned read would drop
+    // the drift verdict while the history still records the citation's
+    // version.
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
+    mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'a', bundleVersion: 'bv-3' });
+    mockFetchConcept.mockClear();
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'a' });
+    expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'a', { bundleVersion: 'bv-3' });
+  });
+
+  test('re-tapping a PREVIOUSLY cited entry after a detour is a free read', async () => {
+    // The documented free-read contract: a TREE tap reads the repository
+    // as it is now — wherever the concept was cited before. Only the
+    // history hops (back/forward, and the repeat of the current entry)
+    // replay a pin. Pinned here: after the detour, tapping 'a' appends a
+    // NEW unpinned entry (the tail semantic) and reads two-argument.
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
+    mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'a', bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'b' });
+    mockFetchConcept.mockClear();
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'a' });
+    expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'a');
+    expect(store.state.okf.browser.history).toEqual(['a', 'b', 'a']);
+    expect(store.state.okf.browser.historyIndex).toBe(2);
   });
 
   test('back-to-list clears the selection but the history SURVIVES (a fresh click continues the session)', async () => {

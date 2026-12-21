@@ -685,6 +685,39 @@ describe('ChatBotComponent', () => {
       // what the user reads), as the en locale writes it.
       expect(streamingMsg.content).toBe(enChatbot.unsupportedLanguage);
     });
+
+    it('an unsupported-language refusal names the reason and offers no Retry', async () => {
+      const wrapper = createChatBotWrapper({}, { t: realI18nMock().t });
+      const vm = wrapper.vm;
+      vm.newMessage = 'Question in a refused language';
+      await vm.sendMessage();
+      await wrapper.vm.$nextTick();
+
+      const refusal = new Error('Unsupported target language');
+      refusal.status = 400;
+      refusal.code = 'UNSUPPORTED_LANGUAGE';
+      capturedCallbacks.onError(refusal);
+      await wrapper.vm.$nextTick();
+
+      const errorRow = wrapper.find('[data-testid="answer-error"]');
+      expect(errorRow.exists()).toBe(true);
+      expect(errorRow.text()).toContain(enChatbot.unsupportedLanguage);
+      expect(wrapper.find('[data-testid="answer-retry"]').exists()).toBe(false);
+    });
+
+    it('an ordinary failed answer still offers Retry', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.newMessage = 'Question that fails';
+      await vm.sendMessage();
+      await wrapper.vm.$nextTick();
+
+      capturedCallbacks.onError(new Error('Stream failed'));
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.find('[data-testid="answer-error"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="answer-retry"]').exists()).toBe(true);
+    });
   });
 
   // -----------------------------------------------------------------------

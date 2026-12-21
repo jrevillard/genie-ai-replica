@@ -159,6 +159,7 @@ class _SavingStreamMockClient extends _AgentStreamMockClient {
   _SavingStreamMockClient(super.tree);
 
   final List<Map<String, dynamic>> savedMessageBodies = [];
+  int conversationPosts = 0;
 
   /// How many conversation-create POSTs arrived.
   int createdConversations = 0;
@@ -167,6 +168,7 @@ class _SavingStreamMockClient extends _AgentStreamMockClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' &&
         request.url.path.endsWith('/api/chat/conversations')) {
+      conversationPosts++;
       createdConversations++;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
     }
@@ -178,6 +180,28 @@ class _SavingStreamMockClient extends _AgentStreamMockClient {
             as Map<String, dynamic>,
       );
       return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 200);
+    }
+    return super.send(request);
+  }
+}
+
+/// The saving mock with a per-turn stream queue: the second turn's
+/// stream request pops the next controller, so a mixed transcript
+/// (a completed exchange followed by a failed one) can be driven.
+class _TwoTurnSavingMockClient extends _SavingStreamMockClient {
+  _TwoTurnSavingMockClient(super.tree, this.controllers);
+
+  final List<StreamController<Uint8List>> controllers;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      final controller = controllers.removeAt(0);
+      return http.StreamedResponse(
+        controller.stream,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
     }
     return super.send(request);
   }
@@ -910,7 +934,9 @@ void main() {
     return assistantBodies.single['metadata'] as Map<String, dynamic>;
   }
 
-  testWidgets('the save skips an errored turn', (tester) async {
+  testWidgets('the save refuses a transcript whose only turn failed', (
+    tester,
+  ) async {
     final chatKey = GlobalKey<ChatBotComponentState>();
     final saving = _SavingStreamMockClient(tree);
     final controller = await mountStreaming(
@@ -930,19 +956,43 @@ void main() {
     await chatKey.currentState!.saveConversation();
     await tester.pumpAndSettle();
 
-    expect(
-      saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
-      isEmpty,
-    );
-    // The failed exchange leaves the transcript as a unit: the question
-    // that triggered the dead answer is marked errored with it (#3049),
-    // so NEITHER half is storable and the save creates no conversation —
-    // a question saved alone here would orphan on the server.
-    expect(
-      saving.savedMessageBodies.where((body) => body['sender'] == 'user'),
-      isEmpty,
-    );
+    // A failed turn marks both halves errored: the save skips the pair
+    // and, with no storable turn left, creates no empty conversation
+    // (#3038, and #3049's unit rule — a question saved alone here would
+    // orphan on the server).
+    expect(saving.conversationPosts, 0);
     expect(saving.createdConversations, 0);
+    expect(saving.savedMessageBodies, isEmpty);
+  });
+
+  testWidgets('the tag-only save creates a conversation with no messages', (
+    tester,
+  ) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    final saving = _SavingStreamMockClient(tree);
+    final controller = StreamController<Uint8List>();
+    saving.controller = controller;
+    mockChatbotConfigAsset(tester, config);
+    await pumpChatBot(
+      tester,
+      saving,
+      chatKey: chatKey,
+      httpClient: saving,
+      streamBaseUrl: 'http://mock',
+    );
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    // A transcript that never held a question falls through the guard on
+    // purpose (#1194): the Quick Help tag-only save creates the
+    // conversation that carries the card's tags (pinned at the HTTP
+    // boundary by chatbot_quickhelp_tag_test) and persists NO message —
+    // the welcome bubble must not be invented into history.
+    expect(saving.conversationPosts, 1);
+    expect(saving.createdConversations, 1);
+    expect(saving.savedMessageBodies, isEmpty);
   });
 
   testWidgets('the save skips an answer the server never acknowledged', (
@@ -977,6 +1027,68 @@ void main() {
     expect(
       saving.savedMessageBodies.where((body) => body['sender'] == 'user'),
       hasLength(1),
+    );
+  });
+
+  testWidgets('the save keeps the good turn and skips the failed pair', (
+    tester,
+  ) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final saving = _TwoTurnSavingMockClient(tree, [c1, c2]);
+    usePhoneSurface(tester);
+    mockChatbotConfigAsset(tester, config);
+    await pumpChatBot(
+      tester,
+      saving,
+      chatKey: chatKey,
+      httpClient: saving,
+      streamBaseUrl: 'http://mock',
+    );
+    await tester.tap(find.text('Births Card'));
+    await tester.pumpAndSettle();
+
+    // Turn 1 completes: a good, storable exchange.
+    await tester.enterText(find.byType(TextField).first, 'permit question');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+    c1.add(
+      _frames([
+        {'type': 'chunk', 'content': 'Permits are issued at the office.'},
+        {'type': 'done', 'queryId': 'q1'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
+
+    // Turn 2 dies mid-turn: both halves read errored.
+    await tester.enterText(find.byType(TextField).first, 'follow-up question');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+    c2.add(
+      _frames([
+        {'type': 'chunk', 'content': 'partial'},
+      ]),
+    );
+    c2.addError(Exception('transport died'));
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    // One conversation is created, and it carries ONLY the good pair:
+    // the failed turn's question and answer stay out of the saved
+    // history (#3026's save side, the web storable-turn loop twin).
+    expect(saving.conversationPosts, 1);
+    expect(saving.savedMessageBodies.map((body) => body['sender']).toList(), [
+      'user',
+      'assistant',
+    ]);
+    expect(saving.savedMessageBodies.first['content'], 'permit question');
+    expect(
+      saving.savedMessageBodies.last['content'],
+      'Permits are issued at the office.',
     );
   });
 

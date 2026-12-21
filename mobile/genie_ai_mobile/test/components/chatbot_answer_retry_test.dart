@@ -28,6 +28,7 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
   final List<StreamController<Uint8List>> controllers;
   final List<String> streamBodies = [];
   final List<String> messageBodies = [];
+  int conversationPosts = 0;
 
   /// How many conversation-create POSTs arrived.
   int createdConversations = 0;
@@ -51,11 +52,31 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
     }
     if (request.method == 'POST' &&
         request.url.path.contains('/api/chat/conversations')) {
+      conversationPosts++;
       createdConversations++;
       return httpResponseJson(<String, dynamic>{
         '_key': 'conv-new',
         '_id': 'conversations/conv-new',
       }, 201);
+    }
+    return super.send(request);
+  }
+}
+
+/// The language-refusal mock: the turn-stream route answers the
+/// backend's 400 refusal body, which the send path maps to a
+/// LanguageRefusal and an errored answer carrying the unsupported-
+/// language caption.
+class _LanguageRefusalStreamMockClient extends QuickHelpTreeMockClient {
+  _LanguageRefusalStreamMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return httpResponseJson(<String, dynamic>{
+        'error': 'UNSUPPORTED_LANGUAGE',
+        'message': 'Unsupported target language',
+      }, 400);
     }
     return super.send(request);
   }
@@ -294,6 +315,19 @@ const List<Map<String, dynamic>> _restoredInterruptedPair = [
   },
 ];
 
+/// The interrupted pair WITH server keys: a retry of it collects real
+/// saved halves, so the replacement question carries _staleHalves — the
+/// shape the wire-history exemption must hold for.
+const List<Map<String, dynamic>> _restoredSavedPair = [
+  {'sender': 'user', 'content': 'permit question', '_key': 'u-1'},
+  {
+    'sender': 'assistant',
+    'content': 'The partial answer the stream delivered.',
+    '_key': 'a-1',
+    'metadata': {'answer_interrupted': true, 'confidence_score': 0.5},
+  },
+];
+
 void main() {
   final tree = quickHelpTreeFixture();
 
@@ -440,17 +474,175 @@ void main() {
 
       // The failed pair is replaced: the question is re-asked on the wire
       // exactly once, the errored answer is gone, one user bubble remains.
-      // The wire history carries the component's synthesized welcome turn
-      // before the re-asked question.
+      // The wire history carries only storable turns — the synthesized
+      // welcome turn (no queryId) and the failed pair are excluded.
       expect(mock.streamBodies, hasLength(2));
       final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
       final messages = second['messages'] as List<dynamic>;
-      expect(messages, hasLength(2));
-      expect(messages.last['role'], 'user');
-      expect(messages.last['content'], 'permit question');
+      expect(messages, hasLength(1));
+      expect(messages.single['role'], 'user');
+      expect(messages.single['content'], 'permit question');
       expect(find.text('partial answer'), findsNothing);
       expect(find.text('Retry'), findsNothing);
       expect(find.text('permit question'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a failed turn stays out of the next query context', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RetryStreamMockClient(tree, [c1, c2]);
+    await mount(tester, mock);
+    await sendQuestion(tester, 'first question');
+
+    c1.addError(Exception('transport died'));
+    await tester.pumpAndSettle();
+
+    await sendQuestion(tester, 'second question');
+    final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
+    final messages = second['messages'] as List<dynamic>;
+    expect(messages, hasLength(1));
+    expect(messages.single['role'], 'user');
+    expect(messages.single['content'], 'second question');
+  });
+
+  testWidgets('a completed turn stays in the next query context', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RetryStreamMockClient(tree, [c1, c2]);
+    await mount(tester, mock);
+    await sendQuestion(tester, 'first question');
+
+    c1.add(
+      frames([
+        {'type': 'chunk', 'content': 'first answer'},
+        {'type': 'done', 'queryId': 'q-1'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
+
+    await sendQuestion(tester, 'second question');
+    final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
+    final messages = second['messages'] as List<dynamic>;
+    expect(messages, hasLength(3));
+    expect(messages[0]['role'], 'user');
+    expect(messages[0]['content'], 'first question');
+    expect(messages[1]['role'], 'assistant');
+    expect(messages[1]['content'], 'first answer');
+    expect(messages[2]['role'], 'user');
+    expect(messages[2]['content'], 'second question');
+  });
+
+  testWidgets(
+    'a restored answer without a queryId keeps its question out of the context',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final mock = _RestoredRetryMockClient(
+        tree,
+        controllers: [c1],
+        conversationMessages: const [
+          {'_key': 'u-1', 'sender': 'user', 'content': 'unlinked question'},
+          {'_key': 'a-1', 'sender': 'assistant', 'content': 'unlinked answer'},
+        ],
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await sendQuestion(tester, 'follow-up question');
+      final send = jsonDecode(mock.streamBodies.single) as Map<String, dynamic>;
+      final messages = send['messages'] as List<dynamic>;
+      expect(messages, hasLength(1));
+      expect(messages.single['content'], 'follow-up question');
+    },
+  );
+
+  testWidgets('a restored completed turn stays in the next query context', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final mock = _RestoredRetryMockClient(
+      tree,
+      controllers: [c1],
+      conversationMessages: const [
+        {'_key': 'u-1', 'sender': 'user', 'content': 'restored question'},
+        {
+          '_key': 'a-1',
+          'sender': 'assistant',
+          'content': 'restored answer',
+          'queryId': 'q-restored',
+        },
+      ],
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await sendQuestion(tester, 'follow-up question');
+    final send = jsonDecode(mock.streamBodies.single) as Map<String, dynamic>;
+    final messages = send['messages'] as List<dynamic>;
+    expect(messages, hasLength(3));
+    expect(messages[0]['role'], 'user');
+    expect(messages[0]['content'], 'restored question');
+    expect(messages[1]['role'], 'assistant');
+    expect(messages[1]['content'], 'restored answer');
+    expect(messages[2]['role'], 'user');
+    expect(messages[2]['content'], 'follow-up question');
+  });
+
+  testWidgets(
+    'an unsupported-language refusal shows its caption without Retry',
+    (tester) async {
+      final mock = _LanguageRefusalStreamMockClient(tree);
+      final chatKey = await mount(tester, mock);
+      await sendQuestion(tester, 'permit question');
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(messages.last['errorKey'], 'chatbot.unsupportedLanguage');
+      expect(
+        find.text('This language is not available for this deployment.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a failed non-streaming refusal shows its caption without Retry',
+    (tester) async {
+      final mock = _NonStreamingQueryMockClient(
+        tree,
+        status: 400,
+        body: <String, dynamic>{
+          'error': 'UNSUPPORTED_LANGUAGE',
+          'message': 'Unsupported target language',
+        },
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await sendQuestion(tester, 'permit question');
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(messages.last['errorKey'], 'chatbot.unsupportedLanguage');
+      expect(
+        find.text('This language is not available for this deployment.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsNothing);
     },
   );
 
@@ -575,6 +767,10 @@ void main() {
       expect(messages.last['role'], 'assistant');
       expect(messages.last['isError'], isTrue);
       expect(messages.last['errorKey'], 'chatbot.processingError');
+      expect(
+        messages.firstWhere((m) => m['role'] == 'user')['isError'],
+        isTrue,
+      );
       expect(find.text('Error processing your request.'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
@@ -600,6 +796,10 @@ void main() {
       final messages = chatKey.currentState!.messages;
       expect(messages.last['role'], 'assistant');
       expect(messages.last['isError'], isTrue);
+      expect(
+        messages.firstWhere((m) => m['role'] == 'user')['isError'],
+        isTrue,
+      );
       expect(find.text('Error processing your request.'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
@@ -1166,14 +1366,42 @@ void main() {
   });
 
   testWidgets(
-    'a failed exchange saves nothing and its retry still counts as unsaved',
+    'a retry of a saved pair keeps the re-asked question in its wire history',
     (tester) async {
-      // The failed exchange leaves the transcript as a unit (#3049): the
-      // question that triggered the dead answer is marked errored with it,
-      // so the save refuses (a question saved alone here would orphan on
-      // the server), the retry deletes no server copy, and the completed
-      // replacement is unsaved — the per-message predicate must still ask
-      // before a switch.
+      // The replacement question carries the fallback halves, which the
+      // storable predicate refuses for the save — but the just-inserted
+      // question at the wire window's tail is exempt (the web twin's
+      // rule): the model must SEE the question it is being re-asked.
+      final c1 = StreamController<Uint8List>();
+      final mock = _RestoredRetryMockClient(
+        tree,
+        controllers: [c1],
+        conversationMessages: _restoredSavedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+
+      expect(mock.streamBodies, hasLength(1));
+      final body = jsonDecode(mock.streamBodies.single) as Map<String, dynamic>;
+      final messages = body['messages'] as List<dynamic>;
+      expect(messages, isNotEmpty);
+      expect(messages.last['role'], 'user');
+      expect(messages.last['content'], 'permit question');
+    },
+  );
+
+  testWidgets(
+    'a failed turn saves neither half and its retry deletes nothing',
+    (tester) async {
+      // A failed turn marks its triggering question errored too (#3038),
+      // so the save refuses — the failed exchange leaves the transcript
+      // as a unit (#3049), and a question saved alone would orphan on
+      // the server. A later retry has no saved half to delete, and the
+      // completed replacement stays unsaved — the per-message predicate
+      // must still ask before a switch.
       final c1 = StreamController<Uint8List>();
       final c2 = StreamController<Uint8List>();
       final mock = _RetryDeletingMockClient(tree, [c1, c2]);
@@ -1182,19 +1410,25 @@ void main() {
       c1.addError(Exception('transport died'));
       await tester.pumpAndSettle();
 
+      final messages = chatKey.currentState!.messages;
+      expect(
+        messages.firstWhere((m) => m['role'] == 'user')['isError'],
+        isTrue,
+      );
+      expect(messages.last['isError'], isTrue);
+
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
+      expect(mock.conversationPosts, 0);
+      expect(mock.createdConversations, 0);
+      expect(mock.messageBodies, isEmpty);
       expect(mock.deletedPaths, isEmpty);
-      expect(mock.createdConversations, 0);
-      expect(mock.messageBodies, isEmpty);
 
-      // The failed exchange saved NOTHING (the gate refused it): the
-      // retry finds no server copy to keep or delete.
-      expect(mock.createdConversations, 0);
-      expect(mock.messageBodies, isEmpty);
       await tapRetry(tester);
       expect(mock.deletedPaths, isEmpty);
 
+      // The replacement completes, but stays unsaved: switching
+      // conversations must still ask.
       c2.add(
         frames([
           {'type': 'chunk', 'content': 'the new answer'},

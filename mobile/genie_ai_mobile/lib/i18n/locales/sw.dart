@@ -1038,6 +1038,8 @@ const Map<String, dynamic> swLocale = {
     "retry": "Jaribu tena",
     "answerInterrupted": "Jibu hili lilikatizwa na huenda halikamilika.",
     "unsupportedLanguage": 'Lugha hii haipatikani katika mfumo huu.',
+    "nothingToSave":
+        "Hakuna kitu cha kuhifadhi bado — majibu yote yameshindikana. Jaribu mazungumzo tena kwanza.",
     "noResponse": "Hakuna jibu lililopokelewa.",
     "streamTimeout": "Msaidizi hajibu — omba limeisha muda.",
     "streamingError": "Jibu lilikatika. Tafadhali jaribu tena.",
@@ -1046,7 +1048,6 @@ const Map<String, dynamic> swLocale = {
     "saveChat": "Hifadhi Gumzo",
     "chatSaved": "Gumzo Imehifadhiwa",
     "saveWhileGenerating": "Subiri jibu likamilike kabla ya kuhifadhi.",
-    "nothingToSave": "Hakuna kitu cha kuhifadhi",
     "chatTitle": "Kichwa cha Gumzo",
     "chatTitlePlaceholder": "Weka kichwa cha gumzo hili",
     "selectFolder": "Chagua Folda",

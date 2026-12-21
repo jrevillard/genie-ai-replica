@@ -249,8 +249,19 @@
               </div>
               <div v-if="msg.isError" class="answer-error" data-testid="answer-error">
                 <AlertTriangle :size="16" aria-hidden="true" />
-                <span>{{ translate('chatbot.errorUnableToComplete', 'Unable to complete the response.') }}</span>
-                <button type="button" class="answer-retry" data-testid="answer-retry" @click="retryAnswer(index)">
+                <span>{{
+                  translate(
+                    isUnsupportedLanguageError(msg) ? 'chatbot.unsupportedLanguage' : 'chatbot.errorUnableToComplete',
+                    'Unable to complete the response.'
+                  )
+                }}</span>
+                <button
+                  v-if="!isUnsupportedLanguageError(msg)"
+                  type="button"
+                  class="answer-retry"
+                  data-testid="answer-retry"
+                  @click="retryAnswer(index)"
+                >
                   <RotateCcw :size="14" aria-hidden="true" />
                   <span>{{ translate('chatbot.retry', 'Retry') }}</span>
                 </button>
@@ -2559,6 +2570,12 @@ export default {
     translate(key, fallback) {
       const value = this.$t(key);
       return value !== key ? value : fallback || key;
+    },
+
+    // Retrying an unsupported-language refusal re-sends the refused
+    // language; the remedy is changing language, so no Retry is offered.
+    isUnsupportedLanguageError(msg) {
+      return Boolean(msg) && msg.errorKey === 'chatbot.unsupportedLanguage';
     },
 
     // The verdict truth table, read per answer. The tri-state rides

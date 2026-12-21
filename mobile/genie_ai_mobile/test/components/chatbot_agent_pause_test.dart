@@ -60,6 +60,11 @@ Uint8List _frames(List<Map<String, dynamic>> frames) => Uint8List.fromList(
   utf8.encode(frames.map((f) => 'data: ${jsonEncode(f)}\n\n').join()),
 );
 
+Map<String, dynamic> _userOf(
+  List<Map<String, dynamic>> messages,
+  String content,
+) => messages.firstWhere((m) => m['role'] == 'user' && m['content'] == content);
+
 /// The pause mock: the question's stream ends paused (the agent_pause
 /// frame then the terminal frames); the decision endpoint captures its
 /// request and answers with the resumed run's SSE stream — chunks then a
@@ -329,20 +334,95 @@ class _StallingRefusalMockClient extends _PauseMockClient {
 /// the ordinary transport failure after the acceptance — the card is
 /// already gone and stays gone, and the chunk that landed before the
 /// death stays on screen.
+http.StreamedResponse _dyingDecisionResponse() => http.StreamedResponse(
+  http.ByteStream(() async* {
+    yield _frames([
+      {'type': 'chunk', 'content': 'Booked. '},
+    ]);
+    throw http.ClientException('the connection died mid-answer');
+  }()),
+  200,
+  headers: {'content-type': 'text/event-stream'},
+);
+
 class _DyingResumeMockClient extends _PauseMockClient {
   _DyingResumeMockClient(super.tree);
 
   @override
-  http.StreamedResponse decisionResponse() => http.StreamedResponse(
-    http.ByteStream(() async* {
-      yield _frames([
-        {'type': 'chunk', 'content': 'Booked. '},
-      ]);
-      throw http.ClientException('the connection died mid-answer');
-    }()),
-    200,
-    headers: {'content-type': 'text/event-stream'},
-  );
+  http.StreamedResponse decisionResponse() => _dyingDecisionResponse();
+}
+
+/// The mock whose first question stream pauses, whose second question
+/// stream answers normally, and whose later question streams retry: the
+/// older paused turn decided after a newer question was sent.
+class _NewerTurnAfterPauseMockClient extends _PauseMockClient {
+  _NewerTurnAfterPauseMockClient(super.tree);
+
+  final List<String> rawQuestionBodies = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      rawQuestionBodies.add((request as http.Request).body);
+      if (rawQuestionBodies.length == 1) return super.send(request);
+      if (rawQuestionBodies.length == 2) {
+        return _sse(
+          _frames([
+            {'type': 'chunk', 'content': 'Second answer.'},
+            {'type': 'done', 'queryId': 'q-2'},
+          ]),
+        );
+      }
+      return _sse(
+        _frames([
+          {'type': 'chunk', 'content': 'Retried answer.'},
+          {'type': 'done', 'queryId': 'q-3'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
+/// The mock whose decision resumed stream dies after a newer question
+/// was sent.
+class _DyingDecisionAfterNewerTurnMockClient
+    extends _NewerTurnAfterPauseMockClient {
+  _DyingDecisionAfterNewerTurnMockClient(super.tree);
+
+  @override
+  http.StreamedResponse decisionResponse() => _dyingDecisionResponse();
+}
+
+/// The successful-resume mock: the decision resumes to a normal answer
+/// after a newer question was sent.
+class _SuccessfulResumeAfterNewerTurnMockClient
+    extends _NewerTurnAfterPauseMockClient {
+  _SuccessfulResumeAfterNewerTurnMockClient(super.tree);
+}
+
+/// The chained-pause mock: the first decision resumes into a second
+/// pause (a new card on the resumed placeholder), the second decision's
+/// resumed stream dies after a newer question was sent.
+class _ChainedPauseThenFailMockClient
+    extends _DyingDecisionAfterNewerTurnMockClient {
+  _ChainedPauseThenFailMockClient(super.tree);
+
+  int decisions = 0;
+
+  @override
+  http.StreamedResponse decisionResponse() {
+    decisions++;
+    if (decisions == 1) {
+      return _sse(
+        _frames([
+          approvalPauseFrame,
+          {'type': 'done', 'queryId': 'q-pause-2'},
+        ]),
+      );
+    }
+    return super.decisionResponse();
+  }
 }
 
 /// The mock whose QUESTION stream never opens: the open carries the
@@ -895,6 +975,142 @@ void main() {
   );
 
   testWidgets(
+    'a failed resumed decision marks the paused turn question, not a newer one',
+    (tester) async {
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _DyingDecisionAfterNewerTurnMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      await tester.enterText(find.byType(TextField).first, 'newer question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+      expect(mock.rawQuestionBodies, hasLength(2));
+
+      // The follow-up context excludes the paused exchange (question and
+      // its paused assistant), keeping only the newer question.
+      final second =
+          jsonDecode(mock.rawQuestionBodies[1]) as Map<String, dynamic>;
+      final contextMessages = second['messages'] as List<dynamic>;
+      expect(contextMessages, hasLength(1));
+      expect(contextMessages.single['content'], 'newer question');
+
+      // The chained card renders where the chained turn sits — after the
+      // in-place insertion the viewport has moved on to the newer turn,
+      // so the approve needs the scroll a real user makes first.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent_pause_approve')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(_userOf(messages, 'book a slot')['isError'], isTrue);
+      expect(_userOf(messages, 'newer question')['isError'], isNot(true));
+
+      // Retry re-asks the paused turn's own question and leaves the newer
+      // turn in the transcript.
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(mock.rawQuestionBodies, hasLength(3));
+      final retry =
+          jsonDecode(mock.rawQuestionBodies[2]) as Map<String, dynamic>;
+      expect(retry['userQuestion'], 'book a slot');
+      expect(find.text('newer question'), findsOneWidget);
+      expect(find.text('Second answer.'), findsOneWidget);
+      expect(find.text('Retried answer.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a chained pause keeps the original triggering question across the chain',
+    (tester) async {
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _ChainedPauseThenFailMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      await tester.enterText(find.byType(TextField).first, 'newer question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+
+      // A follow-up while the chained pause is pending: the paused
+      // exchange stays out of the wire context even though its resumed
+      // placeholder sits behind the newer turn.
+      await tester.enterText(find.byType(TextField).first, 'third question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+      final third =
+          jsonDecode(mock.rawQuestionBodies[2]) as Map<String, dynamic>;
+      final contextMessages = third['messages'] as List<dynamic>;
+      expect(contextMessages, hasLength(3));
+      expect(contextMessages[0]['content'], 'newer question');
+      expect(contextMessages[1]['content'], 'Second answer.');
+      expect(contextMessages[2]['content'], 'third question');
+
+      // The chained card renders where the chained turn sits — after the
+      // in-place insertion the viewport has moved on to the newer turn,
+      // so the approve needs the scroll a real user makes first.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent_pause_approve')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(_userOf(messages, 'book a slot')['isError'], isTrue);
+      expect(_userOf(messages, 'newer question')['isError'], isNot(true));
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(mock.rawQuestionBodies, hasLength(4));
+      final retry =
+          jsonDecode(mock.rawQuestionBodies[3]) as Map<String, dynamic>;
+      expect(retry['userQuestion'], 'book a slot');
+    },
+  );
+
+  testWidgets(
+    'a successful resumed answer keeps its question in the next context',
+    (tester) async {
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SuccessfulResumeAfterNewerTurnMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      await tester.enterText(find.byType(TextField).first, 'newer question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+      expect(find.text('Booked. Confirmed.'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'third question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      final body =
+          jsonDecode(mock.rawQuestionBodies[2]) as Map<String, dynamic>;
+      final contextMessages = body['messages'] as List<dynamic>;
+      expect(contextMessages, hasLength(5));
+      // The resumed answer sits where the paused turn was (the in-place
+      // retry contract), so the wire history carries it before the newer
+      // turn even though it was decided later.
+      expect(contextMessages.map((m) => m['content']).toList(), [
+        'book a slot',
+        'Booked. Confirmed.',
+        'newer question',
+        'Second answer.',
+        'third question',
+      ]);
+    },
+  );
+
+  testWidgets(
     'a resumed stream that dies mid-answer keeps the partial answer and never resurfaces the card',
     (tester) async {
       // The ordinary transport failure after the acceptance: the card
@@ -1054,8 +1270,12 @@ void main() {
 
     expect(mock.questionBodies, hasLength(2));
     final messages = mock.questionBodies.last['messages'] as List<dynamic>;
-    expect(messages, hasLength(2));
-    expect(messages.last['content'], 'later question');
+    // The storable-turn builder drops what the pre-merge history kept:
+    // the welcome bubble (no queryId) and the pending pause's question
+    // (marked _pausedExchange beside its live answer), so only the new
+    // question rides the wire.
+    expect(messages, hasLength(1));
+    expect(messages.single['content'], 'later question');
   });
 
   testWidgets(

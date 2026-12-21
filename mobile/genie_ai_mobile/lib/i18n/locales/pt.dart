@@ -1040,6 +1040,8 @@ const Map<String, dynamic> ptLocale = {
         "Esta resposta foi interrompida e pode estar incompleta.",
     "unsupportedLanguage":
         'Este idioma não está disponível para esta implantação.',
+    "nothingToSave":
+        "Ainda nada para guardar — todas as respostas falharam. Volte a tentar a conversação primeiro.",
     "noResponse": "Nenhuma resposta recebida.",
     "streamTimeout": "O assistente não está a responder — o pedido expirou.",
     "streamingError": "A resposta foi interrompida. Tente novamente.",
@@ -1048,7 +1050,6 @@ const Map<String, dynamic> ptLocale = {
     "saveChat": "Salvar Chat",
     "chatSaved": "Chat Salvo",
     "saveWhileGenerating": "Aguarde o fim da resposta antes de guardar.",
-    "nothingToSave": "Nada para salvar",
     "chatTitle": "Título do Chat",
     "chatTitlePlaceholder": "Digite um título para este chat",
     "selectFolder": "Selecionar Pasta",

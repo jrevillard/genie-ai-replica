@@ -1021,6 +1021,8 @@ const Map<String, dynamic> thLocale = {
     "retry": "ลองอีกครั้ง",
     "answerInterrupted": "คำตอบนี้ถูกขัดจังหวะและอาจไม่สมบูรณ์",
     "unsupportedLanguage": 'ภาษานี้ไม่พร้อมใช้งานในการติดตั้งนี้',
+    "nothingToSave":
+        "ยังไม่มีอะไรให้บันทึก — คำตอบทั้งหมดล้มเหลว โปรดลองบทสนทนาอีกครั้งก่อน",
     "noResponse": "ไม่ได้รับคำตอบ",
     "streamTimeout": "ผู้ช่วยไม่ตอบสนอง — คำขอหมดเวลาแล้ว",
     "streamingError": "การตอบกลับถูกขัดจังหวะ โปรดลองอีกครั้ง",
@@ -1029,7 +1031,6 @@ const Map<String, dynamic> thLocale = {
     "saveChat": "บันทึกแชท",
     "chatSaved": "บันทึกแชทแล้ว",
     "saveWhileGenerating": "โปรดรอให้คำตอบเสร็จสิ้นก่อนบันทึก",
-    "nothingToSave": "ไม่มีอะไรให้บันทึก",
     "chatTitle": "ชื่อแชท",
     "chatTitlePlaceholder": "ป้อนชื่อสำหรับแชทนี้",
     "selectFolder": "เลือกโฟลเดอร์",

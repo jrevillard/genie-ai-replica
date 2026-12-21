@@ -8,11 +8,17 @@ corpus consumer, each with its own least-privilege grants, created by
 2026-12-12-service-users.js from the same manifest the deployment templates
 name their users from.
 
-Runs AFTER the db-migrations Job (weight 7 vs its 5): the collections the
-owners' DDL indexes must exist first. Like db-migrations, the Job itself
-authenticates as the migrations credential (root on this tier) - the
-LEAST-PRIVILEGE identities are the services' RUNTIME ones, not the
-provisioner's.
+Runs in the pre-install,pre-upgrade chain AFTER the db-migrations Job
+(weight 7 vs its 5): the collections the owners' DDL indexes must exist
+first. PRE-PHASE since #3052 — this is the hook whose post-phase
+placement deadlocked chart 0.2.271: as a post-upgrade hook it ran only
+after `--wait`, and `--wait` waits on workloads whose per-service users
+THIS Job creates — the first upgrade into the credentials 401-crashlooped
+to the HelmRelease timeout. Pre-phase, the users exist before any
+workload is applied, on a fresh install AND on an upgrade. Like
+db-migrations, the Job itself authenticates as the migrations credential
+(root on this tier) - the LEAST-PRIVILEGE identities are the services'
+RUNTIME ones, not the provisioner's.
 
 The service password Secrets are operator-provided (arangoCredentials.*.
 secretName): a missing one fails this Job by name instead of leaving a
@@ -32,7 +38,7 @@ metadata:
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-service-users") | nindent 4 }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade,post-rollback
+    "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-weight": "7"
     "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
 spec:

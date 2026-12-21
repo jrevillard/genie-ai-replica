@@ -4784,10 +4784,14 @@ describe('the test:e2e name exclusion stays root-only (#1674)', () => {
 describe('the backing-service images are version-aligned across compose, chart and CI', () => {
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
   // The chart TEMPLATES carry hardcoded fallbacks too (the arango image is
-  // not even a value): every place an image can be pinned is scanned.
+  // not even a value): every place an image can be pinned is scanned —
+  // including the _lib/*.tpl helpers, whose rendered output lands in the
+  // manifests exactly like a .yaml template's (the arango CR manifest
+  // moved into one for #3052; scanning only .ya?ml files would have
+  // silently dropped its five pins from the count below).
   const templateFiles = fs
     .readdirSync(path.join(ROOT, 'charts/genieai-umbrella/templates'), { recursive: true })
-    .filter((f) => /\.ya?ml$/.test(f))
+    .filter((f) => /\.(ya?ml|tpl)$/.test(f))
     .map((f) => path.join('charts/genieai-umbrella/templates', f));
 
   // Every occurrence is pinned, per file: a pin rewritten to `latest` (or

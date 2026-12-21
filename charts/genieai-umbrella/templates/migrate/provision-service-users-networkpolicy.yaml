@@ -1,12 +1,16 @@
 {{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
 {{- if $dataArangodb.enabled }}
 {{- /*
-  Egress for the post-install/post-upgrade provisioning Job (#2457). It
-  carries component "migrate-service-users" so it never joins a served
-  Service's EndpointSlice, which means it inherits no served egress policy
-  either - and this pod holds the root credential: unrestricted egress is
-  the one thing it must not have. ArangoDB on 8529 and DNS are the only
-  things it dials.
+  Egress fence for the provisioning Job (#2457) — pre-install,pre-upgrade
+  HOOK (weight -2) since #3052, for the same reason as its two sibling
+  fences: the migrate chain runs in the pre-phase window, and a fence
+  that waited for the manifest would leave this pod's whole life
+  unfenced on a fresh install. It carries component
+  "migrate-service-users" so it never joins a served Service's
+  EndpointSlice, which means it inherits no served egress policy
+  either - and this pod holds the root credential: unrestricted egress
+  is the one thing it must not have. ArangoDB on 8529 and DNS are the
+  only things it dials.
 */ -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -15,6 +19,10 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-service-users") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-2"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   podSelector:
     matchLabels:

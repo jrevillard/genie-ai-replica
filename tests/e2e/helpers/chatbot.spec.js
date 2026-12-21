@@ -5,6 +5,7 @@ const {
   readStreamingState,
   streamingFlagOf,
   lastBotResponseTimeOf,
+  lastBotGroundingStatusOf,
   lastBotTranslationFailedOf,
   NOT_READABLE,
   botStreamingFlag,
@@ -214,6 +215,27 @@ test.describe("the page-side read keeps the flag's ABSENCE an absence", () => {
     // Not a broken contract: the wait continues.
     expect(streamingFlagOf(read)).toBe(null);
   });
+
+  test('the read maps the metadata frame grounding_status onto groundingStatus', async ({ page }) => {
+    // The #3054 premise's first link: the page-side read carries the
+    // metadata frame's tri-state beside the responseTime. Pinned HERE
+    // because the pure decider runs over hand-built reads — it cannot
+    // see this mapping line, and a renamed key or field would otherwise
+    // stay green in the unit suite and red only on the live venue.
+    await pageWith(page, [
+      { sender: 'bot', content: '', isStreaming: false, metadata: { grounding_status: 'grounded' } }
+    ]);
+    const read = await page.evaluate(readStreamingState);
+    expect(read.messages[0].groundingStatus).toBe('grounded');
+  });
+
+  test('a bot row with no metadata frame carries no groundingStatus', async ({ page }) => {
+    // The welcome bubble (and a backend predating the agent verdict): the
+    // field's ABSENCE crosses as undefined — never coerced.
+    await pageWith(page, [{ sender: 'bot', content: 'Welcome!', isStreaming: undefined }]);
+    const read = await page.evaluate(readStreamingState);
+    expect(read.messages[0].groundingStatus).toBeUndefined();
+  });
 });
 
 test.describe('the last bot message metadata responseTime is read through the same store getter', () => {
@@ -266,6 +288,43 @@ test.describe('the last bot message metadata responseTime is read through the sa
 
   test('an open-but-empty conversation is not a contract break', () => {
     expect(lastBotResponseTimeOf({ state: 'no-open-conversation' })).toBeUndefined();
+  });
+});
+
+test.describe('the metadata frame grounding verdict is read through the same store getter', () => {
+  // The pure decider over the page-side read, beside its responseTime
+  // sibling: the read carries the metadata frame's grounding_status (the
+  // agent verification's tri-state, #3054's premise) beside the sender,
+  // the flag and the responseTime, and the decider tells a broken store
+  // contract (NOT_READABLE — the caller's to report) apart from a bot row
+  // that carries no verdict at all (undefined). The real-web-citation spec
+  // reads the verdict through THIS decider and asserts the sources panel
+  // follows it — the decider is the one place that knows which field of
+  // the read carries it.
+  test('a completed turn whose metadata frame landed carries the tri-state verdict', () => {
+    for (const verdict of ['grounded', 'unverified', 'ungrounded']) {
+      const read = { state: 'ok', messages: [{ sender: 'bot', isStreaming: false, groundingStatus: verdict }] };
+      expect(lastBotGroundingStatusOf(read)).toBe(verdict);
+    }
+  });
+
+  test('a bot row without the verdict reports undefined, not a contract break', () => {
+    // The welcome bubble and a backend whose metadata frame predates the
+    // agent verdict: the field is absent — the caller decides whether its
+    // premise tolerates that (the real-web-citation spec does not).
+    const read = { state: 'ok', messages: [{ sender: 'bot', isStreaming: false, groundingStatus: undefined }] };
+    expect(lastBotGroundingStatusOf(read)).toBeUndefined();
+    expect(lastBotGroundingStatusOf({ state: 'ok', messages: [] })).toBeUndefined();
+    expect(lastBotGroundingStatusOf({ state: 'no-open-conversation' })).toBeUndefined();
+  });
+
+  test('a broken store contract is NOT_READABLE — the caller reports it by name', () => {
+    expect(lastBotGroundingStatusOf({ state: 'no-store' })).toBe(NOT_READABLE);
+    expect(lastBotGroundingStatusOf({ state: 'no-getter' })).toBe(NOT_READABLE);
+    expect(lastBotGroundingStatusOf({ state: 'not-booted' })).toBe(NOT_READABLE);
+    expect(lastBotGroundingStatusOf(null)).toBe(NOT_READABLE);
+    // An unreadable state is not `undefined`: the two must never blur.
+    expect(lastBotGroundingStatusOf({ state: 'no-store' })).not.toBeUndefined();
   });
 });
 

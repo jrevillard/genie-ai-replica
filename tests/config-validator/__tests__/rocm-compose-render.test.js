@@ -19,8 +19,9 @@
 //   NVIDIA shape:  base file(s), no Strix Halo env, no rocm-models profile
 //
 // and asserts the ROCm facts (device rows, void env, pooling backends,
-// image pins) AND the NVIDIA inertness (the profile firewall, the
-// every-host device defaults, the entrypoint no-op).
+// image pins, the tool-calling parser pin) AND the NVIDIA inertness (the
+// profile firewall, the every-host device defaults, the entrypoint no-op,
+// the parser default).
 //
 // `docker compose config` is a CLIENT-SIDE render - it needs no daemon and
 // touches no container - so the gate runs wherever a compose binary exists.
@@ -30,8 +31,10 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const YAML = require('yaml');
 
 const { parseEnvTemplate } = require('../validators/parse-env');
+const { withTree } = require('../validators/temp-tree');
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const ENV_FILE = 'env.strixhalo';
@@ -72,6 +75,7 @@ const FILE_OWNED_KNOBS = [
   'EMBEDDING_VLLM_ENDPOINT',
   'NVIDIA_VISIBLE_DEVICES',
   'VLLM_IMAGE',
+  'VLLM_TOOL_CALL_PARSER',
   'TEI_EMBEDDING_IMAGE',
   'TEI_RERANKING_IMAGE',
   'GPU_DEVICE_KFD',
@@ -163,6 +167,54 @@ function runComposeConfig(files, profiles, options = {}) {
 }
 
 /**
+ * The launcher script of the main vLLM service, unescaped for execution.
+ *
+ * compose re-escapes `$` as `$$` in its config output (round-trip
+ * validity) — the runtime receives single `$`, so everything that runs or
+ * inspects the script text goes through this.
+ *
+ * @param {{ vllm: { entrypoint: string[] } }} services - a rendered
+ *   `services` map of one compose shape
+ * @returns {string}
+ */
+function scriptOf(services) {
+  return String(services.vllm.entrypoint[2]).replace(/\$\$/g, '$');
+}
+
+/**
+ * Run the main vLLM service's launcher script the way the container would.
+ *
+ * The entrypoint is `/bin/sh -ec <script>`; the tool-calling flags are
+ * derived at container start, so resolving the argv is the only way to pin
+ * the parser a shape really boots with. A stub `vllm` on PATH echoes its
+ * argv; the script's environment is the service's rendered environment,
+ * with `extraEnv` overriding single values (e.g. to resolve the derivation
+ * against a model id a shape does not carry).
+ *
+ * @param {{ vllm: { entrypoint: string[], environment: Object<string,string> } }} services -
+ *   the rendered `services` map of one compose shape
+ * @param {Object<string, string>} [extraEnv] - environment overrides on top
+ *   of the rendered values
+ * @returns {string[]} the argv `vllm serve` would have been launched with
+ */
+function runVllmEntrypoint(services, extraEnv = {}) {
+  const script = scriptOf(services);
+  return withTree('vllm-stub-', { vllm: '#!/bin/sh\necho "$@"\n' }, (stubDir) => {
+    fs.chmodSync(path.join(stubDir, 'vllm'), 0o755);
+    const env = { PATH: `${stubDir}:/usr/bin:/bin` };
+    for (const [key, value] of Object.entries(services.vllm.environment || {})) {
+      env[key] = String(value);
+    }
+    Object.assign(env, extraEnv);
+    const result = spawnSync('/bin/sh', ['-ec', script], { env, encoding: 'utf8', timeout: COMPOSE_TIMEOUT_MS });
+    if (result.error || result.status !== 0) {
+      throw new Error(`the vLLM launcher script failed: ${(result.stderr || '') + (result.stdout || '')}`);
+    }
+    return (result.stdout || '').trim().split(/\s+/);
+  });
+}
+
+/**
  * Read one variable out of the env file the render consumes.
  *
  * @param {Object<string, string>} envValues - name → value map
@@ -186,6 +238,58 @@ function envValue(envValues, name) {
 function deviceSources(service) {
   return (service.devices || []).map((device) => device.source);
 }
+
+/**
+ * Does one rendered service's argv carry a tool-calling pin?
+ *
+ * Per-TOKEN PREFIX check, not a substring match: argparse's default
+ * `allow_abbrev` accepts unambiguous long-option prefixes, so a token that
+ * merely PREFIXES the flag name (`--tool-call-p`) is a pin too — a
+ * substring check for the full flag spelling reads past it. Tokens are
+ * compared dash-stripped and prefix-wise (`tool-call*`, `enable-auto-tool*`)
+ * over BOTH the command and the entrypoint arrays; the equals-form
+ * (`--tool-call-parser=granite`) prefix-matches the same way.
+ *
+ * Scope assumption, documented: this reads the file-local service block
+ * ONLY. A future `extends`/`include` partial merge (a child carrying
+ * `command`, an extended base carrying the pin in `entrypoint`) would keep
+ * this guard green while the EFFECTIVE argv carries the pin — compose
+ * merges what `yaml.safe_load` never sees. Neither form exists in the
+ * shipped file; if one lands, the guard moves to the merged render.
+ *
+ * @param {{command?: string[]|string, entrypoint?: string[]|string}} service -
+ *   one rendered compose service
+ * @returns {boolean} True when any token prefixes a tool-calling flag
+ */
+function carriesToolCallingFlag(service) {
+  const tokens = [];
+  for (const field of ['command', 'entrypoint']) {
+    const value = service?.[field];
+    if (Array.isArray(value)) tokens.push(...value.map(String));
+    else if (value !== undefined && value !== null) tokens.push(...String(value).split(/\s+/));
+  }
+  return tokens.some((token) => {
+    const bare = token.replace(/^-+/, '');
+    return bare.startsWith('tool-call') || bare.startsWith('enable-auto-tool');
+  });
+}
+
+describe('the tool-calling pin guard (per-token prefix)', () => {
+  it('reads tokens, so an abbreviated pin cannot slip past', () => {
+    // The guard is per-TOKEN PREFIX: argparse's default `allow_abbrev`
+    // accepts unambiguous long-option prefixes, so `--tool-call-p` IS a
+    // pin. A substring check for the full flag spelling reads past it.
+    expect(carriesToolCallingFlag({ command: ['vllm', 'serve', '--tool-call-parser', 'granite'] })).toBe(true);
+    expect(carriesToolCallingFlag({ command: ['vllm', 'serve', '--tool-call-p'] })).toBe(true);
+    expect(carriesToolCallingFlag({ command: ['vllm', 'serve', '--enable-auto-tool-c'] })).toBe(true);
+    expect(carriesToolCallingFlag({ command: ['vllm', 'serve', '--tool-call-parser=granite'] })).toBe(true);
+    expect(carriesToolCallingFlag({ entrypoint: ['vllm', 'serve', '--enable-auto-tool-choice'] })).toBe(true);
+    expect(carriesToolCallingFlag({ command: 'vllm serve --tool-call-p' })).toBe(true);
+    // And the shipped shapes carry no pin.
+    expect(carriesToolCallingFlag({ command: ['vllm', 'serve', 'granite-3.1-2b'] })).toBe(false);
+    expect(carriesToolCallingFlag({ command: [], entrypoint: ['vllm', 'serve'] })).toBe(false);
+  });
+});
 
 /**
  * The published host ports a rendered service exposes.
@@ -224,6 +328,61 @@ if (!compose.available) {
   );
 }
 
+// The family membership's data home is the chart's opea.legacyQuery.components
+// (#2376): the compose `legacy-query` profile ships the SAME family, so the
+// gates derive their list from the chart values through the per-component
+// compose-name projection below. A component added to or removed from
+// values.yaml fails the keys==components assertion and forces this projection
+// to be updated in the same change, instead of drifting silently. textgen and
+// guardrail ride with the family in compose but have no chart orchestrator
+// node (guardrail is disabled outright), so they stay an explicit
+// compose-only list. TOP LEVEL, deliberately: the two membership assertions
+// are static parses of values.yaml and docker-compose.yaml — they need no
+// compose binary and must run on every machine, unlike the render assertions
+// inside describeCompose below.
+const chartValues = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'charts/genieai-umbrella/values.yaml'), 'utf8'));
+// A missing data home must fail with the contract named, not a TypeError
+// about properties of undefined (the key is exactly what a follow-up
+// refactor might rename — #2376).
+const COMPONENTS = chartValues?.opea?.legacyQuery?.components;
+if (!Array.isArray(COMPONENTS)) {
+  throw new Error(
+    'opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this gate derives its family list from (#2376)'
+  );
+}
+const COMPONENT_TO_COMPOSE_SERVICES = {
+  chatqna: ['chatqna-xeon-backend-server', 'chatqna-xeon-ui-server', 'chatqna-xeon-nginx-server'],
+  retriever: ['retriever-arango-service'],
+  embedding: ['embedding'],
+  reranker: ['reranker'],
+  translation: ['translation']
+};
+const COMPOSE_ONLY_FAMILY = ['textgen', 'guardrail'];
+const unmapped = COMPONENTS.filter((c) => !(c in COMPONENT_TO_COMPOSE_SERVICES));
+if (unmapped.length > 0) {
+  throw new Error(
+    `opea.legacyQuery.components names ${unmapped.join(', ')} with no compose-name projection in COMPONENT_TO_COMPOSE_SERVICES - extend the mapping in this file (#2376)`
+  );
+}
+const LEGACY_FAMILY = [...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]), ...COMPOSE_ONLY_FAMILY];
+
+test('the compose family mapping tracks the chart data home (#2376)', () => {
+  expect([...COMPONENTS].sort()).toEqual(Object.keys(COMPONENT_TO_COMPOSE_SERVICES).sort());
+});
+
+// The reciprocal direction (#2376): the mapping is checked against the
+// FILE, not only through the render — a compose service rename, a dropped
+// family service or a newly added one fails here with both sets named,
+// instead of the render assertions drifting on a stale mapping.
+test('the compose legacy-query profile membership tracks the mapping (#2376)', () => {
+  const composeFile = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.yaml'), 'utf8'));
+  const profileMembers = Object.entries(composeFile.services)
+    .filter(([, cfg]) => (cfg.profiles || []).includes('legacy-query'))
+    .map(([name]) => name)
+    .sort();
+  expect(profileMembers).toEqual([...LEGACY_FAMILY].sort());
+});
+
 describeCompose('ROCm compose render gate (single file set, vendor as values)', () => {
   let single;
   let gpu;
@@ -233,18 +392,19 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
   beforeAll(() => {
     // The ROCm shapes: the base files, the Strix Halo env, the rocm-models
     // profile. Nothing else — there is no overlay to merge anymore.
-    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
+    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'], {
       json: true
     });
     gpu = runComposeConfig(['docker-compose.gpu.yaml'], ['rocm-models'], { json: true });
     // The NVIDIA shapes: the SAME files, no Strix Halo env, no rocm-models
     // profile. These are the renders every existing NVIDIA deployment gets.
-    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf'], {
+    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf', 'legacy-query'], {
       json: true,
       envFile: null,
       env: {
         EMBEDDING_VLLM_ENDPOINT: '',
         RERANKER_VLLM_ENDPOINT: '',
+        VLLM_TOOL_CALL_PARSER: '',
         GPU_DEVICE_KFD: '',
         GPU_DEVICE_DRI: '',
         RENDER_GID: '',
@@ -274,6 +434,71 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
   describe('vendor files are gone (one file set)', () => {
     test.each(['docker-compose.rocm.yaml', 'docker-compose.rocm.gpu.yaml'])('%s no longer exists', (file) => {
       expect({ file, exists: fs.existsSync(path.join(REPO_ROOT, file)) }).toEqual({ file, exists: false });
+    });
+  });
+
+  describe('the opea / legacy-query profile split (#2359)', () => {
+    // The agentic path carries zero legacy-query services, so the `opea`
+    // profile must express "ingestion-only" on its own: `--profile opea`
+    // brings dataprep and NOTHING of the chatqna family. The family stays
+    // renderable through its own profile (the BFF legacy relay's rollback
+    // path), and the GPU-tier services stay on their own profiles — joining
+    // them to `opea` would start local vllm/tei containers on a remote-GPU
+    // compose deployment (a documented topology) and would pierce the ROCm
+    // pair's NVIDIA firewall (the rocm-models profile IS the firewall).
+    let legacy;
+
+    beforeAll(() => {
+      legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
+    });
+
+    // LEGACY_FAMILY and its derivation live at the top level, above
+    // describeCompose: the two membership assertions are static parses
+    // that run without the compose binary.
+
+    test('the opea profile alone renders dataprep and none of the legacy family', () => {
+      const ingestionOnly = runComposeConfig(['docker-compose.yaml'], ['opea'], { json: true });
+      expect(ingestionOnly.status).toBe(0);
+      const services = JSON.parse(ingestionOnly.stdout).services;
+      expect(services['dataprep-arango-service']).toBeDefined();
+      for (const name of LEGACY_FAMILY) {
+        expect({ service: name, inOpeaRender: services[name] !== undefined }).toEqual({
+          service: name,
+          inOpeaRender: false
+        });
+      }
+    });
+
+    test('the legacy-query profile renders exactly the retired family', () => {
+      expect(legacy.status).toBe(0);
+      const services = JSON.parse(legacy.stdout).services;
+      for (const name of LEGACY_FAMILY) {
+        expect({ service: name, inLegacyRender: services[name] !== undefined }).toEqual({
+          service: name,
+          inLegacyRender: true
+        });
+      }
+      expect(services['dataprep-arango-service']).toBeUndefined();
+    });
+
+    test('the retired family defaults to zero replicas (retired, not deleted)', () => {
+      // DEPLOY_LEGACY_QUERY defaults to 0: the rollback path is the explicit
+      // opt-in, on both surfaces (Swarm ignores profiles — the replica gate
+      // IS its activation). A silent default of 1 would keep booting chatqna
+      // on every deployment that never heard of the split.
+      const services = JSON.parse(legacy.stdout).services;
+      for (const name of [
+        'textgen',
+        'embedding',
+        'reranker',
+        'retriever-arango-service',
+        'chatqna-xeon-backend-server'
+      ]) {
+        expect({ service: name, replicas: services[name].deploy.replicas }).toEqual({
+          service: name,
+          replicas: 0
+        });
+      }
     });
   });
 
@@ -324,18 +549,60 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect(services.tei_reranker.image).toBe(envValue(envValues, 'TEI_RERANKING_IMAGE'));
     });
 
-    test('the vLLM services carry the serve entrypoint (repairs the ROCm image)', () => {
+    test('the pooling vLLM services carry the serve entrypoint (repairs the ROCm image)', () => {
       // The ROCm image ships ENTRYPOINT=null, CMD=/bin/bash; the NVIDIA
       // image's own entrypoint IS `vllm serve`. One explicit entrypoint on
-      // the service makes the flag `command:` attach on both vendors from
-      // the same definition.
+      // each pooling service makes the flag `command:` attach on both
+      // vendors from the same definition. The main `vllm` service carries
+      // its own launcher (the derived-flags script, pinned below).
       const services = JSON.parse(single.stdout).services;
-      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
+      for (const name of ['vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
         expect({ service: name, entrypoint: services[name].entrypoint }).toEqual({
           service: name,
           entrypoint: ['vllm', 'serve']
         });
       }
+    });
+
+    test('the main vLLM entrypoint is the derived-flags launcher script', () => {
+      // The launcher is /bin/sh -ec <script>: the tool-calling flags are
+      // DERIVED at container start, so the render cannot pin a resolved
+      // parser into the file. The script's BEHAVIOR is pinned by the argv
+      // resolution test below; this pins the launcher shape itself — the
+      // shell wrapper (what makes derivation possible) and the exec tail
+      // (vLLM replaces the shell as PID 1, signals included).
+      const services = JSON.parse(single.stdout).services;
+      const entrypoint = services.vllm.entrypoint;
+      expect(entrypoint.slice(0, 2)).toEqual(['/bin/sh', '-ec']);
+      expect(scriptOf(services).trim().endsWith('exec vllm serve "$@"')).toBe(true);
+    });
+
+    test('the tool-calling pin resolves per vendor shape through the launcher script', () => {
+      // granite4 is the vLLM 0.29 parser for Granite 4.x (the base files'
+      // default model); env.strixhalo serves granite-3.1-2b and pins
+      // VLLM_TOOL_CALL_PARSER=granite. The RESOLVED argv must carry the
+      // right parser per shape — a flipped or dropped pin silently misparses
+      // the model's tool output. The pin is derived at container start, so
+      // the proof RUNS the launcher script: the service's rendered
+      // environment in, argv out (a stub `vllm` echoes its argv).
+      const singleServices = JSON.parse(single.stdout).services;
+      const nvidiaServices = JSON.parse(singleNvidia.stdout).services;
+      const rocmArgv = runVllmEntrypoint(singleServices);
+      const nvidiaArgv = runVllmEntrypoint(nvidiaServices);
+      expect(rocmArgv).toContain('--enable-auto-tool-choice');
+      expect(nvidiaArgv).toContain('--enable-auto-tool-choice');
+      const parserAfter = (argv) => argv[argv.indexOf('--tool-call-parser') + 1];
+      expect(parserAfter(rocmArgv)).toBe('granite');
+      expect(parserAfter(nvidiaArgv)).toBe('granite4');
+      // The derivation case this whole contract exists for: a model OUTSIDE
+      // Granite 4.x with NO explicit parser boots with NEITHER flag — the
+      // granite4 default must not silently misparse that model's tools.
+      const noPinArgv = runVllmEntrypoint(singleServices, {
+        VLLM_LLM_MODEL_ID: 'ibm-granite/granite-3.3-2b-instruct',
+        VLLM_TOOL_CALL_PARSER: ''
+      });
+      expect(noPinArgv).not.toContain('--enable-auto-tool-choice');
+      expect(noPinArgv).not.toContain('--tool-call-parser');
     });
 
     test('the GPU device mappings come from env.strixhalo', () => {
@@ -475,9 +742,16 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // that exist on every host — a missing device path is a hard
       // create-time error), the groups are nobody/nogroup (two DISTINCT
       // numbers: the group_add list rejects duplicates), and the
-      // entrypoint restates the NVIDIA image's own (`vllm serve` — the
-      // flag `command:` always attached to it), so it is a no-op there.
+      // translation-guardrail entrypoint restates the NVIDIA image's own
+      // (`vllm serve` — the flag `command:` always attached to it), so it
+      // is a no-op there. The main `vllm` service's launcher is the
+      // derived-flags script, pinned in the ROCm describe.
       const services = JSON.parse(singleNvidia.stdout).services;
+      // The main `vllm` service's entrypoint is the launcher script (pinned
+      // in the ROCm describe); the translation guardrail restates the
+      // NVIDIA image's own serve entrypoint.
+      expect(services.vllm.entrypoint.slice(0, 2)).toEqual(['/bin/sh', '-ec']);
+      expect(services['vllm-translation-guardrail'].entrypoint).toEqual(['vllm', 'serve']);
       for (const name of ['vllm', 'vllm-translation-guardrail']) {
         expect({ service: name, devices: deviceSources(services[name]) }).toEqual({
           service: name,
@@ -486,10 +760,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
         expect({ service: name, groupAdd: services[name].group_add }).toEqual({
           service: name,
           groupAdd: ['65534', '65533']
-        });
-        expect({ service: name, entrypoint: services[name].entrypoint }).toEqual({
-          service: name,
-          entrypoint: ['vllm', 'serve']
         });
         expect({ service: name, image: services[name].image }).toEqual({
           service: name,
@@ -546,11 +816,15 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // the endpoint the Docker logging driver delivers every container's
       // stdout to. Activating rocm-models must not change that (the old
       // overlay once dropped it with a `ports: !override []`).
-      const withProfile = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
-        json: true,
-        envFile: null,
-        env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
-      });
+      const withProfile = runComposeConfig(
+        ['docker-compose.yaml'],
+        ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'],
+        {
+          json: true,
+          envFile: null,
+          env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
+        }
+      );
       const basePorts = JSON.parse(singleNvidia.stdout).services['otel-collector'].ports ?? null;
       const profiledPorts = JSON.parse(withProfile.stdout).services['otel-collector'].ports ?? null;
       expect({ service: 'otel-collector', ports: profiledPorts }).toEqual({
@@ -668,6 +942,22 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
           service: name,
           nvidia: 'all'
         });
+      }
+    });
+
+    test('the GPU-node stack stays deliberately unpinned for tool calling (#2096)', () => {
+      // #2096: the stack's shipped default model is Granite 3.x, whose
+      // documented parser (`granite`) also needs a chat template this
+      // stack cannot reference — the flags must never appear here (the
+      // file's own comment carries the reasoning and the by-hand remedy
+      // for a Granite 4.x override). Checked on the resolved command in
+      // BOTH vendor shapes (the file renders under the rocm-models
+      // profile too, so a vendor-conditional pin row cannot hide from
+      // this guard), joined then substring-matched so an equals-form
+      // token cannot slip past element equality.
+      const renders = [JSON.parse(gpuNvidia.stdout).services, JSON.parse(gpu.stdout).services];
+      for (const services of renders) {
+        expect(carriesToolCallingFlag(services['vllm-llm'])).toBe(false);
       }
     });
 

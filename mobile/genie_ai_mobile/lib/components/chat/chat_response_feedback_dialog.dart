@@ -9,7 +9,11 @@ import 'package:genie_ai_mobile/design_system/components/ds_button.dart';
 
 class ChatResponseFeedbackDialog extends StatefulWidget {
   final Map<String, dynamic> message;
-  final Function(Map<String, dynamic>) onSubmit;
+
+  /// Submits the rating; true means the caller accepted and persisted it.
+  /// A refusal (no usable query id) or a failed request returns false and
+  /// the dialog stays open with the user's input, so it can be retried.
+  final Future<bool> Function(Map<String, dynamic>) onSubmit;
 
   const ChatResponseFeedbackDialog({
     super.key,
@@ -28,6 +32,7 @@ class _ChatResponseFeedbackDialogState
   String? _thumbFeedback;
   String _feedbackText = "";
   Color _skinToneColor = const Color(0xFFFFCBA4);
+  bool _submitting = false;
 
   // Skin tones from Vue component
   final List<Color> _skinTones = const [
@@ -50,22 +55,32 @@ class _ChatResponseFeedbackDialogState
     });
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_submitting) return;
     if (_selectedRating == null && _thumbFeedback == null) return;
 
     // FIX: Get ID and strip 'messages/' prefix to prevent 404s in URL construction
     String rawId = widget.message['id'] ?? widget.message['timestamp'];
     String cleanId = rawId.toString().replaceFirst('messages/', '');
 
-    widget.onSubmit({
-      'rating': _selectedRating,
-      'thumbFeedback': _thumbFeedback,
-      'skinTone': _skinToneColor.toARGB32().toRadixString(16),
-      'text': _feedbackText,
-      'messageId': cleanId, // Sending clean ID (e.g. "274711...")
-    });
-
-    Navigator.of(context).pop();
+    setState(() => _submitting = true);
+    final accepted = await widget
+        .onSubmit({
+          'rating': _selectedRating,
+          'thumbFeedback': _thumbFeedback,
+          'skinTone': _skinToneColor.toARGB32().toRadixString(16),
+          'text': _feedbackText,
+          'messageId': cleanId, // Sending clean ID (e.g. "274711...")
+        })
+        .catchError((_) => false);
+    if (!mounted) return;
+    // A refused or failed submit keeps the dialog and everything typed
+    // into it; only an accepted one closes it.
+    if (accepted) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _submitting = false);
+    }
   }
 
   @override
@@ -234,7 +249,9 @@ class _ChatResponseFeedbackDialogState
                       label: tr("responseRating.submit"),
                       variant: DsButtonVariant.primary,
                       onPressed:
-                          (_selectedRating != null || _thumbFeedback != null)
+                          !_submitting &&
+                              (_selectedRating != null ||
+                                  _thumbFeedback != null)
                           ? _submit
                           : null,
                     ),

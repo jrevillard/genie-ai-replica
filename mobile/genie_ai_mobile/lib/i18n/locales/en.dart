@@ -306,6 +306,10 @@ const Map<String, dynamic> enLocale = {
     "faq": "Frequently Asked Questions",
     "faqTranslationUnavailable":
         "Translation unavailable — showing the original English.",
+    "okfConceptTruncated":
+        "The preview is truncated — the document is longer than can be shown here.",
+    "okfSourceUnavailable": "This source is not available to view.",
+    "documentOpenError": "Could not open the document",
     "tab": {
       "all": "All Chats",
       "folders": "Folders",
@@ -1026,13 +1030,20 @@ const Map<String, dynamic> enLocale = {
     "fileReceived": "File received successfully.",
     "fileUploadError": "Error uploading file.",
     "processingError": "Error processing your request.",
+    "retry": "Retry",
+    "answerInterrupted": "This response was interrupted and may be incomplete.",
     "unsupportedLanguage":
         'This language is not available for this deployment.',
+    "nothingToSave":
+        "Nothing can be saved yet — every answer failed. Retry the conversation first.",
     "noResponse": "No response received.",
+    "streamTimeout": "The assistant is not responding — the request timed out.",
+    "streamingError": "Response was interrupted. Please try again.",
     "attachFile": "Attach File",
     "fileTooLarge": "File is too large. Maximum size is {maxSize}.",
     "saveChat": "Save Chat",
     "chatSaved": "Chat Saved",
+    "saveWhileGenerating": "Wait for the answer to finish before saving.",
     "chatTitle": "Chat Title",
     "chatTitlePlaceholder": "Enter a title for this chat",
     "selectFolder": "Select Folder",
@@ -1081,6 +1092,41 @@ const Map<String, dynamic> enLocale = {
     "exportError": "Failed to export chat. Please try again.",
     "thinking": "Genie is thinking...",
     "generating": "Generating response...",
+    "agentActivity": {
+      "working": "Working…",
+      "stepCompleted": "Step completed.",
+      "stepFailed": "A step failed.",
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — completed.",
+      "namedFailed": "{operation} — failed.",
+      "verificationUnavailable":
+          "Response verification could not be completed.",
+      "verificationNotApplicable":
+          "No evidence-based answer was drafted — verification not applicable.",
+      "verificationTranslationScope":
+          "The verification covered the original-language answer — the translation was not verified.",
+      "operations": {
+        "search_knowledge": {
+          "running": "Searching knowledge…",
+          "completed": "Searched the knowledge base.",
+          "failed": "Searching the knowledge base failed.",
+        },
+        "read_source": {
+          "running": "Reading source…",
+          "completed": "Read the source.",
+          "failed": "Reading the source failed.",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "The assistant needs your input to continue:",
+      "approve": "Approve",
+      "decline": "Decline",
+      "decisionFailed":
+          "The decision could not be delivered. Please try again.",
+    },
     "contextPrefix": "Context:",
     "removeContext": "Remove Context",
     "dialogs": {
@@ -1186,6 +1232,8 @@ const Map<String, dynamic> enLocale = {
     "title": "Browse repository",
     "currentNotice":
         "Showing what is indexed now — not necessarily the version that was cited.",
+    "versionDrift":
+        "This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.",
     "selectHint": "Select a concept from the tree to read it here.",
     "showMore": "Show more",
     "back": "Back",

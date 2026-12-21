@@ -15,15 +15,9 @@ from datetime import date, datetime
 from functools import lru_cache
 from urllib.parse import urlparse
 
-from metrics import (
-    chat_rag_duration_seconds,
-    chat_requests_total,
-    history_truncation_total,
-    sanitize_attributes,
-)
-
 from core.embedding_backend import embeddings_backend_active, resolved_embed_model
 from core.embedding_query_prefix import TEI_EMBED_MODEL, get_query_instruction
+from core.env import int_env
 from core.label_contract import build_filter_labels, carrier_max_graphs, encode_filter_labels
 from core.model_cache import (
     MAX_SANE_MODEL_WINDOW_TOKENS,
@@ -34,6 +28,7 @@ from core.model_cache import (
     get_max_model_len,
     get_model_id,
     resolve_model_id,
+    resolve_serving_window,
 )
 from core.model_http_policy import (
     AIOHTTP_CONNECT_TIMEOUT_SECONDS,
@@ -63,8 +58,19 @@ from tracing import (
 
 setup_tracing("genieai-chatqna")
 
+# Below the setup on purpose: chatqna/metrics.py creates its instruments at
+# module level from get_meter(), and the scope they carry is the one the
+# moment of the import resolves — the fixed per-service name only
+# setup_tracing stores. Above the setup, every chatqna instrument is pinned
+# to the scope "unknown" while its traces carry the real name.
 import aiohttp  # for async http requests
 import httpx
+from metrics import (
+    chat_rag_duration_seconds,
+    chat_requests_total,
+    history_truncation_total,
+    sanitize_attributes,
+)
 from opentelemetry import context as otel_context
 from opentelemetry import trace as otel_trace
 from opentelemetry.instrumentation.aiohttp_client import AioHttpClientInstrumentor
@@ -453,32 +459,17 @@ except ImportError:
 logflag = os.getenv("LOGFLAG", True)
 
 
-def _env_int(name: str, default: int) -> int:
-    """Parse an int env var tolerantly: unset OR set-to-empty (compose's
-    default injection for the semantic knobs) or non-numeric values all fall
-    back to the default instead of crash-looping the service at import.
-
-    Defined here (above the MULTI_TURN_* constants) so the int-with-default
-    env knobs in this file can use it; previously the condense knob used a
-    bare ``int(os.getenv(...))`` that crashed at import when the env var
-    was empty or non-numeric (findings #3 / issue #1091). Mirrors the same
-    tolerant pattern used elsewhere (see ``MAX_MODEL_LEN_TEXTGEN``)."""
-    try:
-        return int(os.getenv(name) or default)
-    except ValueError:
-        return default
-
-
 def _env_float(name: str, default: float) -> float:
-    """Parse a float env var tolerantly — same contract as ``_env_int``:
-    unset, set-to-empty, or non-numeric values fall back to the default."""
+    """Parse a float env var tolerantly — same contract as
+    ``core.env.int_env``: unset, set-to-empty, or non-numeric values fall
+    back to the default."""
     try:
         return float(os.getenv(name) or default)
     except ValueError:
         return default
 
 
-MEGA_SERVICE_PORT = _env_int("MEGA_SERVICE_PORT", 8888)
+MEGA_SERVICE_PORT = int_env("MEGA_SERVICE_PORT", 8888)
 GUARDRAIL_SERVICE_HOST_IP = os.getenv("GUARDRAIL_SERVICE_HOST_IP", "0.0.0.0")
 GUARDRAIL_SERVICE_PORT = int(os.getenv("GUARDRAIL_SERVICE_PORT", 80))
 TRANSLATION_SERVICE_HOST_IP = os.getenv("TRANSLATION_SERVICE_HOST_IP", "0.0.0.0")
@@ -580,7 +571,7 @@ MULTI_TURN_MODE = os.getenv("MULTI_TURN_MODE", "blend").strip().lower()
 # _extract_history_text) fed to the condense rewrite. Dedicated knob: the
 # blend's MULTI_TURN_HISTORY_TURNS stays blend-only so deleting the blend
 # later does not orphan condense semantics.
-MULTI_TURN_CONDENSE_HISTORY_TURNS = _env_int("MULTI_TURN_CONDENSE_HISTORY_TURNS", 8)
+MULTI_TURN_CONDENSE_HISTORY_TURNS = int_env("MULTI_TURN_CONDENSE_HISTORY_TURNS", 8)
 RETRIEVER_SERVICE_HOST_IP = os.getenv("RETRIEVER_SERVICE_HOST_IP", "0.0.0.0")
 RETRIEVER_SERVICE_PORT = int(os.getenv("RETRIEVER_SERVICE_PORT", 7025))
 RERANK_SERVER_HOST_IP = os.getenv("RERANK_SERVER_HOST_IP", "0.0.0.0")
@@ -792,7 +783,7 @@ def _preserve_instruction(source_lang_name: str | None) -> str:
     foreign-language names, terms of art — and must pass through
     verbatim, unchanged, in its original script. The canonical wording
     lives in the Node translation service
-    (components/gov-chat-backend/services/translation/
+    (components/gov-chat-backend/src/domain/translation/
     preserve-instruction.js); this helper mirrors it so both prompt
     families tell the model the same thing. A source the language map
     does not name falls back to the generic wording: the instruction
@@ -907,7 +898,7 @@ def _choice_content(choice: dict, completions: bool) -> str:
     return (raw or "").strip()
 
 
-def _get_max_model_len() -> int:
+def _get_max_model_len(model: str | None = None) -> int:
     """Return the usable LLM context window in tokens, in three tiers.
 
     1. A deployer-set MAX_MODEL_LEN_TEXTGEN (env read at call time) wins — a
@@ -920,14 +911,26 @@ def _get_max_model_len() -> int:
     3. The 65536 code default (project-standard Granite) only when the probe
        has no answer (unreachable endpoint, missing field — logged by
        core.model_cache).
+
+    The tier rule is core's (#1202, ``resolve_serving_window`` — the same
+    rule dataprep's window resolution runs); this consumer's no-answer
+    posture is "fall back to the project-standard window", so both returned
+    flags (``authoritative``, ``source``) are ignored here.
+
+    *model* is the model the request names: a multi-model endpoint's
+    first-listed entry is not necessarily the one that answers, and sizing
+    the history budget against the wrong model's window sends a prompt the
+    served model rejects. It costs no probe — both call sites already
+    resolve the model id for the payload (align_inputs) or for the trace
+    (the orchestrate span), and the same TTL cache serves both.
     """
-    explicit = _env_int("MAX_MODEL_LEN_TEXTGEN", 0)
-    if explicit > 0:
-        return explicit
-    detected = get_max_model_len(_LLM_DISCOVERY_ENDPOINT)
-    if detected:
-        return detected
-    return MAX_MODEL_LEN_TEXTGEN
+    window, _authoritative, _source = resolve_serving_window(
+        _LLM_DISCOVERY_ENDPOINT,
+        override=int_env("MAX_MODEL_LEN_TEXTGEN", 0),
+        fallback=MAX_MODEL_LEN_TEXTGEN,
+        model=model,
+    )
+    return window
 
 
 def _get_translation_window() -> int | None:
@@ -952,9 +955,9 @@ def _get_max_translation_chars() -> int:
     """
     window = _get_translation_window()
     if not window:
-        return _env_int("MAX_TRANSLATION_CHARS", MAX_TRANSLATION_CHARS)
+        return int_env("MAX_TRANSLATION_CHARS", MAX_TRANSLATION_CHARS)
     budget = (window - TRANSLATION_PROMPT_OVERHEAD_TOKENS) // 2 * TRANSLATION_CHARS_PER_TOKEN
-    explicit = _env_int("MAX_TRANSLATION_CHARS", 0)
+    explicit = int_env("MAX_TRANSLATION_CHARS", 0)
     if explicit > 0:
         budget = min(budget, explicit)
     return max(budget, 1)
@@ -1420,7 +1423,7 @@ def language_scripts_map() -> dict:
 # max_model_len). Sized for the project-standard Granite model; deployments
 # serving smaller models behind a non-vLLM backend should set the env var.
 # See _get_max_model_len().
-MAX_MODEL_LEN_TEXTGEN = _env_int("MAX_MODEL_LEN_TEXTGEN", 65536)
+MAX_MODEL_LEN_TEXTGEN = int_env("MAX_MODEL_LEN_TEXTGEN", 65536)
 
 # Answer-token cap used when the request does not specify max_tokens. Kept
 # independent of the discovered context window: a big window must not invite
@@ -1430,7 +1433,7 @@ DEFAULT_MAX_ANSWER_TOKENS = 3896
 # Fallback character budget for history sent to translation, used when runtime
 # discovery of the translation model's window fails. See
 # _get_max_translation_chars().
-MAX_TRANSLATION_CHARS = _env_int("MAX_TRANSLATION_CHARS", 2000)
+MAX_TRANSLATION_CHARS = int_env("MAX_TRANSLATION_CHARS", 2000)
 USER_MSG_PATTERN = re.compile(r"USER:\s*(.*?)(?:\s*\|<-MSG->\||$)", re.DOTALL)
 
 
@@ -1498,7 +1501,7 @@ _CONDENSE_SYSTEM_PROMPT = (
 # mid-string parses as bad_body and fails the turn (503). 256 = ~4x the worst
 # observed rewrite (a multi-clause follow-up, ~60 tokens); only consumed tokens
 # cost anything, and a runaway generation is still bounded by the timeout.
-_CONDENSE_MAX_TOKENS = _env_int("MULTI_TURN_CONDENSE_MAX_TOKENS", 256)
+_CONDENSE_MAX_TOKENS = int_env("MULTI_TURN_CONDENSE_MAX_TOKENS", 256)
 _CONDENSE_TIMEOUT_SECONDS = _env_float("MULTI_TURN_CONDENSE_TIMEOUT_SECONDS", 5.0)
 
 
@@ -2797,7 +2800,7 @@ def align_inputs(self, inputs, cur_node, runtime_graph, llm_parameters_dict, **k
         # FIX: Separate system and user content for proper chat template handling
         user_content = _build_user_content(user_context_string, translated_history_string, rag_augmented_prompt)
 
-        max_model_tokens = _get_max_model_len()
+        max_model_tokens = _get_max_model_len(model=next_inputs["model"])
         max_answer_tokens = _resolve_answer_budget_tokens(llm_parameters_dict.get("max_tokens"))
         # Count tokens part by part: the pieces feed the history budget below,
         # so counting them separately costs nothing extra on overflow requests.
@@ -5109,7 +5112,8 @@ class ChatQnAService:
             # Telemetry only — the loud model-id gate lives in the payload
             # sites (generation, condense, tokenize); the attribute records
             # what discovery knows, never aborts the request.
-            span.set_attribute("rag.model_id", discover_model_id(_LLM_DISCOVERY_ENDPOINT) or "undiscovered")
+            _model_id = discover_model_id(_LLM_DISCOVERY_ENDPOINT)
+            span.set_attribute("rag.model_id", _model_id or "undiscovered")
             # What this request actually blended, and the answer reserve it is
             # budgeted against. The token estimate and the history counts are
             # written by align_inputs, which is the only site that measures
@@ -5125,7 +5129,7 @@ class ChatQnAService:
             _set_attributes(
                 span,
                 _prompt_budget_attributes(
-                    window_tokens=_get_max_model_len(),
+                    window_tokens=_get_max_model_len(model=_model_id),
                     # Same reserve align_inputs reads, via the same helper. The
                     # two sources agree because comps turns LLMParams into a
                     # dict that preserves the dataclass default: align_inputs

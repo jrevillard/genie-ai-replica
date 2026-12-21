@@ -300,6 +300,9 @@ const Map<String, dynamic> bnLocale = {
     "noDocuments": "কোনো সম্পর্কিত নথি নেই",
     "faq": "সচরাচর জিজ্ঞাসিত প্রশ্নাবলী (FAQ)",
     "faqTranslationUnavailable": "অনুবাদ অনুপলব্ধ — মূল ইংরেজি দেখানো হচ্ছে।",
+    "okfConceptTruncated": "প্রিভিউ সীমিত — নথি এখানে দেখানোর চেয়ে দীর্ঘ।",
+    "okfSourceUnavailable": "এই উৎসটি দেখার জন্য উপলব্ধ নয়।",
+    "documentOpenError": "ডকুমেন্ট খোলা যায়নি",
     "tab": {
       "all": "সব চ্যাট",
       "folders": "ফোল্ডারগুলো",
@@ -1030,12 +1033,22 @@ const Map<String, dynamic> bnLocale = {
     "fileReceived": "ফাইলটি সফলভাবে গৃহীত হয়েছে।",
     "fileUploadError": "ফাইল আপলোডে ত্রুটি।",
     "processingError": "আপনার অনুরোধ প্রক্রিয়া করতে ত্রুটি।",
+    "retry": "পুনরায় চেষ্টা করুন",
+    "answerInterrupted":
+        "এই উত্তরটি বাধাপ্রাপ্ত হয়েছে এবং অসম্পূর্ণ হতে পারে।",
     "unsupportedLanguage": 'এই ভাষা এই ডিপ্লয়মেন্টে উপলব্ধ নয়।',
+    "nothingToSave":
+        "এখনও সংরক্ষণ করার কিছু নেই — সব উত্তর ব্যর্থ হয়েছে। প্রথমে কথোপকথনটি আবার চেষ্টা করুন।",
     "noResponse": "কোনো উত্তর পাওয়া যায়নি।",
+    "streamTimeout": "সহকারী সাড়া দিচ্ছে না — অনুরোধের সময় শেষ হয়েছে।",
+    "streamingError":
+        "প্রতিক্রিয়া ব্যাহত হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।",
     "attachFile": "ফাইল যুক্ত করুন",
     "fileTooLarge": "ফাইলটি খুব বড়। সর্বোচ্চ আকার হলো {maxSize}।",
     "saveChat": "চ্যাট সংরক্ষণ করুন",
     "chatSaved": "চ্যাট সংরক্ষিত হয়েছে",
+    "saveWhileGenerating":
+        "সংরক্ষণের আগে উত্তরটি শেষ হওয়ার জন্য অপেক্ষা করুন।",
     "chatTitle": "চ্যাটের শিরোনাম",
     "chatTitlePlaceholder": "এই চ্যাটের জন্য একটি শিরোনাম লিখুন",
     "selectFolder": "ফোল্ডার নির্বাচন করুন",
@@ -1085,6 +1098,37 @@ const Map<String, dynamic> bnLocale = {
         "চ্যাট এক্সপোর্ট করতে ব্যর্থ হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।",
     "thinking": "জিনি ভাবছে...",
     "generating": "প্রতিক্রিয়া তৈরি হচ্ছে...",
+    "agentActivity": {
+      "working": "কাজ চলছে…",
+      "stepCompleted": "ধাপ সম্পন্ন হয়েছে।",
+      "stepFailed": "একটি ধাপ ব্যর্থ হয়েছে।",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — সম্পন্ন হয়েছে।",
+      "namedFailed": "{operation} — ব্যর্থ হয়েছে।",
+      "verificationUnavailable": "উত্তরের যাচাই সম্পন্ন করা যায়নি।",
+      "verificationNotApplicable":
+          "কোনো প্রমাণভিত্তিক উত্তর তৈরি হয়নি — যাচাই প্রযোজ্য নয়।",
+      "verificationTranslationScope":
+          "যাচাইটি মূল ভাষার উত্তরকে কভার করেছিল — অনুবাদটি যাচাই করা হয়েনি।",
+      "operations": {
+        "search_knowledge": {
+          "running": "জ্ঞানভান্ডারে খোঁজ চলছে…",
+          "completed": "জ্ঞানভান্ডারে খোঁজ সম্পন্ন হয়েছে।",
+          "failed": "জ্ঞানভান্ডারে খোঁজ ব্যর্থ হয়েছে।",
+        },
+        "read_source": {
+          "running": "উৎস পড়া হচ্ছে…",
+          "completed": "উৎস পড়া হয়েছে।",
+          "failed": "উৎস পড়তে ব্যর্থ।",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "চালিয়ে যেতে সহকারীর আপনার সিদ্ধান্ত প্রয়োজন:",
+      "approve": "অনুমোদন",
+      "decline": "প্রত্যাখ্যান",
+      "decisionFailed": "সিদ্ধান্তটি পাঠানো যায়নি। আবার চেষ্টা করুন।",
+    },
     "contextPrefix": "কনটেক্সট:",
     "removeContext": "কনটেক্সট সরান",
     "dialogs": {
@@ -1188,6 +1232,8 @@ const Map<String, dynamic> bnLocale = {
     "title": "ভাণ্ডার ব্রাউজ করুন",
     "currentNotice":
         "এখন যা সূচিবদ্ধ আছে তা দেখানো হচ্ছে — সেই সংস্করণই নয় যেটি উদ্ধৃত হয়েছিল।",
+    "versionDrift":
+        "এই ধারণাটি উদ্ধৃত হওয়ার পরে পুনর্প্রকাশিত হয়েছে — আপনি {served} সংস্করণ পড়ছেন, উদ্ধৃতিতে ছিল {requested}।",
     "selectHint": "এখানে পড়তে ট্রি থেকে একটি কনসেপ্ট নির্বাচন করুন।",
     "showMore": "আরও দেখান",
     "back": "পিছনে",

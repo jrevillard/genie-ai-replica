@@ -10,8 +10,14 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn(async (name, fn) => fn({ setAttribute: jest.fn() }))
 }));
+// The job-outcome counter's adds are CAPTURED so a test can pin the bucket
+// a cycle was recorded under (a defer that never landed must not be counted
+// as one).
+const mockMetricAdds = [];
 jest.mock('../shared-lib/metrics', () => ({
-  getMeter: () => ({ createCounter: () => ({ add: jest.fn() }) })
+  getMeter: () => ({
+    createCounter: () => ({ add: (...args) => mockMetricAdds.push(args) })
+  })
 }));
 // LIVE-COUNT reader (settle reconciliation tests): counts the mock db store
 // exactly like the real service counts rows. Declared `mock`-prefixed so the
@@ -29,59 +35,37 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../src/domain/concept-meta/service', () => {
-  const real = jest.requireActual('../src/domain/concept-meta/service');
-  return {
-    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
-    createConceptMetaService: () => ({
-      upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
-        action: 'updated',
-        doc: { repo_id, ...parsed, ...opts }
-      })),
-      countByIndexStatus: jest.fn(mockCountByIndexStatusFromStore)
-    })
-  };
-});
-jest.mock('../src/domain/graph-lifecycle/service', () => {
-  const real = jest.requireActual('../src/domain/graph-lifecycle/service');
-  return {
-    GraphLifecycleError: real.GraphLifecycleError,
-    createGraphLifecycleService: () => ({
-      promoteGraph: jest.fn(async (repo) => 'OKF_' + (repo.repo_id || 'test') + '_v1'),
-      graphExists: jest.fn(async () => true)
-    })
-  };
-});
-jest.mock('../src/domain/audit/service', () => ({
-  createAuditService: () => ({
-    writeAudit: jest.fn().mockResolvedValue(null)
-  })
+jest.mock('../services/concept-meta-service', () => ({
+  upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
+    action: 'updated',
+    doc: { repo_id, ...parsed, ...opts }
+  })),
+  countByIndexStatus: jest.fn(mockCountByIndexStatusFromStore)
 }));
-jest.mock('../src/domain/service-token/client', () => ({
-  createServiceTokenClient: () => ({
-    authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 200 })) }
-  })
+jest.mock('../services/graph-lifecycle-service', () => ({
+  promoteGraph: jest.fn(async (repo) => 'OKF_' + (repo.repo_id || 'test') + '_v1'),
+  graphExists: jest.fn(async () => true)
+}));
+jest.mock('../services/audit-service', () => ({
+  writeAudit: jest.fn().mockResolvedValue(null)
+}));
+jest.mock('../services/service-token', () => ({
+  authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 200 })) }
 }));
 jest.mock('../src/host/config', () => ({
   documentRepository: { url: 'http://document-repository:3001' },
   dataprep: { url: 'http://dataprep-arango-service:5000', ingestPath: '/v1/dataprep/ingest_file' },
   internal: { secret: '' }
 }));
-jest.mock('../src/domain/edge/service', () => {
-  const real = jest.requireActual('../src/domain/edge/service');
-  return {
-    normalizeConceptId: real.normalizeConceptId,
-    createEdge: () => ({
-      writeRepoConceptEdges: jest.fn(async () => ({ written: 0, dropped: [] }))
-    })
-  };
-});
+jest.mock('../services/edge-service', () => ({
+  writeRepoConceptEdges: jest.fn(async () => ({ written: 0, dropped: [] }))
+}));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const worker = require('../src/host/workers/ingestWorker');
-const conceptMeta = require('../src/host/composition').conceptMetaService;
-const { authedAxios } = require('../src/host/composition').serviceToken;
-const edgeService = require('../src/host/composition').edgeService;
+const conceptMeta = require('../services/concept-meta-service');
+const { authedAxios } = require('../services/service-token');
+const edgeService = require('../services/edge-service');
 
 const REPO = '99999999-9999-4999-8999-999999999999';
 /** The claim value the mocked stamp returns (the server-stamped
@@ -91,7 +75,10 @@ const STAMPED_CLAIM = '2026-11-05T00:00:00.000Z';
 /** Program the mock db.query sequence (the worker queries by position:
  * 1st = claim read, then terminal polls; sweep = orphan query + per-orphan removes).
  * UNPOSITIONED side-writes are detected by shape and consume no programmed
- * result: the claim stamp (UPDATE m WITH + worker_claimed_at), the settle CAS
+ * result: the claim stamp (the fair strategy's fused UPDATE carrying
+ * ingest_attempts: (m.ingest_attempts), the lease-conditional release
+ * (nonce ==), the reaper / orphan dead-letter (UPDATE row WITH), the
+ * graph-missing bulk reset (ingest_attempts: 0), the settle CAS
  * (UPDATE r WITH + settle_claimed_at — reports the lease ACQUIRED), and the
  * fused rag_ingestion progress write (UPDATE r WITH + rag_ingestion).
  * Raw-string queries (lifecycle-service style) are matched by typeof. */
@@ -118,12 +105,28 @@ function programQueries(...results) {
       // graph-missing reset writes the same literal.
       return { all: async () => [{ key: 'unclaim' }] };
     }
-    if (text.includes('UPDATE m WITH') && text.includes('worker_claimed_at')) {
+    if (text.includes('ingest_attempts: (m.ingest_attempts')) {
       // claim stamp — landed; the values are the SERVER-stamped claim the job
       // carries and the 429 unclaim CASes on, plus the server-side attempt
-      // count (RETURN {claim, attempts}).
+      // count (RETURN {claim, attempts}). Keyed on the stamp's OWN shape
+      // (the attempt counter expression): the lease-conditional releases
+      // write 'UPDATE m WITH' too, and a looser key swallowed them.
       const attempts = ((claimRow && claimRow.ingest_attempts) || 0) + 1;
       return { all: async () => [{ claim: STAMPED_CLAIM, attempts }] };
+    }
+    if (text.includes('nonce ==')) {
+      // A LEASE-CONDITIONAL release (ADR agentic-017 D7): the write matches
+      // only the row that still carries this lane's token. The CAS lands.
+      return { all: async () => [{ _key: 'released' }] };
+    }
+    if (text.includes('UPDATE row WITH')) {
+      // The reaper's / the orphan sweep's dead-letter — a CAS on the claim
+      // value the sweep read. Unpositioned side-write.
+      return { all: async () => [{ _key: 'dead-lettered' }] };
+    }
+    if (text.includes('ingest_attempts: 0')) {
+      // The graph-missing bulk reset — unpositioned side-write.
+      return { all: async () => [] };
     }
     if (text.includes('UPDATE r WITH') && text.includes('settle_claimed_at')) {
       return { all: async () => [{ _key: 'settle-lease' }] }; // settle CAS — lease acquired
@@ -144,12 +147,144 @@ function programQueries(...results) {
   });
 }
 
+/** The lease-conditional release queries (the ownership filter is in
+ * them — the release is a CAS on the lane's token). */
+function releaseQueries() {
+  return mockDb.query.mock.calls.map((c) => c[0]).filter((q) => String((q && q.query) || '').includes('nonce =='));
+}
+
+/** The release CLEARS the claim in the AQL — the fixed fields are MERGED in
+ * beside the caller's patch, so the patch itself does not carry them. */
+function releaseClearsClaim() {
+  return releaseQueries().some((q) => String(q.query).includes('worker_claimed_at: null'));
+}
+
+/** Program every lease-conditional release to MISS (the CAS matched
+ * nothing — the miss's cause is not attributable from the release path,
+ * #2950). */
+function refuseReleases() {
+  const programmed = mockDb.query.getMockImplementation();
+  mockDb.query.mockImplementation(async (q) => {
+    if (String((q && q.query) || '').includes('nonce ==')) return { all: async () => [] };
+    return programmed(q);
+  });
+}
+
+/** Program every lease-conditional release to THROW (the database is down —
+ * the write's state is UNKNOWN, which is not a lost lease). */
+function failReleases() {
+  const programmed = mockDb.query.getMockImplementation();
+  mockDb.query.mockImplementation(async (q) => {
+    if (String((q && q.query) || '').includes('nonce ==')) throw new Error('arangodb is down');
+    return programmed(q);
+  });
+}
+
+/** The messages the drain wrote to the BUNDLE ingestion log (the
+ * operator-facing surface — every drain failure reaches it). */
+function bundleLogRows() {
+  return authedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/ingestion-log')).map((c) => c[1] || {});
+}
+
+function bundleLogMessages() {
+  return bundleLogRows().map((r) => String(r.message || ''));
+}
+
+/** The bundle ingestion log is written FIRE-AND-FORGET (the drain does not
+ * await the mirror — it must not block the cycle), so the assertions read it
+ * only after the pending writes have drained. */
+async function flushBundleLog() {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** The mirror write must LAND: the bundle ingestion log is written
+ * fire-and-forget and a failed write is swallowed with a warning — so the
+ * assertion checks that the operator surface RECEIVED the row, not that
+ * the drain tried to write it. */
+function expectMirrorLanded() {
+  const { logger } = require('../shared-lib/logger');
+  const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+  expect(warns.some((m) => m.includes('Bundle ingestion-log mirror failed'))).toBe(false);
+}
+
+/** Every log line the drain emitted, at EVERY level, with its metadata. The
+ * lease pins read all of them: the release states its own refusal at warn,
+ * the deferral sites state a lost lease at info, and a SECOND copy of the
+ * outcome — the caller repeating what the release already said — would read
+ * as the failure happening twice. */
+function logLines() {
+  const { logger } = require('../shared-lib/logger');
+  return ['info', 'warn', 'error', 'debug'].flatMap((level) =>
+    logger[level].mock.calls.map((c) => ({ message: String(c[0] || ''), meta: c[1] || {} }))
+  );
+}
+
+/** The lines that state a release MISS: the release's own refusal
+ * ('claim release refused — the CAS matched no row — the lease was lost,
+ * …'), composed from RELEASE_STATES.refused.reason — the miss's causes are
+ * named, none claimed (#2950). The filter matches the MISS phrase, not the
+ * cause list: a regression restoring the old takeover wording ('the lease
+ * was lost (another replica owns the row)') would drop out of this helper
+ * and turn the toHaveLength(1) pins red. The deferral sites mention the
+ * miss too ('the defer did NOT land (the CAS matched no row …)'), but they
+ * speak of a defer, not of a release — so they are not counted here, and a
+ * change that made one of them reachable would not turn this pin red for
+ * an unrelated reason. */
+function releaseLossLines() {
+  return logLines().filter((l) => l.message.includes('release') && l.message.includes('the CAS matched no row'));
+}
+
+/** The lines that state an UNEXECUTABLE release ('the claim release could
+ * not be executed') — the release's own line, at whatever level it is
+ * logged. */
+function releaseOutcomeLines() {
+  return logLines().filter((l) => l.message.includes('could not be executed'));
+}
+
+/** The drain's POSTs are three different endpoints: the dataprep retract,
+ * the dataprep kick and the operator mirror (the bundle ingestion log).
+ * The mirror must LAND — an assertion that reads the operator surface must
+ * see what the surface received, not an attempt that was rejected — while
+ * the dataprep calls fail as the test programs them. */
+function programPosts({ retract = 'ok', kick = 'fail' } = {}) {
+  authedAxios.post.mockImplementation(async (url) => {
+    const target = String(url);
+    if (target.includes('/ingestion-log')) return { status: 200 }; // the operator mirror lands
+    if (target.includes('/task_status')) return { status: 200 }; // the liveness probe
+    if (target.includes('/retract_file')) {
+      if (retract === 'fail') throw new Error('dataprep retract down');
+      return { status: 200 };
+    }
+    if (kick === 'fail') throw new Error('dataprep down');
+    if (kick === '500') return { status: 500 };
+    return { status: 200 };
+  });
+}
+
+/** The patches the drain RELEASED. A release is an ATOMIC AQL CAS — the
+ * lease token sits in the FILTER (ADR agentic-017 D7) and the patch travels
+ * as a JSON literal in the UPDATE — so the test reads the patch back out of
+ * the query text. */
+function releasePatches() {
+  return releaseQueries()
+    .map((q) => Object.values(q.bindVars || {}).find((v) => v && typeof v === 'object' && !Array.isArray(v)))
+    .filter(Boolean);
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMetricAdds.length = 0;
   // mockReset drops persisted mockRejectedValue implementations (leak from
   // earlier tests) — then re-pin the default happy kick.
   authedAxios.post.mockReset();
   authedAxios.post.mockResolvedValue({ status: 200 });
+  // The GET (the bundle id the ingestion-log mirror resolves) is reset too:
+  // a rejected GET programmed by another test would otherwise leak into the
+  // mirror and swallow the bundle-log write this suite asserts on. It is
+  // re-pinned with a resolved bundle, so a test outside the describes that
+  // program it still reaches the operator surface.
+  authedAxios.get.mockReset();
+  authedAxios.get.mockResolvedValue({ data: { data: [{ file_id: 'bundle-1' }] } });
   worker._resetLaneCooldown(); // 429 lane cool-down must not leak across tests
   mockDb._reset();
   process.env.OKF_INGEST_WORKER_JOB_POLL_MS = '1';
@@ -337,6 +472,118 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     // unclaim AQL — conceptMeta.upsertConceptMeta stays at ZERO calls, and
     // still no second claim/kick after the cool-down armed.
     expect(conceptMeta.upsertConceptMeta).not.toHaveBeenCalled();
+  });
+
+  test('a 429 un-count refused by a LEGACY pre-lease claim is not called released/reclaimed', async () => {
+    // The same rolling-upgrade window the release covers (#2932): a row
+    // claimed by the pre-lease code carries worker_claimed_at without a
+    // nonce, so this lane's nonce-conditional un-count CAS could never
+    // match it. The claim is NOT gone — the log must say a legacy claim
+    // holds the row, not that it was already released.
+    programQueries([
+      { repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a', ingest_attempts: 1 }
+    ]);
+    const busy = Object.assign(new Error('429'), { response: { status: 429 } });
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // retract OK — drive the failure through the KICK
+    authedAxios.post.mockRejectedValue(busy);
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('ingest_attempts: MAX([')) {
+        return { all: async () => [] }; // the un-count CAS matches nothing
+      }
+      if (text.includes('nonce ==')) {
+        return { all: async () => [{ legacy: true }] }; // the probe: the claim carries no nonce
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res).toEqual({ outcome: 'busy', concept_id: 'a' });
+    const warns = logLines().map((l) => l.message);
+    expect(warns.some((m) => m.includes('legacy pre-lease claim'))).toBe(true);
+    expect(warns.some((m) => m.includes('claim already released/reclaimed'))).toBe(false);
+  });
+
+  test('a FAILED legacy-claim probe on the 429 un-count says so before falling back', async () => {
+    // The un-count's probe is wording evidence, and when it cannot run the
+    // miss keeps its default line — but silently: the operator would read
+    // "claim already released/reclaimed" for a claim that may still hold
+    // the row, with no marker that the disambiguation never landed. The
+    // release path warns on its probe failure; the un-count mirrors it.
+    programQueries([
+      { repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a', ingest_attempts: 1 }
+    ]);
+    const busy = Object.assign(new Error('429'), { response: { status: 429 } });
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // retract OK — drive the failure through the KICK
+    authedAxios.post.mockRejectedValue(busy);
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('ingest_attempts: MAX([')) {
+        return { all: async () => [] }; // the un-count CAS matches nothing
+      }
+      if (text.includes('nonce ==')) {
+        throw new Error('arangodb blip'); // the legacy-claim probe cannot run
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res).toEqual({ outcome: 'busy', concept_id: 'a' });
+    const warns = logLines().map((l) => l.message);
+    // The probe failure is named with THIS path's full composed tail — a
+    // tail swapped with the release path's would misdirect the operator.
+    expect(
+      warns.some((m) => m.includes('the legacy-claim probe failed — the miss is answered as released/reclaimed'))
+    ).toBe(true);
+    // The fallback keeps its designed wording (the miss is a designed
+    // outcome either way) — the warn marks the uncertainty, the fallback
+    // states the miss.
+    expect(warns.some((m) => m.includes('claim already released/reclaimed'))).toBe(true);
+  });
+
+  test('a FAILED legacy-claim probe on the release answers an UNKNOWN cause, not a lost lease', async () => {
+    // The release path's probe failure carries ITS tail: the refusal is
+    // answered with an unknown cause. The probe could not run, so NO cause
+    // — least of all a replica takeover — is backed by evidence (#2949);
+    // the definite miss wording must not follow the hedge either.
+    programQueries([
+      { repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a', ingest_attempts: 1 }
+    ]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        throw new Error('arangodb blip'); // the legacy-claim probe cannot run
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error'); // the drain still reports its outcome
+    const warns = logLines().map((l) => l.message);
+    expect(
+      warns.some((m) => m.includes('the legacy-claim probe failed — the refusal is answered with an unknown cause'))
+    ).toBe(true);
+    // The hedge is ALL the release states: no definite miss wording, and no
+    // takeover the probe could not back.
+    expect(warns.some((m) => m.includes('the CAS matched no row'))).toBe(false);
+    expect(warns.some((m) => m.includes('another replica owns the row'))).toBe(false);
+    // The counter files the miss under its OWN bucket — the cause is
+    // unknown, not a lease loss, and it is the SAME bucket the deferral
+    // sites count it under (#2956: one release state, one dashboard bucket).
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_probe_failed');
+    expect(buckets).not.toContain('error');
+    expect(buckets).not.toContain('lease_lost');
+    // The operator-facing bundle ingestion log states the unknown cause.
+    await flushBundleLog();
+    expect(
+      bundleLogMessages().some((m) => m.includes('the legacy-claim probe could not run — the cause is unknown'))
+    ).toBe(true);
+    expectMirrorLanded();
   });
 
   // Issue #1391: the unclaim UPDATE races concurrent meta writers (rocksDB
@@ -661,17 +908,14 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     // records last_worker_error) so claimNextJob's SORT updated_at ASC claims
     // the NEXT concept next cycle — a poison concept never starves the queue.
     // Crucially NO index_status transition: the row stays 'parsed' (retried).
-    expect(conceptMeta.upsertConceptMeta).toHaveBeenCalledWith(
-      REPO,
-      { concept_id: 'a', repo_id: REPO },
-      {
-        patch: {
-          last_worker_error: 'dataprep POST failed: dataprep down',
-          worker_claimed_at: null // claim cleared — the retry must not wait behind the reaper
-        }
-      }
-    );
-    const patches = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[2] && c[2].patch).filter(Boolean);
+    // The write is the LEASE-CONDITIONAL release (ADR agentic-017 D7): it
+    // matches only the row that still carries this lane's token.
+    const patches = releasePatches();
+    const release = patches.find((p) => p && p.last_worker_error);
+    expect(release).toBeDefined();
+    expect(release.last_worker_error).toBe('dataprep POST failed: dataprep down');
+    // claim cleared — the retry must not wait behind the reaper
+    expect(releaseClearsClaim()).toBe(true);
     expect(patches.every((p) => p.index_status === undefined)).toBe(true);
   });
 
@@ -683,10 +927,9 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     programQueries([{ repo_id: REPO, concept_id: 'err-row', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# e' }]);
     authedAxios.post.mockRejectedValue(new Error('ECONNREFUSED'));
     await worker._processOneJob();
-    const patch = conceptMeta.upsertConceptMeta.mock.calls
-      .map((c) => c[2] && c[2].patch)
-      .find((p) => p && p.last_worker_error);
-    expect(patch.worker_claimed_at).toBeNull();
+    const patch = releasePatches().find((p) => p && p.last_worker_error);
+    expect(patch).toBeDefined();
+    expect(releaseClearsClaim()).toBe(true);
   });
 
   test('non-200 dataprep kick → outcome error with status', async () => {
@@ -714,7 +957,7 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
   // kick creates it; resetting then would nuke sibling lanes' claims),
   // the FUSED conditional record write (#14), and the no-op happy path.
   test('graph missing WITH recorded progress → reset fires: fused conditional write, drain proceeds', async () => {
-    const graphLifecycle = require('../src/host/composition').graphLifecycleService;
+    const graphLifecycle = require('../services/graph-lifecycle-service');
     graphLifecycle.graphExists.mockResolvedValueOnce(false);
     mockDb._stores.okf_repositories = {
       [REPO]: {
@@ -752,8 +995,45 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     expect(requeues).toHaveLength(1);
   });
 
+  test('the graph-missing bulk reset carries the lost-lease fragment with its cutoff tail', async () => {
+    // The reset re-queues the WHOLE graph — it must not clear a row another
+    // replica still holds a LIVE lease on. The predicate it composes
+    // (leaseLostAql) is pinned where the drain RUNS (the claim scan); here
+    // it is pinned in the WRITER that must skip a live lease. A degraded
+    // fragment would surface only as the caught warn 'reset meta rows
+    // failed' — the reset would silently re-queue a row another replica is
+    // draining.
+    const graphLifecycle = require('../services/graph-lifecycle-service');
+    graphLifecycle.graphExists.mockResolvedValueOnce(false);
+    mockDb._stores.okf_repositories = {
+      [REPO]: {
+        _key: REPO,
+        repo_id: REPO,
+        rag_drain_active: true,
+        rag_ingestion: { concepts_done: 42, phase: 'draining' }
+      }
+    };
+    // The cutoff is the FLAT one: the adaptive-window knob must be off, or
+    // the fragment carries the size-adaptive expression instead and this
+    // pin would measure a different statement.
+    delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
+    process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS = '123456';
+    programQueries(
+      [{ repo_id: REPO, concept_id: 'g', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# g' }],
+      [{ index_status: 'indexed', chunk_count: 1 }]
+    );
+    await worker._processOneJob();
+    const requeues = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .filter((q) => queryText(q).includes("index_status: 'parsed'") && queryText(q).includes('ingest_attempts: 0'));
+    expect(requeues).toHaveLength(1);
+    const text = queryText(requeues[0]);
+    expect(text).toContain('m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < DATE_NOW() - 123456');
+    expect(text).not.toContain('object Object');
+  });
+
   test('graph missing WITHOUT progress (fresh drain) → NO reset — the review #2 routine-path fix', async () => {
-    const graphLifecycle = require('../src/host/composition').graphLifecycleService;
+    const graphLifecycle = require('../services/graph-lifecycle-service');
     // ONCE only — a mockResolvedValue here would poison every later test in
     // this file (clearAllMocks strips calls, not implementations).
     graphLifecycle.graphExists.mockResolvedValueOnce(false);
@@ -927,7 +1207,7 @@ describe('kick-5xx backoff (spec #1020 §5.5 — OKF_KICK_BACKOFF_BASE_MS)', () 
   });
 
   const JOB = { repo_id: REPO, concept_id: 'bk', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# bk' };
-  const patches = () => conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[2] && c[2].patch).filter(Boolean);
+  const patches = () => releasePatches();
 
   test('backoff disabled (default) → transport error parks NOTHING (today behavior)', async () => {
     programQueries([JOB]);
@@ -1021,6 +1301,79 @@ describe('kick-5xx backoff (spec #1020 §5.5 — OKF_KICK_BACKOFF_BASE_MS)', () 
     expect(keepBind).toBeDefined();
     expect(keepBind).toContain('ingest_attempts');
     expect(keepBind).toContain('next_attempt_after');
+  });
+});
+
+describe('kick-409 already-running (#1259 — dataprep idempotency guard is not a rejection)', () => {
+  const JOB = { repo_id: REPO, concept_id: 'bk409', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# bk' };
+  const patches = () => releasePatches();
+  const conflict409 = (data) =>
+    Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data } });
+  const coded409 = () =>
+    conflict409({
+      detail: "An ingest task for fileId 'bk409' is already running",
+      code: 'ingest_already_running'
+    });
+
+  test('a coded 409 defers: claim released + parked one window, no error anywhere', async () => {
+    // ingest_attempts: 3 — the claim stamp counted a 4th attempt the REFUSED
+    // kick never consumed; the defer's patch must restore the pre-claim
+    // count (the 429 path's un-count), or repeated races walk the row to
+    // the reaper's attempt ceiling while healthy.
+    programQueries([{ ...JOB, ingest_attempts: 3 }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) throw coded409();
+      return { status: 200 };
+    });
+    const t0 = Date.now();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const parked = patches().find((p) => p.next_attempt_after);
+    expect(parked).toBeDefined();
+    expect(parked.ingest_attempts).toBe(3);
+    // One window out (flat JOB_TIMEOUT_MS = 5000 in this suite) — the
+    // expired-park probe extends it for as long as the live task lives.
+    const delta = new Date(parked.next_attempt_after).getTime() - t0;
+    expect(delta).toBeGreaterThanOrEqual(4900);
+    expect(delta).toBeLessThanOrEqual(5100);
+    // The ingest is RUNNING, not failing: no last_worker_error stamp, no
+    // ERROR row in the operator-facing bundle log.
+    expect(patches().some((p) => p.last_worker_error !== undefined)).toBe(false);
+    await flushBundleLog();
+    expect(bundleLogRows().some((r) => r.level === 'ERROR')).toBe(false);
+  });
+
+  test('the prose 409 (no code field — producer predates the marker) defers too', async () => {
+    programQueries([{ ...JOB, concept_id: 'bk409p' }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) {
+        throw conflict409({ detail: "An ingest task for fileId 'bk409p' is already running" });
+      }
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+  });
+
+  test('fails closed: a 409 carrying an unrecognized code stays on the error path', async () => {
+    // The discriminating payload: guard-MATCHING prose (naming THIS concept)
+    // plus a foreign code. The classifier's code precedence must win — or the
+    // worker would defer a conflict that means something else, and the drain
+    // would stall on a concept dataprep never took.
+    // The CLASSIFICATION matrix itself is owned by shared/lib's
+    // dataprep-ingest-contract test; what this pins is the WORKER's effect:
+    // the error path and the ERROR row the operator reads.
+    programQueries([{ ...JOB, concept_id: 'bk409x' }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) {
+        throw conflict409({ detail: "An ingest task for fileId 'bk409x' is already running", code: 'file_locked' });
+      }
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    await flushBundleLog();
+    expect(bundleLogRows().some((r) => r.level === 'ERROR')).toBe(true);
   });
 });
 
@@ -1140,6 +1493,57 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     });
   });
 
+  // The lost-lease FRAGMENT (worker.leaseLostAql) — the predicate the
+  // reaper, the sweeps and the claims compose. It interpolates
+  // rowStaleCutoffAql OUTSIDE any aql tag, so it must carry the cutoff
+  // through .toAQL() by hand: arangojs's AqlLiteral has NO toString, and
+  // a plain template literal degrades the object to "[object Object]" —
+  // a parse error in EVERY writer this composes into (live-caught by the
+  // simplify round's scoped review: 3099 tests stayed green while all
+  // five sites were broken, because every pin below the writers stopped
+  // at the DATE_TIMESTAMP prefix).
+  describe('the lost-lease fragment (worker.leaseLostAql) renders through the function', () => {
+    test('adaptive OFF → the flat cutoff rides the fragment, no object degradation', () => {
+      process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS = '123456';
+      const t = worker.leaseLostAql('m').toAQL();
+      expect(t).toBe('m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < DATE_NOW() - 123456');
+      expect(t).not.toContain('object Object');
+    });
+
+    test('adaptive ON → the row-own clamp rides the fragment', () => {
+      process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
+      const t = worker.leaseLostAql('row').toAQL();
+      expect(t).toContain('row.worker_claimed_at == null OR DATE_TIMESTAMP(row.worker_claimed_at) < ');
+      expect(t).toContain('MAX([');
+      expect(t).not.toContain('object Object');
+    });
+
+    test('the fragment composes into an aql tag without degradation (the writers do exactly this)', () => {
+      process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS = '123456';
+      const { aql } = require('arangojs/aql');
+      // An AqlLiteral interpolates as RAW TEXT inside an aql tag (not a
+      // bind param) — the composed string must be the predicate itself.
+      const q = aql`FILTER ${worker.leaseLostAql('m')}`;
+      expect(q.query).toBe(
+        'FILTER m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < DATE_NOW() - 123456'
+      );
+      expect(q.query).not.toContain('object Object');
+    });
+
+    test('the fifo CLAIM SCAN carries the fragment with its cutoff tail (the first site the drain runs)', async () => {
+      process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS = '123456';
+      programQueries([{ repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a' }]);
+      authedAxios.post.mockRejectedValue(new Error('dataprep down'));
+      await worker._processOneJob();
+      const claim = mockDb.query.mock.calls
+        .map((c) => c[0])
+        .find((q) => String((q && q.query) || '').includes('worker_claimed_at == null OR DATE_TIMESTAMP'));
+      expect(claim).toBeDefined();
+      expect(claim.query).toContain('DATE_TIMESTAMP(m.worker_claimed_at) < DATE_NOW() - 123456');
+      expect(claim.query).not.toContain('object Object');
+    });
+  });
+
   test('expiry with an ALIVE dataprep task → deferred: parked one window, NO re-kick, NO retract', async () => {
     process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
     process.env.OKF_JOB_WINDOW_FLOOR_MS = '60';
@@ -1163,11 +1567,13 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     expect(urls.filter((u) => u.includes('/v1/dataprep/task_status'))).toHaveLength(1);
     // The defer patch parks the row one window and clears the claim — the
     // in-flight run's callback owns the transition (dedupe guard accepts it).
-    const patch = conceptMeta.upsertConceptMeta.mock.calls
-      .map((c) => c[2] && c[2].patch)
-      .find((p) => p && p.next_attempt_after);
+    const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
-    expect(patch.worker_claimed_at).toBeNull();
+    expect(releaseClearsClaim()).toBe(true);
+    // The claim stamped an attempt the DEFERRED kick never consumed — the
+    // patch un-counts it, or repeated alive-probe cycles walk the row to the
+    // reaper's attempt ceiling while healthy (the 409 path's un-count).
+    expect(patch.ingest_attempts).toBe(0);
     const parkedMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(parkedMs).toBeGreaterThanOrEqual(50);
     expect(parkedMs).toBeLessThanOrEqual(2000);
@@ -1189,11 +1595,11 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     });
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('timeout');
-    const patch = conceptMeta.upsertConceptMeta.mock.calls
-      .map((c) => c[2] && c[2].patch)
-      .find((p) => p && p.worker_claimed_at === null);
+    const patches = releasePatches();
+    const patch = patches[patches.length - 1];
     expect(patch).toBeDefined();
     expect(patch.next_attempt_after).toBeUndefined(); // reclaimable NOW
+    expect(releaseClearsClaim()).toBe(true);
   });
 
   test('probe transport failure → treated as dead (the kick path re-parks under §5.5 if enabled)', async () => {
@@ -1212,9 +1618,8 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     });
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('timeout');
-    const patch = conceptMeta.upsertConceptMeta.mock.calls
-      .map((c) => c[2] && c[2].patch)
-      .find((p) => p && p.worker_claimed_at === null);
+    const patches = releasePatches();
+    const patch = patches[patches.length - 1];
     expect(patch).toBeDefined();
     expect(patch.next_attempt_after).toBeUndefined();
   });
@@ -1245,7 +1650,7 @@ describe('claim-time park re-probe (review fix #8 — expired park must not retr
   // mockResolvedValue from an earlier describe would flip graphMissing and
   // silently skip the probe block).
   beforeEach(() => {
-    require('../src/host/composition').graphLifecycleService.graphExists.mockResolvedValue(true);
+    require('../services/graph-lifecycle-service').graphExists.mockResolvedValue(true);
   });
 
   const PARKED = () => ({
@@ -1271,11 +1676,13 @@ describe('claim-time park re-probe (review fix #8 — expired park must not retr
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain('/v1/dataprep/task_status');
     // The row is re-parked one window (flat mode: JOB_TIMEOUT_MS = 5000).
-    const patch = conceptMeta.upsertConceptMeta.mock.calls
-      .map((c) => c[2] && c[2].patch)
-      .find((p) => p && p.next_attempt_after);
+    const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
-    expect(patch.worker_claimed_at).toBeNull();
+    expect(releaseClearsClaim()).toBe(true);
+    // The re-probe consumed NO kick — the stamped attempt is un-counted, so
+    // a row kept alive across cycles never reaches the reaper's ceiling on
+    // probe cycles alone (the 409 path's un-count).
+    expect(patch.ingest_attempts).toBe(0);
     const extendMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(extendMs).toBeGreaterThanOrEqual(4900);
     expect(extendMs).toBeLessThanOrEqual(5200);
@@ -1351,24 +1758,28 @@ describe('ingestWorker._reapStuckParsed (2-9-5 atomicity — claim-stamp reaping
     programQueries([{ repo_id: REPO, concept_id: 'stuck', worker_claimed_at: '2026-09-01T00:00:00.000Z' }], []);
     const res = await worker._reapStuckParsed();
     expect(res).toEqual({ reaped: 1, victims: [`${REPO}/stuck`] });
-    expect(conceptMeta.upsertConceptMeta).toHaveBeenCalledWith(
-      REPO,
-      { concept_id: 'stuck', repo_id: REPO },
-      {
-        patch: {
-          index_status: 'failed',
-          last_error:
-            'ingest drain stuck — no terminal callback within the grace window (reaper dead-letter; recovery = re-ingest)'
-        }
-      }
-    );
+    // The dead-letter is a CAS on the claim value the reaper READ: a row
+    // that was re-claimed between the read and the write belongs to a live
+    // lane now, and dead-lettering it would destroy that lane's work
+    // (ADR agentic-017 D7 — a lease is reaped once it is LOST, never
+    // while it is held).
+    const dead = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('UPDATE row WITH'));
+    expect(dead).toBeDefined();
+    expect(dead.query).toContain('FILTER row.worker_claimed_at ==');
+    expect(dead.query).toContain("index_status: 'failed'");
+    // The claim value the reaper read is the one the CAS binds.
+    expect(Object.values(dead.bindVars || {})).toContain('2026-09-01T00:00:00.000Z');
   });
 
   test('no stuck rows → no-op', async () => {
     programQueries([]);
     const res = await worker._reapStuckParsed();
     expect(res).toEqual({ reaped: 0, victims: [] });
-    expect(conceptMeta.upsertConceptMeta).not.toHaveBeenCalled();
+    expect(
+      mockDb.query.mock.calls.map((c) => c[0]).some((q) => String((q && q.query) || '').includes('UPDATE row WITH'))
+    ).toBe(false);
   });
 
   test('a dead-letter failure is isolated (other victims still processed)', async () => {
@@ -1379,12 +1790,76 @@ describe('ingestWorker._reapStuckParsed (2-9-5 atomicity — claim-stamp reaping
       ],
       []
     );
-    conceptMeta.upsertConceptMeta
-      .mockRejectedValueOnce(new Error('write failed'))
-      .mockResolvedValue({ action: 'updated', doc: {} });
+    // The first dead-letter write FAILS — the second victim must still be
+    // processed (one broken row must not stop the sweep).
+    const programmed = mockDb.query.getMockImplementation();
+    let deadLetters = 0;
+    mockDb.query.mockImplementation(async (q) => {
+      if (String((q && q.query) || '').includes('UPDATE row WITH')) {
+        deadLetters += 1;
+        if (deadLetters === 1) throw new Error('write failed');
+        return { all: async () => [{ _key: 'dead-lettered' }] };
+      }
+      return programmed(q);
+    });
     const res = await worker._reapStuckParsed();
     expect(res.reaped).toBe(1); // 'b' dead-lettered; 'a' failed isolation-logged
     expect(res.victims).toEqual([`${REPO}/b`]);
+  });
+
+  test('the dead-letter CAS binds a NORMALIZED claim (an absent attribute is null, not undefined)', async () => {
+    // The aql tag DROPS an undefined bind — the placeholder vanishes and the
+    // server rejects the query. A row whose claim attribute is ABSENT (the
+    // pre-upgrade release removed the null attribute instead of storing it)
+    // reads as undefined, so an un-normalized bind made the dead-letter
+    // never land: the row stayed 'parsed' and the mint's all-indexed gate
+    // never opened.
+    programQueries([{ repo_id: REPO, concept_id: 'no-claim', ingest_attempts: 8 }], []);
+    await worker._reapStuckParsed();
+    const dead = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('UPDATE row WITH'));
+    expect(dead).toBeDefined();
+    // The placeholder is PRESENT (a dropped bind would leave '== ' behind).
+    expect(dead.query).toContain('row.worker_claimed_at == @');
+    // ...and it binds null, not undefined.
+    const bound = Object.values(dead.bindVars || {});
+    expect(bound).toContain(null);
+  });
+
+  test('a row whose lease is STILL HELD is not dead-lettered', async () => {
+    // The SELECT admits a row on its attempt count alone, so a concept being
+    // ingested on its ninth attempt was selected while its lane was still
+    // working on it. A lease is only reaped once it is LOST (ADR
+    // agentic-017 D7): the write requires the row's lease to be expired.
+    programQueries([{ repo_id: REPO, concept_id: 'held', worker_claimed_at: '2026-09-01T00:00:00.000Z' }], []);
+    await worker._reapStuckParsed();
+    const dead = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('UPDATE row WITH'));
+    expect(dead).toBeDefined();
+    expect(dead.query).toContain('row.worker_claimed_at == null OR DATE_TIMESTAMP');
+    // The tail must be the cutoff, not a degraded "[object Object]" — the
+    // fragment interpolates rowStaleCutoffAql OUTSIDE any aql tag, and a
+    // prefix-only pin let exactly that ship (see the leaseLostAql describe).
+    expect(dead.query).toContain('DATE_TIMESTAMP(row.worker_claimed_at) < DATE_NOW()');
+    expect(dead.query).not.toContain('object Object');
+  });
+
+  test('a row that was RE-CLAIMED under the reaper is not dead-lettered', async () => {
+    // The reaper read a stale claim; a lane took the row over in between.
+    // The CAS matches nothing (the row carries the NEW claim) — the row is
+    // in flight, not stuck, and must not be dead-lettered.
+    programQueries([{ repo_id: REPO, concept_id: 'taken', worker_claimed_at: '2026-09-01T00:00:00.000Z' }], []);
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      if (String((q && q.query) || '').includes('UPDATE row WITH')) {
+        return { all: async () => [] }; // the CAS matched nothing — the row moved
+      }
+      return programmed(q);
+    });
+    const res = await worker._reapStuckParsed();
+    expect(res).toEqual({ reaped: 0, victims: [] });
   });
 
   test('reaps by CLAIM STATE, never by row age (2026-09-02/03 regression guard)', async () => {
@@ -1530,11 +2005,19 @@ describe('directive (David, 2026-09-04): failures reach the ingestion log; orpha
     programQueries([{ repo_id: 'ghost', concept_id: 'r1' }]);
     const res = await worker._deadLetterOrphanedRows();
     expect(res.dead).toBe(1);
-    expect(conceptMeta.upsertConceptMeta).toHaveBeenCalledWith(
-      'ghost',
-      { concept_id: 'r1', repo_id: 'ghost' },
-      expect.objectContaining({ patch: expect.objectContaining({ index_status: 'failed' }) })
-    );
+    // The dead-letter is LEASE-GUARDED: it must not clear a row another
+    // replica still holds a live lease on (ADR agentic-017 D7).
+    const dead = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('UPDATE row WITH'));
+    expect(dead).toBeDefined();
+    expect(dead.query).toContain("index_status: 'failed'");
+    expect(dead.query).toContain('row.worker_claimed_at == null OR DATE_TIMESTAMP');
+    // The tail must be the cutoff, not a degraded "[object Object]" — the
+    // fragment interpolates rowStaleCutoffAql OUTSIDE any aql tag, and a
+    // prefix-only pin let exactly that ship (see the leaseLostAql describe).
+    expect(dead.query).toContain('DATE_TIMESTAMP(row.worker_claimed_at) < DATE_NOW()');
+    expect(dead.query).not.toContain('object Object');
   });
 
   test('(b) the orphan dead-letter is IDEMPOTENT (re-run dead-letters nothing)', async () => {
@@ -1573,15 +2056,9 @@ describe('directive (David, 2026-09-04): failures reach the ingestion log; orpha
   });
 });
 // ── P0 wedge (David, 2026-09-09): partial failure must settle, never stall ──
-jest.mock('../src/domain/lifecycle/service', () => {
-  const real = jest.requireActual('../src/domain/lifecycle/service');
-  return {
-    TRANSITIONS: real.TRANSITIONS,
-    createLifecycle: () => ({
-      _settleIngest: jest.fn(async () => ({}))
-    })
-  };
-});
+jest.mock('../services/lifecycle-service', () => ({
+  _settleIngest: jest.fn(async () => ({}))
+}));
 
 describe('ingestWorker._refreshRagIngestion — the wedge contract', () => {
   const RW = '99999999-9999-4999-8999-999999999991';
@@ -1609,7 +2086,7 @@ describe('ingestWorker._refreshRagIngestion — the wedge contract', () => {
       rag_ingestion: { status: 'draining', requested_at: '2026-09-12T06:23:05.841Z', failed_concepts: [] }
     });
     await worker._refreshRagIngestion(mockDb, RW);
-    const { _settleIngest } = require('../src/host/composition').lifecycleService;
+    const { _settleIngest } = require('../services/lifecycle-service');
     expect(_settleIngest).toHaveBeenCalledTimes(1);
     // Failure clarity (David, 2026-09-09), contract moved 2026-09-13: the
     // TERMINAL rag_ingestion record (failed_concepts, human error, recovery)
@@ -1717,37 +2194,9 @@ describe('settle reconciliation (2026-09-13 wedge fix: www-gov-uk-full-crawl 31h
     // implementation (its own deps stay the file's mocks: promoteGraph,
     // audit, concept-meta live counts). clearAllMocks never strips a
     // mockImplementation, so set it here where it only affects THIS describe.
-    // The domain no longer exports _settleIngest at module scope — it is a
-    // member of the BUILT service (the old requireActual-of-the-shim built it
-    // for free). Rebuild the real settle here with the composer's legs, the
-    // siblings read through the barrel (this file's mocks: graph-lifecycle
-    // rides the mock, which is what these tests configure).
-    const composition = require('../src/host/composition');
-    const realSettle = jest.requireActual('../src/domain/lifecycle/service').createLifecycle({
-      store: jest.requireActual('../src/adapters/arangodb/lifecycle-store').createLifecycleStore({
-        getDb: async () => mockDb
-      }),
-      logger: require('../../shared-lib/logger').logger,
-      withSpan: require('../../shared-lib/tracing').withSpan,
-      isArangoLockTimeout: composition.arangoErrors.isArangoLockTimeout,
-      nowIso: () => require('luxon').DateTime.now().toUTC().toISO(),
-      now: () => Date.now(),
-      parsePositiveInt: require('../../shared-lib/validation-utils').parsePositiveInt,
-      auditService: composition.auditService,
-      versionService: composition.versionService,
-      ackCurrency: require('../src/adapters/arangodb/pii-ack-currency'),
-      bundleExportService: composition.bundleExportService,
-      graphLifecycle: composition.graphLifecycleService,
-      graphRetract: composition.graphRetractService,
-      backingFileService: composition.backingFileService,
-      conceptMetaService: composition.conceptMetaService,
-      effectiveCeiling: composition.ceiling.effectiveCeiling,
-      crawlConversion: () => composition.crawlConversionService,
-      docRepoClient: () => composition.docRepoClient,
-      frontmatter: () => composition.frontmatterService,
-      env: process.env
-    })._settleIngest;
-    composition.lifecycleService._settleIngest.mockImplementation(realSettle);
+    require('../services/lifecycle-service')._settleIngest.mockImplementation(
+      jest.requireActual('../services/lifecycle-service')._settleIngest
+    );
     // The wedge-contract test reassigns countByIndexStatus to a positional
     // stub — restore the store reader so these tests count LIVE rows.
     conceptMeta.countByIndexStatus = jest.fn(mockCountByIndexStatusFromStore);
@@ -1846,9 +2295,936 @@ describe('settle reconciliation (2026-09-13 wedge fix: www-gov-uk-full-crawl 31h
     programQueries(job, { index_status: 'parsed', last_error: null, chunk_count: 0 });
     const out = await worker._processOneJob();
     expect(out.outcome).toBe('timeout');
-    const calls = conceptMeta.upsertConceptMeta.mock.calls;
-    const cleared = calls.find((c) => c[2] && c[2].patch && 'worker_claimed_at' in c[2].patch);
-    expect(cleared).toBeTruthy(); // the claim was returned to the unclaimed pool
+    expect(releaseClearsClaim()).toBe(true); // the claim was returned to the unclaimed pool
     delete process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS;
+  });
+});
+
+describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)', () => {
+  beforeEach(() => {
+    // The bundle ingestion log resolves the bundle doc FIRST (the mirror
+    // needs its id) — this block owns that mock, so the assertions on the
+    // bundle log do not depend on another describe's leftovers.
+    authedAxios.get.mockResolvedValue({ data: { data: [{ file_id: 'bundle-1' }] } });
+  });
+
+  // The lease is what makes TWO okf-server replicas able to drain the same
+  // queue: the claim carries WHO holds it, and every write that releases or
+  // re-queues the row is conditional on still holding it. Before the lease
+  // those writes were unconditional — a lane whose claim had gone stale
+  // (and had been taken over) still cleared the row and re-queued it, so the
+  // new owner's work was wiped underneath it.
+  const JOB = { repo_id: REPO, concept_id: 'leased', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# l' };
+  const { logger } = require('../shared-lib/logger');
+
+  const stampCall = () =>
+    mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('ingest_attempts: (m.ingest_attempts'));
+  const leaseNonce = (call) =>
+    Object.values((call && call.bindVars) || {}).find(
+      (v) =>
+        typeof v === 'string' &&
+        v !== REPO && // the repo id is UUID-shaped too
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)
+    );
+
+  test('the claim stamps the lease owner — the replica id and a per-claim nonce', async () => {
+    programQueries([JOB], [{ index_status: 'indexed', chunk_count: 1 }]);
+    await worker._processOneJob();
+    const stamp = stampCall();
+    expect(stamp).toBeDefined();
+    expect(stamp.query).toContain('worker_claimed_by');
+    const binds = Object.values(stamp.bindVars || {});
+    // The replica id (host:pid) and the claim nonce.
+    expect(binds.some((v) => typeof v === 'string' && v.includes(':'))).toBe(true);
+    expect(leaseNonce(stamp)).toBeDefined();
+  });
+
+  test('two claims carry two different nonces — the token names ONE claim', async () => {
+    programQueries([JOB], [{ index_status: 'indexed', chunk_count: 1 }]);
+    await worker._processOneJob();
+    const first = leaseNonce(stampCall());
+    mockDb.query.mockClear();
+    programQueries([{ ...JOB, concept_id: 'leased-2' }], [{ index_status: 'indexed', chunk_count: 1 }]);
+    await worker._processOneJob();
+    const second = leaseNonce(stampCall());
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(second).not.toBe(first);
+  });
+
+  test('a release is CONDITIONAL on the lease token — the nonce the stamp wrote', async () => {
+    programQueries([JOB]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
+    authedAxios.post.mockRejectedValue(new Error('dataprep down')); // the KICK fails → the release
+    await worker._processOneJob();
+    const nonce = leaseNonce(stampCall());
+    const release = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('nonce =='));
+    expect(release).toBeDefined();
+    expect(release.query).toContain('m.worker_claimed_by.nonce ==');
+    // The release is conditioned on the token THIS claim wrote.
+    expect(Object.values(release.bindVars || {})).toContain(nonce);
+  });
+
+  test('a LOST lease refuses the release — the write is skipped and the loss is logged', async () => {
+    programQueries([JOB]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 });
+    authedAxios.post.mockRejectedValue(new Error('dataprep down'));
+    // The CAS matched nothing: the miss's cause is not attributable (#2950).
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error'); // the drain still reports its outcome
+    const warned = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warned.some((m) => m.includes('the lease was lost'))).toBe(true);
+    // The miss states what the code can back — the causes are named, none
+    // claimed: no takeover as fact (#2950).
+    expect(warned.some((m) => m.includes('another replica owns the row'))).toBe(false);
+    // And it is stated ONCE: the release's own line, at any level — a
+    // second copy (the caller repeating the outcome) would read as the
+    // failure happening twice.
+    expect(releaseLossLines()).toHaveLength(1);
+  });
+
+  test('a refused kick-failure release is counted as a REFUSED release, not as a plain error', async () => {
+    // The dataprep POST failed: the lane releases the claim so the row goes
+    // back to the pool. When that release is REFUSED (the CAS matched no
+    // row), the counter must state the miss — the release_refused bucket,
+    // like the three other refusal sites do. The causes the miss could have
+    // are wider than a lost lease (a bundle retract, a stale-cutoff re-arm
+    // — #2956), so the bucket names the MISS, not one attributed cause.
+    // Counting the cycle as a plain error would hide the miss entirely.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error'); // the drain still reports its outcome
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_refused');
+    expect(buckets).not.toContain('error');
+    // The LOG states the loss too — the counter and the log agree. The
+    // release refuses with its OWN line (it names the row and the cause),
+    // so the log is never a second copy of the counter.
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
+    // ONE line says it, at ANY level: the release states the loss itself,
+    // naming the row. A second copy — the caller repeating the outcome —
+    // would read as the failure happening twice.
+    const lostLeaseLines = releaseLossLines();
+    expect(lostLeaseLines).toHaveLength(1);
+    // And it names the row it is about — THESE ids, not merely ids: a
+    // crossed or stale pair (the repo id and the concept id swapped, the
+    // previous job's id carried into the metadata) would still satisfy
+    // `expect.anything()`, and the operator could not correlate the line
+    // with the row it is about.
+    expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
+    expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
+    // And the operator-facing bundle ingestion log states it.
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the CAS matched no row'))).toBe(true);
+    expectMirrorLanded();
+  });
+
+  test('a release refused by a LEGACY pre-lease claim is not called a lost lease', async () => {
+    // Rolling-upgrade window (#2932): the row was claimed by the pre-lease
+    // code — worker_claimed_at carries, worker_claimed_by has no nonce — so
+    // this lane's lease-conditional release could never match it. That is
+    // NOT a lost lease: no replica took the row, and it re-arms at the
+    // stale cutoff. Both the container log and the operator-facing bundle
+    // ingestion log must say so, and the counter must not file 'lease_lost'.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        // The legacy-claim probe: the row's claim carries no nonce.
+        return { all: async () => [{ legacy: true }] };
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error'); // the drain still reports its outcome
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('legacy_claim');
+    expect(buckets).not.toContain('lease_lost');
+    // The container log names the legacy claim — never another replica.
+    const lines = logLines().map((l) => l.message);
+    expect(lines.some((m) => m.includes('legacy pre-lease claim'))).toBe(true);
+    expect(lines.some((m) => m.includes('the lease was lost'))).toBe(false);
+    // The operator-facing bundle ingestion log carries the honest reason.
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('a legacy pre-lease claim'))).toBe(true);
+    expectMirrorLanded();
+  });
+
+  // The three dataprep-failure paths, each with the failure line it emits
+  // and the level it emits it at. The pin covers all three: each one
+  // releases the claim, and each one must state its failure BEFORE it does.
+  const FAILURE_PATHS = [
+    {
+      name: 'the retract',
+      program: () => programPosts({ retract: 'fail' }),
+      line: 'pre-POST retract failed',
+      level: 'warn'
+    },
+    { name: 'the kick', program: () => programPosts({ kick: 'fail' }), line: 'dataprep POST failed', level: 'error' },
+    {
+      name: 'the non-200 kick',
+      program: () => programPosts({ kick: '500' }),
+      line: 'dataprep rejected',
+      level: 'error'
+    }
+  ];
+
+  for (const path of FAILURE_PATHS) {
+    test(`${path.name} failure reaches the operator surfaces BEFORE the release is attempted`, async () => {
+      // The release attempt can stall on an ArangoDB outage (the query timeout
+      // is a minute) and the drain's directive is that EVERY failure reaches
+      // the log — the operator must not wait behind the release.
+      programQueries([JOB]);
+      path.program();
+      // Only the calls THIS cycle makes are compared. jest's mockClear
+      // resets each mock's whole state — its calls AND their invocation
+      // orders — so the orders below are this cycle's alone; the offsets
+      // keep the indices aligned if that ever changes.
+      const logsBefore = logger[path.level].mock.invocationCallOrder.length;
+      const getsBefore = authedAxios.get.mock.invocationCallOrder.length;
+      const queriesBefore = mockDb.query.mock.invocationCallOrder.length;
+      await worker._processOneJob();
+      const newQueries = mockDb.query.mock.invocationCallOrder.slice(queriesBefore);
+      const newQueryCalls = mockDb.query.mock.calls.slice(queriesBefore);
+      const releaseIdx = newQueryCalls.findIndex((c) =>
+        String((c[0] && c[0].query) || '').includes('worker_claimed_by.nonce ==')
+      );
+      expect(releaseIdx).toBeGreaterThanOrEqual(0);
+      const releaseOrder = newQueries[releaseIdx];
+      // The FAILURE line itself — found by its message, not by position: an
+      // unrelated log call earlier in the cycle must not satisfy the pin.
+      const failureIdx = logger[path.level].mock.calls.findIndex((c) => String(c[0]).includes(path.line));
+      expect(failureIdx).toBeGreaterThanOrEqual(0);
+      expect(logger[path.level].mock.invocationCallOrder[logsBefore + failureIdx]).toBeLessThan(releaseOrder);
+      // And the mirror write that follows the failure line is issued before
+      // the release as well.
+      expect(authedAxios.get.mock.invocationCallOrder[getsBefore]).toBeLessThan(releaseOrder);
+    });
+  }
+
+  test('a release that LANDS keeps the cycle in its own bucket — no phantom lease loss', async () => {
+    // The other half of the counter: a release that landed did what the
+    // cycle was about to record, so the counter says the cycle's own
+    // outcome — never a lease loss.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    expect(buckets).not.toContain('lease_lost');
+  });
+
+  test('a refused retract-failure release is counted as a REFUSED release too', async () => {
+    // The dataprep RETRACT failed (the cycle aborts before the kick) — the
+    // same refusal, on the same class of dataprep failure.
+    programQueries([JOB]);
+    programPosts({ retract: 'fail' }); // the RETRACT fails, the mirror lands
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('retract_failed');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_refused');
+    expect(buckets).not.toContain('error');
+    // The operator sees the loss on both surfaces.
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
+    // ONE line says it, at ANY level: the release states the loss itself,
+    // naming the row. A second copy — the caller repeating the outcome —
+    // would read as the failure happening twice.
+    const lostLeaseLines = releaseLossLines();
+    expect(lostLeaseLines).toHaveLength(1);
+    // And it names the row it is about — THESE ids, not merely ids: a
+    // crossed or stale pair (the repo id and the concept id swapped, the
+    // previous job's id carried into the metadata) would still satisfy
+    // `expect.anything()`, and the operator could not correlate the line
+    // with the row it is about.
+    expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
+    expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the CAS matched no row'))).toBe(true);
+    expectMirrorLanded();
+  });
+
+  test('an unexecutable release on the retract path reaches the bundle ingestion log', async () => {
+    // The retract failed AND the release could not be executed: the operator
+    // surface states the unknown write state too (the shared clause).
+    programQueries([JOB]);
+    programPosts({ retract: 'fail' }); // the RETRACT fails, the mirror lands
+    failReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('retract_failed');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    expect(buckets).not.toContain('lease_lost');
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('the claim release could not be executed'))).toBe(true);
+    expectMirrorLanded();
+    // The container log states it too, once, with the real cause.
+    const outcomeLines = releaseOutcomeLines();
+    expect(outcomeLines).toHaveLength(1);
+    expect(outcomeLines[0].meta).toMatchObject({ error: expect.stringContaining('arangodb') });
+  });
+
+  test('a release that could not be EXECUTED (the database is down) is NOT counted as a lost lease', async () => {
+    // The release query THREW: the write's state is UNKNOWN. An unknown
+    // write is not a lost lease — counting it as one would mask the outage
+    // as a lease loss.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
+    failReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    expect(buckets).not.toContain('lease_lost');
+    // And the failure is NOT swallowed: every drain failure reaches the log
+    // (the in-file directive bans a silent catch-and-continue in the drain).
+    const errors = logger.error.mock.calls.map((c) => String(c[0]));
+    expect(errors.some((m) => m.includes('the claim release could not be executed'))).toBe(true);
+    // The release states the outcome ITSELF, exactly once, and with the real
+    // cause: the ArangoDB outage. The dataprep failure that triggered the
+    // cycle is not the cause of a failed release and must not be blamed
+    // for one.
+    const outcomeLines = releaseOutcomeLines();
+    expect(outcomeLines).toHaveLength(1);
+    expect(outcomeLines[0].meta).toMatchObject({ error: expect.stringContaining('arangodb') });
+    // And it reaches the operator-facing bundle ingestion log too.
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('the claim release could not be executed'))).toBe(true);
+    expectMirrorLanded();
+  });
+
+  test('a release with NO lease token is NOT counted as a lost lease', async () => {
+    // The claim's projection did not carry the owner (a row stamped by a
+    // build whose projection dropped it): the release cannot even be
+    // expressed, so NOTHING was written and NO lease was lost. Counting it
+    // as a lease loss would claim a loss that never happened (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# nt',
+            // The owner WITHOUT its nonce — the projection that dropped it.
+            worker_claimed_by: { instance: 'host:1' }
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'indexed', chunk_count: 1 }]
+      );
+      programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails → the release
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('error'); // the drain still reports its outcome
+      // The cycle keeps its OWN bucket: the release did not land, but no
+      // lease was lost.
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('error');
+      expect(buckets).not.toContain('lease_lost');
+      // The release states ITSELF what happened — the missing token, never a
+      // lost lease.
+      const errors = logger.error.mock.calls.map((c) => String(c[0]));
+      expect(errors.some((m) => m.includes('no lease token'))).toBe(true);
+      expect(errors.some((m) => m.includes('the lease was lost'))).toBe(false);
+      // And the operator-facing bundle ingestion log says the same.
+      await flushBundleLog();
+      expect(bundleLogMessages().some((m) => m.includes('no lease token'))).toBe(true);
+      expectMirrorLanded();
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
+  test('a refused non-200 kick release is counted as a REFUSED release, not as a plain error', async () => {
+    // The same refusal on the other kick arm: dataprep answered a non-200
+    // (a 5xx here), so the lane released the claim — and the release was
+    // refused. The miss is counted under the refused bucket, never as the
+    // cycle's plain error (#2956: the bucket names the miss, not a cause).
+    programQueries([JOB]);
+    programPosts({ kick: '500' }); // the retract succeeds, the KICK answers a 500, the mirror lands
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_refused');
+    expect(buckets).not.toContain('error');
+    // The logger line and the bundle ingestion log state the loss.
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
+    // ONE line says it, at ANY level: the release states the loss itself,
+    // naming the row. A second copy — the caller repeating the outcome —
+    // would read as the failure happening twice.
+    const lostLeaseLines = releaseLossLines();
+    expect(lostLeaseLines).toHaveLength(1);
+    // And it names the row it is about — THESE ids, not merely ids: a
+    // crossed or stale pair (the repo id and the concept id swapped, the
+    // previous job's id carried into the metadata) would still satisfy
+    // `expect.anything()`, and the operator could not correlate the line
+    // with the row it is about.
+    expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
+    expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the CAS matched no row'))).toBe(true);
+    expectMirrorLanded();
+  });
+
+  test('a non-200 kick release that LANDS keeps the cycle in its own bucket', async () => {
+    // The other half on the non-200 arm: the release landed, so the cycle is
+    // counted as its own outcome — never as a lease loss.
+    programQueries([JOB]);
+    programPosts({ kick: '500' }); // the retract succeeds, the KICK answers a 500
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    expect(buckets).not.toContain('lease_lost');
+  });
+
+  test('the FAIR claim stamps the lease owner too — the fused UPDATE carries the replica id and the nonce', async () => {
+    // The fifo path's stamp is a statement of its own; the fair path's is
+    // FUSED into the claim statement. If the fused UPDATE ever dropped
+    // worker_claimed_by, every fair release would refuse at runtime (the
+    // nonce never matches → fail-closed churn through the stale reclaim)
+    // with the suite green — so the fair stamp is pinned like the fifo one.
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      programQueries(
+        {
+          job: { repo_id: REPO, concept_id: 'fair-leased', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# fl' },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'indexed', chunk_count: 1 }]
+      );
+      await worker._processOneJob();
+      const fair = mockDb.query.mock.calls
+        .map((c) => c[0])
+        .find((q) => String((q && q.query) || '').includes('UPDATE cand WITH'));
+      expect(fair).toBeDefined();
+      expect(fair.query).toContain('worker_claimed_by');
+      // The PROJECTION must keep the owner too: the fair claim hands the job
+      // back through KEEP(NEW, CLAIM_KEEP_FIELDS), so dropping the owner
+      // from that list would return the job WITHOUT a lease — every fair
+      // release would then refuse at runtime (the nonce never matches) while
+      // the UPDATE still carries the field. The query text alone cannot tell
+      // the two apart; the projected field list does.
+      const keepFields = Object.values(fair.bindVars || {}).find((v) => Array.isArray(v) && v.includes('repo_id'));
+      expect(keepFields).toContain('worker_claimed_by');
+      const binds = Object.values(fair.bindVars || {});
+      // The replica id (host:pid) and the claim nonce.
+      expect(binds.some((v) => typeof v === 'string' && v.includes(':'))).toBe(true);
+      expect(leaseNonce(fair)).toBeDefined();
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
+  test('the patch rides as a BIND and updated_at is the DB clock', async () => {
+    // The release inlines nothing: the caller's fields (an upstream error
+    // message among them) ride as a bind parameter, so one distinct error
+    // message does not become one distinct query statement; and updated_at
+    // — the FIFO queue's sort key — is stamped by the DB clock, never by
+    // the app host's.
+    programQueries([JOB]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 });
+    authedAxios.post.mockRejectedValue(new Error('dataprep down'));
+    await worker._processOneJob();
+    const release = releaseQueries()[0];
+    expect(release).toBeDefined();
+    expect(release.query).toContain('DATE_ISO8601(DATE_NOW())');
+    expect(release.query).toContain('worker_claimed_at: null');
+    // The patch is a bind value (an object), not text in the statement.
+    const patch = Object.values(release.bindVars || {}).find((v) => v && typeof v === 'object');
+    expect(patch).toBeDefined();
+    expect(patch.last_worker_error).toContain('dataprep POST failed');
+    expect(release.query).not.toContain('dataprep POST failed');
+  });
+
+  test('the release MERGES the patch FIRST and the fixed fields LAST — a patch key cannot undo the claim clear', async () => {
+    // AQL's MERGE merges later arguments OVER earlier ones: the fixed
+    // fields (the claim clear, the DB clock) must come LAST, or a patch key
+    // that ever collided would silently undo the lease clear — the one
+    // invariant this whole change is about.
+    programQueries([JOB]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 });
+    authedAxios.post.mockRejectedValue(new Error('dataprep down'));
+    await worker._processOneJob();
+    const release = releaseQueries()[0];
+    expect(release).toBeDefined();
+    const bindNames = Object.keys(release.bindVars || {});
+    const patchBind = bindNames.find((n) => {
+      const v = release.bindVars[n];
+      return v && typeof v === 'object' && !Array.isArray(v);
+    });
+    expect(patchBind).toBeDefined();
+    const mergeAt = release.query.indexOf('MERGE(');
+    const patchAt = release.query.indexOf('@' + patchBind);
+    const fixedAt = release.query.indexOf('worker_claimed_at: null');
+    expect(mergeAt).toBeGreaterThanOrEqual(0);
+    expect(patchAt).toBeGreaterThan(mergeAt); // the patch is the FIRST argument
+    expect(fixedAt).toBeGreaterThan(patchAt); // the fixed fields come LAST — they win
+  });
+
+  test('a refused park extension does NOT claim the park was extended', async () => {
+    // The expired-park path: the probe says ALIVE, so the lane re-parks the
+    // row — unless the release was refused (the CAS matched no row), in
+    // which case the park never landed and the log must say so.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'parked-lease',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# p',
+          next_attempt_after: new Date(Date.now() - 1000).toISOString() // the park EXPIRED
+        }
+      ],
+      [{ index_status: 'indexed', chunk_count: 1 }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const info = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
+    expect(info.some((m) => m.includes('extending defer'))).toBe(false);
+    // and the COUNTER says so too — the cycle is not recorded as a defer:
+    // the miss files under the refused bucket (the cause is not attributable
+    // from the miss — #2956), never as the park landing.
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_refused');
+    expect(buckets).not.toContain('deferred');
+  });
+
+  test('a token-less park-extension release is NOT counted as a lost lease', async () => {
+    // The claim's projection did not carry the owner (a row stamped by a
+    // build whose projection dropped it): the release cannot be expressed,
+    // so NOTHING was written and NO lease was lost. The park did not extend
+    // either — so the cycle is not counted as a defer ('deferred' means the
+    // park landed) and not as a lost lease (no lease was lost): its own
+    // bucket states what happened (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'parked-no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# p',
+            next_attempt_after: new Date(Date.now() - 1000).toISOString(), // the park EXPIRED
+            worker_claimed_by: { instance: 'host:1' } // the owner WITHOUT its nonce
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'indexed', chunk_count: 1 }]
+      );
+      authedAxios.post.mockImplementation(async (url) => {
+        if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+        return { status: 200 };
+      });
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred');
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('release_not_attempted');
+      expect(buckets).not.toContain('lease_lost');
+      expect(buckets).not.toContain('deferred');
+      // And the log names the real cause — the missing token, never a lost
+      // lease.
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('no lease token'))).toBe(true);
+      expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
+  test('an UNEXECUTABLE park-extension release is NOT counted as a lost lease (#2598)', async () => {
+    // The release query THREW at the park-extension site: the write's state
+    // is UNKNOWN — the row's owner is unknown, not another replica — so the
+    // cycle is neither the park landing nor a lease loss. Its own bucket
+    // ('release_unknown') names that, at THIS site and at every other
+    // counter site the release states reach (#2956: one release state, one
+    // bucket). MUTATION GATE: an absent 'unknown' row in RELEASE_LOSS_BUCKETS
+    // (or a 'lease_lost' default) reds THIS pin — the outage then masks as
+    // a lease loss on the dashboards.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'parked-throwing-release',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# p',
+          next_attempt_after: new Date(Date.now() - 1000).toISOString() // the park EXPIRED
+        }
+      ],
+      [{ index_status: 'indexed', chunk_count: 1 }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    failReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_unknown');
+    expect(buckets).not.toContain('lease_lost');
+    expect(buckets).not.toContain('deferred');
+    // And the log states the unknown write state, never a lost lease.
+    const info = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('the write state is unknown'))).toBe(
+      true
+    );
+    expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+  });
+
+  test('a refused stale-reclaim defer does NOT claim the row was deferred', async () => {
+    // The stale-reclaim path probes dataprep before touching anything: a
+    // LIVE task means the lane defers instead of retracting. When the
+    // release is refused, the row was NOT deferred by this lane — the
+    // release matched no row — and the log must say so.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'stale-reclaimed',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# s',
+          worker_claimed_at: '2026-09-01T00:00:00.000Z',
+          was_stale_reclaim: true
+        }
+      ],
+      [{ index_status: 'parsed' }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred_live');
+    const info = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
+    expect(info.some((m) => m.includes('LIVE dataprep task — deferring'))).toBe(false);
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_refused');
+    expect(buckets).not.toContain('deferred_live');
+  });
+
+  test('the stale-reclaim defer UN-COUNTS the stamped attempt (reaper counts real kicks only)', async () => {
+    // The claim stamped attempt 6 (row carries the pre-stamp 5); the probe
+    // said ALIVE and the lane deferred — NO kick happened. The defer's patch
+    // restores the pre-claim count, or 8 consecutive alive-probe cycles walk
+    // the healthy row to the reaper's ceiling while its ingest is running
+    // (the 409 path's un-count, at the three deferral sites).
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'stale-alive',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# s',
+          worker_claimed_at: '2026-09-01T00:00:00.000Z',
+          was_stale_reclaim: true,
+          ingest_attempts: 5
+        }
+      ],
+      [{ index_status: 'parsed' }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred_live');
+    const patch = releasePatches().find((p) => p && p.next_attempt_after);
+    expect(patch).toBeDefined();
+    expect(patch.ingest_attempts).toBe(5);
+  });
+
+  test('a token-less stale-reclaim defer is NOT counted as a lost lease', async () => {
+    // The same site, the OTHER token axis: the release carried no lease
+    // token, so it was never attempted — nothing was written, no lease was
+    // lost, and the row was NOT deferred by this lane. The counter says so
+    // in its own bucket (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'stale-no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# s',
+            worker_claimed_at: '2026-09-01T00:00:00.000Z',
+            was_stale_reclaim: true,
+            worker_claimed_by: { instance: 'host:1' } // the owner WITHOUT its nonce
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'parsed' }]
+      );
+      authedAxios.post.mockImplementation(async (url) => {
+        if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+        return { status: 200 };
+      });
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred_live');
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('release_not_attempted');
+      expect(buckets).not.toContain('lease_lost');
+      expect(buckets).not.toContain('deferred_live');
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('no lease token'))).toBe(true);
+      expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
+  test('a refused window-expiry defer does NOT claim the row was parked', async () => {
+    // The adaptive-window expiry path probes dataprep before parking: an
+    // ALIVE task means the lane parks the row for another window. When the
+    // release is refused, the park never landed.
+    process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
+    process.env.OKF_JOB_WINDOW_FLOOR_MS = '60';
+    process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS = '10';
+    programQueries(
+      [{ repo_id: REPO, concept_id: 'window-expired', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# w' }],
+      [{ index_status: 'parsed' }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    refuseReleases();
+    try {
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred');
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
+      expect(info.some((m) => m.includes('deferred, no retract/re-kick'))).toBe(false);
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('release_refused');
+      expect(buckets).not.toContain('deferred');
+    } finally {
+      // The env knobs must not leak into the next test in this worker.
+      delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
+      delete process.env.OKF_JOB_WINDOW_FLOOR_MS;
+      delete process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS;
+    }
+  });
+
+  test('a token-less window-expiry defer is NOT counted as a lost lease', async () => {
+    // The third deferral site, the other token axis: the release carried no
+    // lease token, so it was never attempted — nothing was written, no
+    // lease was lost, and the row was NOT parked (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
+    process.env.OKF_JOB_WINDOW_FLOOR_MS = '60';
+    process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS = '10';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'window-no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# w',
+            worker_claimed_by: { instance: 'host:1' } // the owner WITHOUT its nonce
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'parsed' }]
+      );
+      authedAxios.post.mockImplementation(async (url) => {
+        if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+        return { status: 200 };
+      });
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred');
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('release_not_attempted');
+      expect(buckets).not.toContain('lease_lost');
+      expect(buckets).not.toContain('deferred');
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('no lease token'))).toBe(true);
+      expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+    } finally {
+      // The env knobs must not leak into the next test in this worker.
+      delete process.env.OKF_CLAIM_STRATEGY;
+      delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
+      delete process.env.OKF_JOB_WINDOW_FLOOR_MS;
+      delete process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS;
+    }
+  });
+
+  test('a refused re-index reset does NOT claim the concept was reset', async () => {
+    // The D4-b self-heal resets a FAILED re-index back to 'parsed' so the
+    // next cycle restores its chunks. When the lease was lost, that write
+    // does NOT land — and a log that says "reset to parsed for ONE retry"
+    // anyway hides a self-heal that never ran behind a concept that still
+    // carries no chunks.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'reindexed',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# r',
+          last_good_index_at: '2026-09-01T00:00:00.000Z'
+        }
+      ],
+      [{ index_status: 'failed', chunk_count: 0 }]
+    );
+    // The CAS matched nothing — and this release's CAS carries the status
+    // filter, so the miss is UNATTRIBUTABLE: the lease was lost, the row
+    // was re-ingested (our claim still holds it), or the row is gone (a
+    // bundle retract deletes meta rows). The wording must name the miss and
+    // those causes, never a replica takeover (#2945).
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('failed');
+    const warned = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warned.some((m) => m.includes('reset to parsed for ONE retry'))).toBe(false);
+    // The reset path's own wording names the CAS miss and the causes — a
+    // re-ingested row, not only a lost lease.
+    expect(warned.some((m) => m.includes('the reset did NOT land') && m.includes('the row is gone'))).toBe(true);
+    // The release's own refusal line states the miss, not a takeover: every
+    // line carrying the honest miss wording carries no 'another replica'.
+    expect(warned.some((m) => m.includes('claim release refused — the CAS matched no row'))).toBe(true);
+    expect(
+      warned.filter((m) => m.includes('the CAS matched no row')).every((m) => !m.includes('another replica'))
+    ).toBe(true);
+  });
+
+  test('a LEGACY claim answers before the status filter on the reset release', async () => {
+    // The probe is EVIDENCE and runs before the filter branch (#2945): a
+    // legacy pre-lease claim that defeats the filtered CAS is a LEGACY
+    // answer — attributable — not the unattributable no_match. Were the
+    // branches reordered, this row would be answered no_match and the
+    // legacy wording would never reach the reset path.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'reindexed-legacy',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# r',
+          last_good_index_at: '2026-09-01T00:00:00.000Z'
+        }
+      ],
+      [{ index_status: 'failed', chunk_count: 0 }]
+    );
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the filtered release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        return { all: async () => [{ legacy: true }] }; // the probe: a pre-lease claim holds the row
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('failed');
+    const warned = logLines().map((l) => l.message);
+    expect(warned.some((m) => m.includes('the reset did NOT land') && m.includes('legacy pre-lease claim'))).toBe(true);
+    expect(warned.some((m) => m.includes('the CAS matched no row'))).toBe(false);
+  });
+
+  test('a FAILED legacy-claim probe on the filtered reset names the unattributable answer', async () => {
+    // The filter branch's conservative answer is no_match, never a lost
+    // lease (#2945) — so the probe-failure hedge on THIS path must name
+    // that answer. The shared probe's nonce-only wording ("answered as a
+    // lost lease") beside a no-match line would contradict itself in the
+    // operator's log, two lines apart.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'reindexed-probe-blip',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# r',
+          last_good_index_at: '2026-09-01T00:00:00.000Z'
+        }
+      ],
+      [{ index_status: 'failed', chunk_count: 0 }]
+    );
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the filtered release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        throw new Error('arangodb blip'); // the legacy-claim probe cannot run
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('failed');
+    const warned = logLines().map((l) => l.message);
+    expect(
+      warned.some((m) => m.includes('the legacy-claim probe failed — the miss is answered as unattributable'))
+    ).toBe(true);
+    expect(warned.some((m) => m.includes('the CAS matched no row'))).toBe(true);
+    expect(warned.some((m) => m.includes('the refusal is answered as a lost lease'))).toBe(false);
+  });
+
+  test('the 429 un-count is conditional on the lease token too', async () => {
+    // The un-count nulls the claim and decrements the attempt counter: an
+    // unconditioned un-count cleared a FOREIGN claim whenever the claim
+    // value happened to match (two replicas can stamp the same millisecond).
+    programQueries([{ ...JOB, ingest_attempts: 1 }]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
+    authedAxios.post.mockRejectedValue(Object.assign(new Error('429'), { response: { status: 429 } }));
+    await worker._processOneJob();
+    const unclaim = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('ingest_attempts: MAX(['));
+    expect(unclaim).toBeDefined();
+    expect(unclaim.query).toContain('m.worker_claimed_by.nonce ==');
   });
 });

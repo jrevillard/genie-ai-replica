@@ -323,5 +323,4 @@ Carried openly rather than discovered later:
 
 - The **dark banner artwork was never shipped by the designer**. Dark mode uses the light artwork, which reads well
   on the dark surface but is not the reference's own illustration.
-- The **Manx locale** needs a native reviewer for the new strings.
 

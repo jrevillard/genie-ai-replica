@@ -37,11 +37,16 @@ export function okfConceptUnavailable(message) {
 }
 
 /** Fetch one concept's meta row through conceptService (user bearer, per-request scope authz). */
-export async function fetchOkfConcept(repoId, conceptId) {
+export async function fetchOkfConcept(repoId, conceptId, { bundleVersion } = {}) {
   if (!repoId || !conceptId) throw okfConceptUnavailable();
   let meta;
   try {
-    meta = await conceptService.get(repoId, conceptId);
+    // A carried citation version (#2113) pins the read: the route flags a
+    // version mismatch additively, and the flag rides the meta back for
+    // the surface to show. No pin carried = the shipped two-arg call —
+    // the shipped shape stays the shipped shape.
+    const opts = bundleVersion ? { bundleVersion } : undefined;
+    meta = opts ? await conceptService.get(repoId, conceptId, opts) : await conceptService.get(repoId, conceptId);
   } catch (err) {
     // A 403 is a correct authz refusal for THIS concept (the closed-mode
     // scope gate; open mode has no 403 on this route) — render it as the
@@ -60,6 +65,67 @@ export async function fetchOkfConcept(repoId, conceptId) {
 export function okfConceptTitle(meta, conceptId) {
   const t = meta && meta.frontmatter && meta.frontmatter.title;
   return (typeof t === 'string' && t.trim()) || String(conceptId).replace(/_/g, ' ').trim();
+}
+
+/** The repository that serves a concept was resolved. */
+export const OKF_REPO_RESOLVED = 'resolved';
+/** No visible repository holds the concept (404 is the anti-enumeration refusal). */
+export const OKF_REPO_UNAVAILABLE = 'unavailable';
+/** The resolution failed for any other reason — a transport failure, a rejected session. */
+export const OKF_REPO_FAILED = 'failed';
+
+/**
+ * Resolve the repository that serves a concept whose citation row carries
+ * none (#2184). A pre-CAP-1 row names its concept but not its repository;
+ * okf-server answers GET /api/okf/concepts/resolve-repo with the
+ * caller-visible holding repository — the same live resolution the mobile
+ * opener performs.
+ *
+ * The outcome carries WHY it failed, because the surfaces owe the user
+ * different answers: a refusal is an unavailability claim the server made;
+ * any other failure (a transport failure, a rejected session) proves
+ * nothing about availability and answers the generic open error. ONE table
+ * for every surface.
+ *
+ * @param {String} conceptId
+ * @returns {Promise<{repoId: String|null, status: String}>}
+ */
+export async function resolveOkfRepoId(conceptId) {
+  if (!conceptId) return { repoId: null, status: OKF_REPO_UNAVAILABLE };
+  try {
+    const resolved = await conceptService.resolveRepo(conceptId);
+    if (resolved && resolved.repo_id) return { repoId: resolved.repo_id, status: OKF_REPO_RESOLVED };
+    return { repoId: null, status: OKF_REPO_UNAVAILABLE };
+  } catch {
+    // A rejected session gets the generic error too: the login redirect is
+    // NOT guaranteed (the axios-instance 401 interceptor redirects only when
+    // the stored user is missing or expired), so silence here would be a dead click.
+    return { repoId: null, status: OKF_REPO_FAILED };
+  }
+}
+
+/**
+ * The answer a surface owes when the repository could not be resolved:
+ * the honest "not available" notice for a refusal, the generic open error
+ * for anything else (a failure proves nothing about availability — an
+ * unanswered click is never an answer).
+ *
+ * @param {String} status one of the OKF_REPO_* values
+ * @returns {{level: String, key: String, fallback: String}}
+ */
+export function okfRepoFailureNotice(status) {
+  if (status === OKF_REPO_UNAVAILABLE) {
+    return {
+      level: 'info',
+      key: 'chatbot.okfSourceUnavailable',
+      fallback: 'This source is not available to view.'
+    };
+  }
+  return {
+    level: 'error',
+    key: 'chatbot.documentOpenError',
+    fallback: 'Could not open the document'
+  };
 }
 
 /**
@@ -100,8 +166,14 @@ export async function openOkfConcept(repoId, conceptId) {
     rendered +
     '</body></html>';
   const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-  window.open(blobUrl, '_blank');
+  // A popup blocker answers null and swallows the tab: that is a FAILURE
+  // the caller owes the user a notice for, not a silent success — the
+  // transient-activation window only ever narrows as the awaits in front
+  // of this open pile up.
+  const opened = window.open(blobUrl, '_blank');
   setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
+  if (!opened) throw new Error('The browser blocked the new tab');
+  return opened;
 }
 
 /**
@@ -117,7 +189,7 @@ export async function downloadOkfConcept(repoId, conceptId) {
   a.href = URL.createObjectURL(blob);
   // \p{L}\p{N} (unicode property escapes) keep non-Latin titles readable —
   // the ASCII \w turned any Arabic/Chinese title into all-underscores
-  // (review fix 2026-11-07; the UI ships 14 locales).
+  // (review fix 2026-11-07; the UI ships 12 locales).
   a.download = `${title.replace(/[^\p{L}\p{N}\-. ]+/gu, '_')}.md`;
   document.body.appendChild(a);
   a.click();

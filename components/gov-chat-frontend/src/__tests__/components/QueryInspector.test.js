@@ -515,6 +515,31 @@ describe('QueryInspectorDetail', () => {
     expect(wrapper.text()).toBeTruthy();
   });
 
+  it('a verdict-carrying agent answer reads as not-reported: N/A, no fabricated score, no docs block', () => {
+    // The agent metadata contract (#2363/#2366): the tri-state verdict
+    // retired the synthetic confidence — the value-keyed null renders the
+    // muted "N/A" (the Inspector's not-reported reading), never a
+    // fabricated "0 %" pill; and the insufficiency's empty projection
+    // carries no source rows (no docs block). The guards are value-shaped
+    // (`!= null`, `?.length`), so this pin reddens the day a regression
+    // renders a number from an absence or a block from empty rows.
+    const query = {
+      ...fullQuery,
+      metadata: {
+        grounding_status: 'grounded',
+        confidence_score: null,
+        source_documents: [],
+        agent_run: { run_id: 'run-1' }
+      }
+    };
+    const wrapper = mountDetail({ query });
+    const confidenceBlock = wrapper.findAll('span').find((span) => span.text().startsWith('Confidence Score:'));
+    expect(confidenceBlock).toBeTruthy();
+    expect(confidenceBlock.text()).toContain('N/A');
+    expect(confidenceBlock.text()).not.toContain('%');
+    expect(wrapper.find('.qi-detail__docs').exists()).toBe(false);
+  });
+
   it('should handle missing feedback', () => {
     const query = { ...fullQuery, userFeedback: null };
     const wrapper = mountDetail({ query });

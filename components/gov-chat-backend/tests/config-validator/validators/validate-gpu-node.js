@@ -26,7 +26,7 @@ const GPU_REQUIRED_IMAGES = {
   'tei-embedding': 'ghcr.io/huggingface/text-embeddings-inference:1.9.3',
   'tei-reranker': 'ghcr.io/huggingface/text-embeddings-inference:1.9.3',
   'docling-serve': 'ghcr.io/docling-project/docling-serve:v1.21.0',
-  'nginx-gpu': 'nginx:1.28-alpine'
+  'nginx-gpu': 'nginx:1.30-alpine'
 };
 
 /** GPU compose env vars that are shared with the main compose (not GPU-specific). */

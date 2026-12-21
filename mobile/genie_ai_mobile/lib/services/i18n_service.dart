@@ -16,8 +16,6 @@ import 'package:genie_ai_mobile/i18n/locales/sw.dart';
 import 'package:genie_ai_mobile/i18n/locales/th.dart';
 import 'package:genie_ai_mobile/i18n/locales/zh.dart';
 import 'package:genie_ai_mobile/i18n/locales/bn.dart';
-import 'package:genie_ai_mobile/i18n/locales/man.dart';
-import 'package:genie_ai_mobile/i18n/locales/st.dart';
 
 class I18nService extends ChangeNotifier {
   // Singleton Pattern
@@ -51,10 +49,8 @@ class I18nService extends ChangeNotifier {
     'fr': 'French',
     'de': 'German',
     'id': 'Indonesian',
-    'man': 'Mandinka',
     'pt': 'Portuguese',
     'ru': 'Russian',
-    'st': 'Sesotho',
     'es': 'Spanish',
     'sw': 'Kiswahili',
     'th': 'Thai',
@@ -82,8 +78,6 @@ class I18nService extends ChangeNotifier {
     'sw': swLocale,
     'th': thLocale,
     'zh': zhLocale,
-    'man': manLocale,
-    'st': stLocale,
   };
 
   /// Changes the language and notifies listeners to rebuild the app.

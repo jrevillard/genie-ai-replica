@@ -72,11 +72,125 @@ compose_file: docker-compose.yaml
 # genuinely broken stack still fails the gate — just slower.
 deploy_stabilization_timeout: 4200
 deploy_opea: "1"
+# Legacy-query tier (issue #2359): the chatqna family the BFF legacy relay
+# (AGENT_ENABLED=0) answers through. The agentic path does not use it, so it is
+# retired from the default deployment — override to "1" to restore the legacy
+# relay (compose: also adds the --profile legacy-query flag).
+deploy_legacy_query: "0"
 enable_observability: "0"
 # OKF feature flag (2026-10-21): 0 parks the OKF stack (containers, Kong
 # route, UI). Deployments running OKF (el-salvador, the local build) override
 # to "1" in their group_vars.
 okf_enabled: "0"
+# Agentic feature flag (Epic 1): 0 parks the agent service (zero replicas, no
+# host port, no gateway route) — the agentic path stays unreachable. A
+# deployment that wants the service running overrides this to "1".
+agent_enabled: "0"
+# The runtime the agent service serves — REQUIRED once agent_enabled is "1",
+# and like the run-budget knobs beside it it ships NO default (empty =
+# unset): the service resolves the runtime at startup (its readiness answer
+# is a 503 naming the refusal until it resolves), so an unset value refuses
+# the deployment instead of serving the base loop in silence. The value must
+# match the IMAGE the deployment pulls: the compose block builds the BASE
+# image, whose runtime is the reference loop. The values are the code's
+# registry (custom-minimal-loop / pydantic-ai / deep-agents).
+agent_runtime_id: ""
+# The BFF's agentic routing target (read when agent_enabled is "1"); default
+# matches the compose service name on the documented port.
+agent_service_url: "http://agent-service:8010"
+# Agentic run-surface knobs — REQUIRED once agent_enabled is "1", read
+# fail-closed by the BFF and the agent service: a run against a deployment
+# that has not set one is answered 503 naming the missing knob (no numeric
+# default exists in the enforcement path). Empty = unset = the compose
+# block's own empty default. Sizing guidance (budget/deadline pairs, the
+# translation leg's allowances): docs/agent-budget-deadline-pairs.md.
+# Exception to the empty rule: the upstream deadline has a numeric default
+# in the enforcement path, so it carries the compose block's literal value.
+agent_upstream_timeout_ms: "3600000"
+agent_translation_max_tokens: ""
+agent_translation_max_calls: ""
+agent_run_max_steps: ""
+agent_run_max_model_calls: ""
+agent_run_max_tool_calls: ""
+agent_run_max_total_tokens: ""
+agent_run_max_evidence_bytes: ""
+agent_run_max_wall_clock_seconds: ""
+agent_tool_timeout_ms: ""
+agent_tool_max_results: ""
+agent_tool_max_result_bytes: ""
+# The admission lane's slot count — the flock slot pool that bounds how many
+# runs may be in flight at once, shared by every request mode. The shipped
+# default admits ONE run at a time; size it with the concurrent workers,
+# STRICTLY BELOW the slot count (sizing: docs/agent-budget-deadline-pairs.md).
+agent_lane_slots: "1"
+# The lease heartbeat pair (ADR-017 D7): how often a run renews its store
+# claim, and how long an unrenewed claim stays unstealable (must exceed
+# the heartbeat).
+agent_lane_heartbeat_ms: "10000"
+agent_lane_lease_fresh_ms: "60000"
+# The tool catalog's path inside the container. The deployment seeds the
+# file itself (configs/agent/tool-catalog.json) on the node — the bind
+# mount's source has to exist there.
+agent_tool_catalog_path: "/app/config/tool-catalog.json"
+agent_verdict_judge_timeout_ms: ""
+agent_verdict_policy: ""
+agent_run_system_prompt: ""
+agent_docrepo_url: ""
+agent_okf_url: ""
+# The deployment's DECLARED corpus (ADR agentic-017 P5): the graphs that
+# carry no per-user rights. Empty = this deployment's own graph name (the
+# template derives it from arango_graph_name), so a venue that never set it
+# keeps the corpus it serves; a venue that declares a WIDER set names it.
+agent_authorized_graphs: ""
+agent_authorized_repos: ""
+agent_probe_bearer: ""
+# The scheduler mock's MCP URL (the catalog's mcp entries' server knob,
+# derived AGENT_MCP_SERVER_<SERVER>_URL). Empty = this venue runs no mock:
+# the two scheduler entries cost themselves at startup (the loud ERROR
+# names the knob), never a refusal. Set it to point the agent at a
+# scheduler the venue itself runs.
+agent_mcp_server_scheduler_url: ""
+# The pause lifetime (seconds) the core mints into continuations at pause
+# time. The resume validates against the CONTINUATION's carried value, so
+# a change here never strands a live pause — it only moves the lifetime of
+# pauses minted after it.
+agent_pause_ttl: "86400"
+# The pause continuation's HMAC key (FAIL-CLOSED: empty = the pause path
+# stays dark — the mint and the resume refuse naming the knob). Set a
+# per-venue secret to turn the pause path on.
+agent_pause_secret: ""
+# The run store's integrity key (ADR-018 R9); REQUIRED for agent runs.
+agent_audit_key: ""
+# The per-run collections' retention in days (ADR-018 T10).
+agent_run_retention_days: "90"
+# The agent run store's least-privilege user password (ADR-017 D2): the
+# migrate tier creates the 'agent-service' ArangoDB user with it and only
+# the agent service authenticates with it. REQUIRED when the agent runs
+# (agent_enabled=1) - set a per-venue random value.
+agent_arango_password: ""
+# Per-service ArangoDB user passwords (#2457, ADR agentic-018 T15): the
+# migrate tier's provision-service-users one-shot creates one user per
+# service with these, and each service authenticates with its own - never
+# root. Set a per-venue random value for each (vault.yml on real venues).
+backend_arango_password: ""
+document_repository_arango_password: ""
+dataprep_arango_password: ""
+retrieval_service_arango_password: ""
+okf_server_arango_password: ""
+# The retrieval-service the agent reads the corpus behind (ADR agentic-018
+# T5). The default is the in-stack service's address; override per venue.
+agent_retrieval_service_url: ""
+# The web-search knob pair: the agent declares the web source only when
+# BOTH are set (the query is redacted through the pii-service before the
+# meta-search call, failing closed). Empty = no web source (the shipped
+# posture). pii_service_url is deliberately ABSENT here: env.j2 line 294
+# renders it with | default('http://pii-service:8000') — a group-var
+# definition, even at "", would flip that render to EMPTY (jinja's
+# default fires on undefined only).
+agent_searxng_url: ""
+# The searxng activation flag: 1 runs it (and drives the PII_SERVICE_ENABLED
+# derivation in env.j2 — the pii-service runs when okf_enabled OR this is 1).
+agent_web_search_enabled: "0"
 grafana_admin_user: "admin"
 victoriametrics_retention: "30d"
 victorialogs_retention: "30d"
@@ -87,14 +201,14 @@ grafana_alert_email: ""
 # =============================================================================
 # REPOSITORY
 # =============================================================================
-repo_url: https://opensource.unicc.org/un/itu/genie-ai.git
+repo_url: https://gitlab.com/international-telecommunications-union/genie-ai.git
 repo_branch: main
 # Repository CONTENT is fetched through the GitLab REST API, never through the
-# web paths (/-/raw, /-/archive): the Cloudflare WAF challenges those for every
-# non-browser client (403 + challenge page), and ansible.builtin.get_url is
-# such a client. /api/v4/ is not challenged.
+# web paths (/-/raw, /-/archive): the API is the stable contract for a
+# non-browser client, and ansible.builtin.get_url is such a client.
 # The project path is URL-encoded — a literal "/" would be read as a route
-# separator, so "un/itu/genie-ai" has to become "un%2Fitu%2Fgenie-ai".
+# separator, so "international-telecommunications-union/genie-ai" has to become
+# "international-telecommunications-union%2Fgenie-ai".
 gitlab_api_host: "{{ repo_url | regex_replace('^(https?://[^/]+).*$', '\\1') }}"
 gitlab_api_project: "{{ repo_url | regex_replace('^https?://[^/]+/', '') | regex_replace('\\.git$', '') | replace('/', '%2F') }}"
 gitlab_api_base: "{{ gitlab_api_host }}/api/v4/projects/{{ gitlab_api_project }}"
@@ -140,7 +254,7 @@ teardown_remove_registry: false
 # To disable the socket proxy (mount docker.sock directly):
 #   gitlab_runner_use_socket_proxy: false
 #   in group_vars/gitlab_runners/vars.yml
-gitlab_url: "https://opensource.unicc.org"
+gitlab_url: "https://gitlab.com"
 
 # =============================================================================
 # GPU NODE (defaults — override in group_vars/<env>/vars.yml)
@@ -212,12 +326,15 @@ keycloak_theme: genie
 #   dataprep_contextual_model: ""         # empty = auto-detect the served model;
 #                                         #   must support guided JSON (response_format=json_object)
 #   dataprep_max_model_len: 0             # 0 (default) = discover the served context window at
-#                                         #   runtime (from VLLM_ENDPOINT). Set >0 to state the
-#                                         #   window the endpoint serves — the only lever on a
-#                                         #   strict OpenAI-compatible provider (its /v1/models
-#                                         #   carries no max_model_len) and the way to state the
-#                                         #   window of a dataprep_contextual_model that is not
-#                                         #   the model the endpoint lists first.
+#                                         #   runtime (from VLLM_ENDPOINT): the window of the model
+#                                         #   the requests name (dataprep_contextual_model, else
+#                                         #   VLLM_MODEL_ID), even when the endpoint lists that
+#                                         #   model after another one. Set >0 to state the window
+#                                         #   the endpoint serves — the only lever on a strict
+#                                         #   OpenAI-compatible provider (its /v1/models carries
+#                                         #   no max_model_len). An override wins over discovery,
+#                                         #   so it also disables the per-model lookup: state it
+#                                         #   only when discovery cannot answer.
 #   dataprep_embed_max_input_length: 0    # 0 (default) = probe the embedding endpoint's /info
 #                                         #   for its per-input token cap (TEI max_input_length,
 #                                         #   image default 512); chunks clamp to cap-32 so chunk
@@ -349,6 +466,31 @@ keycloak_theme: genie
 #                                         #   as a labelling-quality regression
 #                                         #   rather than a misconfiguration, so
 #                                         #   dataprep warns at startup naming both.
+#   dataprep_graph_phase_timeout_seconds: 0    # the GRAPH phase's own ceiling
+#                                         #   (it stopped sharing the LLM-phase
+#                                         #   one at the split). 0 (or unset) =
+#                                         #   DERIVE: dataprep derives it from
+#                                         #   the phase's worst case at the
+#                                         #   deployment's own knobs (2 waves x
+#                                         #   10 chunks x the graph call's
+#                                         #   envelope (3 rounds x 5 resilient
+#                                         #   attempts x (1 + 2 retries) x 600 s
+#                                         #   ladder = 540,000 s at the shipped
+#                                         #   knobs, then x1.25 = 675,000 s —
+#                                         #   the vendored transformer keeps its
+#                                         #   own 600 s per attempt on the openai
+#                                         #   SDK's retry ladder, and the call
+#                                         #   sites re-run it through the
+#                                         #   resilient retry ladder plus the two
+#                                         #   per-document retry rounds (#2809);
+#                                         #   MODEL_LLM budgets do not reach it). NO
+#                                         #   fallback: an expiry FAILS the
+#                                         #   ingest and retracts the partial
+#                                         #   graph. Set a positive value to
+#                                         #   pin it; raise it for larger
+#                                         #   documents, or raise
+#                                         #   dataprep_max_concurrent_batches
+#                                         #   to shorten the wave count.
 #   dataprep_llm_progress_interval_seconds: 60  # how often a phase reports to the
 #                                         #   document ingestion log the admin UI reads
 #
@@ -378,17 +520,27 @@ vllm_translation_image: vllm/vllm-openai:v0.29.0
 tei_embedding_image: ghcr.io/huggingface/text-embeddings-inference:1.9.3
 tei_reranker_image: ghcr.io/huggingface/text-embeddings-inference:1.9.3
 docling_serve_image: ghcr.io/docling-project/docling-serve:v1.21.0
-nginx_image: nginx:1.28-alpine
+nginx_image: nginx:1.30-alpine
 
 # Leave vllm_llm_model_id UNDEFINED for auto-discovery (recommended): the
 # services discover whatever model the LLM endpoint serves at /v1/models.
-# CAUTION: with the var undefined, the GPU overlay starts the vLLM
-# container on its OWN template default, ibm-granite/granite-3.3-2b-instruct
-# (docker-compose.gpu.yaml.j2) — a different, smaller model than the
-# previously shipped group_vars default (granite-4.1-8b). Set the var to
-# pin a name (it must match what the GPU actually serves, or every LLM
-# call 404s).
+# CAUTION: on the GPU NODE the var is MANDATORY (issue #2119) — the GPU
+# overlay (docker-compose.gpu.yaml.j2) renders it verbatim into
+# --model/--served-model-name with NO template default, and deploy-gpu.yml's
+# preflight assert fails the deploy before any node change when it is
+# missing. Set it there (group_vars/itu_rtx_gpu_api/vars.yml or
+# vars/rocm_gpu_nodes.yml) to a name the GPU actually serves, or every LLM
+# call 404s.
 # vllm_llm_model_id: ibm-granite/granite-4.1-8b
+# Tool-calling pin on the GPU overlay's LLM server — the ansible spelling
+# of the compose VLLM_TOOL_CALL_PARSER lever. UNSET (the default) derives
+# from the served model id: `granite4` when the id contains `granite-4`,
+# NO pin for anything else (a Granite 3.x id needs the `granite` parser
+# PLUS a chat template this surface cannot reference — leave it unpinned
+# there). Set it to the served model's documented parser to enable tool
+# calling with that parser; set it to an empty string to force the flags
+# OFF for a Granite 4.x model.
+# vllm_tool_call_parser:
 vllm_translation_model_id: google/gemma-3-4b-it
 embedding_model_id: BAAI/bge-large-en-v1.5
 #   (empty = reuse the discovered LLM model, see vllm_llm_model_id above)

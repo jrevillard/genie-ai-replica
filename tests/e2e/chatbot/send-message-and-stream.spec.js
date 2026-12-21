@@ -3,6 +3,7 @@ const {
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
   waitForBotResponse,
   getMessages,
@@ -14,6 +15,7 @@ const {
   USER_BUBBLE
 } = require('../helpers/chatbot');
 const { pinLocale, assertAdoptedLocale } = require('../helpers/locale');
+const { STREAM_PATH } = require('../helpers/stream-route');
 const { SESSION_MINT_TIMEOUT_MS } = require('../helpers/auth');
 const { skipUnlessVenue, frenchStreamingReady, frenchStreamingMissingReason } = require('../helpers/venue-profile');
 
@@ -104,10 +106,12 @@ const FRENCH_WORD_PATTERN = new RegExp(`\\b(${FRENCH_ONLY_WORDS.join('|')})\\b`,
 const CONTEXT_OPTIONS = { ignoreHTTPSErrors: true, bypassCSP: true };
 
 test.describe('Chatbot message sending and SSE streaming', () => {
-  // The beforeEach logs in through the browser and navigates — the
-  // budget is the login's own ceiling, derived once beside loginViaUI
-  // (#1798).
-  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS });
+  // The per-test ceiling composes the beforeEach's login-and-navigate
+  // budget (the login's own ceiling, derived once beside loginViaUI,
+  // #1798) with the answer wait the tests carry: the answer budget is
+  // unreachable under the login ceiling alone, and a test killed by its
+  // own timeout would misattribute the failure.
+  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS + ANSWER_BUDGET_MS });
 
   let page;
   let context;
@@ -137,8 +141,25 @@ test.describe('Chatbot message sending and SSE streaming', () => {
   });
 
   test('receives a bot response carrying the stream metadata after sending a message', async () => {
+    // Record the stream POST's HTTP status. A turn the venue refuses (HTTP
+    // 429 when all agent slots are busy) renders an error card and clears
+    // the streaming flag, so the assertions below would read the card's
+    // empty metadata and report a metadata-frame failure — the wrong cause.
+    let streamStatus = null;
+    page.on('response', (r) => {
+      if (r.url().includes(STREAM_PATH)) streamStatus = r.status();
+    });
     await sendMessage(page, 'Hello, what can you help me with?');
-    await waitForBotResponse(page, { timeout: 120000 });
+    // The shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
+    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS });
+
+    // The turn is over, so its response has landed: the status is a fact.
+    expect(
+      streamStatus,
+      streamStatus === null
+        ? 'no response to the stream POST was observed — the turn never reached the backend'
+        : `the venue refused the turn (HTTP ${streamStatus}); this is not a metadata-frame failure`
+    ).toBe(200);
 
     const botText = await getLastBotMessage(page);
     expect(botText.length).toBeGreaterThan(0);
@@ -199,8 +220,9 @@ test.describe('Chatbot message sending and SSE streaming — the French answer',
     // budgeted at SESSION_MINT_TIMEOUT_MS). A hook runs under the PROJECT's
     // timeout otherwise (60 s), and the probe would be cut mid-login: the
     // group would ERROR instead of skipping, which is the opposite of what
-    // the venue-skip contract is for.
-    test.setTimeout(SESSION_MINT_TIMEOUT_MS + 120000);
+    // the venue-skip contract is for. The probe's own turn wait is the
+    // shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
+    test.setTimeout(SESSION_MINT_TIMEOUT_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, frenchStreamingReady, frenchStreamingMissingReason)();
     // The question ("What is GENIE.AI?") is a knowledge question whose
     // subject the LLM may name only when retrieval does not flood the
@@ -224,7 +246,7 @@ test.describe('Chatbot message sending and SSE streaming — the French answer',
     await skipUnlessVenue(test, chatRetrievalCoversKnowledgeQuestions, knowledgeQuestionsClaimScopedReason)();
   });
 
-  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS });
+  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS + ANSWER_BUDGET_MS });
 
   let page;
   let context;
@@ -256,7 +278,7 @@ test.describe('Chatbot message sending and SSE streaming — the French answer',
     const question = 'What is GENIE.AI?';
 
     await sendMessage(page, question);
-    await waitForBotResponse(page, { timeout: 120000 });
+    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS });
 
     // The DOM must have PROCESSED the done frame before the answer is
     // read: the action row renders only on a completed turn (it carries

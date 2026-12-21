@@ -1,8 +1,11 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFileSync, execSync } = require('child_process');
+const { execFileSync, execSync, spawnSync } = require('child_process');
+const { withTree } = require('../validators/temp-tree');
 const { parseEnvTemplate, getRequiredSecrets } = require('../validators/parse-env');
+const { findTrailingDoubleStarGlobs } = require('../validators/rules-changes-globs');
+const { gitlabGlobMatches, expandBraces } = require('../validators/gitlab-glob');
 const { findUnwiredDocumented, findDuplicatedDocumented } = require('../validators/unwired-documented');
 const { parseAnsibleEnvVars } = require('../validators/parse-ansible');
 const {
@@ -12,7 +15,8 @@ const {
   parseAnsibleImages,
   parseGitlabCiImages,
   parseGitlabCiJobChanges,
-  parseComposeServiceContracts
+  parseComposeServiceContracts,
+  parseComposeServiceBlock
 } = require('../validators/parse-compose');
 const { parseEnvTemplateImageVars } = require('../validators/parse-env-template');
 const { extractCiShellBlocks } = require('../validators/extract-ci-shell');
@@ -40,6 +44,7 @@ const ROOT = path.resolve(__dirname, '../../..');
 const ENV_FILE = path.join(ROOT, 'env');
 const COMPOSE_FILE = path.join(ROOT, 'docker-compose.yaml');
 const GPU_COMPOSE_FILE = path.join(ROOT, 'docker-compose.gpu.yaml');
+const GPU_COMPOSE_TEMPLATE_FILE = path.join(ROOT, 'deploy/ansible/templates/docker-compose.gpu.yaml.j2');
 const T4_FILE = path.join(ROOT, 'env.t4');
 const RTX6000_FILE = path.join(ROOT, 'env.rtx6000');
 const STRIXHALO_FILE = path.join(ROOT, 'env.strixhalo');
@@ -640,6 +645,13 @@ describe('Configuration Validation Suite', () => {
       expect(missing).toEqual([]);
     });
 
+    test('env.j2 emits each OKF var exactly once (no last-wins shadowing)', () => {
+      const dupes = Object.entries(ansibleVars)
+        .filter(([k, a]) => /^OKF_/.test(k) && a.count > 1)
+        .map(([k]) => k);
+      expect(dupes).toEqual([]);
+    });
+
     test('literal defaults match between compose and env.j2', () => {
       const mismatches = [];
       for (const v of PARITY_VARS) {
@@ -650,13 +662,6 @@ describe('Configuration Validation Suite', () => {
           mismatches.push(v + ': compose=' + composeDefault + ' ansible=' + a.default);
       }
       expect(mismatches).toEqual([]);
-    });
-
-    test('env.j2 emits each OKF var exactly once (no last-wins shadowing)', () => {
-      const dupes = Object.entries(ansibleVars)
-        .filter(([k, a]) => /^OKF_/.test(k) && a.count > 1)
-        .map(([k]) => k);
-      expect(dupes).toEqual([]);
     });
 
     test('TEI_EMBED_HOST defaults follow the same-host rule (Jinja-derived, presence-checked)', () => {
@@ -1008,7 +1013,16 @@ describe('Configuration Validation Suite', () => {
 
     test('the ragas-service compose block carries judge/embedder env (model explicit-only since #1217)', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const block = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      // The block is bounded by the NEXT service key (the shared parser):
+      // slicing to document-repository swallowed agent-service and
+      // retrieval-service, so a row asserted here could match a sibling
+      // and stay green with the ragas row deleted.
+      const block = parseComposeServiceBlock(full, 'ragas-service');
+      // #2771: the deployment's own base + bearer are the anchor of the
+      // #1209 scoping rule — without them it is inert and the injected
+      // judge key travels to any judge base.
+      expect(block).toMatch(/- VLLM_ENDPOINT=\$\{VLLM_ENDPOINT:-http:\/\/vllm:8000\}/);
+      expect(block).toMatch(/- VLLM_API_KEY=\$\{VLLM_API_KEY:-\}/);
       expect(block).toMatch(/- RAGAS_JUDGE_BASE_URL=\$\{RAGAS_JUDGE_BASE_URL:-http:\/\/vllm:8000\/v1\}/);
       // NO model default (#1217 — the !640 policy mirrored to the sidecar):
       // unset = the served model is DISCOVERED on the judge base.
@@ -1082,7 +1096,7 @@ describe('Configuration Validation Suite', () => {
     test('the judge cache + liveness-horizon vars land in all four sites (2026-10-18 batch)', () => {
       // compose: sidecar carries the cache; okf-server carries the horizon
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_LLM_CACHE=\$\{RAGAS_LLM_CACHE:-1\}/);
       expect(ragasBlock).toMatch(/- RAGAS_LLM_CACHE_DIR=\$\{RAGAS_LLM_CACHE_DIR:-\/tmp\/ragas-llm-cache\}/);
       const okfBlock = full.slice(full.indexOf('  okf-server:'), full.indexOf('  pii-service:'));
@@ -1114,7 +1128,7 @@ describe('Configuration Validation Suite', () => {
       // unreachable. 1 lets an operator whose judge has NOT been repointed
       // replay them (and migrate each to the new key on read); 0 is strict.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_LLM_CACHE_LEGACY=\$\{RAGAS_LLM_CACHE_LEGACY:-0\}/);
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
       expect(envText).toMatch(/^#\s*RAGAS_LLM_CACHE_LEGACY=0.*$/m);
@@ -1130,7 +1144,7 @@ describe('Configuration Validation Suite', () => {
       // dropped. The client now caps its own concurrency and retries a 429
       // with jitter.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_LLM_MAX_CONCURRENCY=\$\{RAGAS_LLM_MAX_CONCURRENCY:-8\}/);
       expect(ragasBlock).toMatch(/- RAGAS_LLM_MAX_RETRIES=\$\{RAGAS_LLM_MAX_RETRIES:-5\}/);
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
@@ -1153,7 +1167,7 @@ describe('Configuration Validation Suite', () => {
       // also a sovereignty leak: per-call usage telemetry must not leave a
       // public-sector deployment.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_DO_NOT_TRACK=\$\{RAGAS_DO_NOT_TRACK:-true\}/);
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
       expect(envText).toMatch(/^#\s*RAGAS_DO_NOT_TRACK=true.*$/m);
@@ -1172,7 +1186,7 @@ describe('Configuration Validation Suite', () => {
       // reachable from the deployment — a call that exceeds it scores NULL
       // for its row without erroring the run.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_EVAL_MAX_WORKERS=\$\{RAGAS_EVAL_MAX_WORKERS:-8\}/);
       expect(ragasBlock).toMatch(/- RAGAS_EVAL_BATCH_ROWS=\$\{RAGAS_EVAL_BATCH_ROWS:-1\}/);
       expect(ragasBlock).toMatch(/- RAGAS_EVAL_TIMEOUT_SECONDS=\$\{RAGAS_EVAL_TIMEOUT_SECONDS:-600\}/);
@@ -1445,7 +1459,7 @@ describe('Configuration Validation Suite', () => {
     const allVarsYml = fs.readFileSync(path.resolve(__dirname, '../../../deploy/ansible/group_vars/all.yml'), 'utf8');
 
     test('every OKF container scales on OKF_ENABLED with default 0', () => {
-      for (const svc of ['okf-server:', 'pii-service:', 'ragas-service:']) {
+      for (const svc of ['okf-server:', 'ragas-service:']) {
         const start = composeText.indexOf('  ' + svc);
         expect(start).toBeGreaterThan(-1);
         // Block ends at the next line indented exactly 2 spaces (the next
@@ -1456,6 +1470,13 @@ describe('Configuration Validation Suite', () => {
         expect(block).toMatch(/profiles: \["okf"\]/);
         expect(block).toMatch(/replicas: \$\{OKF_ENABLED:-0\}/);
       }
+      // pii-service is the EXCEPTION: its profiles widen (the okf pillar AND
+      // the agent's web search) and its replicas gate is the DERIVED flag
+      // (okf_enabled OR agent_web_search_enabled, derived in env.j2) — no
+      // longer OKF_ENABLED directly. Those two facts are asserted on their
+      // own by the agent-service suite, through the repo's parsed-contract
+      // helper (ONE owner); here we assert only that the service ships.
+      expect(composeText.indexOf('  pii-service:')).toBeGreaterThan(-1);
     });
 
     test('frontend, kong-config and backend all receive the flag', () => {
@@ -1468,8 +1489,9 @@ describe('Configuration Validation Suite', () => {
 
     test('env.j2 renders OKF_ENABLED (default 0) and all.yml pins okf_enabled 0', () => {
       expect(ansibleVars.OKF_ENABLED).toBeDefined();
-      // `{{ okf_enabled | default('0') }}` is classified as literal default
-      // '0' (not a jinja expression) — same shape as ENABLE_OBSERVABILITY.
+      // `{{ okf_enabled | default('0') | string | trim }}` is classified as
+      // literal default '0' (not a jinja expression) — same shape as
+      // ENABLE_OBSERVABILITY.
       expect(ansibleVars.OKF_ENABLED.default).toBe('0');
       expect(ansibleVars.OKF_ENABLED.defaultIsJinja).toBe(false);
       expect(allVarsYml).toMatch(/^okf_enabled: "0"$/m);
@@ -2504,6 +2526,48 @@ describe('Configuration Validation Suite', () => {
   });
 });
 
+// --- compose service blocks declare each variable once (#2272) ---
+// A variable declared twice in ONE service's environment block is a
+// last-wins shadow: YAML keeps the LAST occurrence, so editing the FIRST
+// row leaves the effective value where the second row is — and a reader of
+// the first row believes the deployment says something else. The agent
+// service's ARANGO_GRAPH_NAME was declared twice with the same default:
+// same value today, two rows to keep in sync tomorrow.
+describe('the compose service blocks declare each variable once (#2272)', () => {
+  test('no service block declares the same environment variable twice', () => {
+    // Every compose surface, not only the base one: the GPU overlay and
+    // the ansible-rendered GPU template carry service blocks of their own,
+    // and the same last-wins shadow there is just as invisible.
+    const problems = [];
+    for (const file of [COMPOSE_FILE, GPU_COMPOSE_FILE, GPU_COMPOSE_TEMPLATE_FILE]) {
+      for (const contract of parseComposeServiceContracts(file)) {
+        const seen = new Set();
+        for (const name of contract.envVars) {
+          if (seen.has(name)) {
+            problems.push(`${path.basename(file)}: ${contract.service} declares ${name} twice`);
+          }
+          seen.add(name);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test('env.j2 renders no key twice outside the profile guards (#2272, ansible edition)', () => {
+    // env.j2 is one flat .env render, so a duplicated KEY there shadows
+    // identically to the compose rows above — but the template's GPU
+    // profiles legitimately render the same key on MUTUALLY EXCLUSIVE
+    // branches ({% if %} guards), and the parser marks those conditional.
+    // The gate flags only UNconditional duplicates: two plain rows for one
+    // key are a shadow on every render, exactly the #2272 mistake class.
+    const vars = parseAnsibleEnvVars(fs.readFileSync(ENV_TEMPLATE_FILE, 'utf-8'));
+    const problems = Object.entries(vars)
+      .filter(([, entry]) => entry.count > 1 && !entry.conditional)
+      .map(([name, entry]) => `env.j2: ${name} is rendered ${entry.count}x (last-wins shadow)`);
+    expect(problems).toEqual([]);
+  });
+});
+
 // Section of the CI file from a top-level key to the next one. The boundary
 // matches a top-level KEY line only — a column-0 comment inside the job body
 // is valid YAML there and must not truncate the section. Comment lines are
@@ -3013,6 +3077,8 @@ describe('e2e merge-train changes filters (#1264)', () => {
       'tests/e2e/admin/failure-states.spec.js',
       'tests/e2e/admin/hierarchy-translations-failure.spec.js',
       'tests/e2e/admin/logs-view.spec.js',
+      'tests/e2e/chatbot/agent-pause-newer-turn.spec.js',
+      'tests/e2e/chatbot/agent-pause-roundtrip.spec.js',
       'tests/e2e/chatbot/chat-composer.spec.js',
       'tests/e2e/chatbot/chat-conversation.spec.js',
       'tests/e2e/chatbot/conversation-history.spec.js',
@@ -3020,7 +3086,9 @@ describe('e2e merge-train changes filters (#1264)', () => {
       'tests/e2e/chatbot/narrow-drawers.spec.js',
       'tests/e2e/chatbot/quick-help-scope.spec.js',
       'tests/e2e/chatbot/real-rag-citation.spec.js',
+      'tests/e2e/chatbot/real-web-citation.spec.js',
       'tests/e2e/chatbot/send-message-and-stream.spec.js',
+      'tests/e2e/chatbot/sse-contract.spec.js',
       'tests/e2e/documents/search.spec.js',
       'tests/e2e/documents/upload.spec.js',
       'tests/e2e/helpers/auth-request.spec.js',
@@ -3029,8 +3097,10 @@ describe('e2e merge-train changes filters (#1264)', () => {
       'tests/e2e/helpers/chatbot.spec.js',
       'tests/e2e/helpers/documents.spec.js',
       'tests/e2e/helpers/keycloak-admin.spec.js',
+      'tests/e2e/helpers/layout.spec.js',
       'tests/e2e/helpers/quick-help-stubs.spec.js',
       'tests/e2e/helpers/route.spec.js',
+      'tests/e2e/helpers/stream-route.spec.js',
       'tests/e2e/helpers/venue-launch-args.spec.js',
       'tests/e2e/helpers/venue-profile.spec.js',
       'tests/e2e/helpers/welcome.spec.js',
@@ -4376,9 +4446,9 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   };
 
   test('every product-component jest invocation carries both cap flags', () => {
-    // The guard must SEE the class it protects: five capped jobs today,
-    // test:backend-arango among them (a job deleted from the CI file
-    // would otherwise shrink this set without failing anything).
+    // The guard must SEE the class it protects: the capped jobs today,
+    // test:integration's three runs among them (a job deleted from the
+    // CI file would otherwise shrink this set without failing anything).
     // A silent-empty pass here would mean the extraction broke, not that
     // the pipeline is compliant.
     const invocations = toInvocations(ciBlocks());
@@ -4415,11 +4485,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(owners).toEqual([
       'config:validate',
       'test:backend',
-      'test:backend-arango',
       'test:doc-repo',
       'test:frontend',
-      'test:okf-server',
-      'test:okf-server-integration'
+      'test:integration',
+      'test:okf-server'
     ]);
   });
 
@@ -4493,30 +4562,34 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   const TEST_RUNNER_LOOKING =
     /\bjest\b|(^|\s)(npm|yarn|pnpm)(( +--?[\w-]+)(=[^\s]+)?( +[^-\s][^\s]*)?)* +(test|run test)\b/;
   // A command that merely READS a jest-produced report is not an
-  // invocation: it runs node, not jest. The predicate is pinned to the
-  // report reader of test:backend-arango — a new jest-touching node -e
-  // command matches TEST_RUNNER_LOOKING but not this predicate, so it
-  // fails the accounting below. The node -e token may carry a prefix
+  // invocation: it runs node, not jest. The predicate serves the
+  // numPassedTests readers of test:integration's three runs (okf-server,
+  // BFF, doc-repo) — a new jest-touching node -e command matches
+  // TEST_RUNNER_LOOKING but not this predicate, so it fails the
+  // accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
-  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-');
+  // The readers write reports/jest-integration-*.json, which the
+  // integration prefix covers - keep the predicate as narrow as its reason.
+  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
   const commandsOf = (blocks) => blocks.flatMap((b) => splitCommands(b.text));
 
   test('every test-runner-looking CI command is matched or pinned (#1676)', () => {
     const looking = commandsOf(ciBlocks()).filter((cmd) => TEST_RUNNER_LOOKING.test(cmd));
     // The guard must SEE the class it protects: today's population is the
-    // four materialized template lines, the arango npx jest line,
-    // config:validate's two lines, and the pinned reader (~8 commands).
+    // four materialized template lines, test:integration's three npx jest
+    // lines (okf-server, BFF, doc-repo), config:validate's two lines and
+    // its three pinned readers (12 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
     expect(looking.length).toBeGreaterThanOrEqual(5);
-    // Nothing outside the matcher's vocabulary except the pinned reader.
+    // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the two report readers - the
-    // BFF's test:backend-arango and OKF's full-stack integration gate -
-    // ride the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
+    // The pin is not vacuous: exactly the numPassedTests report readers
+    // of test:integration's three runs ride the exemption today (the
+    // okf-server one, the BFF one, and the doc-repo dataprep one).
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -4542,6 +4615,34 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     // alternative would otherwise pass every suite silently.
     expect(TEST_RUNNER_LOOKING.test('npm run test')).toBe(true);
     expect(JEST_INVOCATION.test('npm run test')).toBe(true);
+  });
+});
+
+// --- chart:lint runs the tool-catalog gate and its pytest sibling (#2854) ---
+// The gate's body lives in scripts/ci/agent-tool-catalog-check.py, and its
+// proof is the pytest sibling chart:lint runs right after it (the
+// arango-credential-check pattern). Before #2854 the block lived inline in
+// the job and a config-validator test pinned its presence by block
+// extraction; the promotion moved the body out of .gitlab-ci.yml, so the
+// pin moves to the INVOCATION: the gate's local pytest drives the script
+// directly and cannot see whether chart:lint still calls it. A dropped or
+// renamed invocation would otherwise leave chart:lint green with no
+// declaration-discipline audit at all.
+describe('chart:lint runs the tool-catalog gate and its pytest sibling (#2854)', () => {
+  // The real CI file through the same extractor the shell gates use.
+  const ciBlocks = () => {
+    const content = fs.readFileSync(path.join(ROOT, '.gitlab-ci.yml'), 'utf-8');
+    const { blocks, errors } = extractCiShellBlocks(content);
+    expect(errors).toEqual([]);
+    return blocks;
+  };
+
+  test('the chart:lint job invokes the gate and its pytest sibling', () => {
+    const scriptCmds = ciBlocks()
+      .filter((b) => b.owner === 'chart:lint')
+      .flatMap((b) => b.text.split('\n').map((line) => line.trim()));
+    expect(scriptCmds).toContain('python3 scripts/ci/agent-tool-catalog-check.py');
+    expect(scriptCmds).toContain('python3 -m pytest scripts/ci/test_agent_tool_catalog_check.py -q');
   });
 });
 
@@ -4663,10 +4764,14 @@ describe('the test:e2e name exclusion stays root-only (#1674)', () => {
 describe('the backing-service images are version-aligned across compose, chart and CI', () => {
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
   // The chart TEMPLATES carry hardcoded fallbacks too (the arango image is
-  // not even a value): every place an image can be pinned is scanned.
+  // not even a value): every place an image can be pinned is scanned —
+  // including the _lib/*.tpl helpers, whose rendered output lands in the
+  // manifests exactly like a .yaml template's (the arango CR manifest
+  // moved into one for #3052; scanning only .ya?ml files would have
+  // silently dropped its five pins from the count below).
   const templateFiles = fs
     .readdirSync(path.join(ROOT, 'charts/genieai-umbrella/templates'), { recursive: true })
-    .filter((f) => /\.ya?ml$/.test(f))
+    .filter((f) => /\.(ya?ml|tpl)$/.test(f))
     .map((f) => path.join('charts/genieai-umbrella/templates', f));
 
   // Every occurrence is pinned, per file: a pin rewritten to `latest` (or
@@ -4702,7 +4807,7 @@ describe('the backing-service images are version-aligned across compose, chart a
 
 // --- The ArangoDB integration directory's self-skip gate ---
 describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
-  // The test:backend-arango anti-skip gate counts numPassedTests across
+  // The test:integration anti-skip gates count numPassedTests across
   // the whole integration directory: it proves an ArangoDB-backed test
   // ran ONLY while every file in the directory skips itself when
   // ARANGO_TEST_URL is unset. A self-running file would satisfy the
@@ -4737,6 +4842,25 @@ describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
             `${rel}/${file} must gate itself: const describeWithDatabase = TEST_URL ? describe : describe.skip`
           );
         }
+      }
+    }
+
+    // The Python twin: the agent-service ArangoDB suites skip through the
+    // shared fixture's ARANGO_TEST_URL check, and every suite consumes the
+    // arango_db fixture (a file with its own env-free test would satisfy a
+    // passing count without the database).
+    const pyDir = path.join(ROOT, 'components/agent-service/tests/integration/arangodb');
+    const conftest = fs.readFileSync(path.join(pyDir, 'conftest.py'), 'utf-8');
+    expect(conftest).toMatch(/ARANGO_TEST_URL is unset/);
+    const pyFiles = fs
+      .readdirSync(pyDir, { recursive: true })
+      .filter((f) => /(^|\/)test_.*\.py$/.test(String(f)))
+      .sort();
+    expect(pyFiles.length).toBeGreaterThanOrEqual(4);
+    for (const file of pyFiles) {
+      const source = fs.readFileSync(path.join(pyDir, file), 'utf-8');
+      if (!/\barango_db\b/.test(source)) {
+        throw new Error(`${file} must consume the gated arango_db fixture`);
       }
     }
   });
@@ -5099,11 +5223,32 @@ describe('the root Playwright config has a lint home (#1716)', () => {
       path.join(probe, 'playwright.config.js'),
       'const probeGlobal = [window.location, document.title, getComputedStyle(document.body)];\n'
     );
+    // The bin script is spelled out (not the .bin shim — #2552), so its
+    // absence is checkable DIRECTLY: Node answers "Cannot find module"
+    // (exit 1) for a missing script, not ENOENT — the remedy branch below
+    // would be unreachable if the probe relied on the spawn error.
+    const eslintBin = path.join(ROOT, 'tests/e2e/node_modules/eslint/bin/eslint.js');
+    if (!fs.existsSync(eslintBin)) {
+      throw new Error('tests/e2e deps missing on this checkout — fix: cd tests/e2e && npm ci');
+    }
     let failure;
     try {
+      // #2552 — the probe runs eslint through THIS Node (`process.execPath`
+      // + the package's own bin script), not through the `.bin/eslint` shim:
+      // the extensionless shim is a POSIX shell script a Windows checkout
+      // cannot exec, so the probe died before measuring anything there.
+      // The bin script is the same file the shim wraps — the invocation is
+      // identical on every platform.
       execFileSync(
-        path.join(ROOT, 'tests/e2e/node_modules/.bin/eslint'),
-        ['--max-warnings', '0', '--config', path.join(ROOT, 'tests/e2e/eslint.config.js'), 'playwright.config.js'],
+        process.execPath,
+        [
+          eslintBin,
+          '--max-warnings',
+          '0',
+          '--config',
+          path.join(ROOT, 'tests/e2e/eslint.config.js'),
+          'playwright.config.js'
+        ],
         // Bounded below the jest timeout: the call is synchronous, so
         // jest's own timer cannot run while a hung child blocks the
         // worker — without this a wedged eslint would wedge the job.
@@ -5113,13 +5258,10 @@ describe('the root Playwright config has a lint home (#1716)', () => {
       failure = e;
     }
     expect(failure).toBeDefined();
-    // An ENOENT (tests/e2e deps not installed on a dev checkout) surfaces
-    // as status null with a code — name the remedy instead of rendering
-    // "expected null to be 1". CI installs the deps (config:validate's
-    // before_script), so only dev checkouts can take this branch.
-    if (failure.code === 'ENOENT') {
-      throw new Error('tests/e2e deps missing on this checkout — fix: cd tests/e2e && npm ci');
-    }
+    // The missing-deps case is owned by the existsSync pre-check above (a
+    // missing script is "Cannot find module", not ENOENT — #2552), so a
+    // spawn failure here has no remedy to name: it fails loudly on the
+    // status assertion below, at the real cause.
     // A child killed at the inner 14s bound is runner latency, not a gate
     // regression — name it, or the assertion would render "expected null
     // to be 1" and invite a misdiagnosis.
@@ -5173,6 +5315,524 @@ describe('the root Playwright config has a lint home (#1716)', () => {
   });
 });
 
+// --- Slim build lane cache contract ---
+// The slim lane (jobs declaring SLIM_REQUIREMENTS_FILE: dataprep, retriever,
+// reranker) builds the SAME Dockerfiles as the fat lane — Dockerfiles the
+// build-time gate requires to declare ARG CACHE_BUST on their apt upgrade
+// layer. The fat lane passes a fresh CACHE_BUST under FORCE_IMAGE_REBUILD
+// (the monthly rebuild); the slim lane passed none, so its registry cache
+// kept the upgrade layer a permanent hit and slim images shipped frozen
+// Debian packages on every monthly rebuild — exactly what the CACHE_BUST
+// gate exists to prevent. The same lane also referenced $NOCACHE, defined
+// nowhere in the file: dead under the runner's sh, fatal under set -u.
+// These pins fail if either lane ever drops the force-refresh arm or the
+// dead token returns.
+describe('the slim build lane cache contract (#2031)', () => {
+  const ciBlocks = () => {
+    const content = fs.readFileSync(path.join(ROOT, '.gitlab-ci.yml'), 'utf-8');
+    const { blocks, errors } = extractCiShellBlocks(content);
+    expect(errors).toEqual([]);
+    return blocks;
+  };
+  // The slim lane lives in the shared build template, so every aliasing
+  // job's block carries it. The defect's audience is the three jobs that
+  // declare SLIM_REQUIREMENTS_FILE — naming them keeps the pin from
+  // passing vacuously on a deleted or renamed slim lane.
+  const slimAudience = ['build:dataprep-arango', 'build:retriever-arango', 'build:reranker'];
+  const slimBlocks = () => ciBlocks().filter((b) => b.text.includes('if [ -n "${SLIM_REQUIREMENTS_FILE:-}" ]'));
+  // The variable REFERENCE, not any NOCACHE substring: a comment mentioning
+  // the token's history or a differently-named var must not trip the pin.
+  const UNDEFINED_NOCACHE_RE = /\$\{?NOCACHE\b/;
+
+  test('the slim lane covers the three SLIM_REQUIREMENTS_FILE jobs', () => {
+    const owners = slimBlocks().map((b) => b.owner);
+    for (const job of slimAudience) expect(owners).toContain(job);
+  });
+
+  test('no build block references the undefined $NOCACHE variable', () => {
+    const offending = ciBlocks()
+      .filter((b) => UNDEFINED_NOCACHE_RE.test(b.text))
+      .map((b) => b.owner);
+    expect(offending).toEqual([]);
+  });
+
+  test('both lanes bust their cache under FORCE_IMAGE_REBUILD, each before its buildx call', () => {
+    // The contract is the RELATION, not either lane's spelling: both
+    // buildx invocations in the shared template must sit AFTER a
+    // FORCE_IMAGE_REBUILD conditional that passes a CACHE_BUST build-arg —
+    // pinning only one lane's literal let the other lane refreeze its
+    // packages while the test stayed green (the drift class this contract
+    // exists for).
+    // Matching the conditional line + the build-arg (not a full literal)
+    // survives reformatting while still failing when an arm is dropped,
+    // moved after the build, or de-conditionalized. The value may be
+    // spelled quoted (the slim lane's positional style) or not (the fat
+    // lane's BUILD_ARGS style) — either spelling passes the arg.
+    const CACHE_BUST_ARG_RE = /--build-arg "?CACHE_BUST=/;
+    for (const b of slimBlocks()) {
+      const fatBuildIdx = b.text.indexOf('docker buildx build');
+      expect(fatBuildIdx).toBeGreaterThan(0);
+      const fatArm = b.text.slice(0, fatBuildIdx);
+      expect(fatArm.includes('if [ "${FORCE_IMAGE_REBUILD:-}" = "true" ]; then')).toBe(true);
+      expect(CACHE_BUST_ARG_RE.test(fatArm)).toBe(true);
+      const slimIdx = b.text.indexOf('if [ -n "${SLIM_REQUIREMENTS_FILE:-}" ]');
+      const slim = b.text.slice(slimIdx);
+      const slimBuildIdx = slim.indexOf('docker buildx build');
+      expect(slimBuildIdx).toBeGreaterThan(0);
+      const slimArm = slim.slice(0, slimBuildIdx);
+      expect(slimArm.includes('if [ "${FORCE_IMAGE_REBUILD:-}" = "true" ]; then')).toBe(true);
+      expect(CACHE_BUST_ARG_RE.test(slimArm)).toBe(true);
+    }
+  });
+});
+
+// --- rules:changes trailing-** pin (#2039): a glob whose last segment is
+// exactly `**` matches ONE path segment under GitLab's fnmatch semantics,
+// not the subtree it reads as — two entries shipped that way and silently
+// skipped the gated jobs on subdirectory-only changes. The validator
+// keeps the class out of the pipeline; the matcher pins the semantics. ---
+describe('rules:changes trailing-** pin (#2039)', () => {
+  const CI_YML = path.join(ROOT, '.gitlab-ci.yml');
+  const ciText = fs.readFileSync(CI_YML, 'utf8');
+
+  test('no rules:changes entry ends in a bare ** segment', () => {
+    const findings = findTrailingDoubleStarGlobs(ciText, expandBraces);
+    expect(findings).toEqual([]);
+  });
+
+  test('the validator rejects the trap spelling and accepts the tree spelling', () => {
+    const oneJob = [
+      'job-a:',
+      '  rules:',
+      '    - if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""',
+      '      changes:',
+      '        - "components/x/**"',
+      '    - if: "$CI_COMMIT_BRANCH"'
+    ].join('\n');
+    const bad = findTrailingDoubleStarGlobs(oneJob, expandBraces);
+    expect(bad).toEqual([{ job: 'job-a', glob: 'components/x/**' }]);
+
+    const good = oneJob.replace('components/x/**', 'components/x/**/*');
+    expect(findTrailingDoubleStarGlobs(good, expandBraces)).toEqual([]);
+  });
+
+  test('the trap spelling provably misses a subdirectory file, the tree spelling matches it', () => {
+    const file = 'components/gov-chat-backend/__tests__/integration/api/arango.test.js';
+    expect(gitlabGlobMatches('components/gov-chat-backend/__tests__/integration/**/*', file)).toBe(true);
+    expect(gitlabGlobMatches('components/gov-chat-backend/__tests__/integration/**', file)).toBe(false);
+  });
+
+  test('the paths: spelling of changes is checked the same way', () => {
+    const withPaths = [
+      'job-b:',
+      '  rules:',
+      '    - if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""',
+      '      changes:',
+      '        paths:',
+      '          - "components/y/**"'
+    ].join('\n');
+    expect(findTrailingDoubleStarGlobs(withPaths, expandBraces)).toEqual([{ job: 'job-b', glob: 'components/y/**' }]);
+  });
+
+  test('workflow-level rules are covered too', () => {
+    const withWorkflow = [
+      'workflow:',
+      '  rules:',
+      '    - if: "$CI_PIPELINE_SOURCE == \\"schedule\\""',
+      '      changes:',
+      '        - "site/**"'
+    ].join('\n');
+    expect(findTrailingDoubleStarGlobs(withWorkflow, expandBraces)).toEqual([{ job: 'workflow', glob: 'site/**' }]);
+  });
+
+  test('non-changes settings with the same spelling are out of scope', () => {
+    // SAST_EXCLUDED_PATHS carries trailing-** globs under a different
+    // engine with different semantics — the validator must not flag it.
+    const excluded = ['sast_excluded_paths: ["**/*.spec.js", "vendor/**"]'].join('\n');
+    expect(findTrailingDoubleStarGlobs(excluded, expandBraces)).toEqual([]);
+  });
+});
+
+// --- the runner names the mock scheduler's reset door ------------------------
+// The pause specs (agent-pause-roundtrip.spec.js, item 6, and
+// agent-pause-newer-turn.spec.js) reset the venue's mock-scheduler calendar
+// through E2E_MOCK_SCHEDULER_URL — an unauthenticated http(s) ORIGIN the
+// RUNNER has to name; a missing variable reds both specs at setup. On the
+// default venue the runner forwards the operator-deployed Service itself.
+//
+// The block is exercised HERE, in a child bash, against a stub kubectl on
+// PATH and a throwaway TCP listener standing in for the forwarded Service.
+// The block's text — and the two lines it composes with, the NAMESPACE
+// assignment and the pre-flight's EXIT trap — are READ OUT OF THE SCRIPT,
+// so the test cannot drift from what the run executes.
+describe("the runner forwards the mock scheduler's reset door", () => {
+  const RUN_SCRIPT = path.join(ROOT, 'tests/e2e/run/run-local-e2e.sh');
+  const BLOCK_START = "# --- the mock scheduler's reset door";
+  const BLOCK_END = "# --- end of the mock scheduler's reset door";
+  const DEFAULT_VENUE = 'https://genieai-forge.local:4443';
+  const BLOCK_TIMEOUT_MS = 60000;
+
+  // The stub answers the two calls the block makes — the Service probe and
+  // the forward — in the shapes the block has to tell apart:
+  //   FAKE_KUBECTL_SVC_STATE=ok       the Service exists, its port is
+  //                                   FAKE_KUBECTL_SERVICE_PORT (8090 by
+  //                                   default: the component's own, NOT the
+  //                                   campaign venue's 4318 — the block must
+  //                                   READ the port, never assume one)
+  //   FAKE_KUBECTL_SVC_STATE=missing  the server answers NotFound
+  //   FAKE_KUBECTL_SVC_STATE=error    any OTHER failure (here: an
+  //                                   unreachable API server)
+  //   FAKE_KUBECTL_SVC_STATE=abort    the run is TERMed while the probe is
+  //                                   in flight (an interrupt, not a status)
+  //   FAKE_KUBECTL_FORWARD_MODE=listen    the forward accepts (the norm)
+  //   FAKE_KUBECTL_FORWARD_MODE=never    it never accepts (a broken forward)
+  //   FAKE_KUBECTL_FORWARD_MODE=die-once the first attempt dies at once (a
+  //                                       lost port race), the next accepts
+  //   FAKE_KUBECTL_FORWARD_MODE=survivor the forwarder IGNORES the kill, so
+  //                                       the cleanup has a survivor to report
+  // The forwarder carries the stub's log path in its argv, so a case (and
+  // the cleanup) finds it by that UNIQUE token — never by a pid, which a
+  // recycled process could answer for. Its stdio is detached from the
+  // harness pipes: a forwarder the block fails to kill must turn the case
+  // RED, never hold the pipes open and hang the run.
+  const STUB_KUBECTL = [
+    '#!/usr/bin/env bash',
+    'printf "%s\\n" "$*" >> "$FAKE_KUBECTL_LOG"',
+    'if [ "${1:-}" = "-n" ]; then shift 2; fi',
+    'case "${1:-}" in',
+    '  get)',
+    '    case "${FAKE_KUBECTL_SVC_STATE:-ok}" in',
+    '      ok) printf "%s" "${FAKE_KUBECTL_SERVICE_PORT-8090}"; exit 0 ;;',
+    '      missing) echo \'Error from server (NotFound): services "mock-scheduler" not found\' >&2; exit 1 ;;',
+    '      abort) kill -TERM "$HARNESS_PID"; sleep 2; exit 1 ;;',
+    "      *) echo 'The connection to the server 10.0.0.1:6443 was refused - did you specify the right host or port?' >&2; exit 1 ;;",
+    '    esac',
+    '    ;;',
+    '  port-forward)',
+    '    printf "forward %s\\n" "$3" >> "$FAKE_KUBECTL_LOG"',
+    '    port="${3%%:*}"',
+    '    if [ "${FAKE_KUBECTL_FORWARD_MODE:-listen}" = "never" ]; then',
+    '      exec node -e \'setInterval(() => {}, 60000)\' "$FAKE_KUBECTL_LOG" >/dev/null 2>&1',
+    '    fi',
+    '    if [ "${FAKE_KUBECTL_FORWARD_MODE:-listen}" = "survivor" ]; then',
+    '      exec node -e \'process.on("SIGTERM", () => {}); const net = require("net"); net.createServer((c) => c.end()).listen(Number(process.argv[1]), "127.0.0.1");\' "$port" "$FAKE_KUBECTL_LOG" >/dev/null 2>&1',
+    '    fi',
+    '    if [ "${FAKE_KUBECTL_FORWARD_MODE:-listen}" = "die-once" ] && [ ! -f "$FAKE_KUBECTL_DIED_ONCE" ]; then',
+    '      : > "$FAKE_KUBECTL_DIED_ONCE"',
+    '      echo "lost port race: bind: address already in use" >&2',
+    '      exit 1',
+    '    fi',
+    '    exec node -e \'const net = require("net"); net.createServer((c) => c.end()).listen(Number(process.argv[1]), "127.0.0.1");\' "$port" "$FAKE_KUBECTL_LOG" >/dev/null 2>&1',
+    '    ;;',
+    'esac',
+    'exit 1',
+    ''
+  ].join('\n');
+
+  // One unique token per case (the stub's log path): the afterEach sweep
+  // kills whatever still runs under it, so a case that ends early leaves
+  // nothing behind for the next one. SIGKILL, because a case deliberately
+  // runs a forwarder that ignores the kill.
+  const caseTokens = [];
+  // The hermetic PATH's tool targets, resolved once (see the case setup).
+  let toolPaths;
+
+  afterEach(() => {
+    for (const token of caseTokens.splice(0)) {
+      spawnSync('pkill', ['-9', '-f', token]);
+    }
+  });
+
+  const forwardersOf = (token) => {
+    const found = spawnSync('pgrep', ['-f', token], { encoding: 'utf8' });
+    if (found.status === 1) return [];
+    if (found.status !== 0) throw new Error(`pgrep failed: ${found.stderr}`);
+    return found.stdout.trim().split('\n').filter(Boolean);
+  };
+
+  // The forwarder dies ASYNCHRONOUSLY after the kill (the block never waits
+  // on it — an exit path must not hang), so its death is a CONDITION to wait
+  // for, bounded, never an instant assertion.
+  const noForwarderWithin = (token, budgetMs = 5000) => {
+    const deadline = Date.now() + budgetMs;
+    while (Date.now() < deadline) {
+      if (forwardersOf(token).length === 0) return true;
+      // 200 ms: a process death is not a 50 ms-scale event, and the poll
+      // cost is a pgrep spawn per tick.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+    return forwardersOf(token).length === 0;
+  };
+
+  // Read once: the runner does not change while the suite runs, and every
+  // assertion below slices the same text.
+  let scriptText;
+  const scriptOf = () => (scriptText ??= fs.readFileSync(RUN_SCRIPT, 'utf-8'));
+
+  const blockOf = () => {
+    const script = scriptOf();
+    const start = script.indexOf(BLOCK_START);
+    const end = script.indexOf(BLOCK_END);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return script.slice(start, end);
+  };
+
+  // The two lines OUTSIDE the block that it composes with, read from the
+  // script: the namespace the block addresses (assigned ABOVE the block)
+  // and the pre-flight's EXIT trap (BELOW it), which must keep calling the
+  // forwarder's stopper.
+  const lineOf = (re, what, from = 0) => {
+    const match = scriptOf().slice(from).match(re);
+    if (!match) throw new Error(`${what} not found in ${RUN_SCRIPT}`);
+    return match[0];
+  };
+  const NAMESPACE_LINE = () => lineOf(/^NAMESPACE=.*$/m, 'the NAMESPACE assignment');
+  const PREFLIGHT_TRAP_LINE = () =>
+    lineOf(
+      /^trap '[^']*stop_mock_scheduler_forward' EXIT$/m,
+      "the pre-flight's EXIT trap",
+      scriptOf().indexOf(BLOCK_END)
+    );
+
+  // The harness carries the SCRIPT's own lines, never a copy of them: the
+  // block, then whatever the case adds (the default readback, or the
+  // pre-flight trap plus a failing pre-flight).
+  const harnessOf = (block, { baseUrl = DEFAULT_VENUE, namespaceLine, tail } = {}) =>
+    [
+      'set -euo pipefail',
+      `DEFAULT_VENUE="${DEFAULT_VENUE}"`,
+      `BASE_URL="${baseUrl}"`,
+      // The stub's abort mode TERMs this shell: a signal that reaches the
+      // block from inside the Service probe.
+      'HARNESS_PID=$$',
+      'export HARNESS_PID',
+      namespaceLine,
+      block,
+      ...(tail || [
+        // The block's effect, read back: the exported value, or the literal
+        // <unset> when the block left the variable alone.
+        'printf \'E2E_MOCK_SCHEDULER_URL=%s\\n\' "${E2E_MOCK_SCHEDULER_URL-<unset>}"',
+        'exit 0'
+      ])
+    ].join('\n');
+
+  const runBlock = ({ env = {}, baseUrl = DEFAULT_VENUE, kubectlOnPath = true, tail } = {}) =>
+    withTree('e2e-mock-scheduler-', kubectlOnPath ? { 'bin/kubectl': STUB_KUBECTL } : {}, (root) => {
+      const stubDir = path.join(root, 'bin');
+      if (kubectlOnPath) fs.chmodSync(path.join(stubDir, 'kubectl'), 0o755);
+      const log = path.join(root, 'kubectl.log');
+      caseTokens.push(log);
+      // The block's scratch files land in a TMPDIR of this case's own, so
+      // what it leaves behind is a READ, not a guess.
+      const tmp = path.join(root, 'tmp');
+      fs.mkdirSync(tmp, { recursive: true });
+      // A HERMETIC PATH: the stub (when the case wants a kubectl at all)
+      // plus symlinks to exactly the externals the block uses — never the
+      // caller's PATH, or a real kubectl would decide the "kubectl absent"
+      // case and a missing tool would fail a case for the wrong reason.
+      const tools = path.join(root, 'tools');
+      fs.mkdirSync(tools, { recursive: true });
+      // Resolved once for the whole suite: the host's tools do not move
+      // between cases, and one `command -v` per tool per case added up.
+      toolPaths ??= Object.fromEntries(
+        ['bash', 'node', 'mktemp', 'grep', 'sed', 'sleep', 'rm'].map((tool) => {
+          const resolved = spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' });
+          expect(resolved.status).toBe(0);
+          return [tool, resolved.stdout.trim()];
+        })
+      );
+      for (const [tool, target] of Object.entries(toolPaths)) {
+        fs.symlinkSync(target, path.join(tools, tool));
+      }
+      // The ambient value must not decide these cases: only the case that
+      // PRESETS the variable supplies one.
+      const ambient = { ...process.env };
+      delete ambient.E2E_MOCK_SCHEDULER_URL;
+      const result = spawnSync(
+        'bash',
+        ['-c', harnessOf(blockOf(), { baseUrl, namespaceLine: NAMESPACE_LINE(), tail })],
+        {
+          encoding: 'utf8',
+          timeout: BLOCK_TIMEOUT_MS,
+          env: {
+            ...ambient,
+            PATH: `${kubectlOnPath ? `${stubDir}:` : ''}${tools}`,
+            TMPDIR: tmp,
+            FAKE_KUBECTL_LOG: log,
+            FAKE_KUBECTL_DIED_ONCE: path.join(root, 'died-once'),
+            FAKE_KUBECTL_SVC_STATE: 'ok',
+            FAKE_KUBECTL_FORWARD_MODE: 'listen',
+            // The case's own settings win over the defaults above.
+            ...env
+          }
+        }
+      );
+      const kubectlLog = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '';
+      // Read INSIDE the tree, before withTree removes it.
+      const tmpLeftovers = fs.readdirSync(tmp);
+      return { result, kubectlLog, token: log, tmpLeftovers };
+    });
+
+  // One parsed forward: the argv the block passed kubectl, split into the
+  // namespace it addressed and the <local>:<service> mapping it asked for.
+  const forwardOf = (kubectlLog) => {
+    const line = kubectlLog.split('\n').find((entry) => entry.includes('port-forward'));
+    expect(line).toBeDefined();
+    const namespace = line.trim().split(/\s+/)[1];
+    const [localPort, servicePort] = line.trim().split(/\s+/).pop().split(':');
+    return { namespace, localPort, servicePort };
+  };
+
+  test('the Service exists: the runner reads its port, forwards it on a free port and exports the origin', () => {
+    const { result, kubectlLog, token, tmpLeftovers } = runBlock();
+    expect(result.status).toBe(0);
+    // The port is READ from the cluster: the stub's Service answers 8090,
+    // and 8090 — not a hardcoded venue number — is what gets forwarded.
+    expect(kubectlLog).toContain('get svc mock-scheduler -o jsonpath={.spec.ports[0].port}');
+    const { namespace, localPort, servicePort } = forwardOf(kubectlLog);
+    expect(namespace).toBe('genieai');
+    expect(localPort).toMatch(/^\d+$/);
+    expect(servicePort).toBe('8090');
+    expect(result.stdout).toContain(`E2E_MOCK_SCHEDULER_URL=http://127.0.0.1:${localPort}`);
+    // The forwarder is the block's own child: it must not outlive the
+    // block's shell (the EXIT trap kills it) — and a kill that TOOK reports
+    // nothing.
+    expect(noForwarderWithin(token)).toBe(true);
+    expect(result.stderr).not.toContain('could not stop the mock-scheduler port-forward');
+    // Every scratch file the block made is gone too.
+    expect(tmpLeftovers).toEqual([]);
+  });
+
+  test('the Service is absent (NotFound): the variable stays unset and nothing is forwarded', () => {
+    const { result, kubectlLog } = runBlock({ env: { FAKE_KUBECTL_SVC_STATE: 'missing' } });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('E2E_MOCK_SCHEDULER_URL=<unset>');
+    expect(kubectlLog).toContain('get svc mock-scheduler');
+    expect(kubectlLog).not.toContain('port-forward');
+  });
+
+  test('any OTHER kubectl failure is loud: the run aborts with kubectl’s own error', () => {
+    const { result, kubectlLog } = runBlock({ env: { FAKE_KUBECTL_SVC_STATE: 'error' } });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('svc/mock-scheduler');
+    expect(result.stderr).toContain('namespace genieai');
+    expect(result.stderr).toContain('The connection to the server 10.0.0.1:6443 was refused');
+    expect(kubectlLog).not.toContain('port-forward');
+  });
+
+  test('a Service that exposes no port is loud too', () => {
+    const { result } = runBlock({ env: { FAKE_KUBECTL_SERVICE_PORT: '' } });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('exposes no port to forward');
+    expect(result.stderr).toContain('namespace genieai');
+  });
+
+  test('an operator-provided origin is never overridden and starts no forwarder', () => {
+    const { result, kubectlLog } = runBlock({ env: { E2E_MOCK_SCHEDULER_URL: 'http://127.0.0.1:18090' } });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('E2E_MOCK_SCHEDULER_URL=http://127.0.0.1:18090');
+    // Not even the Service probe runs: the first condition short-circuits.
+    expect(kubectlLog).toBe('');
+  });
+
+  test('a non-default venue gets no forward: only the default venue’s Service is this run’s to touch', () => {
+    const { result, kubectlLog } = runBlock({ baseUrl: 'https://genieai.local:4443' });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('E2E_MOCK_SCHEDULER_URL=<unset>');
+    expect(kubectlLog).toBe('');
+  });
+
+  test('no kubectl on PATH: no forward, the variable stays unset, and the cause is named', () => {
+    const { result, kubectlLog } = runBlock({ kubectlOnPath: false });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('E2E_MOCK_SCHEDULER_URL=<unset>');
+    expect(kubectlLog).toBe('');
+    // Not an abort, but not the SILENT path a NotFound Service takes
+    // either: the pause specs red at setup over the unset variable, so the
+    // runner names that here, once, on stderr.
+    expect(result.stderr).toContain('kubectl is not installed');
+    expect(result.stderr).toContain('namespace genieai');
+    expect(result.stderr).toContain('E2E_MOCK_SCHEDULER_URL stays unset');
+    expect(result.stderr).toContain('agent-pause specs will red at setup');
+  });
+
+  test('an interrupt inside the Service probe leaves its scratch file behind nowhere', () => {
+    // The probe's stderr file is created BEFORE kubectl runs, so an abort
+    // in the middle of that call — the slow or unreachable API server the
+    // block exists to diagnose — must not ghost it in TMPDIR. The stub
+    // TERMs the harness while the probe is in flight; the EXIT trap owns
+    // the file either way.
+    const { result, tmpLeftovers } = runBlock({ env: { FAKE_KUBECTL_SVC_STATE: 'abort' } });
+    // Killed by the signal, not by an exit: the trap ran on bash's way out.
+    expect(result.signal).toBe('SIGTERM');
+    expect(tmpLeftovers).toEqual([]);
+  });
+
+  test('a forwarder that survives the kill is REPORTED, never left silent', () => {
+    const { result } = runBlock({ env: { FAKE_KUBECTL_FORWARD_MODE: 'survivor' } });
+    // The run itself is not failed by a cleanup race — but the cleanup names
+    // exactly what it could not remove (tests/e2e/CLAUDE.md), so a bound
+    // loopback port and an open cluster connection are never a surprise.
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('could not stop the mock-scheduler port-forward');
+    expect(result.stderr).toContain('may stay bound and the cluster connection stays open');
+  });
+
+  test('a non-default namespace is carried into the probe AND the forward', () => {
+    const { result, kubectlLog } = runBlock({ env: { E2E_NAMESPACE: 'campaign-venue' } });
+    expect(result.status).toBe(0);
+    expect(kubectlLog).toContain('-n campaign-venue get svc mock-scheduler');
+    expect(forwardOf(kubectlLog).namespace).toBe('campaign-venue');
+  });
+
+  test('a forward that dies at once (a lost port race) is retried, bounded', () => {
+    const { result, kubectlLog } = runBlock({ env: { FAKE_KUBECTL_FORWARD_MODE: 'die-once' } });
+    expect(result.status).toBe(0);
+    const attempts = kubectlLog.split('\n').filter((line) => line.includes('port-forward'));
+    expect(attempts).toHaveLength(2);
+    expect(result.stderr).toContain('lost port race');
+    expect(result.stdout).toMatch(/E2E_MOCK_SCHEDULER_URL=http:\/\/127\.0\.0\.1:\d+/);
+  });
+
+  test(
+    'a forward that never accepts: the runner fails loudly and leaves no forwarder',
+    () => {
+      const { result, token } = runBlock({
+        env: { FAKE_KUBECTL_FORWARD_MODE: 'never', E2E_MOCK_SCHEDULER_READY_TIMEOUT: '2' }
+      });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('svc/mock-scheduler');
+      expect(result.stderr).toContain('namespace genieai');
+      expect(result.stderr).toContain('port 8090');
+      expect(result.stderr).toContain('within 2s');
+      expect(noForwarderWithin(token)).toBe(true);
+    },
+    BLOCK_TIMEOUT_MS
+  );
+
+  test('the pre-flight’s EXIT trap still kills the forwarder (a failing pre-flight leaves nothing behind)', () => {
+    // The trap line sits OUTSIDE the block, and it is the one that composes
+    // the stopper into the scratch-file cleanup: an edit back to
+    // `trap 'rm -f …' EXIT` would leak the forwarder while every case above
+    // stayed green. So the case runs the block PLUS that line, exactly as
+    // the script does, against a pre-flight that fails.
+    const { result, token } = runBlock({
+      tail: [
+        PREFLIGHT_TRAP_LINE(),
+        'E2E_VENUE_BUILD_FILE="$(mktemp)"',
+        'echo "BUILD_FILE=$E2E_VENUE_BUILD_FILE"',
+        'exit 7'
+      ]
+    });
+    expect(result.status).toBe(7);
+    const buildFile = result.stdout.match(/^BUILD_FILE=(.*)$/m)[1];
+    // Both halves of the composed trap ran: the scratch file is gone AND
+    // the forwarder is dead.
+    expect(fs.existsSync(buildFile)).toBe(false);
+    expect(noForwarderWithin(token)).toBe(true);
+  });
+});
 // The gate's own triggers: every file it READS must be covered by one of
 // the job's trigger globs. A read that no trigger covers is a hole: the MR
 // that changes that file never runs the gate, and the break surfaces only
@@ -5230,7 +5890,10 @@ describe('the config:validate job triggers on every file the gate reads', () => 
 const GATE_OWNING_FILES = [
   'components/shared/eslint-rules-base.js',
   'components/gov-chat-frontend/scripts/validate-config-schema.js',
-  '.husky/pre-commit'
+  '.husky/pre-commit',
+  // The agent-path manifest is an INPUT to the gate: the suite pins the
+  // package list it declares, so a manifest-only edit must run the gate.
+  'scripts/ci/agent-path-packages.json'
 ];
 
 // The gate's reads, taken from the suite's own source: `repo('...')` and

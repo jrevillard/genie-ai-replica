@@ -53,11 +53,24 @@ Future<Uint8List> chatbotConfigBytesWithButtons(
   return Uint8List.fromList(utf8.encode(jsonEncode(config)));
 }
 
+/// The SSE wire shape the stream-driven suites replay: one `data:` frame
+/// per entry, the exact production framing (the pause and save suites'
+/// private `frames`/`_frames` helpers are this shape).
+Uint8List sseFrames(List<Map<String, dynamic>> events) => Uint8List.fromList(
+  utf8.encode(events.map((e) => 'data: ${jsonEncode(e)}\n\n').join()),
+);
+
 /// The phone-sized surface the Quick Help layout tests mount on (360×
 /// 740 logical): at the desktop-sized default the tiles are wide
 /// enough to hide the defects the suites report.
-void usePhoneSurface(WidgetTester tester) {
-  tester.view.physicalSize = const Size(360, 740);
+void usePhoneSurface(WidgetTester tester) =>
+    useSurface(tester, const Size(360, 740));
+
+/// Sets an arbitrary logical surface for a widget test, with the view
+/// reset torn down: the one home for the physicalSize/devicePixelRatio/
+/// reset triple. [usePhoneSurface] is the Quick Help layout shorthand.
+void useSurface(WidgetTester tester, Size logicalSize) {
+  tester.view.physicalSize = logicalSize;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 }
@@ -129,14 +142,22 @@ void resetChatbotTestState() {
 
 /// The chatbot widget the harness mounts. Its constructor's arguments
 /// live HERE, so a change to [ChatBotComponent]'s constructor lands
-/// once, not once per test file.
-Widget chatBotUnderTest(GlobalKey<ChatBotComponentState>? key) =>
-    ChatBotComponent(
-      key: key,
-      userId: 'user-1',
-      onRefreshSidebar: () {},
-      onRelatedDocumentsUpdate: (_) {},
-    );
+/// once, not once per test file. The optional streaming pair turns the
+/// send path to the production streaming shape (the test's mock answers
+/// both the generated API calls and the streaming sends).
+Widget chatBotUnderTest(
+  GlobalKey<ChatBotComponentState>? key, {
+  http.Client? httpClient,
+  String? streamBaseUrl,
+  Function(List<dynamic>)? onRelatedDocumentsUpdate,
+}) => ChatBotComponent(
+  key: key,
+  userId: 'user-1',
+  onRefreshSidebar: () {},
+  onRelatedDocumentsUpdate: onRelatedDocumentsUpdate ?? (_) {},
+  httpClient: httpClient,
+  streamBaseUrl: streamBaseUrl,
+);
 
 /// The mocked API overrides every widget-test mount shares: both
 /// generated API clients answer through the test's mock HTTP client.
@@ -167,6 +188,9 @@ Future<void> pumpChatBot(
   ThemeData? theme,
   QueriesApi? queriesApi,
   bool settle = true,
+  http.Client? httpClient,
+  String? streamBaseUrl,
+  Function(List<dynamic>)? onRelatedDocumentsUpdate,
 }) async {
   final homeWith = buildHome ?? (chatbot) => Scaffold(body: chatbot);
   await tester.pumpWidget(
@@ -177,7 +201,14 @@ Future<void> pumpChatBot(
           queriesApiProvider.overrideWithValue(queriesApi),
       ],
       child: testAppShell(
-        () => homeWith(chatBotUnderTest(chatKey)),
+        () => homeWith(
+          chatBotUnderTest(
+            chatKey,
+            httpClient: httpClient,
+            streamBaseUrl: streamBaseUrl,
+            onRelatedDocumentsUpdate: onRelatedDocumentsUpdate,
+          ),
+        ),
         supportedLocales: supportedLocales,
         theme: theme,
       ),

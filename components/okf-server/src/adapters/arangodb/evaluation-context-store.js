@@ -7,8 +7,8 @@ const { PORT_MEMBERS } = require('../../ports/evaluation-context-store');
 // SPDX-License-Identifier: Apache-2.0
 //
 // The ArangoDB evaluation-context-store adapter (MR 4k of the hexagonal
-// carry-over, #2711) — the queries moved VERBATIM from the wiring that the
-// barrel's evaluationContextService() now composes; the through-shim suites
+// carry-over, #2711) — the queries moved VERBATIM from
+// services/evaluation-context-service.js; the through-shim suites
 // sequence mockDb.query responses by call order, so the op ORDER is part
 // of the contract. CLASSIFICATION RULE: absence is a RETURNED null (the
 // strict document read, classified by the canonical isArangoNotFound —
@@ -17,35 +17,35 @@ const { PORT_MEMBERS } = require('../../ports/evaluation-context-store');
 // with the cause attached (the version-store convention) — the domain
 // maps it to 409 CONTEXT_MODIFIED; everything else THROWS.
 
-const { isArangoConflict, createCollectionIfAbsent, fetchDocOrNull } = require('./absence');
+const { isArangoConflict, isArangoNotFound } = require('./absence');
 
 const COLLECTION = 'okf_evaluation_contexts';
 
 function createEvaluationContextStore({ getDb }) {
-  let _ensured = false;
-  async function ensureCollection(db) {
-    // Once per process: the listing inside createCollectionIfAbsent is not
-    // free, and every read on this store would pay it.
-    if (!_ensured) {
-      await createCollectionIfAbsent(db, COLLECTION);
-      _ensured = true;
-    }
-    return db.collection(COLLECTION);
-  }
-
+  // No runtime DDL (#2457): the migrate tier is the collection's only
+  // creator, and the boot schema gate (db/collections.js) refuses a
+  // misprovisioned deployment by name. The serving credential holds no
+  // DDL rights, so an ensure here would fail at request time instead.
   async function saveDoc(doc) {
     const db = await getDb();
-    const col = await ensureCollection(db);
+    const col = db.collection(COLLECTION);
     await col.save(doc);
   }
 
   async function getDoc(id) {
     const db = await getDb();
-    await ensureCollection(db);
-    // The canonical absence classifier (the ./absence twin rule): a miss
-    // answers null and the domain throws CONTEXT_NOT_FOUND; a real fault
-    // still throws.
-    return fetchDocOrNull(db, COLLECTION, id);
+    const col = db.collection(COLLECTION);
+    try {
+      return await col.document(id);
+    } catch (err) {
+      // The canonical absence classifier (the ./absence twin rule): a
+      // miss answers null and the domain throws CONTEXT_NOT_FOUND; a real
+      // fault still throws.
+      if (isArangoNotFound(err)) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   async function replaceDoc(id, doc) {
@@ -71,7 +71,6 @@ function createEvaluationContextStore({ getDb }) {
 
   async function listDocs() {
     const db = await getDb();
-    await ensureCollection(db);
     // `@@collection` is a COLLECTION-NAME bind parameter: the engine reads its
     // value under the key `@collection` — the sigil stays in the key. The key
     // `collection` leaves the placeholder empty and the engine refuses the

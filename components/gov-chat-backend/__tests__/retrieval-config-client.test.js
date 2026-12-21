@@ -261,6 +261,11 @@ describe('retrieval-config-client (Story 1.1)', () => {
 
     expect(degraded.config.mode).toBe('hybrid');
     expect(degraded.source).toBe('bff-last-known-good');
+    // The copy carries the deployment's OWN mode: the one unreadable
+    // posture that still names the deployment's corpus (#2544). The plain
+    // legacy default — the client's own mode — is not one.
+    expect(client.isPostureUnknown(degraded)).toBe(true);
+    expect(client.isLastKnownGood(degraded)).toBe(true);
   });
 
   it('a last-known-good BEYOND the trust horizon degrades to the legacy default', async () => {
@@ -278,6 +283,10 @@ describe('retrieval-config-client (Story 1.1)', () => {
     expect(degraded.config.mode).toBe('legacy');
     expect(degraded.source).toBe('bff-fail-closed-default');
     expect(degraded.engaged).toBe(false);
+    // The plain legacy default carries the CLIENT's own mode: unreadable,
+    // and NOT the deployment's — the shape that names no corpus (#2544).
+    expect(client.isPostureUnknown(degraded)).toBe(true);
+    expect(client.isLastKnownGood(degraded)).toBe(false);
   });
 
   it('a mode outside the vocabulary the response declares degrades to the legacy default', async () => {

@@ -170,10 +170,10 @@ describe('RagasGuideDialog', () => {
   });
 
   // The review's finding: the guide's "it cannot lie" assertions guarded the
-  // ENGLISH copy only, so the other 13 locales could drift back into
-  // contradicting the code with nothing catching it — and three of them DID
-  // (man.js carried an invented Latin pseudo-language, es/id/man shipped
-  // English cells). These checks are locale-INDEPENDENT, so they hold for
+  // ENGLISH copy only, so the other 11 locales could drift back into
+  // contradicting the code with nothing catching it — and some of them DID
+  // (es and id shipped English cells; the since-removed man.js carried an
+  // invented Latin pseudo-language). These checks are locale-INDEPENDENT, so they hold for
   // languages this file cannot read.
   const localeData = (locale) => require(`@/i18n/locales/${locale}.js`).default;
   const guideValue = (data, path) =>
@@ -192,9 +192,7 @@ describe('RagasGuideDialog', () => {
     es: [],
     fr: [],
     id: [],
-    man: [],
     pt: [],
-    st: [],
     sw: []
   };
 

@@ -16,6 +16,11 @@
 /// The marker chatqna puts on an OKF-sourced citation.
 const String okfConceptSource = 'okf-concept';
 
+/// The marker the agent service's projection puts on a web-sourced citation
+/// (capabilities/citations.py — the BFF forwards it verbatim; the url is the
+/// identity: document_id IS the url).
+const String webSource = 'web';
+
 String? _pick(Map doc, List<String> keys) {
   for (final key in keys) {
     final value = doc[key];
@@ -38,9 +43,15 @@ bool isOkfConceptSource(Map? doc) {
   return _pick(doc, const ['concept_id', 'conceptId']) != null;
 }
 
-/// Whether a citation may render the browse affordance — a WORKING
-/// okf-concept row WITH repo identity. A pre-CAP-1 row (no repo_id) or a
-/// legacy document gets no affordance anywhere, so an entry is never dead.
+/// Whether a citation is a WEB result (a web_search tool hit the BFF
+/// projects with the url as its identity).
+bool isWebSource(Map doc) => doc['source'] == webSource;
+
+/// Whether a citation row carries the BROWSE identity — a WORKING
+/// okf-concept row WITH repo identity. A row that names a concept but lost
+/// its repository (a pre-CAP-1 row) carries no identity HERE: the shared
+/// opener resolves its repository live (okf_citation_open.dart), and a
+/// legacy document is never browsable.
 bool canBrowseSource(Map? doc) {
   if (doc == null || doc.isEmpty) return false;
   if (!isOkfConceptSource(doc)) return false;
@@ -60,16 +71,26 @@ String? citationConceptId(Map doc) =>
 String? sourceTitle(Map doc) =>
     _pick(doc, const ['document_name', 'document_id', 'title']);
 
+/// The bundle version a citation row carries — the CAP-1 identity the
+/// pinned concept read (?bundle_version=) replays. Null on rows that
+/// predate the trio or lost it in mapping.
+String? citationBundleVersion(Map doc) =>
+    _pick(doc, const ['bundle_version', 'bundleVersion']);
+
 /// The badge of a citation row: {label, tone}.
 ///
 /// An OKF concept has no file extension and no size — the extension
 /// fallback would render the first characters of its name ("HADI" for
 /// "hadith nawawi 36"). The badge names the FAMILY instead (web parity:
-/// OKF/accent). Documents badge by their extension, upper-cased; an
-/// extensionless document gets a generic FILE badge.
+/// OKF/accent). A web citation names its own medium (web parity: WEB/info).
+/// Documents badge by their extension, upper-cased; an extensionless
+/// document gets a generic FILE badge.
 ({String label, String tone}) sourceBadge(Map doc) {
   if (isOkfConceptSource(doc)) {
     return (label: 'OKF', tone: 'accent');
+  }
+  if (isWebSource(doc)) {
+    return (label: 'WEB', tone: 'info');
   }
   final name = sourceTitle(doc) ?? '';
   final dot = name.lastIndexOf('.');

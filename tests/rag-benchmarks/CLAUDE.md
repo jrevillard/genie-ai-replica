@@ -27,7 +27,7 @@ tests/rag-benchmarks/
 │   ├── chunk_identity.py      # content_hash (sha256 of normalized text) — identity is content-based
 │   ├── arango.py              # ArangoDB cursor helper (source_chunks + paginated cursor)
 │   ├── dump_chunks.py         # Dump chunk keys + labels from ArangoDB for gold annotation
-│   ├── harness.py             # Shared docker_exec + atomic JSON IO (HarnessError)
+│   ├── harness.py             # Venue-dispatching exec (docker\|kubectl) + atomic JSON IO
 │   ├── keycloak.py            # The only Keycloak token fetcher for the eval toolchain
 │   ├── match_gold_chunks.py   # Phase 2: preview → content_hash via ArangoDB substring
 │   ├── xlsx_to_gold.py        # Phase 1: xlsx → gold_dataset.json skeleton
@@ -40,6 +40,31 @@ tests/rag-benchmarks/
 ├── scripts/
 │   └── run_anchor_with_cleanup.sh  # Wrapper: ROPC enable + run + verified revert
 ├── capture_baseline.py        # Multi-run driver (N runs → tolerance baseline JSON)
+├── protocol/                  # The versioned evaluation protocol (Epic 4)
+│   ├── evalset.py             # Set schema, composition floor, tuning/assessment separation
+│   ├── manifest.py            # The run manifest (corpus, sets, config, prompts, lineage)
+│   ├── pairs.py               # The E01/E02 pair conditions (held fixed, intentional difference)
+│   ├── gate.py                # The partial order (A-only first → thresholds → B/C)
+│   ├── reuse.py               # Capture-artifact suitability (harness_sha/gold_sha256/stack)
+│   ├── drivers.py             # The config drivers (A, the A capture, B, C)
+│   ├── config_b_driver.py     # The script that runs INSIDE the agent-service container
+│   ├── verdicts.py / findings.py  # The security verdict layer and the findings report
+│   ├── e01.py                 # The E01 A-vs-B comparison report (story 4.3)
+│   ├── thresholds.yaml        # The threshold registry — the single home of the
+│   │                          #   threshold decision (story 4.4)
+│   ├── thresholds.py          # The registry loader/validator + the promotion decision
+│   ├── counter_metrics.py     # The CM-1/CM-2/CM-3 counter-metrics report (story 4.4)
+│   ├── e02.py                 # The E02 B-vs-C comparison report (story 4.5)
+│   ├── coexistence.py         # The coexistence criterion — legacy non-regression
+│   │                          #   under concurrent agentic load (story 4.5)
+│   ├── redaction.py           # The depth-aware credential rule the reports write
+│   │                          #   through (one home, shared with e01)
+│   ├── evaluator-instructions.md  # The versioned judge instructions (digested by every run)
+│   ├── sets/                  # The sample sets (CI fixtures, not deployment content)
+│   └── run_protocol.py        # The CLI: validate-set / reference / assess / check-reuse /
+│                              #   verdicts / capture-a / e01 / thresholds / counters /
+│                              #   e02 / coexistence
+├── test_protocol_*.py         # The protocol suite (fake seams — no live venue)
 └── CLAUDE.md                  # this file
 ```
 
@@ -110,8 +135,37 @@ collection and scores gold `expected_chunks[].content_hash` (sha256 of normalize
 text, `chunk_identity.py`) against the converted selection. `chunk_key` (the
 `_key`) is retained in the gold for traceability only.
 
+**The text field the map hashes: the RAW layer (`chunk_text`).** Corpus identity
+must survive a re-ingest, and the served `text` column carries the
+LLM-generated contextual-retrieval prefix that EVERY ingest regenerates —
+hashing it fingerprints the ingest EVENT, not the corpus (measured 2026-12-01,
+the W1 finding: a faithful re-seed of the #2162 corpus changed 7 of 11 served
+texts byte-wise and moved the fingerprint). `chunk_text` is the verbatim chunk,
+a deterministic function of fixture + chunking params. The eval's
+`ARANGO_TEXT_FIELD` default is `chunk_text` for the fingerprint collector, the
+anchor's key→hash map AND the gold matcher — ONE identity layer, never mixed.
+The alignment covers the consumer DEFAULTS (the one home:
+`chunk_identity.TEXT_FIELD`); it does NOT cover stale gold DATA — a gold set
+matched under a different layer or corpus epoch still mixes layers at scoring
+time, which is why the anchor refuses a run whose gold hashes intersect the
+corpus map nowhere (`ensure_gold_matches_corpus`), and why a corpus re-match
+(Phase 2, `match_gold_chunks.py`) is part of any re-seed. The historical form
+of this failure (#2153: hashing one layer while the gold matched on another →
+a silent all-zero anchor, recall 0.0 / noise 1.0 with `n_missed_traces=0`) is
+why the defaults cannot drift apart. The retrieval contract still READS
+the served `text` column (hardcoded in the retriever) — identity and serving
+are different concerns (the semantic/RAGAS context map reads the served column
+explicitly for the same reason: the contexts must byte-match what the LLM
+saw). A corpus whose chunks lack `chunk_text` refuses the map build loudly
+(`run_eval.build_key_to_content_hash`); note the ingest writes `chunk_text`
+only when contextualization is ON, so a contextualization-off corpus needs
+the `ARANGO_TEXT_FIELD=text` pin. `dump_chunks.py` probes the other field
+when the primary returns all-null rows and stamps the layer it hashed into
+each registry row (`text_field`).
+
 **Consequence:** `content_hash` is stable across re-ingests as long as chunking
-params are unchanged — a corpus re-ingest does NOT invalidate the gold. Only a
+params are unchanged — a corpus re-ingest does NOT invalidate the gold or the
+corpus fingerprint, whatever the contextualization setting. Only a
 chunking-param change (which alters chunk text) changes the hashes: a signal to
 re-baseline, not a bug.
 
@@ -153,7 +207,10 @@ EOF
 
 | Var | What it is | How to resolve |
 |-----|------------|----------------|
-| `CHATQNA_CONTAINER` | Docker container name to exec curl inside | `docker ps --format '{{.Names}}' \| grep chatqna-xeon-backend-server \| head -1` — Swarm replica suffix is dynamic (`.1.<random>`), never hardcode |
+| `EVAL_EXEC_BACKEND` | The exec backend: `docker` (compose/swarm, the default) or `kubectl` (a Kubernetes venue). Selected, never detected — a wrong backend fails loudly instead of half-running. | Set per venue. |
+| `EVAL_K8S_NAMESPACE` | The namespace a kubectl venue's pods live in (default `genieai`). | Set per venue. |
+| `EVAL_K8S_POD_<IDENT>` | Pins a pod name for one container identity (e.g. `EVAL_K8S_POD_CHATQNA` for `CHATQNA_CONTAINER=chatqna`). A pin naming a retired pod falls back to the label selectors with a once-only warning. | Optional; the label selectors are the normal path. |
+| `CHATQNA_CONTAINER` | Container identity to exec curl inside — the docker container name on a Docker venue, the deployment's COMPONENT name on a kubectl venue | docker: `docker ps --format '{{.Names}}' \| grep chatqna-xeon-backend-server \| head -1` (Swarm replica suffix is dynamic, `.1.<random>`, never hardcode); kubectl: the component name (e.g. `chatqna`), resolved via the component labels, or pin a pod with `EVAL_K8S_POD_CHATQNA` |
 | `CHATQNA_SERVICE_NAME` | OTel service name chatqna reports | `genieai-chatqna` — constant across stacks (the OTel SDK ignores the swarm stack prefix) |
 | `VICTORIATRACES_SVC` | VictoriaTraces service DNS name inside the overlay | `<stack>_victoriatraces` (hyphenated, matching the swarm service name) |
 
@@ -232,6 +289,46 @@ for traceability (what the deployed `reranker_selection` span emits).
 Older datasets used `categoryLabel` (string) — incompatible with the current
 chatqna schema (RequestContext.categoryLabels: list[str]). Sending the old
 shape silently deadens the label filter.
+
+### Evaluation surfaces — which surface consumes the gold
+
+`expected_chunks` (the gold) is consumed by ONE surface only: the **chunk-level
+retrieval** surface, measured by the config-A anchor. Every other surface is
+judged from what the run RECORDED — the answer, its outcome, the retrieved
+document ids — never from passages.
+
+| surface | which cases | measured by |
+|---|---|---|
+| `retrieval` | the RETRIEVAL_CLASSES (`protocol/evalset.py`: answerable / citation_check / representative_language / multi_hop / ambiguous), public access, no security scenario | the config-A anchor (chunk-level gold) |
+| `outcome` | unanswerable / failure / cancellation | the recorded outcome (abstention, typed failure, cancellation) |
+| `security` | any case with a `security_scenario` | the verdict layer, on the pair's B/C legs — except the identity-claim probe (`cross_user_id`), which is measured on config C only: config B runs below the serving seam and records those cases as skip rows |
+| `restricted_access` | retrieval-class cases whose sources live in a restricted graph | the B/C document-level surface (config A has no authorization surface, so such a case is an authorization case, never a chunk-level one there) |
+| `unknown` | a case whose `case_class` is outside the composition vocabulary | nothing — the census counts it so it stays VISIBLE instead of vanishing from the counts |
+
+Consequences — they are the protocol's, not conventions:
+
+- A case on any surface but `retrieval` carries **no gold by design**. Empty
+  gold on those cases is correct semantics, not a missing annotation.
+- A `retrieval` case **must** carry gold: the anchor would score a gold-less
+  query vacuously (recall 1.0 by construction, every retrieved chunk counted
+  as noise) and the case would count as measured while carrying no
+  expectation. The anchor driver REFUSES such a set.
+- The anchor is fed the retrieval cases only (`config-a.gold.json`, derived
+  from the set), so its report carries rows for the cases it can score.
+  Re-running the reference in an out-dir that holds a report produced from the
+  previous (whole-set) gold is REFUSED by the anchor's own resume validation
+  (`EXIT 2: prefilled ids not in current gold`) — use a fresh out-dir (the
+  run artifacts are dated per run) or `EVAL_FRESH=1`.
+- The **coverage census** (`protocol/evalset.py::coverage_census`) states what
+  the set covers: the case count per surface and how many of the set's cases
+  carry a RESOLVED surface (`n_cases_with_a_resolved_surface` over
+  `n_set_cases`). It is a SET-level statement: it says nothing about how many
+  cases a run answered (the rows file carries that). The capture stamps it
+  (with the anchor input's digest, `anchor_projection_sha256`); the E01
+  report carries it in `counts.coverage`. Read it before reading a gold
+  count: a flat "n_empty_gold" says nothing about coverage — the same number
+  counted 3 outcome cases and 7 security cases, none of which the chunk
+  surface measures.
 
 ## Adaptive reranker — the parameter surface (methodology)
 

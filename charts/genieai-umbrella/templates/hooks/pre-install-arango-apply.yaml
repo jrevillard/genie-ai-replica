@@ -1,0 +1,135 @@
+{{- $global := .Values.global | default dict -}}
+{{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
+{{- if ($dataArangodb.enabled | default false) -}}
+{{- /*
+The ArangoDB bootstrap-apply hook (#3052): the two hook resources that
+apply the ArangoDeployment CR BEFORE the release manifest lands.
+
+WHY IT EXISTS — the deadlock this breaks, from Helm's own mechanics:
+pre-install hooks run before the release resources, and the
+ArangoDeployment CR is a release resource — so nothing in a pre-install
+hook could reach ArangoDB: on a fresh install the waitForArango probe
+of any hook needing the database would wait 600s on a Service that is
+never created until the hooks themselves complete. Post-phase hooks are
+no answer either: they run only after `--wait`, which waits on the very
+workloads the missing per-service users keep in CrashLoopBackOff —
+chart 0.2.271's deadlock (401 until the HelmRelease timeout). The fix
+is to apply the CR early, in the hook phase itself: the operator (a
+cluster bootstrap prerequisite, NOT a chart dependency) then reconciles
+it while the migrate chain — db-migrations (weight 5), run-store
+(6), provision-service-users (7) — runs pre-phase behind this hook,
+waitForArango covering the reconcile and the image pull.
+
+The CR is applied from the SAME rendered bytes the main manifest
+carries (the _arango-deployment-manifest.tpl helper) — one source, no
+drift. It STAYS a main-manifest resource: on the first upgrade to this
+chart the CR is both hook-applied and manifest-applied, and because the
+content is identical there is no three-way-merge surprise and no prune
+hazard — moving it into the hooks wholesale WOULD have pruned it (and
+the database with it) on exactly that upgrade.
+
+`kubectl apply` is client-side and idempotent: on an existing
+deployment it patches only what the rendered values changed (no-op on
+the common path), on a fresh install it creates the CR the operator
+then acts on.
+
+Weights: the ConfigMap (-4) is created before the Job (-3) consumes it;
+both run after the dep-check Job (-5), whose verdict this hook does not
+need — the ordering only keeps the pre-phase hooks' numeric story
+readable (dependency checks < data-tier bootstrap < migrate chain).
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "genieai-common.fullname" . }}-arango-bootstrap
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "arango-bootstrap") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-4"
+    "helm.sh/hook-delete-policy": before-hook-creation
+data:
+  arangodb-deployment.yaml: |
+    {{- include "genieai-umbrella.arangoDeploymentManifest" . | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "genieai-common.fullname" . }}-arango-bootstrap
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "arango-bootstrap") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-3"
+    # hook-succeeded: the same cleanup contract as the three migrate
+    # Jobs — a completed apply must not linger in the namespace
+    # (#3052 review round 1).
+    "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
+spec:
+  backoffLimit: 1
+  template:
+    metadata:
+      labels:
+        {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "arango-bootstrap") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "genieai-common.fullname" . }}-dep-check
+      # The SA token MUST be mounted (the default): `kubectl apply` talks
+      # to the API server with it — this is the one pre-phase hook whose
+      # whole job is an API write.
+      {{- with $global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        runAsUser: 65534
+      volumes:
+        - name: manifest
+          configMap:
+            name: {{ include "genieai-common.fullname" . }}-arango-bootstrap
+        - name: tools
+          emptyDir: {}
+      initContainers:
+        {{- include "genieai-umbrella.toolsInitContainer" . | nindent 8 }}
+      containers:
+        - name: arango-apply
+          image: "{{ $global.toolingImageRegistry | default "docker.io" }}/alpine:3.20"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            # Same hardening as the sibling kubectl runner
+            # (pre-upgrade-clusterprofile-detect): kubectl with the
+            # in-cluster config writes nothing to disk (#3052 review
+            # round 1).
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PATH
+              # Prepend /tools/bin so the checksummed kubectl the init
+              # container downloaded is the kubectl this container runs.
+              value: /tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          volumeMounts:
+            - name: manifest
+              mountPath: /manifest
+              readOnly: true
+            - name: tools
+              mountPath: /tools
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              # The apply IS the hook's verdict: one API write against the
+              # CRD the operator owns (a missing CRD is a missing
+              # prerequisite — fail with kubectl's named error, never a
+              # retry that papers over it).
+              kubectl apply -f /manifest/arangodb-deployment.yaml
+{{- end -}}

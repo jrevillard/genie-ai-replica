@@ -1,0 +1,15 @@
+# The deep-agents runtime's dependency SOURCE — the compile input of
+# requirements-deep-agents.txt.
+#
+# The base tree is INCLUDED (-r), never re-declared: the variant's lock
+# therefore carries the base's pins UNCHANGED, and the base image's weight
+# stays exactly what it is (deepagents does NOT enter requirements.txt —
+# the dep lands in a per-variant lock, the same ruling the pydantic-ai
+# variant carries).
+#
+# The pin is EXACT and it lives in two places on purpose: here (the compile
+# input) and in pyproject.toml's [runtime-deep-agents] extra (the pip extra
+# a local install uses). Both name the same version; the lock gate
+# (verify:agent-service-lock) fails when they drift apart.
+-r requirements.txt
+deepagents==0.7.44

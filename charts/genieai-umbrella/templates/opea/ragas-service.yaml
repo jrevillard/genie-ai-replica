@@ -32,6 +32,7 @@ Two operator consequences, spelled out where the operator reads them (the
     (this sidecar judges what okf.ragas.env says; the OKF server's advisor
     calls follow okf.server.env). */ -}}
 {{- $ragasEnv := list
+    (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
     (dict "name" "RAGAS_JUDGE_CONTEXT_TOKENS" "value" "65536")
     (dict "name" "RAGAS_MODEL_DISCOVERY_TTL" "value" "60")

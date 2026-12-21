@@ -1563,11 +1563,23 @@ export default {
         });
         this.$emit('close');
       } catch (error) {
-        this.showNotification(
-          this.translate('details.notifications.ingestError', 'Failed to start ingestion process.') +
-            ` Error: ${error.message}`,
-          'error'
-        );
+        // #1261: a 409 is the backend's duplicate-ingest answer — an ingest
+        // for this file is ALREADY running. That is not a failure (the
+        // global handler stays silent for this status; see
+        // documentFileService.ingestFile), so the dialog owns the one
+        // user-facing message, as information.
+        if (error && error.status === 409) {
+          this.showNotification(
+            this.translate('details.notifications.ingestAlreadyRunning', 'This file is already being ingested.'),
+            'info'
+          );
+        } else {
+          this.showNotification(
+            this.translate('details.notifications.ingestError', 'Failed to start ingestion process.') +
+              ` Error: ${error.message}`,
+            'error'
+          );
+        }
       } finally {
         this.isLoading = false;
       }

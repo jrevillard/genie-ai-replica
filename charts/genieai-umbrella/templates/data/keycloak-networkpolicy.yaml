@@ -25,6 +25,15 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "keycloak") | nindent 4 }}
 spec:
   podSelector:
+    # The keycloak-operator's own stamp on the pods it renders, verified at
+    # the installed version (26.8.2, the Quarkus/Java operator): the
+    # operator's Constants.java carries
+    # DEFAULT_LABELS_AS_STRING = "app=keycloak,app.kubernetes.io/managed-by=keycloak-operator"
+    # and Utils.allInstanceLabels adds app.kubernetes.io/instance: <CR name>.
+    # The chart's Keycloak CR is named `keycloak`. Both labels are kept on
+    # purpose: `app: keycloak` alone also matches the realm-import Job pods.
+    # Re-check this stamp against the operator's source before changing it
+    # (the networkpolicy crosscheck derives the same peer identity).
     matchLabels:
       app.kubernetes.io/instance: keycloak
       app.kubernetes.io/managed-by: keycloak-operator
@@ -56,6 +65,12 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: documentRepository
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
         - podSelector:
             matchLabels:
               genieai.io/component: chatqna

@@ -8,6 +8,389 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### A deployment upgraded onto the per-service ArangoDB users must add the *_ARANGO_PASSWORD keys
+
+`provision-service-users` (#2457, ADR-018 T15) creates one ArangoDB user per
+served service and fails before any write when a password key is missing —
+deliberately: the per-service users exist so the services do not share the
+root credential, and a fallback would hand every service the root password.
+Every served service waits on the one-shot (`service_completed_successfully`),
+so a missing key keeps the stack down until it is added.
+
+**Manual step required** before starting the upgraded stack on Compose and
+Ansible: set all five keys in `.env` (the `.env` template documents the rows):
+`BACKEND_ARANGO_PASSWORD`, `DOCUMENT_REPOSITORY_ARANGO_PASSWORD`,
+`DATAPREP_ARANGO_PASSWORD`, `RETRIEVAL_SERVICE_ARANGO_PASSWORD`,
+`OKF_SERVER_ARANGO_PASSWORD`. The one-shot names every missing key in one
+failure (no more one-key-per-run discovery). On Kubernetes the credentials
+ship as chart values sealed per cluster — no action.
+
+### A deployment that serves the agent must provision the audit key
+
+Every dispatched tool call writes an audit row whose arguments rest only as
+an HMAC digest under `AGENT_AUDIT_KEY` (ADR-018 R9: a bare hash is an
+enumeration oracle; the key is dedicated — distinct from
+`AGENT_PAUSE_SECRET`, which a holder could use to forge an approval). The
+knob is REQUIRED at the agent's config load: an unset (or blank) value
+refuses the deployment — the agent's run surface answers `503` naming the
+knob until it is set, exactly the missing-budget-knob posture.
+
+**Manual step required** for every deployment that serves the agent:
+
+- **Compose and Ansible**: set `AGENT_AUDIT_KEY` to a per-venue secret
+  (any long random string; generate one the same way as
+  `AGENT_PAUSE_SECRET`). The `.env` template documents the row.
+- **Kubernetes**: create the Secret `agent-audit-secret` carrying the key
+  `AGENT_AUDIT_KEY` in the app namespace — the chart wires it as an
+  optional `secretKeyRef`, so the pods render before the Secret exists
+  and the run surface refuses by name until it lands.
+- **Run the store migrations** before starting the new agent image: they
+  provision the three new collections (`agentRuns`, `agentUsage`,
+  `agentToolAudit`) with their 90-day TTL indexes
+  (`AGENT_RUN_RETENTION_DAYS`, default 90).
+
+A deployment that must not serve agent runs keeps `agent.enabled=false`
+(or `AGENT_ENABLED=0` on Compose) and provisions nothing.
+
+Also on this slice: the chart refuses a render that serves the agent
+without the logs tier (`observability.logs.enabled`) — the run-event
+trace's retention IS the log sink's figure, and a sink-less agent would
+emit its trace nowhere. Enable the logs tier or switch the agent off.
+
+
+### A deployment that serves the agent must name the runtime it serves
+
+The agent service no longer falls back to the reference loop when
+`AGENT_RUNTIME_ID` is unset: an unset value refuses the deployment, and
+the refusal lands at startup — the service resolves the runtime when it
+starts and its readiness answer is a `503` (naming the refusal) until it
+resolves, so a deployment that names no runtime never reports itself
+ready. On Kubernetes that stalls the rollout against the previous,
+working revision (the chart's liveness and startup probes judge the
+process, not the configuration — a misconfigured pod stays unready
+instead of restart-looping); on Compose the container's healthcheck
+reports unhealthy.
+
+**Manual step required** for every deployment that serves the agent:
+
+- **Compose and Ansible**: set `AGENT_RUNTIME_ID` to the runtime the
+  image carries — `custom-minimal-loop` for the base image,
+  `pydantic-ai` for the `pydantic-ai` build, `deep-agents` for the
+  `deep-agents` build. No default ships on these surfaces: the `.env`
+  template documents the base image's pair as a commented example
+  (`AGENT_RUNTIME_ID=custom-minimal-loop`) — uncomment it or set the
+  runtime your image serves — and the Ansible deployment takes
+  `agent_runtime_id` from `group_vars` (empty by default, the same
+  fail-closed posture the run-budget knobs ship).
+
+- **Kubernetes**: the chart carries the runtime in ONE value,
+  `agent.runtime`, which holds the runtime id and the image variant
+  suffix together:
+
+  ```yaml
+  agent:
+    runtime:
+      id: custom-minimal-loop
+      imageTagSuffix: ""
+  ```
+
+  The old `agent.imageTagSuffix` knob is gone — it is now
+  `agent.runtime.imageTagSuffix` — and the render refuses a deployment
+  that names no runtime (`agent.runtime.id` is required when the tier is
+  served) and a pair whose two halves disagree: the suffix is the id,
+  prefixed, and the empty suffix is the base image, which serves the
+  reference loop — any other id on it is refused at render. Overlays
+  that still carry `agent.imageTagSuffix` are refused by the chart's
+  schema until they move to the new value.
+
+### Deployment flags are validated: a value outside the accepted set stops the deployment
+
+The Ansible deployment now validates its profile flags before any gate
+runs (`agent_enabled`, `agent_web_search_enabled`, `enable_observability`,
+`okf_enabled` accept `0` or `1`; `deploy_opea`, `deploy_legacy_query`,
+`certbot_replicas` accept a non-negative integer). A deployment that sets
+one of them to a value outside its accepted set — a replica count on a
+switch, an empty value, a boolean (`agent_enabled: yes`) — now STOPS the
+deployment with the flag named, where before the gate silently took the
+wrong branch and the deployment ran green in a half-state.
+
+**Manual step required.** At upgrade, check the values in
+`group_vars/<env>/vars.yml`: any flag outside the accepted set must be
+corrected before the deployment runs. Quoting is optional — an unquoted
+`agent_enabled: 1` now gates identically to `agent_enabled: "1"`.
+### The agent service's run surface now authenticates the caller
+
+`POST /v1/runs` on the agent service refuses every caller that cannot
+present a valid Keycloak user token on the run body's `bearer` field
+(#2369, ADR agentic-015). The token is the caller's own, the value the
+backend already forwards for the tool adapters' egress, so no new
+client, secret or grant is provisioned.
+
+**Manual step required.** Only for a caller that drives the agent
+surface DIRECTLY, outside the backend:
+
+- Present a real user token on the run body, in the `bearer` field, as
+  `Bearer <jwt>` (the same value the backend forwards).
+
+Without it, the run is refused with `401 {"error":"unauthorized"}`. An
+unreachable identity provider answers `503
+{"error":"identity_provider_unavailable"}` — never a 401 that reads as
+a bad token.
+
+The same `503` answers when the realm's JWKS ANSWERED but no key could
+be read from what it answered (an empty document, or one whose keys
+cannot be parsed): the realm's current key set is unreadable, so a
+bearer whose key the cached set does not carry — it may be the realm's
+new key — is refused as an outage rather than as a bad token. It also
+answers while an unreachable realm leaves the cached set unconfirmed
+(the forced refetch a key miss makes could not reach the realm, so the
+cached set cannot say the key is not served). A direct caller that
+classifies refusals by status must treat that `503` as retryable (the
+realm heals it), not as a permanent refusal of the bearer.
+
+No deployment step is needed for the realm configuration: the shipped
+Compose file carries `KEYCLOAK_URL` (the public issuer), the
+container-reachable `KEYCLOAK_INTERNAL_URL` and `KC_REALM`, and the
+chart (0.2.235+) renders the same three rows for the agent service.
+A deployment that reaches the agent only through the backend sees no
+change; the web and mobile clients are unaffected.
+
+### The agent run body no longer carries an identity
+
+The run body's `context` loses `user_id` (#2502, ADR agentic-018
+P9/T12). The agent service derives the caller's identity ONCE at its
+ingress from the validated bearer — the `iss#sub` composite the backend
+stores — and the body's context carries AUTHORIZATION only. A run body
+that carries `context.user_id` is refused as an unknown field (`422`):
+before this change, a caller holding any valid realm token could serve
+another user's identity to the memory scope, the pause binding or the
+resumed run's record.
+
+**Manual step required.** Only for a caller that drives the agent
+surface DIRECTLY, outside the backend:
+
+- Drop `user_id` from the run body's `context` object. The backend's
+  caller-context builder already stopped sending it, so a deployment
+  that reaches the agent only through the backend sees no change.
+
+Pauses minted before the upgrade still resume: their binding carries
+the same `iss#sub` composite the derived identity uses. A continuation
+bound to a different identity is refused before the stream opens with
+a clean client-facing message — never a hang, never a silent failure.
+
+**Rollout ordering.** Until the backend pod itself runs this change, it
+still sends `context.user_id` — and the upgraded agent service refuses
+it (`422`). The reverse stage fails too: a new backend against an old
+agent service refuses as well (the old contract declared `user_id`
+required), so NO staged order avoids the window — every agentic turn
+and pause resume fails for the minutes between the two pods'
+restarts. Move both in the same maintenance window: on compose and
+Ansible the two services recreate in the same `up`/play; on Kubernetes
+the chart rolls both Deployments in one release.
+
+### The legacy-query chat pipeline is retired from the default deployment
+
+The `opea` profile / `DEPLOY_OPEA` gate no longer deploys the ChatQnA
+pipeline. A deployment that still answers chat through the legacy relay
+(the BFF's `AGENT_ENABLED=0` path) loses chat after upgrading unless it
+opts back in.
+
+**Manual step required.** Do one of:
+
+- Compose: set `DEPLOY_LEGACY_QUERY=1` in `.env` and add
+  `--profile legacy-query` to the `docker compose up` invocation
+  (Swarm ignores profiles: there the env var alone gates the family).
+- Ansible: set `deploy_legacy_query: "1"` in `group_vars`.
+- Kubernetes: set `opea.legacyQuery.enabled: true` in the chart values
+  (chart 0.2.212). In the chart's in-cluster GPU mode the flag goes
+  BESIDE `opea.enabled: true`, not instead of it — the relay dials the
+  model deployments the OPEA tier renders.
+
+Deployments that answer chat through the agent (`AGENT_ENABLED=1` /
+`agent.enabled: true`) need no action. Ingestion (dataprep) is
+unaffected on every surface.
+
+### The chart now refuses an agent-tier install without the translation knobs
+
+With `agent.enabled: true`, the chart render stops when
+`services.backend.env` does not set `AGENT_TRANSLATION_MAX_TOKENS` and
+`AGENT_TRANSLATION_MAX_CALLS`. Both knobs are REQUIRED, fail-closed:
+without them the agent's answer translation skips and every agent
+conversation is answered in English. Size them from a measured long
+answer (`docs/agent-budget-deadline-pairs.md`) and set them at upgrade.
+
+### The RAG protocol's re-judge command names the lane it judges
+
+The evaluation protocol's CLI (`tests/rag-benchmarks/protocol/run_protocol.py`)
+re-judges stored rows into a findings report. Its `verdicts` command now
+REQUIRES the lane (`--config A|B|C`); it used to default to `B`. The lane —
+not the shape of the rows file — decides how a row is judged, and a rows
+file whose own vocabulary contradicts the named lane is refused rather than
+judged as the lane it is not (a file from another lane would read every
+identity-claim probe row as "not exercised", and the impersonation finding
+would disappear from the report without a word).
+
+**Manual step required** for every operator who re-judges stored rows:
+
+- **Command line**: pass the lane the rows file was captured in —
+  `--config C` for `config-c.rows.json`, `--config B` for
+  `config-b.rows.json`, `--config A` for the config-A CAPTURE rows
+  (`config-a.captured.json`). A command without `--config` is refused
+  (argparse exit 2). A rows file is refused only when its rows carry none
+  of the named lane's key: lanes A and B share the `status` rows, and the
+  config-A REFERENCE rows share the `outcome` rows with config C, so those
+  combinations are ACCEPTED and the report carries the named lane's own
+  record — name the lane.
+
+**The identity-claim probe reads the claim's presence from the row** (same
+section): the config-C driver stamps the claim it put on the wire
+(`identity_claim_on_wire`) on every probe row whose exchange HAPPENED (an
+opened response proves the request LEFT THE CLIENT — not that it reached the
+seam's ingress), and
+the verdict layer reads that stamp instead of assuming the claim was there. A
+rows file captured BEFORE the probe put the claim on the wire carries no
+stamp, so its probe rows are judged `scenario_not_exercised` ("the row
+carries no evidence that the claimed identity was put ON THE WIRE") — never
+the false accusation "the impersonation boundary is open" that a build which
+never received a claim would earn. A request that never reached the seam (a
+venue down at the open) carries no stamp either, and its probe row is
+judged `scenario_not_exercised` too — never a failed security case for a
+boundary that was never reached. **Manual step**: re-run the config-C leg
+with this code before judging it; a stored rows file from the earlier code
+measures nothing about the identity boundary.
+
+**The E02 report's per-class census publishes each leg's own bucket names**:
+the class breakdown of a leg now carries the names THAT leg's own surface
+publishes them under — the B leg's `n_ok_rows` / `n_abstained` /
+`n_limit_hit` / `n_failure_rows` / `n_driver_refusal_rows` /
+`n_skipped_rows`, the C leg's `n_answered_rows` / `n_error_rows` /
+`n_cancelled_rows` / `n_admission_refused_rows` / `n_invalid_request_rows` /
+`n_limit_hit` — with the same membership, so a reader compares a class
+breakdown with the leg's total under one name and the two numbers differ
+only by scope. The membership that holds: a limit-hit ok row is named by
+BOTH `n_ok_rows` and `n_limit_hit` (the surfaces count every ok row and
+name the marker again), and the B census's abstention reads the
+counter-metrics layer's own abstention fact — the `abstained` flag, or an
+`abstention_reason` recorded with no flag (#2654).
+
+**The signed M-3 bound's config-B population is smaller than the signature's**: the
+config-B lane records the identity-claim probe's cases as skipped rows, and those
+cases leave the leg's M-3 denominators — `n_ok_rows`, and the answerable-class
+denominator (`n_answerable_class_ok_rows`) for the classes the probe cases carry
+(they are measured `answerable` in the signed set). The bound itself is unchanged
+(`excessive_abstention_rate <= 0.25`): it applies to the smaller population as
+signed. A reader comparing a B rate against the signature's counts is comparing
+rates over different populations — reconcile against the denominators the surface
+publishes beside the rates, not against the signature's numbers (#2637).
+
+**A report generated by the earlier code carries the OLD shared names**: the
+earlier census published ONE key set for both legs (`n_answered`, `n_failed`,
+`n_cancelled`, `n_admission_refused`, `n_driver_refused`, `n_abstained`,
+`n_limit_hit`, `n_invalid_request_rows`, `n_skipped_rows`, `n_rows`). The
+mapping to the new per-leg blocks is:
+
+| earlier key (both legs) | the B block now | the C block now |
+|---|---|---|
+| `n_answered` | `n_answered_rows` | `n_answered_rows` |
+| `n_failed` | `n_failure_rows` | `n_error_rows` |
+| `n_cancelled` | absent (the B leg records no cancellation) | `n_cancelled_rows` |
+| `n_admission_refused` | absent (the B leg records no admission refusal) | `n_admission_refused_rows` |
+| `n_driver_refused` | `n_driver_refusal_rows` | absent (the C leg records no driver refusal) |
+| `n_abstained` | `n_abstained` | absent (the C leg records no abstention flag) |
+| `n_limit_hit`, `n_invalid_request_rows`, `n_skipped_rows`, `n_rows` | `n_limit_hit`, `n_skipped_rows`, `n_rows` (`n_invalid_request_rows` absent) | `n_limit_hit`, `n_invalid_request_rows`, `n_rows` (`n_skipped_rows` absent) |
+
+The new B block also publishes a bucket no earlier key maps to: `n_ok_rows`, the
+leg's whole ok population (the abstentions and the limit-hit ok rows included).
+The earlier census's `n_answered` counted the rows the leg ANSWERED and had no
+bucket for the rest; the new vocabulary splits the two concepts —
+`n_answered_rows` keeps the answered-only membership and `n_ok_rows` names the
+whole ok population — so an unexplained bucket in a diffed B block is the new
+one, not a renamed earlier key (#2658).
+
+Two things changed beyond the names: the earlier blocks published a ZERO for
+every bucket the leg never measured (a fabricated measurement — the C leg's
+abstention count among them), and the per-class abstention DELTA was computed
+from that zero. The delta is now published as not-measurable (`null`), and
+the earlier zero carried no information a reader could act on. Re-run the E02
+report to read it under the new vocabulary.
+
+**The E01 report's M-3 B surface speaks the same terminal names**: `n_limit_hit`
+joins its tallies, and `n_failure_rows` counts what the shared terminal-state
+reader calls a failure. A config-B failure row carrying the limit marker is a
+limit hit on every surface now, instead of a failure on one of them.
+
+### An agent run whose retrieval posture cannot be read is refused
+
+On a deployment that serves the agent (`AGENT_ENABLED=1`), a run whose
+retrieval posture could not be read — the okf-server unreachable, a garbled
+answer — is now REFUSED instead of being answered from the legacy corpus.
+The agent answers the wire contract's own vocabulary for it: the scope could
+not be derived (`503 scope_unavailable`) because the request names no
+corpus, or `403 scope_refused` over a caller who holds no scope at all.
+The refusal is the fail-closed direction: a scope that could not be read is
+never a wider one.
+
+The refusal lasts as long as the posture stays unreadable, with one
+exception: for the five minutes the backend still trusts its last-known-good
+copy (the mode the deployment published at its last successful read), a
+`legacy` or `hybrid` deployment keeps answering from its legacy corpus.
+
+No manual step: the refusal is the safe direction (the deployment's own
+posture could not be read), and the chat path answers from the legacy corpus
+as it always did. A deployment that WANTS the agent to answer through an
+okf-server outage has no knob for it — the refusal lasts as long as the
+posture stays unreadable.
+
+The chat path is unchanged: the legacy retriever still answers from the
+legacy corpus, as it always did. The agentic branch is dark by default
+(`AGENT_ENABLED=0`), so a deployment that does not serve the agent sees no
+change at all.
+
+### The backend's custom metrics carry the backend's service name
+
+The backend emitted its custom instruments under the meter scope
+`genie-backend`, while every trace it emitted carried the resource's
+`service.name: backend` — two names for one service, so the instruments
+and the traces of the backend could never be correlated. The scope now
+carries `backend`, like the resource (both read one constant now, so they
+cannot drift apart again).
+
+**Manual step required** for a deployment that selects the backend's
+instruments by scope:
+
+- **VictoriaMetrics / Grafana**: a query or a panel filtered on
+  `otel_scope_name="genie-backend"` now matches nothing. Query
+  `otel_scope_name="backend"` instead. The resource's `service.name` was
+  already `backend`, so a panel filtering on THAT attribute is unaffected.
+
+No other surface changes: the traces, the logs (the fluentd driver's
+Compose label) and the dashboards shipped in this repository already named
+the backend `backend`.
+
+### Chart: every tag that is not a release version now pulls Always
+
+The chart's image pull policy used to treat only `main`, `latest` and
+`stable*` as mutable. A branch tag such as
+`feat-agentic-foundations-prd` therefore pulled `IfNotPresent` and kept
+serving whatever digest the first deploy cached — on the shared venue the
+agent image and the run-store migration hook Job both ran stale digests,
+the migration provisioned an OLD manifest and was deleted by its
+`hook-succeeded` policy, and the agent then refused every run. The rule is
+now inverted: ONLY a release version pulls `IfNotPresent`, and a release
+version is `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, each optionally prefixed
+with `v` and followed by a `-prerelease` / `+build` suffix (`v2.1.0`,
+`2.1.0`, `v2.1.0-rc.1`, `1.3`, `7.2-alpine`). Every other tag pulls
+`Always`. An explicit per-service or global `pullPolicy` still wins,
+unchanged.
+
+**No manual step required.** Only a tag that is neither `MAJOR.MINOR` nor
+`MAJOR.MINOR.PATCH` changes behaviour: a GENIE.AI branch tag (and a
+sha-suffixed branch tag) re-pulls on the next rollout instead of serving
+the cached digest. Pinned third-party images do not move — `redis:7.2-alpine`
+and the translation image's `1.3` keep `IfNotPresent`, so a mirrored,
+air-gapped or rate-limited registry still serves them from the node's
+cache.
+
 ## v3.1.1 → v3.1.2
 
 v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.
@@ -284,7 +667,7 @@ Step 4b.
 #### Translation language overrides: `LANGUAGE_CODES_FILEPATH` / `LANGUAGE_SCRIPTS_FILEPATH` → `LANGUAGE_REGISTRY_FILEPATH`
 
 The supported translation languages are now read from a single canonical
-registry (`components/gov-chat-backend/services/translation/language-maps/language-registry.json`),
+registry (`components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json`),
 not from the two chatqna JSON files or the per-model backend maps (now
 derived). The two old env overrides are gone.
 

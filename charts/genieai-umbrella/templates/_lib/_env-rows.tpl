@@ -68,6 +68,15 @@ with an explicit default for the unset case. The realm's env rows carry
 this in two dialects (a `ternary` over `kindIs "invalid"` and an `eq`
 over `default false`); both reduce to this, and the default is an
 argument so the two families keep their distinct values.
+
+The mapping is case-insensitive "true" — the SAME predicate every
+compose-side consumer applies (`X.lower() == "true"`, Keycloak's
+`Boolean.parseBoolean` agrees) — so a quoted `retrieverHybridRetrievalEnabled: "True"`
+renders `"true"` on the chart lane exactly as compose reads it. `"1"`
+and any other string map to `"false"` for the same reason: compose reads
+`=1` as OFF, and accepting it here would create the divergence the
+case-insensitivity removes. The schema types the boolean knobs as
+[boolean, string] for the same parity; numbers stay rejected outright.
 */}}
 {{/*
 genieai-umbrella.envRows — the container env list, normalized and checked.
@@ -221,5 +230,94 @@ operator override for the same name failed the install). */ -}}
 {{- define "genieai-umbrella.boolEnvValue" -}}
 {{- $v := .value -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
-{{- ternary "true" "false" (eq ($v | toString) "true") -}}
+{{- ternary "true" "false" (eq (lower ($v | toString)) "true") -}}
+{{- end -}}
+{{- define "genieai-umbrella.strictBoolEnvValue" -}}
+{{- /* args: value (any), default (bool), path (string — names the knob in
+  the render failure). STRICT: a PRESENT non-boolean fails the render —
+  Sprig's default/coalesce treat false as empty, so a lenient coercion
+  would silently enable a behavior against an operator's explicit off
+  switch (the streaming switch lived this trap in backend.yaml before the
+  helper existed). Absent (kindIs "invalid" — the key removed or the
+  whole block cleared) falls back to the declared default; the guard
+  exists for the fat-fingered value, not for the cleared block.
+  Returns "1"/"0" — the env-row convention. */ -}}
+{{- $v := .value -}}
+{{- if and (not (kindIs "invalid" $v)) (not (kindIs "bool" $v)) -}}
+{{- fail (printf "%s must be a YAML boolean (true or false)" .path) -}}
+{{- end -}}
+{{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
+{{- ternary "1" "0" $v -}}
+{{- end -}}
+{{- define "genieai-umbrella.numEnvValue" -}}
+{{- /* args: value (any), default (string). Renders the operator's value
+  VERBATIM when the key is present — Sprig's default/coalesce treat a
+  numeric 0 as empty, so a `| default` on a numeric knob silently
+  dropped an operator's zero (a legitimate tuning value: a 0 weight is
+  pure-lexical retrieval, a 0 temperature greedy reranking) — while the
+  compose lane honors the same value. ABSENT (kindIs "invalid" — the
+  key removed or the whole block cleared) falls back to the declared
+  default. An explicit empty string renders empty: the code default
+  applies on both surfaces, compose included.
+
+  An INTEGRAL float64 renders through its int form: values-sourced
+  numbers decode as float64 and toString/%v spell integers >= 1e6 in
+  scientific notation ("1e+06"), which a prefix-parsing consumer reads
+  as 1 (#2800). A true fraction keeps the float spelling. Below 1e6 the
+  int form is byte-identical to the float64 spelling. The guard covers
+  the int64 range: a value beyond 2^63 typically fails the equality (the
+  float→int conversion is out of range; the exact 2^63 boundary is
+  arch-dependent) and falls back to the float spelling — no env knob
+  the chart serves can carry one (the values schema bounds every
+  consumer far below it), so the float spelling is the honest fallback
+  there, not a regression. */ -}}
+{{- $v := .value -}}
+{{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
+{{- $iv := int $v -}}
+{{- if and (kindIs "float64" $v) (eq $v (float64 $iv)) -}}
+{{- $iv | toString -}}
+{{- else -}}
+{{- $v | toString -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* One credential's resolved identity, as JSON {"user","secret","key"} - the
+ONE derivation the workloads, the provisioning Job and the test hook consume
+(they used to derive it three times, in three code paths).
+Args: root, credential (a key of data.arangodb.arangoCredentials). */ -}}
+{{- define "genieai-umbrella.arangoCredentialIdentity" -}}
+{{- $data := .root.Values.data | default dict -}}
+{{- $arangodb := $data.arangodb | default dict -}}
+{{- $credentials := $arangodb.arangoCredentials | default dict -}}
+{{- $cred := index $credentials .credential | default dict -}}
+{{- $user := $cred.user | default .credential -}}
+{{- dict
+    "user" $user
+    "secret" ($cred.secretName | default (printf "arango-%s-secret" $user))
+    "key" ($cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper (replace "-" "_" $user))))
+  | toJson -}}
+{{- end -}}
+
+{{/*
+One service's ArangoDB credential rows (#2457): the user (as a literal - the
+user the migrate tier provisions) under `userVar`, plus ARANGO_PASSWORD from
+the service's own Secret. The identity comes from arangoCredentialIdentity, so
+the workloads, the provisioning Job and the test hook cannot drift on it.
+Args: root, credential (a key of data.arangodb.arangoCredentials), userVar (the env name the service reads its user from; default ARANGO_USER - the spelling the shared db-connection-service reads in every Node service).
+*/}}
+{{- define "genieai-umbrella.arangoCredentialEnv" -}}
+{{- /* The defaults derive from the USER name - the same rule the provisioner
+  manifest follows (<USER with '-' as '_', upper>_ARANGO_PASSWORD,
+  arango-<user>-secret): a cleared value must never make the workload read a
+  Secret the provisioner does not write. One derivation for every consumer:
+  arangoCredentialIdentity. */ -}}
+{{- $identity := include "genieai-umbrella.arangoCredentialIdentity" (dict "root" .root "credential" .credential) | fromJson -}}
+{{- $user := $identity.user -}}
+{{- $secret := $identity.secret -}}
+{{- $key := $identity.key -}}
+{{- $userVar := .userVar | default "ARANGO_USER" -}}
+{{- list
+    (dict "name" $userVar "value" $user)
+    (dict "name" "ARANGO_PASSWORD" "valueFrom" (dict "secretKeyRef" (dict "name" $secret "key" $key)))
+  | toJson -}}
 {{- end -}}

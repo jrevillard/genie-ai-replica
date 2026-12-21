@@ -82,7 +82,7 @@ async function waitForTerminal(timeoutMs) {
 function queueMetadata() {
   authedAxios.get.mockResolvedValueOnce({
     status: 200,
-    data: { file: { file_name: 'crawl.md', size: 96, file_type: 'md', uploaded_date: '2026-09-02T10:00:00Z' } }
+    data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md', uploaded_date: '2026-09-02T10:00:00Z' } }
   });
 }
 
@@ -93,7 +93,7 @@ function mockSource(md, opts) {
   if (o.metaSize) {
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
-      data: { file: { file_name: 'crawl.md', size: o.metaSize } }
+      data: { file: { file_name: 'crawl.md', file_size: o.metaSize } }
     });
   } else {
     queueMetadata();
@@ -458,6 +458,59 @@ describe('mode B — per-page streaming conversion', () => {
     expect(terminal.error).toContain('dataprep 502');
     expect(terminal.code).toBe('CONVERSION_FAILED');
   });
+
+  test('every write of the run carries the run token — the last writer owns the slot', async () => {
+    // The record's started_at names the run that owns the shared slot: the
+    // terminal close is scoped to it and the armed sweep matches it. A patch
+    // that did not carry it would leave the slot owned by whichever writer
+    // (a zip import takes it with its own) overwrote it last — and this
+    // run's close would then match nothing, with the run's final patch able
+    // to flip a closed record back to in-flight.
+    mockSource(MD);
+    await startJob();
+    await waitForTerminal();
+
+    const progress = allPatches().filter((p) => !['done', 'failed'].includes(p.status));
+    expect(progress.length).toBeGreaterThan(2); // queued + downloading + splitting/adding at least
+    const tokens = [...new Set(progress.map((p) => p.started_at))];
+    expect(tokens).toEqual([progress[0].started_at]); // ONE token, the queued write's
+  });
+
+  test("a failed crawl's terminal record is retried, and a strand that cannot be written is ARMED (#2524)", async () => {
+    // The keep-soft write this replaces left the repository reading 'adding'
+    // with no worker — the exact strand #1770 eliminates. The durable close
+    // retries the write once, and a second failure ARMS the strand: the arm
+    // is persisted, so ANY replica's sweep closes it (#2525).
+    mockSource(MD);
+    ingestService.ingestRepoConcepts.mockRejectedValueOnce(new Error('dataprep 502'));
+    const original = mockDb.query.getMockImplementation();
+    let closeAttempts = 0;
+    mockDb.query.mockImplementation(async (aql, bind) => {
+      // The ownership-scoped close ('RETURN 1') — the progress patches do
+      // not carry that marker.
+      if (typeof aql === 'string' && /RETURN 1/.test(aql)) {
+        closeAttempts += 1;
+        throw new Error('db down');
+      }
+      return original(aql, bind);
+    });
+    try {
+      await startJob();
+      await waitForTerminal();
+
+      expect(closeAttempts).toBe(2); // the write AND its retry
+      const arm = Object.values((mockDb._stores && mockDb._stores.okf_conversion_arms) || {}).find(
+        (a) => a.repo_id === 'r1'
+      );
+      expect(arm).toBeTruthy();
+      expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
+    } finally {
+      mockDb.query.mockImplementation(original);
+      // Drain the armed strand: the module singleton must not leak an arm
+      // into this file's later tests (order dependence).
+      await conv.sweepInterruptedOnce();
+    }
+  });
 });
 
 // ---- mode A: single mega-concept conversion ---------------------------------
@@ -541,7 +594,7 @@ describe('stampSourceDocument via startConversion', () => {
     // two paths used to carry their own copy of the mapping and drift.
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
-      data: { file: { file_name: 'crawl.md', size: 96, mimetype: 'text/markdown' } }
+      data: { file: { file_name: 'crawl.md', file_size: 96, mimetype: 'text/markdown' } }
     });
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
@@ -640,7 +693,7 @@ describe('size authority (metadata size > missing content-length)', () => {
   test('cap fires from the metadata size even without content-length', async () => {
     // Metadata claims 11 GB; the stream offers no content-length at all.
     authedAxios.get
-      .mockResolvedValueOnce({ status: 200, data: { file: { file_name: 'big.md', size: 11 * 1024 ** 3 } } })
+      .mockResolvedValueOnce({ status: 200, data: { file: { file_name: 'big.md', file_size: 11 * 1024 ** 3 } } })
       .mockResolvedValueOnce({ status: 200, headers: {}, data: Readable.from([]) });
     await startJob();
     const terminal = await waitForTerminal();

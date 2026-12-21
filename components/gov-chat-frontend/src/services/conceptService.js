@@ -7,6 +7,7 @@
 
 import { assertApiClient } from '../ports/api-client';
 import httpApiClient from '../adapters/http';
+import { httpErrorStatus } from '../adapters/http/axios-instance';
 
 const apiClient = assertApiClient(httpApiClient, ['amend', 'read']);
 
@@ -44,21 +45,31 @@ const conceptService = {
     }
   },
 
-  async get(repoId, conceptId) {
-    // silent: true (review r0) — every caller treats a non-success as an
-    // expected, handled outcome (fetchOkfConcept maps 403/404/501 to the
-    // honest "unavailable" arm; the editor paths catch and render their own
-    // states), so the interceptor's global error toast must stay off (the
-    // interceptor's own rule: silent for probe-style lookups).
+  async get(repoId, conceptId, { bundleVersion } = {}) {
+    // #2795 — the silenced statuses are EXACTLY the refusals the handling
+    // chain maps to a handled state: 404 anti-enumeration and 501 endpoint
+    // absent in the catch below, 403 the closed-mode scope gate's authz
+    // refusal that fetchOkfConcept (document-opener) maps to the same
+    // honest "unavailable" arm. The silence set is WIDER than the catch's
+    // mapping ON PURPOSE — 403 must keep travelling up to its handler —
+    // and an unexpected 5xx stays visible to the interceptor's toast + log.
+    // A carried bundleVersion (#2113) pins the read: the route flags a
+    // mismatch additively, and a null/empty version is NOT a pin (the
+    // citation never carried one).
+    const params = bundleVersion ? { bundle_version: bundleVersion } : {};
     try {
       const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
-        {},
-        { silent: true }
+        { params },
+        { silentStatuses: [403, 404, 501] }
       );
       return res && res.data ? res.data : null;
     } catch (err) {
-      if (err && (err.status === 404 || err.status === 501)) return null;
+      // #2794 — the status is read through the dual-shape helper: the
+      // 401-retry path re-throws a RAW axios error, whose `.response.status`
+      // an envelope-only read never sees.
+      const status = httpErrorStatus(err);
+      if (status === 404 || status === 501) return null;
       throw err;
     }
   },
@@ -85,7 +96,8 @@ const conceptService = {
         `/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`,
         {},
         {
-          silent: true
+          // #2728: scoped to the 404/501 refusal this caller handles.
+          silentStatuses: [404, 501]
         }
       );
       return res && res.data ? res.data : { total: 0, offset: 0, limit: 200, concepts: [] };
@@ -124,15 +136,18 @@ const conceptService = {
   async resolveRepo(conceptId) {
     if (!conceptId) return null;
     try {
-      // silent: true — the 404 refusal is an expected, handled outcome (the
-      // restored row renders "unavailable"), never a global error toast.
-      const res = await apiClient.read('/okf/concepts/resolve-repo', {
-        params: { concept_id: conceptId },
-        silent: true
-      });
+      // #2795 — silenced statuses = the refusals the catch handles; a 5xx
+      // on the probe stays visible to the interceptor.
+      const res = await apiClient.read(
+        '/okf/concepts/resolve-repo',
+        { params: { concept_id: conceptId } },
+        { silentStatuses: [404, 501] }
+      );
       return res && res.data ? res.data : null;
     } catch (err) {
-      if (err && (err.status === 404 || err.status === 501)) return null;
+      // #2794 — dual-shape read, same rule as get()'s catch above.
+      const status = httpErrorStatus(err);
+      if (status === 404 || status === 501) return null;
       throw err;
     }
   },

@@ -32,6 +32,13 @@
  * a bounded per-label sample in one pass (the 1-8g-m contract). */
 // sampleConceptsByLabel(repoId, perLabel)
 
+/** A deterministic spread sample of up to n concept-meta rows (hash-ordered
+ * by concept_id) for the frontmatter consistency check:
+ * [{ body, truncated, title, tags, labels, summary }], body capped at 1500
+ * chars and `truncated` true when the stored body was longer. Rows without a
+ * body are skipped. */
+// sampleConceptBodies(repoId, n)
+
 /** The plain update of ONE top-level field on the okf_repositories doc
  * (frontmatter — Story 1.7 — and head — Story 1.7a). Throws on a real
  * fault. */
@@ -51,6 +58,7 @@ const PORT_MEMBERS = [
   'ensureIndex',
   'getRepoById',
   'sampleConceptsByLabel',
+  'sampleConceptBodies',
   'updateRepoField',
   'readRepoFrontmatter',
   'queryRetiredFrontmatterRows'

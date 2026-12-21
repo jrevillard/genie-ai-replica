@@ -10,13 +10,17 @@
 // operator's statement, the probe, the stale serve and the unknown.
 
 jest.mock('../shared-lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+jest.mock('axios');
 
+const axios = require('axios');
 const llmWindow = require('../src/host/composition').llmWindow;
 const { logger } = require('../shared-lib/logger');
 
 describe('#1205 — the window discovery tiers', () => {
   const ORIGINAL = {
     DATAPREP_MAX_MODEL_LEN: process.env.DATAPREP_MAX_MODEL_LEN,
+    DATAPREP_CONTEXTUAL_MODEL: process.env.DATAPREP_CONTEXTUAL_MODEL,
+    VLLM_MODEL_ID: process.env.VLLM_MODEL_ID,
     VLLM_ENDPOINT: process.env.VLLM_ENDPOINT,
     MODEL_DETECT_TTL: process.env.MODEL_DETECT_TTL
   };
@@ -126,6 +130,69 @@ describe('#1205 — the window discovery tiers', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+// #2888 — the derivation names the model dataprep names
+// (DATAPREP_CONTEXTUAL_MODEL, else VLLM_MODEL_ID) and resolves ITS window:
+// on a multi-model endpoint the ceiling must come from that model's own
+// entry, never from the first-listed one, or documents between the two
+// budgets are admitted by the ceiling gate and then truncated by dataprep.
+describe('#2888 — the named-model tier of the derivation', () => {
+  const ORIGINAL = {
+    DATAPREP_CONTEXTUAL_MODEL: process.env.DATAPREP_CONTEXTUAL_MODEL,
+    VLLM_MODEL_ID: process.env.VLLM_MODEL_ID
+  };
+
+  afterAll(() => {
+    for (const [key, value] of Object.entries(ORIGINAL)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  beforeEach(() => {
+    llmWindow._resetForTesting();
+    logger.info.mockClear();
+    logger.warn.mockClear();
+    delete process.env.DATAPREP_MAX_MODEL_LEN;
+    delete process.env.DATAPREP_CONTEXTUAL_MODEL;
+    delete process.env.VLLM_MODEL_ID;
+    axios.get = jest.fn().mockRejectedValue(new Error('connection refused'));
+  });
+
+  function mockMultiModelPayload() {
+    axios.get = jest.fn().mockResolvedValue({
+      data: {
+        data: [
+          { id: 'small/model', max_model_len: 2048 },
+          { id: 'big/model', max_model_len: 65536 }
+        ]
+      }
+    });
+  }
+
+  test('a model named by DATAPREP_CONTEXTUAL_MODEL derives the ceiling from ITS OWN window', async () => {
+    process.env.DATAPREP_CONTEXTUAL_MODEL = 'big/model';
+    mockMultiModelPayload();
+    const resolved = await llmWindow.resolveWindow();
+    expect(resolved.source).toBe(llmWindow.WINDOW_SOURCES.DISCOVERED);
+    expect(resolved.window).toBe(65536);
+  });
+
+  test('VLLM_MODEL_ID names the model when the contextual knob is unset', async () => {
+    process.env.VLLM_MODEL_ID = 'big/model';
+    mockMultiModelPayload();
+    const resolved = await llmWindow.resolveWindow();
+    expect(resolved.source).toBe(llmWindow.WINDOW_SOURCES.DISCOVERED);
+    expect(resolved.window).toBe(65536);
+  });
+
+  test('no model named keeps the first-listed window', async () => {
+    mockMultiModelPayload();
+    const resolved = await llmWindow.resolveWindow();
+    expect(resolved.source).toBe(llmWindow.WINDOW_SOURCES.DISCOVERED);
+    expect(resolved.window).toBe(2048);
   });
 });
 

@@ -244,10 +244,21 @@ test.describe('the report names the CONTEXT of the red', () => {
 
   test("the frontend's OWN test tree declares no handle — its mocks are not the app", () => {
     // The frontend's Jest tree declares handles its mocks render
-    // (`answer-source-card-0`). No build renders a mock, so naming the
-    // test file as the declaring file would send the reader to a file
-    // that is not the app.
-    expect(declaringFile('answer-source-card-0')).toBe(null);
+    // (`answer-source-card-okf-0`). No build renders a mock, so naming
+    // the test file as the declaring file would send the reader to a
+    // file that is not the app.
+    //
+    // The premise is ASSERTED, not assumed: a renamed handle would make
+    // the null below trivial (nothing declares it) and the __tests__
+    // exclusion would stop being proven.
+    const handle = 'answer-source-card-okf-0';
+    const declared = execFileSync(
+      'git',
+      ['grep', '-l', '-F', '-e', handle, 'HEAD', '--', ':(glob)components/gov-chat-frontend/src/__tests__/**/*.js'],
+      { encoding: 'utf-8' }
+    );
+    expect(declared).toContain('ChatBotComponent.test.js');
+    expect(declaringFile(handle)).toBe(null);
   });
 
   test("the handles a file waited for are the union of its failures' locators", () => {

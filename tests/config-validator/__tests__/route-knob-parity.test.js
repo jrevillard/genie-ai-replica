@@ -190,5 +190,30 @@ describe("#2061 — the Lab's route knobs and the retriever's authority do not d
         expect(errors.some((e) => e.includes('ROUTE_INVENTED'))).toBe(true);
       });
     });
+
+    test('a row spelled in the retained plain form is still parsed', () => {
+      // Every live row is helper-form today, so the plain CHART_KNOB_ROW
+      // pattern matches nothing in the repository — and a pattern that
+      // matches nothing cannot prove it still works. This fixture
+      // rewrites one numeric helper row into the plain pre-#2800 form
+      // (same knob, same values key, same default) and requires the
+      // CLEAN pass to survive: if the plain pattern regressed, the row
+      // would vanish from the parse and the pin would report the knob
+      // as unexported. The retained shape is only a guard while it
+      // demonstrably fires.
+      const files = repoFiles();
+      files[CHART_OKF_SERVER_FILE] = files[CHART_OKF_SERVER_FILE].replace(
+        '(dict "name" "RETRIEVER_ROUTE_TOP_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteTopK "default" "40")))',
+        '(dict "name" "RETRIEVER_ROUTE_TOP_K" "value" ($opeaRetriever.retrieverRouteTopK | default "40" | toString))'
+      );
+      // The rewrite must have LANDED: if the live row ever drifts from
+      // the anchor, replace() no-ops silently and this fixture would
+      // prove nothing while staying green.
+      expect(files[CHART_OKF_SERVER_FILE]).toContain('| default "40" | toString');
+      withTree('route-knob-plain-form-', files, (root) => {
+        const { errors } = validateRouteKnobParity(root);
+        expect(errors).toEqual([]);
+      });
+    });
   });
 });

@@ -204,7 +204,7 @@ class OkfApi {
 
   /// Fetch a concept's citizen card
   ///
-  /// CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only.
+  /// CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only. A caller citing a concept pins the read to the version it cited with ?bundle_version=: the card is ALWAYS served (the reader never pays for the repository's evolution with a dead link), and when the served bundle no longer matches the pin the response carries bundle_version_mismatch — the drift verdict every surface renders as its own warning.
   ///
   /// Note: This method returns the HTTP [Response].
   ///
@@ -215,7 +215,10 @@ class OkfApi {
   ///
   /// * [String] conceptId (required):
   ///   Concept id.
-  Future<Response> apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(String repoId, String conceptId,) async {
+  ///
+  /// * [String] bundleVersion:
+  ///   The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch.
+  Future<Response> apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(String repoId, String conceptId, { String? bundleVersion, }) async {
     // ignore: prefer_const_declarations
     final path = r'/api/okf/repos/{repo_id}/concepts/{concept_id}'
       .replaceAll('{repo_id}', repoId)
@@ -227,6 +230,10 @@ class OkfApi {
     final queryParams = <QueryParam>[];
     final headerParams = <String, String>{};
     final formParams = <String, String>{};
+
+    if (bundleVersion != null) {
+      queryParams.addAll(_queryParams('', 'bundle_version', bundleVersion));
+    }
 
     const contentTypes = <String>[];
 
@@ -244,7 +251,7 @@ class OkfApi {
 
   /// Fetch a concept's citizen card
   ///
-  /// CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only.
+  /// CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only. A caller citing a concept pins the read to the version it cited with ?bundle_version=: the card is ALWAYS served (the reader never pays for the repository's evolution with a dead link), and when the served bundle no longer matches the pin the response carries bundle_version_mismatch — the drift verdict every surface renders as its own warning.
   ///
   /// Parameters:
   ///
@@ -253,8 +260,11 @@ class OkfApi {
   ///
   /// * [String] conceptId (required):
   ///   Concept id.
-  Future<ConceptCard?> apiOkfReposRepoIdConceptsConceptIdGet(String repoId, String conceptId,) async {
-    final response = await apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(repoId, conceptId,);
+  ///
+  /// * [String] bundleVersion:
+  ///   The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch.
+  Future<ConceptCard?> apiOkfReposRepoIdConceptsConceptIdGet(String repoId, String conceptId, { String? bundleVersion, }) async {
+    final response = await apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(repoId, conceptId,  bundleVersion: bundleVersion, );
     if (response.statusCode >= HttpStatus.badRequest) {
       throw ApiException(response.statusCode, await _decodeBodyBytes(response));
     }

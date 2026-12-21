@@ -3,7 +3,11 @@
   dataprep, reranker, embedding, translation). Per-service default-deny
   with explicit ingress allowlist (mirrors the real call graph) and
   egress allowlist scoped to the in-cluster peers each service's env
-  actually dials. Header-only gate: opea.enabled.
+  actually dials. Header-only gates: every orchestrator's policy follows
+  its node's two-switch gate through the genieai-umbrella.opeaGate helper
+  — a node listed in opea.legacyQuery.components renders with
+  opea.legacyQuery.enabled, every other node with opea.enabled (#2359,
+  #2376: the membership is the values list).
 
   GPU-model Deployments (vllm, tei, tei-reranker, vllm-translation; the
   in-cluster mode only) get INGRESS-ONLY policies at the bottom of this
@@ -31,7 +35,88 @@ override strands the orchestrator behind its own default-deny. */ -}}
 {{- $_ := set $appPorts $name (int (index (index $services $name | default dict) "port" | default $default)) -}}
 {{- end -}}
 
-{{- if $opea.enabled -}}
+{{- /* The pii-service policy is NOT opea-gated: the sidecar deploys
+  with the OKF pillar or with the agent's web-search sub-tier (the two
+  consumers the compose block's profiles name), neither of which turns
+  the OPEA tier on. Its gate is the union of the sidecar's deployment
+  gates - a policy left behind by a gate mismatch is the silent kind:
+  the pod runs, the default-deny graph drops its traffic, and the
+  caller sees a timeout instead of a refusal. */ -}}
+{{- $okfEnabled := eq true (index (.Values.okf | default dict) "enabled") -}}
+{{- $agentEnabled := eq true (index (.Values.agent | default dict) "enabled") -}}
+{{- /* The sidecar's own gate: the shared flag helper, so this policy and the
+  Deployment (opea/pii-service.yaml) can never disagree. */ -}}
+{{- $piiDeployed := eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" -}}
+{{- if $piiDeployed -}}
+---
+# pii-service (port 8000). Ingress: okf-server, and agent-service when the
+# sidecar is deployed to it - the union of the sidecar's two consumers, the
+# OKF pillar or the agent's web search, not the web-search leg alone
+# (#2772; the agent's egress row is this rule's peer half - one without the
+# other passes every render gate and silently drops the traffic). Egress:
+# DNS, OTLP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pii-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "pii-service") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: pii-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- /* Both consumer peers follow their sender's DEPLOYMENT, the same
+      rule for both: okf-server (the OKF pillar) and agent-service (the
+      agent tier). A peer for pods that do not exist is a claim, not a
+      rule. */ -}}
+    {{- if $okfEnabled }}
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: okf-server
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- end }}
+    {{- /* The agent reaches the sidecar whenever it is DEPLOYED to it -
+      the union of the sidecar's two consumers (the OKF pillar or the
+      agent's web search), the same derivation the deployment gate above
+      uses (#2772). Gating on the web-search flag alone dropped the
+      traffic of an OKF-pillar-only deployment that named the service.
+      The agent.enabled leg matches every other agent-service peer in this
+      file: a peer for pods that do not exist is a claim, not a rule. */ -}}
+    {{- if and $agentEnabled $piiDeployed }}
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: {{ include "genieai-umbrella.otlpPort" . }}
+{{- end }}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" -}}
 ---
 # chatqna (port 8888). Ingress: backend BFF. Egress: in-cluster
 # orchestrator peers (embedding 6000, retriever 7000, reranker 8000,
@@ -191,6 +276,8 @@ spec:
         - protocol: TCP
           port: 9031
     {{- end }}
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "retriever" "Values" .Values)) "true" }}
 ---
 # retriever (port 7000). Ingress: chatqna. Egress: ArangoDB (8529),
 # OTLP, external GPU node when in external mode. retriever.yaml has no
@@ -281,6 +368,8 @@ spec:
         - protocol: TCP
           port: 80
     {{- end }}
+{{- end }}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
 ---
 # dataprep (port 5000). Ingress: documentRepository. Egress: ArangoDB
 # (8529), keycloak (8080), document-repository, backend BFF,
@@ -410,8 +499,12 @@ spec:
         - protocol: TCP
           port: 80
     {{- end }}
+{{- end }}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "embedding" "Values" .Values)) "true" -}}
 ---
-# embedding (port 6000). Ingress: chatqna + retriever + dataprep.
+# embedding (port 6000). Ingress: chatqna + retriever (dataprep dials
+# the RAW model endpoints, never this wrapper — #2359 removed the
+# dependencyGraph edge saying otherwise).
 # Egress: OTLP, external GPU node when in external mode.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -435,9 +528,6 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: retriever
-        - podSelector:
-            matchLabels:
-              genieai.io/component: dataprep
       ports:
         - protocol: TCP
           port: 6000
@@ -488,6 +578,8 @@ spec:
         - protocol: TCP
           port: 80
     {{- end }}
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "reranker" "Values" .Values)) "true" }}
 ---
 # reranker (port 8000). Ingress: chatqna. Egress: OTLP, external GPU
 # node when in external mode.
@@ -560,6 +652,8 @@ spec:
         - protocol: TCP
           port: 80
     {{- end }}
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" }}
 ---
 # translation (port 9031). Ingress: chatqna. Egress: OTLP, external
 # GPU node when in external mode.
@@ -644,11 +738,16 @@ spec:
         - protocol: TCP
           port: 9031
     {{- end }}
+{{- end }}
+{{ if $opea.enabled -}}
 ---
 {{- /* Model-pod ingress policies (in-cluster mode). Without them the GPU
 inference endpoints are reachable from every pod that can route to the
 namespace — free GPU spend for anything compromised in-cluster. Egress
-stays open: model pods pull weights from HF and answer DNS. */ -}}
+stays open: model pods pull weights from HF and answer DNS. The model
+Deployments render on opea.enabled (the serving tier #2359 kept there),
+so their policies follow opea.enabled + the mode — NOT the legacy-query
+gate the orchestrator policies above answer to. */ -}}
 {{- if eq $opeaGpu.mode "in-cluster" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -694,6 +793,15 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: ragas-service
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's run surface: the model calls the LLM, the
+        # embedder, the reranker and the translator directly. Peer half
+        # of the agent tier's egress rule - one without the other passes
+        # every render gate and silently drops the traffic.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8000
@@ -731,6 +839,20 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: ragas-service
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's run surface (TEI_EMBEDDING_ENDPOINT) — peer
+        # half of the agent tier's egress rule.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        # The retrieval service's query embedder (TEI_EMBEDDING_ENDPOINT)
+        # — peer half of the retrieval-service template's egress rule;
+        # one without the other passes every render gate and silently
+        # drops the traffic.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 80
@@ -753,6 +875,20 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: reranker
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's run surface (TEI_RERANKING_ENDPOINT) — peer
+        # half of the agent tier's egress rule.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        # The retrieval service's reranker (TEI_RERANKING_ENDPOINT) —
+        # peer half of the retrieval-service template's egress rule; one
+        # without the other passes every render gate and silently drops
+        # the traffic.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 80
@@ -785,6 +921,13 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: backend
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's query preparation (VLLM_TRANSLATION_ENDPOINT) —
+        # peer half of the agent tier's egress rule.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 9031
@@ -801,7 +944,7 @@ was written to allow.
 
 */ -}}
 {{- if eq true (index (.Values.okf | default dict) "enabled") }}
-{{- $ingress := .Values.ingress | default dict -}}
+{{- $ingress := .Values.ingress | default dict }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -841,6 +984,30 @@ spec:
       ports:
         - protocol: TCP
           port: 3002
+    {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+    # The agent service (AGENT_OKF_URL): the agentic run leg resolves a
+    # concept's card (its name, its labels) through the okf-server.
+    # Peer half of the agent tier's egress rule - one without the other
+    # passes every render gate and silently drops the traffic.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: 3002
+    # The retrieval service (OKF_IDENTITY_JOIN_URL): the CAP-1 identity
+    # join's batched endpoint (#2412). Peer half of the retrieval tier's
+    # egress rule - one without the other passes every render gate and
+    # silently drops the traffic.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
+      ports:
+        - protocol: TCP
+          port: 3002
+    {{- end }}
   egress:
     # DNS resolution to kube-system.
     - to:
@@ -871,6 +1038,19 @@ spec:
       ports:
         - protocol: TCP
           port: 8090
+    # The pii-service's primary consumer (#2772): okf-server calls it on the
+    # import scan and publish paths, and the service's ingress admits
+    # okf-server - this is that rule's peer half. This document renders only
+    # with the OKF pillar on, which is one of the sidecar's two consumers,
+    # so the peer always exists here. Without the row the scan fails closed
+    # and every concept carries pii_state=error.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: pii-service
+      ports:
+        - protocol: TCP
+          port: 8000
     - to:
         - podSelector:
             matchLabels:
@@ -925,45 +1105,6 @@ spec:
         - protocol: TCP
           port: 8000
     {{- end }}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: pii-service
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "pii-service") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      genieai.io/component: pii-service
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: okf-server
-      ports:
-        - protocol: TCP
-          port: 8000
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: {{ include "genieai-umbrella.otlpPort" . }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

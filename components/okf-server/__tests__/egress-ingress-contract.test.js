@@ -92,12 +92,16 @@ const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
     // The doc-repo calls consolidated into ONE adapter (wave W-A177): the
-    // raw site count is 18. The floor is that measured count and only guards
-    // against a vacuous sweep (lower it deliberately when a refactor
-    // consolidates more sites).
-    expect(callSites.length).toBeGreaterThanOrEqual(18);
+    // raw site count in src/ is 17 — the ingest worker's dataprep liveness
+    // probe moved to shared-lib/dataprep-task-status.js in the PRD line, so
+    // the 18th egress site is no longer inside this component's src/. The
+    // floor only guards against a vacuous sweep (lower it deliberately when a
+    // refactor consolidates more sites).
+    expect(callSites.length).toBeGreaterThanOrEqual(17);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
-    expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST
+    // Two in src/ — the liveness probe rides shared-lib/dataprep-task-status
+    // since the PRD line moved it there. Retract + ingest POST stay here.
+    expect(drain.length).toBeGreaterThanOrEqual(2);
     // The consolidated doc-repo adapter is swept too: it is where the
     // domain's file HTTP now lives, so a regression there must go red here.
     expect(

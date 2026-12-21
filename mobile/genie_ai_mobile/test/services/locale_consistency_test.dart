@@ -7,10 +7,8 @@ import 'package:genie_ai_mobile/i18n/locales/en.dart';
 import 'package:genie_ai_mobile/i18n/locales/es.dart';
 import 'package:genie_ai_mobile/i18n/locales/fr.dart';
 import 'package:genie_ai_mobile/i18n/locales/id.dart';
-import 'package:genie_ai_mobile/i18n/locales/man.dart';
 import 'package:genie_ai_mobile/i18n/locales/pt.dart';
 import 'package:genie_ai_mobile/i18n/locales/ru.dart';
-import 'package:genie_ai_mobile/i18n/locales/st.dart';
 import 'package:genie_ai_mobile/i18n/locales/sw.dart';
 import 'package:genie_ai_mobile/i18n/locales/th.dart';
 import 'package:genie_ai_mobile/i18n/locales/zh.dart';
@@ -28,10 +26,8 @@ const Map<String, Map<String, dynamic>> shippedLocales = {
   'es': esLocale,
   'fr': frLocale,
   'id': idLocale,
-  'man': manLocale,
   'pt': ptLocale,
   'ru': ruLocale,
-  'st': stLocale,
   'sw': swLocale,
   'th': thLocale,
   'zh': zhLocale,
@@ -47,6 +43,65 @@ String leadOf(String caption) {
   if (colon == null) return caption;
   return caption.substring(0, colon.start);
 }
+
+/// Navigates a dotted key through a locale map; null when any segment is
+/// missing (the same traversal `I18nService.translate` performs).
+dynamic resolveDottedKey(Map<String, dynamic> map, String dottedKey) {
+  dynamic current = map;
+  for (final segment in dottedKey.split('.')) {
+    if (current is Map && current.containsKey(segment)) {
+      current = current[segment];
+    } else {
+      return null;
+    }
+  }
+  return current;
+}
+
+/// The `chatbot.agentActivity.*` keys the activity-line contract names:
+/// the four state notes, the dedicated insufficiency caption (#2363),
+/// the translated-grounded caption, the three NAMED frames' templates
+/// (#2367 — the uncurated operation names itself), and the two
+/// operations' three lifecycle labels each. Mobile locale parity has no
+/// CI fallback gate (a missing key degrades to English silently), so the
+/// full set is asserted here for EVERY shipped locale file.
+const List<String> agentActivityKeys = [
+  'working',
+  'stepCompleted',
+  'stepFailed',
+  'verificationUnavailable',
+  'verificationNotApplicable',
+  'verificationTranslationScope',
+  'namedRunning',
+  'namedCompleted',
+  'namedFailed',
+  'operations.search_knowledge.running',
+  'operations.search_knowledge.completed',
+  'operations.search_knowledge.failed',
+  'operations.read_source.running',
+  'operations.read_source.completed',
+  'operations.read_source.failed',
+];
+
+/// The named frames' interpolated parameter (#2367): every locale's
+/// template must consume it, or the rendered label carries the literal
+/// `{operation}` placeholder to the user.
+const Map<String, Set<String>> agentActivityPlaceholderContract = {
+  'namedRunning': {'operation'},
+  'namedCompleted': {'operation'},
+  'namedFailed': {'operation'},
+};
+
+/// The `chatbot.agentPause.*` keys the pause card renders: the caption, the
+/// approval pair's two labels and the decision-refusal fallback. Same
+/// contract as the activity keys above — every shipped locale carries the
+/// full set, a missing key degrades to English silently.
+const List<String> agentPauseKeys = [
+  'title',
+  'approve',
+  'decline',
+  'decisionFailed',
+];
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -186,5 +241,80 @@ void main() {
         expect(bad, isEmpty);
       },
     );
+
+    test(
+      'all 15 chatbot.agentActivity keys ship in all 12 dart locale files',
+      () {
+        final bad = <String>[];
+        for (final entry in shippedLocales.entries) {
+          for (final key in agentActivityKeys) {
+            final value = resolveDottedKey(
+              entry.value,
+              'chatbot.agentActivity.$key',
+            );
+            if (value is! String || value.isEmpty) {
+              bad.add('${entry.key}: missing chatbot.agentActivity.$key');
+            }
+          }
+        }
+        expect(bad, isEmpty);
+      },
+    );
+
+    test(
+      'the named frames consume the {operation} placeholder in every locale',
+      () {
+        // Same contract the web locale gate pins (localeConsistency.test.js):
+        // a template that misspells or drops {operation} renders the literal
+        // placeholder to the user; every placeholder the en leaf consumes
+        // must survive in EVERY locale's leaf, and none may ship a
+        // placeholder the en leaf does not name.
+        final bad = <String>[];
+        final enLocales = shippedLocales['en']!;
+        agentActivityPlaceholderContract.forEach((key, expectedTokens) {
+          for (final entry in shippedLocales.entries) {
+            final value =
+                resolveDottedKey(entry.value, 'chatbot.agentActivity.$key')
+                    as String?;
+            if (value == null) continue; // caught by the key-parity test
+            final tokens = RegExp(
+              r'\{(\w+)\}',
+            ).allMatches(value).map((match) => match.group(1)!).toSet();
+            final missing = expectedTokens.difference(tokens);
+            final extra = tokens.difference(expectedTokens);
+            if (missing.isNotEmpty || extra.isNotEmpty) {
+              bad.add(
+                '${entry.key}: $key placeholder contract violated: '
+                'missing $missing, unexpected $extra',
+              );
+            }
+          }
+          // The en leaf defines the contract itself — sanity-pin it.
+          final enValue =
+              resolveDottedKey(enLocales, 'chatbot.agentActivity.$key')
+                  as String?;
+          if (enValue == null || !enValue.contains('{operation}')) {
+            bad.add('en: $key must carry the {operation} placeholder');
+          }
+        });
+        expect(bad, isEmpty);
+      },
+    );
+
+    test('all 4 chatbot.agentPause keys ship in all 12 dart locale files', () {
+      final bad = <String>[];
+      for (final entry in shippedLocales.entries) {
+        for (final key in agentPauseKeys) {
+          final value = resolveDottedKey(
+            entry.value,
+            'chatbot.agentPause.$key',
+          );
+          if (value is! String || value.isEmpty) {
+            bad.add('${entry.key}: missing chatbot.agentPause.$key');
+          }
+        }
+      }
+      expect(bad, isEmpty);
+    });
   });
 }

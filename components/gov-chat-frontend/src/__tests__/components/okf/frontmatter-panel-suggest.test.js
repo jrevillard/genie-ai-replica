@@ -29,10 +29,9 @@ jest.mock('@/services/studioService', () => ({
     getDraft: jest.fn().mockRejectedValue({ status: 404 })
   }
 }));
-jest.mock('@/services/repoOkfService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({ ok: true }) })
-}));
+jest.mock('@/services/repoOkfService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService({ ok: true })
+);
 jest.mock('@/services/crawlerToOkfService', () => ({
   __esModule: true,
   default: { convertCrawlToOkf: jest.fn() }
@@ -45,24 +44,14 @@ jest.mock('@/services/conceptService', () => ({
     update: jest.fn()
   }
 }));
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  // the REAL isLabelsStale — the #932 test pins the pill's render condition
-  ...jest.requireActual('@/services/okfRepoOps'),
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/headTestService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/ragasService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/modelConfigService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
+// the REAL isLabelsStale rides the factory — the #932 test pins the pill's
+// render condition
+jest.mock('@/services/okfRepoOps', () => require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps());
+jest.mock('@/services/headTestService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/ragasService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/modelConfigService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService()
+);
 
 const Vuex = require('vuex');
 const okfModule = require('@/store/modules/okf').default;
@@ -205,6 +194,82 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     // every forbidden value is treated as an LLM proposal (back-compat)
     expect(w.vm.suggestedForbidden).toEqual(['x']);
     expect(w.html()).not.toContain('okf-fmp__rejected');
+  });
+
+  test('validation issues and unvalidated tags are surfaced before saving', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: false,
+        inconsistencies: [{ tag: 'tourism', reason: 'corpus contains the forbidden domain' }],
+        unvalidated: [{ tag: 'religion', reason: 'truncated_sample' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toBeTruthy();
+    expect(w.vm.suggestionError).toContain('tourism');
+    expect(w.vm.suggestionError).toContain('corpus contains the forbidden domain');
+    expect(w.vm.suggestionError).toContain('religion');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
+  test('a budget-exhausted unvalidated entry surfaces its reason and skipped count', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: true,
+        inconsistencies: [],
+        unvalidated: [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: 8 }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('validation time budget exhausted');
+    expect(w.vm.suggestionError).toContain('8 tags skipped');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
+  test('unvalidated reasons are rendered as translated labels, not raw codes', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: true,
+        inconsistencies: [],
+        unvalidated: [{ tag: 'religion', reason: 'truncated_sample' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('religion');
+    expect(w.vm.suggestionError).toContain('sample truncated');
+    expect(w.vm.suggestionError).not.toContain('truncated_sample');
+  });
+
+  test('editing the tags clears the previous validation warning', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: false,
+        inconsistencies: [{ tag: 'tourism', reason: 'not supported' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toBeTruthy();
+    w.vm.removeValue('topic', 0);
+    expect(w.vm.suggestionError).toBeNull();
+  });
+
+  test('a validation_error message from suggest is surfaced before saving', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: { validated: false, inconsistencies: [], validation_error: 'sample store down' }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('sample store down');
+    expect(w.html()).toContain('okf-fmp__error');
   });
 
   test('a re-suggest clears the previous provenance notes', async () => {

@@ -1,7 +1,7 @@
 'use strict';
 
 // The pii domain seam tests (MR 4pi of the hexagonal carry-over, #2711).
-// Only factory-introduced contracts live here: the 18-op store-port
+// Only factory-introduced contracts live here: the full store-port
 // assertion, the injected crypto/env/registry boundaries, the pure
 // suppression + span-locating rules the remediation flow leans on, and
 // the adapter's awaited-cursor/firstExample shapes. The behavioural
@@ -32,7 +32,13 @@ const PORT_OPS = [
   'getScanRun',
   'replaceScanRun',
   'updateScanRunProgress',
-  'sweepRunningScans'
+  'sweepRunningScans',
+  'saveScanClaim',
+  'getScanClaim',
+  'stealScanClaim',
+  'releaseScanClaim',
+  'sweepScanClaims',
+  'startScanHeartbeat'
 ];
 
 function fakeLogger() {
@@ -57,7 +63,8 @@ function makeDeps(over) {
       },
       withSpan,
       logger: fakeLogger(),
-      env: process.env
+      env: process.env,
+      runLease: require('../../src/host/http/lib/run-lease')
     },
     over
   );

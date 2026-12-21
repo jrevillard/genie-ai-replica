@@ -220,3 +220,52 @@ Relative indentation: callers apply `| nindent 4`.
     port: {{ $port }}
 {{- end }}
 {{- end -}}
+
+{{/*
+genieai-umbrella.opeaGate — the two-switch gate of one OPEA orchestrator,
+returns the string "true" or "false".
+
+The tier's membership is DATA: opea.legacyQuery.components (#2376) lists
+the dependencyGraph.opea nodes the legacy-query switch owns, every other
+node follows opea.enabled (#2359). This helper is the render-side read of
+that list — the same derivation the pre-install dep-check hook applies to
+enabled.json — so editing the list moves the whole tier together: the
+hook's validation, the Deployments and the family policies/scrapes all
+follow. Callers: `eq (include "genieai-umbrella.opeaGate" (dict "name"
+"<node>" "Values" .Values)) "true"`.
+
+Absent/nil values read OFF — an unexported toggle disables, never enables
+(the enabled.json rule).
+
+Signature: {{ include "genieai-umbrella.opeaGate" (dict "name" "<node>" "Values" .Values) }}
+*/}}
+{{- define "genieai-umbrella.opeaGate" -}}
+{{- $name := .name -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $legacyQuery := $opea.legacyQuery | default dict -}}
+{{- if has $name ($legacyQuery.components | default list) -}}
+{{- if $legacyQuery.enabled }}true{{ else }}false{{ end -}}
+{{- else -}}
+{{- if $opea.enabled }}true{{ else }}false{{ end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+genieai-umbrella.piiServiceEnabledFlag — "true" when the pii-service is
+DEPLOYED: the union of its two consumers (the OKF pillar or the agent's
+web search). ONE definition for every template that gates on it - the
+Deployment (opea/pii-service.yaml), the NetworkPolicy and its peer rows
+(opea/networkpolicies.yaml) and the agent's URL/egress rows
+(services/agent-service.yaml). A gate copied per template drifts; a
+third consumer added to the sidecar then renders a policy for a pod
+that does not exist, or drops traffic for one that does, with every
+render gate green.
+
+Signature: {{ include "genieai-umbrella.piiServiceEnabledFlag" . }}
+*/}}
+{{- define "genieai-umbrella.piiServiceEnabledFlag" -}}
+{{- $okf := and (kindIs "bool" (index (.Values.okf | default dict) "enabled")) (index (.Values.okf | default dict) "enabled") -}}
+{{- $ws := index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled" -}}
+{{- $ws := and (kindIs "bool" $ws) $ws -}}
+{{- ternary "true" "false" (or $okf $ws) -}}
+{{- end -}}

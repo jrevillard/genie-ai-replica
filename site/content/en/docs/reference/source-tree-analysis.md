@@ -141,9 +141,7 @@ components/gov-chat-frontend/
 │   │       ├── zh.js              # Chinese
 │   │       ├── th.js              # Thai
 │   │       ├── bn.js              # Bengali
-│   │       ├── id.js              # Indonesian
-│   │       ├── st.js              # Sesotho
-│   │       └── man.js             # Manipuri
+│   │       └── id.js              # Indonesian
 │   ├── services/                  # API service layer
 │   │   ├── httpService.js         # Axios instance with interceptors
 │   │   ├── keycloakAuthService.js # Keycloak OIDC integration
@@ -409,9 +407,7 @@ mobile/genie_ai_mobile/
 │   │       ├── zh.dart           # Chinese
 │   │       ├── th.dart           # Thai
 │   │       ├── bn.dart           # Bengali
-│   │       ├── id.dart           # Indonesian
-│   │       ├── st.dart           # Sesotho
-│   │       └── man.dart          # Manipuri
+│   │       └── id.dart           # Indonesian
 │   ├── providers/                # State management (Provider pattern)
 │   ├── services/                 # Business logic layer
 │   │   ├── auth/                 # Authentication services
@@ -766,13 +762,17 @@ Prompt Variables:
 ```
 tests/
 ├── rag-benchmarks/               # RAG benchmarking tests
-│   └── eval/                     # Active benchmark suite (supersedes 2026-04 legacy scripts)
-├── testing_genieai_chatqna.py          # ChatQnA service tests
-├── testing_genieai_retriever_arangodb.py # Retriever tests
-├── testing_genieai_tei_reranker.py     # Reranker tests
-├── rag_configs_test.py                 # RAG configuration tests
-└── run_rag_config_test_async.py        # Async RAG tests
+│   └── eval/                     # Active benchmark suite
+└── legacy/                       # Archived manual harnesses (nothing runs them)
+    ├── rag_config_grid.py        # RAG parameter-grid sweep (2026-03; no successor)
+    └── rag_config_grid_async.py  # Async variant of the same sweep
 ```
+
+The 2026-03 files this listing used to name are gone: the stale
+production forks (`testing_genieai_tei_reranker.py`,
+`testing_genieai_api_protocol.py`) lived on as the real components under
+`genie-ai-overlay/`, and the broken `run_hybrid_tests.sh` harness is
+deleted (the sweep pair it drove is archived under `tests/legacy/`).
 
 ### E2E Tests
 **Purpose:** Multi-phase E2E testing with Playwright

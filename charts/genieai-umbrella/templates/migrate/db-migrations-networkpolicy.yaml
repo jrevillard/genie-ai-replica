@@ -1,12 +1,25 @@
 {{- $services := .Values.services | default dict -}}
 {{- $servicesBackend := $services.backend | default dict -}}
-{{- if $servicesBackend.enabled }}
+{{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
+{{- /* Same gate as the Job it fences (backend AND arangodb) — a fence
+   whose pods never exist is pure hook churn (#3052 review round 3). */ -}}
+{{- if and $servicesBackend.enabled ($dataArangodb.enabled | default false) }}
 {{- /*
-  Egress for the post-install/post-upgrade migrations Job. It carries
-  component "migrate-db" so it never joins the backend Service's
-  EndpointSlice (see the pod-template comment in db-migrations-job.yaml),
-  which means it no longer inherits the backend's default-deny egress
-  either — ArangoDB on 8529 is the only thing the migration image dials.
+  Egress fence for the migrations Job — pre-install,pre-upgrade HOOK
+  (weight -2) since #3052: the migrate chain now runs in the pre-phase
+  window, BEFORE regular resources land, so a fence that waited for the
+  manifest would leave the Job's whole life unfenced on a fresh
+  install. As a hook with `hook-succeeded` the fence exists exactly
+  while the fenced pods do: created before the chain, gone after it.
+  On an upgrade `before-hook-creation` SWAPS the previous copy (the
+  regular policy on the first upgrade onto this chart, the hook-owned
+  one after it) for the fresh fence at -2 before the chain runs —
+  delete-then-create inside the one -2 hook step (a plain create on a
+  fresh install), no unfenced window; between releases no fence
+  exists and none is needed, because no migrate pod does. The fence's
+  enforce-by time leans on the pods' own startup latency (image pull,
+  the waitForArango probe) outrunning the CNI's asynchronous policy
+  programming.
 */ -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -15,6 +28,10 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-db") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-2"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   podSelector:
     matchLabels:

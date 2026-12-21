@@ -39,7 +39,8 @@ const { PORT_MEMBERS } = require('../../ports/edge-store');
  * of stored meta docs — old bundles' persisted links may still carry it —
  * but NOT as a query shape: the stored-id dual-form query arms were removed
  * (#1667, measured 0 prefixed rows in 9,515); a legacy prefixed ROW is the
- * operator migration's job (scripts/okf-testing-lab/normalize-concept-ids.js). */
+ * operator migration's job — that one-shot migration ran when #1667 landed
+ * (the script lives in git history). */
 function normalizeConceptId(id) {
   const s = String(id || '');
   return s.replace(/^concepts\//, '');
@@ -167,8 +168,8 @@ function createEdge(deps) {
       // #1667 measured the live corpus (9,515 rows, zero prefixed; the
       // 2026-08-30 zip-intake basename rule killed the prefix at the source),
       // so the read is the normalized id alone — a legacy prefixed row is the
-      // operator migration's job (scripts/okf-testing-lab/normalize-concept-ids.js),
-      // not a query arm every reader must remember.
+      // operator migration's job (that one-shot migration ran with #1667; the
+      // script lives in git history), not a query arm every reader must remember.
       let meta;
       try {
         const rows = await store.fetchMetaRow(repo_id, cid);

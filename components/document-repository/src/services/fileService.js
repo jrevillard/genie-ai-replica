@@ -1063,26 +1063,11 @@ class FileService {
    * comment avoided does not apply to an ISO string.
    * Index (round 22 review 81260): the filter runs on every versioned
    * publish-retry over a grow-only collection — a persistent index keeps
-   * it off the full scan. ensureIndex is idempotent; the flag keeps the
-   * DDL to one call per process. */
-  _bundleIndexEnsured = false;
+   * it off the full scan. The index is the migrate tier's now
+   * (scripts/provision/ddl/document-repository.js): a runtime ensure needs
+   * DDL rights the serving credential does not hold (#2457). */
   async findBundleByRepoVersion(repoId, bundleVersion) {
     const db = await dbService.getConnection();
-    if (!this._bundleIndexEnsured) {
-      try {
-        await db.collection('files').ensureIndex({
-          type: 'persistent',
-          fields: ['repo_id', 'bundle_version'],
-          name: 'idx_files_repo_id_bundle_version',
-          sparse: false
-        });
-        this._bundleIndexEnsured = true;
-      } catch (err) {
-        // A failed DDL must not take the lookup down — the query still
-        // works, just unindexed (logged, retried on the next call).
-        console.error('[FileService] bundle lookup index ensure failed:', err.message);
-      }
-    }
     const rows = await (
       await db.query(
         // ROUND 28 (review — ingest-bundle collision): the reuse lookup must

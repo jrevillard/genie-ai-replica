@@ -122,6 +122,25 @@ TRANSLATION_BACKEND=auto   # Probe once at startup, GPU if it answers, else CPU
 # Budget for that startup probe. Must cover a cold TLS handshake to a remote
 # GPU node — a budget that expires on a healthy endpoint stops the service.
 TRANSLATION_PROBE_TIMEOUT_SECONDS=30
+
+# Outer bound for one translation, in milliseconds. Plain decimal integer
+# only — '5e9' or '60.5' fall back to the default. Default: 3600000 (1 hour,
+# sized for large documents). Lower it when callers carry a tighter HTTP
+# deadline (a proxy timeout, an agent run budget) — it bounds the
+# service-level race on BOTH routes (markdown and plain text) and the CPU
+# backend's per-call wait (#2666, #2797). Values
+# above 2147483647 saturate there (Node's setTimeout ceiling). The boot log
+# names the value the knob actually resolved to (a value set to the empty
+# string counts as unset and logs nothing).
+#
+# The resolved value is named ONCE in the boot log, on the
+# [TRANSLATION-CONFIG] line — the CPU backend no longer carries its own
+# copy of the line (#2799), so a grep keyed on [CPU-BACKEND] finds nothing.
+#
+# The bound refuses the caller at the deadline; work already handed to the
+# backend is not aborted (the GPU loop runs out in the background), the
+# same residual the markdown race has always had.
+TRANSLATION_TIMEOUT_MS=3600000
 ```
 
 #### CPU Backend Configuration

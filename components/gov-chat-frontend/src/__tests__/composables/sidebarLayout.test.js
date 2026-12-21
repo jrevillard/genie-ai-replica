@@ -6,6 +6,9 @@ import {
   SIDEBAR_INFLOW_MIN_WIDTH,
   computeMaxFor,
   clampWidth,
+  openForViewport,
+  closedForViewport,
+  resizeForcesClose,
   persistOpen,
   readStoredOpen,
   KEY_OPEN_LEFT,
@@ -212,5 +215,99 @@ describe('sidebarLayout — the open-state polarity', () => {
   it.each(['left', 'right'])('gives the %s panel the fallback when nothing is stored', (side) => {
     expect(readStoredOpen(side, true)).toBe(true);
     expect(readStoredOpen(side, false)).toBe(false);
+  });
+});
+
+describe('openForViewport — the drawer mode starts closed', () => {
+  // Below the in-flow breakpoint the sidebar is a DRAWER: it starts as
+  // the collapsed peek and the user opens the sheet by its handle. A
+  // stored "open" written above the breakpoint (or by an in-flow
+  // session) must not open the sheet on load — a full-screen open
+  // sheet carries the dimming overlay, which intercepts every click.
+  it.each([414, 769, 1024, 1280, 1399])(
+    'starts closed below the in-flow breakpoint at %i px, whatever is stored',
+    (width) => {
+      expect(openForViewport(true, width)).toBe(false);
+      expect(openForViewport(false, width)).toBe(false);
+    }
+  );
+
+  it.each([1400, 1600, 1920])('keeps the stored choice in flow at %i px', (width) => {
+    expect(openForViewport(true, width)).toBe(true);
+    expect(openForViewport(false, width)).toBe(false);
+  });
+
+  it('treats the in-flow breakpoint itself as in flow', () => {
+    expect(openForViewport(true, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(true);
+    expect(openForViewport(true, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(false);
+  });
+});
+
+// The right panel stores the OPPOSITE polarity (collapsed, not open), so
+// its viewport gate is the mirror of openForViewport. Same breakpoint,
+// same contract: below it the drawer mounts closed whatever is stored;
+// in flow the user's own choice stands.
+describe('closedForViewport — the drawer mode starts closed, collapsed polarity', () => {
+  it.each([414, 769, 1024, 1280, 1399])(
+    'forces closed below the in-flow breakpoint at %i px, whatever is stored',
+    (width) => {
+      expect(closedForViewport(true, width)).toBe(true);
+      expect(closedForViewport(false, width)).toBe(true);
+    }
+  );
+
+  it.each([1400, 1600, 1920])('keeps the stored choice in flow at %i px', (width) => {
+    expect(closedForViewport(true, width)).toBe(true);
+    expect(closedForViewport(false, width)).toBe(false);
+  });
+
+  it('treats the in-flow breakpoint itself as in flow', () => {
+    expect(closedForViewport(false, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(false);
+    expect(closedForViewport(false, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(true);
+  });
+});
+
+// #2379 — the forced close belongs to the WIDE→NARROW crossing, not to
+// the width. The mount-time helpers above settle the FIRST VIEW; the
+// resize handler once re-applied them on every resize event, so a
+// drawer the user deliberately opened snapped shut when a mobile soft
+// keyboard, an orientation change or a browser-zoom step fired resize
+// at an UNCHANGED narrow width — and no widen/return cycle ever
+// brought the state back. The crossing test reads the width the last
+// pass painted (the caller keeps it) and the new one.
+describe('resizeForcesClose — the crossing, not the width', () => {
+  it.each([
+    [1600, 1399],
+    [1920, 900]
+  ])('forces close on the wide→narrow crossing %i → %i', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(true);
+  });
+
+  it.each([
+    [900, 900],
+    [900, 1000],
+    [900, 1399]
+  ])('leaves a resize inside the narrow range alone (%i → %i)', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(false);
+  });
+
+  it.each([
+    [1399, 1400],
+    [1024, 1920]
+  ])('forces nothing on the narrow→wide crossing %i → %i (the one-directional rule stands)', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(false);
+  });
+
+  it.each([
+    [1920, 1600],
+    [2400, 1400]
+  ])('forces nothing on a resize that stays in flow (%i → %i)', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(false);
+  });
+
+  it('treats the in-flow breakpoint itself as the wide side of the crossing', () => {
+    expect(resizeForcesClose(SIDEBAR_INFLOW_MIN_WIDTH, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(true);
+    expect(resizeForcesClose(SIDEBAR_INFLOW_MIN_WIDTH - 1, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(false);
+    expect(resizeForcesClose(SIDEBAR_INFLOW_MIN_WIDTH, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(false);
   });
 });

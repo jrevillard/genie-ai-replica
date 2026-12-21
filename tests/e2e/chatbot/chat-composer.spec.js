@@ -46,7 +46,13 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const { withComposerSession, waitForComposerReady, DEFAULT_VIEWPORT, DEFAULT_SESSION } = require('../helpers/welcome');
+const {
+  withComposerSession,
+  waitForComposerReady,
+  waitForQuickHelpGrid,
+  DEFAULT_VIEWPORT,
+  DEFAULT_SESSION
+} = require('../helpers/welcome');
 const { QUICK_HELP_GRID_ITEM } = require('../helpers/layout');
 const { quickHelpButton, stubQuickHelpConfiguration, stubQuickHelpHierarchy } = require('../helpers/quick-help-stubs');
 
@@ -61,7 +67,7 @@ const { BASE_URL } = require('../helpers/base-url');
  * gate is for.
  */
 const LOCALES_DIR = path.join(__dirname, '..', '..', '..', 'components', 'gov-chat-frontend', 'src', 'i18n', 'locales');
-const SHIPPED_LOCALES = 14;
+const SHIPPED_LOCALES = 12;
 
 function localeCodes() {
   return fs
@@ -649,6 +655,9 @@ test.describe('welcome bar measure', () => {
   for (const c of MEASURE_CASES) {
     test(`bar measure, and the field grows with what is typed into it (${label(c)})`, async ({ browser }) => {
       await withComposerSession(browser, c, async (page) => {
+        // The composer is ready before the hierarchy settles the grid:
+        // the row is measured, so it is waited for.
+        await waitForQuickHelpGrid(page);
         const before = await measureWelcomeBar(page);
         expect(before.grid, 'the welcome screen has a card row').not.toBeNull();
         expect(before.bar, 'the welcome screen has a bar').not.toBeNull();
@@ -771,7 +780,7 @@ test.describe('welcome bar measure', () => {
   }) => {
     // The third clause of the welcome composer's placeholder — the
     // "or start a task" half — pushed the rendered width past the
-    // 330 px field at a 1440 viewport in 10 of the 14 locales (en: 337,
+    // 330 px field at a 1440 viewport in 10 of the shipped locales (en: 337,
     // fr: 495, the longest), and even en overflowed by 7 px. Dropping it
     // was a UX-correctness bug, not a styling choice.
     //
@@ -895,7 +904,7 @@ test.describe('welcome bar measure', () => {
     }
 
     // Surface every locale's numbers in one summary so a failure can be
-    // cross-referenced against all 14 measurements in one block.
+    // cross-referenced against all 12 measurements in one block.
     const header = (vp) => `${vp}=rendered/content (field_h bar_h)`;
     for (const vp of VIEWPORTS) {
       const lines = LOCALES.map((l) => {

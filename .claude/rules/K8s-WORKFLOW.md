@@ -25,10 +25,11 @@ the contracts that matter when editing `charts/genieai-umbrella/**` or the
   exists).
 - **Flux namespace**: `flux-system` (GitLab Agent + HelmRelease live here).
 - **Chart publishing**: pushes to the `charts/genieai-umbrella/**` branch
-  publish **instantly** via the GitRepository source-ref
-  `branch: main` (HEAD, no SHA pin) — the overlays track `main`, so a push
-  to `main` reaches the cluster. HelmRelease `chart.spec.chart` rewrites to
-  that branch HEAD — **no CI wait** between commit and Flux picking it up.
+  publish **instantly** via the GitRepository source-ref of the OVERLAY's
+  branch (HEAD, no SHA pin) — each overlay tracks its own branch (the
+  per-overlay table is under *Chart version bump* below), so a push to a
+  tracked branch reaches that overlay's cluster. HelmRelease `chart.spec.chart` rewrites to that
+  branch HEAD — **no CI wait** between commit and Flux picking it up.
   The overlays tracked the campaign branch `feat/k8s-migration` until it was
   merged: a branch that is merged stops receiving the commits made after it,
   so the cluster would have reconciled a frozen snapshot of it.
@@ -56,7 +57,7 @@ helm lint --strict charts/genieai-umbrella/
 #    prefix with `rtk proxy` to bypass the hook for this command.
 rtk proxy helm template genieai charts/genieai-umbrella/ \
   -n genieai \
-  --api-versions opentelemetry.io/v1beta1/OpenTelemetryCollector \
+  $(grep '^--api-versions' charts/ci/render-base-flags) \
   -f <(yq -o=json '.values' overlays/<dev>-laptop/dev/values.yaml | yq -P) \
   > /tmp/rendered.yaml
 #    <dev>-laptop = your per-developer overlay in genie-ai-deploy
@@ -102,9 +103,33 @@ and travel with the release. `charts/README.md` and `charts/Makefile`
 sit OUTSIDE the watched paths and need no bump.
 
 The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job):
-it compares the last two chart-touching commits of the change and fails
-when the content moved without the version moving. It runs in CI, so a
-missed bump is caught by the pipeline — but it is cheaper not to trip it.
+it reads the change's OWN commit range — the merge request's diff base,
+or the branch's fork point — and fails when the content moved without
+the version moving. It runs in CI, so a missed bump is caught by the
+pipeline — but it is cheaper not to trip it.
+
+Three answers, and the third one is not a failure:
+
+| Exit | Meaning | What the job does |
+|---|---|---|
+| 0 | a verdict was reached | the job continues |
+| 1 | the history the range needs could not be read | the job fails, naming the cause |
+| 3 | the range's bound lies beyond the fetched history | the job deepens and asks again |
+
+The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
+absolute ceiling on the commits of history the checkout holds, not a
+number of commits to add. When the bound is out of reach past it, the
+job fails naming the knob — and says plainly that a bound which does
+not lie on this change's line is not a depth problem at all.
+
+A second gate covers the same chart from the schema side:
+`scripts/ci/values-schema-bools-check.py` requires every knob the
+`boolEnvValue` helper serves to admit the quoted `"true"` / `"false"`
+spelling the compose parity uses — a schema typed `"boolean"` alone
+refuses it at render time, with a message naming a template instead of
+the operator's value (#2433). The served knobs are discovered from the
+templates; a root the scan cannot name fails the gate loudly rather
+than passing over the knob behind it.
 
 > A `make chart-dashboards` or `make keycloak-theme` regeneration touches
 > `charts/genieai-assets/**` — it is a chart change, and it needs the bump
@@ -116,11 +141,20 @@ missed bump is caught by the pipeline — but it is cheaper not to trip it.
 |---|---|---|
 | `charts/genieai-umbrella/Chart.yaml` | `version` | the new chart release (`0.2.N` → `0.2.N+1`) |
 | `charts/genieai-umbrella/Chart.yaml` | `appVersion` | mirrors `version` **deliberately** — it tracks the chart layout, not the product release (the two are on independent axes; deployed image tags come from values, never from `appVersion`) |
-| `genie-ai-deploy/overlays/<cluster>/<env>/helmrelease.yaml` | `spec.chart.spec.version` | the same number, in EVERY overlay that installs the chart |
+| `genie-ai-deploy/overlays/<cluster>/<env>/helmrelease.yaml` | `spec.chart.spec.version` | the chart version at the tip of THAT overlay's own sourceRef branch (see below), in EVERY overlay that installs the chart |
 
 **The overlay bump is a separate repository and a separate commit.**
-Bump every overlay, not just the one you are testing on: an overlay left
-at the old number names a chart the cluster is not running.
+Every overlay gets the bump, but not the same number: the label names the
+chart of the branch that overlay's GitRepository tracks.
+
+| Overlay | GitRepository source | Label follows |
+|---|---|---|
+| `overlays/jrevillard-forge` | `genie-ai-prd` → `feat/agentic-foundations/prd` | that branch's `Chart.yaml` |
+| `overlays/jrevillard-laptop` | `genie-ai` → `main` | `main`'s `Chart.yaml` |
+
+The two numbers legitimately differ while the branches differ. Never
+"correct" one overlay to another overlay's number: it names a chart that
+overlay's cluster is not running.
 
 ### Why the overlay's version is a LABEL, not the reconcile key
 
@@ -128,10 +162,10 @@ helm-controller reconciles on the SOURCE's artifact, not on
 `spec.chart.spec.version`: the HelmRelease CRD says the field is
 "ignored for charts from v1.GitRepository and v1beta2.Bucket sources"
 (helm-controller v1.1.0). For the chart's GitRepository the artifact is
-the **branch tip** — the overlays track `branch: main`, deliberately not a
-commit pin. So a chart push reaches the cluster
+the **branch tip** — each overlay tracks its own sourceRef branch,
+deliberately not a commit pin. So a chart push reaches the cluster
 whether or not the version was bumped; what the bump buys is that the
-overlay and the chart agree on what is deployed.
+overlay and the chart of ITS branch agree on what is deployed.
 
 Two consequences to keep in mind:
 
@@ -145,16 +179,16 @@ Two consequences to keep in mind:
 
 ```bash
 # 1. In the CHART repo: bump Chart.yaml, commit, push.
-#    The chart publishes on push — the overlay must never name a version
-#    that does not exist yet.
+#    The chart publishes on push; each overlay's label follows its own
+#    branch tip and is informational, not the reconcile key.
 git add charts/genieai-umbrella/Chart.yaml
 git commit -m "chore(charts): <what changed> (0.2.N+1)"
 git push
 
-# 2. In the DEPLOY repo: bump spec.chart.spec.version in every overlay
-#    that installs this chart, commit, push.
+# 2. In the DEPLOY repo: set each overlay's spec.chart.spec.version to the
+#    chart version of ITS OWN sourceRef branch tip, commit, push.
 git add overlays/*/dev/helmrelease.yaml
-git commit -m "chore(deploy): the overlay installs chart 0.2.N+1"
+git commit -m "chore(deploy): the overlay labels track their chart branch tips"
 git push
 
 # 3. Reconcile and watch (the overlay's source interval is 10m; force it).
@@ -172,17 +206,22 @@ helm -n genieai list                      # the release revision
 kubectl -n genieai get pods               # every pod Ready
 ```
 
-The three must agree: the chart's `Chart.yaml`, the overlay's
-`spec.chart.spec.version`, and the release the cluster reports. A
-mismatch is the signal that one of the two bumps was missed.
+The gate is release-vs-source-tip agreement: the chart the release reports
+must be the `Chart.yaml` at the tip of the overlay's own sourceRef branch.
+The overlay's `spec.chart.spec.version` is informational bookkeeping, not
+the gate (it is ignored for GitRepository sources, see above) — a label
+that differs from the release is expected while another overlay tracks a
+different branch, and is worth a look only when it differs from ITS OWN
+branch's `Chart.yaml`. A missed chart bump shows up as the release and the
+source tip disagreeing.
 
 ### Rollback
 
-Revert **both** commits (chart first or overlay first, in the same order
-as the install — the overlay must never name a version that does not
-exist), push, and reconcile. A chart rollback after the overlay has
-already moved on is the case that breaks: the overlay's version names a
-chart that no longer exists at that number.
+Revert the chart commit and push, then reconcile: the install follows the
+source branch tip, so the reverted chart is what installs. The overlay's
+label is bookkeeping and cannot break the rollback even when it still
+names the newer number — update it in the deploy repo for tidiness, but a
+chart rollback with a stale label is cosmetic, not broken.
 
 ### Relation to the release workflow
 
@@ -302,21 +341,23 @@ helm dependency update /tmp/chart-before/charts/genieai-umbrella >/dev/null
 # The two "before" renders use the SAME flags as the "after" ones, with
 # the chart path swapped:
 #   rtk proxy helm template genieai /tmp/chart-before/charts/genieai-umbrella/ -n genieai \
-#     --api-versions opentelemetry.io/v1beta1/OpenTelemetryCollector \
+#     $(grep '^--api-versions' charts/ci/render-base-flags) \
 #     <the same --set list> --set opea.gpu.mode=external > /tmp/before-external.yaml
 #   rtk proxy helm template genieai /tmp/chart-before/charts/genieai-umbrella/ -n genieai \
-#     --api-versions opentelemetry.io/v1beta1/OpenTelemetryCollector \
+#     $(grep '^--api-versions' charts/ci/render-base-flags) \
 #     <the same --set list> --set opea.gpu.mode=in-cluster > /tmp/before-incluster.yaml
 
-# Every offline render MUST declare the otel operator's API version
-# (--api-versions, the same line charts/ci/render-base-flags carries):
-# the collector CR renders only where that API version is known, and an
-# offline render that omits the flag silently drops it — a
-# collector-only refactor then diffs to nothing and the gate runs green
-# over an untested change.
+# Every offline render MUST declare the OPERATORS' API versions
+# (--api-versions, the lines charts/ci/render-base-flags carries — the
+# grep above reads them, so the render and the flags file can never
+# drift): an operator-owned CR renders only where its API version is
+# known, and an offline render that omits the flag silently drops it —
+# a collector-only (or VictoriaMetrics-only, or Grafana-only) refactor
+# then diffs to nothing and the gate runs green over an untested
+# change.
 # The "after" renders:
 rtk proxy helm template genieai charts/genieai-umbrella/ -n genieai \
-  --api-versions opentelemetry.io/v1beta1/OpenTelemetryCollector \
+  $(grep '^--api-versions' charts/ci/render-base-flags) \
   --set data.keycloak.failOnPlaceholderSecrets=false \
   --set data.keycloak.adminEmail=ci-render@example.org \
   --set data.keycloak.smtp.from=no-reply@ci.invalid \
@@ -329,7 +370,7 @@ rtk proxy helm template genieai charts/genieai-umbrella/ -n genieai \
   --set opea.gpu.mode=external > /tmp/after-external.yaml
 
 rtk proxy helm template genieai charts/genieai-umbrella/ -n genieai \
-  --api-versions opentelemetry.io/v1beta1/OpenTelemetryCollector \
+  $(grep '^--api-versions' charts/ci/render-base-flags) \
   --set data.keycloak.failOnPlaceholderSecrets=false \
   --set data.keycloak.adminEmail=ci-render@example.org \
   --set data.keycloak.smtp.from=no-reply@ci.invalid \
@@ -378,9 +419,9 @@ both `opea.gpu.mode` values.
 kubectl -n genieai get pods,svc,deploy
 
 # Naming: most Deployments = <release>-genieai-umbrella-<service>
-# (genieai-genieai-umbrella-backend, ...), but three carry a bare name:
-# clamav, redis-cache, envoy-gateway (the last is the Envoy Gateway
-# subchart). Services use literal short names
+# (genieai-genieai-umbrella-backend, ...), but four carry a bare name:
+# clamav, redis-cache, searxng, envoy-gateway (the last is the Envoy
+# Gateway subchart). Services use literal short names
 # (svc/backend, svc/clamav, svc/envoy-genieai-genieai-<hash>, ...).
 # `kubectl -n genieai get deploy` is the authoritative list.
 kubectl -n genieai get pods -l app.kubernetes.io/name=<chart>

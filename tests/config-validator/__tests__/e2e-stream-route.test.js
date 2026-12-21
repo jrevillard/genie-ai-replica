@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 
-const { jsFiles, stripJsComments, SPEC_FILE_RE, escapeRegExp } = require('../validators/js-files');
+const { jsFiles, stripJsComments, SPEC_FILE_RE, escapeRegExp, toPosix } = require('../validators/js-files');
 const { withTree } = require('../validators/temp-tree');
 const { STREAM_PATH } = require('../../e2e/helpers/stream-route');
 
@@ -99,10 +99,14 @@ const isTestFile = (file) => {
  */
 const appFilesCarrying = (needle, root) => {
   const pattern = endpointPattern(needle);
-  return jsFiles(root)
-    .filter((f) => !isTestFile(f))
-    .filter((f) => pattern.test(stripJsComments(fs.readFileSync(f, 'utf8'))))
-    .map((f) => path.relative(root, f));
+  return (
+    jsFiles(root)
+      .filter((f) => !isTestFile(f))
+      .filter((f) => pattern.test(stripJsComments(fs.readFileSync(f, 'utf8'))))
+      // #2552 — the expected values are spelled with '/': the native
+      // separators a Windows checkout answers would miss the equality pin.
+      .map((f) => toPosix(path.relative(root, f)))
+  );
 };
 
 /** Does this module require anything? */
@@ -172,7 +176,7 @@ describe('the e2e suite intercepts the stream endpoint through the shared consta
   });
 
   test('no other e2e file carries the endpoint string in any spelling', () => {
-    const offenders = filesCarrying(E2E_ROOT, STREAM_PATH).map((f) => path.relative(ROOT, f));
+    const offenders = filesCarrying(E2E_ROOT, STREAM_PATH).map((f) => toPosix(path.relative(ROOT, f)));
     expect(offenders).toEqual([]);
   });
 

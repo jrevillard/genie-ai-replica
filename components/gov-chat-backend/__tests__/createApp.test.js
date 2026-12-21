@@ -98,6 +98,59 @@ describe('createApp', () => {
       const response = await request(app).get('/api/health');
       expect(response.status).toBe(200);
       expect(response.body).toHaveProperty('status', 'ok');
+      // The translation supervisor state rides the health payload (#2842).
+      // This suite mocks the service empty: every field is reported as null
+      // (not omitted), and the static health endpoint still answers 200.
+      expect(response.body.translation).toEqual({
+        backend: null,
+        initialized: null,
+        workerReady: null,
+        respawnAttempts: null,
+        gaveUp: null
+      });
+    });
+
+    it('keeps GET /api/health answering when the translation service cannot report', async () => {
+      const app = createApp({
+        services: {
+          translationService: {
+            translate: () => {},
+            getBackendInfo: () => {
+              throw new Error('backend exploded');
+            }
+          }
+        }
+      });
+      const response = await request(app).get('/api/health');
+      expect(response.status).toBe(200);
+      // The public endpoint gets a fixed marker; the detail stays in the log.
+      expect(response.body.translation).toEqual({ error: 'unavailable' });
+    });
+
+    it('surfaces the translation supervisor state in GET /api/health (#2842)', async () => {
+      const app = createApp({
+        services: {
+          translationService: {
+            translate: () => {},
+            getBackendInfo: () => ({
+              type: 'cpu',
+              initialized: true,
+              workerReady: false,
+              respawnAttempts: 3,
+              gaveUp: true
+            })
+          }
+        }
+      });
+      const response = await request(app).get('/api/health');
+      expect(response.status).toBe(200);
+      expect(response.body.translation).toEqual({
+        backend: 'cpu',
+        initialized: true,
+        workerReady: false,
+        respawnAttempts: 3,
+        gaveUp: true
+      });
     });
   });
 

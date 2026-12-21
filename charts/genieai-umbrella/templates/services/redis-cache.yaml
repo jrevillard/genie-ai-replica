@@ -106,14 +106,17 @@ spec:
             exec: { command: ["sh", "-c", {{ $redisProbe | quote }}] }
             failureThreshold: 30
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             exec: { command: ["sh", "-c", {{ $redisProbe | quote }}] }
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             exec: { command: ["sh", "-c", {{ $redisProbe | quote }}] }
             initialDelaySeconds: 30
             periodSeconds: 30
+            timeoutSeconds: 5
           volumeMounts:
             - name: data
               mountPath: /data

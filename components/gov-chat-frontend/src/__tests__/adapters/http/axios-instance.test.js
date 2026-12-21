@@ -45,7 +45,7 @@ jest.mock('axios', () => ({
   default: { create: jest.fn(() => mockAxiosInstance) }
 }));
 
-import { createAxiosInstance } from '@/adapters/http/axios-instance';
+import { createAxiosInstance, httpErrorStatus, httpErrorBody } from '@/adapters/http/axios-instance';
 import notificationService from '@/services/notificationService';
 
 function createErrorResponse(status, data = {}, config = { headers: {} }) {
@@ -281,5 +281,67 @@ describe('createAxiosInstance', () => {
 
       expect(notificationService.error).toHaveBeenCalledWith(expectedMessage);
     });
+  });
+});
+
+describe('the scoped silence (#2728)', () => {
+  let handleResponseError;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSigninSilent.mockReset();
+    mockGetAccessToken.mockReset();
+    mockGetUser.mockReset();
+    mockAxiosInstance.mockReset();
+    createAxiosInstance();
+    handleResponseError = mockAxiosInstance.interceptors.response.use.mock.calls[0][1];
+  });
+
+  it('silences only the statuses named in silentStatuses', async () => {
+    await expect(
+      handleResponseError(createErrorResponse(404, { message: 'gone' }, { silentStatuses: [404] }))
+    ).rejects.toBeDefined();
+    expect(notificationService.error).not.toHaveBeenCalled();
+
+    await expect(
+      handleResponseError(createErrorResponse(500, { message: 'broken' }, { silentStatuses: [404] }))
+    ).rejects.toBeDefined();
+    expect(notificationService.error).toHaveBeenCalledWith('broken');
+  });
+
+  it('silent: true still silences every status when both options are passed', async () => {
+    await expect(
+      handleResponseError(createErrorResponse(500, { message: 'broken' }, { silent: true, silentStatuses: [404] }))
+    ).rejects.toBeDefined();
+    expect(notificationService.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('httpErrorStatus / httpErrorBody', () => {
+  it('reads the status and body from the adapter envelope', () => {
+    expect(httpErrorStatus({ status: 404, data: { a: 1 } })).toBe(404);
+    expect(httpErrorBody({ status: 404, data: { a: 1 } })).toEqual({ a: 1 });
+  });
+
+  it('reads the status and body from a raw axios error', () => {
+    expect(httpErrorStatus({ response: { status: 502, data: 'x' } })).toBe(502);
+    expect(httpErrorBody({ response: { status: 502, data: 'x' } })).toBe('x');
+  });
+
+  it('prefers the envelope when a rejection carries both shapes', () => {
+    expect(httpErrorStatus({ status: 404, response: { status: 500 } })).toBe(404);
+  });
+
+  it('returns null (not undefined, not 0) when no status is present', () => {
+    expect(httpErrorStatus({})).toBeNull();
+    expect(httpErrorStatus(null)).toBeNull();
+  });
+
+  it('keeps status 0 (network error) as a real status', () => {
+    expect(httpErrorStatus({ status: 0 })).toBe(0);
+  });
+
+  it('returns null body when none is present', () => {
+    expect(httpErrorBody({ status: 404 })).toBeNull();
   });
 });

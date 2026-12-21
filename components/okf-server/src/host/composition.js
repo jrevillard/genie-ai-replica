@@ -65,6 +65,11 @@ function headSuiteService() {
     const { routeKnobs, routeParity, intEnv } = routeKnobsService();
     const { norm } = ragasAttributionService();
     const headFailureClasses = require('../domain/head/failure-classes');
+    // The lease vocabulary is a HOST module: the domain may not import it
+    // (the architecture gate), so the composition hands it over. The module
+    // object itself is injected (never destructured) so a caller's spy on
+    // its exports lands on the live binding.
+    const runLease = require('./http/lib/run-lease');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
     const LIVE_ENV = liveEnv();
@@ -76,6 +81,10 @@ function headSuiteService() {
         )(dbs),
         logger
       }),
+      getDb: (
+        (d) => async () =>
+          d.getConnection()
+      )(dbs),
       logger,
       withSpan,
       normText: norm,
@@ -93,6 +102,7 @@ function headSuiteService() {
       routeParity,
       intEnv,
       leaseInstance: os.hostname() + ':' + process.pid,
+      runLease,
       nowMs: () => Date.now(),
       nowIso: () => new Date().toISOString(),
       env: LIVE_ENV
@@ -123,9 +133,15 @@ function ragasSuiteService() {
     const nodeCrypto = require('node:crypto');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
+    // The lease vocabulary is a HOST module: the domain may not import it, so
+    // the composition hands it over (injected whole — a caller's spy on its
+    // exports lands on the live binding).
+    const runLease = require('./http/lib/run-lease');
     const LIVE_ENV = liveEnv();
     _ragasSuite = require('../domain/ragas/suite').createRagasSuite({
       store: ragasStore(),
+      // The merged domain's lease heartbeats take the db handle per call.
+      getDb: async () => require('../../shared-lib/db-connection-service').getConnection('default'),
       fetchClient: fetchClient(),
       logger,
       withSpan,
@@ -141,6 +157,7 @@ function ragasSuiteService() {
       rerankTexts,
       getServiceToken: serviceTokenSvc().getServiceToken,
       sidecar,
+      runLease,
       nowMs: () => Date.now(),
       nowIso: () => new Date().toISOString(),
       env: LIVE_ENV
@@ -281,6 +298,7 @@ function validationService() {
       ingestService: ingestService(),
       conceptMeta: conceptMetaService(),
       store: createValidationStore({ getDb: (...args) => dbService.getConnection(...args) }),
+      getDb: (...args) => dbService.getConnection(...args),
       logger,
       withSpan
     });
@@ -817,6 +835,9 @@ function repoService() {
   if (!_repo) {
     const { getMeter } = require('../../shared-lib/metrics');
     const nodeCrypto = require('node:crypto');
+    // The lease vocabulary module (#2625) — read through a const at call
+    // time so a spy on its exports lands on the live binding.
+    const runLeaseModule = require('./http/lib/run-lease');
     _repo = require('../domain/repository/service').createRepositoryService({
       store: require('../adapters/arangodb/repository-store').createRepositoryStore({
         ensureTreeIndex: (db, collection, fields) => conceptMetaService().ensureTreeIndex(db, collection, fields)
@@ -830,6 +851,21 @@ function repoService() {
       graphRetract: { retractRepoGraph: graphRetractSvc().retractRepoGraph },
       backingFiles: backingFileSvc(),
       graphLifecycle: graphLifecycleService(),
+      // The read-path self-heal (#2554): the repository read path closes the
+      // conversion records whose holder is gone — the crawl domain owns the
+      // primitives, the composition hands the delegate over.
+      healStrandedConversions: async () => crawlConversionService().healStrandedConversions(),
+      // The delete grace window is the env's knob, parsed by the domain
+      // (#2901: the env read lives at the wiring; the getter keeps it lazy).
+      deleteGraceHours: () => process.env.OKF_DELETE_GRACE_HOURS,
+      // The lease vocabulary stays the shared host lib (#2625); the domain
+      // receives the one field it strips — without this the conversion
+      // lease stamp would leak into every full-document repo response.
+      // The module is read through a const at call time (injected whole,
+      // never destructured — the sibling wirings' convention): a caller's
+      // spy on runLease.stripLease lands on the live binding.
+      stripLease: (...a) => runLeaseModule.stripLease(...a),
+      conversionLeaseField: runLeaseModule.LEASE_FIELD.CONVERSION,
       availability: require('../domain/ragas/availability-service'),
       conceptMeta: conceptMetaService(),
       frontmatter: frontmatterService(),
@@ -1079,7 +1115,7 @@ function piiService() {
     );
     const ackCurrency = require('../adapters/arangodb/pii-ack-currency');
     const domain = require('../domain/pii/service');
-    const { createJobRegistry } = require('../domain/import/job-registry');
+    const { createJobRegistry } = require('./jobs/job-registry');
     const { createPiiStore } = require('../adapters/arangodb/pii-store');
     // NFR-P2: the ops counter — the recorder rides the meter no-op when
     // observability is off (the try/catch is INSIDE the injected fn).
@@ -1094,7 +1130,12 @@ function piiService() {
         /* meter no-op when observability off */
       }
     };
-    const store = createPiiStore({ getDb: () => dbService.getConnection('default'), aql });
+    const store = createPiiStore({
+      getDb: () => dbService.getConnection('default'),
+      aql,
+      // Injected: the lease vocabulary lives in the host layer (#2482).
+      runLease: require('./http/lib/run-lease')
+    });
     const svc = domain.createPiiService({
       store,
       createHash: require('node:crypto').createHash,
@@ -1115,7 +1156,10 @@ function piiService() {
       docRepoClient: docRepoClient(),
       withSpan,
       logger,
-      env: process.env
+      env: process.env,
+      // The lease vocabulary (#2482) is a HOST module: the domain may not
+      // import it, so the composition hands it over (injected whole).
+      runLease: require('./http/lib/run-lease')
     });
     // The domain pures that rode the legacy module surface verbatim.
     if (svc.subtractAccepted === undefined) svc.subtractAccepted = domain.subtractAccepted;
@@ -1194,7 +1238,7 @@ function frontmatterService() {
     // Single source of truth for the tag ceilings — the SAME constants the
     // write path validates against.
     const { TAG_LIMITS } = require('./http/validators/repository-validator');
-    const { createJobRegistry } = require('../domain/import/job-registry');
+    const { createJobRegistry } = require('./jobs/job-registry');
     const { createFrontmatterStore } = require('../adapters/arangodb/frontmatter-store');
     const { createTeiEmbed } = require('../adapters/http/tei-embed');
     const domain = require('../domain/frontmatter/service');
@@ -1274,6 +1318,11 @@ function crawlConversionService() {
     const { createCrawlConversionStore } = require('../adapters/arangodb/crawl-conversion-store');
     const { createCrawlSourceStream } = require('../adapters/crawl/source-stream');
     const { createDocRepoClient } = require('../adapters/doc-repo/client');
+    // The RAW runtime primitives are injected under reserveConversion/
+    // releaseConversion: the #2482 lease wraps (stamp at claim, release +
+    // idle-stop) live INSIDE the domain factory, so every consumer gets the
+    // leased reservation and a second wiring cannot un-lease a conversion
+    // (review round #3072 — altitude fix).
     const svc = domain.createCrawlConversionService({
       store: createCrawlConversionStore({ getDb: () => dbService.getConnection('default') }),
       stream: createCrawlSourceStream({ authedAxios, config }),
@@ -1289,6 +1338,12 @@ function crawlConversionService() {
       releaseSlot: runtime.releaseSlot,
       slotStats: runtime.slotStats,
       claimSweep: runtime.claimSweep,
+      releaseSweep: runtime.releaseSweep,
+      heldRuns: runtime.heldRuns,
+      // The lease vocabulary (#2482) is a HOST module: the domain may not
+      // import it, so the composition hands it over (injected whole — never
+      // destructured — so a caller's spy lands on the live binding).
+      runLease: require('./http/lib/run-lease'),
       maxSourceBytes: runtime.maxSourceBytes,
       config
     });
@@ -1298,8 +1353,8 @@ function crawlConversionService() {
     if (svc.failedConversionRecord === undefined) svc.failedConversionRecord = domain.failedConversionRecord;
     if (svc.isTerminal === undefined) svc.isTerminal = domain.isTerminal;
     if (svc.live === undefined) svc.live = runtime.live;
-    if (svc.reserveConversion === undefined) svc.reserveConversion = runtime.reserveConversion;
-    if (svc.releaseConversion === undefined) svc.releaseConversion = runtime.releaseConversion;
+    // reserveConversion/releaseConversion need no surface backfill: the
+    // domain factory owns the #2482 lease wraps and returns them wrapped.
     if (svc.acquireSlot === undefined) svc.acquireSlot = runtime.acquireSlot;
     if (svc.releaseSlot === undefined) svc.releaseSlot = runtime.releaseSlot;
     if (svc.maxSourceBytesFromEnv === undefined) svc.maxSourceBytesFromEnv = runtime.maxSourceBytes;
@@ -1400,7 +1455,14 @@ function ingestService() {
       logger,
       config,
       crawlHelpers: {
-        failedConversionRecord: (...a) => crawlConversionService().failedConversionRecord(...a)
+        failedConversionRecord: (...a) => crawlConversionService().failedConversionRecord(...a),
+        // The whole conversion vocabulary the domain reaches (#2482 waves):
+        // the durable close (with its arm), the foreign-close warning, and
+        // the zip-run registry.
+        closeConversionDurably: (...a) => crawlConversionService().closeConversionDurably(...a),
+        warnForeignClose: (...a) => crawlConversionService().warnForeignClose(...a),
+        beginZipRun: (repoId) => crawlConversionService().beginZipRun(repoId),
+        endZipRun: (run) => crawlConversionService().endZipRun(run)
       },
       maxConceptsFromEnv,
       maxZipBytesFromEnv,
@@ -1522,13 +1584,24 @@ function dedupService() {
   if (!_dedup) {
     const nodeCrypto = require('node:crypto');
     const dbService = require('../../shared-lib/db-connection-service');
-    const { createJobRegistry } = require('../domain/import/job-registry');
+    const { createJobRegistry } = require('./jobs/job-registry');
     const { createConceptDedup } = require('../domain/concept-dedup/service');
     const { createConceptDedupStore } = require('../adapters/arangodb/concept-dedup-store');
     _dedup = createConceptDedup({
-      store: createConceptDedupStore({ getDb: () => dbService.getConnection('default') }),
-      jobs: createJobRegistry({ prefix: 'dd', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
+      store: createConceptDedupStore({
+        getDb: () => dbService.getConnection('default'),
+        eligibleRow: require('./http/lib/eligible-row').ELIGIBLE_ROW
+      }),
+      // #2481: doc-backed so a poll on a second replica reads the job.
+      jobs: createJobRegistry({
+        prefix: 'dd',
+        db: () => dbService.getConnection('default'),
+        mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6)
+      }),
       nearDupFinder: validationService().findNearDuplicateGroupsDetailed,
+      // The corpus evidence pair (#2694): both from the validation domain.
+      listEligibleIds: validationService().listEligibleIds,
+      gradeLoad: validationService().gradeLoad,
       deleteConcept: (...args) => ingestService().deleteConcept(...args),
       audit: auditService(),
       logger,

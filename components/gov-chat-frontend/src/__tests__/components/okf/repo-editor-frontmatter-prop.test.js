@@ -17,10 +17,7 @@ jest.mock('@/services/studioService', () => ({
     getDraft: jest.fn().mockRejectedValue({ status: 404 })
   }
 }));
-jest.mock('@/services/repoOkfService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
+jest.mock('@/services/repoOkfService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
 jest.mock('@/services/crawlerToOkfService', () => ({
   __esModule: true,
   default: { convertCrawlToOkf: jest.fn() }
@@ -29,22 +26,12 @@ jest.mock('@/services/conceptService', () => ({
   __esModule: true,
   default: { listForRepo: jest.fn().mockResolvedValue([]), get: jest.fn().mockResolvedValue({}), update: jest.fn() }
 }));
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/headTestService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/ragasService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
-jest.mock('@/services/modelConfigService', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
+jest.mock('@/services/okfRepoOps', () => require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps());
+jest.mock('@/services/headTestService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/ragasService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/modelConfigService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService()
+);
 
 const Vuex = require('vuex');
 const okfModule = require('@/store/modules/okf').default;

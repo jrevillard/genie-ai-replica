@@ -207,8 +207,42 @@ class TestEmbedFailureClassification:
         assert cap == 4096
         assert measured == 5000
 
+    def test_multi_line_body_classifies(self):
+        # The aggregated exception body may wrap the markers across lines: a
+        # newline can land between any two words of the endpoint's message.
+        # The classifier must still answer the class, the cap and the
+        # measured length — a raw-dump fallback here is the silent loss the
+        # classification exists to prevent.
+        tei = (
+            "HfHubHTTPError: 422 Client Error: Unprocessable Entity for url: .../embed\n"
+            "Input validation error: `inputs` must have less than\n512 tokens.\nGiven: 516"
+        )
+        assert dp_module.classify_embed_failure(tei) == ("embed_input_too_long", 512, 516)
+        vllm = (
+            "BadRequestError: Error code: 400\n"
+            "This model's maximum context length is 4096 tokens.\n"
+            "However, you requested 5000 tokens in the input."
+        )
+        assert dp_module.classify_embed_failure(vllm) == ("embed_input_too_long", 4096, 5000)
+
     def test_unrelated_failure_answers_none(self):
         assert dp_module.classify_embed_failure("connection reset by peer") == (None, None, None)
+
+    def test_batch_warn_row_classifies_through_the_aggregation(self):
+        # The per-batch WARN row routes the exception through the SAME
+        # aggregation the per-doc retry uses before the classifier — str()
+        # drops openai/httpx bodies, so without it a PARTIAL batch failure
+        # renders unclassified for exactly those shapes (#2844 requirement 4).
+        class _FakeResponse:
+            text = "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens"
+
+        exc = TypeError("Error code: 400")  # str() alone carries no body
+        exc.response = _FakeResponse()
+        rendered = dp_module.render_embed_failure(dp_module._overflow_message_from_exc(exc))
+        assert "embed_input_too_long" in rendered
+        assert "4096" in rendered and "5000" in rendered
+        # The regression pin: the UN-aggregated form does not classify.
+        assert dp_module.classify_embed_failure(str(exc))[0] is None
 
     def test_the_empty_graph_refusal_names_the_class_and_the_numbers(self):
         # The per-concept surface: the refusal message the meta row carries
@@ -218,3 +252,153 @@ class TestEmbedFailureClassification:
         rendered = dp_module.render_embed_failure(msg)
         assert "embed_input_too_long" in rendered
         assert "512" in rendered and "516" in rendered
+
+
+@pytest.fixture(autouse=True)
+def _fresh_warn_once_keys():
+    # The warn-once set is process-lifetime state; tests must not observe
+    # each other's warnings.
+    dp_module._WINDOW_WARNED.clear()
+    yield
+    dp_module._WINDOW_WARNED.clear()
+
+
+class _GraphNode:
+    """Duck-typed langchain Node stand-in: properties dict is what the
+    bound reads."""
+
+    def __init__(self, **props):
+        self.properties = props
+
+
+class _GraphEdge:
+    """Duck-typed Relationship: endpoints plus its own properties dict."""
+
+    def __init__(self, source, target, **props):
+        self.source, self.target, self.properties = source, target, props
+
+
+class _GraphDoc:
+    """Duck-typed GraphDocument: nodes and edges lists."""
+
+    def __init__(self, nodes, edges):
+        self.nodes, self.edges = nodes, edges
+
+
+class TestEmbedInputBounds:
+    """The non-chunk embed inputs are bounded against the discovered window
+    (#2848) at their assembly/insertion points: the contextual prefix yields
+    to the clamped chunk (the chunk content is never cut — truncating the
+    composite head-kept would leave prefix-only vectors, which is noise),
+    and the graph node/edge descriptions are truncated at the one insertion
+    funnel."""
+
+    CEILING = (512 - dp_module.EMBED_INPUT_MARGIN) * dp_module.EMBED_CHARS_PER_TOKEN
+
+    def test_prefix_yields_to_the_chunk(self):
+        # The DEV shape: a ~800-char generated context + a clamped 470-char
+        # chunk. The assembled composite fits the ceiling exactly (the
+        # separator rides the prefix budget), chunk intact.
+        ctx = "context " * 100
+        chunk = "c" * 470
+        capped = dp_module._cap_embed_prefix(ctx, chunk, self.CEILING)
+        composite = f"{capped}\n\n{chunk}"
+        assert len(composite) == self.CEILING
+        assert composite.endswith(chunk)
+        assert capped  # a prefix survives; only its tail yields
+
+    def test_short_prefix_passes_byte_identical(self):
+        ctx, chunk = "short context", "c" * 100
+        assert dp_module._cap_embed_prefix(ctx, chunk, self.CEILING) == ctx
+
+    def test_prefix_fully_elided_when_chunk_fills_the_ceiling(self):
+        # No room beside a max-clamped chunk: the prefix yields entirely —
+        # a chunk-only vector still retrieves its section.
+        assert dp_module._cap_embed_prefix("x" * 50, "c" * self.CEILING, self.CEILING) == ""
+
+    def test_unknown_window_passes_through(self):
+        # The kick gate refuses unknown windows at ingest; a mid-pass
+        # discovery loss must not guess a cap here.
+        ctx = "x" * 100000
+        assert dp_module._cap_embed_prefix(ctx, "chunk", None) == ctx
+
+    def test_prefix_not_negative_when_chunk_over_ceiling(self):
+        # A per-extension override larger than the ceiling (the clamp at
+        # kick folds it, but the helper must not regress on its own): keep
+        # <= 0 yields "" never a negative slice.
+        assert dp_module._cap_embed_prefix("x" * 10, "c" * 5000, 480) == ""
+
+    def test_graph_descriptions_bounded_at_insertion(self):
+        long = "d" * 600
+        n1, n2, n3 = (
+            _GraphNode(description=long, id="short"),
+            _GraphNode(description=long),
+            _GraphNode(description="fine"),
+        )
+        edge = _GraphEdge(n1, n2, description=long)
+        trimmed = dp_module._bound_graph_descriptions([_GraphDoc([n1, n2, n3], [edge])], self.CEILING)
+        # n1, n2 and the edge property trim; the edge's source/target ARE
+        # n1/n2 (already counted — no double count) and n3 stays intact.
+        assert trimmed == 3
+        assert n1.properties["description"] == "d" * self.CEILING
+        assert n1.properties["id"] == "short"  # short / non-description props untouched
+        assert n3.properties["description"] == "fine"
+        assert edge.properties["description"] == "d" * self.CEILING
+
+    def test_descriptions_untouched_when_window_unknown(self):
+        node = _GraphNode(description="d" * 600)
+        assert dp_module._bound_graph_descriptions([_GraphDoc([node], [])], None) == 0
+        assert node.properties["description"] == "d" * 600
+        assert dp_module._bound_graph_descriptions([], 480) == 0
+
+
+class TestGraphBatchSizeRead:
+    """DATAPREP_GRAPH_BATCH_SIZE is read through ONE tolerant, clamped parser
+    (#2813): the phase's batch split and the derived-budget arithmetic cannot
+    disagree, and a hand-set garbage value (0, negative, non-numeric) cannot
+    crash the ingest — it is a divisor and a range step."""
+
+    def test_unset_runs_the_default(self, monkeypatch):
+        monkeypatch.delenv("DATAPREP_GRAPH_BATCH_SIZE", raising=False)
+        assert dp_module._graph_batch_size() == 10
+
+    def test_zero_clamps_to_one(self, monkeypatch):
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "0")
+        assert dp_module._graph_batch_size() == 1
+
+    def test_negative_clamps_to_one(self, monkeypatch):
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "-3")
+        assert dp_module._graph_batch_size() == 1
+
+    def test_non_numeric_falls_back_to_the_default(self, monkeypatch):
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "10x")
+        assert dp_module._graph_batch_size() == 10
+
+    def test_empty_falls_back_to_the_default(self, monkeypatch):
+        # compose injects unset vars as empty strings.
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "")
+        assert dp_module._graph_batch_size() == 10
+
+    def test_positive_value_runs_as_set(self, monkeypatch):
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "7")
+        assert dp_module._graph_batch_size() == 7
+
+    def test_invalid_value_warns_once_naming_the_knob(self, monkeypatch):
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "0")
+        dp_module._graph_batch_size()
+        dp_module._graph_batch_size()
+        assert len([k for k in dp_module._WINDOW_WARNED if k.startswith("graph-batch-size|")]) == 1
+
+    def test_budget_arithmetic_reads_the_same_value(self, monkeypatch):
+        # The #2813 disagreement: the startup warning reported the clamped
+        # value while the phase crashed on the raw one. One parser — the
+        # arithmetic's batch count IS the phase's.
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "0")
+        batch_size, batches, _waves, _worst = dp_module._graph_reference_arithmetic()
+        assert batch_size == dp_module._graph_batch_size() == 1
+        assert batches == dp_module._PHASE_REFERENCE_CHUNKS  # no ZeroDivisionError
+
+    def test_budget_arithmetic_survives_a_typo(self, monkeypatch):
+        monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "10x")
+        batch_size, _b, _w, _worst = dp_module._graph_reference_arithmetic()
+        assert batch_size == 10  # no ValueError

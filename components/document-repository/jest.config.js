@@ -50,6 +50,13 @@ module.exports = {
     // `dbService`, so a mocked `createGeniePropagator` would be `undefined`
     // and this component would fail to boot exactly the way the backend did.
     '^\\.\\./shared-lib/(tracing-background|tracing-baggage|pii-span-processor)$': '<rootDir>/../shared/lib/$1.js',
+    // src/controllers/ and src/services/ live TWO levels under the component
+    // root, so their real-file shared-lib requires are spelled '../../shared-lib/…'
+    // — the depth the Docker image actually resolves (/app/src/controllers/… vs
+    // /app/shared-lib). A one-level spelling from there resolves under Jest
+    // (this mapper) and MODULE_NOT_FOUNDs in the image: keep the depth of the
+    // specifier and the depth of this entry in lockstep.
+    '^\\.\\./\\.\\./shared-lib/dataprep-ingest-contract$': '<rootDir>/../shared/lib/dataprep-ingest-contract.js',
     // The auth middleware's verification core is the REAL shared verifier;
     // suites stand in for it at the module boundary
     // (jest.mock('../../shared-lib/keycloak-auth-service')), so it must

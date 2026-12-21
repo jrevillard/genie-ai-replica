@@ -1031,6 +1031,8 @@ const Map<String, dynamic> idLocale = {
     "retry": "Coba lagi",
     "answerInterrupted": "Respons ini terputus dan mungkin tidak lengkap.",
     "unsupportedLanguage": 'Bahasa ini tidak tersedia untuk deployment ini.',
+    "nothingToSave":
+        "Belum ada yang bisa disimpan — semua jawaban gagal. Coba percakapan tersebut lagi dulu.",
     "noResponse": "Tidak ada respons yang diterima.",
     "streamTimeout": "Asisten tidak merespons — permintaan kehabisan waktu.",
     "streamingError": "Respons terputus. Silakan coba lagi.",
@@ -1039,7 +1041,6 @@ const Map<String, dynamic> idLocale = {
     "saveChat": "Simpan Obrolan",
     "chatSaved": "Obrolan Disimpan",
     "saveWhileGenerating": "Tunggu jawaban selesai sebelum menyimpan.",
-    "nothingToSave": "Tidak ada yang bisa disimpan",
     "chatTitle": "Judul Obrolan",
     "chatTitlePlaceholder": "Masukkan judul untuk obrolan ini",
     "selectFolder": "Pilih Folder",

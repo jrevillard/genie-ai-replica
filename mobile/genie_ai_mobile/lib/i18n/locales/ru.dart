@@ -1033,6 +1033,8 @@ const Map<String, dynamic> ruLocale = {
     "retry": "Повторить",
     "answerInterrupted": "Этот ответ был прерван и может быть неполным.",
     "unsupportedLanguage": 'Этот язык недоступен в текущем развёртывании.',
+    "nothingToSave":
+        "Пока нечего сохранять — все ответы завершились ошибкой. Сначала повторите запрос.",
     "noResponse": "Ответ не получен.",
     "streamTimeout": "Ассистент не отвечает — время ожидания запроса истекло.",
     "streamingError": "Ответ был прерван. Повторите попытку.",
@@ -1041,7 +1043,6 @@ const Map<String, dynamic> ruLocale = {
     "saveChat": "Сохранить чат",
     "chatSaved": "Чат сохранен",
     "saveWhileGenerating": "Дождитесь завершения ответа перед сохранением.",
-    "nothingToSave": "Нечего сохранять",
     "chatTitle": "Название чата",
     "chatTitlePlaceholder": "Введите название для этого чата",
     "selectFolder": "Выберите папку",

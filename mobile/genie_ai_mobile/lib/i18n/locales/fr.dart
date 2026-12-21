@@ -1046,6 +1046,8 @@ const Map<String, dynamic> frLocale = {
         "Cette réponse a été interrompue et peut être incomplète.",
     "unsupportedLanguage":
         "Cette langue n'est pas disponible pour ce déploiement.",
+    "nothingToSave":
+        "Rien à enregistrer pour l'instant — toutes les réponses ont échoué. Réessayez d'abord la conversation.",
     "noResponse": "Aucune réponse reçue.",
     "streamTimeout": "L'assistant ne répond pas — la requête a expiré.",
     "streamingError": "La réponse a été interrompue. Veuillez réessayer.",
@@ -1055,7 +1057,6 @@ const Map<String, dynamic> frLocale = {
     "saveChat": "Enregistrer le chat",
     "chatSaved": "Chat enregistré",
     "saveWhileGenerating": "Attendez la fin de la réponse avant d'enregistrer.",
-    "nothingToSave": "Rien à enregistrer",
     "chatTitle": "Titre du chat",
     "chatTitlePlaceholder": "Entrez un titre pour ce chat",
     "selectFolder": "Sélectionner un dossier",

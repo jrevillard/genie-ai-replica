@@ -367,12 +367,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   bool get _hasUnsavedChanges =>
       _messages.any((m) => m['isSaved'] != true && _isStorableTurn(m));
 
-  /// Whether a turn belongs in the saved history (the web's
-  /// isStorableTurn): a failed turn is not history, except the
-  /// interrupted one the backend marked (#2857), and an answer the
-  /// server never acknowledged (no done frame, or a blank query id) is
-  /// not either. ONE predicate for the save loop and the unsaved-changes
-  /// read.
   /// Whether a message carries the saved halves of the turn it replaces.
   bool _hasStaleHalves(Map<String, dynamic>? msg) {
     final carried = msg?['_staleHalves'];
@@ -384,6 +378,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int _clampInsertIndex(int index) =>
       index < 0 ? 0 : (index > _messages.length ? _messages.length : index);
 
+  /// Whether a turn belongs in the saved history (the web's
+  /// isStorableTurn): a failed turn is not history, except the
+  /// interrupted one the backend marked (#2857), and an answer the
+  /// server never acknowledged (no done frame, or a blank query id) is
+  /// not either; so are a replacement that still carries its fallback
+  /// halves, a live pause, and a paused exchange. ONE predicate for the
+  /// save loop, the unsaved-changes read, and the wire history.
   bool _isStorableTurn(Map<String, dynamic> msg) {
     if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
     // A retry keeping the original saved pair as the server-side fallback
@@ -395,6 +396,90 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // #3046: a blank query id is no server id — the answer is not history,
     // and the save loop uploads the same trimmed id this gate read.
     return msg['role'] == 'user' || _usableQueryId(msg['queryId']) != null;
+  }
+
+  /// The wire history for the conversation-with-labels context (the web
+  /// context builder's twin): only completed storable turns enter it, so
+  /// a failed or interrupted answer and its question stay out of every
+  /// later query (an errored answer also drops its preceding question,
+  /// leaving no unanswered half). Paused exchanges are live-only and stay
+  /// out too. The just-inserted final user question stays (role user,
+  /// not errored), and the synthesized welcome bubble (no queryId) is
+  /// dropped. An in-place retry bounds the history at [upTo] (its own
+  /// question's index + 1): the re-ask's wire history ends at the
+  /// re-asked question, never carrying the later turns.
+  List<Map<String, dynamic>> _messagesForApi({int? upTo}) {
+    final List<Map<String, dynamic>> transcript = upTo == null
+        ? _messages
+        : _messages.take(upTo).toList();
+    // The just-inserted question at the window's tail always rides the
+    // wire — the web twin's exception. A retry's replacement question
+    // carries its fallback halves, which _isStorableTurn refuses for the
+    // save loop, but the re-ask must still be SEEN by the model it asks.
+    final bool hasTailQuestion =
+        transcript.isNotEmpty && transcript.last['role'] == 'user';
+    bool excluded(Map<String, dynamic> msg) =>
+        msg['isError'] == true ||
+        msg['agentPause'] is Map<String, dynamic> ||
+        (!_isStorableTurn(msg) &&
+            !(hasTailQuestion && identical(msg, transcript.last)));
+    final Set<Map<String, dynamic>> excludedMessages = {};
+    for (final m in transcript) {
+      if (m['role'] != 'assistant' || !excluded(m)) continue;
+      final question = _triggeringQuestionOf(m);
+      if (question != null) excludedMessages.add(question);
+    }
+    final List<Map<String, dynamic>> out = [];
+    for (final m in transcript) {
+      if (excluded(m) || excludedMessages.contains(m)) continue;
+      out.add({
+        'role': m['role'],
+        'content': m['actualContent'] ?? m['content'],
+      });
+    }
+    return out;
+  }
+
+  /// Marks the user question that triggered [answer] errored, the web
+  /// failStream's markTriggeringQuestion twin: a failed exchange leaves
+  /// the transcript as a unit, so the save loop and the context skip both
+  /// halves. An interrupted answer is stamped separately, never through a
+  /// failure, and keeps its question storable (#2857). A resumed pause
+  /// decision passes [triggeringQuestion] explicitly: its paused message
+  /// was removed and the placeholder sits after any newer turn, so a
+  /// backward scan would mark the wrong question.
+  void _markTriggeringQuestionFailed(
+    Map<String, dynamic>? answer, {
+    Map<String, dynamic>? triggeringQuestion,
+  }) {
+    // The interrupted turn keeps its question (#2857): the honesty
+    // marker makes that partial pair storable on purpose, and marking
+    // the question would split it. The caller-side sites that can never
+    // see an interrupted answer (a freshly built open-failure bubble)
+    // simply never trigger this return.
+    if (answer != null && _isInterruptedAnswer(answer)) return;
+    final Map<String, dynamic>? question =
+        triggeringQuestion ??
+        (answer == null ? null : _triggeringQuestionOf(answer));
+    question?['isError'] = true;
+  }
+
+  /// The user question that owns [answer]: the stamped trigger id when the
+  /// answer is a resumed pause placeholder (so a newer turn ahead of it in
+  /// the list is never mistaken for its question), otherwise the nearest
+  /// preceding user message. An explicit id that resolves to no user turn
+  /// answers null — never a different question.
+  Map<String, dynamic>? _triggeringQuestionOf(Map<String, dynamic> answer) {
+    final Object? triggerId = answer['_triggeringQuestionId'];
+    if (triggerId == null) return _precedingUserOf(answer);
+    final int answerIndex = _messages.indexOf(answer);
+    final int end = answerIndex >= 0 ? answerIndex : _messages.length;
+    for (int i = 0; i < end; i++) {
+      if (_messages[i]['role'] == 'user' && _messages[i]['id'] == triggerId) {
+        return _messages[i];
+      }
+    }
+    return null;
   }
 
   @override
@@ -1142,10 +1227,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // The stored record's key: a retry of this turn deletes the
             // saved half through it.
             'serverId': m['_key'],
-            // The server's query id for this answer (the conversation GET
-            // joins it): the feedback POST's target, and what the footer
-            // gates on. Absent on a legacy record the join could not
-            // resolve.
+            // The server's query link: the storable predicate requires
+            // it on an assistant turn, so a restored answer stays in the
+            // follow-up context; it is also the feedback POST's target
+            // and what the footer gates on. Absent on a legacy record
+            // the join could not resolve.
             'queryId': m['queryId'],
             // The served record carries the score under the metadata map
             // (the web twin reads msg.metadata?.confidence_score); the
@@ -1337,23 +1423,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// !1565 retry card rides — the answer-level Retry affordance (#2961)
   /// offers the re-ask on it, mobile included. Idempotent — an
   /// already-stamped message re-stamps to the same state.
-  /// The failed exchange leaves the transcript as a unit (the web twin's
-  /// markTriggeringQuestion, one home for its four call sites): the user
-  /// question that triggered the dead answer at/below index
-  /// [fromExclusiveEnd] is marked errored too, so a save skips BOTH
-  /// halves — the question alone would otherwise persist and orphan on
-  /// the server (#3049). Whether an arm may call this at all (the
-  /// interrupted turn keeps its question, #2857) is the CALLER's
-  /// exemption, not this walk's.
-  void _markTriggeringQuestion(int fromExclusiveEnd) {
-    for (int i = fromExclusiveEnd - 1; i >= 0; i--) {
-      if (_messages[i]['role'] == 'user') {
-        _messages[i]['isError'] = true;
-        break;
-      }
-    }
-  }
-
   void _stampInterruptedAnswer(Map<String, dynamic> msg) {
     if (!_isInterruptedAnswer(msg)) return;
     msg['isError'] = true;
@@ -1415,18 +1484,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (index < 0 || index >= _messages.length) return;
     if (_messages[index]['isError'] != true) return;
     if (_turnInFlight) return;
-    int? userIdx;
-    for (int i = index - 1; i >= 0; i--) {
-      if (_messages[i]['role'] == 'user') {
-        userIdx = i;
-        break;
-      }
-    }
-    if (userIdx == null) return;
-    // A fresh non-null local: the removal runs inside setState's closure,
-    // and a captured variable never carries the null promotion in.
-    final int start = userIdx;
-    final user = _messages[start];
+    // A resumed pause answer carries its triggering question's id: its
+    // placeholder sits after any newer turn, so a backward scan would
+    // find the wrong question. An explicit id that resolves to no user
+    // turn refuses the re-ask rather than re-asking another question.
+    final Map<String, dynamic>? triggeringQuestion = _triggeringQuestionOf(
+      _messages[index],
+    );
+    if (triggeringQuestion == null) return;
+    final int userIndex = _messages.indexOf(triggeringQuestion);
+    if (userIndex < 0) return;
+    final user = _messages[userIndex];
     final String displayText = user['content']?.toString() ?? '';
     final Object? persistedWire = _metadataOf(
       _messages[index]['metadata'],
@@ -1458,7 +1526,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         NotificationService.error(scopeRefusal);
         return;
       }
-      removed = _messages.sublist(start, index + 1);
+      removed = [user, _messages[index]];
       // The saved halves stay on the server until the replacement succeeds:
       // a failed re-ask keeps them as the honest fallback. A previous failed
       // retry carries the halves it could not delete yet.
@@ -1484,7 +1552,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }
       }
       setState(() {
-        _messages.removeRange(start, index + 1);
+        _messages.removeAt(index);
+        _messages.removeAt(userIndex);
       });
       afterSplice = _messages.length;
       // The send reads the wire facts in its synchronous prefix; the
@@ -1493,7 +1562,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _sendMessage(
         displayText,
         hiddenPrompt: wireText,
-        insertAt: start,
+        insertAt: userIndex,
         staleHalves: savedHalves,
       );
     } finally {
@@ -1503,7 +1572,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // restoring is the web twin's contract, and deleting the halves of a
     // turn that was never re-asked would lose it for good.
     if (_messages.length == afterSplice) {
-      setState(() => _messages.insertAll(start, removed));
+      setState(() {
+        _messages.insert(userIndex, removed[0]);
+        _messages.insert(index, removed[1]);
+      });
       return;
     }
   }
@@ -1687,19 +1759,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _currentConversationId ?? 'session_${widget.userId}';
 
     // A retry inserted at the failed turn's position: its wire history
-    // ends at the re-asked question, never carrying the later turns.
-    final Iterable<Map<String, dynamic>> historyMessages = userAt == null
-        ? _messages
-        : _messages.take(userAt + 1);
-    final List<Map<String, dynamic>> messagesForApi = historyMessages
-        .where((m) => m['_pausedExchange'] != true && m['agentPause'] is! Map)
-        .map((m) {
-          return {
-            'role': m['role'],
-            'content': m['actualContent'] ?? m['content'],
-          };
-        })
-        .toList();
+    // ends at the re-asked question, never carrying the later turns,
+    // filtered to completed storable turns (the web context builder).
+    final List<Map<String, dynamic>> messagesForApi = _messagesForApi(
+      upTo: userAt == null ? null : userAt + 1,
+    );
 
     // The visible text of the last user turn: the backend records it as the
     // query text (pickUserText prefers userQuestion over the messages tail,
@@ -1918,6 +1982,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// answer).
   void _beginTurnStream(
     http.StreamedResponse streamedResponse, {
+    Map<String, dynamic>? triggeringQuestion,
     int? insertAt,
     List<Map<String, dynamic>>? staleHalves,
   }) async {
@@ -1992,6 +2057,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       'isSaved': false,
       if (staleHalves != null && staleHalves.isNotEmpty)
         '_staleHalves': staleHalves,
+      // A resumed pause decision names its triggering question: the
+      // placeholder may sit after any newer turn, so the failure marking
+      // binds to the paused turn's own question by identity, not by a
+      // backward scan.
+      if (triggeringQuestion?['id'] != null)
+        '_triggeringQuestionId': triggeringQuestion!['id'],
     };
     setState(() {
       _isStreaming = true;
@@ -2030,18 +2101,16 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               : (message ?? '');
           msg['isError'] = true;
           if (errorKey != null) msg['errorKey'] = errorKey;
-          // A failed retry whose saved halves could not be deleted keeps
-          // them as the fallback (!1710): errored with the dead replacement.
-          _markRetryQuestionFailed(msg);
-          // The interrupted turn keeps its question: the honesty marker
-          // makes that partial pair storable on purpose (#2857), and
-          // marking the question would split it. Every other failed
-          // stream marks its question with the answer (see
-          // _markTriggeringQuestion).
-
-          if (!_isInterruptedAnswer(msg)) {
-            _markTriggeringQuestion(_messages.indexOf(msg));
-          }
+          // Every failed stream marks its question with the answer,
+          // bound by identity for resumed pauses (#3038); the helper
+          // keeps the interrupted exemption (#2857). A failed retry
+          // whose saved halves could not be deleted keeps them as the
+          // fallback (!1710) — errored with the dead replacement, and
+          // the storable predicate already refuses a halves' carrier.
+          _markTriggeringQuestionFailed(
+            msg,
+            triggeringQuestion: triggeringQuestion,
+          );
         });
       }
 
@@ -2477,15 +2546,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       } else {
         _messages.insert(_clampInsertIndex(insertAt), errorMessage);
       }
-      _markRetryQuestionFailed(errorMessage);
-      // The dead bubble joins its question here — the same unit rule
-      // failTurn applies to a stream that failed after opening. An open
-      // failure is never the interrupted exception (the honesty marker
-      // rides a partial answer; this bubble has none), so no exemption
-      // applies.
-      _markTriggeringQuestion(
-        insertAt == null ? _messages.length - 1 : _clampInsertIndex(insertAt),
-      );
+      _markTriggeringQuestionFailed(errorMessage);
     });
     // Only a tail bubble deserves the bottom-scroll (#3045): since !1710
     // the insert path above drops the bubble at a failed mid-transcript
@@ -2529,6 +2590,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   ) async {
     final base = streamBaseUrl;
     if (!_canStream || base == null || !_pauseDecidable(message)) {
+      return;
+    }
+    final Map<String, dynamic>? triggeringQuestion = _triggeringQuestionOf(
+      message,
+    );
+    if (triggeringQuestion == null &&
+        message['_triggeringQuestionId'] != null) {
       return;
     }
 
@@ -2615,6 +2683,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       _beginTurnStream(
         streamedResponse,
+        triggeringQuestion: triggeringQuestion,
         insertAt: pausedIndex < 0 ? null : pausedIndex,
         staleHalves: pausedStaleHalves,
       );
@@ -4081,6 +4150,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // server error frame): the answer reads as errored, not
                     // as a normal "No response" success.
                     final bool isErrored = !isUser && msg['isError'] == true;
+                    // Retrying an unsupported-language refusal re-sends the
+                    // refused language; the remedy is changing language.
+                    final bool offersRetry =
+                        isErrored &&
+                        msg['errorKey'] != 'chatbot.unsupportedLanguage';
                     // The feedback POST's own predicate: a usable server
                     // query id (the done frame's, or a restored record's).
                     // A local-only bubble (the welcome greeting, the
@@ -4235,7 +4309,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                             // twin, #2961): the failed turn's re-ask rides
                             // the errored state itself, below the caption
                             // row above.
-                            if (isErrored)
+                            if (offersRetry)
                               Padding(
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.xs,

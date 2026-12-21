@@ -1034,6 +1034,8 @@ const Map<String, dynamic> enLocale = {
     "answerInterrupted": "This response was interrupted and may be incomplete.",
     "unsupportedLanguage":
         'This language is not available for this deployment.',
+    "nothingToSave":
+        "Nothing can be saved yet — every answer failed. Retry the conversation first.",
     "noResponse": "No response received.",
     "streamTimeout": "The assistant is not responding — the request timed out.",
     "streamingError": "Response was interrupted. Please try again.",
@@ -1042,7 +1044,6 @@ const Map<String, dynamic> enLocale = {
     "saveChat": "Save Chat",
     "chatSaved": "Chat Saved",
     "saveWhileGenerating": "Wait for the answer to finish before saving.",
-    "nothingToSave": "Nothing to save",
     "chatTitle": "Chat Title",
     "chatTitlePlaceholder": "Enter a title for this chat",
     "selectFolder": "Select Folder",

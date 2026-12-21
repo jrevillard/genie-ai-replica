@@ -1047,6 +1047,8 @@ const Map<String, dynamic> deLocale = {
         "Diese Antwort wurde unterbrochen und ist möglicherweise unvollständig.",
     "unsupportedLanguage":
         'Diese Sprache ist für diese Installation nicht verfügbar.',
+    "nothingToSave":
+        "Noch nichts zu speichern – alle Antworten sind fehlgeschlagen. Versuchen Sie zuerst die Konversation erneut.",
     "noResponse": "Keine Antwort erhalten.",
     "streamTimeout":
         "Der Assistent antwortet nicht – die Anfrage hat das Zeitlimit überschritten.",
@@ -1058,7 +1060,6 @@ const Map<String, dynamic> deLocale = {
     "chatSaved": "Chat gespeichert",
     "saveWhileGenerating":
         "Warten Sie, bis die Antwort abgeschlossen ist, bevor Sie speichern.",
-    "nothingToSave": "Nichts zu speichern",
     "chatTitle": "Chat-Titel",
     "chatTitlePlaceholder": "Gib einen Titel für diesen Chat ein",
     "selectFolder": "Ordner auswählen",

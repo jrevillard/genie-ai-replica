@@ -225,6 +225,13 @@ void main() {
     expect(assistantPosts.single['content'], partialAnswer);
     final metadata = assistantPosts.single['metadata'] as Map<String, dynamic>;
     expect(metadata['answer_interrupted'], isTrue);
+    // The interrupted pair still saves with its question: the
+    // non-interrupted failure marking never applies to it.
+    final userPosts = mock.savedMessages
+        .where((m) => m['sender'] == 'user')
+        .toList();
+    expect(userPosts, hasLength(1));
+    expect(userPosts.single['content'], 'permit question');
   });
 
   testWidgets(

@@ -1023,6 +1023,8 @@ const Map<String, dynamic> arLocale = {
     "retry": "إعادة المحاولة",
     "answerInterrupted": "تمت مقاطعة هذه الاستجابة وقد تكون غير مكتملة.",
     "unsupportedLanguage": 'هذه اللغة غير متاحة في هذا التثبيت.',
+    "nothingToSave":
+        "لا شيء للحفظ بعد — فشلت جميع الإجابات. أعد محاولة المحادثة أولاً.",
     "noResponse": "لم يتم تلقي أي رد.",
     "streamTimeout": "لا يستجيب المساعد — انتهت مهلة الطلب.",
     "streamingError": "تمت مقاطعة الاستجابة. يرجى المحاولة مرة أخرى.",
@@ -1031,7 +1033,6 @@ const Map<String, dynamic> arLocale = {
     "saveChat": "حفظ المحادثة",
     "chatSaved": "تم حفظ المحادثة",
     "saveWhileGenerating": "انتظر انتهاء الإجابة قبل الحفظ.",
-    "nothingToSave": "لا يوجد شيء للحفظ",
     "chatTitle": "عنوان المحادثة",
     "chatTitlePlaceholder": "أدخل عنواناً لهذه المحادثة",
     "selectFolder": "اختر المجلد",

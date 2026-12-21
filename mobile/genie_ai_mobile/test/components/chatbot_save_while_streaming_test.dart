@@ -32,9 +32,15 @@ void main() {
   setUp(resetChatbotTestState);
   tearDown(resetChatbotTestState);
 
-  testWidgets('a save during an open stream persists nothing', (tester) async {
-    final controller = StreamController<Uint8List>();
-    final mock = _StreamSaveMockClient(tree, controller);
+  /// The suite's shared preamble: mount on the phone surface with the
+  /// mocked config and HTTP client, then ask the fixture question (the
+  /// Quick Help overlay needs the card tap first, like the retry suite's
+  /// sendQuestion). Returns the state key for direct save calls.
+  Future<GlobalKey<ChatBotComponentState>> sendFirstQuestion(
+    WidgetTester tester,
+    _StreamSaveMockClient mock, {
+    String question = 'permit question',
+  }) async {
     final chatKey = GlobalKey<ChatBotComponentState>();
     usePhoneSurface(tester);
     mockChatbotConfigAsset(tester, config);
@@ -47,9 +53,16 @@ void main() {
     );
     await tester.tap(find.text('Births Card'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'permit question');
+    await tester.enterText(find.byType(TextField).first, question);
     await tester.tap(find.byIcon(Icons.send));
     await tester.pump();
+    return chatKey;
+  }
+
+  testWidgets('a save during an open stream persists nothing', (tester) async {
+    final controller = StreamController<Uint8List>();
+    final mock = _StreamSaveMockClient(tree, controller);
+    final chatKey = await sendFirstQuestion(tester, mock);
 
     await chatKey.currentState!.saveConversation();
     await tester.pump();
@@ -59,12 +72,10 @@ void main() {
 
     // Settle the turn, then the save persists the complete pair.
     controller.add(
-      Uint8List.fromList(
-        utf8.encode(
-          'data: ${jsonEncode({'type': 'chunk', 'content': 'The answer.'})}\n\n'
-          'data: ${jsonEncode({'type': 'done', 'queryId': 'q-1'})}\n\n',
-        ),
-      ),
+      sseFrames(const [
+        {'type': 'chunk', 'content': 'The answer.'},
+        {'type': 'done', 'queryId': 'q-1'},
+      ]),
     );
     await controller.close();
     await tester.pumpAndSettle();
@@ -87,28 +98,12 @@ void main() {
     // and orphan on the server (#3049).
     final controller = StreamController<Uint8List>();
     final mock = _StreamSaveMockClient(tree, controller);
-    final chatKey = GlobalKey<ChatBotComponentState>();
-    usePhoneSurface(tester);
-    mockChatbotConfigAsset(tester, config);
-    await pumpChatBot(
-      tester,
-      mock,
-      chatKey: chatKey,
-      httpClient: mock,
-      streamBaseUrl: 'http://mock',
-    );
-    await tester.tap(find.text('Births Card'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'permit question');
-    await tester.tap(find.byIcon(Icons.send));
-    await tester.pump();
+    final chatKey = await sendFirstQuestion(tester, mock);
 
     controller.add(
-      Uint8List.fromList(
-        utf8.encode(
-          'data: ${jsonEncode({'type': 'error', 'message': 'boom'})}\n\n',
-        ),
-      ),
+      sseFrames(const [
+        {'type': 'error', 'message': 'boom'},
+      ]),
     );
     await controller.close();
     await tester.pumpAndSettle();
@@ -130,28 +125,12 @@ void main() {
     final controller = StreamController<Uint8List>.broadcast();
     final gate = Completer<void>();
     final mock = _StreamSaveMockClient(tree, controller, createGate: gate);
-    final chatKey = GlobalKey<ChatBotComponentState>();
-    usePhoneSurface(tester);
-    mockChatbotConfigAsset(tester, config);
-    await pumpChatBot(
-      tester,
-      mock,
-      chatKey: chatKey,
-      httpClient: mock,
-      streamBaseUrl: 'http://mock',
-    );
-    await tester.tap(find.text('Births Card'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'permit question');
-    await tester.tap(find.byIcon(Icons.send));
-    await tester.pump();
+    final chatKey = await sendFirstQuestion(tester, mock);
     controller.add(
-      Uint8List.fromList(
-        utf8.encode(
-          'data: ${jsonEncode({'type': 'chunk', 'content': 'The answer.'})}\n\n'
-          'data: ${jsonEncode({'type': 'done', 'queryId': 'q-1'})}\n\n',
-        ),
-      ),
+      sseFrames(const [
+        {'type': 'chunk', 'content': 'The answer.'},
+        {'type': 'done', 'queryId': 'q-1'},
+      ]),
     );
     await tester.pumpAndSettle();
 
@@ -186,28 +165,12 @@ void main() {
     final controller = StreamController<Uint8List>();
     final gate = Completer<void>();
     final mock = _StreamSaveMockClient(tree, controller, createGate: gate);
-    final chatKey = GlobalKey<ChatBotComponentState>();
-    usePhoneSurface(tester);
-    mockChatbotConfigAsset(tester, config);
-    await pumpChatBot(
-      tester,
-      mock,
-      chatKey: chatKey,
-      httpClient: mock,
-      streamBaseUrl: 'http://mock',
-    );
-    await tester.tap(find.text('Births Card'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'permit question');
-    await tester.tap(find.byIcon(Icons.send));
-    await tester.pump();
+    final chatKey = await sendFirstQuestion(tester, mock);
     controller.add(
-      Uint8List.fromList(
-        utf8.encode(
-          'data: ${jsonEncode({'type': 'chunk', 'content': 'The answer.'})}\n\n'
-          'data: ${jsonEncode({'type': 'done', 'queryId': 'q-1'})}\n\n',
-        ),
-      ),
+      sseFrames(const [
+        {'type': 'chunk', 'content': 'The answer.'},
+        {'type': 'done', 'queryId': 'q-1'},
+      ]),
     );
     await tester.pumpAndSettle();
 
@@ -240,20 +203,7 @@ void main() {
       tree,
       StreamController<Uint8List>(),
     );
-    final chatKey = GlobalKey<ChatBotComponentState>();
-    usePhoneSurface(tester);
-    mockChatbotConfigAsset(tester, config);
-    await pumpChatBot(
-      tester,
-      mock,
-      chatKey: chatKey,
-      httpClient: mock,
-      streamBaseUrl: 'http://mock',
-    );
-    await tester.tap(find.text('Births Card'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'permit question');
-    await tester.tap(find.byIcon(Icons.send));
+    final chatKey = await sendFirstQuestion(tester, mock);
     await tester.pumpAndSettle();
 
     await chatKey.currentState!.saveConversation();

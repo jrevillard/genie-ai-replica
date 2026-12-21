@@ -125,6 +125,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // and POST every unsaved turn twice.
   bool _isSaving = false;
 
+  // Whether a turn is in flight and the transcript may still grow a half:
+  // a load, an open stream, or a pending pause decision. ONE read for the
+  // send, retry and save refusals — a new in-flight phase added to the
+  // send path must refuse the other two the same way (the #3049 save race
+  // was exactly a guard that lagged the send guard by one flag).
+  bool get _turnInFlight => _isLoading || _isStreaming || _agentPauseDeciding;
+
   // The agent activity line's per-turn state. `active` flips on the first
   // agent_activity frame of the turn — which is the ONLY turn phase the
   // line ever renders in: a frame seen after this turn's first chunk is
@@ -1330,6 +1337,23 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// !1565 retry card rides — the answer-level Retry affordance (#2961)
   /// offers the re-ask on it, mobile included. Idempotent — an
   /// already-stamped message re-stamps to the same state.
+  /// The failed exchange leaves the transcript as a unit (the web twin's
+  /// markTriggeringQuestion, one home for its four call sites): the user
+  /// question that triggered the dead answer at/below index
+  /// [fromExclusiveEnd] is marked errored too, so a save skips BOTH
+  /// halves — the question alone would otherwise persist and orphan on
+  /// the server (#3049). Whether an arm may call this at all (the
+  /// interrupted turn keeps its question, #2857) is the CALLER's
+  /// exemption, not this walk's.
+  void _markTriggeringQuestion(int fromExclusiveEnd) {
+    for (int i = fromExclusiveEnd - 1; i >= 0; i--) {
+      if (_messages[i]['role'] == 'user') {
+        _messages[i]['isError'] = true;
+        break;
+      }
+    }
+  }
+
   void _stampInterruptedAnswer(Map<String, dynamic> msg) {
     if (!_isInterruptedAnswer(msg)) return;
     msg['isError'] = true;
@@ -1390,7 +1414,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _retryAnswer(int index) {
     if (index < 0 || index >= _messages.length) return;
     if (_messages[index]['isError'] != true) return;
-    if (_isLoading || _isStreaming || _agentPauseDeciding) return;
+    if (_turnInFlight) return;
     int? userIdx;
     for (int i = index - 1; i >= 0; i--) {
       if (_messages[i]['role'] == 'user') {
@@ -1607,10 +1631,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // interleave two answers into one transcript, and the resumed run's
     // response would rebind the one stream subscription over the
     // question's (uncancellable by Stop, which aborts only the newest).
-    if (trimmedText.isEmpty ||
-        _isLoading ||
-        _isStreaming ||
-        _agentPauseDeciding) {
+    if (trimmedText.isEmpty || _turnInFlight) {
       return;
     }
 
@@ -2012,21 +2033,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           // A failed retry whose saved halves could not be deleted keeps
           // them as the fallback (!1710): errored with the dead replacement.
           _markRetryQuestionFailed(msg);
-          // The failed exchange leaves the transcript as a unit (the web
-          // twin's markTriggeringQuestion): the question that triggered
-          // the dead answer is marked errored too, so a save skips BOTH
-          // halves — the question alone would otherwise persist and
-          // orphan on the server (#3049). The interrupted turn keeps its
-          // question: the honesty marker makes that partial pair storable
-          // on purpose (#2857), and marking the question would split it.
+          // The interrupted turn keeps its question: the honesty marker
+          // makes that partial pair storable on purpose (#2857), and
+          // marking the question would split it. Every other failed
+          // stream marks its question with the answer (see
+          // _markTriggeringQuestion).
+
           if (!_isInterruptedAnswer(msg)) {
-            final int idx = _messages.indexOf(msg);
-            for (int i = idx - 1; i >= 0; i--) {
-              if (_messages[i]['role'] == 'user') {
-                _messages[i]['isError'] = true;
-                break;
-              }
-            }
+            _markTriggeringQuestion(_messages.indexOf(msg));
           }
         });
       }
@@ -2464,18 +2478,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _messages.insert(_clampInsertIndex(insertAt), errorMessage);
       }
       _markRetryQuestionFailed(errorMessage);
-      // The failed exchange leaves the transcript as a unit — the same
-      // marking failTurn applies to a stream that failed after opening,
-      // and the web twin's markTriggeringQuestion: the dead bubble joins
-      // its question here, so a save skips BOTH halves. An open failure
-      // is never the interrupted exception (the honesty marker rides a
-      // partial answer; this bubble has none), so no exemption applies.
-      for (int i = _messages.length - 2; i >= 0; i--) {
-        if (_messages[i]['role'] == 'user') {
-          _messages[i]['isError'] = true;
-          break;
-        }
-      }
+      // The dead bubble joins its question here — the same unit rule
+      // failTurn applies to a stream that failed after opening. An open
+      // failure is never the interrupted exception (the honesty marker
+      // rides a partial answer; this bubble has none), so no exemption
+      // applies.
+      _markTriggeringQuestion(
+        insertAt == null ? _messages.length - 1 : _clampInsertIndex(insertAt),
+      );
     });
     // Only a tail bubble deserves the bottom-scroll (#3045): since !1710
     // the insert path above drops the bubble at a failed mid-transcript
@@ -3359,32 +3369,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       setState(() => _showSaveDialog = false);
       return;
     }
-      NotificationService.info("Nothing to save");
-      return;
-    }
 
     setState(() {
       _conversationTitle = _titleController.text.trim().isEmpty
           ? tr('chatbot.newChatTitle')
           : _titleController.text.trim();
     });
-
-    // The storable set is taken ONCE, before ANY await: the create/patch
-    // and every message POST await the network, and a send started during
-    // those windows appends a question whose answer is still streaming.
-    // Reading the live list would save that half; the snapshot cannot see
-    // a message that did not exist when it was taken.
-    final List<Map<String, dynamic>> storable = [
-      for (final msg in _messages)
-        // A failed turn is not history: saving it used to reload as a
-        // normal answer. The interrupted turn is the exception (#2857):
-        // its metadata carries the backend's honesty marker, the restore
-        // derives the interrupted state from it, and on a mobile-created
-        // conversation this loop is the answer's ONLY persistence path —
-        // the query that carried it named no conversation yet. Skipping
-        // it lost the partial answer for good.
-        if (msg['isSaved'] != true && _isStorableTurn(msg)) msg,
-    ];
 
     _isSaving = true;
     try {

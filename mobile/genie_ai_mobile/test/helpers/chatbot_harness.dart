@@ -53,11 +53,24 @@ Future<Uint8List> chatbotConfigBytesWithButtons(
   return Uint8List.fromList(utf8.encode(jsonEncode(config)));
 }
 
+/// The SSE wire shape the stream-driven suites replay: one `data:` frame
+/// per entry, the exact production framing (the pause and save suites'
+/// private `frames`/`_frames` helpers are this shape).
+Uint8List sseFrames(List<Map<String, dynamic>> events) => Uint8List.fromList(
+  utf8.encode(events.map((e) => 'data: ${jsonEncode(e)}\n\n').join()),
+);
+
 /// The phone-sized surface the Quick Help layout tests mount on (360×
 /// 740 logical): at the desktop-sized default the tiles are wide
 /// enough to hide the defects the suites report.
-void usePhoneSurface(WidgetTester tester) {
-  tester.view.physicalSize = const Size(360, 740);
+void usePhoneSurface(WidgetTester tester) =>
+    useSurface(tester, const Size(360, 740));
+
+/// Sets an arbitrary logical surface for a widget test, with the view
+/// reset torn down: the one home for the physicalSize/devicePixelRatio/
+/// reset triple. [usePhoneSurface] is the Quick Help layout shorthand.
+void useSurface(WidgetTester tester, Size logicalSize) {
+  tester.view.physicalSize = logicalSize;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 }

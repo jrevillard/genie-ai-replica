@@ -19,9 +19,7 @@ void main() {
   ) async {
     // The dialog is wide and tall (700 max width, a full form): the default
     // 800x600 test surface clips the Submit row out of hit range.
-    tester.view.physicalSize = const Size(1200, 2000);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    useSurface(tester, const Size(1200, 2000));
     await tester.pumpWidget(
       testApp(
         Builder(

@@ -119,10 +119,10 @@ URL at a single internal mirror.
   start while ArangoDB is still bootstrapping; the migration script
   connects with no retry, and a failed hook aborts the install with a
   message pointing nowhere near the cause. Renders ONLY the initContainers
-  entry (the caller owns the `initContainers:` key). Both migrations Jobs
-  (db-migrations and the run-store provisioning) include it: one copy of
-  the probe, whose busybox userinfo decoding and escape order were
-  hard-won.
+  entry (the caller owns the `initContainers:` key). All three migrate
+  Jobs (db-migrations, run-store-migrations and provision-service-users)
+  include it: one copy of the probe, whose busybox userinfo decoding and
+  escape order were hard-won.
 */}}
 {{- define "genieai-umbrella.waitForArangoInitContainer" -}}
 - name: wait-for-arango
@@ -160,7 +160,12 @@ URL at a single internal mirror.
       upw="${upw//%/%25}"; upw="${upw//@/%40}"; upw="${upw//:/%3A}"; upw="${upw//\//%2F}"
       authurl="${prefix}://${upw}@${url#*://}"
       i=0
-      while [ "$i" -lt 100 ]; do
+      # 200 iterations x 3s = 600s: on a fresh install the ArangoDeployment
+      # CR is applied by the arango-bootstrap hook (#3052) and the operator
+      # pulls library/arangodb:3.12.14 before the first member answers —
+      # a cold-node pull can outlast the old 300s budget on exactly the
+      # install this wait now front-runs.
+      while [ "$i" -lt 200 ]; do
         if wget -q -O /dev/null "$authurl" >/dev/null 2>&1; then
           echo "arangodb is up: $url"
           exit 0
@@ -168,6 +173,6 @@ URL at a single internal mirror.
         i=$((i+1))
         sleep 3
       done
-      echo "arangodb did not answer $url within 300s" >&2
+      echo "arangodb did not answer $url within 600s" >&2
       exit 1
 {{- end -}}

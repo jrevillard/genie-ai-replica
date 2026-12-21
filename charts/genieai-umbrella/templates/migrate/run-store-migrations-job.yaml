@@ -14,10 +14,11 @@ creates schema itself - this Job is the only writer of that schema.
 Runs AFTER the db-migrations Job (weight 6 vs its 5): the interim corpus
 read grant targets the corpus database, which db-migrations creates when
 a deployment names a dedicated one - a grant on a database that does not
-exist yet is a 404 and fails the whole install. The agent's pods re-read
-the store at first run (the runtime is built lazily, so a pod that
-started mid-migration refuses with the honest 503 naming the store and
-recovers on the next request).
+exist yet is a 404 and fails the whole install. PRE-PHASE since #3052
+(pre-install,pre-upgrade): the whole migrate chain now completes before
+any workload rolls, so the agent's pods never start mid-migration any
+more — the agent service's lazily-built runtime keeps its honest-503 story for
+the runtime failures the store can still hit after a successful run.
 
 The corpus database is the one the other services read (the ArangoDB
 database knob): the interim read grant lands on it, named honestly in
@@ -44,7 +45,7 @@ metadata:
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade,post-rollback
+    "helm.sh/hook": pre-install,pre-upgrade
     {{- /* weight 6: AFTER db-migrations (5) - why, in the header above. */}}
     "helm.sh/hook-weight": "6"
     "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation

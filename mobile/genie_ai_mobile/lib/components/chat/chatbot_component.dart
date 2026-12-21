@@ -1136,7 +1136,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // gates on. Absent on a legacy record the join could not
             // resolve.
             'queryId': m['queryId'],
-            'confidence': m['confidence'],
+            // The served record carries the score under the metadata map
+            // (the web twin reads msg.metadata?.confidence_score); the
+            // top-level read is kept for legacy records that wrote it there.
+            'confidence': metadata?['confidence_score'] ?? m['confidence'],
             'metadata': metadata,
             // Whatever the live path sets, the restore sets too — the
             // restored conversation speaks the same verdict truth table
@@ -3211,7 +3214,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
           if (queryId == null) {
             NotificationService.error(tr('feedback.error'));
-            return;
+            return false;
           }
 
           try {
@@ -3234,9 +3237,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             }
 
             NotificationService.success(tr('feedback.success'));
+            return true;
           } catch (e) {
             debugPrint("[FEEDBACK] Error submitting: $e");
             NotificationService.error(tr('feedback.error'));
+            return false;
           }
         },
       ),
@@ -3274,12 +3279,52 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   Future<void> saveConversation({String? folderId}) async {
-    // Nothing new to save when the only unsaved rows are non-storable
-    // (a paused exchange, stale retry halves, a failed turn). A transcript
-    // holding only already-saved rows — e.g. the welcome bubble — still
-    // saves its scope tags as before.
-    final hasUnsaved = _messages.any((m) => m['isSaved'] != true);
-    if (_messages.isEmpty || (hasUnsaved && !_messages.any(_isStorableTurn))) {
+    if (_isSaving) return;
+    // A turn in flight is not history yet: the user question is storable but
+    // its answer has no queryId, so a mid-stream save would persist the
+    // question alone and leave it orphaned on the server if the stream then
+    // failed. The pause-decision POST is a turn in flight too (the same
+    // read the send path refuses on). Refuse, and let the user save once
+    // the turn has settled.
+    if (_turnInFlight) {
+      NotificationService.info(tr('chatbot.saveWhileGenerating'));
+      return;
+    }
+    // The storable set is taken ONCE, before ANY await: the create/patch
+    // and every message POST await the network, and a send started during
+    // those windows appends a question whose answer is still streaming.
+    // Reading the live list would save that half; the snapshot cannot see
+    // a message that did not exist when it was taken. The gate below and
+    // the loop read THIS ONE list — the refusal and what the save stores
+    // cannot disagree.
+    final List<Map<String, dynamic>> storable = [
+      for (final msg in _messages)
+        // A failed turn is not history: saving it used to reload as a
+        // normal answer. The interrupted turn is the exception (#2857):
+        // its metadata carries the backend's honesty marker, the restore
+        // derives the interrupted state from it, and on a mobile-created
+        // conversation this loop is the answer's ONLY persistence path —
+        // the query that carried it named no conversation yet. Skipping
+        // it lost the partial answer for good.
+        if (msg['isSaved'] != true && _isStorableTurn(msg)) msg,
+    ];
+
+    // A transcript that HOLDS turns but has none storable saves nothing
+    // new (a failed exchange marks both of its halves; stale retry halves
+    // and a live pause are excluded too) — the save is refused whether it
+    // would create or patch, on either twin's shape. A scope-only save
+    // (a Quick Help press with no question asked) still saves: the scope
+    // tags ARE the payload there (#1194), and an EXISTING conversation
+    // whose rows are all saved still patches — the patch path re-tags
+    // and re-categorizes the restored scope.
+    final bool hasUnsavedTurns = _messages.any((m) => m['isSaved'] != true);
+    if (hasUnsavedTurns && storable.isEmpty) {
+      NotificationService.info(tr('chatbot.nothingToSave'));
+      // The web twin closes its save dialog on this refusal too: there
+      // is nothing the retrying dialog could save.
+      setState(() => _showSaveDialog = false);
+      return;
+    }
       NotificationService.info("Nothing to save");
       return;
     }
@@ -3336,16 +3381,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         '',
       );
 
-      for (int i = 0; i < _messages.length; i++) {
-        final msg = _messages[i];
-        // A failed turn is not history: saving it used to reload as a
-        // normal answer. The interrupted turn is the exception (#2857):
-        // its metadata carries the backend's honesty marker, the restore
-        // derives the interrupted state from it, and on a mobile-created
-        // conversation this loop is the answer's ONLY persistence path —
-        // the query that carried it named no conversation yet. Skipping
-        // it lost the partial answer for good.
-        if (msg['isSaved'] == true || !_isStorableTurn(msg)) continue;
+      // The set is taken ONCE, before the first await: the loop awaits one
+      // POST per message, and a send started during that window appends a
+      // question whose answer is still streaming. Reading the live list
+      // would save that half; the snapshot cannot see it.
+      final List<Map<String, dynamic>> storable = [
+        for (final msg in _messages)
+          // A failed turn is not history: saving it used to reload as a
+          // normal answer. The interrupted turn is the exception (#2857):
+          // its metadata carries the backend's honesty marker, the restore
+          // derives the interrupted state from it, and on a mobile-created
+          // conversation this loop is the answer's ONLY persistence path —
+          // the query that carried it named no conversation yet. Skipping
+          // it lost the partial answer for good.
+          if (msg['isSaved'] != true && _isStorableTurn(msg)) msg,
+      ];
+
+      for (int i = 0; i < storable.length; i++) {
+        final msg = storable[i];
 
         // CRITICAL: We save msg['content'] (Visible prompt), NOT actualContent (hidden prompt).
         // This ensures the user sees exactly what they clicked in history.

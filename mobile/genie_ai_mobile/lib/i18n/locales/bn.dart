@@ -1045,6 +1045,7 @@ const Map<String, dynamic> bnLocale = {
     "fileTooLarge": "ফাইলটি খুব বড়। সর্বোচ্চ আকার হলো {maxSize}।",
     "saveChat": "চ্যাট সংরক্ষণ করুন",
     "chatSaved": "চ্যাট সংরক্ষিত হয়েছে",
+    "saveWhileGenerating": "সংরক্ষণের আগে উত্তরটি শেষ হওয়ার জন্য অপেক্ষা করুন।",
     "chatTitle": "চ্যাটের শিরোনাম",
     "chatTitlePlaceholder": "এই চ্যাটের জন্য একটি শিরোনাম লিখুন",
     "selectFolder": "ফোল্ডার নির্বাচন করুন",

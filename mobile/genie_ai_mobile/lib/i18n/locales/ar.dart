@@ -1030,6 +1030,7 @@ const Map<String, dynamic> arLocale = {
     "fileTooLarge": "الملف كبير جداً. الحجم الأقصى هو {maxSize}.",
     "saveChat": "حفظ المحادثة",
     "chatSaved": "تم حفظ المحادثة",
+    "saveWhileGenerating": "انتظر انتهاء الإجابة قبل الحفظ.",
     "chatTitle": "عنوان المحادثة",
     "chatTitlePlaceholder": "أدخل عنواناً لهذه المحادثة",
     "selectFolder": "اختر المجلد",

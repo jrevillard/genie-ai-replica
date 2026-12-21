@@ -933,6 +933,7 @@ const Map<String, dynamic> zhLocale = {
     "fileTooLarge": "文件过大。最大大小为 {maxSize}。",
     "saveChat": "保存聊天",
     "chatSaved": "聊天已保存",
+    "saveWhileGenerating": "请等待回答完成后保存。",
     "chatTitle": "聊天标题",
     "chatTitlePlaceholder": "为此聊天输入标题",
     "selectFolder": "选择文件夹",

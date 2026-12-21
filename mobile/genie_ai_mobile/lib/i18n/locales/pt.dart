@@ -1047,6 +1047,7 @@ const Map<String, dynamic> ptLocale = {
     "fileTooLarge": "O arquivo é muito grande. O tamanho máximo é {maxSize}.",
     "saveChat": "Salvar Chat",
     "chatSaved": "Chat Salvo",
+    "saveWhileGenerating": "Aguarde o fim da resposta antes de guardar.",
     "chatTitle": "Título do Chat",
     "chatTitlePlaceholder": "Digite um título para este chat",
     "selectFolder": "Selecionar Pasta",

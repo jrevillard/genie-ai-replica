@@ -1038,6 +1038,7 @@ const Map<String, dynamic> idLocale = {
     "fileTooLarge": "Berkas terlalu besar. Ukuran maksimum adalah {maxSize}.",
     "saveChat": "Simpan Obrolan",
     "chatSaved": "Obrolan Disimpan",
+    "saveWhileGenerating": "Tunggu jawaban selesai sebelum menyimpan.",
     "chatTitle": "Judul Obrolan",
     "chatTitlePlaceholder": "Masukkan judul untuk obrolan ini",
     "selectFolder": "Pilih Folder",

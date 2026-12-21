@@ -47,7 +47,10 @@ def test_an_unauthenticated_read_never_returns_metadata():
     with its auth answer - never a file record. The configured file is
     targeted when known so an existing record cannot leak; a 404 does not pass
     as a refusal, and a transport failure or a 5xx is not an acceptable pass:
-    it would prove nothing about the mapping."""
+    it would prove nothing about the mapping. ``AGENT_DOCREPO_TEST_URL`` must
+    name the document-repository service itself: an edge that refuses every
+    unauthenticated request would satisfy this check without proving the
+    service's own authentication."""
     try:
         read(FILE_ID or "no-such-file", None)
     except TransientError as failure:

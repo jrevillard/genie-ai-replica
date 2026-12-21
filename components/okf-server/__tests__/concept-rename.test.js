@@ -9,16 +9,20 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 // one (HIGH-1, MR4b review) — the mock used to PROVIDE the missing
 // member and mask the dead call. The graph name comes from the REAL
 // graph-lifecycle function, on a version-0 draft repo → OKF_repo-1_v1.
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn(async () => ({
-    repo_id: 'repo-1',
-    name: 'repo-1',
-    version: 0,
-    lifecycle_state: 'review',
-    ingested_at: null
-  }))
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(async () => ({
+      repo_id: 'repo-1',
+      name: 'repo-1',
+      version: 0,
+      lifecycle_state: 'review',
+      ingested_at: null
+    }))
+  })
 }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue({}) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })
+}));
 jest.mock('adm-zip', () => jest.fn());
 
 function createMockCursor(rows) {
@@ -127,7 +131,7 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
   });
 
   test('the audit row carries old id → new id and the actor', async () => {
-    const auditService = require('../services/audit-service');
+    const auditService = require('../src/host/composition').auditService;
     await service.renameConcept('repo-1', 'old-concept', 'new-concept', { actor: { sub: 'u1', name: 'U' } });
     expect(auditService.writeAudit).toHaveBeenCalled();
     const arg = auditService.writeAudit.mock.calls[0][0];
@@ -148,7 +152,7 @@ describe('the graph wiring (the composed rename service → the repository facet
     await service.renameConcept('repo-1', 'old-concept', 'new-concept', {});
     // the REAL late-bound target exists (the MR4a wiring-watch lesson:
     // a mock-provided member proves nothing about production)
-    expect(typeof require('../services/graph-lifecycle-service').workingGraphName).toBe('function');
+    expect(typeof require('../src/host/composition').graphLifecycleService.workingGraphName).toBe('function');
     expect(binds).toContain('OKF_repo-1_v1_SOURCE');
   });
 });

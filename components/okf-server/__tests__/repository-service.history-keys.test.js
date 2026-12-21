@@ -28,23 +28,30 @@ jest.mock('../shared-lib/metrics', () => ({
 }));
 // the update path rebuilds the routing head from the frontmatter it wrote —
 // stub the TEI seam (the same reason repository-service.test.js does).
-jest.mock('../services/frontmatter-service', () => ({
-  buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    ...real,
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
+    })
+  };
+});
 
 const dbService = require('../shared-lib/db-connection-service');
 const db = dbService.__mockDb;
 const { createRepositoryService } = require('../src/domain/repository/service');
 const { createRepositoryStore } = require('../src/adapters/arangodb/repository-store');
-const auditService = require('../services/audit-service');
-const conformanceService = require('../services/conformance-service');
-const piiService = require('../services/pii-service');
-const { retractRepoGraph } = require('../services/graph-retract-service');
-const backingFileService = require('../services/backing-file-service');
-const graphLifecycleService = require('../services/graph-lifecycle-service');
+const auditService = require('../src/host/composition').auditService;
+const conformanceService = require('../src/host/composition').conformanceService;
+const piiService = require('../src/host/composition').piiService;
+const { retractRepoGraph } = require('../src/host/composition').graphRetractService;
+const backingFileService = require('../src/host/composition').backingFileService;
+const graphLifecycleService = require('../src/host/composition').graphLifecycleService;
 const availabilityService = require('../src/domain/ragas/availability-service');
-const conceptMetaService = require('../services/concept-meta-service');
-const frontmatterService = require('../services/frontmatter-service');
+const conceptMetaService = require('../src/host/composition').conceptMetaService;
+const frontmatterService = require('../src/host/composition').frontmatterService;
 const { intentName } = require('../src/domain/repository/slug');
 const { v4: uuidv4 } = require('uuid');
 const nodeCrypto = require('node:crypto');

@@ -9,9 +9,9 @@
 // asserts its shape with assertPort at construction.
 //
 // Error contract: absence is a RETURNED null (never a thrown arango 404);
-// the adapter classifies the DB's absence shapes (ARANGO_NOT_FOUND twins)
-// and rethrows everything else untouched — transient errors surface, never
-// masked as absence.
+// the adapter classifies the DB's absence shapes through its ./absence
+// copy of the canonical classifier and rethrows everything else untouched —
+// transient errors surface, never masked as absence.
 //
 // The AQL text each op carries moved VERBATIM from services/repository-service.js
 // (MR 2's Review Focus: a "cleaned up" query is a behavior change — the #2191
@@ -105,8 +105,6 @@
 // The port file imports NOTHING (C2): the typedefs above are the contract;
 // the connector's shape is asserted at construction (assertPort).
 
-// #2903 — the port-member convention: ONE home (this file) for the member list
-// assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
   'findDoc',
   'findByExample',

@@ -96,8 +96,8 @@ if (require.main === module) {
       // (David, 2026-09-04) stale conversions self-heal on EVERY restart —
       // the sweep was lazy (first startConversion) and dead jobs sat in the
       // UI lanes until someone started a new conversion. Boot-time, one-shot.
-      require('../../services/crawl-conversion-service')
-        .sweepInterruptedOnce()
+      require('./composition')
+        .crawlConversionService.sweepInterruptedOnce()
         .catch((err) => logger.error('Conversion boot sweep failed (non-fatal)', { error: err.message }));
       // 1-8g-w (2026-10-11): same self-heal for async suite runs — the
       // in-memory run lock dies with the process, so every 'running'
@@ -122,8 +122,8 @@ if (require.main === module) {
       // Same self-heal for async repo-wide PII concept rescans: the in-memory
       // scan lock dies with the process, so every 'running' placeholder after
       // a restart is an orphan whose poll would otherwise spin forever.
-      require('../../services/pii-service')
-        .sweepInterruptedScans()
+      require('./composition')
+        .piiService.sweepInterruptedScans()
         .catch((err) => logger.error('PII scan boot sweep failed (non-fatal)', { error: err.message }));
       // #1205: the concept-document CEILING is derived from the serving-model
       // window the same endpoint dataprep reads (/v1/models). The discovery

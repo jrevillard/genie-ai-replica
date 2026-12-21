@@ -5,7 +5,9 @@
 // holder search (no realm listing). Pattern: retrieval-config-routes.test.js.
 
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
@@ -41,7 +43,7 @@ const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const keycloakAccess = require('../src/host/composition').keycloakAccess;
 const holdersService = require('../src/host/composition').holdersService;
-const { writeAudit } = require('../services/audit-service');
+const { writeAudit } = require('../src/host/composition').auditService;
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
 const TOKEN = 'Bearer test-token';

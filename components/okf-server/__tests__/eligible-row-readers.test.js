@@ -53,8 +53,12 @@ const ALLOWED = new Map([
     'listEligibleIds: one column per eligible row, DELIBERATELY unpaged (it must SEE the rows the keyset walk cannot read)'
   ],
   [
-    path.join('src', 'domain', 'llm-curation', 'service.js'),
-    'countLabelledConcepts: one AGGREGATE row over a STRICTER set (curatable rows carrying labels)'
+    path.join('src', 'adapters', 'arangodb', 'llm-curation-store.js'),
+    'the curation store reads: the labelled-count aggregate over curatable rows and the labelling corpus read (the store owns its AQL, composed on the domain constant)'
+  ],
+  [
+    path.join('src', 'adapters', 'arangodb', 'validation-store.js'),
+    'the validation store reads: the conformance-scan corpus and the citation-wiring corpus (the store owns its AQL, composed on the domain constant)'
   ],
   [
     path.join('src', 'adapters', 'arangodb', 'topic-link-store.js'),

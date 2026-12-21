@@ -24,8 +24,8 @@ jest.mock('../shared-lib/metrics', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const conceptMeta = require('../services/concept-meta-service');
-const { persistConformanceIssues, getRepoMetrics } = require('../services/conformance-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
+const { persistConformanceIssues, getRepoMetrics } = require('../src/host/composition').conformanceService;
 
 // A parseConcept-shaped input (parser-service.js:182+).
 // One manifest fixture for the ensureSummary tests (file scope).
@@ -903,7 +903,7 @@ describe("concept-meta-service.listOverCeiling (the publish gate's backstop)", (
 
 // ── AUTHOR-GRAPH LINK DEDUPE (2026-09-08 crawl audit) ──
 describe('dedupeLinksForStorage (2026-09-08 crawl audit)', () => {
-  const { dedupeLinksForStorage } = require('../services/concept-meta-service');
+  const { dedupeLinksForStorage } = require('../src/host/composition').conceptMetaService;
 
   test('one entry per target; the labeled copy wins over the empty-label duplicate', () => {
     expect(
@@ -1114,7 +1114,7 @@ describe('conceptIdsExist — batched existence', () => {
 // best-effort budget with the chat call. Best-effort semantics are
 // preserved — a resolution failure returns the manifest, summary null.
 describe('ensureSummary — model-id resolution (!631 policy)', () => {
-  const cache = require('../services/vllm-model-cache');
+  const cache = require('../src/host/composition').vllmModelCache;
   const axios = require('axios');
   const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_LLM_MODEL_ID', 'VLLM_ENDPOINT'];
@@ -1349,7 +1349,7 @@ describe('#1647/#2457: countByIndexStatus creates no index at runtime', () => {
   beforeEach(() => {
     jest.resetModules();
     coldDb = require('../shared-lib/db-connection-service').__mockDb;
-    coldMeta = require('../services/concept-meta-service');
+    coldMeta = require('../src/host/composition').conceptMetaService;
     coldDb._reset();
   });
 

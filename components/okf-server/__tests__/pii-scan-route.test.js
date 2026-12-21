@@ -2,25 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Story 2.8 — piiScan controller route test (code-review #15: endpoint auth/report).
 
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
-jest.mock('../services/pii-service', () => ({
-  scanConcept: jest.fn(),
-  discoverRepoFiles: jest.fn(),
-  recordIngestVersion: jest.fn(),
-  markRepoPiiScanned: jest.fn(),
-  assertPiiClean: jest.fn(),
-  beginRepoConceptScan: jest.fn(),
-  getRepoConceptScan: jest.fn()
-}));
+jest.mock('../src/domain/pii/service', () => {
+  const real = jest.requireActual('../src/domain/pii/service');
+  return {
+    subtractAccepted: real.subtractAccepted,
+    createPiiService: () => ({
+      scanConcept: jest.fn(),
+      discoverRepoFiles: jest.fn(),
+      recordIngestVersion: jest.fn(),
+      markRepoPiiScanned: jest.fn(),
+      assertPiiClean: jest.fn(),
+      beginRepoConceptScan: jest.fn(),
+      getRepoConceptScan: jest.fn()
+    })
+  };
+});
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
 }));
 
 const ctrl = require('../src/host/composition').createRepositoryController();
-const repoService = require('../services/repository-service');
-const piiService = require('../services/pii-service');
+const repoService = require('../src/host/composition').repoService;
+const piiService = require('../src/host/composition').piiService;
 
 function req(body, params = {}, user = { sub: 'u', name: 'U' }) {
   return { body, params, user, ip: '127.0.0.1' };

@@ -30,6 +30,7 @@
 // the wiring shim at the same path (require paths stable).
 
 const { assertPort } = require('../port-check');
+
 const { PORT_MEMBERS } = require('../../ports/edge-store');
 
 /** REVIEW FIX (P1, 2026-08-17): canonical concept_id — a `concepts/` prefix is
@@ -133,7 +134,7 @@ function createEdge(deps) {
               weight: typeof l.weight === 'number' ? l.weight : 1.0,
               source: 'author',
               bundle_version: typeof m.bundle_version === 'number' ? m.bundle_version : null,
-              created_at: new Date().toISOString()
+              created_at: nowIso()
             });
             written++;
           } catch {

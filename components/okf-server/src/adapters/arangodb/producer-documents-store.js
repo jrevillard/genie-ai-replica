@@ -1,5 +1,8 @@
 'use strict';
 
+const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/producer-documents-store');
+
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -67,8 +70,8 @@ function createProducerDocumentsStore({ getDb }) {
     return repo;
   }
 
-  async function repoDocExists(key, db) {
-    db = db || (await getDb());
+  async function repoDocExists(key) {
+    const db = await getDb();
     try {
       return !!(await db.collection(COLLECTION).document(key));
     } catch {
@@ -97,8 +100,8 @@ function createProducerDocumentsStore({ getDb }) {
     return !!(rows && rows.length);
   }
 
-  async function fetchDuplicateContentRow(repoId, hashes, db) {
-    db = db || (await getDb());
+  async function fetchDuplicateContentRow(repoId, hashes) {
+    const db = await getDb();
     const dupRows = await db.query(
       `FOR r IN ${COLLECTION}
          FILTER r.deleted_at == null AND r.repo_id != @rid AND r.lifecycle_state != 'retracted'
@@ -116,7 +119,12 @@ function createProducerDocumentsStore({ getDb }) {
     return (await dupRows.all())[0];
   }
 
-  return {
+  async function probeConnection() {
+    await getDb();
+  }
+
+  const store = {
+    probeConnection,
     patchConversionReturningOld,
     closeConversionIfOwned,
     patchConversion,
@@ -125,6 +133,8 @@ function createProducerDocumentsStore({ getDb }) {
     upsertSourceDocuments,
     fetchDuplicateContentRow
   };
+  assertPort(store, 'producer-documents-store', PORT_MEMBERS);
+  return store;
 }
 
 module.exports = { createProducerDocumentsStore };

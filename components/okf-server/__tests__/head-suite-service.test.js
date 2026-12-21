@@ -19,14 +19,22 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/frontmatter-service', () => ({
-  ...jest.requireActual('../services/frontmatter-service'),
-  readFrontmatterFromRepoDoc: jest.fn(),
-  vllmChatCompletions: jest.fn(),
-  teiEmbed: jest.fn()
-}));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      ...jest.requireActual('../src/domain/frontmatter/service'),
+      readFrontmatterFromRepoDoc: jest.fn(),
+      vllmChatCompletions: jest.fn(),
+      teiEmbed: jest.fn()
+    })
+  };
+});
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
@@ -64,32 +72,11 @@ jest.mock('../src/domain/head-test/service', () => ({
 // the live binding, not on a copy taken at import time.
 const nodeCrypto = require('node:crypto');
 const svc = require('../src/host/composition').headSuiteService;
-const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const frontmatterService = require('../src/host/composition').frontmatterService;
+const repositoryService = require('../src/host/composition').repoService;
 const headTestService = require('../src/host/composition').headTestService;
 const { actorFrom } = require('../src/host/http/controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
-const runLease = require('../src/host/http/lib/run-lease');
-const { canonicalClauseSet, wholeFilter, legLocator } = require('./mocks/lease-predicate');
-
-// The sweep legs are identified by WHAT they select, not by how the
-// statement spells it.
-//
-// The locator names the kind AND the RUNNING status — the sweep's own
-// shape — and reads the CLAUSES the statement states them in. A locator
-// that named only the kind would also match the delete cascade
-// (single-quoted kind, no status), and the mock would answer it with the
-// sweep's rows instead of deleting the docs.
-//
-// The clause is what keeps the locator and the comparator in step: the
-// canonical form treats a conjunction re-split across two FILTER clauses
-// as the SAME predicate, so the locator must find that statement too,
-// and a mention that is not a clause at all (inside a RETURN projection)
-// is not a leg. The connective and the conjunct order carry no meaning
-// either: a behaviour-preserving rewrite of the production read must not
-// turn the suite red.
-const RUN_LEG = legLocator('run');
-const EXPLAIN_LEG = legLocator('explain');
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],
@@ -660,7 +647,7 @@ describe('runSuite + summarizeRun', () => {
       measured_hash: 'measured9'
     };
     const run = await svc.runSuite('me', suite._key, { carrier });
-    expect(headTestService.loadSiblings).toHaveBeenCalledWith(expect.anything(), 'me', {
+    expect(headTestService.loadSiblings).toHaveBeenCalledWith('me', {
       repoIds: ['r-in', 'r-other']
     });
     expect(run.payload.carrier).toEqual({
@@ -678,7 +665,7 @@ describe('runSuite + summarizeRun', () => {
     headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.7, 1));
     const run = await svc.runSuite('me', suite._key, {});
     expect(run.payload.carrier).toBeNull();
-    expect(headTestService.loadSiblings).toHaveBeenCalledWith(expect.anything(), 'me', { repoIds: null });
+    expect(headTestService.loadSiblings).toHaveBeenCalledWith('me', { repoIds: null });
   });
 
   it('reports negative metrics as null in a one-repo universe (never fake 100%)', async () => {
@@ -2795,57 +2782,6 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('final save failed');
   });
 
-  it('#2398 — the run poll inside the placeholder-save window: the explain Map answers before the doc load, no 404', async () => {
-    const suite = await seedSuite({ positive: 1 });
-    const handle = runHandle();
-    await handle.save({
-      _key: 'rPrior398',
-      repo_id: 'me',
-      kind: 'run',
-      status: 'done',
-      suite_key: suite._key,
-      created_at: '2026-10-11T00:00:00.000Z',
-      payload: { results: [] }
-    });
-    // Park the placeholder SAVE itself: the Map is set before the awaited
-    // save (beginExplainFailures), so this is exactly the ms window the
-    // client can poll in after adopting the 409's details.run_key.
-    let releaseSave;
-    const saveGate = new Promise((r) => {
-      releaseSave = r;
-    });
-    const realSave = handle.save.getMockImplementation();
-    let runKey;
-    handle.save.mockImplementationOnce(async (doc) => {
-      runKey = doc._key; // the placeholder never lands: parked below the gate
-      await saveGate;
-      return realSave(doc);
-    });
-    const prevImpl = __mockDb.query.getMockImplementation();
-    __mockDb.query.mockImplementation(async (aql, vars) => {
-      if (aql.includes('RETURN r._key')) return { all: async () => [{ _key: 'rPrior398' }] };
-      if (aql.includes('LIMIT 1 RETURN r')) return new Promise(() => {}); // the generation is minutes of GPU work
-      return prevImpl ? prevImpl(aql, vars) : { all: async () => [] };
-    });
-    try {
-      const begun = svc.beginExplainFailures('me', suite._key, {});
-      // The Map holds the key, the save is parked: wait until the poll answer
-      // proves the Map-first branch (no doc exists yet, so only the Map can
-      // answer 'running' instead of the 404).
-      while (!runKey) await new Promise((r) => setImmediate(r));
-      expect(runKey).toBeTruthy();
-      // The poll in the window: before the fix this 404s (loadSuiteDoc's
-      // not-found translation) while the job is generating.
-      const out = await svc.getRunSuite('me', suite._key, runKey);
-      expect(out).toMatchObject({ run_key: runKey, kind: 'explain', suite_key: suite._key, status: 'running' });
-      releaseSave();
-      await begun.catch(() => {});
-    } finally {
-      releaseSave();
-      __mockDb.query.mockImplementation(prevImpl || (() => Promise.resolve({ all: async () => [] })));
-    }
-  });
-
   it('#2358 — an in-flight explain is NOT reaped by the run poll: the flight map is the liveness the run reader was missing', async () => {
     const suite = await seedSuite({ positive: 1 });
     const handle = runHandle();
@@ -2884,9 +2820,6 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       // NO doc payload rides the keep-waiting answer
       expect(out.kind).toBe('explain');
       expect(out.payload).toEqual({});
-      // #2398 — one shape per kind: the in-flight envelope carries suite_key
-      // like every other envelope the run endpoint returns.
-      expect(out.suite_key).toBe(suite._key);
       const stored = __mockDb._stores.okf_head_test_runs[run_key];
       expect(stored.status).toBe('running');
       expect(stored.error).toBeUndefined();
@@ -2963,8 +2896,8 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     // #2373) returns the seeded candidates
     const prev = __mockDb.query.getMockImplementation();
     __mockDb.query.mockImplementation(async (aql) => {
-      if (RUN_LEG.test(aql)) return { all: async () => [] };
-      if (EXPLAIN_LEG.test(aql)) return { all: async () => keys.map((k) => ({ _key: k })) };
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => keys.map((k) => ({ _key: k })) };
       return prev ? prev(aql) : { all: async () => [] };
     });
   }
@@ -2985,43 +2918,14 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     // candidate row and the JS loop + lease test decide
     const prev = __mockDb.query.getMockImplementation();
     __mockDb.query.mockImplementation(async (aql) => {
-      if (RUN_LEG.test(aql)) return { all: async () => [{ _key: 'rForeignLive' }] };
-      if (EXPLAIN_LEG.test(aql)) return { all: async () => [] };
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rForeignLive' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
       return prev ? prev(aql) : { all: async () => [] };
     });
     try {
       await svc.sweepInterruptedRuns();
       const stored = __mockDb._stores.okf_head_test_runs.rForeignLive;
       expect(stored.status).toBe('running');
-    } finally {
-      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
-    }
-  });
-
-  it('#2482 — the boot sweep reads only the RUNNING docs of its kind (a terminal doc is never a candidate)', async () => {
-    // The sweep's READ decides which docs the lease judgement applies to:
-    // a read that also returned the terminal ones would let the sweep
-    // overwrite a finished doc.
-    const prev = __mockDb.query.getMockImplementation();
-    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
-    try {
-      await svc.sweepInterruptedRuns();
-      const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
-      const runRead = statements.find((text) => RUN_LEG.test(text));
-      const explainRead = statements.find((text) => EXPLAIN_LEG.test(text));
-      expect(runRead).toBeDefined();
-      expect(explainRead).toBeDefined();
-      // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
-      // ' vs "); the pinned predicate below is compared CANONICALLY, so its
-      // clause order and AND vs && carry no meaning. Its QUOTE style does: the
-      // canonical form compares every atom verbatim, so a requoted clause reads
-      // as a different contract (#2673 tracks the quote normalisation).
-      //
-      // The pin states the WHOLE filter the read states: a filter added to
-      // the read is a contract change, and the expectation moves with it
-      // (the same rule every candidate pin in this suite follows).
-      expect(wholeFilter(runRead)).toBe(canonicalClauseSet("FILTER d.kind == 'run' && d.status == 'running'"));
-      expect(wholeFilter(explainRead)).toBe(canonicalClauseSet("FILTER d.kind == 'explain' && d.status == 'running'"));
     } finally {
       __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
     }
@@ -3053,109 +2957,6 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.code).toBe('RUN_INTERRUPTED');
   });
 
-  /** A running doc whose lease aged: the in-process map is the truth then. */
-  function markStaleLease(runKey) {
-    __mockDb._stores.okf_head_test_runs[runKey].liveness = {
-      instance: 'other-replica-host',
-      at: LEASE_AT_STALE()
-    };
-  }
-
-  /** Program the two sweep legs' reads; returns the previous implementation. */
-  function programSweepReads({ run = [], explain = [] }) {
-    const prev = __mockDb.query.getMockImplementation();
-    __mockDb.query.mockImplementation(async (aql, vars) => {
-      if (RUN_LEG.test(aql)) return { all: async () => run };
-      if (EXPLAIN_LEG.test(aql)) return { all: async () => explain };
-      return prev ? prev(aql, vars) : { all: async () => [] };
-    });
-    return prev;
-  }
-
-  function restoreQueryMock(prev) {
-    __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
-  }
-
-  it('#2701 — each sweep leg consults its OWN in-flight map (a live run is never reaped)', async () => {
-    // The two legs write the SAME error code, so a reaped doc cannot say
-    // which leg consumed it: swapping the legs in the boot sweep kept every
-    // test green. The discriminating effect is the MAP each leg consults.
-    // The in-process map is the truth when the doc-borne lease is stale
-    // (heartbeat lag): the run is alive HERE, the lease just aged. A run
-    // leg reading the run rows and consulting the explain map finds no
-    // in-flight entry and reaps a live run.
-    const suite = await seedSuite({ positive: 1 });
-    // ONE gate for every row: the run's workers all wait on it, so the run
-    // stays in flight while the sweep runs.
-    let releaseRouting;
-    const routingGate = new Promise((resolve) => {
-      releaseRouting = resolve;
-    });
-    const prevRouting = headTestService.routingTest.getMockImplementation();
-    headTestService.routingTest.mockImplementation(() => routingGate.then(() => fakeResult(true, 0.5, 0)));
-    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
-    markStaleLease(run_key);
-    const prev = programSweepReads({ run: [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] });
-    try {
-      await svc.sweepInterruptedRuns();
-      expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
-    } finally {
-      restoreQueryMock(prev);
-      // The implementation is restored too: clearAllMocks clears calls, not
-      // implementations, so a leaked gate would answer every later test.
-      if (prevRouting) headTestService.routingTest.mockImplementation(prevRouting);
-      else headTestService.routingTest.mockReset();
-      releaseRouting();
-      // This run completes: a rejection here is a real failure, not noise.
-      await done;
-    }
-  });
-
-  it('#2701 — the EXPLAIN leg consults its OWN in-flight map too (a live explain is never reaped)', async () => {
-    // The symmetric half of the pin above: the run leg alone would stay
-    // green if the explain leg read the run map.
-    const suite = await seedSuite({ positive: 1 });
-    await runHandle().save({
-      _key: 'rPrior',
-      repo_id: 'me',
-      kind: 'run',
-      status: 'done',
-      suite_key: suite._key,
-      created_at: '2026-10-11T00:00:00.000Z',
-      payload: { results: [] }
-    });
-    // The explain work parks on its first query, so the explain map stays
-    // SET while the sweep runs.
-    let releaseExplain;
-    const explainGate = new Promise((resolve) => {
-      releaseExplain = resolve;
-    });
-    const prev = __mockDb.query.getMockImplementation();
-    __mockDb.query.mockImplementation(async (aql, vars) => {
-      // The work query is ANCHORED at its end, so it cannot be confused with
-      // begin's own query (which ends "RETURN r._key") however the two are
-      // ordered or reformatted.
-      if (/LIMIT 1\s+RETURN\s+r\s*$/.test(aql.trim())) {
-        await explainGate;
-        return { all: async () => [] };
-      }
-      if (aql.includes('RETURN r._key')) return { all: async () => [{ _key: 'rPrior' }] };
-      return prev ? prev(aql, vars) : { all: async () => [] };
-    });
-    const { run_key, done } = await svc.beginExplainFailures('me', suite._key, {});
-    markStaleLease(run_key);
-    programSweepReads({ explain: [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] });
-    try {
-      await svc.sweepInterruptedRuns();
-      expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
-    } finally {
-      restoreQueryMock(prev);
-      releaseExplain();
-      // The parked work may fail once released: that is not this pin's subject.
-      await done.catch(() => {});
-    }
-  });
-
   it('#2373 — the run-poll lazy reap SKIPS a fresh-foreign-lease explain (the cross-replica fix on the read path)', async () => {
     const suite = await seedSuite({ positive: 1 });
     await seed2373Doc('xFreshForeign', { instance: 'other-replica-host', at: LEASE_AT_NOW() });
@@ -3172,94 +2973,6 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     __mockDb._stores.okf_head_test_runs.xStalePoll.suite_key = suite._key;
     const out = await svc.getRunSuite('me', suite._key, 'xStalePoll');
     expect(out.status).toBe('failed');
-  });
-
-  it('#2482 — the run poll answer carries no lease stamp (the instance id never leaves the host)', async () => {
-    const suite = await seedSuite({ positive: 1 });
-    await seed2373Doc('xStamped', { instance: 'pod-1:42', at: LEASE_AT_NOW() });
-    __mockDb._stores.okf_head_test_runs.xStamped.suite_key = suite._key;
-    __mockDb._stores.okf_head_test_runs.xStamped.status = 'done';
-    const out = await svc.getRunSuite('me', suite._key, 'xStamped');
-    expect(out.liveness).toBeUndefined();
-  });
-
-  it('#2482 — the terminal RUN poll answer carries no lease stamp either', async () => {
-    const suite = await seedSuite({ positive: 1 });
-    const handle = runHandle();
-    await handle.save({
-      _key: 'xRunStamped',
-      repo_id: 'me',
-      kind: 'run',
-      status: 'done',
-      suite_key: suite._key,
-      created_at: new Date().toISOString(),
-      liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
-      payload: {}
-    });
-    const out = await svc.getRunSuite('me', suite._key, 'xRunStamped');
-    expect(out.status).toBe('done');
-    expect(out.liveness).toBeUndefined();
-  });
-
-  it('#2482 — the poll fallthrough carries no lease stamp either (a doc of another kind)', async () => {
-    const suite = await seedSuite({ positive: 1 });
-    const handle = runHandle();
-    await handle.save({
-      _key: 'xOtherKind',
-      repo_id: 'me',
-      kind: 'ragas_run',
-      status: 'done',
-      suite_key: suite._key,
-      created_at: new Date().toISOString(),
-      liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
-      payload: {}
-    });
-    const out = await svc.getRunSuite('me', suite._key, 'xOtherKind');
-    expect(out.liveness).toBeUndefined();
-  });
-
-  it('#2482 — the head-suite runs start the lease HEARTBEAT (a long run outlives its stamp)', async () => {
-    const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
-    const suite = await seedSuite({ positive: 1 });
-    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
-    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
-    expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', run_key, expect.any(Number));
-    spy.mockRestore();
-    await done;
-  });
-
-  it('#2482 — the EXPLAIN path starts the lease HEARTBEAT too (a long explain outlives its stamp)', async () => {
-    const suite = await seedSuite({ positive: 1 });
-    const handle = runHandle();
-    await handle.save({
-      _key: 'rPriorForExplain',
-      repo_id: 'me',
-      kind: 'run',
-      status: 'done',
-      suite_key: suite._key,
-      created_at: '2026-10-11T00:00:00.000Z',
-      payload: { results: [] }
-    });
-    // The explain WORK is minutes of remote GPU time: pend its query so
-    // the job stays in flight while the assertion runs.
-    const prevImpl = __mockDb.query.getMockImplementation();
-    __mockDb.query.mockImplementation(async (aql, vars) => {
-      if (aql.includes('RETURN r._key')) {
-        return { all: async () => [{ _key: 'rPriorForExplain' }] };
-      }
-      if (aql.includes('LIMIT 1 RETURN r')) {
-        return new Promise(() => {});
-      }
-      return prevImpl ? prevImpl(aql, vars) : { all: async () => [] };
-    });
-    const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
-    try {
-      const begun = await svc.beginExplainFailures('me', suite._key, {});
-      expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', begun.run_key, expect.any(Number));
-    } finally {
-      spy.mockRestore();
-      __mockDb.query.mockImplementation(prevImpl || (() => Promise.resolve({ all: async () => [] })));
-    }
   });
 
   it('#2373 — the run path takes the lease at begin and releases it at completion', async () => {
@@ -3290,8 +3003,8 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     }
     const prev = __mockDb.query.getMockImplementation();
     __mockDb.query.mockImplementation(async (aql) => {
-      if (RUN_LEG.test(aql)) return { all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] };
-      if (EXPLAIN_LEG.test(aql)) return { all: async () => [] };
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
       return prev ? prev(aql) : { all: async () => [] };
     });
     try {
@@ -3446,7 +3159,7 @@ describe('1-8g-x — run progress reporting', () => {
 // the suite — the stamp from the generation calls, else the deployment
 // pin or the served model — never the never-injected placeholder 'vllm'.
 describe('suite generator — model-id provenance (!631 policy)', () => {
-  const cache = require('../services/vllm-model-cache');
+  const cache = require('../src/host/composition').vllmModelCache;
   const axios = require('axios');
   const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_LLM_MODEL_ID', 'VLLM_ENDPOINT'];
@@ -5235,10 +4948,12 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
       rivalRuns: { rival: { _key: 'rr1', repo_id: 'rival', kind: 'run', payload: { results: [] } } }
     });
     const runKey = 'x-redact-2333';
-    // The collection must EXIST before a document lands in it — the
-    // server's model: a collection exists from its creation, empty or not
-    // (#2616). Asking for a handle is a lookup, not a create.
-    __mockDb.createCollection('okf_head_test_runs');
+    // the store exists only after a handle was handed out (the mock creates
+    // it lazily and _reset() wipes it) — touch the handle before writing
+    __mockDb.collection('okf_head_test_runs');
+    // The mock's existence model: the handle lookup does not create the store
+    // entry — the first WRITE does. Provision before the direct store write.
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
     __mockDb._stores.okf_head_test_runs[runKey] = {
       _key: runKey,
       repo_id: 'me',

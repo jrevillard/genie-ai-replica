@@ -26,7 +26,8 @@
 // Auth mode: the genie-proxy-client service account. okf-server gets its
 // OWN credentials (KC_OKF_ACCESS_CLIENT_ID/SECRET): empty secret = the
 // facility is UNCONFIGURED and the access routes answer 503 — enforcement
-// (access-control-service) never needs Keycloak and keeps working.
+// (src/domain/access/scope-authz.js + acl-gate.js) never needs Keycloak and
+// keeps working.
 
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/keycloak-admin');

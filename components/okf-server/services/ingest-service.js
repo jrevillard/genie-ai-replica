@@ -45,6 +45,7 @@ const { maxConceptDocChars, conceptTooLargeError } = require('./concept-ceiling'
 const { workingGraphName } = require('./graph-lifecycle-service');
 const auditService = require('./audit-service');
 const { authedAxios } = require('./service-token');
+const { createDocRepoClient } = require('../src/adapters/doc-repo/client');
 // ONE identity: the pure vocabulary and IngestError live in the domain
 // module; the shim re-exports the SAME objects.
 const {
@@ -201,7 +202,7 @@ function build() {
     importConcurrency,
     piiWebConcurrency: () => process.env.PII_WEB_CONCURRENCY,
     enqueueTimeoutMs: ENQUEUE_TIMEOUT_MS,
-    authedAxios,
+    docRepoClient: createDocRepoClient({ authedAxios, config }),
     cores: require('os').cpus().length
   });
   return _svc;

@@ -35,15 +35,13 @@
 
 const fs = require('fs');
 const path = require('path');
-// No gray-matter here: this harness runs INSIDE the okf-server container on
-// imported bundles, so the front-matter reader is the wrapper the ingest
-// itself uses (#2008 finding 2).
-const parserService = require('./services/parser-service');
-const conformanceService = require('./services/conformance-service');
-const piiService = require('./services/pii-service');
-const ingestService = require('./services/ingest-service');
-const versionService = require('./services/version-service');
-const repositoryService = require('./services/repository-service');
+const composition = require('./src/host/composition');
+const parserService = composition.parserService;
+const conformanceService = composition.conformanceService;
+const piiService = composition.piiService;
+const ingestService = composition.ingestService;
+const versionService = composition.versionService;
+const repositoryService = composition.repoService;
 const dbService = require('./shared-lib/db-connection-service');
 
 const BUNDLE_DIR = process.env.OKF_SMOKE_BUNDLE_DIR || '/app/kenya-bundle-clean';

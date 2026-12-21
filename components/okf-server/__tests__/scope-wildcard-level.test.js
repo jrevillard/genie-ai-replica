@@ -39,47 +39,50 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null),
-  listRepoLogs: jest.fn().mockResolvedValue([])
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null),
+    listRepoLogs: jest.fn().mockResolvedValue([])
+  })
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn().mockResolvedValue(null),
-  list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
-  catalogueVersion: jest.fn().mockResolvedValue({ catalogue_version: 'cv-1' }),
-  // #2554 — the read-path self-heal: the list route closes the stranded
-  // conversion records BEFORE the catalogue's marker is compared, so a
-  // dashboard's poll cannot answer 304 over a record nobody owns.
-  healStrandedConversions: jest.fn().mockResolvedValue(null),
-  RepoError: class RepoError extends Error {
-    constructor(code, message, status) {
-      super(message);
-      this.code = code;
-      this.status = status;
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn().mockResolvedValue(null),
+    list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
+    catalogueVersion: jest.fn().mockResolvedValue({ catalogue_version: 'cv-1' }),
+    RepoError: class RepoError extends Error {
+      constructor(code, message, status) {
+        super(message);
+        this.code = code;
+        this.status = status;
+      }
     }
+  })
+}));
+jest.mock('../src/domain/concept-meta/service', () => ({
+  createConceptMetaService: () => {
+    const base = {
+      getConceptMeta: jest.fn().mockResolvedValue({ concept_id: 'c1', body: '# hi' }),
+      listConceptTree: jest.fn().mockResolvedValue({ total: 0, offset: 0, limit: 200, concepts: [] })
+    };
+    return { __esModule: true, default: base, ...base };
   }
 }));
-jest.mock('../services/concept-meta-service', () => {
-  const base = {
-    getConceptMeta: jest.fn().mockResolvedValue({ concept_id: 'c1', body: '# hi' }),
-    listConceptTree: jest.fn().mockResolvedValue({ total: 0, offset: 0, limit: 200, concepts: [] })
-  };
-  return { __esModule: true, default: base, ...base };
-});
 // #1827: getConcept stamps origin availability through the doc-repo client.
-jest.mock('../services/doc-repo-client', () => ({
-  fetchDocMeta: jest.fn().mockResolvedValue({}),
-  fetchDocMetaStatus: jest.fn().mockResolvedValue('present'),
-  docRepoFileFields: jest.fn((f) => f)
+jest.mock('../src/adapters/doc-repo/client', () => ({
+  createDocRepoClient: () => ({
+    fetchDocMeta: jest.fn().mockResolvedValue({}),
+    fetchDocMetaStatus: jest.fn().mockResolvedValue('present'),
+    docRepoFileFields: jest.fn((f) => f)
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const retrievalConfigService = require('../services/retrieval-config-service');
+const retrievalConfigService = require('../src/host/composition').retrievalConfigService;
 const { deriveScopeAuthz, resolveGraphSet } = require('../services/authz-resolver-service');
-const { callerMayTraverseRepo } = require('../services/access-control-service');
-const { createDriver } = require('./helpers/controller-driver');
+const { callerMayTraverseRepo } = require('../src/host/composition').aclGate;
 const controller = require('../src/host/composition').createRepositoryController();
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 
 function servingRow(overrides) {
   return Object.assign(
@@ -99,10 +102,49 @@ function seedServing(rows) {
   mockDb.query.mockResolvedValueOnce({ all: async () => rows });
 }
 
-// The req/res/next driver is the shared controller-driver helper (#2413).
-// This suite's default authority is FALSE — the read-wildcard boundary is
-// what the suite pins, so a privileged-by-default driver would hide it.
-const { drive } = createDriver({ params: { repo_id: 'r1', concept_id: 'c1' }, okfIsSuperAdmin: false });
+function fakeReq(over = {}) {
+  return {
+    params: { repo_id: 'r1', concept_id: 'c1', ...(over.params || {}) },
+    body: over.body || {},
+    query: over.query || {},
+    headers: over.headers || {},
+    okfScopes: over.okfScopes || [],
+    okfIsSuperAdmin: over.okfIsSuperAdmin !== undefined ? over.okfIsSuperAdmin : false,
+    user: { sub: 'u1' }
+  };
+}
+
+function fakeRes() {
+  const res = { statusCode: 0, body: undefined, headers: {} };
+  res.status = jest.fn((c) => {
+    res.statusCode = c;
+    return res;
+  });
+  res.json = jest.fn((b) => {
+    res.body = b;
+    return res;
+  });
+  res.setHeader = jest.fn((k, v) => {
+    res.headers[k.toLowerCase()] = v;
+  });
+  res.set = jest.fn((k, v) => {
+    res.headers[k.toLowerCase()] = v;
+    return res;
+  });
+  res.send = jest.fn((b) => {
+    res.body = b;
+    return res;
+  });
+  return res;
+}
+
+async function drive(handler, over = {}) {
+  const req = fakeReq(over);
+  const res = fakeRes();
+  const next = jest.fn();
+  await handler(req, res, next);
+  return { req, res, next };
+}
 
 const READ_WILDCARD = ['okf:itu:*:read'];
 const ADMIN_WILDCARD = ['okf:itu:*:admin'];
@@ -181,7 +223,7 @@ describe('#2124 the resolver — resolveGraphSet', () => {
 });
 
 describe('#2124 the controller — steward class and management filter', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
 
   beforeEach(() => {
     jest.clearAllMocks();

@@ -4,7 +4,7 @@
 // the authorial-type guard, and the coordinator contract (unknown/absent
 // strategy coerces to heuristics — never a 400).
 
-const typeInference = require('../services/type-inference-service');
+const typeInference = require('../src/host/composition').typeInference;
 
 describe('type-inference-service — heuristics (zero-LLM rules)', () => {
   test('org keywords + structural keys → entity', () => {

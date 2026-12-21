@@ -25,7 +25,9 @@ jest.mock('../shared-lib/tracing', () => ({
 jest.mock('../shared-lib/metrics', () => ({
   getMeter: () => ({ createCounter: () => ({ add: jest.fn() }) })
 }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn(async () => ({})) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn(async () => ({})) })
+}));
 
 const nodeCrypto = require('crypto');
 const mockSidecarPost = jest.fn();
@@ -37,7 +39,7 @@ jest.mock('axios', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const piiService = require('../services/pii-service');
+const piiService = require('../src/host/composition').piiService;
 const ACTOR = { sub: 'steward-1', name: 'Steward One' };
 
 const OCC = [

@@ -136,6 +136,7 @@ describe('adapters/arangodb producer-documents-store', () => {
 
   test('every port member is driven and every query is fully bind-covered', async () => {
     const { db, issued, store, called } = make();
+    await store.probeConnection(); // the connection probe (#2711 MR 4l)
     await store.patchConversionReturningOld('r1', { a: 1 }, 'now');
     await store.patchConversion('r1', { a: 1 }, 'now');
     await store.fetchRepoDoc('r1'); // document() read → null

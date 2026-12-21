@@ -12,6 +12,7 @@
 
 const { assertPort } = require('../../domain/port-check');
 const { ELIGIBLE_ROW } = require('../../domain/eligible-row');
+const { PORT_MEMBERS } = require('../../ports/frontmatter-store');
 
 function createFrontmatterStore({ getDb }) {
   async function listCollectionNames() {
@@ -95,18 +96,7 @@ function createFrontmatterStore({ getDb }) {
     readRepoFrontmatter,
     queryRetiredFrontmatterRows
   };
-  assertPort(port, 'frontmatter-store', [
-    'listCollectionNames',
-    'createCollection',
-    'collectionIndexes',
-    'ensureIndex',
-    'getRepoById',
-    'sampleConceptsByLabel',
-    'sampleConceptBodies',
-    'updateRepoField',
-    'readRepoFrontmatter',
-    'queryRetiredFrontmatterRows'
-  ]);
+  assertPort(port, 'frontmatter-store', PORT_MEMBERS);
   return port;
 }
 

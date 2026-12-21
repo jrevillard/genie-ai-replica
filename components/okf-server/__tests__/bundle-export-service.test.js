@@ -15,23 +15,31 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/version-service', () => ({
-  __esModule: true,
-  linkBundleToVersion: jest.fn(async () => ({}))
-}));
-jest.mock('../services/service-token', () => {
-  const get = jest.fn().mockResolvedValue({ data: { data: [] } });
-  const post = jest.fn().mockResolvedValue({ data: { file_id: 'file-new-1' } });
-  const patch = jest.fn().mockResolvedValue({});
-  const _delete = jest.fn().mockResolvedValue({});
-  return { __esModule: true, authedAxios: { get, post, patch, delete: _delete }, getServiceToken: jest.fn() };
+jest.mock('../src/domain/version/service', () => {
+  const real = jest.requireActual('../src/domain/version/service');
+  return {
+    TRIGGERS: real.TRIGGERS,
+    createVersionService: () => ({
+      __esModule: true,
+      linkBundleToVersion: jest.fn(async () => ({}))
+    })
+  };
 });
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => {
+    const get = jest.fn().mockResolvedValue({ data: { data: [] } });
+    const post = jest.fn().mockResolvedValue({ data: { file_id: 'file-new-1' } });
+    const patch = jest.fn().mockResolvedValue({});
+    const _delete = jest.fn().mockResolvedValue({});
+    return { __esModule: true, authedAxios: { get, post, patch, delete: _delete }, getServiceToken: jest.fn() };
+  }
+}));
 
 const AdmZip = require('adm-zip');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const { authedAxios } = require('../services/service-token');
-const bundleExportService = require('../services/bundle-export-service');
-const versionService = require('../services/version-service');
+const { authedAxios } = require('../src/host/composition').serviceToken;
+const bundleExportService = require('../src/host/composition').bundleExportService;
+const versionService = require('../src/host/composition').versionService;
 
 const REPO = 'aaaa2222-bbbb-4ccc-8ddd-eeeeeeee0002';
 

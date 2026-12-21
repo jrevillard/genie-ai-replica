@@ -9,12 +9,13 @@
 
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/edge-store');
-const { repoDocOrNull } = require('./repo-doc');
+const { fetchDocOrNull } = require('./absence');
 
 function createEdgeStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
-      return repoDocOrNull(getDb, 'okf_repositories', repoId);
+      const db = await getDb();
+      return fetchDocOrNull(db, 'okf_repositories', repoId);
     },
 
     async fetchAuthorRows(repoId) {

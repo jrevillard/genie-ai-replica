@@ -15,6 +15,7 @@
 // wiring.
 
 const { assertPort } = require('../port-check');
+
 const { PORT_MEMBERS } = require('../../ports/ingest-store');
 
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
@@ -44,8 +45,8 @@ function findDuplicateEntryNames(entryNames) {
 }
 
 /**
- * The ingest service factory (MR 4m). One factory per process; the shim at
- * services/ingest-service.js owns the wiring.
+ * The ingest service factory (MR 4m). One factory per process;
+ * src/host/composition.js owns the wiring.
  */
 function createIngestService(deps) {
   const {
@@ -78,7 +79,7 @@ function createIngestService(deps) {
     importConcurrency,
     piiWebConcurrency,
     enqueueTimeoutMs,
-    authedAxios,
+    docRepoClient,
     cores
   } = deps;
   assertPort(store, 'ingest-store', PORT_MEMBERS);
@@ -773,8 +774,7 @@ function createIngestService(deps) {
     if (typeof (input || {}).zip === 'string' && input.zip) {
       const bundleFileName = (input && input.bundle_name) || `${repo.name || 'repo'}-bundle.zip`;
       try {
-        const bres = await authedAxios.post(
-          `${config.documentRepository.url}/api/files/ingest-bundle`,
+        const bres = await docRepoClient.ingestBundle(
           {
             bundle: input.zip,
             graph_name: graphName,
@@ -974,8 +974,8 @@ function createIngestService(deps) {
     // status flip waits for the enqueue tally.
     if (summary.enqueued === 0 && summary.bundle_file_id) {
       try {
-        await authedAxios.patch(
-          `${config.documentRepository.url}/api/files/${encodeURIComponent(summary.bundle_file_id)}/status`,
+        await docRepoClient.patchFileStatus(
+          summary.bundle_file_id,
           { dataprep: { status: 'Ingested' } },
           { timeout: 10000 }
         );
@@ -1121,7 +1121,7 @@ function createIngestService(deps) {
    *   1. Look up the doc-repo file by file_id (the frontend passes the file_id
    *      it tracked when the OKF repo was created; eventually we'll wire
    *      `files.okf_repo_id` to remove that contract — see #978 risk section).
-   *   2. Fetch the raw .md bytes from doc-repo via `authedAxios`.
+   *   2. Fetch the raw .md bytes from doc-repo via the doc-repo client.
    *   3. Delete all `okf_concepts_meta` rows for this repo + clear the per-repo
    *      graph collections (`OKF_<rid>_SOURCE`/`_ENTITY`/`_HAS_SOURCE`/`_LINKS_TO`)
    *      to avoid stale chunks re-referenced after split.

@@ -6,20 +6,22 @@
 // the next(err) contract. Policy lives in the service — these tests pin the THIN
 // layer only, including the admin-only key hint on list.
 
-jest.mock('../services/model-config-service', () => ({
-  listConfigs: jest.fn(),
-  createConfig: jest.fn(),
-  updateConfig: jest.fn(),
-  copyConfig: jest.fn(),
-  activateConfig: jest.fn(),
-  deactivateConfig: jest.fn(),
-  deleteConfig: jest.fn(),
-  listModels: jest.fn(),
-  listModelsPreview: jest.fn(),
-  testConnection: jest.fn()
+jest.mock('../src/domain/model-config/service', () => ({
+  createModelConfigService: () => ({
+    listConfigs: jest.fn(),
+    createConfig: jest.fn(),
+    updateConfig: jest.fn(),
+    copyConfig: jest.fn(),
+    activateConfig: jest.fn(),
+    deactivateConfig: jest.fn(),
+    deleteConfig: jest.fn(),
+    listModels: jest.fn(),
+    listModelsPreview: jest.fn(),
+    testConnection: jest.fn()
+  })
 }));
 
-const svc = require('../services/model-config-service');
+const svc = require('../src/host/composition').modelConfigService;
 const ctrl = require('../src/host/http/controllers/model-config-controller');
 const { createDriver } = require('./helpers/controller-driver');
 

@@ -24,7 +24,7 @@ const { aql } = require('arangojs');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/repository-store');
-const { isArangoUniqueViolation: ARANGO_UNIQUE_VIOLATION } = require('./absence');
+const { isArangoNotFound, isArangoUniqueViolation: ARANGO_UNIQUE_VIOLATION } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
 // #2335 WI-4a — the head-tuning ledger: append-only applied-edit rows.
@@ -34,14 +34,10 @@ const LEDGER_COLLECTION = 'okf_head_tuning_ledger';
 // covers them too, or a 304 would certify a body whose counts moved.
 const META_COLLECTION = 'okf_concepts_meta';
 
-// ArangoDB error codes used for control flow.
-// Absence-classifier twin 3 of 3 — the LAX legacy one (review 84589).
-// bare-404 and /not found/i count here, which the strict rule in
-// okf-server/services/arango-errors.js (control-flow owner; shared/lib
-// db-connection-service.js is the log-severity twin) deliberately refuses.
-// Kept for the registry CRUD paths' back-stop semantics; see the twins
-// comment there for the lockstep-edit rule and the #1350 unification item.
-const ARANGO_NOT_FOUND = (err) => err && (err.code === 404 || err.errorNum === 1204 || err.statusCode === 404);
+// ArangoDB error codes used for control flow. Absence goes through the ONE
+// classifier of this tool directory (`./absence` → canonical
+// shared/lib/arango-absence.js): a missing collection (1203) and a missing
+// route stay faults.
 
 /** firstExample that treats a no-match as null (real arangojs + the shared db
  * wrapper THROW "no match"; the unit mock returns null). API smoke test caught
@@ -63,7 +59,7 @@ function asUniqueViolation(err) {
 }
 
 function notFoundAsNull(err) {
-  return err && (ARANGO_NOT_FOUND(err) || (err.message && /no match|not found/i.test(String(err.message))));
+  return isArangoNotFound(err);
 }
 
 /**
@@ -110,7 +106,7 @@ function createRepositoryStore(deps = {}) {
       try {
         return await db.collection(COLLECTION).document(repoId);
       } catch (err) {
-        if (!ARANGO_NOT_FOUND(err)) throw err; // transient — surface, don't mask as absence
+        if (!isArangoNotFound(err)) throw err; // transient — surface, don't mask as absence
         return null;
       }
     },
@@ -149,12 +145,12 @@ function createRepositoryStore(deps = {}) {
         await db.collection(COLLECTION).remove(repoId);
         return { existed: true };
       } catch (err) {
-        // notFoundAsNull = this file's 404-class predicate (codes AND
-        // message-only shapes — the DB wrapper rethrows plain Errors that
-        // lost statusCode). The racing-delete is an idempotent success —
-        // classified to {existed:false} so the DOMAIN can log it (the
-        // legacy info line: "registry entry already gone (racing delete)
-        // — idempotent success"); real failures rethrow.
+        // notFoundAsNull = the canonical absence classifier (./absence →
+        // shared/lib/arango-absence.js); a missing collection (1203) stays a
+        // FAULT. The racing-delete is an idempotent success — classified to
+        // {existed:false} so the DOMAIN can log it (the legacy info line:
+        // "registry entry already gone (racing delete) — idempotent
+        // success"); real failures rethrow.
         if (!notFoundAsNull(err)) throw err;
         return { existed: false };
       }
@@ -270,7 +266,7 @@ function createRepositoryStore(deps = {}) {
         // never opened in the wizard) and is NOT a cascade failure — the
         // domain keeps it at debug so a warn always means something went
         // genuinely wrong.
-        if (ARANGO_NOT_FOUND(err)) return { existed: false };
+        if (isArangoNotFound(err)) return { existed: false };
         throw err;
       }
     },

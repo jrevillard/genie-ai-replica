@@ -51,4 +51,17 @@
  * fall-through in getFrontmatter; the collection name is the caller). */
 // queryRetiredFrontmatterRows(repoId, collection)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'listCollectionNames',
+  'createCollection',
+  'collectionIndexes',
+  'ensureIndex',
+  'getRepoById',
+  'sampleConceptsByLabel',
+  'sampleConceptBodies',
+  'updateRepoField',
+  'readRepoFrontmatter',
+  'queryRetiredFrontmatterRows'
+];
+
+module.exports = { PORT_MEMBERS };

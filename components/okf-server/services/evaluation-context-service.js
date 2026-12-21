@@ -19,7 +19,7 @@ const { callerMayTraverseRepo } = require('./access-control-service');
 const { servingRepos } = require('./retrieval-config-service');
 const keycloakAccess = require('./keycloak-access-service');
 const { writeAudit } = require('./audit-service');
-const { runPool } = require('./run-pool');
+const { runPool } = require('../src/domain/run-pool');
 const nodeCrypto = require('crypto');
 // ONE identity: the class lives in the domain module; the shim re-exports
 // the SAME object.

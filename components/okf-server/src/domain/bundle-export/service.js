@@ -52,7 +52,7 @@ class ExportError extends Error {
 /**
  * @param {{
  *   rows: {fetchConceptRows: Function},
- *   authedAxios: object,
+ *   docRepoClient: object,
  *   config: object,
  *   logger: {info: Function, error: Function, warn: Function, debug: Function},
  *   withSpan: Function,
@@ -70,7 +70,7 @@ class ExportError extends Error {
 function createBundleExport(deps) {
   const {
     rows,
-    authedAxios,
+    docRepoClient,
     config,
     logger,
     withSpan,
@@ -154,8 +154,7 @@ function createBundleExport(deps) {
 
       let fileId;
       try {
-        const res = await authedAxios.post(
-          `${config.documentRepository.url}/api/files/ingest-bundle`,
+        const res = await docRepoClient.ingestBundle(
           {
             bundle: buffer.toString('base64'),
             graph_name: graphName,
@@ -204,11 +203,7 @@ function createBundleExport(deps) {
       const storedAt = new Date(clockNow()).toISOString();
       if (fileId) {
         try {
-          await authedAxios.patch(
-            `${config.documentRepository.url}/api/files/${encodeURIComponent(fileId)}/status`,
-            { dataprep: { status: bundleStatus } },
-            { timeout: 10000 }
-          );
+          await docRepoClient.patchFileStatus(fileId, { dataprep: { status: bundleStatus } }, { timeout: 10000 });
           logger.info('Bundle status set at export', {
             repo_id: repoId,
             file_id: fileId,

@@ -211,9 +211,6 @@ function spliceFrontmatter(frontmatter, occ, replacement, hit) {
   const nextValue = seg.text.slice(0, local) + replacement + seg.text.slice(local + (occ.end - occ.start));
   return setAtPath(frontmatter, seg.path, nextValue);
 }
-function newResolutionId() {
-  return 'pr_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-}
 const FILE_ACTION_ENUM = ['redact', 'remove', 'accept'];
 const REPO_BULK_ACTION_ENUM = FILE_ACTION_ENUM;
 const REDACTED_BODY =
@@ -247,8 +244,7 @@ function createPiiService(deps) {
     auditService,
     conceptMeta,
     bulkPiiJobs,
-    authedAxiosGet,
-    docRepoUrl,
+    docRepoClient,
     withSpan,
     logger,
     env,
@@ -262,6 +258,9 @@ function createPiiService(deps) {
   const LEASE_FRESH_MS = runLease.leaseFreshMs();
 
   // the scan key + content signature ride the injected crypto
+  function newResolutionId() {
+    return 'pr_' + Date.now().toString(36) + '_' + randomUUID().slice(0, 6);
+  }
   function findingsSignature(fmText, body) {
     return createHash('sha1')
       .update(fmText + ' ' + String(body || ''))
@@ -1260,7 +1259,7 @@ function createPiiService(deps) {
   async function fetchFileBytes(fileId) {
     let res;
     try {
-      res = await authedAxiosGet(`${docRepoUrl()}/api/files/${fileId}/view`, { timeout: 30000 });
+      res = await docRepoClient.fetchFileView(fileId, { timeout: 30000 });
     } catch (err) {
       const status = err.response && err.response.status;
       logger.warn('Doc-repo view fetch FAILED (fail-closed)', { file_id: fileId, status });
@@ -1770,7 +1769,6 @@ module.exports = {
   fmSegments,
   setAtPath,
   spliceFrontmatter,
-  newResolutionId,
   piiError,
   getDocumentReference,
   createPiiService

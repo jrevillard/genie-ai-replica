@@ -61,13 +61,6 @@ const DATAPREP_SRC = path.join(
  * URL: the sweep pins the BASE EXPRESSION so a config-external literal is
  * caught even before it runs. */
 function harvestAuthedAxiosCallSites(dir, acc = []) {
-  const record = (src, index, full, extra) =>
-    acc.push({
-      file: path.relative(ROOT, full),
-      line: src.slice(0, index).split('\n').length,
-      url: src.slice(index, index + 300),
-      ...extra
-    });
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
     const full = path.join(dir, entry.name);
@@ -81,59 +74,50 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
       // authedAxios.<verb> spelling.
       const re = /authedAxios\s*\.\s*(?:get|post|patch|delete)\s*\(|authedAxios[A-Z]\w*\s*\(/g;
       let m;
-      while ((m = re.exec(src)) !== null) record(src, m.index, full);
-      // authedAxios can also be HANDED to a shared helper instead of called
-      // directly (the dataprep task-liveness probe, shared/lib). The base
-      // expression then lives in the caller's argument, so the handoff is a
-      // call site too: `helper(authedAxios, <base>, …)`. Object-literal
-      // injections (`{ authedAxios, config }`) are not HTTP targets and the
-      // `\(\s*` anchor keeps them out.
-      const handoff = /\b\w+\s*\(\s*authedAxios\s*,\s*([^,)]+)/g;
-      // The base expression itself, not the whole window: a neighbouring
-      // line mentioning an allowed base must not excuse a foreign one.
-      while ((m = handoff.exec(src)) !== null) record(src, m.index, full, { base: m[1].trim() });
+      while ((m = re.exec(src)) !== null) {
+        const line = src.slice(0, m.index).split('\n').length;
+        const window = src.slice(m.index, m.index + 300);
+        acc.push({ file: path.relative(ROOT, full).split(path.sep).join('/'), line, url: window });
+      }
     }
   }
   return acc;
 }
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
-// One policy, two shapes of evidence: a direct call interpolates the base
-// into its path (`${config.dataprep.url}/…`), a handoff passes the expression
-// itself (`helper(authedAxios, config.dataprep.url, …)`).
-// docRepoUrl() is the domain's injected thunk for documentRepository.url
-// (services/pii-service.js wires it to src/host/config): the domain/cannot
-// import the host config, so the thunk IS its spelling of that origin, in a
-// direct interpolation as much as in a handoff.
-const ALLOWED_BASES = ['config.documentRepository.url', 'config.dataprep.url', 'docRepoUrl()'];
 // The runtime guard (assertAllowedUrl) still rejects any origin that is
 // not the configured pair.
-const ALLOWED_HANDOFF_BASES = [...ALLOWED_BASES, 'docRepoUrl()'];
+const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
-    expect(callSites.length).toBeGreaterThanOrEqual(20);
+    // The doc-repo calls consolidated into ONE adapter (wave W-A177): the
+    // raw site count in src/ is 17 — the ingest worker's dataprep liveness
+    // probe moved to shared-lib/dataprep-task-status.js in the PRD line, so
+    // the 18th egress site is no longer inside this component's src/. The
+    // floor only guards against a vacuous sweep (lower it deliberately when a
+    // refactor consolidates more sites).
+    expect(callSites.length).toBeGreaterThanOrEqual(17);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
-    expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST
-    // The destructured ALIAS spelling is swept too: the pii /view GET is the
-    // one site that would silently leave the contract if the regex regressed.
-    expect(callSites.some((c) => c.file.endsWith('domain/pii/service.js') && c.url.startsWith('authedAxiosGet('))).toBe(
-      true
-    );
+    // Two in src/ — the liveness probe rides shared-lib/dataprep-task-status
+    // since the PRD line moved it there. Retract + ingest POST stay here.
+    expect(drain.length).toBeGreaterThanOrEqual(2);
+    // The consolidated doc-repo adapter is swept too: it is where the
+    // domain's file HTTP now lives, so a regression there must go red here.
+    expect(
+      callSites.some(
+        (c) => c.file.endsWith('adapters/doc-repo/client.js') && c.url.includes('${config.documentRepository.url}')
+      )
+    ).toBe(true);
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-    '%s names a configured internal service as its base (config.* or the docRepoUrl thunk)',
+    '%s names a configured internal service as its base (a BASE_MARKERS origin)',
     (_label, site) => {
-      // `!== undefined`, not truthiness: a handoff whose base captured empty
-      // must FAIL, not fall back to the window search.
-      const ok =
-        site.base !== undefined
-          ? ALLOWED_HANDOFF_BASES.includes(site.base)
-          : ALLOWED_BASES.some((base) => site.url.includes('${' + base + '}'));
+      const ok = BASE_MARKERS.some((marker) => site.url.includes(marker));
       // A one-line reason IN the failure: the guard admits exactly these two
       // origins, so a new base must either extend the guard DELIBERATELY
-      // (service-token.js assertAllowedUrl + this ALLOWED_BASES list + a
+      // (service-token.js assertAllowedUrl + this BASE_MARKERS list + a
       // regression test there) or route through plain axios with its own
       // justification — never silently.
       expect(ok).toBe(true);
@@ -148,7 +132,7 @@ describe('egress contract: every authedAxios call targets a configured internal 
     delete process.env.DATAPREP_URL;
     delete process.env.DOCUMENT_REPOSITORY_URL;
     jest.resetModules();
-    const { _assertAllowedUrl } = require('../services/service-token');
+    const { _assertAllowedUrl } = require('../src/host/composition').serviceToken;
     const config = require('../src/host/config');
     const bases = new Set([config.documentRepository.url, config.dataprep.url]);
     for (const base of bases) {

@@ -30,19 +30,24 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/frontmatter-service', () => {
-  const actual = jest.requireActual('../services/frontmatter-service');
-  return {
-    ...actual,
-    teiEmbed: jest.fn(),
-    buildVectorOrHead: jest.fn(),
-    buildVectorizedHead: jest.fn(),
-    readFrontmatterFromRepoDoc: jest.fn(),
-    vllmChatCompletions: jest.fn()
-  };
-});
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/frontmatter/service', () => ({
+  ...jest.requireActual('../src/domain/frontmatter/service'),
+  createFrontmatterService: () => {
+    const actual = jest.requireActual('../src/domain/frontmatter/service');
+    return {
+      ...actual,
+      teiEmbed: jest.fn(),
+      buildVectorOrHead: jest.fn(),
+      buildVectorizedHead: jest.fn(),
+      readFrontmatterFromRepoDoc: jest.fn(),
+      vllmChatCompletions: jest.fn()
+    };
+  }
+}));
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 
 const GDIM = 8;
@@ -68,8 +73,8 @@ describe('#2343 — garbage env degrades to the default (never NaN fail-open)', 
     return require('../src/host/composition').headTestService;
   }
   function freshGuardWiring() {
-    const repositoryService = require('../services/repository-service');
-    const frontmatterService = require('../services/frontmatter-service');
+    const repositoryService = require('../src/host/composition').repoService;
+    const frontmatterService = require('../src/host/composition').frontmatterService;
     const head = makeHead({
       vector: unit(GDIM, 0),
       topic: unit(GDIM, 0), // the repo's own subject ('lung-cancer' at 1.0)

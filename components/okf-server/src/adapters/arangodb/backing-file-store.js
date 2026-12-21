@@ -4,13 +4,13 @@
 // carry-over, #2711). Every query text moved VERBATIM from
 // services/backing-file-service.js — the multi-line statement shapes
 // included (the through-shim suites route the arango mock by statement
-// shape). Absence on the repo-doc read via the adapter-local twin
-// (./absence.js — the C3 rule; the legacy import was
-// services/arango-errors, same body, see the twin rule there).
+// shape). Absence on the repo-doc read via the adapter-local copy
+// (./absence.js — the C3 rule; same rules as the canonical classifier,
+// see the lockstep note there).
 
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/backing-file-store');
-const { repoDocOrNull } = require('./repo-doc');
+const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
 
@@ -39,7 +39,8 @@ function createBackingFileStore({ getDb }) {
     },
 
     async fetchRepoDoc(repoId) {
-      return repoDocOrNull(getDb, COLLECTION, repoId);
+      const db = await getDb();
+      return fetchDocOrNull(db, COLLECTION, repoId);
     },
 
     async findFileById(fileId) {

@@ -91,7 +91,7 @@ const RAGAS_INTERNAL_SECRET = process.env.RAGAS_INTERNAL_SECRET || process.env.O
 const ENV_PICK = '__env__';
 
 // The run leg's per-context cap — the same cap the suite stores passages
-// under (ragas-suite-service CONTEXT_CHARS).
+// under (src/domain/ragas/suite.js CONTEXT_CHARS).
 const CONTEXT_CHARS = 2000;
 
 const STOPWORDS = new Set(
@@ -219,7 +219,7 @@ async function generateEntry(documents, judge) {
  */
 async function suiteJudge(suiteDoc, force) {
   if (force === 'env') return null; // no override — the sidecar's env default
-  const modelConfigService = require('/app/services/model-config-service');
+  const modelConfigService = require('/app/src/host/composition').modelConfigService;
   const pick = (suiteDoc && suiteDoc.payload && suiteDoc.payload.judge_pick) || {};
   const configKey = pick.config_key || null;
   const model = pick.model || null;
@@ -316,13 +316,12 @@ if (require.main === module) {
     //       passages — the metric the benchmark scores on.
     // A row is flagged when EITHER holds.
     if (rest.includes('--audit')) {
-      const suiteSvc = require('/app/src/host/composition').ragasSuiteService;
       const flagged = [];
       for (const entry of targets) {
         let verdict = 'error';
         let note = '';
         try {
-          const probe = await suiteSvc.probeEntry(repoId, suiteKey, { id: entry.id });
+          const probe = await svc.probeEntry(repoId, suiteKey, { id: entry.id });
           verdict = (probe && probe.verdict) || 'error';
           note = (probe && probe.note) || '';
         } catch (e) {

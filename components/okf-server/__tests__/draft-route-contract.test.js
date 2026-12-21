@@ -27,23 +27,77 @@
 // proves the route is registered; a 404 proves it is not.
 
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
-jest.mock('../services/repository-service');
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(),
+    update: jest.fn(),
+    list: jest.fn()
+  })
+}));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
-jest.mock('../services/crawl-conversion-service');
-jest.mock('../services/concept-meta-service');
-jest.mock('../services/llm-curation-service');
-jest.mock('../services/parser-service');
-jest.mock('../services/pii-service');
-jest.mock('../services/ingest-service', () => ({
-  ingestRepoConcepts: jest.fn(),
-  resplitRepo: jest.fn(),
-  deleteConcept: jest.fn(),
-  maxConceptsFromEnv: jest.fn(() => 200)
+jest.mock('../src/domain/crawl-conversion/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (a factory automock returns undefined from createCrawlConversionService,
+  // which breaks the composer).
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
+  return { createCrawlConversionService: () => svc };
+});
+jest.mock('../src/domain/concept-meta/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (a factory automock returns undefined from createConceptMetaService,
+  // which breaks the composer).
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
+  return { createConceptMetaService: () => svc };
+});
+jest.mock('../src/domain/llm-curation/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (the factory automock cannot do that — it returns
+  // undefined from createLlmCuration and breaks the composer).
+  const real = jest.requireActual('../src/domain/llm-curation/service');
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
+  return {
+    createLlmCuration: () => svc,
+    TYPE_ENUM: real.TYPE_ENUM,
+    NO_LABEL: real.NO_LABEL
+  };
+});
+jest.mock('../src/domain/repository/parser', () => ({
+  createOkfParser: () => ({ parseConcept: jest.fn() })
 }));
+jest.mock('../src/domain/pii/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (the factory automock cannot do that — it returns
+  // undefined from createPiiService and breaks the composer).
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
+  return {
+    createPiiService: () => svc,
+    subtractAccepted: jest.fn(),
+    getDocumentReference: jest.fn(),
+    flattenFrontmatter: jest.fn()
+  };
+});
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      ingestRepoConcepts: jest.fn(),
+      resplitRepo: jest.fn(),
+      deleteConcept: jest.fn(),
+      maxConceptsFromEnv: jest.fn(() => 200)
+    })
+  };
+});
 
 const fs = require('fs');
 const path = require('path');

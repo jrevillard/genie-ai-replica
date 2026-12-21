@@ -7,11 +7,10 @@
 // carried verbatim from services/graph-lifecycle-service.js).
 //
 // THE NAME GRAMMAR (versionedGraphName / workingGraphName / draftGraphName)
-// arrives INJECTED — services/slug.js stays the slug SSOT (#1190, the leaf
-// that keeps the bundle-export cycle from re-forming) and the shim wires the
-// three pure functions; they are the SAME module-scope functions the shim
-// exports as statics. GraphLifecycleError and the edge shapes are pure and
-// live HERE.
+// arrives INJECTED — src/domain/repository/slug.js stays the slug SSOT
+// (#1190, the leaf that keeps the bundle-export cycle from re-forming) and
+// src/host/composition.js wires the three pure functions.
+// GraphLifecycleError and the edge shapes are pure and live HERE.
 //
 // MR 4h: the orchestration over the graph-lifecycle-store port, with every
 // I/O hand (the shared driver through the store, the audit sink, logger,
@@ -20,11 +19,12 @@
 // ({dropped}/{absent}); the policy (warn-and-continue on a FROM-definition
 // drop fault, the both-absence-spellings continue on the rewrite, the
 // best-effort drain-authority read) is carried HERE verbatim. The legacy
-// module is replaced by the wiring shim at the same path (require paths
-// stable; graphExists keeps its LEGACY (db, name) signature through the
-// shim bridge — src/host/workers/ingestWorker.js:963 passes the db handle first).
+// module and its services/ shim are gone; src/host/composition.js owns the
+// wiring. graphExists(name) takes one argument, the graph name —
+// src/host/workers/ingestWorker.js:963 passes expectedGraph.
 
 const { assertPort } = require('../port-check');
+
 const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store');
 
 const GRAPH_SUFFIXES = ['_SOURCE', '_ENTITY', '_HAS_SOURCE', '_LINKS_TO'];
@@ -57,7 +57,7 @@ const EDGE_SHAPES = {
  * @param {{store: object, logger: object, withSpan: Function, audit: object,
  *   versionedGraphName: Function, workingGraphName: Function,
  *   draftGraphName: Function}} deps — the name grammar injected from the
- *   slug SSOT through the shim (C3: sibling services may not enter src/).
+ *   slug SSOT by src/host/composition.js (C3: sibling services may not enter src/).
  */
 function createGraphLifecycleService(deps) {
   const { store, logger, withSpan, audit: auditService, versionedGraphName, workingGraphName, draftGraphName } = deps;

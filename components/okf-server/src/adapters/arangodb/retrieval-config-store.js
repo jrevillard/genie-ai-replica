@@ -7,7 +7,7 @@
 
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/retrieval-config-store');
-const { isArangoNotFound, isArangoConflict } = require('./absence');
+const { isArangoConflict, fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_system_config';
 
@@ -16,12 +16,7 @@ function createRetrievalConfigStore({ getDb }) {
     async fetchConfigDoc(key) {
       const db = await getDb();
       // real failure surfaces, never masked as "no row"
-      try {
-        return await db.collection(COLLECTION).document(key);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err; // real failure — surface it, never mask as "no row"
-        return null;
-      }
+      return fetchDocOrNull(db, COLLECTION, key);
     },
 
     async saveConfigDoc(key, doc) {

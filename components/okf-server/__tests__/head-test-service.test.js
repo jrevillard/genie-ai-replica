@@ -29,23 +29,28 @@ jest.mock('../shared-lib/db-connection-service', () => {
 // the lab calls (teiEmbed for the query embed, buildVectorizedHead +
 // readFrontmatterFromRepoDoc for rebuild, vllmChatCompletions for the
 // Story 1-8c explain suggestions).
-jest.mock('../services/frontmatter-service', () => {
-  const actual = jest.requireActual('../services/frontmatter-service');
-  return {
-    ...actual,
-    teiEmbed: jest.fn(),
-    buildVectorizedHead: jest.fn(),
-    readFrontmatterFromRepoDoc: jest.fn(),
-    vllmChatCompletions: jest.fn()
-  };
-});
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/frontmatter/service', () => ({
+  ...jest.requireActual('../src/domain/frontmatter/service'),
+  createFrontmatterService: () => {
+    const actual = jest.requireActual('../src/domain/frontmatter/service');
+    return {
+      ...actual,
+      teiEmbed: jest.fn(),
+      buildVectorizedHead: jest.fn(),
+      readFrontmatterFromRepoDoc: jest.fn(),
+      vllmChatCompletions: jest.fn()
+    };
+  }
+}));
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 
 const svc = require('../src/host/composition').headTestService;
-const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const frontmatterService = require('../src/host/composition').frontmatterService;
+const repositoryService = require('../src/host/composition').repoService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 // ---------- deterministic vector helpers ----------
@@ -860,7 +865,7 @@ describe('guardSuggestions measured impacts (#2337 WI-6 — recovers N / silence
 
 describe('gate v2 knobs are env-tunable', () => {
   // #2061 phase 1b: the knobs are resolved PER RUN through the ONE shared
-  // loader (services/route-knobs.js) — NOT captured at module load. A
+  // loader (src/domain/route-knobs.js) — NOT captured at module load. A
   // production retune therefore takes effect on the next run with no
   // service restart, and the run record carries the values it was scored
   // under. These tests still load their own instance so a value set here
@@ -868,8 +873,8 @@ describe('gate v2 knobs are env-tunable', () => {
   function freshLoad(envOverrides) {
     jest.resetModules();
     for (const [k, v] of Object.entries(envOverrides)) process.env[k] = v;
-    const fm = require('../services/frontmatter-service');
-    const repository = require('../services/repository-service');
+    const fm = require('../src/host/composition').frontmatterService;
+    const repository = require('../src/host/composition').repoService;
     const db = require('../shared-lib/db-connection-service').__mockDb;
     return { svc: require('../src/host/composition').headTestService, fm, repository, db };
   }

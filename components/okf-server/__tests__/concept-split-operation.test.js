@@ -90,17 +90,31 @@ beforeEach(() => {
   scanConcept = jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] });
   workingGraphName = jest.fn(() => 'OKF_r1_v3');
 
-  jest.doMock('../services/concept-meta-service', () => ({
-    getConceptMeta: (...a) => getConceptMeta(...a),
-    upsertConceptMeta: (...a) => upsertConceptMeta(...a),
-    deleteConceptMeta: (...a) => deleteConceptMeta(...a),
-    conceptIdsExist: (...a) => conceptIdsExist(...a),
-    contentHash: (s) => `hash:${String(s).length}`
+  jest.doMock('../src/domain/concept-meta/service', () => {
+    const real = jest.requireActual('../src/domain/concept-meta/service');
+    return {
+      DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+      createConceptMetaService: () => ({
+        getConceptMeta: (...a) => getConceptMeta(...a),
+        upsertConceptMeta: (...a) => upsertConceptMeta(...a),
+        deleteConceptMeta: (...a) => deleteConceptMeta(...a),
+        conceptIdsExist: (...a) => conceptIdsExist(...a),
+        contentHash: (s) => `hash:${String(s).length}`
+      })
+    };
+  });
+  jest.doMock('../src/domain/graph-lifecycle/service', () => {
+    const real = jest.requireActual('../src/domain/graph-lifecycle/service');
+    return {
+      GraphLifecycleError: real.GraphLifecycleError,
+      createGraphLifecycleService: () => ({
+        workingGraphName: (...a) => workingGraphName(...a)
+      })
+    };
+  });
+  jest.doMock('../src/domain/pii/service', () => ({
+    createPiiService: () => ({ scanConcept: (...a) => scanConcept(...a) })
   }));
-  jest.doMock('../services/graph-lifecycle-service', () => ({
-    workingGraphName: (...a) => workingGraphName(...a)
-  }));
-  jest.doMock('../services/pii-service', () => ({ scanConcept: (...a) => scanConcept(...a) }));
 });
 
 afterEach(() => {
@@ -596,7 +610,7 @@ describe('split-family round (#1856 #1857 #1858 #1860 #1863)', () => {
   // M4 — the FR-7 tolerance: a throwing link extractor never kills the
   // split; the part rows carry empty links and the warn names the part.
   test('a link re-derivation failure degrades to empty links (the split proceeds)', async () => {
-    const parserService = require('../services/parser-service');
+    const parserService = require('../src/host/composition').parserService;
     const spy = jest.spyOn(parserService, 'extractConceptLinks').mockImplementation(() => {
       throw new Error('markdown-it exploded');
     });
@@ -648,8 +662,8 @@ describe('splitConcept controller — CAP-4: the write surface holds', () => {
       getById: jest.fn().mockResolvedValue({ repo_id: 'r1', lifecycle_state: 'draft' })
     };
     auditService = { writeAudit: jest.fn().mockResolvedValue(null) };
-    jest.doMock('../services/repository-service', () => repoService);
-    jest.doMock('../services/audit-service', () => auditService);
+    jest.doMock('../src/domain/repository/service', () => ({ createRepositoryService: () => repoService }));
+    jest.doMock('../src/domain/audit/service', () => ({ createAuditService: () => auditService }));
     const controller = require('../src/host/composition').createRepositoryController();
     splitConceptHandler = controller.splitConcept;
   });

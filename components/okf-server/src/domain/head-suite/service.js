@@ -53,8 +53,8 @@
 // Giant wave L18 (#2711): the head-suite lab leaves services/ as a pure
 // domain factory — the LARGEST slice of the carry-over (5,719 legacy
 // lines, 30 exports + the _internals bag). Everything the world owns
-// injects at first touch (#2901): the DB connection (per-op getDb, 23
-// sites), the logger, withSpan, the absence pair (the L13 view), the
+// injects at first touch (#2901): the head-suite store port (wave W-A177,
+// #3009), the logger, withSpan, the absence pair (the L13 view), the
 // attribution norm (the L11 shim), the sibling service shims
 // (frontmatter/vllm-model-cache/repository/head-test/evaluation-pairing/
 // evaluation-context), the two HTTP legs as injected module members
@@ -68,7 +68,7 @@
 // MR4f asymmetry site in this service), and a LIVE env view. The four
 // per-repo/suite/job in-flight Maps and the AsyncJobGate instance are
 // closure state — ONE composed instance per process. The key mints keep
-// the Node crypto global (crypto.randomUUID — never a require); the
+// the injected node:crypto (randomUUID / randomInt / createHash); the
 // probes keep setTimeout. The module-level data block (collection name,
 // row caps, batch sizes, the abort guidance) stays module-level, world-
 // free. The pure ladder the specs drive rides the _internals contract.
@@ -79,6 +79,8 @@
 // reservation mechanism (the keyed-gate precedent); the pure slug helper
 // and the pure forbidden-collision detector (both domain modules).
 const { AsyncJobGate } = require('../import/async-job-gate');
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/head-suite-store');
 const { slugify } = require('../repository/slug');
 const {
   detectForbiddenCollisions,
@@ -87,7 +89,6 @@ const {
   claimedNegative
 } = require('../head/forbidden-collision-detector');
 
-const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
 // type"). The LLM call is batched at GEN_BATCH rows per class per call, so
 // these bound the DOC, not the model output.
@@ -120,11 +121,13 @@ function runningEnvelope(kind, key, suiteKey) {
   return { run_key: key, kind, suite_key: suiteKey, status: 'running', payload: {} };
 }
 
+const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
+
 function createHeadSuite({
+  store,
   getDb,
   logger,
   withSpan,
-  isArangoNotFound,
   normText,
   frontmatterService,
   modelCache,
@@ -145,6 +148,7 @@ function createHeadSuite({
   nowIso,
   env
 }) {
+  assertPort(store, 'head-suite-store', PORT_MEMBERS);
   const { classifyFailureRows, FAILURE_CLASSES } = headFailureClasses;
   const norm = normText; // legacy name at the collapse-order call sites
   // #2476 — the error CLASS the abort record names (timeout / connection /
@@ -271,28 +275,6 @@ function createHeadSuite({
   ];
   const META_QUERY_COUNT = 3;
 
-  let _runsCollectionEnsured = false;
-
-  // ---------- collection ----------
-
-  async function ensureCollection(db) {
-    if (_runsCollectionEnsured) return;
-    const existing = new Set((await db.listCollections()).map((c) => c.name));
-    if (!existing.has(HEAD_TEST_RUNS_COLLECTION)) {
-      await db.createCollection(HEAD_TEST_RUNS_COLLECTION);
-      logger.info('head-suite.collection_created', { name: HEAD_TEST_RUNS_COLLECTION });
-    }
-    const col = db.collection(HEAD_TEST_RUNS_COLLECTION);
-    const idx = (await col.indexes()).map((i) => i.fields.join(','));
-    if (!idx.includes('repo_id')) {
-      await col.ensureIndex({ type: 'persistent', fields: ['repo_id'] });
-    }
-    if (!idx.includes('created_at')) {
-      await col.ensureIndex({ type: 'persistent', fields: ['created_at'] });
-    }
-    _runsCollectionEnsured = true;
-  }
-
   // ---------- internals ----------
 
   // #2620 — the sibling parse: the generation loop's #2619 two-step (parse
@@ -358,7 +340,7 @@ function createHeadSuite({
    * the scan is the deployment's, which is what a suite minted without a
    * context still means.
    */
-  async function loadSiblingContext(db, underTestId, opts = {}) {
+  async function loadSiblingContext(underTestId, opts = {}) {
     const scoped = Array.isArray(opts.repoIds) ? opts.repoIds : null;
     // #2225 — the bind variables must match the query text. The @ids filter
     // is in the text ONLY for a scoped scan, and ArangoDB refuses a bound
@@ -366,16 +348,7 @@ function createHeadSuite({
     // declared in the query") — so the variable is bound exactly when the
     // filter is there. An unscoped scan (a suite minted straight from a
     // repository) failed with a 500 on every generation.
-    const bindVars = { me: underTestId, cap: SIBLING_CONTEXT_LIMIT };
-    if (scoped) bindVars.ids = scoped;
-    const cursor = await db.query(
-      'FOR r IN okf_repositories ' +
-        (scoped ? 'FILTER r._key IN @ids ' : '') +
-        'FILTER r._key != @me FILTER r.head != null ' +
-        'SORT r.name LIMIT @cap RETURN { repo_id: r._key, name: r.name, text: r.head.text || "", topics: r.frontmatter.topic || [] }',
-      bindVars
-    );
-    return cursor.all();
+    return store.siblingContext(underTestId, { repoIds: scoped, cap: SIBLING_CONTEXT_LIMIT });
   }
 
   function suitePrompt(
@@ -699,19 +672,13 @@ no markdown fences.`;
     };
   }
 
-  function loadSuiteDoc(db, repoId, suiteKey) {
-    return db
-      .collection(HEAD_TEST_RUNS_COLLECTION)
-      .document(suiteKey)
-      .catch((e) => {
-        if (isArangoNotFound(e)) {
-          const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
-          err.code = 'SUITE_NOT_FOUND';
-          err.status = 404;
-          throw err;
-        }
-        throw e;
-      });
+  async function loadSuiteDoc(repoId, suiteKey) {
+    const doc = await store.fetchDoc(suiteKey);
+    if (doc) return doc;
+    const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
+    err.code = 'SUITE_NOT_FOUND';
+    err.status = 404;
+    throw err;
   }
 
   /**
@@ -830,9 +797,8 @@ no markdown fences.`;
         assertUnderTestInCarrier(repoId, repo.name, binding);
       }
 
-      const db = await getDb();
-      await ensureCollection(db);
-      const siblings = await loadSiblingContext(db, repoId, { repoIds: carrierIds });
+      await store.ensureCollection();
+      const siblings = await loadSiblingContext(repoId, { repoIds: carrierIds });
       if (binding) {
         // The EXCLUDED set: what the evaluated scope does NOT include. The
         // abstention probes are minted from these — and only from these the
@@ -841,7 +807,7 @@ no markdown fences.`;
         // payload's migrated rows are payload.boundary — the WI-7 rename
         // removed the out_set name collision; the binding keeps its name.)
         const outIds = (binding.out_set || []).map((r) => r.repo_id).filter((id) => id !== repoId);
-        outSiblings = outIds.length ? await loadSiblingContext(db, repoId, { repoIds: outIds }) : [];
+        outSiblings = outIds.length ? await loadSiblingContext(repoId, { repoIds: outIds }) : [];
       }
       // The abstention class exists only when there IS an excluded set to
       // mint from — a probe with no excluded repository would be a plain
@@ -1368,7 +1334,7 @@ no markdown fences.`;
 
       // 1-8f2: the key can be PRE-MINTED (async generation — the HTTP
       // request returns 202 immediately and the UI polls for this key).
-      const suiteKey = opts.suiteKey || `s${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      const suiteKey = opts.suiteKey || `s${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const now = nowIso();
       // 1-8g — a corpus-based DEFAULT name ("<Repo> suite N", N = the running
       // count of this repo's suites) so the Saved-suites list is scannable
@@ -1376,13 +1342,7 @@ no markdown fences.`;
       // 1-8f rename endpoint).
       let finalName = suiteName;
       if (!finalName) {
-        const countRows = await (
-          await db.query(
-            `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.repo_id == @rid && d.kind == 'suite' COLLECT WITH COUNT INTO n RETURN n`,
-            { rid: repoId }
-          )
-        ).all();
-        finalName = `${repo.name || 'Repository'} suite ${Number(countRows[0] || 0) + 1}`.slice(0, 80);
+        finalName = `${repo.name || 'Repository'} suite ${(await store.countSuites(repoId)) + 1}`.slice(0, 80);
       }
       // 1-8g-h: the classes are assembled independently and DO overlap (live:
       // "Map the distribution of slaughterhouses across the country." landed
@@ -1529,7 +1489,7 @@ no markdown fences.`;
             : {})
         }
       };
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).save(suiteDoc);
+      await store.saveDoc(suiteDoc);
       const byClass = suiteDoc.payload.negative.reduce((m, q) => {
         const k = q.cls || 'confusable';
         m[k] = (m[k] || 0) + 1;
@@ -1580,9 +1540,8 @@ no markdown fences.`;
       span.setAttribute('okf.repo_id', repoId);
       span.setAttribute('okf.suite_key', suiteKey);
       await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -1656,7 +1615,7 @@ no markdown fences.`;
           bound_by: (opts.actor && opts.actor.user_id) || 'system'
         }
       };
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).replace(suiteKey, updated);
+      await store.replaceDoc(suiteKey, updated);
       logger.info('head-suite.bound', { repo_id: repoId, suite_key: suiteKey, context_id: contextId });
       return updated;
     });
@@ -1727,7 +1686,7 @@ no markdown fences.`;
       const repoName = (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }))?.name || repoId;
       assertUnderTestInCarrier(repoId, repoName, opts.binding);
     }
-    const suiteKey = `s${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const suiteKey = `s${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     // F12 reservation (see the gate): re-checked synchronously after the
     // awaited frontmatter read, so a double-click cannot start two jobs.
     suiteGenInFlight.reserve(repoId, suiteKey, {
@@ -1775,9 +1734,8 @@ no markdown fences.`;
         err.status = 400;
         throw err;
       }
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -1805,7 +1763,7 @@ no markdown fences.`;
       }
       suite.payload.positive.push(...fresh.filter((q) => q.kind === 'positive'));
       suite.payload.negative.push(...fresh.filter((q) => q.kind === 'negative'));
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).replace(suite._key, suite);
+      await store.replaceDoc(suite._key, suite);
       logger.info('head-suite.queries_added', {
         repo_id: repoId,
         suite_key: suiteKey,
@@ -1838,8 +1796,7 @@ no markdown fences.`;
     return withSpan('okf.headsuite.get', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
       await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-      const db = await getDb();
-      await ensureCollection(db);
+      await store.ensureCollection();
       if (suiteGenerationInFlight(repoId, suiteKey)) {
         // minted + worker running — the doc persists only when generation ends
         span.setAttribute('okf.suite_status', 'generating');
@@ -1852,7 +1809,7 @@ no markdown fences.`;
         span.setAttribute('okf.suite_status', 'failed');
         return { suite_key: suiteKey, status: 'failed', error: { code: failed.code, message: failed.message } };
       }
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -1888,9 +1845,8 @@ no markdown fences.`;
         err.status = 400;
         throw err;
       }
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -2057,7 +2013,7 @@ no markdown fences.`;
       suite.payload.negative = dedupedNeg;
       suite.updated_at = nowIso();
       suite.updated_by = (opts.actor && opts.actor.user_id) || 'system';
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).replace(suite._key, suite);
+      await store.replaceDoc(suite._key, suite);
       span.setAttribute('okf.headsuite.relabeled', relabeled);
       span.setAttribute('okf.headsuite.removed', removed);
       span.setAttribute('okf.headsuite.duplicates_dropped', normalizedAway);
@@ -2086,9 +2042,8 @@ no markdown fences.`;
         err.status = 400;
         throw err;
       }
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -2099,7 +2054,7 @@ no markdown fences.`;
       suite.name = name;
       suite.updated_at = nowIso();
       suite.updated_by = (opts.actor && opts.actor.user_id) || 'system';
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).replace(suite._key, suite);
+      await store.replaceDoc(suite._key, suite);
       logger.info('head-suite.renamed', { repo_id: repoId, suite_key: suiteKey, was, name });
       return suite;
     });
@@ -2111,8 +2066,7 @@ no markdown fences.`;
     return withSpan('okf.headsuite.delete', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
       await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-      const db = await getDb();
-      await ensureCollection(db);
+      await store.ensureCollection();
       if (suiteGenerationInFlight(repoId, suiteKey)) {
         const err = new Error('a generation is in flight for this suite — wait for it to land');
         err.code = 'GENERATION_IN_FLIGHT';
@@ -2128,7 +2082,7 @@ no markdown fences.`;
         err.details = { run_key: suiteRunInFlight.get(suiteKey) };
         throw err;
       }
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -2137,13 +2091,8 @@ no markdown fences.`;
       }
       // Runs of a deleted suite are meaningless without it — remove both.
       // Advisor/explain docs (kind != 'run') stay: audit trail.
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).remove(suiteKey);
-      const runRows = await (
-        await db.query(
-          `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.repo_id == @rid && d.suite_key == @k && d.kind == 'run' REMOVE d IN ${HEAD_TEST_RUNS_COLLECTION} RETURN OLD`,
-          { rid: repoId, k: suiteKey }
-        )
-      ).all();
+      await store.removeDoc(suiteKey);
+      const runRows = await store.removeRunsOfSuite(repoId, suiteKey);
       logger.info('head-suite.deleted', { repo_id: repoId, suite_key: suiteKey, runs_removed: runRows.length });
       return { deleted: true, suite_key: suiteKey, runs_removed: runRows.length };
     });
@@ -2279,7 +2228,7 @@ no markdown fences.`;
    * the shape persisted as lastProbe and stamped onto run results. Never
    * throws: any failure degrades to verdict 'unknown' with an honest note.
    */
-  async function probeQueryLight(db, graphName, query) {
+  async function probeQueryLight(graphName, query) {
     const at = nowIso();
     const probe = { at, query, docs: 0, top_score: null, verdict: 'unknown' };
     try {
@@ -2298,17 +2247,10 @@ no markdown fences.`;
       // 2. Top-K chunks from THIS repo's ingested corpus — the same AQL shape
       // as headTestService.probeGraph's replay (kept local: the light probe
       // adds a rerank step the replay does not have).
-      const rows = (
-        await (
-          await db.query(
-            `FOR c IN \`${graphName}_SOURCE\` ` +
-              'LET s = APPROX_NEAR_COSINE(c.embedding, @emb) ' +
-              'SORT s DESC LIMIT @k ' +
-              'RETURN { text: c.text, score: s }',
-            { emb, k: PROBE_TOP_K }
-          )
-        ).all()
-      ).map((r) => ({ text: String(r.text || '').slice(0, PROBE_TEXT_CAP), score: Number(r.score) || 0 }));
+      const rows = (await store.probeTopK(graphName, emb, PROBE_TOP_K)).map((r) => ({
+        text: String(r.text || '').slice(0, PROBE_TEXT_CAP),
+        score: Number(r.score) || 0
+      }));
       probe.docs = rows.length;
       if (!rows.length) {
         probe.verdict = 'unanswerable'; // empty corpus cannot answer
@@ -2357,9 +2299,8 @@ no markdown fences.`;
         throw err;
       }
       const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -2395,17 +2336,7 @@ no markdown fences.`;
 
       // 2. Top-K chunks from THIS repo's ingested corpus (file_ids ride along
       //    for the reference-files summary).
-      const rows = (
-        await (
-          await db.query(
-            `FOR c IN \`${graphName}_SOURCE\` ` +
-              'LET s = APPROX_NEAR_COSINE(c.embedding, @emb) ' +
-              'SORT s DESC LIMIT @k ' +
-              'RETURN { text: c.text, score: s, file_ids: c.file_ids || [] }',
-            { emb, k: PROBE_TOP_K }
-          )
-        ).all()
-      ).map((r) => ({
+      const rows = (await store.probeTopK(graphName, emb, PROBE_TOP_K, { withFileIds: true })).map((r) => ({
         text: String(r.text || '').slice(0, PROBE_TEXT_CAP),
         score: Number(r.score) || 0,
         file_ids: Array.isArray(r.file_ids) ? r.file_ids : []
@@ -2484,11 +2415,7 @@ no markdown fences.`;
       const fileIds = Object.keys(fileRefs);
       if (fileIds.length) {
         try {
-          const fRows = await (
-            await db.query('FOR f IN files FILTER f._id IN @ids RETURN { id: f._id, name: f.file_name }', {
-              ids: fileIds
-            })
-          ).all();
+          const fRows = await store.fileNames(fileIds);
           for (const f of fRows) {
             if (fileRefs[f.id] && f.name) fileRefs[f.id].name = f.name;
           }
@@ -2515,7 +2442,7 @@ no markdown fences.`;
       }
       if (touched) {
         suite.updated_at = at;
-        await db.collection(HEAD_TEST_RUNS_COLLECTION).replace(suite._key, suite);
+        await store.replaceDoc(suite._key, suite);
       }
       span.setAttribute('okf.probe.verdict', probe.verdict);
       span.setAttribute('okf.probe.top_score', probe.top_score == null ? -1 : probe.top_score);
@@ -2621,9 +2548,8 @@ no markdown fences.`;
     return withSpan('okf.headsuite.run', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
       const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       if (suite.repo_id !== repoId) {
         const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
         err.code = 'SUITE_NOT_FOUND';
@@ -2664,7 +2590,7 @@ no markdown fences.`;
       const skippedIndexes = new Set(pairingResult.skipped_rows.map((r) => r.index));
       const prefetched = {
         underTest: repo,
-        siblings: await headTestService.loadSiblings(db, repoId, { repoIds: carrier && carrier.repo_ids })
+        siblings: await headTestService.loadSiblings(repoId, { repoIds: carrier && carrier.repo_ids })
       };
       // #2061 phase 1b: the EFFECTIVE routing thresholds this run is scored
       // under. Resolved per run through the ONE shared loader and stored on the
@@ -2792,7 +2718,7 @@ no markdown fences.`;
             const q = queue.shift();
             if (!q) return;
             if (probeMap.has(q.query)) continue; // same text can sit in both arrays
-            probeMap.set(q.query, await probeQueryLight(db, graphName, q.query));
+            probeMap.set(q.query, await probeQueryLight(graphName, q.query));
             if (opts.reportProgress) {
               opts.reportProgress({ phase: 'corpus', done: probeMap.size, total: probeTotal }).catch(() => {});
             }
@@ -2825,7 +2751,7 @@ no markdown fences.`;
         }
         if (touched) {
           suite.updated_at = nowIso();
-          await db.collection(HEAD_TEST_RUNS_COLLECTION).replace(suite._key, suite);
+          await store.replaceDoc(suite._key, suite);
         }
         span.setAttribute('okf.headsuite.probe_rows', probeMap.size);
         logger.info('head-suite.run_probed', {
@@ -2847,7 +2773,7 @@ no markdown fences.`;
       });
       // 1-8g-v: async runs hand the key in (the placeholder doc was saved at
       // begin); sync callers (tests) let it mint as before.
-      const runKey = opts.runKey || `r${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      const runKey = opts.runKey || `r${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const runDoc = {
         _key: runKey,
         repo_id: repoId,
@@ -2941,9 +2867,9 @@ no markdown fences.`;
       // handed in → REPLACE the placeholder; sync callers still INSERT.
       try {
         if (opts.runKey) {
-          await db.collection(HEAD_TEST_RUNS_COLLECTION).replace(runKey, runDoc);
+          await store.replaceDoc(runKey, runDoc);
         } else {
-          await db.collection(HEAD_TEST_RUNS_COLLECTION).save(runDoc);
+          await store.saveDoc(runDoc);
         }
       } catch (e) {
         logger.error('head-suite.run.persist_failed', {
@@ -2989,10 +2915,9 @@ no markdown fences.`;
     // #2332 review round — the family pre-flight: the begin paths minted
     // work for soft-deleted/out-of-authz repos the readers already 404'd.
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     // validate the suite BEFORE minting (sync 404/409 — no phantom keys)
-    const suite = await loadSuiteDoc(db, repoId, suiteKey);
+    const suite = await loadSuiteDoc(repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
       err.code = 'SUITE_NOT_FOUND';
@@ -3018,7 +2943,7 @@ no markdown fences.`;
       err.details = { run_key: inflight };
       throw err;
     }
-    const runKey = `r${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const runKey = `r${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     suiteRunInFlight.set(suiteKey, runKey);
     const placeholder = {
       _key: runKey,
@@ -3032,7 +2957,7 @@ no markdown fences.`;
       payload: {}
     };
     try {
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).save(placeholder);
+      await store.saveDoc(placeholder);
     } catch (e) {
       // 1-8g-w: the lock is set BEFORE this awaited save — a failure here
       // used to leak the Map entry and lock the suite (RUN_IN_FLIGHT) until
@@ -3040,7 +2965,7 @@ no markdown fences.`;
       suiteRunInFlight.delete(suiteKey);
       throw e;
     }
-    const releaseLease = runLease.startLeaseHeartbeat(db, HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
+    const releaseLease = runLease.startLeaseHeartbeat(await getDb(), HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
     logger.info('head-suite.run_started', {
       repo_id: repoId,
       suite_key: suiteKey,
@@ -3057,12 +2982,9 @@ no markdown fences.`;
       const now = nowMs();
       if (now - lastProgressWrite < PROGRESS_WRITE_MIN_MS) return;
       lastProgressWrite = now;
-      await db
-        .collection(HEAD_TEST_RUNS_COLLECTION)
-        .update(runKey, { progress, updated_at: nowIso() })
-        .catch((e) => {
-          logger.warn('head-suite.run.progress_write_failed', { run_key: runKey, error: e.message });
-        });
+      await store.updateDoc(runKey, { progress, updated_at: nowIso() }).catch((e) => {
+        logger.warn('head-suite.run.progress_write_failed', { run_key: runKey, error: e.message });
+      });
     };
     const done = runSuite(repoId, suiteKey, { ...opts, runKey, startedAt: placeholder.created_at, reportProgress })
       .then((runDoc) => runDoc)
@@ -3082,19 +3004,16 @@ no markdown fences.`;
           status: 'failed',
           error: { code, message: e.message }
         };
-        await db
-          .collection(HEAD_TEST_RUNS_COLLECTION)
-          .replace(runKey, failDoc)
-          .catch((dbErr) => {
-            // 1-8g-w: a swallowed failure here silently left status:'running'
-            // forever (getRunSuite now reaps orphans lazily, but log it).
-            logger.error('head-suite.run.fail_persist_failed', {
-              repo_id: repoId,
-              suite_key: suiteKey,
-              run_key: runKey,
-              error: dbErr.message
-            });
+        await store.replaceDoc(runKey, failDoc).catch((dbErr) => {
+          // 1-8g-w: a swallowed failure here silently left status:'running'
+          // forever (getRunSuite now reaps orphans lazily, but log it).
+          logger.error('head-suite.run.fail_persist_failed', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            run_key: runKey,
+            error: dbErr.message
           });
+        });
         throw e;
       })
       .finally(() => {
@@ -3117,13 +3036,12 @@ no markdown fences.`;
     // canonical REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz
     // repos. The controller already passed readOpts here; it was ignored.
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     if (suiteRunRunning(suiteKey, runKey)) {
       // 1-8g-x: the live envelope carries the persisted progress ({phase,
       // done, total}) so the UI's bar moves; the doc may briefly predate the
       // first report (ms window between lock-set and placeholder-save).
-      const live = await loadSuiteDoc(db, repoId, runKey).catch(() => null);
+      const live = await loadSuiteDoc(repoId, runKey).catch(() => null);
       return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: (live && live.progress) || null };
     }
     // #2398 — the explain Map is consulted BEFORE the doc load, mirroring
@@ -3135,7 +3053,7 @@ no markdown fences.`;
     if (explainInFlight.get(suiteKey) === runKey) {
       return runningEnvelope('explain', runKey, suiteKey);
     }
-    const doc = await loadSuiteDoc(db, repoId, runKey); // same collection
+    const doc = await loadSuiteDoc(repoId, runKey); // same collection
     if (doc.repo_id !== repoId || doc.suite_key !== suiteKey) {
       const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
       err.code = 'RUN_NOT_FOUND';
@@ -3178,10 +3096,7 @@ no markdown fences.`;
           message: 'the run was interrupted (worker died or the server restarted) — start a new run'
         }
       };
-      await db
-        .collection(HEAD_TEST_RUNS_COLLECTION)
-        .replace(doc._key, failDoc)
-        .catch(() => {});
+      await store.replaceDoc(doc._key, failDoc).catch(() => {});
       return { run_key: runKey, suite_key: suiteKey, status: 'failed', error: failDoc.error };
     }
     if (doc.status === 'failed') {
@@ -3215,8 +3130,7 @@ no markdown fences.`;
   // crawl-conversion-service.sweepInterruptedOnce(): dead runs become honest
   // failures instead of immortal ghosts in the runs history.
   async function sweepInterruptedRuns() {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     // #2373 — BOTH kinds sweep through the SAME lease-aware loop: query the
     // candidates, then per doc skip (this process holds it in flight | a
     // FRESH FOREIGN lease — another replica holds the generation), re-read
@@ -3226,23 +3140,15 @@ no markdown fences.`;
     // terminal state (the conflict is swallowed; the completer wins). The
     // swept doc releases its lease stamp (liveness: null).
     const sweepKind = async (kind, inFlight) => {
-      const rows = await (
-        await db.query(
-          `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == '${kind}' && d.status == 'running' RETURN d`
-        )
-      ).all();
+      const rows = await store.runningDocs(kind);
       const runKeys = [];
       for (const d of rows) {
         if (inFlight.get(suiteKeyOf(d)) === d._key) continue;
         if (isLeaseFresh(d)) continue;
-        const fresh = await db
-          .collection(HEAD_TEST_RUNS_COLLECTION)
-          .document(d._key)
-          .catch(() => null);
+        const fresh = await store.fetchDoc(d._key).catch(() => null);
         if (!fresh || fresh.status !== 'running' || isLeaseFresh(fresh)) continue;
-        await db
-          .collection(HEAD_TEST_RUNS_COLLECTION)
-          .replace(
+        await store
+          .replaceDoc(
             d._key,
             {
               ...fresh,
@@ -3672,39 +3578,8 @@ no markdown fences.`;
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const limit = clampCount(payload.limit, 20, 100);
     const kind = ['run', 'suite', 'all'].includes(payload.kind) ? payload.kind : 'run';
-    const db = await getDb();
-    await ensureCollection(db);
-    // Bind @kind ONLY when the filter clause is present — Arango rejects
-    // unused bind parameters (caught live by the MR-B smoke: kind=all 500'd
-    // with "bind parameter 'kind' was not declared in the query").
-    const kindFilter = kind === 'all' ? '' : 'FILTER d.kind == @kind ';
-    const bindVars = { rid: repoId, lim: limit };
-    if (kind !== 'all') bindVars.kind = kind;
-    const cursor = await db.query(
-      `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.repo_id == @rid ` +
-        kindFilter +
-        'SORT d.created_at DESC LIMIT @lim RETURN MERGE(KEEP(d, ["_key", "repo_id", "kind", "suite_key", ' +
-        '"name", "repo_version", "head_version", "tagset", "created_at", "created_by"]), ' +
-        // 1-8g-w: the lifecycle fields ride the listing so the UI can badge
-        // Running/Failed rows (a 'running' placeholder was indistinguishable
-        // from a dead run) and find the in-flight run to re-attach to.
-        // #2345 — the badge field is honest for EVERY completed run: a
-        // stamped doc keeps its own status; a LEGACY completed run (minted
-        // before runDoc stamped anything) carries no status but has a landed
-        // summary — derive done for it, and only for run-kind docs.
-        '{ status: d.status ? d.status : (d.kind == "run" && HAS(d.payload, "summary") ? "done" : null), ' +
-        'error: HAS(d, "error") ? d.error : null, ' +
-        // #2476 review round: the generation's own status rides the row so the
-        // Saved-suites list can badge a FAILED generation — the hollow
-        // 0-positive suite must not read as a valid one. Null for runs (they
-        // carry no generation block) and for legacy suites.
-        'generation_status: HAS(d.payload, "generation") ? d.payload.generation.status : null, ' +
-        'summary: HAS(d.payload, "summary") ? d.payload.summary : null, ' +
-        'positives: HAS(d.payload, "positive") ? LENGTH(d.payload.positive) : null, ' +
-        'negatives: HAS(d.payload, "negative") ? LENGTH(d.payload.negative) : null })',
-      bindVars
-    );
-    return cursor.all();
+    await store.ensureCollection();
+    return store.listRuns(repoId, kind, limit);
   }
 
   /**
@@ -3737,23 +3612,16 @@ no markdown fences.`;
   async function beginExplainFailures(repoId, suiteKey, opts = {}) {
     // #2332 review round — the family pre-flight (same as the readers).
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-    const db = await getDb();
-    await ensureCollection(db);
-    const suite = await loadSuiteDoc(db, repoId, suiteKey);
+    await store.ensureCollection();
+    const suite = await loadSuiteDoc(repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
       err.code = 'SUITE_NOT_FOUND';
       err.status = 404;
       throw err;
     }
-    const runs = await (
-      await db.query(
-        'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.suite_key == @s && r.kind == "run" ' +
-          'SORT r.created_at DESC LIMIT 1 RETURN r._key',
-        { k: repoId, s: suiteKey }
-      )
-    ).all();
-    if (!runs.length) {
+    const suiteHasRun = await store.suiteHasRun(repoId, suiteKey);
+    if (!suiteHasRun) {
       const err = new Error(`no run found for suite ${suiteKey} — run the suite first`);
       err.code = 'RUN_NOT_FOUND';
       err.status = 404;
@@ -3769,7 +3637,7 @@ no markdown fences.`;
       err.details = { run_key: inflight };
       throw err;
     }
-    const runKey = `x${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const runKey = `x${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     explainInFlight.set(suiteKey, runKey);
     const placeholder = {
       _key: runKey,
@@ -3783,14 +3651,14 @@ no markdown fences.`;
       payload: {}
     };
     try {
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).save(placeholder);
+      await store.saveDoc(placeholder);
     } catch (e) {
       // The lock is set BEFORE this awaited save; leaking it would wedge the
       // suite behind a permanent EXPLAIN_IN_FLIGHT with no doc behind the key.
       explainInFlight.delete(suiteKey);
       throw e;
     }
-    const releaseLease = runLease.startLeaseHeartbeat(db, HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
+    const releaseLease = runLease.startLeaseHeartbeat(await getDb(), HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
     logger.info('head-suite.explain_started', { repo_id: repoId, suite_key: suiteKey, run_key: runKey });
     const done = explainSuiteFailures(repoId, suiteKey, { ...opts, runKey })
       .catch(async (e) => {
@@ -3800,9 +3668,8 @@ no markdown fences.`;
         // on write conflicts, which would mask the real error (same trap as
         // beginRunSuite).
         const code = typeof e.code === 'string' && e.code ? e.code : 'EXPLAIN_FAILED';
-        await db
-          .collection(HEAD_TEST_RUNS_COLLECTION)
-          .update(runKey, {
+        await store
+          .updateDoc(runKey, {
             status: 'failed',
             error: { code, message: e.message },
             liveness: null,
@@ -3942,27 +3809,18 @@ no markdown fences.`;
     // #2332 baseline round — the family pre-flight (soft-deleted repos
     // must 404 here like everywhere else).
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     if (explainInFlight.get(suiteKey) === runKey) {
       // The live envelope comes from the Map, not the doc, so the very first
       // poll after the 202 cannot read a placeholder that has not landed yet.
       return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
     }
-    let doc;
-    try {
-      doc = await db.collection(HEAD_TEST_RUNS_COLLECTION).document(runKey);
-    } catch (err) {
-      // Same not-found discriminator the rest of the codebase uses — the
-      // driver surfaces 404 as errorNum 1202/1204 depending on the path.
-      const code = err && (err.errorNum || err.statusCode || err.code);
-      if (code === 404 || code === 1202 || code === 1204) {
-        const e = new Error(`explain run ${runKey} not found`);
-        e.code = 'RUN_NOT_FOUND';
-        e.status = 404;
-        throw e;
-      }
-      throw err;
+    const doc = await store.fetchDoc(runKey);
+    if (!doc) {
+      const e = new Error(`explain run ${runKey} not found`);
+      e.code = 'RUN_NOT_FOUND';
+      e.status = 404;
+      throw e;
     }
     if (doc.repo_id !== repoId || doc.suite_key !== suiteKey) {
       // Anti-enumeration: a key from another repo is "not found", not 403.
@@ -4000,11 +3858,11 @@ no markdown fences.`;
    * the rival must not suppress the rival's own subject). No run -> [] — the
    * self-subject and duplicate checks still apply, the veto simulation does not.
    */
-  async function loadRivalLatestPositives(db, rivalRepoId) {
+  async function loadRivalLatestPositives(rivalRepoId) {
     // the positives loader's canonical home is head-test-service (the veto's
     // own input) — the suite leg reuses it rather than carrying a second AQL
     // that drifts. Lazy require: this file's cross-service pattern.
-    return headTestService.latestRunPositives(db, rivalRepoId);
+    return headTestService.latestRunPositives(rivalRepoId);
   }
 
   /**
@@ -4046,21 +3904,11 @@ no markdown fences.`;
    * to another repo; returns null when no run exists at all — the honest
    * "nothing measured yet" envelope is the caller's.
    */
-  async function loadFamilyRun(db, repoId, runKey, tag) {
+  async function loadFamilyRun(repoId, runKey, tag) {
     // .all() is ASYNC — the cursor's rows are awaited here, not at the call
     // site (the extraction's one trap; the inline copies hid it with an
     // extra await on a Promise).
-    const rows = await (
-      await db.query(
-        runKey
-          ? 'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* ' + tag + '-named-run */ RETURN r'
-          : 'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* ' +
-              tag +
-              '-latest-run */ SORT r.created_at DESC LIMIT 1 RETURN r',
-        runKey ? { rk: runKey } : { k: repoId }
-      )
-    ).all();
-    const run = rows[0];
+    const run = await store.familyRun(repoId, runKey, tag);
     if (runKey && (!run || run.repo_id !== repoId)) {
       // A key from another repo is "not found", not 403 (anti-enumeration).
       const e = new Error(`run ${runKey} not found`);
@@ -4072,8 +3920,7 @@ no markdown fences.`;
   }
 
   async function forbiddenCollisionCards(repoId, opts = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     // #2334 — the family pre-flight: getById THROWS the canonical
     // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
     // null path exists), and the caller's authz rides the read like every
@@ -4083,7 +3930,7 @@ no markdown fences.`;
     // Promise.all now (the old form awaited it before the Promise.all
     // started, so the two reads never actually overlapped).
     const [run, fm] = await Promise.all([
-      loadFamilyRun(db, repoId, opts.runKey, 'collision'),
+      loadFamilyRun(repoId, opts.runKey, 'collision'),
       frontmatterService.readFrontmatterFromRepoDoc(repoId)
     ]);
     const forbidden = (fm && Array.isArray(fm.forbidden) && fm.forbidden) || [];
@@ -4133,12 +3980,11 @@ no markdown fences.`;
    * own read path; baseline for-the-record #1).
    */
   async function stealMatrix(repoId, opts = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
     // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-    const run = await loadFamilyRun(db, repoId, opts.runKey, 'steal');
+    const run = await loadFamilyRun(repoId, opts.runKey, 'steal');
     if (!run) {
       return {
         repo_id: repoId,
@@ -4213,16 +4059,8 @@ no markdown fences.`;
   async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
     return withSpan('okf.headsuite.explain_failures', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const db = await getDb();
-      await ensureCollection(db);
-      const runs = await (
-        await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.suite_key == @s && r.kind == "run" ' +
-            'SORT r.created_at DESC LIMIT 1 RETURN r',
-          { k: repoId, s: suiteKey }
-        )
-      ).all();
-      const run = runs[0];
+      await store.ensureCollection();
+      const run = await store.latestRunOfSuite(repoId, suiteKey);
       if (!run) {
         const err = new Error(`no run found for suite ${suiteKey} — run the suite first`);
         err.code = 'RUN_NOT_FOUND';
@@ -4269,7 +4107,7 @@ no markdown fences.`;
       // honest absence (count 0), never a broken explain.
       let boundaryRows = [];
       try {
-        const suiteDoc = await loadSuiteDoc(db, repoId, suiteKey);
+        const suiteDoc = await loadSuiteDoc(repoId, suiteKey);
         boundaryRows = suiteBoundaryRows(suiteDoc);
       } catch (e) {
         logger.warn('head-suite.explain.boundary_load_failed', {
@@ -4352,10 +4190,10 @@ no markdown fences.`;
         if (error) terminal.error = error;
         try {
           if (opts.runKey) {
-            await db.collection(HEAD_TEST_RUNS_COLLECTION).update(opts.runKey, terminal);
+            await store.updateDoc(opts.runKey, terminal);
           } else {
-            await db.collection(HEAD_TEST_RUNS_COLLECTION).save({
-              _key: `x${nowMs()}-${crypto.randomUUID().slice(0, 6)}`,
+            await store.saveDoc({
+              _key: `x${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`,
               repo_id: repoId,
               kind: 'explain',
               suite_key: suiteKey,
@@ -4485,7 +4323,7 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
           let rivalPositives;
           try {
             rivalFm = await frontmatterService.readFrontmatterFromRepoDoc(pair.by_repo);
-            rivalPositives = await loadRivalLatestPositives(db, pair.by_repo);
+            rivalPositives = await loadRivalLatestPositives(pair.by_repo);
             if (pair === pairs[0]) sharpeningContext = { rivalFm, rivalPositives };
           } catch (e) {
             pair.note = pair.note || 'the rival’s scope read failed — review the rival’s scope manually';
@@ -4885,8 +4723,7 @@ Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repos
       // RIGHT NOW, even after a retune that needed no restart.
       const knobs = routeKnobs();
       const runLimit = Math.max(1, Math.min(parseInt(payload.run_limit, 10) || 5, 20));
-      const db = await getDb();
-      await ensureCollection(db);
+      await store.ensureCollection();
       const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
       const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
       const head = repo.head;
@@ -4898,12 +4735,7 @@ Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repos
       }
 
       // 1. Queries of the last N runs, deduped by text, labeled by class.
-      const runs = await (
-        await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" SORT r.created_at DESC LIMIT @n RETURN r',
-          { k: repoId, n: runLimit }
-        )
-      ).all();
+      const runs = await store.recentRuns(repoId, runLimit);
       const byText = new Map();
       for (const r of runs) {
         for (const q of r.payload.results || []) {
@@ -5271,8 +5103,8 @@ Respond with ONLY: {"add": ["...", "..."]}`;
         damping: { min_negative_gain: ADVISOR_MIN_NEGATIVE_GAIN, max_adds: ADVISOR_MAX_ADDS }
       };
       try {
-        await db.collection(HEAD_TEST_RUNS_COLLECTION).save({
-          _key: `a${nowMs()}-${crypto.randomUUID().slice(0, 6)}`,
+        await store.saveDoc({
+          _key: `a${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`,
           repo_id: repoId,
           kind: 'advisor',
           created_at: nowIso(),
@@ -5312,8 +5144,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
   const recommendInFlight = new Map(); // repo_id -> job key
 
   async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     // Synchronous pre-flight so the instant mistakes (no head, no runs)
     // stay 404/409 instead of becoming a 202 that fails on the first poll.
     const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
@@ -5323,13 +5154,8 @@ Respond with ONLY: {"add": ["...", "..."]}`;
       err.status = 409;
       throw err;
     }
-    const runRows = await (
-      await db.query(
-        'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" SORT r.created_at DESC LIMIT 1 RETURN r._key',
-        { k: repoId }
-      )
-    ).all();
-    if (!runRows.length) {
+    const latestRunKey = await store.latestRunOfRepo(repoId);
+    if (!latestRunKey) {
       const err = new Error('no runs found — run a suite first');
       err.code = 'RUN_NOT_FOUND';
       err.status = 404;
@@ -5345,7 +5171,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
       err.details = { job_key: inflight };
       throw err;
     }
-    const jobKey = `a${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const jobKey = `a${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     recommendInFlight.set(repoId, jobKey);
     const placeholder = {
       _key: jobKey,
@@ -5357,7 +5183,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
       payload: {}
     };
     try {
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).save(placeholder);
+      await store.saveDoc(placeholder);
     } catch (e) {
       // The lock is set BEFORE this awaited save; leaking it would wedge the
       // repo behind a permanent RECOMMEND_IN_FLIGHT with no doc behind the key.
@@ -5367,16 +5193,13 @@ Respond with ONLY: {"add": ["...", "..."]}`;
     logger.info('head-suite.recommend_started', { repo_id: repoId, job_key: jobKey });
     const done = recommendTagSet(repoId, payload, opts)
       .then(async (result) => {
-        await db
-          .collection(HEAD_TEST_RUNS_COLLECTION)
-          .update(jobKey, { status: 'done', updated_at: nowIso(), payload: result })
-          .catch((dbErr) =>
-            logger.error('head-suite.recommend.done_persist_failed', {
-              repo_id: repoId,
-              job_key: jobKey,
-              error: dbErr.message
-            })
-          );
+        await store.updateDoc(jobKey, { status: 'done', updated_at: nowIso(), payload: result }).catch((dbErr) =>
+          logger.error('head-suite.recommend.done_persist_failed', {
+            repo_id: repoId,
+            job_key: jobKey,
+            error: dbErr.message
+          })
+        );
         return result;
       })
       .catch(async (e) => {
@@ -5384,9 +5207,8 @@ Respond with ONLY: {"add": ["...", "..."]}`;
         // 'running' forever. Never leak a numeric driver code (the Arango
         // driver sets e.code=409 on conflicts, masking the real error).
         const code = typeof e.code === 'string' && e.code ? e.code : 'RECOMMEND_FAILED';
-        await db
-          .collection(HEAD_TEST_RUNS_COLLECTION)
-          .update(jobKey, { status: 'failed', error: { code, message: e.message }, updated_at: nowIso() })
+        await store
+          .updateDoc(jobKey, { status: 'failed', error: { code, message: e.message }, updated_at: nowIso() })
           .catch((dbErr) =>
             logger.error('head-suite.recommend.fail_persist_failed', {
               repo_id: repoId,
@@ -5408,27 +5230,18 @@ Respond with ONLY: {"add": ["...", "..."]}`;
   async function getRecommendJob(repoId, jobKey, opts = {}) {
     // #2332 baseline round — the family pre-flight.
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-    const db = await getDb();
-    await ensureCollection(db);
+    await store.ensureCollection();
     if (recommendInFlight.get(repoId) === jobKey) {
       // The live envelope comes from the Map, not the doc, so the very first
       // poll after the 202 cannot read a placeholder that has not landed yet.
       return { job_key: jobKey, kind: 'recommend', status: 'running', payload: {} };
     }
-    let doc;
-    try {
-      doc = await db.collection(HEAD_TEST_RUNS_COLLECTION).document(jobKey);
-    } catch (err) {
-      // Same not-found discriminator the rest of the codebase uses — the
-      // driver surfaces 404 as errorNum 1202/1204 depending on the path.
-      const code = err && (err.errorNum || err.statusCode || err.code);
-      if (code === 404 || code === 1202 || code === 1204) {
-        const e = new Error(`advisor job ${jobKey} not found`);
-        e.code = 'JOB_NOT_FOUND';
-        e.status = 404;
-        throw e;
-      }
-      throw err;
+    const doc = await store.fetchDoc(jobKey);
+    if (!doc) {
+      const e = new Error(`advisor job ${jobKey} not found`);
+      e.code = 'JOB_NOT_FOUND';
+      e.status = 404;
+      throw e;
     }
     if (doc.repo_id !== repoId || doc.kind !== 'recommend') {
       // Anti-enumeration: a key from another repo is "not found", not 403.
@@ -5472,9 +5285,8 @@ Respond with ONLY: {"add": ["...", "..."]}`;
     return withSpan('okf.headsuite.export_xlsx', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
       await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
-      const db = await getDb();
-      await ensureCollection(db);
-      const suite = await loadSuiteDoc(db, repoId, suiteKey);
+      await store.ensureCollection();
+      const suite = await loadSuiteDoc(repoId, suiteKey);
       // OWNERSHIP + KIND (review round, #2322): loadSuiteDoc fetches by _key
       // alone — without these, a read-scoped caller on repo A could stream
       // repo B's suite as a workbook, and a run/ragas_suite doc by key would
@@ -5643,9 +5455,8 @@ Respond with ONLY: {"add": ["...", "..."]}`;
           });
         }
       }
-      const db = await getDb();
-      await ensureCollection(db);
-      const suiteKey = `s${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      await store.ensureCollection();
+      const suiteKey = `s${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const now = nowIso();
       const suiteDoc = {
         _key: suiteKey,
@@ -5671,7 +5482,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
           // import response says so.
         }
       };
-      await db.collection(HEAD_TEST_RUNS_COLLECTION).save(suiteDoc);
+      await store.saveDoc(suiteDoc);
       const nSkipped = Number(parsed.n_skipped_no_query) || 0;
       span.setAttribute('okf.headsuite.imported', positives.length + negatives.length);
       logger.info('head-suite.imported_xlsx', {

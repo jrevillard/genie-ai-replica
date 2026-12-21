@@ -14,12 +14,8 @@
 
 jest.mock('../shared-lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
-const {
-  effectiveCeiling,
-  maxConceptDocChars,
-  conceptTooLargeError,
-  CEILING_SOURCES
-} = require('../services/concept-ceiling');
+const { effectiveCeiling, maxConceptDocChars, conceptTooLargeError, CEILING_SOURCES } =
+  require('../src/host/composition').ceiling;
 const llmWindow = require('../src/host/composition').llmWindow;
 const mirror = require('../src/host/composition').budgetMirror;
 
@@ -57,7 +53,7 @@ describe('#1205 — the derived ceiling', () => {
     // with it.
     process.env.DATAPREP_LLM_LABEL_BATCH_SIZE = '16';
     llmWindow._resetForTesting();
-    require('../services/concept-ceiling')._resetForTesting();
+    require('../src/host/composition').ceiling._resetForTesting();
   });
 
   afterAll(() => {

@@ -12,7 +12,7 @@
 // + _resolve_doc_budget). okf-server enforces a ceiling on one concept
 // document so that "over the ceiling" and "the document context will be
 // truncated" are the SAME condition — the equivalence the shared number
-// exists for (services/concept-ceiling.js header; plan §4). A static literal
+// exists for (the ceiling service header, this domain; plan §4). A static literal
 // cannot stay in step with a runtime derivation, and no validator can
 // compare a literal against a runtime answer: the ceiling had to become a
 // derivation, and a derivation has to live in two languages.

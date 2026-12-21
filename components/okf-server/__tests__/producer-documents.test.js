@@ -18,14 +18,22 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
+  })
 }));
-jest.mock('../services/ingest-service', () => ({
-  ingestRepoConcepts: jest.fn(async (repo_id, payload) => ({ ok: true, count: payload.concepts.length })),
-  runImportCuration: jest.fn(async () => ({ ok: true })),
-  buildMegaConcept: jest.fn(() => [])
-}));
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      ingestRepoConcepts: jest.fn(async (repo_id, payload) => ({ ok: true, count: payload.concepts.length })),
+      runImportCuration: jest.fn(async () => ({ ok: true })),
+      buildMegaConcept: jest.fn(() => [])
+    })
+  };
+});
 jest.mock('../src/host/config', () => ({
   documentRepository: { url: 'http://document-repository:3001' },
   dataprep: { url: 'http://dataprep:5000' }
@@ -41,15 +49,15 @@ jest.mock('../src/host/config', () => ({
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const { captureEnv } = require('./fixtures/env');
-const { authedAxios } = require('../services/service-token');
-const { ingestRepoConcepts, runImportCuration } = require('../services/ingest-service');
+const { authedAxios } = require('../src/host/composition').serviceToken;
+const { ingestRepoConcepts, runImportCuration } = require('../src/host/composition').ingestService;
 const { Readable } = require('stream');
 const { logger } = require('../shared-lib/logger');
 
 const producer = require('../src/host/composition').producerService;
-const docRepoClient = require('../services/doc-repo-client');
-const lifecycle = require('../services/lifecycle-service');
-const { convertXlsx } = require('../services/converters/xlsxSheetConverter');
+const docRepoClient = require('../src/host/composition').docRepoClient;
+const lifecycle = require('../src/host/composition').lifecycleService;
+const { convertXlsx } = require('../src/adapters/xlsx/sheet-converter');
 const XLSX = require('xlsx');
 
 const RID = '77777777-7777-4777-8777-777777777777';
@@ -1119,7 +1127,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
     // today — this pins the guard against a future acquire that can.
     mockDocs({ f1: 'alpha.md' });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
-    const crawlConversion = require('../services/crawl-conversion-service');
+    const crawlConversion = require('../src/host/composition').crawlConversionService;
     const releaseSpy = jest.spyOn(crawlConversion, 'releaseSlot');
     const acquireSpy = jest.spyOn(crawlConversion, 'acquireSlot').mockRejectedValueOnce(new Error('slot boom'));
     try {
@@ -1164,7 +1172,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
       return realGet(url, opts);
     });
 
-    const crawl = require('../services/crawl-conversion-service');
+    const crawl = require('../src/host/composition').crawlConversionService;
     const crawlRun = crawl.startConversion({ repo_id: RID, file_id: 'f1', split_mode: 'B' });
     await stamping; // the crawl conversion is parked inside its provenance stamp
     const crawlInFlight = crawl.live.get(RID); // the conversion's completion promise

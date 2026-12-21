@@ -15,9 +15,16 @@ jest.mock('../shared-lib/logger', () => ({
 // buildVectorizedHead embeds every tag through the remote TEI endpoint, so
 // unstubbed the revert test hangs on a 30s axios timeout. This suite is
 // about the history snapshot, not the head — stub the seam.
-jest.mock('../services/frontmatter-service', () => ({
-  buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    ...real,
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
+    })
+  };
+});
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn(async (name, fn) => fn({ setAttribute: jest.fn() }))
 }));
@@ -28,23 +35,32 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
-jest.mock('../services/graph-lifecycle-service', () => ({
-  renameForRepoNameChange: jest.fn().mockResolvedValue('OK_new-name_v1'),
-  promoteGraph: jest.fn(),
-  versionedGraphName: jest.fn(),
-  workingGraphName: jest.fn(),
-  GraphLifecycleError: class extends Error {
-    constructor(code, message, status) {
-      super(message);
-      this.code = code;
-      this.status = status;
-    }
-  }
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
 }));
+jest.mock('../src/domain/graph-lifecycle/service', () => {
+  const real = jest.requireActual('../src/domain/graph-lifecycle/service');
+  return {
+    GraphLifecycleError: real.GraphLifecycleError,
+    createGraphLifecycleService: () => ({
+      renameForRepoNameChange: jest.fn().mockResolvedValue('OK_new-name_v1'),
+      promoteGraph: jest.fn(),
+      demoteGraph: jest.fn(),
+      versionedGraphName: jest.fn(),
+      workingGraphName: jest.fn(),
+      GraphLifecycleError: class extends Error {
+        constructor(code, message, status) {
+          super(message);
+          this.code = code;
+          this.status = status;
+        }
+      }
+    })
+  };
+});
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 
 const RID = '55554444-3333-4222-8111-000000000000';
 

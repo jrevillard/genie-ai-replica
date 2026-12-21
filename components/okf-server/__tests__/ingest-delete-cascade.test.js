@@ -9,22 +9,36 @@ jest.mock('../shared-lib/metrics', () => ({
   getMeter: jest.fn(() => ({ createCounter: jest.fn(() => ({ add: jest.fn() })) }))
 }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn(),
-  workingGraphName: jest.fn(() => 'OKF_repo-1_v1')
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(),
+    workingGraphName: jest.fn(() => 'OKF_repo-1_v1')
+  })
 }));
-jest.mock('../services/concept-meta-service', () => ({
-  deleteConceptMeta: jest.fn()
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      deleteConceptMeta: jest.fn()
+    })
+  };
+});
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })
 }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue({}) }));
-jest.mock('../services/service-token', () => ({ authedAxios: { post: jest.fn(), get: jest.fn() } }));
-jest.mock('../services/parser-service', () => ({}));
-jest.mock('../services/pii-service', () => ({}));
-jest.mock('../services/conformance-service', () => ({}));
-jest.mock('../services/type-inference-service', () => ({}));
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({ authedAxios: { post: jest.fn(), get: jest.fn() } })
+}));
+jest.mock('../src/domain/repository/parser', () => ({ createOkfParser: () => ({}) }));
+jest.mock('../src/domain/pii/service', () => ({ createPiiService: () => ({}) }));
+jest.mock('../src/domain/conformance/service', () => ({ createConformanceService: () => ({}) }));
+jest.mock('../src/domain/repository/type-inference', () => ({}));
 jest.mock('../src/domain/repository/slug', () => ({ slugify: (s) => s }));
 jest.mock('../src/domain/concept-split/concept-splitter', () => ({ splitConceptBody: jest.fn(), partPath: jest.fn() }));
-jest.mock('../services/concept-ceiling', () => ({ maxConceptDocChars: 250000, conceptTooLargeError: jest.fn() }));
+jest.mock('../src/domain/concept-ceiling/service', () => ({
+  createConceptCeiling: () => ({ maxConceptDocChars: 250000, conceptTooLargeError: jest.fn() })
+}));
 jest.mock('../src/adapters/frontmatter/safe-frontmatter', () => ({ stringify: (x) => JSON.stringify(x) }));
 jest.mock('../src/domain/run-pool', () => ({ runPool: {} }));
 jest.mock('adm-zip', () => jest.fn());
@@ -41,10 +55,10 @@ const mockMetaDoc = {
 };
 let mockRepoRow = { repo_id: 'repo-1', lifecycle_state: 'review', ingested_at: null };
 
-const repositoryService = require('../services/repository-service');
-const conceptMetaService = require('../services/concept-meta-service');
+const repositoryService = require('../src/host/composition').repoService;
+const conceptMetaService = require('../src/host/composition').conceptMetaService;
 const dbService = require('../shared-lib/db-connection-service');
-const auditService = require('../services/audit-service');
+const auditService = require('../src/host/composition').auditService;
 
 let mockDb;
 let service;
@@ -69,7 +83,7 @@ beforeEach(() => {
   };
   dbService.getConnection.mockResolvedValue(mockDb);
 
-  service = require('../services/ingest-service');
+  service = require('../src/host/composition').ingestService;
 });
 
 describe('deleteConcept cascade extension (#2230)', () => {

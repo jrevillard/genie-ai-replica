@@ -75,8 +75,6 @@
  */
 // followIngestionLog(repoId, oldId, newId)
 
-// #2903 — the port-member convention: ONE home (this file) for the member list
-// assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
   'fetchRow',
   'countCollisions',

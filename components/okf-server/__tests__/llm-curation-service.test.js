@@ -5,16 +5,24 @@
  */
 
 jest.mock('axios');
-jest.mock('../services/ingest-service', () => ({
-  composeIngestLabels: jest.fn(() => ['t:demo', 'r:repo-1', 'd:demo', 'CURATED'])
-}));
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      composeIngestLabels: jest.fn(() => ['t:demo', 'r:repo-1', 'd:demo', 'CURATED'])
+    })
+  };
+});
 // 8-7 model configs — default: no override (env path, exactly pre-8-7).
-jest.mock('../services/model-config-service', () => ({
-  resolveModelOverride: jest.fn(async () => null)
+jest.mock('../src/domain/model-config/service', () => ({
+  createModelConfigService: () => ({
+    resolveModelOverride: jest.fn(async () => null)
+  })
 }));
 
 const axios = require('axios');
-const service = require('../services/llm-curation-service');
+const service = require('../src/host/composition').llmCuration;
 
 const REPO = {
   repo_id: 'repo-1',
@@ -227,7 +235,7 @@ describe('curateRepoConcepts (#980)', () => {
   });
 
   test('8-7 routing: an ACTIVE okf_curation model config takes the LLM call; env otherwise', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     const updates = [];
     mockDb = makeDb([metaRow()], updates);
     llmReply({ type: 'entity', label: 'Culture', summary: 's' });
@@ -613,7 +621,7 @@ describe('taxonomy spelling — services.nameEN vs the bounded list the LLM uses
 // else the model is discovered from the endpoint, and the probe and the
 // chat call carry the SAME credential.
 describe('curation callVllm — model-id resolution (!631 policy)', () => {
-  const cache = require('../services/vllm-model-cache');
+  const cache = require('../src/host/composition').vllmModelCache;
   const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_API_KEY'];
 
@@ -654,7 +662,7 @@ describe('curation callVllm — model-id resolution (!631 policy)', () => {
   });
 
   test('a modelless named-config base resolves its OWN served model (the pin never names a foreign endpoint)', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     mockDb = makeDb([metaRow()], []);
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
       provider: 'openai',

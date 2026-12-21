@@ -1,0 +1,286 @@
+component	path	category	severity	note
+.claude	.claude/rules/ENVIRONMENT.md	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ doc deltas.
+.claude	.claude/rules/TESTING-LAB-SCOPING.md	main-only delta, merged carries main		
+charts	charts/genieai-umbrella/Chart.yaml	CONFLICT-RESOLVED	REVIEWED	version/appVersion conflict markers; kept the PRD side (0.2.272/0.2.272). The PRD branch chart axis is ahead (main at 0.2.205); precedent 3ee534594 (#2991) keeps the newer side in a forward-port. No deliberate bump — this commit only carries main’s comment-only template delta.
+charts	charts/genieai-umbrella/templates/opea/okf-server.yaml	both touched, merged = union of both sides	REVIEWED	Merged = main’s comment-only path repoint (services/… → src/domain/… spellings in the annotation).
+components	components/okf-server/__tests__/access-control.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/access-controller-coverage.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/access-routes.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/adapters/absence.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = main wholesale: the absence-helper contract of the unified src/adapters/arangodb/absence.js (fetchDocOrNull).
+components	components/okf-server/__tests__/adapters/repository-store-absence.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/adaptive-llm-call.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/arango-errors.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/architecture.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged = main’s gate + the merged tree’s equality-pinned ratchet updates: S1 census gains services/concept-ceiling.js; D-DB/D-CLOCK/D-TIMER debt lists re-pinned to the merged facts (head-suite’s interval REMOVED — the runLease host lib carries it; crawl-conversion/validation timers added); C4 ratchet gains the 7 ingest-worker→services shim edges the merged tree keeps.
+components	components/okf-server/__tests__/audit-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/authz-resolver-service.test.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main wholesale: the suite exercises the composition-mediated resolver (resettable memo). Green on the merged tree.
+components	components/okf-server/__tests__/autocorrect-conformance.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/backing-file-mark-ingested.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/backing-file-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/backing-file-wiring.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged = main + one seam fix (mock spread, see the spread-note family).
+components	components/okf-server/__tests__/bundle-export-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/ceiling-self-discovery.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/concept-ceiling-guards.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/concept-dedup.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/concept-meta-service.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/concept-rename.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/concept-split-operation.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/concept-tree.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/conformance-service.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/conversion-terminal-states.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = PRD wholesale: the suite binds the crawl-conversion shim seams, and the merged terminal-state behaviour is the PRD side (#2482 run-lease). Green on the merged tree.
+components	components/okf-server/__tests__/crawl-audit-fixes.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/crawl-conversion-service.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/crawl-split-identity-1172.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/csv-converter.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/bundle-export.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/concept-meta.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/domain/head-suite.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/head-test.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/lifecycle.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/llm-curation.test.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main wholesale: the merged domain no longer imports the ELIGIBLE_ROW leaf (it moved to the stores).
+components	components/okf-server/__tests__/domain/model-config.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/pii.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/domain/producer-documents.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/ragas-attribution.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/ragas-suite.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/domain/studio-draft.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/domain/validation.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/draft-route-contract.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/edge-author-links.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/edge-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/egress-ingress-contract.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = main wholesale with floor adjustments: dataprep’s liveness probe moved to shared-lib/dataprep-task-status.js (main intent), so the egress floor drops 18→17 and the drain floor 3→2.
+components	components/okf-server/__tests__/evaluation-context-mutation.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/evaluation-context-scope.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/evaluation-context-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/evaluation-context-viewer.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/frontmatter-head-coverage.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/frontmatter-service.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/graph-lifecycle-service.test.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main wholesale over the kept shim; green.
+components	components/okf-server/__tests__/graph-retract-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/head-suite-context-bind.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/head-suite-context-generation.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/head-suite-context-run.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/head-suite-generation-failure.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/head-suite-positive-pivots.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/head-suite-service.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/head-suite-sibling-bind.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/head-test-service.env-knobs.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/head-test-service.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/health.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/import-links-integration.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/in-container-scripts-paths.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged = main + census fix: the dissolved-shim self-test names nothing in the component tree (the shims live again in the merged tree, so the old query-service/never-a-module probe is moot).
+components	components/okf-server/__tests__/ingest-delete-cascade.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/ingest-service.test.js	both touched, merged = PRD side (main intent carried elsewhere/subsumed)	REVIEWED	Merged = PRD wholesale: the suite binds the shim seams and the merged ingest pipeline keeps the PRD per-concept contract; the bundle-zip POST now runs through the wired docRepoClient (127/60 green with ingest-worker).
+components	components/okf-server/__tests__/ingest-worker.test.js	both touched, merged = PRD side (main intent carried elsewhere/subsumed)	REVIEWED	Merged = PRD wholesale + the 2-arg settle call site (see the worker row). Green: 127 tests.
+components	components/okf-server/__tests__/injection-sanitizer.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/internal-controller.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/lifecycle-service.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/llm-curation-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/llm-url.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/llm-window-discovery.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/model-config-controller-surface.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/model-config-routes.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/model-config-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/okf-vocabulary.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/parser-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/pii-accept-all.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/pii-acknowledge.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/pii-bulk.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/pii-concept-rescan.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = PRD wholesale + one assertion fix: the merged sweep passes a second argument to the rescan dependency, so the toHaveBeenCalledWith gains expect.anything().
+components	components/okf-server/__tests__/pii-remediation.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/pii-scan-route.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/pii-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/producer-documents.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/ragas-attribution-service.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/ragas-candidate-pool.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/ragas-suite-context-generation.test.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged carries main’s change plus the merged-tree facts the gate/census must name (kept shims, new edges, moved helpers).
+components	components/okf-server/__tests__/ragas-suite-context-run.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/ragas-suite-service.test.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = PRD wholesale: binds the shim seams; the merged ragas domain keeps PRD’s lease-liveness contract.
+components	components/okf-server/__tests__/ragas-venue-seed-docs.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/repos-routes.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/repository-controller-surface.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = main wholesale: the controller surface of the merged (main) repository controller shape.
+components	components/okf-server/__tests__/repository-service.frontmatter-history.test.js	CONFLICT-RESOLVED	REVIEWED	Merged union: PRD’s frontmatter-history block merged into the shared update() flow (main’s ledger append runs beside it).
+components	components/okf-server/__tests__/repository-service.history-keys.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/__tests__/repository-service.lean-getbyid.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/repository-service.test.js	both touched, merged = union of both sides	REVIEWED	Merged = main wholesale + one determinism fix in the test’s ledger-read mock: same-millisecond rows tie on applied_at (nowIso() reads the real clock, not the spied Date.now), and the plain stable sort answered "recent first" with the OLDEST row of the tie. Ties now break by insertion index under the sort’s direction flag. Pre-existing timing flake (main passes only when updates span >1ms of wall clock).
+components	components/okf-server/__tests__/repository-service.update.test.js	CONFLICT-RESOLVED	REVIEWED	Merged union: update() behaviour tests over the merged domain (main’s ledger + PRD’s history/self-heal carried).
+components	components/okf-server/__tests__/require-scope.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/retrieval-config-routes.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/retrieval-config-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/scope-wildcard-level.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = main wholesale: the scope-wildcard levels of the ONE authority (scope-authz), unchanged by PRD.
+components	components/okf-server/__tests__/service-token.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/slug.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/studio-draft-service.test.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = PRD wholesale over the kept shim; green.
+components	components/okf-server/__tests__/topic-link-authoring-service.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = main wholesale behaviour over the PRD-kept shim seams; green on the merged tree.
+components	components/okf-server/__tests__/type-inference-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/validation-service.test.js	CONFLICT-RESOLVED	REVIEWED	Merged = main wholesale, awaitified: the merged validation domain reads through an injected getDb (async), so the suite’s fake store grew async reads.
+components	components/okf-server/__tests__/version-service.test.js	main-only delta, merged carries main		
+components	components/okf-server/__tests__/vllm-model-cache.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/package-lock.json	main-only delta, merged carries main		
+components	components/okf-server/package.json	main-only delta, merged carries main		
+components	components/okf-server/scripts/republish-with-tags.js	both touched, merged = union of both sides	REVIEWED	Merged union.
+components	components/okf-server/services/access-control-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/adaptive-llm-call.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/arango-errors.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/audit-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/authz-resolver-service.js	main-only delta, merged carries main		
+components	components/okf-server/services/backing-file-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/bundle-export-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/concept-ceiling.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/concept-meta-service.js	CONFLICT-RESOLVED	REVIEWED	Conflict (main dissolved, PRD kept). Merged = PRD’s shim (live wiring; its suite mocks this seam), delegating to the merged src/domain/concept-meta.
+components	components/okf-server/services/conformance-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/converters/csvSheetConverter.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/converters/csvTopicsService.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/crawl-conversion-service.js	CONFLICT-RESOLVED	REVIEWED	Conflict (main dissolved, PRD kept). Merged = PRD’s shim + the merged runtime (releaseSweep/heldRuns added to src/domain/crawl-conversion/runtime.js).
+components	components/okf-server/services/doc-repo-client.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/edge-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/frontmatter-service.js	CONFLICT-RESOLVED	REVIEWED	Conflict (main dissolved, PRD kept). Merged = PRD’s shim, delegating to the merged src/domain/frontmatter (PRD’s verbatim-body stringify).
+components	components/okf-server/services/graph-lifecycle-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/graph-retract-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/ingest-service.js	CONFLICT-RESOLVED	REVIEWED	Conflict (main dissolved, PRD kept). Merged = PRD’s shim + the merged domain’s dep names: docRepoClient wired from src/adapters/doc-repo/client (main’s adapter) with the shim’s authedAxios+config. Without it the bundle-zip POST was silently swallowed (caught as bundle_storage_error).
+components	components/okf-server/services/lifecycle-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/llm-curation-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/model-config-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/parser-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/pii-service.js	CONFLICT-RESOLVED	REVIEWED	Conflict (main dissolved, PRD kept). Merged = PRD’s shim + runLease host-lib injection (PRD #2482) to the merged PII domain/store.
+components	components/okf-server/services/pii/pii-client.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/repository-service.js	CONFLICT-RESOLVED	REVIEWED	Conflict (main dissolved, PRD kept). Merged = PRD’s shim + the lifecycle-store bridge + deleteGraceHours getter wiring the merged domain expects (#2901).
+components	components/okf-server/services/retrieval-config-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/safe-frontmatter.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/scope-authz-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/service-token.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/type-inference-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/version-service.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/services/vllm-model-cache.js	main deleted the file (dissolution), merged keeps the PRD side	REVIEWED	Main deleted this path in the dissolution (#2711); the merged tree keeps the PRD side as live wiring — its suite binds this seam and the merged src/domain it delegates to carries main’s fixes.
+components	components/okf-server/src/CLAUDE.md	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/CLAUDE.md	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/README.md	main-only delta: deleted on main, merged deletes it	REVIEWED	Carries main. No PRD change since base.
+components	components/okf-server/src/adapters/arangodb/absence.js	both touched, merged = union of both sides	REVIEWED	Merged union: the unified absence helper both sides evolved; fetchDocOrNull is the shared vocabulary.
+components	components/okf-server/src/adapters/arangodb/backing-file-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (conflict was the ports/header text); behaviour unchanged.
+components	components/okf-server/src/adapters/arangodb/concept-meta-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/arangodb/concept-rename-store.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main side (PRD’s touch was the same header lines; no behavioural delta).
+components	components/okf-server/src/adapters/arangodb/crawl-conversion-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = PRD’s 11-member PORT_MEMBERS (the conversion run-lease members, PRD #2482) over main’s store body.
+components	components/okf-server/src/adapters/arangodb/edge-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (header/comment conflict).
+components	components/okf-server/src/adapters/arangodb/evaluation-context-store.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/adapters/arangodb/frontmatter-store.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s store body + the ELIGIBLE_ROW leaf-constant import (main #2998) + sampleConceptBodies in the composed AQL (PRD).
+components	components/okf-server/src/adapters/arangodb/graph-lifecycle-store.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main side (PRD’s touch was the same header lines; no behavioural delta).
+components	components/okf-server/src/adapters/arangodb/graph-retract-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side after duplicate-import dedupe (both sides added the same PORT_MEMBERS import).
+components	components/okf-server/src/adapters/arangodb/head-suite-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/arangodb/head-test-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/arangodb/ingest-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/arangodb/lifecycle-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/arangodb/llm-curation-store.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged = main + the ELIGIBLE_ROW leaf import composed into the AQL via backtick templates (validated by the fakeDb route test: single quotes would interpolate nothing).
+components	components/okf-server/src/adapters/arangodb/pii-ack-currency.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/arangodb/producer-documents-store.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/adapters/arangodb/ragas-store.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged = main + "liveness" added to the runningRuns/runningExplains KEEP lists (PRD’s lease-freshness sweep reads it).
+components	components/okf-server/src/adapters/arangodb/repository-store.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s store + PRD’s deps-assert posture (no runtime index assert, #2457); ledger read/write members intact (verified by the #2335 suites).
+components	components/okf-server/src/adapters/arangodb/retrieval-config-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side after duplicate-import dedupe.
+components	components/okf-server/src/adapters/arangodb/studio-draft-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/arangodb/validation-store.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged = main + the ELIGIBLE_ROW leaf import composed into the AQL (backtick templates).
+components	components/okf-server/src/adapters/arangodb/version-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (header conflict).
+components	components/okf-server/src/adapters/crawl/source-stream.js	CONFLICT-RESOLVED	REVIEWED	add/add conflict: both sides authored the file (main moved it from services/, PRD authored the stream adapter). Merged = PRD’s richer doc header; the STREAM_MEMBERS export alias keeps both vocabularies.
+components	components/okf-server/src/adapters/csv/sheet-converter.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/doc-repo/client.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/adapters/http/fetch-client.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/http/tei-embed.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/http/token-transport.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side: the token-mint rename (main intent).
+components	components/okf-server/src/adapters/pii/client.js	main-only delta, merged carries main		
+components	components/okf-server/src/adapters/xlsx/sheet-converter.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/CLAUDE.md	main-only delta, merged carries main		
+components	components/okf-server/src/domain/README.md	main-only delta: deleted on main, merged deletes it	REVIEWED	Carries main. No PRD change since base.
+components	components/okf-server/src/domain/arango-errors.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/backing-file/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment conflict).
+components	components/okf-server/src/domain/bundle-export/service.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/concept-ceiling/budget-mirror.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/concept-ceiling/service.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/concept-meta/service.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/domain/concept-rename/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side after duplicate PORT_MEMBERS-import dedupe.
+components	components/okf-server/src/domain/converters/tableConcepts.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/crawl-conversion/runtime.js	main-only delta, merged = main + merged-tree facts	REVIEWED	Merged = main + releaseSweep() (#2520 latch reset) and heldRuns() ([...live.keys()]) exports the merged composition’s crawl factory injects.
+components	components/okf-server/src/domain/crawl-conversion/service.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s dissolved body + PRD’s two regions (#2482 terminal-state contract); runtime grew releaseSweep (#2520) and heldRuns() for the composition’s crawl-factory deps.
+components	components/okf-server/src/domain/csv-topics/service.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/edge/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side after duplicate-import dedupe.
+components	components/okf-server/src/domain/evaluation-context/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = PRD side (the context service as PRD evolved it; main touched the same header lines).
+components	components/okf-server/src/domain/frontmatter/service.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s body + PRD’s verbatim-body safe stringify (CVE-2026-78847 never-parse contract).
+components	components/okf-server/src/domain/graph-lifecycle/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side after duplicate-import dedupe.
+components	components/okf-server/src/domain/graph-retract/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side after duplicate-import dedupe.
+components	components/okf-server/src/domain/head-suite/service.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s store-mediated reads + PRD’s lease liveness (leaseStamp/isLeaseFresh stamps; heartbeat via the injected getDb + runLease host lib, PRD #2482).
+components	components/okf-server/src/domain/head-test/service.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/ingest/service.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s dissolved body + PRD’s crawlHelpers vocabulary (durable close, foreign-close warn, zip-run registry) + docRepoClient dep (the bundle-zip store POST).
+components	components/okf-server/src/domain/keycloak-access/service.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/domain/lifecycle/service.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s assertPort/store-mediated state machine + PRD’s publish-budget block. The settle signature stays main’s (repo, actor) — the worker call site moved to it.
+components	components/okf-server/src/domain/llm-curation/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side; the ELIGIBLE_ROW leaf moved to the two stores that read it (per main #2998), so the domain drops its import.
+components	components/okf-server/src/domain/model-config/llm-window-service.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/domain/model-config/service.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/pii/service.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/domain/port-check.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/producer-documents/content-claims.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/producer-documents/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side + probeConnection member (main’s port surface).
+components	components/okf-server/src/domain/ragas/attribution.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/ragas/suite.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s store methods (runningRuns/runningExplains/fetchDoc/replaceDoc with the liveness KEEP list) + PRD’s lease liveness stamps and freshness checks; the heartbeats run through the injected getDb + runLease host lib.
+components	components/okf-server/src/domain/repository/service.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/domain/retrieval-config/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side after duplicate-import dedupe.
+components	components/okf-server/src/domain/service-token/client.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (token-mint rename).
+components	components/okf-server/src/domain/studio-draft/service.js	main-only delta, merged carries main		
+components	components/okf-server/src/domain/validation/service.js	CONFLICT-RESOLVED	REVIEWED	Merged union: ELIGIBLE_ROW + assertPort imports, the {store, getDb} dep signature (main’s store reads + PRD’s getDb probe), async report reads.
+components	components/okf-server/src/domain/version/service.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (header conflict).
+components	components/okf-server/src/host/CLAUDE.md	main-only delta, merged carries main		
+components	components/okf-server/src/host/README.md	main-only delta: deleted on main, merged deletes it	REVIEWED	Carries main. No PRD change since base.
+components	components/okf-server/src/host/composition.js	CONFLICT-RESOLVED	REVIEWED	THE central resolution (Stack M): main’s composition root, with the PRD wiring grafted where the merged domain/shims need it — runLease injections (pii/ragas/crawl factories), getDb thunks (validation/ragas/head-suite), healStrandedConversions + crawl-helper delegations, job-registry requires repointed to src/host/jobs/. Full notes in the audit md.
+components	components/okf-server/src/host/http/controllers/access-controller.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/host/http/controllers/ceiling-controller.js	main-only delta, merged carries main		
+components	components/okf-server/src/host/http/controllers/internal-controller.js	main-only delta, merged carries main		
+components	components/okf-server/src/host/http/controllers/model-config-controller.js	main-only delta, merged carries main		
+components	components/okf-server/src/host/http/controllers/retrieval-config-controller.js	main-only delta, merged carries main		
+components	components/okf-server/src/host/http/middleware/require-scope.js	main-only delta, merged carries main		
+components	components/okf-server/src/host/http/routers/okf-routes.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/host/http/validators/repository-validator.js	main-only delta, merged carries main		
+components	components/okf-server/src/host/main.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/host/workers/ingestWorker.js	both touched, merged = union of both sides	REVIEWED	Merged = PRD wholesale + ONE call-site fix: _settleIngest moves to main’s 2-arg store-mediated signature (repo, actor) — the PRD file called the monolith 3-arg (db, repo, opts), which main’s domain silently misread (the settle no-opped, the wedge test caught it).
+components	components/okf-server/src/ports/CLAUDE.md	main-only delta, merged carries main		
+components	components/okf-server/src/ports/README.md	main-only delta: deleted on main, merged deletes it	REVIEWED	Carries main. No PRD change since base.
+components	components/okf-server/src/ports/backing-file-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/concept-meta-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/concept-rename-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/crawl-conversion-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = PRD side: the 11-member PORT_MEMBERS carrying the conversion run-lease contract (PRD #2482).
+components	components/okf-server/src/ports/crawl-source-stream.js	CONFLICT-RESOLVED	REVIEWED	Merged = PRD side of the add/add (richer doc text; identical member list).
+components	components/okf-server/src/ports/edge-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/evaluation-context-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/frontmatter-store.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+components	components/okf-server/src/ports/graph-lifecycle-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/graph-retract-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/head-suite-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/head-test-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/http-client.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/ingest-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/lifecycle-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/llm-curation-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/producer-documents-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side + probeConnection in PORT_MEMBERS.
+components	components/okf-server/src/ports/ragas-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/repository-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main’s PORT_MEMBERS only (the DEPS_MEMBERS export was dropped: the merged repository-store adapter takes the PRD posture of no runtime deps assert, #2457).
+components	components/okf-server/src/ports/retrieval-config-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+components	components/okf-server/src/ports/studio-draft-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/tei-embed.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/text-embed.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/token-mint.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/validation-store.js	main-only delta, merged carries main		
+components	components/okf-server/src/ports/version-store.js	CONFLICT-RESOLVED	REVIEWED	Merged = main side (comment-only conflict).
+data	data/okf/smoke-test/ragas-venue-seed-docs.js	main-only delta, merged carries main		
+data	data/okf/smoke-test/run-smoke-building-gate.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+data	data/okf/smoke-test/run-smoke-ceiling.js	main-only delta, merged carries main		
+data	data/okf/smoke-test/run-smoke-chat-sources.mjs	main-only delta, merged carries main		
+data	data/okf/smoke-test/run-smoke-happy.js	CONFLICT-RESOLVED	REVIEWED	Merged union: main’s harness updates + PRD’s composition-getter reads the merged composition still serves.
+data	data/okf/smoke-test/run-smoke-lifecycle.js	main-only delta, merged carries main		
+data	data/okf/smoke-test/run-smoke-mobile-contract.js	main-only delta, merged carries main		
+data	data/okf/smoke-test/run-smoke-split.js	main-only delta, merged carries main		
+data	data/okf/smoke-test/run-smoke.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ changes (details in the audit md).
+data	data/okf/smoke-test/seed-ragas-venue-docs.js	main-only delta, merged carries main		
+docs	docs/adr/okf-025-authz-resolver.md	main-only delta, merged carries main		
+docs	docs/rocm-venue-okf-runbook.md	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ doc deltas.
+docs	docs/superpowers/specs/2026-12-14-okf-server-hexagonal-design.md	main-only delta, merged carries main		
+scripts	scripts/okf-testing-lab/README.md	CONFLICT-RESOLVED	REVIEWED	Merged union of both sides’ doc edits (path spellings, run instructions).
+scripts	scripts/okf-testing-lab/ragas-abstention-backfill.js	CONFLICT-RESOLVED	REVIEWED	DELETED in the merged resolution: the PRD branch deleted this scratch backfill script (purge); main’s delta only repointed two comments inside it. Keeping the deletion carries the intent of both sides (main’s comments pointed at paths that no longer exist in the merged tree).
+scripts	scripts/okf-testing-lab/ragas-product-rescore.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main side: main’s harness update subsumes PRD’s comment-level touch.
+scripts	scripts/okf-testing-lab/ragas-regenerate-entry.js	CONFLICT-RESOLVED	REVIEWED	Merged union of both sides’ edits; green under tests/okf-smoke-routes + in-container-scripts-paths.
+scripts	scripts/okf-testing-lab/ragas-regenerate-reference.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main side: main’s harness update subsumes PRD’s touch.
+scripts	scripts/okf-testing-lab/trigger-explain.js	both touched, merged = main side (PRD intent carried elsewhere/subsumed)	REVIEWED	Merged = main side: main’s harness update subsumes PRD’s touch.
+tests	tests/config-validator/__tests__/config-validation.test.js	both touched, merged = union of both sides	REVIEWED	Merged union of both sides’ validation additions.

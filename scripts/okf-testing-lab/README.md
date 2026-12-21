@@ -31,7 +31,23 @@ out of the repo. The 19 one-shot probes and incident repairs removed on
 | `run-judge-baseline.js` | Read-only: the recent runs with their judge, row count and per-metric means |
 | `row-peek.js` / `run-peek.js` / `run-results.js` | Read-only Arango views: rows of a run, newest runs of a suite, full summary of one run |
 
-## Drivers (write or re-score)
+**Known fidelity gap (fixed in the 1-8 service, kept here for the
+record):** these probes embed the RAW query without the BGE
+query-instruction prefix. Production chatqna embeds WITH the prefix
+(`Represent this sentence for searching relevant passages: ` —
+`genie-ai-overlay/core/embedding_query_prefix.py`). The Story 1-8
+`head-test-service.js` applies the prefix; numbers from these scripts
+are therefore not byte-faithful to production routing.
+
+The productized version of these experiments lives in
+`components/okf-server/src/domain/head-test/service.js`
+(POST `/api/okf/repos/:id/routing-test`).
+
+## Story 8-6 — RAGAS benchmarking lab
+
+Added for the RAGAS benchmarking work (2026-10). The scripts above are
+**read-only probes of the local build**; the ones below either read Arango
+directly, drive a live benchmark, or repair stored state.
 
 | Script | What it does |
 |---|---|

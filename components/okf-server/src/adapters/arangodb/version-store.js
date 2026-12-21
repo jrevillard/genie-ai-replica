@@ -9,8 +9,7 @@
 
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/version-store');
-const { isArangoNotFound, isArangoUniqueViolation } = require('./absence');
-const { repoDocOrNull } = require('./repo-doc');
+const { isArangoNotFound, isArangoUniqueViolation, fetchDocOrNull } = require('./absence');
 
 const VERSIONS = 'okf_versions';
 const REPOS = 'okf_repositories';
@@ -19,7 +18,8 @@ const META = 'okf_concepts_meta';
 function createVersionStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
-      return repoDocOrNull(getDb, REPOS, repoId);
+      const db = await getDb();
+      return fetchDocOrNull(db, REPOS, repoId);
     },
 
     async fetchCurrentFingerprintRows(repoId) {
@@ -35,12 +35,7 @@ function createVersionStore({ getDb }) {
 
     async fetchManifest(key) {
       const db = await getDb();
-      try {
-        return await db.collection(VERSIONS).document(key);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return fetchDocOrNull(db, VERSIONS, key);
     },
 
     async hasPendingBundles(repoId) {

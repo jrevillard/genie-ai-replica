@@ -21,14 +21,15 @@ jest.mock('../shared-lib/db-connection-service', () => {
 });
 jest.mock('axios');
 // 8-7 model configs — default: no override (env path, exactly pre-8-7).
-jest.mock('../services/model-config-service', () => ({
-  resolveModelOverride: jest.fn(async () => null)
+jest.mock('../src/domain/model-config/service', () => ({
+  createModelConfigService: () => ({
+    resolveModelOverride: jest.fn(async () => null)
+  })
 }));
 
-const svc = require('../services/frontmatter-service');
-const path = require('path');
+const svc = require('../src/host/composition').frontmatterService;
 const axios = require('axios');
-const modelCache = require('../services/vllm-model-cache');
+const modelCache = require('../src/host/composition').vllmModelCache;
 const { isolateVllmEnv } = require('./vllm-env-helper');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const { updateSchema, TAG_LIMITS } = require('../src/host/http/validators/repository-validator');
@@ -124,7 +125,7 @@ beforeEach(() => {
   axios.get.mockResolvedValue({ data: { data: [{ id: 'test/served-model', max_model_len: 8192 }] } });
   delete process.env.VLLM_LLM_MODEL_ID;
   delete process.env.VLLM_MODEL_ID;
-  require('../services/vllm-model-cache').clearModelCache();
+  require('../src/host/composition').vllmModelCache.clearModelCache();
 });
 
 describe('frontmatterService.suggestTags — forbidden suggestion contract', () => {
@@ -569,7 +570,7 @@ describe('1-8g-m — suggestTags integration', () => {
   });
 
   test('8-7 routing: an ACTIVE okf_tagging model config (openai wire) takes the LLM call', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     seedDb();
     axios.post.mockResolvedValue(vllmResponse(JSON.stringify({ topic: ['x'], forbidden: [], summary: '' })));
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
@@ -596,7 +597,7 @@ describe('1-8g-m — suggestTags integration', () => {
   // SDK-built URL on the same base returned 200. A versioned base keeps its
   // segment; /chat/completions is appended directly.
   test('8-7 routing: a VERSIONED config base (z.ai …/paas/v4) is called at {base}/chat/completions — no /v1 forced', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     seedDb();
     axios.post.mockResolvedValue(vllmResponse(JSON.stringify({ topic: ['x'], forbidden: [], summary: '' })));
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
@@ -763,8 +764,7 @@ describe('teiEmbed credential scoping (#1201) — the deployment bearer never le
     let out;
     jest.isolateModules(() => {
       const axiosFresh = require('axios');
-      // absolute path: the sandbox's relative resolution differs on Windows
-      const service = require(path.join(__dirname, '..', 'services', 'frontmatter-service'));
+      const service = require('../src/host/composition').frontmatterService;
       out = { axios: axiosFresh, service };
     });
     return out;
@@ -906,7 +906,7 @@ describe('vllmChatCompletions — model-id resolution (!631 policy)', () => {
   });
 
   test('a modelless named-config base resolves its OWN served model (the pin never names a foreign endpoint)', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     process.env.VLLM_MODEL_ID = 'pinned/chat-model';
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
       provider: 'openai',
@@ -943,7 +943,7 @@ describe('vllmChatCompletions — model-id resolution (!631 policy)', () => {
   });
 
   test('a modelless named-config base probes with ITS OWN api key', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
       provider: 'openai',
       base_url: 'https://frontier.example/v1',
@@ -1005,7 +1005,7 @@ describe('vllmChatCompletions — model-id resolution (!631 policy)', () => {
   });
 
   test('a modelless named config WITHOUT its own key probes with NO Authorization — the deployment key never leaks', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     process.env.VLLM_API_KEY = 'deployment-secret';
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
       provider: 'openai',
@@ -1030,7 +1030,7 @@ describe('vllmChatCompletions — model-id resolution (!631 policy)', () => {
   });
 
   test('a keyless named config on a FOREIGN base: neither probe nor chat carries the deployment key', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     process.env.VLLM_API_KEY = 'deployment-secret';
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
       provider: 'openai',
@@ -1052,7 +1052,7 @@ describe('vllmChatCompletions — model-id resolution (!631 policy)', () => {
   });
 
   test('a keyless named config on the DEPLOYMENT base keeps the deployment key', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     process.env.VLLM_API_KEY = 'deployment-secret';
     process.env.VLLM_ENDPOINT = 'http://vllm:8000';
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
@@ -1119,7 +1119,7 @@ describe('vllmChatCompletions — model-id resolution (!631 policy)', () => {
   });
 
   it('a named config ON the deployment endpoint, with no model: the deployment PIN applies', async () => {
-    const modelConfig = require('../services/model-config-service');
+    const modelConfig = require('../src/host/composition').modelConfigService;
     process.env.VLLM_MODEL_ID = 'pinned/deployment-model';
     process.env.VLLM_ENDPOINT = 'http://vllm:8000';
     modelConfig.resolveModelOverride.mockResolvedValueOnce({
@@ -1147,7 +1147,7 @@ describe('vllmChatCompletions — model-id resolution (!631 policy)', () => {
 // adaptive client SPIED (the service requires it lazily, so the spy sees
 // every attempt's budgetMs argument).
 describe('withUpstreamRetry phase deadline (#1816) — retries get the REMAINING budget, never a re-grant', () => {
-  const adaptive = require('../services/adaptive-llm-call');
+  const adaptive = require('../src/host/composition').adaptiveLlmCall;
   const TRANSIENT = () =>
     Object.assign(new Error('Request failed with status code 429'), {
       code: 'ERR_BAD_REQUEST',

@@ -58,8 +58,9 @@ function makeDeps(over) {
       auditService: { writeAudit: jest.fn(async () => null) },
       conceptMeta: () => ({ patchConceptFields: jest.fn(), getConceptMeta: jest.fn() }),
       bulkPiiJobs: { create: jest.fn((state) => ({ job_id: 'bp_test', ...state })), get: jest.fn() },
-      authedAxiosGet: jest.fn(async () => ({ data: { data: { base64: Buffer.from('x').toString('base64') } } })),
-      docRepoUrl: () => 'http://docrepo.test',
+      docRepoClient: {
+        fetchFileView: jest.fn(async () => ({ data: { data: { base64: Buffer.from('x').toString('base64') } } }))
+      },
       withSpan,
       logger: fakeLogger(),
       env: process.env,

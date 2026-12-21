@@ -22,7 +22,7 @@ jest.mock('../shared-lib/metrics', () => ({
 }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 
-const { maxConceptDocChars, conceptTooLargeError } = require('../services/concept-ceiling');
+const { maxConceptDocChars, conceptTooLargeError } = require('../src/host/composition').ceiling;
 
 describe('concept-ceiling — the single authority', () => {
   const ORIGINAL = process.env.OKF_MAX_CONCEPT_DOC_CHARS;
@@ -91,15 +91,25 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
         };
       })
     };
-    jest.doMock('../services/concept-meta-service', () => conceptMeta);
-    jest.doMock('../services/parser-service', () => parser);
-    jest.doMock('../services/repository-service', () => ({
-      getById: jest.fn().mockResolvedValue({ repo_id: 'r1', lifecycle_state: 'draft' })
+    jest.doMock('../src/domain/concept-meta/service', () => ({ createConceptMetaService: () => conceptMeta }));
+    jest.doMock('../src/domain/repository/parser', () => ({ createOkfParser: () => parser }));
+    jest.doMock('../src/domain/repository/service', () => ({
+      createRepositoryService: () => ({
+        getById: jest.fn().mockResolvedValue({ repo_id: 'r1', lifecycle_state: 'draft' })
+      })
     }));
-    jest.doMock('../services/pii-service', () => ({
-      scanConcept: jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] })
+    jest.doMock('../src/domain/pii/service', () => {
+      const real = jest.requireActual('../src/domain/pii/service');
+      return {
+        subtractAccepted: real.subtractAccepted,
+        createPiiService: () => ({
+          scanConcept: jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] })
+        })
+      };
+    });
+    jest.doMock('../src/domain/audit/service', () => ({
+      createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
     }));
-    jest.doMock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
 
     const controller = require('../src/host/composition').createRepositoryController();
     patchConcept = controller.patchConcept;
@@ -107,8 +117,8 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
 
   afterEach(() => {
     delete process.env.OKF_MAX_CONCEPT_DOC_CHARS;
-    jest.dontMock('../services/concept-meta-service');
-    jest.dontMock('../services/parser-service');
+    jest.dontMock('../src/domain/concept-meta/service');
+    jest.dontMock('../src/domain/repository/parser');
   });
 
   /** Drive the handler the way the route does: a req, a res, and a next(). */
@@ -230,7 +240,7 @@ describe('the import path — the same refusal, with the import status', () => {
     jest.doMock('../shared-lib/metrics', () => ({
       getMeter: () => ({ counter: () => ({ add: jest.fn() }), createCounter: () => ({ add: jest.fn() }) })
     }));
-    return require('../services/ingest-service');
+    return require('../src/host/composition').ingestService;
   }
 
   test('an UNSPLITTABLE over-ceiling document is refused with the shared code and a 400', () => {

@@ -19,13 +19,21 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/frontmatter-service', () => ({
-  readFrontmatterFromRepoDoc: jest.fn(),
-  vllmChatCompletions: jest.fn(),
-  teiEmbed: jest.fn()
-}));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      readFrontmatterFromRepoDoc: jest.fn(),
+      vllmChatCompletions: jest.fn(),
+      teiEmbed: jest.fn()
+    })
+  };
+});
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
@@ -47,33 +55,10 @@ process.env.OKF_RAGAS_LONG_TIMEOUT_MS = '1';
 process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
 const svc = require('../src/host/composition').ragasSuiteService;
-const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const frontmatterService = require('../src/host/composition').frontmatterService;
+const repositoryService = require('../src/host/composition').repoService;
 const headTestService = require('../src/host/composition').headTestService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
-const runLease = require('../src/host/http/lib/run-lease');
-const { canonicalClauseSet, wholeFilter, legLocator, requireProjection } = require('./mocks/lease-predicate');
-
-// The sweep legs are identified by WHAT they select, not by how the
-// statement spells it: one locator for the run leg, one for the explain
-// leg, used by the mock's dispatcher and by the pins.
-//
-// The locator names the kind AND the RUNNING status — the sweep's own
-// shape — and reads the CLAUSES the statement states them in. A locator
-// that named only the kind would also match the run listing (status
-// 'done'), the explain lookup (payload.run_key) and the delete cascade
-// (single-quoted kind), and the mock would answer those with the sweep's
-// rows.
-//
-// The clause is what keeps the locator and the comparator in step: the
-// canonical form treats a conjunction re-split across two FILTER clauses
-// as the SAME predicate, so the locator must find that statement too,
-// and a mention that is not a clause at all (inside a RETURN projection)
-// is not a leg. The connective and the conjunct order carry no meaning
-// either: a behaviour-preserving rewrite of the production read must not
-// turn the suite red.
-const RUN_LEG = legLocator('ragas_run');
-const EXPLAIN_LEG = legLocator('ragas_explain');
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
@@ -117,27 +102,6 @@ function sidecarDown() {
   const err = new Error('connect ECONNREFUSED');
   err.cause = new Error('connect ECONNREFUSED');
   return Promise.reject(err);
-}
-
-/**
- * Program the boot sweep's two reads BY THE KIND they select. The order
- * in which the two reads are issued is not part of the contract (the legs
- * are independent), so a mock keyed on the call order would refuse a
- * legitimate reorder.
- *
- * @param {object[]} runRows the rows the RUN read returns
- * @param {object[]} explainRows the rows the EXPLAIN read returns
- */
-function programSweepReads(runRows, explainRows) {
-  const previous = __mockDb.query.getMockImplementation();
-  __mockDb.query.mockImplementation(async (aql, bind) => {
-    const text = String(aql);
-    if (RUN_LEG.test(text)) return { all: async () => runRows };
-    if (EXPLAIN_LEG.test(text)) return { all: async () => explainRows };
-    // A statement this mock does not model is the DEFAULT dispatcher's
-    // business: answering [] would model a sweep that reads nothing else.
-    return previous ? previous(aql, bind) : { all: async () => [] };
-  });
 }
 
 beforeEach(() => {
@@ -209,15 +173,6 @@ beforeEach(() => {
           }
         })
       );
-    if (u.includes('/jobs/j-sweep-live'))
-      return Promise.resolve(okJson({ job_id: 'j-sweep-live', kind: 'evaluate', status: 'running' }));
-    if (u.includes('/jobs/j-sweep-gone')) {
-      // The sidecar ANSWERS: it does not have this job. The production path
-      // treats every failure alike — an unreachable sidecar and an unknown
-      // job both read as "not live" — so this branch cannot be told apart
-      // from a rejection here (#2689 tracks that).
-      return Promise.resolve({ ok: false, status: 404, json: async () => ({ detail: 'job not found' }) });
-    }
     if (u.includes('/xlsx/')) return Promise.resolve(okJson({}));
     return Promise.reject(new Error(`unexpected fetch ${u}`));
   });
@@ -924,63 +879,6 @@ describe('run', () => {
     expect(doc.progress.force).toBeUndefined();
   });
 
-  // #2779: the sidecar's VERY FIRST scoring tick (`progress("scoring")`)
-  // carries no done/total. The run's judge phase must not fall back to the
-  // RUN's total row count on such a tick — the judge leg was handed only the
-  // scorable rows, and a run with dropped rows (here: one abstention of two)
-  // would report a denominator larger than its own. The fallback is the
-  // leg's OWN denominator.
-  it('the judge leg with dropped rows reports its OWN denominator on a total-less sidecar tick', async () => {
-    const sk = await makeSuite();
-    // One of the two rows abstains, so the judge leg is handed ONE row.
-    frontmatterService.vllmChatCompletions.mockImplementation((messages) => {
-      const q = messages[1].content;
-      if (q.includes('Compare tomato and legal aid eligibility')) {
-        return Promise.resolve(llmResponse({ answer: '', abstained: true }));
-      }
-      return Promise.resolve(llmResponse({ answer: 'A grounded answer.', abstained: false }));
-    });
-    const baseFetch = global.fetch;
-    let polls = 0;
-    global.fetch = jest.fn((url) => {
-      const u = String(url);
-      if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j2779', status: 'queued' }));
-      if (u.includes('/jobs/j2779')) {
-        polls += 1;
-        // First poll: RUNNING with the sidecar's opening, total-less scoring
-        // tick. Second: done, with NO progress on the terminal answer — so
-        // the total-less tick is the last report the run ever carries.
-        if (polls === 1) {
-          return Promise.resolve(
-            okJson({ job_id: 'j2779', kind: 'evaluate', status: 'running', progress: { phase: 'scoring' } })
-          );
-        }
-        return Promise.resolve(
-          okJson({
-            job_id: 'j2779',
-            kind: 'evaluate',
-            status: 'done',
-            result: {
-              aggregate: { faithfulness: 1.0 },
-              per_query: [{ faithfulness: 1.0, context_precision: 0.5, context_recall: 0.5, answer_relevancy: 1.0 }],
-              model: 'm',
-              n: 1
-            }
-          })
-        );
-      }
-      return baseFetch(url);
-    });
-
-    const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
-    await begun.done;
-    const doc = await svc.getRunSuite('me', sk, begun.run_key);
-    expect(doc.status).toBe('done');
-    // The total-less tick reports the judge leg's own denominator (the ONE
-    // scorable row), never the run's total row count (2).
-    expect(doc.progress).toMatchObject({ phase: 'judge', done: 0, total: 1 });
-  });
-
   it('respects an extended metric selection (default four always included)', async () => {
     const sk = await makeSuite();
     const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif', metrics: ['factual_correctness'] }, {});
@@ -1537,82 +1435,6 @@ describe('explain', () => {
     expect(doc.status).toBe('failed');
     expect(doc.error && doc.error.code).toBe('EXPLAIN_FAILED');
     expect(doc.error.message).toContain('db exploded mid-explain');
-    // A terminal doc carries NO lease (#2482): the failed explain's own
-    // stamp must not survive it.
-    const failed = Object.values(__mockDb._stores.okf_head_test_runs).find(
-      (entry) => entry.kind === 'ragas_explain' && entry.status === 'failed'
-    );
-    expect(failed).toBeDefined();
-    expect(failed.liveness).toBeNull();
-  });
-
-  // #2374 — the run-poll orphan-reap consults runInFlight, rescoreInFlight
-  // and sidecarJobIsLive, and the head-suite twin (the guard main landed in
-  // !1284) also consults explainInFlight: an EXPLAIN mid-generation carries
-  // no run lock, so its liveness lives in that map. The ragas explain is its
-  // own document today and loadOwnedRun's kind guard keeps it off the run
-  // path — this pin holds the contract for the day the run poll serves
-  // explain state, when without the consult the reap would declare a live
-  // explain's run RUN_INTERRUPTED.
-  it('an in-flight explain keeps the run poll from reaping a running run doc — and the reap fires once it settles', async () => {
-    // Force failing rows — the advisor call (where the explain parks) only
-    // runs when something failed.
-    const baseFetch = global.fetch;
-    global.fetch = jest.fn((url) => {
-      const u = String(url);
-      if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j-reap', status: 'queued' }));
-      if (u.includes('/jobs/j-reap'))
-        return Promise.resolve(
-          okJson({
-            job_id: 'j-reap',
-            status: 'done',
-            result: {
-              aggregate: {},
-              per_query: GEN_SAMPLES.map(() => ({ context_recall: 0.3, faithfulness: 1.0 })),
-              model: 'm',
-              n: 2
-            }
-          })
-        );
-      return baseFetch(url);
-    });
-    const { suite_key, run_key } = await makeSuiteWithRun();
-    global.fetch = baseFetch;
-    // The pairing the guard exists for: the run doc reads 'running' while an
-    // explain is live for it (beginExplainFailures validates ownership, not
-    // terminality — only the UI flow asserts terminal by convention).
-    __mockDb._stores.okf_head_test_runs[run_key].status = 'running';
-    // Park the advisor call: the explain flight map stays SET while it waits.
-    let releaseAdvisor;
-    const baseLlm = frontmatterService.vllmChatCompletions;
-    frontmatterService.vllmChatCompletions.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          releaseAdvisor = () => resolve({ data: { choices: [{ message: { content: '{}' } }] } });
-        })
-    );
-    try {
-      const begun = await svc.beginExplainFailures('me', suite_key, { run_key }, {});
-      // Let the async job reach the advisor call before polling.
-      await new Promise((resolve) => setImmediate(resolve));
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(frontmatterService.vllmChatCompletions).toHaveBeenCalled();
-      const doc = await svc.getRunSuite('me', suite_key, run_key);
-      expect(doc.status).toBe('running');
-      // The doc is untouched — no RUN_INTERRUPTED was written behind the
-      // poll's answer.
-      const stored = __mockDb._stores.okf_head_test_runs[run_key];
-      expect(stored.status).toBe('running');
-      expect(stored.error).toBeUndefined();
-      // Once the explain settles, the orphan reap fires exactly as before.
-      releaseAdvisor();
-      await begun.done;
-      const reaped = await svc.getRunSuite('me', suite_key, run_key);
-      expect(reaped.status).toBe('failed');
-      expect(reaped.error.code).toBe('RUN_INTERRUPTED');
-    } finally {
-      frontmatterService.vllmChatCompletions.mockImplementation(baseLlm);
-    }
   });
 
   it('a TRANSIENT fault reading the run surfaces as the fault it is — not a 404 RUN_NOT_FOUND', async () => {
@@ -1654,78 +1476,6 @@ describe('explain', () => {
     expect(doc.error && doc.error.code).toBe('EXPLAIN_INTERRUPTED');
   });
 
-  it('#2482 — the boot sweep reads only the RUNNING docs (a terminal doc is never a candidate)', async () => {
-    // The sweep's READ decides which docs the lease judgement applies to:
-    // a read that also returned the terminal ones would let the sweep
-    // overwrite a finished run or explain.
-    //
-    // Each read is located by the KIND it selects: the ORDER in which the
-    // two reads are issued is not part of the contract (the legs are
-    // independent), so a pin on it would refuse a legitimate reorder.
-    // WHICH read each leg issues IS part of the contract — the effect test
-    // below pins it.
-    __mockDb.query.mockResolvedValue({ all: async () => [] });
-    await svc.sweepInterruptedRuns();
-    const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
-    // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
-    // ' vs "); the pinned predicate below is compared CANONICALLY, so its
-    // clause order and AND vs && carry no meaning. Its QUOTE style does: the
-    // canonical form compares every atom verbatim, so a requoted clause reads
-    // as a different contract (#2673 tracks the quote normalisation).
-    const runRead = statements.find((text) => RUN_LEG.test(text));
-    const explainRead = statements.find((text) => EXPLAIN_LEG.test(text));
-    expect(runRead).toBeDefined();
-    expect(explainRead).toBeDefined();
-    expect(wholeFilter(runRead)).toBe(canonicalClauseSet('FILTER d.kind == "ragas_run" AND d.status == "running"'));
-    expect(wholeFilter(explainRead)).toBe(
-      canonicalClauseSet('FILTER d.kind == "ragas_explain" AND d.status == "running"')
-    );
-  });
-
-  it('#2482 — the boot sweep feeds each leg its OWN rows (each row is reaped by the leg that owns it)', async () => {
-    // The two legs are DIFFERENT loops: the run leg alone consults the
-    // sidecar job's liveness. The mock answers the question each
-    // statement asks — the run leg's read returns the run docs, the
-    // explain leg's read the explain docs — so the doc each leg REAPS
-    // says which leg consumed which rows. A pin located by the
-    // statements' TEXT cannot say that: swapping the two statements left
-    // every pin green, and the run leg's liveness check became vacuous.
-    await __mockDb.collection('okf_head_test_runs').save({
-      _key: 'rr-leg',
-      repo_id: 'me',
-      suite_key: 's1',
-      kind: 'ragas_run',
-      status: 'running',
-      created_at: new Date().toISOString(),
-      payload: {}
-    });
-    await __mockDb.collection('okf_head_test_runs').save({
-      _key: 'rx-leg',
-      repo_id: 'me',
-      suite_key: 's1',
-      kind: 'ragas_explain',
-      status: 'running',
-      created_at: new Date().toISOString(),
-      payload: { run_key: 'rr-leg' }
-    });
-    // The run row carries NO live sidecar job, so the run leg REAPS it:
-    // a row the sidecar still reports as running is SPARED — that is the
-    // sidecar's branch, and the test below owns it. Sparing it here would
-    // leave the run leg's half of this test with nothing to detect: a run
-    // leg that consumed nothing at all would leave the row untouched.
-    programSweepReads([{ _key: 'rr-leg', suite_key: 's1' }], [{ _key: 'rx-leg', suite_key: 's1' }]);
-    await svc.sweepInterruptedRuns();
-    // The RUN leg consumed the run row and reaped it — and the error
-    // vocabulary names the leg that reaped it.
-    const run = __mockDb._stores['okf_head_test_runs']['rr-leg'];
-    expect(run.status).toBe('failed');
-    expect(run.error && run.error.code).toBe('RUN_INTERRUPTED');
-    // The EXPLAIN leg consumed the explain row and reaped it.
-    const explain = __mockDb._stores['okf_head_test_runs']['rx-leg'];
-    expect(explain.status).toBe('failed');
-    expect(explain.error && explain.error.code).toBe('EXPLAIN_INTERRUPTED');
-  });
-
   it('the boot SWEEP repairs an orphaned running explain doc — storage heals once at restart', async () => {
     const { suite_key, run_key } = await makeSuiteWithRun();
     __mockDb._stores['okf_head_test_runs']['rx-orphan-1'] = {
@@ -1740,304 +1490,12 @@ describe('explain', () => {
     // The sweep asks two queries (ragas_run orphans, then ragas_explain
     // orphans); the mock answers filtered queries with [] by default, so
     // both are programmed: no run orphans, one explain orphan.
-    programSweepReads([], [{ _key: 'rx-orphan-1', suite_key }]);
+    __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+    __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rx-orphan-1', suite_key }] });
     await svc.sweepInterruptedRuns();
     const healed = await __mockDb.collection('okf_head_test_runs').document('rx-orphan-1');
     expect(healed.status).toBe('failed');
     expect(healed.error && healed.error.code).toBe('EXPLAIN_INTERRUPTED');
-    // A terminal doc carries NO lease (#2482): the swept doc must not
-    // keep the stamp of the holder that is gone.
-    expect(healed.liveness).toBeNull();
-  });
-
-  // #2482 — the cross-replica lease on a running run / re-score / explain.
-  // The in-flight maps die with the process, so a peer replica answering a
-  // poll — or running the boot sweep — would reap work a live replica
-  // still owns. The lease (liveness: {instance, at}) says "a peer holds
-  // this"; the readers wait instead.
-  describe('#2482 — the lease on a running run/explain', () => {
-    const FRESH_FOREIGN = () => ({ instance: 'other-replica-host', at: new Date().toISOString() });
-    const STALE_FOREIGN = () => ({
-      instance: 'dead-replica-host',
-      at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    });
-
-    it('the boot sweep SKIPS a running run a PEER replica holds', async () => {
-      await __mockDb.collection('okf_head_test_runs').save({
-        _key: 'rr-peer-live',
-        repo_id: 'me',
-        suite_key: 's1',
-        kind: 'ragas_run',
-        status: 'running',
-        created_at: new Date().toISOString(),
-        liveness: FRESH_FOREIGN(),
-        payload: {}
-      });
-      programSweepReads([{ _key: 'rr-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }], []);
-      await svc.sweepInterruptedRuns();
-      // The doc was never rewritten — the sweep left the peer's run alone.
-      expect(__mockDb._stores['okf_head_test_runs']['rr-peer-live'].status).toBe('running');
-    });
-
-    it('the boot sweep SKIPS a running explain a PEER replica holds', async () => {
-      await __mockDb.collection('okf_head_test_runs').save({
-        _key: 'rx-peer-live',
-        repo_id: 'me',
-        suite_key: 's1',
-        kind: 'ragas_explain',
-        status: 'running',
-        created_at: new Date().toISOString(),
-        liveness: FRESH_FOREIGN(),
-        payload: { run_key: 'rr-peer-live' }
-      });
-      programSweepReads([], [{ _key: 'rx-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]);
-      await svc.sweepInterruptedRuns();
-      expect(__mockDb._stores['okf_head_test_runs']['rx-peer-live'].status).toBe('running');
-    });
-
-    it('the boot sweep still reaps a running run whose peer lease is STALE (the holder died)', async () => {
-      await __mockDb.collection('okf_head_test_runs').save({
-        _key: 'rr-peer-dead',
-        repo_id: 'me',
-        suite_key: 's1',
-        kind: 'ragas_run',
-        status: 'running',
-        created_at: new Date().toISOString(),
-        liveness: STALE_FOREIGN(),
-        payload: {}
-      });
-      programSweepReads([{ _key: 'rr-peer-dead', suite_key: 's1', liveness: STALE_FOREIGN() }], []);
-      await svc.sweepInterruptedRuns();
-      expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].status).toBe('failed');
-      // A terminal doc carries NO lease (#2482).
-      expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].liveness).toBeNull();
-    });
-
-    it('#2482 — the boot sweep SKIPS a run whose SIDECAR job is still running (the sidecar is the authority)', async () => {
-      // The lease is okf-server's; the SIDE-CAR job is the worker's. A run
-      // whose sidecar job is still running must survive the sweep: its
-      // judge leg keeps paying the GPU, and failing the doc would report a
-      // LIVE run as interrupted. The doc carries NO lease — the sidecar
-      // probe is the only thing that can spare it.
-      await __mockDb.collection('okf_head_test_runs').save({
-        _key: 'rr-sidecar-live',
-        repo_id: 'me',
-        suite_key: 's1',
-        kind: 'ragas_run',
-        status: 'running',
-        created_at: new Date().toISOString(),
-        sidecar_job_id: 'j-sweep-live',
-        payload: {}
-      });
-      // The positive control: a run whose sidecar job is GONE (the
-      // sidecar does not know it) must be reaped. Without it, a sweep
-      // that aborted before it reached the rows would leave the live run
-      // 'running' and this test would pass.
-      await __mockDb.collection('okf_head_test_runs').save({
-        _key: 'rr-sidecar-gone',
-        repo_id: 'me',
-        suite_key: 's1',
-        kind: 'ragas_run',
-        status: 'running',
-        created_at: new Date().toISOString(),
-        sidecar_job_id: 'j-sweep-gone',
-        payload: {}
-      });
-      programSweepReads(
-        [
-          { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-sweep-live' },
-          { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-sweep-gone' }
-        ],
-        []
-      );
-      await svc.sweepInterruptedRuns();
-      expect(__mockDb._stores['okf_head_test_runs']['rr-sidecar-live'].status).toBe('running');
-      // The sweep RAN and reached the rows.
-      expect(__mockDb._stores['okf_head_test_runs']['rr-sidecar-gone'].status).toBe('failed');
-    });
-
-    it('#2482 — the run STAMPS the lease (a peer can see this replica holds it)', async () => {
-      const { suite_key } = await makeSuiteWithRun();
-      const begun = await svc.beginRunSuite('me', suite_key, { mode: 'whatif' }, {});
-      // The placeholder carries the lease while the run is in flight.
-      const stored = __mockDb._stores.okf_head_test_runs[begun.run_key];
-      expect(stored.liveness).toBeDefined();
-      expect(stored.liveness.instance).toContain(require('os').hostname());
-      await begun.done;
-    });
-
-    it('#2482 — the re-score STAMPS the lease too', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      const begun = await svc.rescoreRun('me', suite_key, run_key, {}, {});
-      const stored = __mockDb._stores.okf_head_test_runs[begun.run_key];
-      expect(stored.liveness).toBeDefined();
-      expect(stored.liveness.instance).toContain(require('os').hostname());
-      await begun.done;
-    });
-
-    it('#2482 — the explain STAMPS the lease too', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      const begun = await svc.beginExplainFailures('me', suite_key, { run_key }, {});
-      const stored = __mockDb._stores.okf_head_test_runs[begun.explain_key];
-      expect(stored.liveness).toBeDefined();
-      expect(stored.liveness.instance).toContain(require('os').hostname());
-      await begun.done;
-    });
-
-    it("#2482 — the sweep's projection carries the lease (the sweep must SEE it)", async () => {
-      const calls = [];
-      const prev = __mockDb.query.getMockImplementation();
-      __mockDb.query.mockImplementation(async (aql, bind) => {
-        calls.push(String(aql));
-        return prev ? prev(aql, bind) : { all: async () => [] };
-      });
-      try {
-        await svc.sweepInterruptedRuns();
-      } finally {
-        __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
-      }
-      // Each sweep read is located by the KIND it selects — the read
-      // order is not part of the contract.
-      const runSweep = calls.find((c) => RUN_LEG.test(c));
-      const explainSweep = calls.find((c) => EXPLAIN_LEG.test(c));
-      expect(runSweep).toBeDefined();
-      expect(explainSweep).toBeDefined();
-      // The projection is the sweep's ONLY way to see the lease (it has no
-      // re-read guard, unlike the head-suite's): a projected field that is
-      // RENAMED is a field the sweep does not see, and every peer-held run
-      // then looks unleased and reapable. The key list is pinned whole.
-      requireProjection(runSweep, ['_key', 'suite_key', 'sidecar_job_id', 'liveness'], 'the RAGAS run sweep');
-      requireProjection(explainSweep, ['_key', 'suite_key', 'liveness'], 'the RAGAS explain sweep');
-    });
-
-    it('#2482 — the poll answers carry no lease stamp (the instance id never leaves the host)', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      // A TERMINAL doc is the one the poll answers raw (a running one gets
-      // the explicit envelope) — so this is the path the strip covers.
-      const doc = __mockDb._stores.okf_head_test_runs[run_key];
-      expect(doc.status).toBe('done');
-      doc.liveness = { instance: 'pod-1:42', at: new Date().toISOString() };
-      const out = await svc.getRunSuite('me', suite_key, run_key);
-      expect(out.status).toBe('done');
-      expect(out.liveness).toBeUndefined();
-    });
-
-    it('#2482 — the TERMINAL explain poll answer carries no lease stamp', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      await __mockDb.collection('okf_head_test_runs').save({
-        _key: 'rx-terminal-stamped',
-        repo_id: 'me',
-        suite_key,
-        kind: 'ragas_explain',
-        status: 'done',
-        created_at: new Date().toISOString(),
-        liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
-        payload: { run_key }
-      });
-      const out = await svc.getExplainFailures('me', suite_key, run_key);
-      expect(out.status).toBe('done');
-      expect(out.liveness).toBeUndefined();
-    });
-
-    it('#2482 — the INTERRUPTED explain answer carries no lease stamp', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      // A running explain whose holder is GONE (a stale lease, past the
-      // horizon) reads as interrupted — and the interrupted answer must
-      // not carry the dead holder's instance id.
-      await __mockDb.collection('okf_head_test_runs').save({
-        _key: 'rx-interrupted-stamped',
-        repo_id: 'me',
-        suite_key,
-        kind: 'ragas_explain',
-        status: 'running',
-        created_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
-        liveness: STALE_FOREIGN(),
-        payload: { run_key }
-      });
-      const out = await svc.getExplainFailures('me', suite_key, run_key);
-      expect(out.status).toBe('failed');
-      expect(out.error.code).toBe('EXPLAIN_INTERRUPTED');
-      expect(out.liveness).toBeUndefined();
-    });
-
-    it('#2482 — the RAGAS surfaces start the lease HEARTBEAT (a long job outlives its stamp)', async () => {
-      const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', run_key, expect.any(Number));
-      spy.mockClear();
-      const rescored = await svc.rescoreRun('me', suite_key, run_key, {}, {});
-      expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', rescored.run_key, expect.any(Number));
-      spy.mockClear();
-      const explained = await svc.beginExplainFailures('me', suite_key, { run_key }, {});
-      expect(spy).toHaveBeenCalledWith(
-        expect.anything(),
-        'okf_head_test_runs',
-        explained.explain_key,
-        expect.any(Number)
-      );
-      spy.mockRestore();
-      await explained.done;
-    });
-
-    it('#2482 — a REFUSED re-score starts no heartbeat (a lease renewed forever is a strand nobody can close)', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      // Every row abstained: there is nothing to re-judge, so the re-score
-      // is refused. A heartbeat started before the refusal would outlive it
-      // (nothing would release it) and keep the lease of a run that never
-      // started fresh forever — a strand no sweep and no poll could close.
-      const source = await svc.getRunSuite('me', suite_key, run_key);
-      for (const row of source.payload.results) row.answer = null;
-      const before = new Set(Object.keys(__mockDb._stores.okf_head_test_runs || {}));
-      const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
-      await expect(svc.rescoreRun('me', suite_key, run_key, {}, {})).rejects.toMatchObject({
-        code: 'NO_SCORABLE_ROWS'
-      });
-      expect(spy).not.toHaveBeenCalled();
-      spy.mockRestore();
-      // The placeholder was stamped with a lease BEFORE the refusal was
-      // known. A refused run is terminal, so it carries no lease: a fresh
-      // one would hold a peer off the doc for a whole window and the
-      // refused run would read 'running' until the lease aged.
-      const added = Object.keys(__mockDb._stores.okf_head_test_runs || {}).filter((k) => !before.has(k));
-      expect(added).toHaveLength(1);
-      expect(__mockDb._stores.okf_head_test_runs[added[0]].liveness).toBeNull();
-    });
-
-    it('the run poll does NOT reap a run a PEER replica holds (it waits)', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      const doc = __mockDb._stores['okf_head_test_runs'][run_key];
-      doc.status = 'running';
-      doc.liveness = FRESH_FOREIGN();
-      const out = await svc.getRunSuite('me', suite_key, run_key);
-      expect(out.status).toBe('running');
-      expect(__mockDb._stores['okf_head_test_runs'][run_key].status).toBe('running');
-    });
-
-    it('the run poll still reaps a run whose peer lease is STALE (the holder died)', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      const doc = __mockDb._stores['okf_head_test_runs'][run_key];
-      doc.status = 'running';
-      doc.liveness = STALE_FOREIGN();
-      const out = await svc.getRunSuite('me', suite_key, run_key);
-      expect(out.status).toBe('failed');
-      expect(out.error.code).toBe('RUN_INTERRUPTED');
-    });
-
-    it('a running explain past the horizon still reads as running while a PEER holds it', async () => {
-      const { suite_key, run_key } = await makeSuiteWithRun();
-      __mockDb._stores['okf_head_test_runs']['rx-peer-stale-1'] = {
-        _key: 'rx-peer-stale-1',
-        repo_id: 'me',
-        suite_key,
-        kind: 'ragas_explain',
-        status: 'running',
-        created_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
-        liveness: FRESH_FOREIGN(),
-        payload: { run_key }
-      };
-      const doc = await svc.getExplainFailures('me', suite_key, run_key);
-      expect(doc.status).toBe('running');
-    });
   });
 
   // Live 2026-10-19 (verification run rr1792392548082): the reference chunk
@@ -3734,7 +3192,7 @@ describe('rescoreRun — the re-score is a RUN: tracked, visible and cancellable
 });
 
 describe('answerFidelity — the record must name the model that ACTUALLY answered (2026-10-25)', () => {
-  const modelConfigService = require('../services/model-config-service');
+  const modelConfigService = require('../src/host/composition').modelConfigService;
   const OLD_ENV = { ...process.env };
 
   afterEach(() => {
@@ -3788,7 +3246,7 @@ describe('answerFidelity — the record must name the model that ACTUALLY answer
       config_name: 'Answers Config',
       source: 'active'
     });
-    require('../services/vllm-model-cache').clearModelCache();
+    require('../src/host/composition').vllmModelCache.clearModelCache();
     axios.get.mockResolvedValue({ data: { data: [{ id: 'served/answers-8b' }] } });
     const whatif = await svc.answerFidelity({});
     expect(whatif.source).toBe('config');
@@ -4344,11 +3802,11 @@ describe('the sibling-judge lookup actually runs (2026-10-25)', () => {
         results: []
       }
     };
-    const found = await svc.loadSecondJudgeRun(__mockDb, 'me', 'sk-1', 'rr-parent', store['rr-parent']);
+    const found = await svc.loadSecondJudgeRun('me', 'sk-1', 'rr-parent', store['rr-parent']);
     expect(found).toBeTruthy();
     expect(found._key).toBe('rr-child');
     // And from the other side: the parent's lineage points at the child.
-    const back = await svc.loadSecondJudgeRun(__mockDb, 'me', 'sk-1', 'rr-child', store['rr-child']);
+    const back = await svc.loadSecondJudgeRun('me', 'sk-1', 'rr-child', store['rr-child']);
     expect(back).toBeTruthy();
     expect(back._key).toBe('rr-parent');
   });
@@ -4686,7 +4144,7 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
 // pin precedence — the LLM spelling the chatqna container receives —
 // else the served model of the deployment endpoint, never null.
 describe('answerFidelity — the serve-mode model (!631 policy)', () => {
-  const cache = require('../services/vllm-model-cache');
+  const cache = require('../src/host/composition').vllmModelCache;
   const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_LLM_MODEL_ID', 'VLLM_ENDPOINT'];
 

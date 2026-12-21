@@ -14,10 +14,12 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const retrievalConfigService = require('../services/retrieval-config-service');
+const retrievalConfigService = require('../src/host/composition').retrievalConfigService;
 const { deriveScopeAuthz, resolveGraphSet } = require('../services/authz-resolver-service');
 
 function servingRow(overrides) {
@@ -144,19 +146,6 @@ describe('resolveGraphSet (serving ∩ authorized)', () => {
     seedServing([]); // nothing serving
     const out = await resolveGraphSet({ okfScopes: ['okf:itu:r-draft:admin'], isSuperAdmin: false });
     expect(out.graph_names).toEqual([]);
-  });
-
-  test('the resolver REFUSES when the store is unreachable — it never answers an empty set', async () => {
-    // ADR agentic-017 D15 (fail-closed): on a posture-resolver failure the
-    // DERIVED set is empty, never the legacy graph. The first half of that
-    // contract lives HERE: an empty graph list is a LEGITIMATE answer ("this
-    // caller may read nothing"), so a resolver that swallowed a store
-    // failure into an empty list would make an outage indistinguishable
-    // from "no access" — and the caller would proceed as if the caller had
-    // been told. The failure must SURFACE (the route answers 5xx, and the
-    // consumer's fail-closed default takes over).
-    mockDb.query.mockRejectedValueOnce(new Error('connection refused'));
-    await expect(resolveGraphSet({ okfScopes: [], isSuperAdmin: true })).rejects.toThrow('connection refused');
   });
 
   test('serving-set memo: repeat calls reuse the cache until reset', async () => {

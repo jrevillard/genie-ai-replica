@@ -17,7 +17,10 @@ function make({ rows, repo, patchCalls } = {}) {
         (calls.attrs = calls.attrs || {})[k] = v;
       }
     });
-  const db = { query: async () => ({ all: async () => rows || [] }) };
+  const store = {
+    metaRowsForValidation: async () => rows || [],
+    metaRowsForCitationWiring: async () => rows || []
+  };
   const svc = createValidation({
     repositoryService: {
       getById: async () => repo || { _key: 'r1' }
@@ -34,7 +37,12 @@ function make({ rows, repo, patchCalls } = {}) {
         return {};
       }
     },
-    getDb: async () => db,
+    store,
+    // The merged domain reads the eligible ids through the connection
+    // (#2698) — the suite's fake db answers the one aggregate query empty.
+    getDb: async () => ({
+      query: async () => ({ all: async () => [] })
+    }),
     logger,
     withSpan
   });
@@ -160,7 +168,7 @@ describe('validation domain factory (L11)', () => {
     for (const w of calls.warns) expect(String(w[0])).toMatch(/comparison cap/);
   });
 
-  test('citationState hub detection follows the #2198 exact-title rule', () => {
+  test('citationState hub detection follows the #2198 exact-title rule', async () => {
     const { svc } = make();
     // A SUBSTRING title match is not a hub (the '28-living-reference' bug).
     const r1 = svc.citationState([

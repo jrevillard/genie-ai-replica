@@ -38,7 +38,6 @@
  */
 
 const { assertPort } = require('../port-check');
-const { PORT_MEMBERS } = require('../../ports/concept-rename-store');
 
 /**
  * The slug grammar the importer applies — the same validation a fresh
@@ -49,6 +48,8 @@ function deriveConceptId(slugify, newName) {
   const slug = slugify(typeof newName === 'string' ? newName.trim() : '');
   return slug || null;
 }
+
+const { PORT_MEMBERS } = require('../../ports/concept-rename-store');
 
 function createConceptRename(deps) {
   const { store, repoFacet, audit, logger, withSpan, slugify, workingGraphName } = deps;

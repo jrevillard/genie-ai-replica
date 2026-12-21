@@ -10,8 +10,7 @@
 
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
-const { isArangoNotFound } = require('./absence');
-const { repoDocOrNull } = require('./repo-doc');
+const { isArangoNotFound, fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
 // The durable arm registry (#2525): one doc per stranded conversion, keyed
@@ -174,7 +173,8 @@ ${clauses}
     },
 
     async fetchRepoDoc(repoId) {
-      return repoDocOrNull(getDb, COLLECTION, repoId);
+      const db = await getDb();
+      return fetchDocOrNull(db, COLLECTION, repoId);
     }
   };
   assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);

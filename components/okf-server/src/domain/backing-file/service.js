@@ -61,13 +61,14 @@
 // I/O hand (the shared driver through the store, the doc-repo HTTP client,
 // logger, tracing) arriving by INJECTION — the domain imports nothing beyond
 // the port check. The doc-repo HTTP legs stay HERE (same convention as the
-// doc-repo client domain, MR 4a): authedAxios + the config URL are injected,
+// doc-repo client domain, MR 4a): the doc-repo HTTP client is injected,
 // and the axios error-shape classification is a pure classifier. The legacy
 // module is replaced by the wiring shim at the same path (require paths
 // stable). The retract_date clock stays legacy new Date().toISOString()
 // inline — the MR 4f asymmetry ruling (carried clocks stay verbatim).
 
 const { assertPort } = require('../port-check');
+
 const { PORT_MEMBERS } = require('../../ports/backing-file-store');
 
 // doc-repo HTTP absence (axios 404) — DISTINCT from the arango absence twins:
@@ -78,7 +79,7 @@ const DOC_REPO_HTTP_NOT_FOUND = (err) =>
   !!err && ((err.response && err.response.status === 404) || err.statusCode === 404 || err.code === 404);
 
 function createBackingFileService(deps) {
-  const { store, logger, withSpan, authedAxios, config } = deps;
+  const { store, logger, withSpan, docRepoClient } = deps;
   assertPort(store, 'backing-file-store', PORT_MEMBERS);
 
   /**
@@ -304,9 +305,7 @@ function createBackingFileService(deps) {
           continue;
         }
         try {
-          await authedAxios.delete(`${config.documentRepository.url}/api/files/${encodeURIComponent(f.file_id)}`, {
-            timeout: 10000
-          });
+          await docRepoClient.deleteFile(f.file_id, { timeout: 10000 });
           deleted.push(f.file_id);
           logger.info('Backing file deleted from document repository', {
             repo_id: repoId,
@@ -401,8 +400,8 @@ function createBackingFileService(deps) {
         // retract_date stays intact as the audit trail.
         if (f.status === 'Retracted' || f.status === 'retracted') continue;
         try {
-          await authedAxios.patch(
-            `${config.documentRepository.url}/api/files/${encodeURIComponent(f.file_id)}/status`,
+          await docRepoClient.patchFileStatus(
+            f.file_id,
             { dataprep: { status: 'Retracted', retract_date: new Date().toISOString() } },
             { timeout: 10000 }
           );
@@ -488,11 +487,7 @@ function createBackingFileService(deps) {
           continue;
         }
         try {
-          await authedAxios.patch(
-            `${config.documentRepository.url}/api/files/${encodeURIComponent(f.file_id)}/status`,
-            { dataprep: { status: 'Ingested' } },
-            { timeout: 10000 }
-          );
+          await docRepoClient.patchFileStatus(f.file_id, { dataprep: { status: 'Ingested' } }, { timeout: 10000 });
           marked.push(f.file_id);
           logger.info('Bundle granted Ingested — the repository drain completed', {
             repo_id: repoId,

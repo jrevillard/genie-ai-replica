@@ -8,6 +8,7 @@
 // contract, and the boundary verdict's honest-empty semantics.
 
 const { createHeadSuite } = require('../../src/domain/head-suite/service');
+const { createHeadSuiteStore } = require('../../src/adapters/arangodb/head-suite-store');
 const headFailureClasses = require('../../src/domain/head/failure-classes');
 const { routeKnobs, routeParity, intEnv } = require('../../src/host/composition').routeKnobs;
 const { norm } = require('../../src/host/composition').ragasAttributionService;
@@ -32,8 +33,8 @@ function make(over = {}) {
     indexes: async () => [{ fields: ['repo_id'] }, { fields: ['created_at'] }],
     ensureIndex: async () => {},
     document: async () => suiteDoc,
-    replace: async (k, doc) => {
-      calls.replaces.push([k, doc]);
+    replace: async (k, doc, opts) => {
+      calls.replaces.push([k, doc, opts]);
       return {};
     },
     remove: async (k) => {
@@ -51,11 +52,11 @@ function make(over = {}) {
     createCollection: async () => {},
     collection: () => col
   };
+  const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
   const deps = {
-    getDb: async () => db,
-    logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+    store: createHeadSuiteStore({ getDb: async () => db, logger }),
+    logger,
     withSpan: async (name, fn) => fn({ setAttribute: jest.fn() }),
-    isArangoNotFound: () => false,
     normText: norm,
     frontmatterService: { vllmChatCompletions: jest.fn(), teiEmbed: jest.fn() },
     modelCache: {},
@@ -184,6 +185,12 @@ describe('head-suite domain factory (L18 seam)', () => {
       code: 'VALIDATION_ERROR',
       status: 400
     });
+  });
+
+  test('replaceDoc forwards the driver options (the interrupted-run sweep pins the rev)', async () => {
+    const m = make();
+    await m.deps.store.replaceDoc('run-1', { status: 'failed' }, { ignoreRevs: false });
+    expect(m.calls.replaces[0]).toEqual(['run-1', { status: 'failed' }, { ignoreRevs: false }]);
   });
 
   test('listRuns: the @kind bind rides ONLY when the filter is present (the Arango bind contract)', async () => {

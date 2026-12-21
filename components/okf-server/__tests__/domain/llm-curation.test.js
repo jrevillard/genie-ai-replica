@@ -11,6 +11,7 @@
 // at the factory boundary.
 
 const { createLlmCuration, TYPE_ENUM, NO_LABEL } = require('../../src/domain/llm-curation/service');
+const { createLlmCurationStore } = require('../../src/adapters/arangodb/llm-curation-store');
 
 // A query router: matches the AQL text each caller sends and answers
 // from a table of fixtures keyed by a recognizable fragment.
@@ -52,7 +53,7 @@ function make({ routes, chat, env } = {}) {
     }
   });
   const svc = createLlmCuration({
-    getDb: async () => db,
+    store: createLlmCurationStore({ getDb: async () => db }),
     logger,
     withSpan,
     modelCache: {
@@ -156,7 +157,7 @@ describe('llm-curation domain factory (L15)', () => {
     ];
     const routes = [
       [
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" AND m.concept_id > @last SORT m.concept_id LIMIT @page',
+        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
         rows
       ],
       ['FOR c IN serviceCategories', CATS],
@@ -184,7 +185,7 @@ describe('llm-curation domain factory (L15)', () => {
     const rows = [{ _key: 'k1', concept_id: 'a', is_index: false, labels: [], type: null, title: 'T', body: 'B' }];
     const routes = [
       [
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" AND m.concept_id > @last SORT m.concept_id LIMIT @page',
+        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
         rows
       ],
       ['FOR c IN serviceCategories', CATS],
@@ -219,7 +220,7 @@ describe('llm-curation domain factory (L15)', () => {
     peers.unshift({ id: 'me', title: 'Me' });
     const routes = [
       ['m.concept_id == @c RETURN { concept_id: m.concept_id, title: m.title, body: m.body, links: m.links }', [self]],
-      ['m.concept_id != @c SORT m.concept_id RETURN { id: m.concept_id, title: m.title }', peers]
+      ['m.concept_id != @c SORT m.concept_id LIMIT 200 RETURN { id: m.concept_id, title: m.title }', peers]
     ];
     const chat = JSON.stringify({
       links: [

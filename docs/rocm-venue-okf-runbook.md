@@ -253,7 +253,7 @@ POST /api/okf/repos/<id>/lifecycle        {"action":"ingest"}    # → serving +
 The OKF auxiliary LLM legs (curation split, topic links, manifest
 summary) are **opt-in**: okf-server's `VLLM_ENDPOINT` ships EMPTY
 ("a deployment opts IN by setting VLLM_ENDPOINT + VLLM_API_KEY" —
-`services/vllm-model-cache.js`). Unset ⇒ curation calls throw
+`components/okf-server/src/domain/model-config/vllm-model-cache.js`). Unset ⇒ curation calls throw
 `llmNotConfiguredError` and the Studio **LLM-Assisted** flow stalls
 after storing the raw import (UI keeps polling; "not moving"). Venue
 fix: `.env` `VLLM_ENDPOINT=http://vllm:8000` + recreate okf-server.

@@ -1,20 +1,17 @@
 'use strict';
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// ArangoDB error-class twins for the adapter tool dir (MR 4c founded this
+// ArangoDB error-class helpers for the adapter tool dir (MR 4c founded this
 // file with the STRICT absence classifier; MR 4e adds the conflict class).
 // C3 forbids an adapter importing anything beyond ports/, domain/ and its
-// own tool directory — so the classifiers the legacy modules took from
-// okf-server/services/arango-errors.js (which delegates to
-// shared/lib/arango-absence.js) travel here VERBATIM.
+// own tool directory — so the classifiers live here as the adapter tool
+// dir's copy of the canonical rules in shared/lib/arango-absence.js.
 //
-// TWIN RULE (lockstep edit): shared/lib/arango-absence.js is canonical;
-// okf-server/services/arango-errors.js is the control-flow owner; THIS file
-// is the adapter-local copy for src/adapters/arangodb/*. A semantic change
-// to any of them must be found-and-fixed in all three — the same lockstep
-// rule repository-store.js documents for its LAX twin (ARANGO_NOT_FOUND).
-// The #1350 unification item absorbs these copies when the adapters grow a
-// shared tool layer.
+// LOCKSTEP RULE: shared/lib/arango-absence.js is canonical; this file is the
+// adapter-local copy for src/adapters/arangodb/* (the domain services take
+// the control-flow predicates by injection from the composition barrel). A
+// semantic change must land in both; the adapter stores all classify absence
+// through this file.
 
 function isExpectedAbsence(error) {
   if (!error) return false;
@@ -48,7 +45,7 @@ function hasNotFoundStatus(error) {
  * arangojs "not found" — the row simply is not there. This is a NORMAL
  * application outcome, not a fault. The errorNum'd verdict delegates to
  * isExpectedAbsence (the canonical's body, inlined); the no-errorNum arm
- * falls back to the bare status, exactly as services/arango-errors.js does.
+ * falls back to the bare status.
  */
 function isArangoNotFound(err) {
   if (!err) return false;
@@ -61,7 +58,6 @@ function isArangoNotFound(err) {
  * Concurrent-modification conflict (errorNum 1200, HTTP 409) — the
  * optimistic-concurrency (`ignoreRevs: false`) precondition guard. ONLY to be
  * tested against driver errors from collection writes, never app-level 409s.
- * Verbatim twin of services/arango-errors.js isArangoConflict.
  */
 function isArangoConflict(err) {
   return !!(err && (err.errorNum === 1200 || err.code === 409 || err.statusCode === 409));
@@ -73,8 +69,6 @@ function isArangoConflict(err) {
  * Deliberately NOT part of isArangoNotFound (a missing collection is a FAULT
  * for the document-absent call sites); the graph endpoint rewrite is the call
  * site where collection absence is EXPECTED (a fresh / never-ingested repo).
- * Verbatim twin of services/arango-errors.js isArangoCollectionNotFound
- * (MR 4h adds it to this tool dir; the twin rule above applies).
  */
 function isArangoCollectionNotFound(err) {
   return !!(err && err.errorNum === 1203);
@@ -82,9 +76,7 @@ function isArangoCollectionNotFound(err) {
 
 /**
  * Unique-constraint violation (errorNum 1210/1185 or HTTP 409) — the
- * unique-index race guard. Verbatim twin of src/domain/arango-errors.js
- * isArangoUniqueViolation (MR 4i adds it to this tool dir; the twin rule
- * above applies).
+ * unique-index race guard.
  */
 function isArangoUniqueViolation(err) {
   if (!err) return false;
@@ -100,9 +92,8 @@ function isArangoUniqueViolation(err) {
 /**
  * Duplicate collection (errorNum 1207, which rides HTTP 409 - a bare 409
  * without 1207 is NOT treated as a duplicate) on a createCollection
- * race: another request created it first, which is fine. NO twin exists in
- * services/arango-errors.js or shared/lib today - this is the adapter tool
- * dir's own rule (the ensure-first stores share it). Any other error is
+ * race: another request created it first, which is fine. This is the adapter
+ * tool dir's own rule (the ensure-first stores share it). Any other error is
  * real and must propagate.
  */
 function isDuplicateCollection(err) {

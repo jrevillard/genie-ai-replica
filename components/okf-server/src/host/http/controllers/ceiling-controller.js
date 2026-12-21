@@ -4,7 +4,7 @@
 // ceiling-controller — the READOUT of the concept-document ceiling in
 // effect right now (#1205).
 //
-// Since the ceiling is DERIVED (services/concept-ceiling.js), the number is
+// Since the ceiling is DERIVED (the concept-ceiling domain service), the number is
 // no longer a constant an operator can read in a config file and compare
 // with a doc. This readout answers the two questions that follow from that:
 // "what is the ceiling right now?" and "WHY is it that number?" — the

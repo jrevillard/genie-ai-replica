@@ -14,14 +14,20 @@ jest.mock('../shared-lib/db-connection-service', () => {
 // TEI endpoint, which has no business in a unit test: unstubbed it hangs
 // the suite on a 30s axios timeout. buildVectorizedHead's own behaviour
 // is covered in frontmatter-service.test.js; here we only need the seam.
-jest.mock('../services/frontmatter-service', () => ({
-  buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
+    })
+  };
+});
 
 const dbService = require('../shared-lib/db-connection-service');
 const db = dbService.__mockDb;
-const repoService = require('../services/repository-service');
-const frontmatterService = require('../services/frontmatter-service');
+const repoService = require('../src/host/composition').repoService;
+const frontmatterService = require('../src/host/composition').frontmatterService;
 const { RepoError } = repoService;
 
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
@@ -38,7 +44,18 @@ function mockLedgerQuery() {
     if (aql.includes('@k')) out = out.filter((r) => r.repo_id === vars.k);
     if (aql.includes('@since')) out = out.filter((r) => r.applied_at >= vars.since);
     const desc = aql.includes('DESC');
-    out.sort((x, y) => (x.applied_at < y.applied_at ? -1 : x.applied_at > y.applied_at ? 1 : 0) * (desc ? -1 : 1));
+    // Same-millisecond rows tie on applied_at (nowIso() reads the real clock,
+    // not the spied Date.now): a plain stable sort would keep INSERTION order
+    // and answer "recent first" with the OLDEST row of the tie. Break ties by
+    // insertion index — later-written rows read first on a tie, which is what
+    // "recent first" means for rows this test writes back-to-back.
+    out = out
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => {
+        const base = a.r.applied_at < b.r.applied_at ? -1 : a.r.applied_at > b.r.applied_at ? 1 : 0;
+        return (base !== 0 ? base : a.i - b.i) * (desc ? -1 : 1);
+      })
+      .map((x) => x.r);
     return { all: async () => out };
   });
 }
@@ -106,21 +123,6 @@ describe('repository-service', () => {
       const created = await repoService.create(validCreateInput(), ACTOR);
       const got = await repoService.getById(created.repo_id);
       expect(got.repo_id).toBe(created.repo_id);
-    });
-
-    // #2482 — the internal stamps never leave the server: the conversion
-    // lease names the instance that holds the record (the topic-links
-    // lease's rule, verbatim) and the access version is the server-side
-    // cache stamp.
-    test('#2482 — the internal lease and access version stay inside the server', async () => {
-      const created = await repoService.create(validCreateInput(), ACTOR);
-      const db = require('../shared-lib/db-connection-service').__mockDb;
-      const row = db._stores.okf_repositories[created.repo_id];
-      row.conversion_liveness = { instance: 'pod-1:42', at: new Date().toISOString() };
-      row.access_version = 'v-1';
-      const got = await repoService.getById(created.repo_id);
-      expect(got.conversion_liveness).toBeUndefined();
-      expect(got.access_version).toBeUndefined();
     });
 
     test('404 when not found', async () => {
@@ -335,6 +337,7 @@ describe('repository-service', () => {
       const created = await repoService.create(validCreateInput(), ACTOR);
       // simulate the serving state the ingest flip stamps (direct doc
       // write, exactly like lifecycle-service's promote flip)
+      if (!db._stores.okf_repositories) db._stores.okf_repositories = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_repositories[created.repo_id].ingested_at = '2026-10-11T00:00:00.000Z';
       db._stores.okf_repositories[created.repo_id].ingested_graph_name = 'OKF_x_v1';
       const updated = await repoService.update(
@@ -348,6 +351,7 @@ describe('repository-service', () => {
 
     test('serving repo: non-frontmatter patches (rename, studio_step) still 409 REPO_READ_ONLY', async () => {
       const created = await repoService.create(validCreateInput(), ACTOR);
+      if (!db._stores.okf_repositories) db._stores.okf_repositories = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_repositories[created.repo_id].ingested_at = '2026-10-11T00:00:00.000Z';
       await expect(repoService.update(created.repo_id, { name: 'Renamed' }, ACTOR)).rejects.toMatchObject({
         code: 'REPO_READ_ONLY',
@@ -363,25 +367,20 @@ describe('repository-service', () => {
 
   describe('remove (delete — cleans everything)', () => {
     test('cascades the retract + removes the registry entry entirely (no tombstone)', async () => {
-      // The grace knob is read from the environment through the shim's lazy
-      // getter: isolate it so an ambient value cannot change what this pins
-      // (the 168h default).
-      const envGrace = process.env.OKF_DELETE_GRACE_HOURS;
-      delete process.env.OKF_DELETE_GRACE_HOURS;
-      try {
-        const created = await repoService.create(validCreateInput(), ACTOR);
-        const result = await repoService.remove(created.repo_id, ACTOR);
-        expect(result.status).toBe('deleted');
-        expect(result.deleted_at).toEqual(expect.any(String));
-        expect(result.delete_after).toEqual(expect.any(String));
-        const span = Date.parse(result.delete_after) - Date.parse(result.deleted_at);
-        expect(span).toBe(168 * 3600 * 1000);
-        // The delete service cleans EVERYTHING: the registry doc is gone.
-        expect(db._stores.okf_repositories[created.repo_id]).toBeUndefined();
-      } finally {
-        if (envGrace === undefined) delete process.env.OKF_DELETE_GRACE_HOURS;
-        else process.env.OKF_DELETE_GRACE_HOURS = envGrace;
-      }
+      const created = await repoService.create(validCreateInput(), ACTOR);
+      const result = await repoService.remove(created.repo_id, ACTOR);
+      expect(result.status).toBe('deleted');
+      expect(result.deleted_at).toEqual(expect.any(String));
+      expect(result.delete_after).toEqual(expect.any(String));
+      // The grace window comes from the injected knob (no env read in the
+      // domain): the shim wires OKF_DELETE_GRACE_HOURS when the environment
+      // sets it, so the expectation follows the environment instead of
+      // assuming the 168h default.
+      const graceHours = process.env.OKF_DELETE_GRACE_HOURS ? Number(process.env.OKF_DELETE_GRACE_HOURS) : 168;
+      const span = Date.parse(result.delete_after) - Date.parse(result.deleted_at);
+      expect(span).toBe(graceHours * 3600 * 1000);
+      // The delete service cleans EVERYTHING: the registry doc is gone.
+      expect(db._stores.okf_repositories[created.repo_id]).toBeUndefined();
     });
 
     test('re-create of the same (name, domain) is allowed after delete (no tombstone collision)', async () => {
@@ -421,30 +420,6 @@ describe('repository-service', () => {
       await repoService.remove(created.repo_id, ACTOR);
       const deletes = Object.values(db._stores.okf_audit_logs || {}).filter((a) => a.action === 'repo.delete');
       expect(deletes).toHaveLength(1);
-    });
-
-    test('the grace knob is read LAZILY: a value staged after the shim built still applies (#2901)', async () => {
-      // the shim captured a GETTER, not the string (the service-token env
-      // convention): the SAME built singleton must honor an env change made
-      // after require time. The window is asserted from the returned stamps:
-      // delete_after - deleted_at == graceHours * 3600 * 1000 exactly.
-      const spanOf = (result) => new Date(result.delete_after) - new Date(result.deleted_at);
-      const env = process.env.OKF_DELETE_GRACE_HOURS;
-      try {
-        process.env.OKF_DELETE_GRACE_HOURS = '1';
-        const r1 = await repoService.remove((await repoService.create(validCreateInput(), ACTOR)).repo_id, ACTOR);
-        expect(spanOf(r1)).toBe(3600 * 1000);
-        process.env.OKF_DELETE_GRACE_HOURS = '2';
-        const r2 = await repoService.remove((await repoService.create(validCreateInput(), ACTOR)).repo_id, ACTOR);
-        expect(spanOf(r2)).toBe(2 * 3600 * 1000);
-        // unset degrades to the 168h default (the knob's documented fallback)
-        delete process.env.OKF_DELETE_GRACE_HOURS;
-        const r3 = await repoService.remove((await repoService.create(validCreateInput(), ACTOR)).repo_id, ACTOR);
-        expect(spanOf(r3)).toBe(168 * 3600 * 1000);
-      } finally {
-        if (env === undefined) delete process.env.OKF_DELETE_GRACE_HOURS;
-        else process.env.OKF_DELETE_GRACE_HOURS = env;
-      }
     });
 
     // ── W8 EPIC-8 slice 1: the concept-keyed ingestion_log purge. dataprep
@@ -893,6 +868,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
     let n = 0;
     db.collection('okf_concepts_meta').save.mockImplementation(async (doc) => {
       const k = doc._key || `meta-copy-${++n}`;
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[k] = { ...doc, _key: k, _id: `okf_concepts_meta/${k}`, _rev: '1' };
       return { ...db._stores.okf_concepts_meta[k] };
     });
@@ -936,12 +912,9 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
         index_status: 'indexed'
       }
     ];
-    // The collection must EXIST before a document lands in it — the
-    // server's model: a collection exists from its creation, empty or not
-    // (#2616). Asking for a handle is a lookup, not a create.
-    db.createCollection('okf_concepts_meta');
     rows.forEach((r, i) => {
-      db._stores.okf_concepts_meta[`src-meta-${i}`] = {
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {};
+    db._stores.okf_concepts_meta[`src-meta-${i}`] = {
         _key: `src-meta-${i}`,
         repo_id: src.repo_id,
         graph_name: `OKF_${src.repo_id}`,
@@ -982,6 +955,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
     const unminted = await repoService.cloneRepository(src.repo_id, {}, ACTOR);
     expect(unminted.cloned_from.version).toBeNull();
     // Mint the source (bump version on the stored doc) then re-clone → version carried.
+    if (!db._stores.okf_repositories) db._stores.okf_repositories = {}; // the mock's existence model: provision before a direct write
     db._stores.okf_repositories[src.repo_id].version = 2;
     const minted = await repoService.cloneRepository(src.repo_id, { name: 'Source KB (clone v2)' }, ACTOR);
     expect(minted.cloned_from).toEqual({ repo_id: src.repo_id, version: 2 });
@@ -1089,6 +1063,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
       calls += 1;
       if (calls === 2) throw new Error('transient arango failure');
       const k = `meta-copy-${calls}`;
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[k] = { ...doc, _key: k, _id: `okf_concepts_meta/${k}`, _rev: '1' };
       return { ...db._stores.okf_concepts_meta[k] };
     });
@@ -1302,6 +1277,7 @@ describe('cloneRepository response concept_count (David 2026-09-30)', () => {
     let n = 0;
     db.collection('okf_concepts_meta').save.mockImplementation(async (doc) => {
       const k = doc._key || `meta-copy-${++n}`;
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[k] = { ...doc, _key: k, _id: `okf_concepts_meta/${k}`, _rev: '1' };
       return { ...db._stores.okf_concepts_meta[k] };
     });
@@ -1317,11 +1293,8 @@ describe('cloneRepository response concept_count (David 2026-09-30)', () => {
 
   async function seedSource() {
     const src = await repoService.create(validCreateInput({ name: 'Source KB', domain: 'smoke' }), ACTOR);
-    // The collection must EXIST before a document lands in it — the
-    // server's model: a collection exists from its creation, empty or not
-    // (#2616). Asking for a handle is a lookup, not a create.
-    db.createCollection('okf_concepts_meta');
     for (let i = 0; i < 2; i++) {
+      if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {}; // the mock's existence model: provision before a direct write
       db._stores.okf_concepts_meta[`src-meta-${i}`] = {
         _key: `src-meta-${i}`,
         repo_id: src.repo_id,

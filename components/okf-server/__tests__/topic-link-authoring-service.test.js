@@ -18,20 +18,22 @@ jest.mock('../shared-lib/tracing', () => ({
 }));
 // #2196 — the completion audit row is written by the service (the run
 // outlives the request), so it is mocked like the DB.
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 // #2196 — the resume cursor certifies batches whose links are ON DISK, so the
 // write path is mocked: a test that let every write fail would prove nothing
 // about the cursor (no batch would ever be certifiable).
-jest.mock('../services/concept-meta-service', () => ({
-  // The real ELIGIBLE_ROW text, read from its leaf module (never re-spelled
-  // here): the shared pager composes the filter from it, and a mock without
-  // it would build queries reading `FILTER undefined` while every shape
-  // assertion stayed green over a dead query.
-  ELIGIBLE_ROW: require('../src/host/http/lib/eligible-row').ELIGIBLE_ROW,
-  listEligibleIds: jest.fn(async () => []),
-  getConceptMeta: jest.fn(),
-  patchConceptFields: jest.fn()
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      getConceptMeta: jest.fn(),
+      patchConceptFields: jest.fn()
+    })
+  };
+});
 jest.mock('axios');
 
 const {
@@ -595,7 +597,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
 
   beforeEach(() => {
     jest.resetModules();
-    cache = require('../services/vllm-model-cache');
+    cache = require('../src/host/composition').vllmModelCache;
     cache.clearModelCache();
     // The axios mock is shared across this file's tests — start clean.
     require('axios').get.mockReset();
@@ -704,7 +706,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     http = require('axios');
-    conceptMeta = require('../services/concept-meta-service');
+    conceptMeta = require('../src/host/composition').conceptMetaService;
     written = [];
     runState = { topic_links: null, heartbeat: null };
     db.getConnection.mockResolvedValue({
@@ -811,7 +813,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       written = [];
       db.getConnection.mockResolvedValue({
         query: queryMock((q, bind) => {
@@ -865,7 +867,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       db.getConnection.mockResolvedValue({
         query: queryMock((q) => {
           if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
@@ -896,7 +898,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       db.getConnection.mockResolvedValue({
         query: queryMock((q) => {
           if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
@@ -1513,7 +1515,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // The start row is written before the run does any work, so a run that
       // died left a start with no outcome — and the tally the row exists to
       // carry was lost exactly for the runs that needed it.
-      const audit = require('../services/audit-service');
+      const audit = require('../src/host/composition').auditService;
       audit.writeAudit.mockClear();
       db.getConnection.mockResolvedValue({
         query: queryMock((q, bind) => {
@@ -1534,7 +1536,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     });
 
     it('the completion row names the run it belongs to — a repository can carry several', async () => {
-      const audit = require('../services/audit-service');
+      const audit = require('../src/host/composition').auditService;
       audit.writeAudit.mockClear();
       const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
       for (let i = 0; i < 40 && !written.some((w) => w.status === 'done'); i += 1) {
@@ -1547,7 +1549,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     });
 
     it('the IMPORT path writes its completion row on the failure path too — its outcome left no trace otherwise', async () => {
-      const audit = require('../services/audit-service');
+      const audit = require('../src/host/composition').auditService;
       audit.writeAudit.mockClear();
       db.getConnection.mockResolvedValue({
         query: queryMock((q, bind) => {
@@ -1648,7 +1650,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // audit row. Each failure is logged, never fatal. A run that lost them
       // must still END — otherwise a flaky store turns into a run that never
       // finishes and a lease nobody releases.
-      const audit = require('../services/audit-service');
+      const audit = require('../src/host/composition').auditService;
       audit.writeAudit.mockClear();
       audit.writeAudit.mockRejectedValue(new Error('audit down'));
       let patches = 0;
@@ -1699,7 +1701,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
 
   describe('the completion audit row', () => {
     it('carries the fail-soft tally — a run that skipped batches is not a clean success', async () => {
-      const audit = require('../services/audit-service');
+      const audit = require('../src/host/composition').auditService;
       audit.writeAudit.mockClear();
       await svc.startTopicLinkRun({ repo_id: 'r1' }, { actor: 'steward-1', actorName: 'Steward' });
       for (let i = 0; i < 20 && !written.some((w) => w.status === 'done'); i += 1) {
@@ -1718,7 +1720,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // `run_started_at: null` — and a reader could not tell an import's row
       // from a run's. The import's start IS knowable: it is the moment the
       // guarded pass was entered.
-      const audit = require('../services/audit-service');
+      const audit = require('../src/host/composition').auditService;
       audit.writeAudit.mockClear();
       await svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'importer' });
       const row = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
@@ -1741,7 +1743,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       const batches = svc.buildBatches(rows, 4);
       expect(batches.length).toBe(2);
       runState = {

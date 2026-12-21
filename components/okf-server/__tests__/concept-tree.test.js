@@ -29,7 +29,7 @@ jest.mock('../shared-lib/metrics', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const conceptMeta = require('../services/concept-meta-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
 
 // Seed N meta rows (title sorted REVERSE vs id, so the SORT contract is
 // observable through the emulator).

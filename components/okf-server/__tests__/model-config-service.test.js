@@ -15,13 +15,15 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn(async () => null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn(async () => null) })
+}));
 // The openai generation ping rides the real adaptive wire (axios) — mock it
 // so tests never leave the process.
 jest.mock('axios', () => ({ post: jest.fn() }));
 
 const { captureEnv } = require('./fixtures/env');
-const svc = require('../services/model-config-service');
+const svc = require('../src/host/composition').modelConfigService;
 const axios = require('axios');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
@@ -69,7 +71,7 @@ describe('model-config lifecycle', () => {
   // user_id variant. Audit rows carry the sub, the display name, and the
   // request IP read from the actor itself.
   test('audit rows carry sub + actor_name + source_ip from the shared actor', async () => {
-    const auditService = require('../services/audit-service');
+    const auditService = require('../src/host/composition').auditService;
     await svc.createConfig(
       { name: 'Pin', provider: 'openai', base_url: 'http://gw:4000/v1/', api_key: 'sk-pin-0001' },
       { actor: { sub: 'u1', name: 'U One', source_ip: '10.1.1.1' } }

@@ -544,7 +544,7 @@ router.get('/admin/ceiling', requireRole('tools-admin'), ceilingCtrl.getCeiling)
 // returns the proposed set. The curator's primary write path is the
 // index.md YAML (via the existing concept-meta PATCH); this route
 // is the operator-script + migration-window backstop.
-const frontmatterService = require('../../../../services/frontmatter-service');
+const frontmatterService = require('../../composition').frontmatterService;
 // Async job (David 2026-10-20: "let the fucking thing think… do the
 // processing async if needed"): a reasoning-required model can take
 // minutes and can never fit a synchronous request — the gateway cuts the

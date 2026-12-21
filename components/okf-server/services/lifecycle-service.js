@@ -51,6 +51,11 @@ function build() {
   );
   const svc = createLifecycle({
     getDb: async () => require('../shared-lib/db-connection-service').getConnection('default'),
+    // The merged domain asserts the lifecycle-store port (the hexagonal
+    // carry-over): the adapter builds the full member set the gate checks.
+    store: require('../src/adapters/arangodb/lifecycle-store').createLifecycleStore({
+      getDb: async () => require('../shared-lib/db-connection-service').getConnection('default')
+    }),
     logger,
     withSpan,
     isArangoNotFound: arangoErrors.isArangoNotFound,

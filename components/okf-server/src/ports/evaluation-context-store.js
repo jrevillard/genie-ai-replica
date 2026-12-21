@@ -47,8 +47,6 @@
  * LIMIT-50 KEEP query, verbatim) — the delete guard's input. */
 // fetchBoundSuites(id, kinds)
 
-// #2903 — the port-member convention: ONE home (this file) for the member list
-// assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
   'saveDoc',
   'getDoc',

@@ -19,13 +19,21 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/frontmatter-service', () => ({
-  readFrontmatterFromRepoDoc: jest.fn(),
-  vllmChatCompletions: jest.fn(),
-  teiEmbed: jest.fn()
-}));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      readFrontmatterFromRepoDoc: jest.fn(),
+      vllmChatCompletions: jest.fn(),
+      teiEmbed: jest.fn()
+    })
+  };
+});
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
@@ -39,8 +47,8 @@ process.env.OKF_RAGAS_LONG_TIMEOUT_MS = '1';
 process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
 const svc = require('../src/host/composition').ragasSuiteService;
-const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const frontmatterService = require('../src/host/composition').frontmatterService;
+const repositoryService = require('../src/host/composition').repoService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 function okJson(payload) {

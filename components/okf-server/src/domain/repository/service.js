@@ -47,7 +47,7 @@ const {
  * @param {object} deps.availability - ragas-availability-service ({ assess })
  * @param {object} deps.conceptMeta - concept-meta-service ({ purgeConceptIngestionLogs })
  * @param {object} deps.frontmatter - frontmatter-service ({ buildVectorizedHead })
- * @param {(name: string) => string|null} deps.intentName - the naming SSOT (services/slug.js)
+ * @param {(name: string) => string|null} deps.intentName - the naming SSOT (src/domain/repository/slug.js)
  * @param {() => string} deps.uuidv4
  * @param {() => string} deps.mintId - the ledger row _key mint (node:crypto in the wiring)
  * @param {() => Date} [deps.clock] - defaults to the real clock

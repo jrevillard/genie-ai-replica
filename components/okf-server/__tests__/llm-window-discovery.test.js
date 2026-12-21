@@ -206,7 +206,7 @@ describe('#1205 — the ceiling readout (admin surface)', () => {
     llmWindow._resetForTesting();
     delete process.env.OKF_MAX_CONCEPT_DOC_CHARS;
     delete process.env.DATAPREP_MAX_MODEL_LEN;
-    require('../services/concept-ceiling')._resetForTesting();
+    require('../src/host/composition').ceiling._resetForTesting();
   });
 
   afterAll(() => {

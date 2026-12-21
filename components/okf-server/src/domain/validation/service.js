@@ -1,7 +1,7 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 /**
- * services/validation-service.js
+ * src/domain/validation/service.js
  *
  * Step-7 VALIDATION REPORT (David, 2026-10-02 — issues #1030 + #1036): the
  * wizard's Validate step must LIST every issue with concept, severity and the
@@ -42,6 +42,8 @@
 'use strict';
 
 const { ELIGIBLE_ROW } = require('../eligible-row');
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/validation-store');
 
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
@@ -96,12 +98,10 @@ const DUP_MIN_BODY = 400; // too short to judge similarity meaningfully
 const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit at 0.896 — 0.9 missed them
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
 
-// #2203 - the scan breathes on a time budget: the event loop never waits
-// longer than DUP_YIELD_MS plus one row's work (construction) or one
-// DUP_YIELD_CHECK-sized batch of comparisons. Monotonic clock: the wall
-// clock can step backwards (NTP) or stand still (a frozen host).
 const DUP_YIELD_MS = 25;
 const DUP_YIELD_CHECK = 50;
+// The yield primitive the scan's budget breathes with (setImmediate — the
+// event loop serves I/O between pages and comparison batches).
 const breatheYield = () => new Promise((resolve) => setImmediate(resolve));
 
 /** The length window of one candidate pair - the ONE definition the scan
@@ -122,7 +122,8 @@ function countWindowPairs(cand) {
   return total;
 }
 
-function createValidation({ repositoryService, ingestService, conceptMeta, getDb, logger, withSpan }) {
+function createValidation({ repositoryService, ingestService, conceptMeta, store, getDb, logger, withSpan }) {
+  assertPort(store, 'validation-store', PORT_MEMBERS);
   /**
    * #2232 — the SAME scan, reporting its stats: whether the comparison cap
    * was hit (a silent partial result is the failure this exists to prevent)
@@ -360,28 +361,7 @@ function createValidation({ repositoryService, ingestService, conceptMeta, getDb
   /** One meta query feeds every check. Body is bounded to a 24K head — enough
    * for the shingle fingerprint, cheap even on big bundles. */
   async function loadRows(repo_id) {
-    // PAGED (#2203): a 10k-concept corpus is ~240 MB of JSON. The pages walk
-    // the concept_id KEYSET - an OFFSET page shifts when the corpus moves
-    // under it (a row read twice, or missed), a keyset page does not.
-    const PAGE = 400;
-    const db = await getDb('default');
-    const out = [];
-    let last = '';
-    for (;;) {
-      const page = await (
-        await db.query(
-          `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} AND m.concept_id > @last SORT m.concept_id LIMIT @page ` +
-            'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
-            'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
-            'body_len: LENGTH(m.body) }',
-          { r: repo_id, last, page: PAGE }
-        )
-      ).all();
-      out.push(...page);
-      if (page.length < PAGE) return out;
-      last = page[page.length - 1].concept_id;
-      await breatheYield(); // the event loop breathes between pages
-    }
+    return store.metaRowsForValidation(repo_id);
   }
 
   /** GET /repos/:repo_id/validation — the Step-7 issue list. */
@@ -457,28 +437,7 @@ function createValidation({ repositoryService, ingestService, conceptMeta, getDb
         throw err;
       }
 
-      const db = await getDb('default');
-      // The wire reads every eligible row (it needs all of them to decide the
-      // hub) through a bounded KEYSET walk instead of one unbounded query
-      // (#2695): the read is bounded page by page and the event loop
-      // breathes between them. The WRITES below stay where they are; only
-      // the READ is paged.
-      const rows = [];
-      let last = '';
-      for (;;) {
-        const page = await (
-          await db.query(
-            `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} AND m.concept_id > @last SORT m.concept_id LIMIT @page ` +
-              'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index, links: m.links, ' +
-              'sources: m.frontmatter.sources, fm_links: m.frontmatter.links }',
-            { r: repo_id, last, page: 400 }
-          )
-        ).all();
-        rows.push(...page);
-        if (page.length < 400) break;
-        last = page[page.length - 1].concept_id;
-        await breatheYield(); // the event loop breathes between pages
-      }
+      const rows = await store.metaRowsForCitationWiring(repo_id);
 
       const cit = citationState(rows);
       let hubId = hub_concept_id ? norm(hub_concept_id) : cit.hub_concept_id;

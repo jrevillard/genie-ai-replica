@@ -11,8 +11,8 @@
 #
 # Two things are checked:
 #   1. the vendored copy matches the source (the dashboards are vendored
-#      as .json.gz — deterministic gzip, checked by DECOMPRESSING, since
-#      raw JSON on the rendered manifest breached the helm release
+#      as .json.gz — stable-per-build gzip, checked by DECOMPRESSING,
+#      since raw JSON on the rendered manifest breached the helm release
 #      snapshot's 1 MiB Secret cap — issue #3051);
 #   2. the template's dashboard list matches the files on disk — a copied
 #      file the template does not list is never rendered, and a listed

@@ -30,6 +30,46 @@ function markerOf(queryText) {
   return best;
 }
 
+// The clause keywords that open an AQL statement or a scope. The same one
+// twice in a row is never valid: that is the shape of a visibility fragment
+// which carries its own keyword once a call site adds the keyword again.
+const CLAUSE_KEYWORDS = new Set([
+  'FILTER',
+  'LET',
+  'SORT',
+  'LIMIT',
+  'FOR',
+  'RETURN',
+  'COLLECT',
+  'REMOVE',
+  'UPDATE',
+  'INSERT'
+]);
+const DOUBLED_CLAUSE = new RegExp(`\\b(${[...CLAUSE_KEYWORDS].join('|')})\\s+\\1\\b`, 'gi');
+
+// Line comments, block comments and string literals: the spans the parser
+// does not read as code.
+const AQL_NON_CODE = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g;
+
+// Every clause keyword that directly follows itself, whitespace alone
+// between the two, as "KEYWORD KEYWORD at line:column" of the second one:
+// the position the server reports.
+function doubledClauses(queryText) {
+  // The non-code spans become separators of the same length, so a clause
+  // named in a comment or a string is not a clause and every position stays.
+  const code = queryText.replace(AQL_NON_CODE, (span) => span.replace(/[^\n]/g, '#'));
+  return Array.from(code.matchAll(DOUBLED_CLAUSE), (match) => {
+    const keyword = match[1].toUpperCase();
+    const secondAt = match.index + match[0].length - match[1].length;
+    const line = code.slice(0, secondAt).split('\n').length;
+    return `${keyword} ${keyword} at ${line}:${secondAt - code.lastIndexOf('\n', secondAt)}`;
+  });
+}
+
+// Every fake db of the test being run: the afterEach below reads the queries
+// each one recorded, whichever way the test shaped or replaced its mock.
+const fakeDbs = [];
+
 const conversations = { document: jest.fn() };
 
 function fakeTransaction(overrides = {}) {
@@ -53,12 +93,29 @@ function fakeDb() {
     cursors.push(cursor);
     return Promise.resolve(cursor);
   });
-  return { query, cursors, collection: jest.fn(() => conversations) };
+  const db = { query, cursors, collection: jest.fn(() => conversations) };
+  fakeDbs.push(db);
+  return db;
 }
 
 describe('adapters/arangodb conversation-store', () => {
   beforeEach(() => {
     conversations.document.mockReset();
+  });
+
+  afterEach(() => {
+    // One structural check over every query the adapter emitted during the
+    // test. The fake db answers whatever the test staged and never parses the
+    // text, so a doubled clause keyword passes every other assertion here and
+    // fails only on the server.
+    const broken = fakeDbs.flatMap((db) =>
+      db.query.mock.calls
+        .map(([template]) => template.query)
+        .map((query) => ({ query, doubled: doubledClauses(query) }))
+        .filter((entry) => entry.doubled.length > 0)
+    );
+    fakeDbs.length = 0;
+    expect(broken).toEqual([]);
   });
 
   it('normalizes the id to its key before reading the conversation document', async () => {
@@ -400,6 +457,35 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toMatch(/COLLECT\s+parentFolderId = childFolder\.parentFolderId WITH COUNT INTO/);
   });
 
+  it.each([
+    ['a parent folder', { includeArchived: true, parentFolderId: 'p1' }],
+    ['no parent folder', {}]
+  ])('opens the child-count archived gate with one FILTER, given %s', async (_, options) => {
+    const db = fakeDb();
+    const includeArchived = options.includeArchived ?? false;
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1', options);
+
+    const [template] = db.query.mock.calls[0];
+    const childCount = template.query.slice(
+      template.query.indexOf('LET childFolderCounts'),
+      template.query.indexOf('FOR edge IN userFolders')
+    );
+    // The gate is bound to the archived flag: the bind variable its clause
+    // names carries the caller's value.
+    const [archivedBind] = Object.keys(template.bindVars).filter((name) => template.bindVars[name] === includeArchived);
+    // The visibility predicate is PURE: the call site writes the one FILTER
+    // keyword and the gate is its parenthesized expression. A second keyword
+    // would be a syntax error the server rejects on every call.
+    const gateLine = childCount.split('\n').find((line) => line.includes(`@${archivedBind} ? true`));
+    expect(gateLine.trim()).toBe(
+      `FILTER (@${archivedBind} ? true : (childFolder.isArchived == false || childFolder.isArchived == null))`
+    );
+    // Three clauses in all: the caller's edges, the dangling-folder guard,
+    // the archived gate. No parent gate rides the child count.
+    expect(childCount.match(/\bFILTER\b/g)).toHaveLength(3);
+  });
+
   it('counts the user folders without projecting them', async () => {
     const db = fakeDb();
     db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([7]) });
@@ -683,12 +769,12 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('appends a message as the next sequence of its conversation', async () => {
     const db = fakeDb();
+    db.beginTransaction = jest.fn().mockResolvedValue(fakeTransaction());
     // The driver answers metadata plus `new` when asked (returnNew).
     const messages = {
       save: jest.fn((doc) => Promise.resolve({ _key: 'm2', _id: 'messages/m2', new: { _key: 'm2', ...doc } }))
     };
     db.collection = jest.fn(() => messages);
-    db.beginTransaction = jest.fn().mockResolvedValue(fakeTransaction());
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ sequence: 4 }) });
 
     const saved = await createConversationStore({ getDb: () => db }).appendMessage({
@@ -822,8 +908,12 @@ describe('adapters/arangodb conversation-store', () => {
       db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(1) });
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(true);
       await expect(store.hasConversationAccess('c1', 'u1')).resolves.toBe(true);
+      await expect(store.hasConversationOwnership('c1', 'u1')).resolves.toBe(true);
       expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['folders/f1', 'users/u1']);
       expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
+      // Owner-only (#2441): the ownership read filters the edge's role.
+      expect(db.query.mock.calls[2][0].query).toContain("edge.role == 'owner'");
+      expect(Object.values(db.query.mock.calls[2][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
 
       db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(null) });
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(false);

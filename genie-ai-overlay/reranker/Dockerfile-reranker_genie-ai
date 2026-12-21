@@ -95,6 +95,12 @@ COPY genie-ai-overlay/core/model_http_policy.py /app/core/model_http_policy.py
 # was simply not enforced.
 COPY genie-ai-overlay/core/model_cache.py /app/core/model_cache.py
 
+# Copy the shared tolerant int env parser (importable as core.env).
+# core.model_cache imports it for the TTL resolution — without this file
+# the lazy import of model_cache raises ModuleNotFoundError, which the
+# reranker's broad except turns into a silently dead window discovery.
+COPY genie-ai-overlay/core/env.py /app/core/env.py
+
 # Step E: "Overlay" custom GENIE-AI files
 # 1. Place the custom reranker class into the integrations folder
 COPY genie-ai-overlay/reranker/genieai_tei_reranker.py /app/comps/rerankings/src/integrations/genieai_tei_reranker.py

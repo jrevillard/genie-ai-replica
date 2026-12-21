@@ -54,13 +54,14 @@ Single `docker-compose.yaml` for both `docker compose up` and `docker stack depl
 
 ```
 docker-compose.yaml (dual-mode)
-├── OPEA AI/ML (profiles: [opea], [gpu-models])
+├── OPEA AI/ML (profiles: [opea] = dataprep, [gpu-models] = serving)
+├── Legacy query (profile: [legacy-query] — the retired chatqna family, #2359)
 ├── GENIE.AI Services (always active)
 ├── API Gateway (always active)
 └── Observability (profile: [observability])
 ```
 
-**Swarm**: OPEA controlled by `DEPLOY_OPEA`, observability by `ENABLE_OBSERVABILITY`. Node labels: `gateway=true`, `gpu=true`, `genieai=true`.
+**Swarm**: OPEA controlled by `DEPLOY_OPEA`, the legacy-query family by `DEPLOY_LEGACY_QUERY` (default 0 — retired), observability by `ENABLE_OBSERVABILITY`. Node labels: `gateway=true`, `gpu=true`, `genieai=true`.
 
 **Remote GPU**: Set `GPU_NODE_HOST` in `.env`, skip `gpu-models` profile. Orchestrator endpoints overridden to GPU node. `VLLM_API_KEY` for auth. See `env` Section 14.
 
@@ -82,6 +83,10 @@ Backend routes are organized by domain:
 - `/api/admin/*` - Admin dashboard functions
 - Document upload/management lives in the **document-repository** service (separate from the BFF), behind the gateway
 - `/api/services/*`, `/api/service-categories/*` - Services and service-category hierarchy
+
+## Identity
+
+**Identity is derived from the authentication, never from a request body.** No handler, service or contract reads a caller-supplied `user_id`: the identity is derived once from the validated token (`iss#sub`). A body that carries one is refused, never compared. Decision and gate: ADR agentic-018, T12 (`docs/adr/agentic-018-agentic-platform-target.md`).
 
 <!-- headroom:learn:start -->
 ## Headroom Learned Patterns

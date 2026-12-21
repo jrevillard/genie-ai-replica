@@ -301,6 +301,10 @@ const Map<String, dynamic> swLocale = {
     "faq": "Maswali Yanayoulizwa Mara kwa Mara",
     "faqTranslationUnavailable":
         "Tafsiri hazipatikani — asili ya Kiingereza inaonyeshwa.",
+    "okfConceptTruncated":
+        "Onyesho limekatwa — waraka ni mrefu kuliko unavyoweza kuonyesha hapa.",
+    "okfSourceUnavailable": "Chanzo hiki hakipatiki kutazamwa.",
+    "documentOpenError": "Imeshindwa kufungua hati",
     "tab": {
       "all": "Gumzo Zote",
       "folders": "Folda",
@@ -1031,12 +1035,19 @@ const Map<String, dynamic> swLocale = {
     "fileReceived": "Faili imepokelewa.",
     "fileUploadError": "Hitilafu kupakia faili.",
     "processingError": "Hitilafu kuchakata ombi lako.",
+    "retry": "Jaribu tena",
+    "answerInterrupted": "Jibu hili lilikatizwa na huenda halikamilika.",
     "unsupportedLanguage": 'Lugha hii haipatikani katika mfumo huu.',
+    "nothingToSave":
+        "Hakuna kitu cha kuhifadhi bado — majibu yote yameshindikana. Jaribu mazungumzo tena kwanza.",
     "noResponse": "Hakuna jibu lililopokelewa.",
+    "streamTimeout": "Msaidizi hajibu — omba limeisha muda.",
+    "streamingError": "Jibu lilikatika. Tafadhali jaribu tena.",
     "attachFile": "Ambatanisha Faili",
     "fileTooLarge": "Faili ni kubwa mno. Ukubwa wa juu ni {maxSize}.",
     "saveChat": "Hifadhi Gumzo",
     "chatSaved": "Gumzo Imehifadhiwa",
+    "saveWhileGenerating": "Subiri jibu likamilike kabla ya kuhifadhi.",
     "chatTitle": "Kichwa cha Gumzo",
     "chatTitlePlaceholder": "Weka kichwa cha gumzo hili",
     "selectFolder": "Chagua Folda",
@@ -1085,6 +1096,37 @@ const Map<String, dynamic> swLocale = {
     "exportError": "Imeshindwa kuhamisha gumzo. Tafadhali jaribu tena.",
     "thinking": "Genie anafikiria...",
     "generating": "Inatengeneza jibu...",
+    "agentActivity": {
+      "working": "Inafanya kazi…",
+      "stepCompleted": "Hatua imekamilika.",
+      "stepFailed": "Hatua moja imeshindikana.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — imekamilika.",
+      "namedFailed": "{operation} — imeshindikana.",
+      "verificationUnavailable": "Uthibitisho wa jibu haukukamilika.",
+      "verificationNotApplicable":
+          "Hakuna jibu lililotungwa kwa msingi wa uthibitisho — uhakiki hauhusiki.",
+      "verificationTranslationScope":
+          "Uthibitisho ulihusu jibu katika lugha yake ya asili — tafsiri haikuhakikiwa.",
+      "operations": {
+        "search_knowledge": {
+          "running": "Inatafuta kwenye hazina ya maarifa…",
+          "completed": "Utafutaji kwenye hazina ya maarifa umekamilika.",
+          "failed": "Utafutaji kwenye hazina ya maarifa umeshindikana.",
+        },
+        "read_source": {
+          "running": "Inasoma chanzo…",
+          "completed": "Chanzo kimesomwa.",
+          "failed": "Kusoma chanzo kulishindikana.",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "Msaidaji anahitaji uamuzi wako ili kuendelea:",
+      "approve": "Idhinisha",
+      "decline": "Kataa",
+      "decisionFailed": "Uamuzi haukuweza kutumwa. Tafadhali jaribu tena.",
+    },
     "contextPrefix": "Muktadha:",
     "removeContext": "Ondoa Muktadha",
     "dialogs": {
@@ -1188,6 +1230,8 @@ const Map<String, dynamic> swLocale = {
     "title": "Vinjari ghala",
     "currentNotice":
         "Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.",
+    "versionDrift":
+        "Dhana hii ilichapishwa tena baada ya kutajwa — unasoma toleo {served}, nukuu ilibeba {requested}.",
     "selectHint": "Chagua dhana kutoka kwenye mti kuisoma hapa.",
     "showMore": "Onyesha zaidi",
     "back": "Nyuma",

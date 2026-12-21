@@ -153,9 +153,10 @@ export default {
       type: Number,
       default: SIDEBAR_MAX_WIDTHS_FALLBACK
     },
-    // Whether the resize handle should render. Off below the
-    // breakpoint where the sidebar slides off-canvas — the handle
-    // would anchor to nothing visible.
+    // Whether the resize handle should render. The drawer mode below
+    // the breakpoint renders it on the closed peek, where it is the
+    // drawer's opener; the in-flow mode renders it on the open panel
+    // as the resize grip.
     showHandle: {
       type: Boolean,
       default: true
@@ -621,10 +622,15 @@ export default {
   .side-bar.side-bar-open {
     transform: translateX(0);
     box-shadow: var(--shadow-lg);
+    /* Above the fixed overlay (z-index 1000, under the handle strip
+       at 1002): the open sheet stays interactive end to end. Clicks
+       that land neither on the sheet nor on the strip hit the
+       overlay, whose close-sidebar emission dismisses the drawer. */
+    z-index: 1001;
   }
 
-  /* #2233 — the CLOSED drawer peeks: the collapsed strip (24px, the
-     handle) stays at the viewport's left edge. It is the opener — the
+  /* The CLOSED drawer peeks: the collapsed strip (24px, the handle)
+     stays at the viewport's left edge. It is the opener — the
      off-canvas base rule used to translate it off-screen with the
      sheet, which left the panel with no reachable control at all.
      Mirrors the right panel's .sidebar.collapsed peek rule. */

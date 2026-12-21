@@ -17,8 +17,10 @@ import ast
 import asyncio
 import contextlib
 import gc
+import inspect
 import json
 import sys
+import textwrap
 import time
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -33,6 +35,8 @@ sys.path.insert(0, str(OVERLAY_ROOT))
 # pytest.ini collects this directory alongside tests/, so the stubs are already
 # in place by the time this module is imported.
 import dataprep.genieai_dataprep_arangodb as dataprep  # noqa: E402
+from core import model_cache as core_model_cache  # noqa: E402
+from tests.test_model_http_policy import _called_name  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -46,13 +50,31 @@ def _workable_contextual_window(monkeypatch):
     the per-chunk output reservation (512 x batch 4), so every
     real-contextualization test below would be gated out at the derivation
     with DEGRADED_WINDOW_TOO_SMALL before the phase logic it exists to test
-    runs. Stub the discovery seam (dataprep's from-import binding) with a
-    default-profile window instead.
+    runs. Stub the discovery seam with a default-profile window instead.
+
+    Since #1202 the discovery RUN in core.model_cache
+    (``resolve_serving_window``), so the core binding is stubbed too — a
+    one-seam stub would leave the per-model lookup probing the real
+    VLLM_ENDPOINT (localhost:8000) and decide these tests' window by what
+    that host answers. dataprep's own from-import binding keeps its stub for
+    the module-local reads (override-mismatch compare, per-model guard). The
+    extra ``model=None`` keyword is the #1202 per-model lookup parameter.
     """
-    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None: 65536)
+    monkeypatch.setattr(core_model_cache, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
+    # The per-model path reads the "windows" field through _cached_field, not
+    # through get_max_model_len: stub it too, or a deployment that names a
+    # model (VLLM_MODEL_ID) makes the lookup probe VLLM_ENDPOINT for real.
+    monkeypatch.setattr(core_model_cache, "_model_window", lambda _url, _ttl, _model: (65536, "exact"))
     # The model id comes from the same probe; stubbing it too keeps the suite
     # from making real outbound HTTP calls (a probe that answers, or hangs,
-    # would decide what these tests measure).
+    # would decide what these tests measure) — core's because the client
+    # build's require_model_id resolves through the core binding.
+    monkeypatch.setattr(core_model_cache, "get_model_id", lambda _url, _ttl=None: "test-model")
+    # dataprep's own from-import bindings are stubbed as well: the module
+    # reads them for the override tier's discovered-window comparison and for
+    # the mismatch guard's model id. Neither is reached by the current tests,
+    # but an unbound read there would probe VLLM_ENDPOINT for real.
+    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
     monkeypatch.setattr(dataprep, "get_model_id", lambda _url, _ttl=None: "test-model")
 
 
@@ -1109,7 +1131,11 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         ],
     )
     def test_the_warning_fires_exactly_when_the_ceiling_is_too_low(self, retries, per_call, phase, ceiling_ok):
-        warned = dataprep._warn_if_phase_ceiling_too_low(phase, retries, per_call)
+        # This table is about the LABEL unit: the graph budget is passed fresh so
+        # its own warning (pinned by the next test) cannot leak into the verdict.
+        warned = dataprep._warn_if_phase_ceiling_too_low(
+            phase, retries, per_call, graph_seconds=dataprep._graph_phase_worst_case_seconds() + 1.0
+        )
         waves = dataprep._phase_waves_for_reference_document()
         ladder = dataprep._one_batched_call_worst_case(retries, per_call)
         needed = max(ladder, waves * per_call)
@@ -1120,6 +1146,86 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         assert warned is not ceiling_ok, (
             f"warned={warned} for ceiling {phase}s needing {needed}s, expected warned={not ceiling_ok}"
         )
+
+    def test_the_graph_warning_fires_exactly_when_its_ceiling_is_too_low(self):
+        """The graph unit is ~10x the label one: its warning is its own condition.
+
+        The label table above cannot see it (both warnings share one function),
+        and the graph phase has no fallback, so a budget under its worst case is
+        a FAILED ingest, not a degraded one.
+        """
+        needed = dataprep._graph_phase_worst_case_seconds()
+        for graph, expected in [(needed - 1.0, False), (needed, False), (needed + 1.0, True)]:
+            warned = dataprep._warn_if_phase_ceiling_too_low(
+                dataprep.DATAPREP_LLM_PHASE_TIMEOUT_SECONDS,
+                dataprep.LLM_MAX_RETRIES,
+                dataprep.LLM_TIMEOUT_SECONDS,
+                graph_seconds=graph,
+            )
+            assert warned is not expected, f"graph budget {graph}s vs needed {needed}s: warned={warned}"
+
+    def test_the_graph_worst_case_is_sized_on_the_batch_unit(self):
+        """The gate bounds BATCHES: one wave costs a full batch's chunk calls, not one chunk's.
+
+        A chunk-unit estimate (chunks / gate) under-counts by the batch size, so a
+        budget between the two numbers passes the startup warning and still fails
+        the ingest. The per-chunk unit is the graph call's OWN envelope (#2809):
+        the vendored transformer's hardcoded 600 s per attempt on the openai SDK's
+        retry ladder (comps passes no max_retries, langchain-openai passes
+        nothing when it is None, openai applies DEFAULT_MAX_RETRIES=2), re-run by
+        the resilient retry ladder and the two per-document retry rounds; the
+        MODEL_LLM budgets do not reach it (OVERRIDES.yaml).
+        """
+        batch_size, batches, waves, total = dataprep._graph_reference_arithmetic()
+        # The arithmetic reads the ONE tolerant parser (#2813) — the coupling
+        # property, not a re-derivation of the formula (the parser's own
+        # tolerance table lives in test_dataprep_embed_window.py).
+        assert batch_size == dataprep._graph_batch_size()
+        assert batches == -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
+        assert waves == -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
+        per_chunk_envelope = dataprep._GRAPH_CHUNK_ENVELOPE_SECONDS
+        assert dataprep._graph_phase_worst_case_seconds() == total == waves * batch_size * per_chunk_envelope
+        assert dataprep._GRAPH_CALL_ATTEMPTS == 3.0 and dataprep._GRAPH_CALL_ATTEMPT_SECONDS == 600.0, (
+            "the vendored ladder moved: comps' ChatOpenAI timeout or the openai SDK's "
+            "retry default is no longer what the derivation mirrors — re-verify against "
+            "the pinned versions and update this constant with them"
+        )
+        chunk_unit_estimate = (
+            -(-dataprep._PHASE_REFERENCE_CHUNKS // dataprep.MAX_CONCURRENT_BATCHES)
+        ) * dataprep._GRAPH_CALL_ATTEMPT_SECONDS
+        assert dataprep._graph_phase_worst_case_seconds() > chunk_unit_estimate
+
+    def test_the_graph_envelope_prices_the_resilience_ladder_and_both_retry_rounds(self):
+        """The derived budget prices what the phase actually runs (#2809).
+
+        The per-chunk envelope composes from the resilient retry attempts
+        and the vendored SDK ladder, multiplied by the forward + r1 + r2
+        rounds — the ``_GRAPH_LLM_RESILIENCE_ROUNDS`` comment in the module
+        carries the mechanics and the headroom arithmetic. This test pins
+        the two halves a prose pin cannot: the round count against the
+        ACTUAL call structure of ``_process_batch`` (the file's contract-scan
+        precedent — a mirrored constant is guarded by a mechanism, not a
+        discipline sentence), and the envelope against its composition, so
+        a restated literal fails here instead of silently re-narrowing the
+        budget.
+        """
+        source = ast.parse(textwrap.dedent(inspect.getsource(dataprep.GenieArangoDataprep._process_batch)))
+        retry_round_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_retry_round"
+            for node in ast.walk(source)
+        )
+        assert retry_round_calls == dataprep._GRAPH_LLM_RESILIENCE_ROUNDS - 1, (
+            "_process_batch's post-forward retry rounds moved but _GRAPH_LLM_RESILIENCE_ROUNDS "
+            "still prices the old structure — move the constant with it (forward + rounds). "
+            "A retry re-gated behind a new condition stays invisible here: that is a gate "
+            "knob's axis, not the round count's."
+        )
+        envelope = dataprep._GRAPH_CHUNK_ENVELOPE_SECONDS
+        assert envelope == (
+            dataprep._GRAPH_LLM_RESILIENCE_ROUNDS
+            * dataprep._llm_retry_attempts()
+            * dataprep._GRAPH_CALL_CEILING_SECONDS
+        ), "the envelope must compose from the resilient attempts and the SDK ladder, not restate a number"
 
     def test_the_wave_count_is_what_binds_at_the_defaults(self):
         """The single-call constraint is necessary and NOT sufficient.
@@ -1165,6 +1271,7 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS",
             "LLM_MAX_RETRIES",
             "LLM_TIMEOUT_SECONDS",
+            "graph_seconds",
         }, f"the import-time check reads {passed}, not this service's own budget knobs"
 
     def test_the_defaults_are_inside_the_constraint(self):
@@ -1174,6 +1281,188 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         ), (
             "the shipped defaults already violate the phase-ceiling constraint — every batched "
             "labelling call would be cancelled before it could return"
+        )
+
+    def test_the_graph_default_is_derived_above_the_graph_worst_case(self):
+        """The shipped graph default must outlast the shipped worst case (#2522).
+
+        The default was a hardcoded 1800 s while the reference document's graph
+        worst case at the shipped knobs is 36,000 s (the vendored transformer's
+        600 s per chunk call attempt on the openai SDK's retry ladder — comps
+        passes no max_retries, so the SDK applies its own DEFAULT_MAX_RETRIES=2;
+        the MODEL_LLM budgets do not reach it): the startup warning fired on
+        EVERY stock deployment, and a contended GPU abandoned the phase at the
+        ceiling — a FAILED ingest with the partial graph retracted, for a
+        document the shipped knobs claim to serve. A second under-derivation
+        (#2809) priced only that SDK ladder while the call sites re-run it
+        through the resilient retry ladder and the two per-document retry
+        rounds; the envelope now prices them and the worst case is 540,000 s.
+        The default is DERIVED from
+        the same arithmetic the warning checks, carrying the same headroom the
+        labelling default carries over its own worst case (900 s over 720 s).
+        The surfaces that reach the container ship the 0-derive sentinel rather
+        than a competing static, so the derivation keeps adapting to retuned
+        knobs.
+        """
+        needed = dataprep._graph_phase_worst_case_seconds()
+        assert needed < dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
+            "the shipped graph default does not exceed the graph worst case — the startup "
+            "warning fires on every stock deployment and the phase expires under the very "
+            "knobs the warning tells the operator to serve this document with"
+        )
+        headroom = dataprep._GRAPH_PHASE_DEFAULT_HEADROOM
+        assert round(headroom * needed) == dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
+            "the graph default must derive from the worst-case arithmetic at the named "
+            "headroom (the labelling default's ratio over its own worst case), not from a "
+            "second hand-maintained number that can drift from the warning"
+        )
+        assert round(headroom * needed) == 675000, (
+            "the derivation no longer lands on the number the env / Ansible docs name — "
+            "update those docs together with it"
+        )
+        # The surfaces that reach the container must NOT pin a competing static:
+        # a static would silence the derivation exactly when a retuned knob
+        # moves the worst case away from it (the #2522 shape, resurrected).
+        repo_root = OVERLAY_ROOT.parent
+        compose = (repo_root / "docker-compose.yaml").read_text(encoding="utf-8")
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: ${DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS:-0}" in compose, (
+            "docker-compose.yaml must ship the 0-derive sentinel — a static default there "
+            "would override the derivation and freeze the budget against retuned knobs"
+        )
+        values = (repo_root / "charts" / "genieai-umbrella" / "values.yaml").read_text(encoding="utf-8")
+        assert 'DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: "0"' in values, (
+            "the chart values must ship the 0-derive sentinel — a static default there "
+            "would override the derivation and freeze the budget against retuned knobs"
+        )
+        # The two operator-facing docs carry the derivation's numbers in prose;
+        # their drift is the one the sentinel pins cannot see (Altitude finding
+        # on the quality pass: the env template and the Ansible group_vars are
+        # the surfaces an operator reads first).
+        env_doc = (repo_root / "env").read_text(encoding="utf-8")
+        assert "540,000" in env_doc and "675,000" in env_doc, (
+            "the env template's graph-budget entry no longer names the derivation's "
+            "numbers — update the prose with the code"
+        )
+        ansible_doc = (repo_root / "deploy" / "ansible" / "group_vars" / "all.yml").read_text(encoding="utf-8")
+        assert "540,000" in ansible_doc and "675,000" in ansible_doc, (
+            "the Ansible group_vars' graph-budget entry no longer names the derivation's "
+            "numbers — update the prose with the code"
+        )
+
+
+class TestTheEnvReferencePageKeepsEveryReadRow:
+    """The env-vars reference page keeps a row per knob the dataprep module reads.
+
+    The page is a third operator-facing surface beside ``env``/compose/chart,
+    and no CI job asserted anything about its content: a knob can ship on every
+    deployment surface, be read by the service, and carry no row on the page —
+    with nothing saying so (#2721 was exactly that for
+    ``DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS``). The knob list is DERIVED from the
+    module's env reads rather than hand-listed, and the gate is DENY-BY-DEFAULT:
+    every ``DATAPREP_`` name the module reads must have a row, with no filter
+    in between — a name-based family filter would be a hand list a new knob
+    could dodge (a ``DATAPREP_GRAPH_WORKERS`` matches no phase regex and would
+    ship unrowed). A knob the gate names but nobody wants on the page is a
+    reviewable decision, not a silent pass.
+
+    Cross-tree note: this overlay suite reads a repo-root ``site/`` file on
+    purpose — the page is the surface under test, and the family vocabulary
+    this file pins has its one home here (``test:python``'s rules:changes
+    carries the page for exactly this reason).
+    """
+
+    @staticmethod
+    def _env_read_names(source: str) -> set[str]:
+        """DATAPREP_ env names a module source READS, by every read shape.
+
+        Call-shaped reads (os.getenv / os.environ.get / the ``*_env`` parser
+        family) carry the name in the first positional argument; a subscript
+        read (``os.environ["DATAPREP_X"]``) carries it in the slice. A
+        subscript WRITE is not a read — a knob the module only sets is not a
+        knob the page must document.
+        """
+        tree = ast.parse(source)
+        read_names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript):
+                if not isinstance(node.ctx, ast.Load):
+                    continue
+                # os.environ["DATAPREP_X"] — a subscript read carries the name
+                # in the slice, not in a call argument.
+                value = node.value
+                target = value.value if isinstance(value, ast.Attribute) else value
+                name = getattr(target, "id", None)
+                if name == "os" and isinstance(node.slice, ast.Constant):
+                    env_name = node.slice.value
+                    if isinstance(env_name, str) and env_name.startswith("DATAPREP_"):
+                        read_names.add(env_name)
+                continue
+            if not isinstance(node, ast.Call):
+                continue
+            first = node.args[0] if node.args and isinstance(node.args[0], ast.Constant) else None
+            env_name = first.value if first is not None and isinstance(first.value, str) else None
+            if not env_name or not env_name.startswith("DATAPREP_"):
+                continue
+            # The validated shared parsers end in/with ``_env``; the raw shapes
+            # are os.getenv / os.environ.get. Any of these is an env READ.
+            called = _called_name(node.func) or ""
+            if called in {"getenv", "get"} or called.endswith("_env") or called.startswith("_env"):
+                read_names.add(env_name)
+        return read_names
+
+    def _dataprep_env_reads(self) -> set[str]:
+        source = (OVERLAY_ROOT / "dataprep" / "genieai_dataprep_arangodb.py").read_text(encoding="utf-8")
+        return self._env_read_names(source)
+
+    def test_the_read_shape_walk_pins_its_shapes(self):
+        """The env-read walk is pinned by a synthetic module, not by the real file.
+
+        The real dataprep module reads through the call shapes only today, so
+        the subscript branch matches nothing there — deleting it would keep
+        every green test green. This fixture pins each shape the walk claims:
+        the four call shapes (os.getenv, an ``os.environ.get`` attribute
+        call, a ``*_env``-suffixed parser such as ``core.env.int_env`` —
+        the shape the module's int knobs read through since #1203 — and an
+        ``_env``-prefixed parser, pinned by the synthetic module below: no
+        production reader uses that shape since the consolidation), the
+        subscript read, and the two non-reads (a subscript WRITE and a
+        non-os subscript).
+        """
+        synthetic = (
+            "A = os.getenv('DATAPREP_GETENV_SHAPE', 'x')\n"
+            "B = positive_float_env('DATAPREP_PARSER_SHAPE', default=1.0)\n"
+            "B2 = os.environ.get('DATAPREP_ENVGET_SHAPE')\n"
+            "B3 = _env_int('DATAPREP_ENVINT_SHAPE', 0)\n"
+            "C = os.environ['DATAPREP_SUBSCRIPT_SHAPE']\n"
+            "os.environ['DATAPREP_WRITE_ONLY_SHAPE'] = C\n"
+            "D = other_table['DATAPREP_NOT_OS_SHAPE']\n"
+            "E = unrelated('DATAPREP_NOT_A_READ_SHAPE')\n"
+        )
+        assert self._env_read_names(synthetic) == {
+            "DATAPREP_GETENV_SHAPE",
+            "DATAPREP_PARSER_SHAPE",
+            "DATAPREP_ENVGET_SHAPE",
+            "DATAPREP_ENVINT_SHAPE",
+            "DATAPREP_SUBSCRIPT_SHAPE",
+        }
+
+    def test_every_dataprep_env_read_has_a_reference_row(self):
+        knobs = self._dataprep_env_reads()
+        # A vacuous read set (the read-shape predicate matching nothing) would
+        # pass the row check for the wrong reason — pin the walk's identity.
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in knobs, (
+            "the derivation no longer finds the graph-phase knob — the env-read "
+            "shape moved and the family gate is reading nothing"
+        )
+        repo_root = OVERLAY_ROOT.parent
+        page = (repo_root / "site" / "content" / "en" / "docs" / "reference" / "env-vars.md").read_text(
+            encoding="utf-8"
+        )
+        missing = sorted(name for name in knobs if f"| `{name}` |" not in page)
+        assert not missing, (
+            "the env-vars reference page has no row for these knobs the dataprep module "
+            f"reads — add one row per knob (site/content/en/docs/reference/env-vars.md): "
+            f"{', '.join(missing)}"
         )
 
 
@@ -1529,6 +1818,64 @@ class TestTheGraphPhaseIsCeilinged:
     existed to prevent.
     """
 
+    def test_the_graph_phase_reads_its_own_budget_not_the_labelling_one(self, monkeypatch):
+        """The phase passes its own budget; the labelling ceiling stays its own (#2008 finding 5).
+
+        The graph unit is ~10x the labelling one (one sequential call per
+        chunk, no fallback) and the two budgets have opposite costs of being
+        wrong: too low on labelling degrades to file labels, too low on the
+        graph FAILS the ingest and retracts the partial graph. A single
+        ceiling forces one to be mis-sized for the other. The observable
+        contract: a graph phase runs past the labelling ceiling without
+        expiring, and expires on its own.
+        """
+        monkeypatch.setenv("VLLM_API_KEY", "test-key")
+        monkeypatch.setenv("VLLM_ENDPOINT", "http://localhost:8000")
+        monkeypatch.setenv("VLLM_MODEL_ID", "test-model")
+        # The labelling ceiling is the SHORTER one: if the graph phase read it,
+        # the already-finished call below would be cancelled and the ingest
+        # would fail.
+        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", 0.3)
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 5.0)
+        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
+        # The module-level gate caches a semaphore bound to whichever event
+        # loop first used it (an earlier test's, already closed): a stale one
+        # raises inside the batch and the ingest fails for the wrong reason.
+        monkeypatch.setattr(dataprep, "_BATCH_GATE", None)
+        # The retry ladder's storm cool-down is module state another test may
+        # have pushed into the future: the batch would park in it and burn this
+        # test's 5 s budget before its first call (the same reason _cool_llm_env
+        # exists for the purge tests).
+        monkeypatch.setattr(dataprep, "_LLM_STORM_UNTIL", 0.0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_STRIKES", 0)
+        monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
+        monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)
+        monkeypatch.setattr(dataprep, "_global_batch_gate", lambda: asyncio.Semaphore(4))
+
+        async def scenario():
+            dp = _stub_dataprep()
+            _stub_graph_phase_ingest(dp)
+
+            def slow_but_bounded_conversion(_docs):
+                # Past the 0.3 s labelling ceiling, inside the 5 s graph budget.
+                time.sleep(0.8)
+                return []
+
+            dp.llm_transformer.convert_to_graph_documents = slow_but_bounded_conversion
+            inp = _graph_ingest_input()
+            with _patched_graph_ingest():
+                try:
+                    await dp.ingest_file_with_guardrail(inp, lock_file=None)
+                except Exception as exc:  # noqa: BLE001 - the failure mode is the assertion
+                    return exc
+            return None
+
+        failure = _run(scenario())
+        assert failure is None or "budget" not in str(getattr(failure, "__cause__", "")), (
+            f"the graph phase expired on the labelling ceiling: {failure!r} — it must read "
+            "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS"
+        )
+
     def test_a_hung_graph_extraction_fails_the_ingest_within_the_budget(self, monkeypatch):
         from unittest.mock import AsyncMock
 
@@ -1537,7 +1884,9 @@ class TestTheGraphPhaseIsCeilinged:
         monkeypatch.setenv("VLLM_API_KEY", "test-key")
         monkeypatch.setenv("VLLM_ENDPOINT", "http://localhost:8000")
         monkeypatch.setenv("VLLM_MODEL_ID", "test-model")
-        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", 0.4)
+        # The graph phase is sized on its OWN budget (#2008 finding 5): pinning
+        # the labelling ceiling no longer bounds it.
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 0.4)
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.1)
@@ -1603,8 +1952,8 @@ class TestTheGraphPhaseIsCeilinged:
             f"the failure message is {len(cause)} chars — the status budget truncates it at "
             "500, which would cut the remedy the operator needs"
         )
-        assert "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS" in cause, cause
-        assert any("DATAPREP_LLM_PHASE_TIMEOUT_SECONDS" in str(e) for e in error_texts), error_texts
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in cause, cause
+        assert any("DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in str(e) for e in error_texts), error_texts
         # The auto-retract is what clears the partial graph and the file's
         # Pending state. Re-ingest is manual for a legacy file; the automatic
         # re-ingest covers OKF re-indexes only.
@@ -1690,7 +2039,8 @@ class TestTheGraphPhaseIsCeilinged:
         monkeypatch.setenv("VLLM_API_KEY", "test-key")
         monkeypatch.setenv("VLLM_ENDPOINT", "http://localhost:8000")
         monkeypatch.setenv("VLLM_MODEL_ID", "test-model")
-        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", 0.4)
+        # The graph phase's own budget (#2008 finding 5).
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 0.4)
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.5)
@@ -2137,6 +2487,215 @@ class TestTimeoutClassifier:
         exc = ValueError("boom")
         exc.__cause__ = exc
         assert dataprep._is_timeout(exc) is False
+
+
+class TestBlackholeLadderAbort:
+    """#2867 — a fully black-holed endpoint must not hold the ingest lane for
+    the whole graph envelope.
+
+    On an endpoint that drops every packet, every ladder attempt burns its
+    full SDK timeout (600 s x 3 SDK retries), so one resilient ladder costs
+    ~9,000 s and the batch's forward + r1 + r2 rounds re-price it per
+    document: every batch grinds its whole designed envelope, the gather
+    completes "normally", and the empty-graph refusal only fires after
+    ~6.25 days — with DATAPREP_INGEST_CONCURRENCY=1 holding the ONE ingest
+    lane the whole time. The abort counts CONSECUTIVE timeout-class ladder
+    exhaustions (``_is_timeout``'s class-name walk — a storm's 502/503/504
+    statuses carry "Timeout" in their text, never in the class name, so a
+    storm never arms it): after OKF_LLM_BLACKHOLE_LADDERS of them every
+    later ladder entry raises immediately instead of burning another
+    envelope, and the phase fails through the empty-graph refusal it
+    already has. A success resets the count — the storm's "attempts
+    eventually succeed" is exactly the shape the abort must not punish.
+    """
+
+    @staticmethod
+    def _abort_env(monkeypatch, *, ladders=2, attempts=2):
+        """A fast ladder: tiny attempt count, no backoff sleeps, clean counters.
+
+        Every counter the ladder mutates is patched (not assumed at 0): a
+        monkeypatched value restores the PRE-test value at teardown, so an
+        earlier test's leftovers would ride into this test through the
+        restore — the same reason _cool_llm_env patches the storm pair.
+        """
+        monkeypatch.setattr(dataprep, "OKF_LLM_BLACKHOLE_LADDERS", ladders)
+        monkeypatch.setattr(dataprep, "_LLM_BLACKHOLE_STRIKES", 0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_UNTIL", 0.0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_STRIKES", 0)
+        # The ladder's waits: the storm cool-down arms 20-120 s per transient
+        # failure and the backoff adds ~2-90 s — real sleeps a fast test
+        # cannot afford, so both knobs go to 0 (these tests measure the
+        # ladder's CONTROL FLOW, not its timing).
+        monkeypatch.setattr(dataprep, "_LLM_STORM_COOLDOWN_S", 0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_COOLDOWN_MAX_S", 0)
+        monkeypatch.setattr(dataprep, "_LLM_RETRY_ATTEMPTS", attempts)
+        monkeypatch.setattr(dataprep, "_llm_retry_delay_s", lambda _attempt: 0.0)
+
+    @staticmethod
+    def _blackholed(calls):
+        import httpx
+
+        async def afn():
+            calls.append(1)
+            raise httpx.ReadTimeout("blackholed")
+
+        return afn
+
+    def test_the_threshold_ladder_arms_the_abort_and_later_entries_never_burn_attempts(self, monkeypatch):
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        calls = []
+
+        # Ladder 1: exhausts with the timeout as its LAST error — the
+        # original error still raises (one strike, threshold 2 not reached).
+        with pytest.raises(httpx.ReadTimeout):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 2, "the first ladder did not run its own attempts"
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 1
+
+        # Ladder 2: exhausts too — the threshold is reached and the abort
+        # replaces the re-raise, naming the knob that tunes it.
+        with pytest.raises(dataprep._LLMEndpointBlackholeError) as excinfo:
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 4
+        assert "OKF_LLM_BLACKHOLE_LADDERS" in str(excinfo.value), f"the abort never named its knob: {excinfo.value}"
+
+        # Every later entry aborts WITHOUT burning a single attempt.
+        with pytest.raises(dataprep._LLMEndpointBlackholeError):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 4, "an armed abort still burned attempts — the ladder did not fail fast"
+
+    def test_a_success_resets_the_count(self, monkeypatch):
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        calls = []
+
+        # One exhausting timeout ladder arms one strike...
+        with pytest.raises(httpx.ReadTimeout):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 1
+
+        # ...and one success — the storm case's "attempts eventually
+        # succeed" — wipes it, so the next exhaustion starts from zero.
+        async def afn():
+            calls.append(1)
+            return "ok"
+
+        assert _run(dataprep._call_llm_resilient(afn, what="probe")) == "ok"
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 0
+
+    def test_a_storm_that_exhausts_the_ladder_never_arms_the_abort(self, monkeypatch):
+        self._abort_env(monkeypatch, ladders=1, attempts=2)  # threshold 1: any armed strike would abort
+        calls = []
+
+        def storm(calls):
+            async def afn():
+                calls.append(1)
+                raise Exception("502 Bad Gateway")
+
+            return afn
+
+        # Two full storm ladders in a row: transient, fast-failing, never
+        # timeout-class — the #2809 shape the derived envelope exists for.
+        for _ in range(2):
+            with pytest.raises(Exception, match="502 Bad Gateway"):
+                _run(dataprep._call_llm_resilient(storm(calls), what="probe"))
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 0
+        assert len(calls) == 4, "the storm ladder stopped re-burning its attempts"
+
+    def test_zero_disables_the_abort(self, monkeypatch):
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=0, attempts=2)
+        monkeypatch.setattr(dataprep, "_LLM_BLACKHOLE_STRIKES", 5)  # an already-armed count, abort off
+        calls = []
+
+        with pytest.raises(httpx.ReadTimeout):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 2, "a disabled abort changed how the ladder itself runs"
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 6  # still counted, never armed
+
+    def test_a_blackholed_batch_fails_fast_instead_of_reburning_every_round(self, monkeypatch):
+        """The batch-level pin: forward + r1 stop re-burning the envelope per
+        document, and the abort's reason rides the batch's last_error into
+        the empty-graph refusal (which surfaces 'Last error')."""
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        # A small positive delay OPENS the r2 gate (0 would skip r2 entirely):
+        # the round runs, and its every ladder entry must fail fast too.
+        monkeypatch.setattr(dataprep, "_LLM_ROUND2_DELAY_S", 0.05)
+
+        dp = _stub_dataprep()
+        dp.llm_transformer.convert_to_graph_documents = MagicMock(side_effect=httpx.ReadTimeout("blackholed"))
+
+        inp = _graph_ingest_input()
+        result = _run(dp._process_batch(["d1", "d2", "d3"], 1, 1, inp, "GRAPH", asyncio.Semaphore(4)))
+
+        assert result["failed"] is True
+        assert result["inserted"] == 0
+        # The knob name is lowercase here BY DESIGN: the batch's last_error
+        # goes through _overflow_message_from_exc, whose haystack is
+        # lowercased for the classifier — every error text it aggregates
+        # reads lowercase (the same path the embed-cap rows ride).
+        assert "okf_llm_blackhole_ladders" in result["last_error"], (
+            f"the abort's reason never reached the batch's last_error: {result.get('last_error')}"
+        )
+        # Forward ladder (2 attempts) + r1's FIRST document (2 attempts): 4
+        # calls, then the abort arms and every later entry — r1's remaining
+        # documents, and r2 — fails without touching the endpoint. Without
+        # the abort this batch burns 6 full ladders (3 rounds x 3 documents),
+        # each at the whole envelope.
+        assert dp.llm_transformer.convert_to_graph_documents.call_count == 4, (
+            "the batch re-burned the envelope per document: "
+            f"{dp.llm_transformer.convert_to_graph_documents.call_count} calls"
+        )
+
+    def test_a_new_graph_phase_starts_from_zero_after_an_armed_abort(self, monkeypatch):
+        """The latch is per-endpoint-episode, not per-process (review of !1651).
+
+        An armed entry raises before any attempt, so no success inside the
+        ladder can ever reset the count — without a reset at the phase
+        start, one arming wedged the PROCESS: every later ingest failed at
+        its first graph call without touching the endpoint, even hours after
+        the operator fixed it, until a container restart. The phase start
+        resets the count: a re-kicked ingest re-prices its own ladders, and
+        only a still-black-holed endpoint arms the abort again.
+        """
+        from unittest.mock import AsyncMock
+
+        import httpx
+        from fastapi import HTTPException
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        monkeypatch.setattr(dataprep, "_LLM_ROUND2_DELAY_S", 0)
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 60.0)
+        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
+        monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
+        monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)
+        monkeypatch.setattr(dataprep, "_global_batch_gate", lambda: asyncio.Semaphore(4))
+
+        async def scenario():
+            dp = _stub_dataprep()
+            _stub_graph_phase_ingest(dp)
+            dp.retract_file = AsyncMock()
+            dp.llm_transformer.convert_to_graph_documents = MagicMock(side_effect=httpx.ReadTimeout("blackholed"))
+            inp = _graph_ingest_input()
+            with _patched_graph_ingest(), pytest.raises(HTTPException):
+                await dp.ingest_file_with_guardrail(inp, lock_file=None)
+            calls_first = dp.llm_transformer.convert_to_graph_documents.call_count
+            assert calls_first == 4, f"the first ingest burned {calls_first} calls, expected forward(2)+r1-doc1(2)"
+            with _patched_graph_ingest(), pytest.raises(HTTPException):
+                await dp.ingest_file_with_guardrail(inp, lock_file=None)
+            return calls_first, dp.llm_transformer.convert_to_graph_documents.call_count - calls_first
+
+        calls_first, calls_second = _run(scenario())
+        assert calls_second == calls_first, (
+            f"the re-kicked ingest burned {calls_second} calls against the first's {calls_first} — "
+            "the armed abort survived the phase boundary and the re-kick never touched the endpoint"
+        )
 
 
 class TestFailedTaskPropagates:
@@ -2860,6 +3419,12 @@ class TestTheDegradedPathIsActuallyGuarded:
         `[]` here is the exact shape of the bug this MR exists to prevent: a
         chunk indexed with no labels, indistinguishable downstream from a chunk
         the model genuinely labelled with nothing.
+
+        The scan is GLOBAL over every ``chunk_labels`` dict entry; the only
+        carve-out is by VALUE shape: a dict value is an options map (the
+        <GRAPH>_BM25_VIEW link spec's ``"fields": {"chunk_labels": {}}``),
+        never a label assignment, and a chunk write site renamed or added
+        anywhere keeps its list-valued entry guarded.
         """
         tree, _ = self._module_tree()
         offenders = []
@@ -2871,6 +3436,8 @@ class TestTheDegradedPathIsActuallyGuarded:
                 if not (isinstance(key, ast.Constant) and key.value == "chunk_labels"):
                     continue
                 seen += 1
+                if isinstance(value, ast.Dict):
+                    continue
                 if isinstance(value, ast.List) and not value.elts:
                     offenders.append(f"line {node.lineno}: chunk_labels is a literal []")
                 elif not (
@@ -3699,7 +4266,9 @@ class TestTheLateGraphWriteIsPurged:
         Only the tests that drive the graph phase need them; the ones that
         fail before it keep the module's own values.
         """
-        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", phase_timeout)
+        # The GRAPH phase's budget: these tests all drive the graph phase, and
+        # since #2008 finding 5 it no longer reads the labelling ceiling.
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", phase_timeout)
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)

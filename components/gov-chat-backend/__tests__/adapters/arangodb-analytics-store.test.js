@@ -177,8 +177,11 @@ describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
     await createAnalyticsStore({ getDb: () => db }).summarizeDashboard('a', 'b');
 
     const [query] = db.query.mock.calls[0];
-    // Without the window filters the inner loop averages the whole history.
-    expect(query).toContain('FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate');
+    // Without the window filter the aggregate averages the whole history.
+    // The one-pass COLLECT (#2678) scans the collection once, so the window
+    // filter sits on that scan, before the grouping.
+    const topQueries = query.slice(query.indexOf('LET topQueriesData'), query.indexOf('topQueries: topQueriesData'));
+    expect(topQueries).toContain('FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate');
   });
 
   it('passes the aggregate row through unchanged', async () => {
@@ -211,7 +214,34 @@ describe('adapters/arangodb analytics-store — activity series', () => {
     expect(bindVars).toEqual({ startDate: 's', endDate: 'e', dateFormat });
     expect(query).toContain('FOR q IN queries');
     expect(query).toContain('DATE_FORMAT(q.timestamp, @dateFormat)');
-    expect(query).toContain('UNIQUE(groups[*].q.userId)');
+    expect(query).toContain('FOR u IN groups[*].q');
+    expect(query).toContain('u.userId != null AND u.userId != ""');
+    expect(query).toContain('RETURN DISTINCT u.userId');
+  });
+
+  it('excludes anonymous userIds from the uniqueUsers series but not from totalQueries (#2890)', async () => {
+    // #2661's exclusion at the third user-counting site: a null and an
+    // empty-string userId are anonymous traffic, not a user — the time
+    // series must not count them as one, while totalQueries keeps counting
+    // every query in the bucket (no top-level FILTER would do both).
+    const rows = [{ date: '2026-01-15', totalQueries: 10, uniqueUsers: 3 }];
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(rows) });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await expect(store.listQueryActivityByBucket('s', 'e', 'daily')).resolves.toEqual(rows);
+
+    const [query] = db.query.mock.calls[0];
+    // The exclusion rides the uniqueUsers computation, aliased to the
+    // queries collection; its own pins — the subquery shape, the predicate
+    // and the DISTINCT count — belong to the interval shape test above.
+    // This test owns what that test cannot express: the exclusion sitting
+    // INSIDE the per-bucket subquery (a top-level FILTER would divide
+    // totalQueries too) and the query count of the bucket staying whole.
+    expect(query).toContain(
+      'FOR u IN groups[*].q\n          FILTER u.userId != null AND u.userId != ""\n          RETURN DISTINCT'
+    );
+    expect(query).toContain('totalQueries = LENGTH(groups)');
   });
 });
 

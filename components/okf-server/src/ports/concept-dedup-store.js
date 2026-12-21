@@ -1,9 +1,5 @@
 'use strict';
 
-// The store port members. assertPort() checks this in the domain factory
-// and the adapter, so the single contract cannot drift per consumer.
-const PORT_MEMBERS = ['repoVersionStamp', 'loadDedupPage'];
-
 // The concept-dedup-store port (MR 4d of the hexagonal carry-over, #2711) —
 // the two reads the dedup flow needs over okf_concepts_meta: the version
 // stamp (the cache key: count + max updated_at over the non-rejected rows)
@@ -29,9 +25,14 @@ const PORT_MEMBERS = ['repoVersionStamp', 'loadDedupPage'];
 // repoVersionStamp(repoId)
 
 /**
- * One page of the dedup projection, SORT m.concept_id, LIMIT offset,page.
+ * One page of the dedup projection in the concept_id KEYSET (#2579): the rows
+ * after `lastId` ('' for the first page), SORT m.concept_id, LIMIT page.
  * @returns {Promise<Array<{concept_id, title, links, body, updated_at}>>}
  */
-// loadDedupPage(repoId, offset, page)
+// loadDedupPage(repoId, lastId, page)
+
+// #2903 — the port-member convention: ONE home (this file) for the member list
+// assertPort checks; the domain and the adapter both import it.
+const PORT_MEMBERS = ['repoVersionStamp', 'loadDedupPage'];
 
 module.exports = { PORT_MEMBERS };

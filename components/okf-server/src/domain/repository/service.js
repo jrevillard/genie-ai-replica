@@ -51,11 +51,15 @@ const {
  * @param {() => string} deps.uuidv4
  * @param {() => string} deps.mintId - the ledger row _key mint (node:crypto in the wiring)
  * @param {() => Date} [deps.clock] - defaults to the real clock
- * @param {string} [deps.deleteGraceHours] - OKF_DELETE_GRACE_HOURS, injected
- *        (the soft-delete grace before purge; defaults to 168h)
+ * @param {() => string} [deps.deleteGraceHours] - the OKF_DELETE_GRACE_HOURS
+ *   knob, read LAZILY by the wiring (the domain parses; the env read lives in
+ *   the shim and re-evaluates per delete)
  */
 function createRepositoryService(deps) {
   const { store } = deps;
+  // The CONVERSION lease is internal (#2625): every response-shaped read
+  // strips it through the shared vocabulary, injected by the host.
+  const stripLease = deps.stripLease ? (doc) => deps.stripLease(doc, deps.conversionLeaseField) : null;
   const assertPort = require('../port-check').assertPort;
   const { PORT_MEMBERS } = require('../../ports/repository-store');
   assertPort(store, 'repository-store', PORT_MEMBERS);
@@ -132,39 +136,25 @@ function createRepositoryService(deps) {
 
   // The three counts are INDEPENDENT reads over the same page (each one
   // filters the concept meta rows by its own status), so they run
-  // TOGETHER: one round trip's latency instead of three.
-  async function attachIndexingPending(rows) {
+  // TOGETHER: one round trip's latency instead of three. One attach core:
+  // the empty guard, the fail-soft catch and the row mutation are the same;
+  // the status filter, the field and the warn label vary.
+  async function attachCount(rows, field, status, label) {
     if (!Array.isArray(rows) || rows.length === 0) return;
     try {
-      const counts = await store.metaCounts({ ids: rows.map((r) => r.repo_id), status: 'parsed' });
+      const query = { ids: rows.map((r) => r.repo_id) };
+      if (status) query.status = status;
+      const counts = await store.metaCounts(query);
       const byRepo = new Map(counts.map((c) => [c.repo_id, c.n]));
-      for (const r of rows) r.indexing_pending = byRepo.get(r.repo_id) || 0;
+      for (const r of rows) r[field] = byRepo.get(r.repo_id) || 0;
     } catch (err) {
-      deps.logger.warn('indexing_pending attach failed (non-fatal)', { error: err.message });
+      deps.logger.warn(`${label} attach failed (non-fatal)`, { error: err.message });
     }
   }
 
-  async function attachFailedCounts(rows) {
-    if (!Array.isArray(rows) || rows.length === 0) return;
-    try {
-      const counts = await store.metaCounts({ ids: rows.map((r) => r.repo_id), status: 'failed' });
-      const byRepo = new Map(counts.map((c) => [c.repo_id, c.n]));
-      for (const r of rows) r.failed_count = byRepo.get(r.repo_id) || 0;
-    } catch (err) {
-      deps.logger.warn('failed_count attach failed (non-fatal)', { error: err.message });
-    }
-  }
-
-  async function attachConceptCounts(rows) {
-    if (!Array.isArray(rows) || rows.length === 0) return;
-    try {
-      const counts = await store.metaCounts({ ids: rows.map((r) => r.repo_id) });
-      const byRepo = new Map(counts.map((c) => [c.repo_id, c.n]));
-      for (const r of rows) r.concept_count = byRepo.get(r.repo_id) || 0;
-    } catch (err) {
-      deps.logger.warn('concept_count attach failed (non-fatal)', { error: err.message });
-    }
-  }
+  const attachIndexingPending = (rows) => attachCount(rows, 'indexing_pending', 'parsed', 'indexing_pending');
+  const attachFailedCounts = (rows) => attachCount(rows, 'failed_count', 'failed', 'failed_count');
+  const attachConceptCounts = (rows) => attachCount(rows, 'concept_count', null, 'concept_count');
 
   const service = {
     LIFECYCLE_STATES,
@@ -281,7 +271,7 @@ function createRepositoryService(deps) {
         });
         recordOp('create', 'success');
         deps.logger.info('OKF repository created', { repo_id, graph_name, domain: input.domain });
-        return toResponse(doc);
+        return toResponse(doc, stripLease);
       });
     },
 
@@ -413,6 +403,12 @@ function createRepositoryService(deps) {
           cursorId = c.id;
         }
 
+        // #2554 - the READ-PATH self-heal, BEFORE the page is fetched: the
+        // row the caller receives then carries the closed record. The heal is
+        // bounded (one pass per freshness window per process) and fail-soft,
+        // so a list is never delayed by it for long and never fails because
+        // of it.
+        await service.healStrandedConversions();
         const docs = await store.listPage({
           domain,
           authzIds: authz ? [...authz] : null,
@@ -423,7 +419,11 @@ function createRepositoryService(deps) {
         });
         // projection:'summary' — the list endpoint's card projection (#2191).
         // Absent ⇒ the full document (internal callers unchanged; additive-first).
-        const items = docs.map(projection === 'summary' ? (d) => toSummary(d, deps.availability.assess) : toResponse);
+        const items = docs.map(
+          projection === 'summary'
+            ? (d) => toSummary(d, deps.availability.assess, stripLease)
+            : (d) => toResponse(d, stripLease)
+        );
         await Promise.all([attachIndexingPending(items), attachConceptCounts(items), attachFailedCounts(items)]);
         const next_cursor =
           items.length === safeLimit && items.length > 0
@@ -436,12 +436,35 @@ function createRepositoryService(deps) {
       });
     },
 
+    /**
+     * #2554 - the READ-PATH self-heal, public: the list route calls it BEFORE
+     * the catalogue's marker is computed, so a stranded conversion closes on
+     * the poll that would otherwise answer 304 with the card still spinning.
+     * FAIL-SOFT: a read must never fail because the self-heal could not run.
+     */
+    async healStrandedConversions() {
+      try {
+        await deps.healStrandedConversions();
+      } catch (err) {
+        deps.logger.warn('Conversion self-heal failed (non-fatal) - the next read retries it', {
+          error: err.message
+        });
+      }
+    },
+
     async getById(repo_id, { domain, authz, lean = false } = {}) {
       return deps.withSpan('okf.repo.getById', async (span) => {
         span.setAttribute('okf.operation', 'get');
         span.setAttribute('okf.repo_id', repo_id);
         span.setAttribute('okf.lean', lean);
         assertAuthzSet(authz);
+        // #2554 - the READ-PATH self-heal: a conversion record whose holder
+        // is gone is closed on the read that finds it (the read that shows
+        // the card), so the strand does not wait for the next sweep. It runs
+        // BEFORE the document is fetched, so the response carries the closed
+        // record. FAIL-SOFT: the repository is already the point of the read,
+        // and the strand is closed by the next read or the sweep either way.
+        await service.healStrandedConversions();
         const doc = await store.findDoc(repo_id);
         // authz (Story 6.1): a repo outside the caller's authorized set is
         // indistinguishable from a missing one (same 404 — anti-enumeration).
@@ -451,7 +474,7 @@ function createRepositoryService(deps) {
           throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
         }
         recordOp('get', 'success');
-        const repo = toResponse(doc);
+        const repo = toResponse(doc, stripLease);
         // #2340 — the LEAN mode: callers whose contract is only the throw /
         // exists+authz verdict above (the head-suite/head-test pre-flights, the
         // explain and run polls — 2s/2.5s ticks re-verifying a repo that passed
@@ -784,7 +807,10 @@ function createRepositoryService(deps) {
         if (!refreshed) {
           throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
         }
-        return toResponse(refreshed);
+        // Same strip as create/get/list: a repo updated mid-conversion
+        // carries a fresh conversion_liveness stamp — the holding
+        // instance's id never leaves the host (#2625).
+        return toResponse(refreshed, stripLease);
       });
     },
 
@@ -818,9 +844,11 @@ function createRepositoryService(deps) {
         // A non-numeric value DEGRADES to the default (the legacy Luxon
         // NaN → invalid-DateTime → null spelling): a garbage knob must not
         // abort the delete before the cascade runs (!1491 review round).
-        // The knob arrives INJECTED (deps.deleteGraceHours, wired from
-        // process.env by the composition root) - a domain never reads env.
-        const graceHoursParsed = parseInt(deps.deleteGraceHours ?? '168', 10);
+        // The knob arrives INJECTED as a GETTER (#2901): the wiring reads
+        // OKF_DELETE_GRACE_HOURS lazily (a value staged after the shim
+        // builds still applies — the service-token env convention); the
+        // domain only parses it.
+        const graceHoursParsed = parseInt(deps.deleteGraceHours && deps.deleteGraceHours(), 10);
         const graceHours = Number.isFinite(graceHoursParsed) && graceHoursParsed >= 0 ? graceHoursParsed : 168;
         const now = deps.clock ? deps.clock() : new Date();
         const ts = isoUtc(now);

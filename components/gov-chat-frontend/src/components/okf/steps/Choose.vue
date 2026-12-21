@@ -39,7 +39,7 @@
       <DsInfoTip
         :text="
           translate(
-            'okf.glossary.cloneSource',
+            'okf.steps.choose.cloneTip',
             'Cloning copies the topics AND their labels into your new repository — nothing is ingested; the clone is a normal draft you can edit freely. Only repositories that are not yet serving can be cloned.'
           )
         "

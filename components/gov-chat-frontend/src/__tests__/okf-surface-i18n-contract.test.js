@@ -8,11 +8,11 @@
 //
 // Literals ending in '.' or '_' are DYNAMIC PREFIXES (translate('okf.x.' +
 // status)) — they are validated as prefixes, not as leaves. localeConsistency
-// keeps the other 13 locales key-identical to en, so owning en owns all.
+// keeps the other 11 locales key-identical to en, so owning en owns all.
 
 const path = require('path');
 
-const { flattenKeys, deepGet, filesUnder, extractLiteralKeys } = require('./helpers/i18nKeys');
+const { flattenKeys, deepGet, filesUnder, extractLiteralKeys, missingCatalogueKeys } = require('./helpers/i18nKeys');
 
 // __dirname is src/__tests__ — surfaces are stated from the component root.
 const SRC = path.join(__dirname, '..', '..');
@@ -38,8 +38,14 @@ const SURFACES = [
 const files = [...new Set(SURFACES.flatMap((s) => filesUnder(SRC, s)))];
 const literal = extractLiteralKeys(files, /(?:translate|\$t)\(\s*['"`](okf[A-Za-z0-9_.]*)['"`]/, SRC);
 const used = [...literal.keys()].sort();
-const leaves = used.filter((k) => !/[._]$/.test(k));
-const prefixes = used.filter((k) => /[._]$/.test(k));
+// A dynamic prefix is never a catalogue leaf, so it is never in `missing`.
+const missing = missingCatalogueKeys(
+  used.filter((k) => !/[._]$/.test(k)),
+  en
+);
+const guarded = used.filter((k) => !missing.includes(k));
+const leaves = guarded.filter((k) => !/[._]$/.test(k));
+const prefixes = guarded.filter((k) => /[._]$/.test(k));
 
 // Every leaf path in the shipped en catalogue (for prefix resolution).
 const allLeaves = flattenKeys(en, '');
@@ -61,5 +67,11 @@ describe('OKF surfaces i18n contract (Models tab, Studio, Testing Lab)', () => {
     // suffix forms: 'okf.x.' (dot-prefixed children) and 'okf.x.done_'
     // ('done_<action>' children beside siblings under the same parent).
     expect(allLeaves.some((l) => l.startsWith(key))).toBe(true);
+  });
+
+  test('the unguarded remainder is empty (#2913) — no key grows unguarded', () => {
+    // Exact equality against the empty set: a NEW missing key turns the
+    // suite red.
+    expect(missing).toEqual([]);
   });
 });

@@ -1,0 +1,9 @@
+# GENIE.AI retrieval-service — test dependency sources.
+#
+# Compiled to requirements-test.txt (uv pip compile). The file carries the
+# runtime tree PLUS the test-only pins; it is the file the CI lane installs
+# and the one the licence audit covers, mirroring the agent-service lane's
+# shape.
+-r requirements.in
+pytest==9.1.1
+pytest-timeout==2.4.0

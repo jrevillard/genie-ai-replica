@@ -26,6 +26,7 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../src/domain/frontmatter/service', () => {
   const real = jest.requireActual('../src/domain/frontmatter/service');
   return {
+    ...real,
     FrontmatterError: real.FrontmatterError,
     createFrontmatterService: () => ({
       teiEmbed: jest.fn(async () => [[0.1, 0.2, 0.3]])

@@ -89,7 +89,34 @@ GARBAGE = re.compile(r"<nil>|%!")
 # Blocks whose clearing is NOT a configuration — the sweep cannot assert
 # on them, and the chart does not promise anything for them. EMPTY: every
 # block of the values tree is swept.
-EXEMPT = {}
+EXEMPT = {
+    # The first subchart-values blocks in the tree (0.2.218: the
+    # envoy-gateway probe-timeout overrides). Clearing an INTERMEDIATE
+    # node of the vendored gateway-helm chart crashes UPSTREAM's own
+    # templates — it dereferences `.Values.deployment.ports` (the Service)
+    # and `.Values.deployment.envoyGateway.strategy` (the Deployment)
+    # unguarded, so a nil parent is a template crash, not a degradation
+    # this chart can promise. The probe LEAVES sweep clean (clearing one
+    # probe removes just that probe), and `gateway-helm` itself (the whole
+    # subchart off) sweeps clean too. The contract here covers what the
+    # umbrella renders and owns; the vendored chart's nil-robustness is
+    # upstream's.
+    "gateway-helm.deployment": "the vendored gateway-helm templates dereference deployment.ports / deployment.envoyGateway.strategy unguarded — a cleared intermediate node crashes upstream's template (probe LEAVES and the gateway-helm root still sweep clean)",
+    "gateway-helm.deployment.envoyGateway": "same vendored unguarded deref (deployment.envoyGateway.strategy) — see gateway-helm.deployment",
+    # The subchart's EnvoyGateway config (0.2.269: the data-plane
+    # probe-timeout patch). The same vendored nil-robustness gap, one
+    # namespace over: the RBAC templates (envoy-gateway-rbac.yaml,
+    # infra-manager-rbac.yaml, namespaced-infra-manager-rbac.yaml) open
+    # with `.Values.config.envoyGateway.provider.kubernetes`, so a CLEARED
+    # `config` or `config.envoyGateway` is a template crash rather than a
+    # degradation this chart can promise. The DEEPER nodes sweep clean:
+    # they sit below the path those templates dereference (measured —
+    # `envoyProxy`, `envoyProxy.provider`, `...provider.kubernetes` and
+    # `...envoyDeployment` set to null all render), and `gateway-helm`
+    # itself (the whole subchart off) sweeps clean too.
+    "gateway-helm.config": "the vendored gateway-helm RBAC templates dereference .Values.config.envoyGateway.provider.kubernetes unguarded — a cleared config nulls the subchart's config and crashes upstream's template (the deeper nodes and the gateway-helm root sweep clean)",
+    "gateway-helm.config.envoyGateway": "same vendored unguarded deref (.Values.config.envoyGateway.provider.kubernetes) — see gateway-helm.config",
+}
 
 # The GPU node host is required by the external GPU mode and has no chart
 # default; the render must reach it or every orchestrator endpoint is

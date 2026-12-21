@@ -419,7 +419,7 @@ function createCatalogStore({ getDb }) {
       const categoryKey = strictKey(categoryId, COLLECTIONS.SERVICE_CATEGORIES, 'Category');
       const { replace = false } = options || {};
       return upsertTranslations(
-        'serviceCategoryTranslations',
+        COLLECTIONS.SERVICE_CATEGORY_TRANSLATIONS,
         'serviceCategoryId',
         categoryKey,
         translations,
@@ -521,8 +521,8 @@ function createCatalogStore({ getDb }) {
           COLLECTIONS.SERVICE_TRANSLATIONS_EDGE,
           COLLECTIONS.CATEGORY_SERVICES,
           COLLECTIONS.SERVICES,
-          'serviceCategoryTranslations',
-          'serviceCategoryTranslationsEdge',
+          COLLECTIONS.SERVICE_CATEGORY_TRANSLATIONS,
+          COLLECTIONS.SERVICE_CATEGORY_TRANSLATIONS_EDGE,
           COLLECTIONS.SERVICE_CATEGORIES
         ],
         async (trx) => {

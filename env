@@ -33,9 +33,45 @@
 # Uncomment and set for per-deployment database isolation (e.g. el-salvador)
 # ARANGO_DB=el-salvador
 
-# ArangoDB root password (vector + graph database)
-# Used by: backend, document-repository, dataprep, retriever
+# ArangoDB root password (vector + graph database) - the migrate tier and
+# the database itself. Served services authenticate with their OWN users
+# below (ADR agentic-018 T15, #2457): root is never handed to a service.
+# Used by: arango-vector-db, db-migrations, agent-run-store-migrations,
+# provision-service-users
 ARANGO_PASSWORD=
+
+# Per-service ArangoDB users' passwords (#2457) - created and granted by the
+# provision-service-users one-shot (scripts/provision/manifest.json), one
+# user per service, never root. Generate each with
+# python3 -c "import secrets; print(secrets.token_urlsafe(32))".
+# The user rows are optional overrides: each service defaults to the user the
+# provisioning one-shot creates (the manifest), so setting a USERNAME without
+# matching it to a provisioned user locks the service out.
+# Used by: backend
+# BACKEND_ARANGO_USERNAME=backend
+BACKEND_ARANGO_PASSWORD=
+# Used by: document-repository
+DOCUMENT_REPOSITORY_ARANGO_PASSWORD=
+# Used by: dataprep-arango-service (keeps database-level rw: it creates each
+# graph, its BM25 view and its vector index at ingest)
+DATAPREP_ARANGO_PASSWORD=
+# Used by: retrieval-service and the legacy retriever lane (one user; read-only
+# on the corpus database)
+# RETRIEVAL_SERVICE_ARANGO_USERNAME=retrieval-service
+RETRIEVAL_SERVICE_ARANGO_PASSWORD=
+# Used by: okf-server
+OKF_SERVER_ARANGO_PASSWORD=
+# (The legacy retriever lane shares RETRIEVAL_SERVICE_ARANGO_PASSWORD: one
+# user, one password.)
+
+# The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
+# credential, NOT the root one above: the migrate tier creates the
+# 'agent-service' user in the 'genie-agent' database with it, and only the
+# agent service authenticates with it. Generate a random value
+# (python3 -c "import secrets; print(secrets.token_urlsafe(32))"); on
+# Kubernetes it rides an operator-provided Secret instead.
+# Used by: agent-run-store-migrations, agent-service
+AGENT_ARANGO_PASSWORD=
 
 # Redis cache password (translation service caching)
 # Used by: redis-cache, translation service, backend user-provisioning cache invalidation
@@ -99,12 +135,22 @@ HUGGING_FACE_HUB_TOKEN=
 # =============================================================================
 # SECTION 3b: DEPLOYMENT OPTIONS
 # =============================================================================
-# Control whether OPEA/AI services are deployed (vllm, tei, embedding, reranker,
-# retriever, dataprep, chatqna, guardrail, translation).
-# DEPLOY_OPEA=1  -> OPEA services deployed (default, requires GPU)
-# DEPLOY_OPEA=0  -> OPEA services skipped (core services only, no GPU needed)
+# DEPLOY_OPEA controls the ingestion tier and the GPU-tier replica counts
+# (dataprep; vllm, tei, tei_reranker, vllm-translation-guardrail and the ROCm
+# pooling pair).
+# DEPLOY_OPEA=1  -> ingestion + GPU serving deployed (default, requires GPU)
+# DEPLOY_OPEA=0  -> skipped (core services only, no GPU needed)
 #
 # DEPLOY_OPEA=1
+
+# DEPLOY_LEGACY_QUERY controls the legacy-query services (chatqna x3, retriever,
+# the embedding/reranker wrappers, textgen, translation, guardrail) — the stack
+# the BFF legacy relay (AGENT_ENABLED=0) answers through. The agentic path does
+# not use them, so they are RETIRED from the default deployment (issue #2359).
+# DEPLOY_LEGACY_QUERY=0 -> legacy-query services skipped (default)
+# DEPLOY_LEGACY_QUERY=1 -> deployed (compose also needs --profile legacy-query)
+#
+# DEPLOY_LEGACY_QUERY=0
 
 # =============================================================================
 # SECTION 4: AI/ML MODEL CONFIGURATION
@@ -124,6 +170,22 @@ HUGGING_FACE_HUB_TOKEN=
 # `response_format={"type":"json_object"}` (the labelling path needs
 # guided JSON) — e.g. ibm-granite/granite-3.3-2b-instruct (faster).
 # VLLM_LLM_MODEL_ID=
+#
+#   Tool-calling note: the tool-calling flags (--enable-auto-tool-choice
+#   --tool-call-parser) are DERIVED from the served model id: granite4 (the
+#   vLLM 0.29 parser for Granite 4.x) is pinned only when the model id
+#   contains `granite-4`, and an explicit VLLM_TOOL_CALL_PARSER always wins
+#   (set it to the served model's documented parser — e.g. granite for
+#   Granite 3.x, plus the chat template that family needs — to enable tool
+#   calling there; the flags are inert for requests that carry no tools, so
+#   chat, translation and labeling are unaffected either way). One
+#   divergence to know: compose cannot tell an EMPTY value from an unset
+#   one, so an empty VLLM_TOOL_CALL_PARSER behaves as unset (derive), while
+#   the ansible lever treats empty as "force the flags OFF".
+# VLLM_TOOL_CALL_PARSER=
+#   Default: derived — granite4 for Granite 4.x models, no pin for anything
+#   else. The --tool-call-parser value the vLLM container is launched with;
+#   must match the SERVED model family (see the note above).
 
 # Translation model (OPEA Translation service)
 # The model used for guardrails and translation (Service: vllm-translation-guardrail)
@@ -160,9 +222,11 @@ HUGGING_FACE_HUB_TOKEN=
 # (Xenova/nllb-200-distilled-600M, ~6 Gi at ONNX load) into the process.
 #
 # When no API is named, this variable chooses between the two backends that
-# exist: `auto` (the default when unset) probes the in-cluster worker once
-# and keeps the GPU if it answers, the CPU model if it does not; `cpu` takes
-# the CPU model directly; `gpu` skips the probe and requires the GPU.
+# exist: `auto` (the default when unset) probes the in-cluster worker with
+# backoff inside a 30s readiness window — a GPU that is still loading at boot
+# is picked up once it answers — and keeps the GPU if it answers within the
+# window, the CPU model if it does not; `cpu` takes the CPU model directly;
+# `gpu` skips the probe and requires the GPU.
 # TRANSLATION_BACKEND=auto
 
 # Embedding service API endpoint path
@@ -345,8 +409,12 @@ HUGGING_FACE_HUB_TOKEN=
 #                                      #   OpenAI-compatible provider, whose /v1/models carries
 #                                      #   no max_model_len (there, discovery has no answer and
 #                                      #   dataprep fails closed to 2048 tokens with a warning).
-#                                      #   Also state it when DATAPREP_CONTEXTUAL_MODEL points at
-#                                      #   a model other than the one the endpoint lists first.
+#                                      #   Discovery resolves the window of the model the requests
+#                                      #   name (DATAPREP_CONTEXTUAL_MODEL, else VLLM_MODEL_ID),
+#                                      #   even when the endpoint lists that model after another
+#                                      #   one — so state the window only when discovery cannot
+#                                      #   answer: an override wins over discovery and therefore
+#                                      #   disables that lookup.
 #                                      #   NOT the vLLM memory knob: that is VLLM_MAX_MODEL_LEN.
 # DATAPREP_CONTEXTUAL_MAX_TOKENS=512   # max OUTPUT tokens per chunk in the batch. Model writes ~196
 #                                      #   tokens; the legacy cap of 200 truncated the JSON under
@@ -399,9 +467,10 @@ HUGGING_FACE_HUB_TOKEN=
 #                                      #   discover it from the endpoint's /v1/models (what dataprep
 #                                      #   does). Set = the window the endpoint serves — the only
 #                                      #   lever on a strict OpenAI-compatible provider whose
-#                                      #   /v1/models carries no max_model_len, and the way to state
-#                                      #   the window of a context model the endpoint does not list
-#                                      #   first. Read by BOTH dataprep and okf-server, so one line
+#                                      #   /v1/models carries no max_model_len. An override wins
+#                                      #   over discovery, so it also disables the per-model
+#                                      #   lookup: state it only when discovery cannot answer.
+#                                      #   Read by BOTH dataprep and okf-server, so one line
 #                                      #   tunes both worlds.
 # VLLM_MAX_MODEL_LEN                   # the serving model's context window (vLLM --max-model-len).
 #                                      #   Set by env.t4 (2048), env.rtx6000 (65536) or the compose
@@ -584,7 +653,7 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   correct, that being the one phase with no
 #                                 #   fallback. The phase itself is bounded from
 #                                 #   the outside by
-#                                 #   DATAPREP_LLM_PHASE_TIMEOUT_SECONDS: a
+#                                 #   DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: a
 #                                 #   wedged endpoint FAILS that ingest instead
 #                                 #   of holding the single ingest lane. See
 #                                 #   genie-ai-overlay/OVERRIDES.yaml.
@@ -596,7 +665,11 @@ HUGGING_FACE_HUB_TOKEN=
 # the ingest FAILS, the partial graph is retracted, and the file needs a
 # manual re-kick.
 #
-# DATAPREP_LLM_PHASE_TIMEOUT_SECONDS=900   # labelling / context generation / graph.
+# DATAPREP_LLM_PHASE_TIMEOUT_SECONDS=900   # labelling / context generation.
+#                                 #   (The GRAPH phase stopped sharing this
+#                                 #   ceiling at the split — it reads its own
+#                                 #   DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS,
+#                                 #   the next entry.)
 #                                 #   Wall clock for a whole LLM phase, not for
 #                                 #   one call. Above a single batched call
 #                                 #   ((1+MAX_RETRIES) x 180 = 540s) so a slow
@@ -631,6 +704,39 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   as 'Ingested with Warnings'. The defaults
 #                                 #   leave a 180s margin. dataprep warns at
 #                                 #   startup naming both if it is too low.
+# DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS=0    # the GRAPH phase only — its own
+#                                 #   ceiling since the split (the entry above
+#                                 #   no longer covers it). 0 (or unset) =
+#                                 #   DERIVE: dataprep derives the budget from
+#                                 #   the phase's worst case at this
+#                                 #   deployment's own knobs (260 chunks /
+#                                 #   10 per graph batch / batch gate 20 =
+#                                 #   2 waves x 10 chunks x the graph call's
+#                                 #   envelope (3 rounds x 5 resilient
+#                                 #   attempts x (1 + 2 retries) x 600 s
+#                                 #   ladder = 540,000 s at the shipped
+#                                 #   knobs, then x1.25 headroom = 675,000
+#                                 #   s — the vendored transformer keeps
+#                                 #   its own 600 s per attempt on the
+#                                 #   openai SDK's retry ladder (comps
+#                                 #   passes no max_retries, so the SDK
+#                                 #   applies its DEFAULT_MAX_RETRIES=2),
+#                                 #   and the call sites re-run it through
+#                                 #   the resilient retry ladder plus the
+#                                 #   two per-document retry rounds
+#                                 #   (#2809); MODEL_LLM budgets do not
+#                                 #   reach it). Set a
+#                                 #   positive value to pin it. There is
+#                                 #   NO fallback: an expiry FAILS the ingest
+#                                 #   and retracts the partial graph — the
+#                                 #   file needs a manual re-kick. Raise it
+#                                 #   for larger documents (the ceiling does
+#                                 #   not scale with size), or raise
+#                                 #   DATAPREP_MAX_CONCURRENT_BATCHES
+#                                 #   to shorten the wave count. dataprep
+#                                 #   warns at startup when the budget does
+#                                 #   not exceed the reference document's
+#                                 #   worst case.
 # DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS=60  # how often a running phase reports
 #                                 #   "LLM labeling in progress: N/M batches
 #                                 #   completed, K in flight, Ts elapsed
@@ -701,12 +807,16 @@ HUGGING_FACE_HUB_TOKEN=
 # Restricts the language picker + vue-i18n loaded messages to the listed codes.
 # Default: unset (all locales under src/i18n/locales/ are active)
 # Example (El Salvador): en,es
-# Locale source files are never deleted — this only filters which are exposed.
+# A deployment never deletes locale source files to restrict its locale set
+# — this only filters which are exposed.
 # VUE_APP_AVAILABLE_LOCALES=
 
 # Frontend SSE idle budget in milliseconds: a stream silent past it is
 # aborted and reported as timed out. Must stay above the backend's LLM
-# timeout (MODEL_LLM_TIMEOUT_SECONDS, default 180 s) plus retrieval.
+# timeout (MODEL_LLM_TIMEOUT_SECONDS, default 180 s) plus retrieval — and,
+# on agentic deployments, above the agent's per-tool budget
+# (AGENT_TOOL_TIMEOUT_MS): a running tool emits no data frame, only SSE
+# keepalive comments the watch deliberately ignores.
 # Default: unset (300000 in the app)
 # VUE_APP_STREAM_IDLE_TIMEOUT_MS=
 
@@ -1456,6 +1566,374 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   COMPOSE_PROFILES=opea,okf      # in this env file
 # OKF_ENABLED=1
 #
+# --- AGENT feature flag ---------------------------------------------------------
+# AGENT_ENABLED parks the agent service (components/agent-service):
+#   0 (default) — the service runs ZERO replicas and declares no host port and
+#                 no gateway route, so nothing agentic is reachable.
+#   1           — the service runs (internal only; the capability tools land
+#                 in the knobs that follow).
+# MUST be 0 or 1, not true/false. Ansible: agent_enabled in group_vars.
+#
+# COMPOSE PROFILE PAIRING (compose mode): the agent-service sits behind the
+# `agent` compose profile (same shape as OKF_ENABLED above). Docker Swarm
+# ignores profiles — the replicas gate is enough there — but plain
+# `docker compose up -d` does NOT: with AGENT_ENABLED=1 and no `agent`
+# profile the service never starts. Pair them, either:
+#   docker compose --profile agent up -d
+# or (persistent, survives bare `docker compose up`):
+#   COMPOSE_PROFILES=agent         # in this env file
+# AGENT_ENABLED=1
+#
+# The runtime the agent service serves (AGENT_RUNTIME_ID) — REQUIRED when
+# the agent tier runs, like the budget knobs beside it: NO default ships,
+# and an unset value refuses the deployment (the service resolves the
+# runtime at startup and its readiness answer is a 503 naming the refusal
+# until it resolves) instead of serving the base loop in silence. The
+# values are the code's registry:
+#   custom-minimal-loop — the reference loop (the base image's runtime)
+#   pydantic-ai        — the pydantic-ai harness (the pydantic-ai build)
+#   deep-agents        — the deep-agents harness (the deep-agents build)
+# The value must match the IMAGE the deployment pulls: a base image serves
+# the reference loop, a harness build serves its harness (the service
+# refuses a runtime whose dependency the image does not carry). The shipped
+# compose block builds the BASE image — the pair below is that image's;
+# uncomment it, or set the runtime the image your deployment pulls serves.
+# AGENT_RUNTIME_ID=custom-minimal-loop
+#
+# Agent run-budget knobs — REQUIRED for the run surface. Read
+# fail-closed: a run request against a deployment that has not set one of
+# them is answered 503 naming every missing knob — there is no numeric
+# default anywhere in the enforcement path. The one-replica deployment
+# contract (AGENT_ENABLED 0/1) makes the admission lane's flock slot pool
+# the global bound; a saturated lane answers 429 with Retry-After. Pair
+# rule for the BFF's agent leg: AGENT_UPSTREAM_TIMEOUT_MS must
+# be >= AGENT_RUN_MAX_WALL_CLOCK_SECONDS + the translation and
+# finalization reserves — docs/agent-budget-deadline-pairs.md.
+# Loop iterations (one iteration = one model call plus its tool dispatches).
+# AGENT_RUN_MAX_STEPS=
+# Model dispatches — the fleet budget: loop calls AND auxiliary calls
+# (grounding judge, classification, preparation translation) spend it;
+# auxiliary calls are tallied separately in the usage record.
+# AGENT_RUN_MAX_MODEL_CALLS=
+# Tool dispatches, bounded independently of the step cap.
+# AGENT_RUN_MAX_TOOL_CALLS=
+# Served token usage per run (prompt + completion as the endpoint reports).
+# AGENT_RUN_MAX_TOTAL_TOKENS=
+# Executed tool-result bytes per run (each result is truncated to
+# AGENT_TOOL_MAX_RESULT_BYTES before it counts).
+# AGENT_RUN_MAX_EVIDENCE_BYTES=
+# The deployment ceiling on every run's wall clock (seconds); a request may
+# communicate a shorter deadline_ms, never a longer one.
+# AGENT_RUN_MAX_WALL_CLOCK_SECONDS=
+# Per-tool-operation bounds (the document capability contract's OperationBudget).
+# AGENT_TOOL_TIMEOUT_MS=
+# AGENT_TOOL_MAX_RESULTS=
+# AGENT_TOOL_MAX_RESULT_BYTES=
+# The admission lane knobs: the slot pool in the agent's OWN store (ADR-017
+# D7) bounds how many runs may be in flight at once — the GLOBAL bound,
+# shared by every replica. The shipped default admits ONE run at a time;
+# size it with the concurrent workers STRICTLY BELOW the slot count, or the
+# other request modes starve (sizing: docs/agent-budget-deadline-pairs.md).
+# AGENT_LANE_SLOTS=1
+# The lease heartbeat pair (ADR-017 D7): how often a run renews its
+# store claim, and how long an unrenewed claim stays unstealable (must
+# exceed the heartbeat).
+# AGENT_LANE_HEARTBEAT_MS=10000
+# AGENT_LANE_LEASE_FRESH_MS=60000
+# The tool catalog: the deployment file that decides what a run may call
+# (the tools the model is told about and the dispatcher may run). The
+# agent service reads it at assembly, fail-closed: a missing file or a
+# duplicate exposed name is answered 503 naming the defect — never a run
+# served with the wrong tools. An entry this deployment cannot serve
+# costs the ENTRY (the tool is absent), not the service.
+# The value is the file's location INSIDE the container (compose mounts
+# it read-only from the repository's configs/agent/ home) — compose
+# DEFAULTS it to that mount's own path, so a compose deployment needs no
+# .env line; set it here only to mount the catalog somewhere else.
+# AGENT_TOOL_CATALOG_PATH=/app/config/tool-catalog.json
+# The scheduler mock's MCP door — ONE knob per server the catalog's mcp
+# entries name, derived from the entry's `server` field
+# (AGENT_MCP_SERVER_<SERVER>_URL). The catalog ships the two scheduler
+# reads (list_slots, get_appointment); the deployment that runs the mock
+# sets the URL here and the tools serve at startup discovery. UNSET (the
+# default) = the server is not deployed HERE: the entries cost THEMSELVES
+# at startup (the loud ERROR names this knob) and the run surface serves
+# the rest of the catalog — never a refusal, so a deployment that mounts
+# the shared catalog without the mock stays up. The compose venue's mock
+# is the mock-scheduler service (components/mock-scheduler): a compose
+# deployment that wants the reads sets the compose service's URL in this
+# file, e.g. sets AGENT_MCP_SERVER_SCHEDULER_URL=http://mock-scheduler:8090/mcp.
+# The ansible venue does not run the mock — there the entries cost
+# themselves unless the operator points the knob at their own scheduler.
+# AGENT_MCP_SERVER_SCHEDULER_URL=
+# Citation verification: the grounding judge's hard bound —
+# REQUIRED, read fail-closed; a run against a deployment that has not set it
+# is answered 503 naming the knob. The judge is one auxiliary model call at
+# finalize; its absence/timeout yields the unverified verdict, never grounded.
+# AGENT_VERDICT_JUDGE_TIMEOUT_MS=
+# Release policy for the citation verdict: ships
+# verdict-marked ONLY — an answer streams normally and a failed verdict
+# produces the correction event and persisted marking, never silence. Any
+# other value is refused at the first run request (the run surface answers
+# 503 naming the knob; the container itself still boots green — the config
+# is read lazily, per run surface build). Verification runs on every
+# governed run; no policy value disables it.
+# AGENT_VERDICT_POLICY=
+# Optional system-prompt override for governed runs (empty = the governed default).
+# AGENT_RUN_SYSTEM_PROMPT=
+# The pause lifetime (seconds): the lifetime the core mints INTO a
+# continuation at pause time. The resume validates against the
+# CONTINUATION's carried value, so a knob change never strands a live
+# pause — it only moves the lifetime of pauses minted after it.
+# AGENT_PAUSE_TTL=86400
+# The pause continuation's HMAC key: the mint signs the serialized
+# continuation and the resume verifies the signature, so a forged or
+# tampered client-held blob is refused. FAIL-CLOSED: unset = the pause
+# path stays dark (a pause attempt ends in the honest error naming this
+# knob). Set a per-venue secret to turn the pause path on.
+# AGENT_PAUSE_SECRET=
+# The run store's integrity key (ADR-018 R9): the audit rows' digest, row
+# MAC, MAC'd call count and the approval rows' at-rest encryption all key
+# from it. REQUIRED for agent runs: the config load refuses without it.
+# Set a per-venue secret (distinct from AGENT_PAUSE_SECRET).
+# AGENT_AUDIT_KEY=
+# The per-run collections' retention in days (ADR-018 T10): the audit, the
+# run record and the usage ledger expire at the same figure by default.
+# AGENT_RUN_RETENTION_DAYS=90
+# The bounded prior dialogue carried in the run request: prior conversation
+# turns carried to the run; the service truncates keeping the most recent;
+# absent = the service defaults (8 messages / 12000 chars).
+# AGENT_TURNS_MAX_MESSAGES=8
+# AGENT_TURNS_MAX_CHARS=12000
+# The agent's memory store (ADR agentic-011): DARK until the deployment
+# declares it (0 = the memory path never opens; 1 = the store is USED).
+# The store's schema is the deployment's, not the agent's (ADR-017 D2):
+# the agent-run-store-migrations one-shot creates the database, the
+# collection and its indexes, and the agent REFUSES to start its run
+# surface when they are missing - it never creates schema itself. On
+# Compose, enabling this needs the `agent` profile so the one-shot runs
+# (the same --profile agent / COMPOSE_PROFILES=agent pairing AGENT_ENABLED
+# documents above). Every other knob carries a shipped default in the service:
+# the memory TTL (seconds — nobody-recalled episodes expire), the cap on one
+# user's timeline (a scope cannot grow without bound), the recalled item
+# count injected beside the turns, the injected block's byte bound, one
+# extracted episodic item's byte bound, and the memory leg's own deadline
+# (ms — recall and write fail soft under it, never holding the answer's
+# stream open on a slow store).
+# AGENT_MEMORY_ENABLED=0
+# AGENT_MEMORY_TTL_SECONDS=604800
+# AGENT_MEMORY_MAX_PER_SCOPE=100
+# AGENT_MEMORY_RECALL_LIMIT=10
+# AGENT_MEMORY_BLOCK_MAX_BYTES=4096
+# AGENT_MEMORY_ITEM_MAX_BYTES=1024
+# AGENT_MEMORY_TIMEOUT_MS=2000
+# Port-assembly knobs the run surface reads fail-closed: an unset base URL
+# is answered 503 with the code run_surface_unconfigured naming what is
+# missing. Deliberate scope: the corpus/model knob set the full assembly
+# needs — the remaining TEI/Arango/vLLM endpoints ride the governed
+# assembly wiring once the integration lands, and until then the 503 names
+# exactly what is missing.
+# AGENT_DOCREPO_URL=
+# AGENT_OKF_URL=
+# Web search behind the outbound PII egress (the Server-Side Tools rule):
+# the web_search tool is declared ONLY when the deployment SAYS it wants
+# web search — the activation flag below (the deployment's own INTENT) —
+# and the knob PAIR then supplies the ENDPOINTS: the query passes the
+# pii-service first and the search runs on the redacted text, failing
+# closed if the scan fails; an ENABLED deployment holding only one endpoint
+# is answered 503 at assembly naming the missing knob. The flag at 0 (the
+# default) is the shipped posture: no web source, no web tool — whatever
+# the endpoints read (the pii-service endpoint belongs to the OKF pillar
+# and is set on every deployment, so it can never be the presence signal).
+# The enable recipe is the flag AND the pair (three settings), plus the
+# catalog entry: the tool appears only when the deployment's catalog ALSO
+# carries the web_search entry — the enable recipe (the catalog entry, the
+# settings, the recreate) lives in configs/README.md. The scan's model is
+# English-only (the pii-service's shipped limitation): non-English queries
+# are scanned best-effort.
+# AGENT_SEARXNG_URL=http://searxng:8080
+#
+# The redaction endpoint — the pii-service base URL — is the knob the
+# okf-server section documents (one knob, one home: the PII_SERVICE_URL
+# entry there); the agent reads the same spelling.
+#
+# The two activation flags the compose block and the ansible render read —
+# no container code reads either:
+#   AGENT_WEB_SEARCH_ENABLED — 1 DECLARES the web source (the deployment's
+#     own intent: the run surface refuses to serve web search the operator
+#     never asked for) and runs the searxng service (on the ansible path it
+#     also drives the PII_SERVICE_ENABLED derivation below); 0 (the default)
+#     declares no web source and parks searxng. Compose mode: pair with the
+#     `agent` profile, like AGENT_ENABLED above.
+#   PII_SERVICE_ENABLED — 1 runs the pii-service, 0 (the default) parks it.
+#     On the ansible path the render derives it (okf_enabled OR
+#     agent_web_search_enabled), so an ansible deployment sets nothing here.
+#     On compose the line is a priority chain over the same consumers (the
+#     OKF pillar, then the agent's web search), so a deployment that runs
+#     either keeps its sidecar without setting anything, and an EXPLICIT
+#     value is the operator's word that overrides both (0 parks the
+#     sidecar, and the agent's redaction pack with it). The chain is not a
+#     true OR: an operator who pins OKF_ENABLED=0 while enabling web
+#     search sets the flag explicitly. WRAPPING NOTE: the prose
+#     lines of this block must never read `# NAME=VALUE` at line start —
+#     parse-env.js's documented-entry regex matches that shape, and a
+#     prose line that fits it plants a garbage entry the gates' `.find()`
+#     would pick up. Put a lowercase word before the variable name.
+# AGENT_WEB_SEARCH_ENABLED=1
+# PII_SERVICE_ENABLED=1
+# The agent service reads the SAME OKF feature flag as the rest of the
+# stack (the OKF_ENABLED section above) — no second variable, and no second
+# copy of what the flag means stack-wide. What the flag means FOR THE AGENT:
+#   the pillar OFF — the agent does not look for the OKF control plane at
+#     all (the CAP-1 identity join is not attempted, so the retrieval is
+#     never degraded for a join that could not resolve) and AGENT_OKF_URL
+#     is not required: the agentic RAG works in the legacy posture.
+#   the pillar ON — the identity join is part of the retrieval, and
+#     AGENT_OKF_URL is required (an unset URL is answered 503 with the code
+#     run_surface_unconfigured naming what is missing).
+# The shared corpus/model endpoints the agent service's assembly reads at
+# request time — the SAME knobs the OPEA services read (one .env line moves
+# both worlds). The agent service's compose block maps them with the same
+# spellings and the same defaults as the retriever's block; leave them
+# unset to run on the compose defaults. The knobs documented at their own
+# sections above (ARANGO_DB, ARANGO_PASSWORD, ARANGO_GRAPH_NAME,
+# VLLM_ENDPOINT) are shared as they are — this section documents only the
+# ones the agent service reads that have no home yet.
+#
+# TEI_EMBEDDING_ENDPOINT / TEI_RERANKING_ENDPOINT:
+#   the embedding endpoint is the FULL embed URL (the recorded value ends in
+#   /embed); the reranker endpoint is the BASE the /rerank call is built on.
+#   They follow EMBEDDING_SERVICE_URL / RERANKER_SERVICE_URL, which the
+#   GPU-node section below points at the node's gateway (/embed, /rerank).
+# ARANGO_URL:
+#   the ArangoDB host the retrieval legs read. On the compose deployment
+#   unset means the compose default (http://arango-vector-db:8529); an
+#   in-process run with nothing set falls to the code default
+#   (localhost), which inside a container is the container itself.
+# ARANGO_USERNAME:
+#   the spelling the Python services read for their database user - the
+#   agent service AND (via its own override) retrieval-service and the
+#   legacy retriever lane. Each defaults to its own least-privilege user
+#   (agent-service; retrieval-service), never root. NOT the same spelling
+#   as the Node services and the migrations tier, which read ARANGO_USER
+#   (the runner's historical spelling, kept for consistency with
+#   run-migrations.js): setting one does not move the other.
+# AGENT_ARANGO_DB / AGENT_ARANGO_USERNAME:
+#   the database and the least-privilege user the AGENT SERVICE authenticates
+#   with (defaults genie-agent / agent-service). The run-store one-shot's own
+#   values live in components/gov-chat-backend/scripts/run-store/manifest.json
+#   (the chart mirrors them as agent.store.database / agent.store.user):
+#   changing these two WITHOUT the manifest is the misprovisioned case - the
+#   agent demands what they name and the one-shot creates what it names.
+# AGENT_ARANGO_DB=
+# AGENT_ARANGO_USERNAME=
+# AGENT_RETRIEVAL_SERVICE_URL:
+#   the retrieval-service the agent reads the corpus behind (ADR agentic-018
+#   T5). The service holds the corpus credential; the agent's Arango user
+#   holds nothing outside its own run store (ADR-017 D19 - no foreign
+#   grants). Unset = the run surface refuses (503 naming the knob).
+#   Compose: AGENT_RETRIEVAL_SERVICE_URL= ; the chart derives
+#   http://retrieval-service:7010 ; ansible renders the same default.
+# AGENT_RETRIEVAL_SERVICE_URL=
+# AGENT_RETRIEVAL_TIMEOUT_SECONDS:
+#   the retrieval client's per-call HTTP bound in seconds (the
+#   RetrievalServiceConfig timeout; the run's own operation budget still
+#   bounds the whole run around it). Default 120 — Compose carries it in
+#   the agent-service block's `${...:-120}`; the chart renders the same
+#   default. On Kubernetes an override rides the tier's own operator
+#   rows (agent.server.env).
+# AGENT_RETRIEVAL_TIMEOUT_SECONDS=120
+# ARANGO_URL=
+# ARANGO_USERNAME=
+# AGENT_AUTHORIZED_GRAPHS=GRAPH
+#   the corpus the agent may search, BY NAME (comma-separated) — the
+#   deployment's DECLARED graph set, the graphs that carry no per-user
+#   rights. With the OKF pillar deployed the caller's PER-USER scope is
+#   derived from the scope authority (ADR agentic-017 D9) and this
+#   declaration rides alongside it as the deployment-scoped half; without
+#   the pillar there are no per-user data rights to derive, so this
+#   declaration IS the authorization. It defaults to the deployment's own
+#   graph name (ARANGO_GRAPH_NAME, GRAPH by default); an UNSET knob
+#   declares no corpus and the agent refuses every run, naming it. It must
+#   NOT name an OKF repository graph (OKF_*): the scope authority governs
+#   those per caller, and the assembly refuses such a value when the
+#   pillar runs.
+# AGENT_AUTHORIZED_REPOS=
+#   the declared repository-to-graph pairs (repo_id:graph_name, comma-
+#   separated) — a LEGACY-MODE knob: with the OKF pillar deployed the
+#   authority owns the per-caller mapping and these pairs are checked for
+#   shape, then not used to authorize anything.
+# AGENT_PROBE_BEARER:
+#   the bearer the corpus reads carry — the probe's own read, and the
+#   config-B evaluation leg's (it resolves the documents it cites through
+#   the document repository, and that read is authorized). The
+#   config-B driver REFUSES to run without it: an unauthenticated leg
+#   resolves nothing, cites nothing and reports itself ungrounded, which
+#   the evaluation would measure as a quality regression. Set it before
+#   running the config-B evaluation leg.
+# Query preparation (the preparation module, wired into the run surface): the
+# agent service consumes the SAME preparation knobs the deployed query
+# path reads (documented at their own sections above) — the translation
+# endpoint/model, the char budget, the discovery knobs and the bearers. These are SHARED
+# vars: an override here moves the agent service's preparation AND the
+# chatqna/backend consumers of the same names together — never one world
+# alone. Leave them unset to run on the compose defaults.
+# DEPLOYMENT DEPENDENCY: the default translation endpoint
+# (http://vllm-translation-guardrail:9031) is served by the gpu-models
+# profile only — on a core-only stack every non-English query fails closed
+# to the honest insufficiency answer (the run record's preparation_status
+# carries the fallback reason; nothing crashes). An explicit
+# VLLM_TRANSLATION_ENDPOINT to a reachable endpoint is the alternative.
+# BEHAVIOR DELTAS on the agentic path (review-flagged): with a non-English
+# request locale, EVERY search query rides the translation leg — one
+# auxiliary fleet model call per search (the locale hint beats detection,
+# per the preparation contract's own order; an English locale rides
+# passthrough_english, no call); a query whose detection fails with no
+# locale named is refused as an insufficiency, never searched raw.
+# TRANSLATION_SERVICE_HOST_IP=
+# TRANSLATION_SERVICE_PORT=
+# VLLM_TRANSLATION_ENDPOINT=
+# VLLM_TRANSLATION_MODEL_ID=
+# TRANSLATION_SERVICE_TIMEOUT=
+# MAX_TRANSLATION_CHARS=
+# MODEL_DETECT_TTL=
+# MODEL_PROBE_TIMEOUT_SECONDS=
+# OPENAI_API_KEY=
+# VLLM_API_KEY=
+# OPEA_SSL_SKIP_VERIFY=
+# Agentic translation-leg allowances — REQUIRED on the agentic
+# path, read fail-closed by the BFF: a missing or unusable knob means answer
+# translation cannot be bounded and is skipped (the English answer stays)
+# with the knob named in an ERROR log and in the execution record — no
+# numeric default exists anywhere. The leg bounds each vLLM call at the
+# run's remaining allowance and at the request's remaining end-to-end
+# deadline; docs/agent-budget-deadline-pairs.md. The leg serves the
+# post-stream whole-answer paths (streaming translation off, and the
+# non-streaming JSON entry) — the run's residual plan reads the TERMINAL
+# usage record, which only exists after the run; streamed unit translation
+# stays on the request-resolved translator.
+# AGENT_TRANSLATION_MAX_TOKENS=
+# AGENT_TRANSLATION_MAX_CALLS=
+#
+# BFF agent-leg knobs — read by the backend when it proxies an
+# agentic request (the branch is gated by AGENT_ENABLED through the shared
+# routing helper; with the flag off these are never read. NOTE: AGENT_ENABLED
+# reaches the backend through an explicit compose entry — flipping the flag
+# needs a backend recreate too, the value is read once at start).
+# AGENT_UPSTREAM_TIMEOUT_MS is the BFF's upstream timeout on the agent leg
+# (POST /v1/runs). The run's deadline_ms derives from it minus the named
+# translation/finalization reserves (deadline_ms = timeout − 30000 − 5000),
+# so the pair rule above — timeout >= deadline + reserves — holds whenever
+# the timeout exceeds the reserves; a configured timeout at or below
+# reserves + floor (≤ 36000 ms) is absorbed: one warning names the knob and
+# the default applies. Default 3600000 (1 h; independent of the legacy
+# CHATQNA_STREAM_TIMEOUT, which templates at 300000).
+# docs/agent-budget-deadline-pairs.md.
+# AGENT_UPSTREAM_TIMEOUT_MS=3600000
+# The agent-service internal endpoint the BFF POSTs /v1/runs to (the code
+# default matches the compose service name + port).
+# AGENT_SERVICE_URL=http://agent-service:8010
+#
 # Uncomment to override defaults (all have sensible defaults in docker-compose):
 # ENABLE_OBSERVABILITY=0
 # GRAFANA_ADMIN_USER=admin
@@ -1747,6 +2225,11 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   NVIDIA GPU-node deployment publishes.
 #
 # VLLM_ENDPOINT=https://${GPU_NODE_HOST}/llm
+#   Also read by ragas-service as its credential-scoping anchor (#1209,
+#   #2771): the deployment bearer is sent to a judge base ONLY when that
+#   base shares this endpoint's origin. Repoint the judge at another
+#   gateway and set RAGAS_JUDGE_API_KEY explicitly, or the bearer is
+#   withheld (the scoped-out call sends a junk header instead).
 # VLLM_TRANSLATION_ENDPOINT=https://${GPU_NODE_HOST}/translation
 # EMBEDDING_SERVICE_URL=https://${GPU_NODE_HOST}/embed
 # RERANKER_SERVICE_URL=https://${GPU_NODE_HOST}/rerank
@@ -1850,6 +2333,23 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   with a logged warning).
 #   Used by: okf-server (read side).
 #   Compose: yes. Ansible: yes (okf_scope_mode).
+# OKF_AUTHZ_RATE_LIMIT_MAX=20000
+#   Default: 20000 — requests per CALLER per 15 minutes per POD (the store
+#   is one process's memory: N replicas allow N x the number). The authorization
+#   derivation's OWN budget (#2629): the surface rate limit EXEMPTS
+#   GET /api/okf/authz/graphs, so this is the only ceiling on that path —
+#   every call pays a JWT verification plus the resolver's work, and a
+#   caller holding a valid token could otherwise drive the pod's CPU
+#   without a limit. The budget counts only AUTHENTICATED spend and keys
+#   on the verified subject, so a tokenless flood is a free 401 and one
+#   abusive caller is capped alone, its peers untouched. The MEASURED
+#   ceiling is the ADR agentic-018 T13 venue run's to take
+#   (scripts/acceptance/probe_okf_authz_qps.py — run the measurement with 0
+#   so the limiter never masquerades as the resolver's capacity). Any value
+#   that reduces numerically to 0 (0, 00, 0.0) disables the budget; any
+#   other value is the per-caller per-15-minute allowance, and an invalid
+#   value falls back to the default (never to disabled).
+#   Used by: okf-server. Compose: yes. Ansible: yes (okf_authz_rate_limit_max).
 #   DEFAULT-OPEN OKF read authorization (product decision 2026-10-16):
 #   open — a caller whose JWT carries NO okf:* scopes is authorized for ALL
 #   serving repos, so every regular user's chat query can reach each
@@ -2391,6 +2891,13 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   Default: 120. Used by: dataprep-arango-service. Compose: yes.
 # OKF_LLM_ROUND2_DELAY_S=45
 #   Default: 45. Used by: dataprep-arango-service. Compose: yes.
+# OKF_LLM_BLACKHOLE_LADDERS=2
+#   Default: 2. Consecutive timeout-only resilient-ladder exhaustions that
+#   arm the graph phase's black-hole abort (#2867): past it every later
+#   ladder entry fails fast instead of burning another full envelope on a
+#   black-holed endpoint, and the phase ends through its empty-graph
+#   refusal in hours instead of ~6.25 days. 0 = the abort is off (the
+#   pre-#2867 behavior). Used by: dataprep-arango-service. Compose: yes.
 # EMBEDDING_LABEL_THRESHOLD=0.75
 #   Default: 0.75 (cosine floor for chunk-label acceptance). Used by:
 #   dataprep-arango-service. Compose: yes.

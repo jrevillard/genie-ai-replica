@@ -1,4 +1,4 @@
-const { flattenKeys } = require('./helpers/i18nKeys');
+const { flattenKeys, deepGet } = require('./helpers/i18nKeys');
 import fs from 'fs';
 import path from 'path';
 import { parse } from '@babel/parser';
@@ -175,8 +175,14 @@ describe('Locale consistency', () => {
   // The fallback may be single- OR backtick-quoted (template literals carry
   // the same {x} tokens and go through the same compiler), and the whole call
   // may wrap across lines — \s* covers both.
+  // The fallback may also be an IDENTIFIER (a variable holding the fallback
+  // text): a call site that hands translate() a variable and then replaces
+  // the tokens post-hoc consumes them exactly the same way, and a guard that
+  // only recognised quoted fallbacks would silently skip it — leaving that
+  // key's catalogue strings free to lose their escaped form, which is how a
+  // count disappears from a rendered message.
   const TRANSLATE_REPLACE_RE = new RegExp(
-    "(?:this\\.|[^\\w.])translate\\(\\s*'([a-zA-Z][\\w.]*)'\\s*(?:,\\s*(?:'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`)\\s*)?\\)\\s*\\.replace\\(",
+    "(?:this\\.|[^\\w.])translate\\(\\s*'([a-zA-Z][\\w.]*)'\\s*(?:,\\s*(?:'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|[A-Za-z_$][\\w$]*)\\s*)?\\)\\s*\\.replace\\(",
     'g'
   );
   function deriveReplaceConsumed() {
@@ -280,6 +286,35 @@ describe('Locale consistency', () => {
     expect(offenders).toEqual([]);
   });
 
+  // The agent-activity NAMED frames interpolate through vue-i18n ($t with
+  // named params), so the placeholder must survive in EVERY locale: a frame
+  // that misspells or drops {operation} renders the literal placeholder to
+  // the user in that language only, CI green. Exactly one {operation} and
+  // no other brace token is the contract.
+  test('agent-activity named frames keep exactly one {operation} token, in every locale', () => {
+    const get = (o, d) => d.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), o);
+    const offenders = [];
+    for (const locale of localeFiles) {
+      const data = getLocaleData(locale);
+      for (const key of [
+        'chatbot.agentActivity.namedRunning',
+        'chatbot.agentActivity.namedCompleted',
+        'chatbot.agentActivity.namedFailed'
+      ]) {
+        const v = get(data, key);
+        if (typeof v !== 'string') {
+          offenders.push(`${locale}:${key} missing`);
+          continue;
+        }
+        const tokens = v.match(/\{[a-zA-Z][a-zA-Z0-9_]*\}/g) || [];
+        if (tokens.join(',') !== '{operation}') {
+          offenders.push(`${locale}:${key} placeholder contract violated: ${JSON.stringify(v)}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   test('compiled-path replace()-consumed keys keep the escaped form AND every token, in every locale', () => {
     const get = (o, d) => d.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), o);
     const unescape = (v) => String(v).split("{'{'}").join('{').split("{'}'}").join('}');
@@ -314,9 +349,9 @@ describe('Locale consistency', () => {
 
   // UNTRANSLATED-LEAF GUARD (David, 2026-10-31 — "comprehensively remediated"):
   // the OKF Studio surface shipped 321 leaves that were byte-identical to
-  // English in all 13 locales (ragTip, the Testing-Lab strings, the glossary,
+  // English in all 11 locales (ragTip, the Testing-Lab strings, the glossary,
   // the PII dialogs…). A real sentence translation is never byte-identical
-  // across languages — even the loanword-heavy man/st locales restructure —
+  // across languages — even the loanword-heavy locales restructure —
   // so identity to en on a leaf this long means "nobody translated it".
   // Short leaves (< 25 chars) are exempt: technical terms and one-word
   // labels legitimately coincide.
@@ -354,6 +389,36 @@ describe('Locale consistency', () => {
       }
     }
     expect(checkedCount).toBeGreaterThan(300);
+    expect(offenders).toEqual([]);
+  });
+
+  // BELOW-FLOOR PINS: the untranslated-leaf guard above exempts leaves
+  // shorter than UNTRANSLATED_MIN_LEN because technical terms and one-word
+  // labels legitimately coincide across languages. The okf validation panel's
+  // two loading captions are full sentences that sit under that floor
+  // ('Checking the repository…' is 24 characters, 'Loading page contents…'
+  // is 22), so a locale that kept the raw English copy there passed every
+  // gate. No translation legitimately reproduces an English sentence
+  // verbatim, so these two leaves are pinned explicitly, per locale.
+  test('the okf validation loading captions are translated in every locale', () => {
+    const en = getLocaleData('en');
+    const pinnedKeys = ['okf.validation.loading', 'okf.validation.preview.loading'];
+    const offenders = [];
+    // A key that vanished from en would make the comparison below pass
+    // vacuously (undefined === undefined) — the pin names it instead of
+    // staying green over nothing.
+    for (const key of pinnedKeys) {
+      if (typeof deepGet(en, key) !== 'string') offenders.push(`en:${key} is not a string — the pin is vacuous`);
+    }
+    const enVals = Object.fromEntries(pinnedKeys.map((k) => [k, deepGet(en, k)]));
+    for (const locale of localeFiles) {
+      if (locale === 'en') continue;
+      const data = getLocaleData(locale);
+      for (const key of pinnedKeys) {
+        const v = deepGet(data, key);
+        if (v === enVals[key]) offenders.push(`${locale}:${key} is the raw English string: ${v}`);
+      }
+    }
     expect(offenders).toEqual([]);
   });
 });

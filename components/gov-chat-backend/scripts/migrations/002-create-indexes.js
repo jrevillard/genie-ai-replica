@@ -59,6 +59,29 @@ module.exports = {
         fields: ['active', 'lastActiveTime'],
         name: 'idx-active-lastActiveTime'
       },
+      // The MAU/CAU readers and cleanupExpiredSessions all filter
+      // sessions.startTime (#2677); sessions are never purged, so without
+      // the index the five scans grow with collection age. NOT sparse: the
+      // optimizer cannot prove a range bound non-null, and a sparse index
+      // may be skipped.
+      {
+        collection: 'sessions',
+        type: 'persistent',
+        fields: ['startTime'],
+        unique: false,
+        sparse: false,
+        name: 'idx_sessions_startTime'
+      },
+      // The analytics window filters read a.timestamp — the field the
+      // service writes (#2678). NOT sparse, same optimizer rule.
+      {
+        collection: 'analytics',
+        type: 'persistent',
+        fields: ['timestamp'],
+        unique: false,
+        sparse: false,
+        name: 'idx_analytics_timestamp'
+      },
 
       // conversationFiles
       {

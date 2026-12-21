@@ -1,0 +1,7 @@
+flowchart LR
+ O["opea profile<br/>after the split"]:::core
+ O ---|"kept"| S["vllm · tei · tei_reranker<br/>vllm-translation-guardrail<br/>dataprep"]:::data
+ O -.->|"rollback: re-add<br/>legacy-query"| L["chatqna ×3 · retriever<br/>embedding · reranker wrappers<br/>textgen · translation · guardrail"]:::option
+ class O step0
+ class S step1
+ class L step2

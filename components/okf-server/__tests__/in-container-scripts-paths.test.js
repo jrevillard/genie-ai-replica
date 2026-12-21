@@ -143,14 +143,17 @@ describe('in-container scripts: static require/import literals resolve against t
     expect(missingGetters).toEqual([]);
   });
 
-  it('rejects a literal naming a dissolved shim (self-test against a fake script path)', () => {
-    expect(resolves('./services/pii-service', path.join(SMOKE_DIR, 'x.js'))).toBe(false);
-    expect(resolves('/app/services/ragas-suite-service', path.join(ROOT, 'scripts', 'x.js'))).toBe(false);
+  it('rejects a literal naming nothing in the component tree (self-test against a fake script path)', () => {
+    // The forward-port keeps the PRD shim set alive, so the legacy services/*
+    // paths RESOLVE again; the guard's rejection case is a name no module
+    // answers, not a dissolved shim.
+    expect(resolves('./services/query-service', path.join(SMOKE_DIR, 'x.js'))).toBe(false);
+    expect(resolves('/app/services/never-a-module', path.join(ROOT, 'scripts', 'x.js'))).toBe(false);
   });
 
   it('extracts ESM static imports and alias/destructured composition getters', () => {
-    const esm = literalSpecs("import x from './services/pii-service';\n");
-    expect(esm).toEqual(['./services/pii-service']);
+    const esm = literalSpecs("import x from './services/query-service';\n");
+    expect(esm).toEqual(['./services/query-service']);
     expect(resolves(esm[0], path.join(SMOKE_DIR, 'x.mjs'))).toBe(false);
     expect(literalSpecs("import {\n  a,\n  b\n} from './services/x';\n")).toEqual(['./services/x']);
     expect(literalSpecs("export { a } from './services/y';\n")).toEqual(['./services/y']);

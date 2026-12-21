@@ -237,6 +237,18 @@ describe('repoOkfService', () => {
       expect(res).toMatchObject({ status: 'done' });
     });
 
+    it('polls SILENT in the axios OPTIONS (3rd arg), not in params (#2583)', async () => {
+      // The poll asks about a job that may still be settling: a refusal is
+      // an expected outcome the caller handles, not an error to toast. The
+      // silent flag rides the OPTIONS slot — in the params bag it became a
+      // query parameter and the global error toast fired on every refusal.
+      // #2728: the silence is scoped to the 404 the caller expects — a 500
+      // on the poll must still reach the operator.
+      mockGet.mockResolvedValue({ data: { status: 'running' } });
+      await repoOkfService.dedupPoll('r-1', 'dd1');
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/dedup/analyze/dd1', {}, { silentStatuses: [404] });
+    });
+
     it('POSTs the prune selection', async () => {
       mockPost.mockResolvedValue({ data: { ok: true } });
       await repoOkfService.dedupPrune('r-1', { group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });
@@ -363,10 +375,11 @@ describe('repoOkfService — Story #978 editor methods', () => {
 });
 
 describe('getManifest silence (Story #978 — expected not-settled 404)', () => {
-  it('passes { silent: true } in the axios OPTIONS (3rd arg), not params', async () => {
+  it('passes the scoped silence in the axios OPTIONS (3rd arg), not params', async () => {
     mockGet.mockRejectedValue({ status: 404 });
     await expect(repoOkfService.getManifest('r-9')).rejects.toMatchObject({ code: 'NOT_READY' });
-    expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-9/manifest', {}, { silent: true });
+    // #2728: only the 404/501 the caller handles is silenced.
+    expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-9/manifest', {}, { silentStatuses: [404, 501] });
   });
 });
 

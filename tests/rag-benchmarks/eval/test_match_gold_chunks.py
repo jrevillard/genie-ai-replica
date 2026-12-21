@@ -63,12 +63,25 @@ class TestFindMatchesWindowFallback:
 
 
 class TestParseArgsChunkTextField:
-    """The default --chunk-text-field is `chunk_text`, matching the chunk_text schema."""
+    """The default --chunk-text-field is the RAW layer (`chunk_text`), matching run_eval's own default; the env overrides it."""
 
-    def test_default_is_chunk_text(self, monkeypatch):
+    def test_default_is_the_raw_layer(self, monkeypatch):
+        # The raw layer (`chunk_text`) is the default, matching run_eval's own
+        # default: the gold's content_hash must hash the SAME field the
+        # eval's key→hash map hashes — one identity layer, never mixed
+        # (the #2153 all-zero anchor), and the identity must survive a
+        # re-ingest (the W1 finding: the served column's contextual prefix
+        # is regenerated per ingest).
         monkeypatch.setattr(sys, "argv", ["match_gold_chunks.py", "--gold-dataset", "x.json"])
+        monkeypatch.delenv("ARANGO_TEXT_FIELD", raising=False)
         args = parse_args()
         assert args.chunk_text_field == "chunk_text"
+
+    def test_env_override_takes_effect(self, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["match_gold_chunks.py", "--gold-dataset", "x.json"])
+        monkeypatch.setenv("ARANGO_TEXT_FIELD", "text")
+        args = parse_args()
+        assert args.chunk_text_field == "text"
 
     def test_override_takes_effect(self, monkeypatch):
         monkeypatch.setattr(
@@ -286,27 +299,28 @@ class TestInPlaceBackup:
         assert not (tmp_path / "gold.json.bak.json").exists()
 
 
-# --- F7 (MR !505 review): near-duplicate passages inflate gold ---------------
+# --- cross-entry duplicate gold is the caller's judgment call ----------------
 
 class TestPassageDedup:
-    """F7: when two previews resolve to the same chunk-key set, the second
-    is a near-duplicate of the first and would inflate passage-level recall
-    (the eval would credit two gold passages for one retrieved set). The
-    fix dedups across the WHOLE payload, keeping the first passage_id seen."""
+    """The anchor scores PER CASE (each case's gold ∩ its own selection,
+    aggregated over cases): two entries resolving the same chunk-key set are
+    two correlated samples of one chunk — deliberate when the duplicate gold
+    is the measurement design (phrasing twins, language variants, paraphrase
+    probes), and never an inflation of a per-case score. The old cross-entry
+    dedup silently emptied such sets (33 of 67 cases on an acceptance-grade
+    set) and is gone; within-entry split passages (one preview resolving to
+    several chunk keys) are one passage's pieces and keep every key."""
 
     PREVIEW = "A preview string long enough to be matched verbatim in a chunk " * 3
     CHUNK = {"key": "ck1", "text": PREVIEW}
     GOLD = {
         "entries": [
-            # q1 has the verbatim passage, previewed once
             {"id": "q1", "expected_chunks": [{"preview": PREVIEW}]},
-            # q2 has the SAME verbatim passage in a second entry — should
-            # be deduped to a single passage across the dataset.
             {"id": "q2", "expected_chunks": [{"preview": PREVIEW}]},
         ]
     }
 
-    def test_duplicate_passage_dropped(self, tmp_path, monkeypatch, capsys):
+    def test_duplicate_resolution_across_entries_is_kept(self, tmp_path, monkeypatch, capsys):
         import match_gold_chunks as mgc
         import json
 
@@ -321,29 +335,24 @@ class TestPassageDedup:
         rc = mgc.main()
         assert rc == 0
         payload = json.loads(gold.read_text())
-        # The dedup operates at the payload level: same chunk-key set, second
-        # occurrence dropped, first one kept.
-        kept = []
-        for entry in payload["entries"]:
-            for ec in entry["expected_chunks"]:
-                if ec.get("chunk_key"):
-                    kept.append((entry["id"], ec.get("passage_id"), ec["chunk_key"]))
-        # Exactly ONE resolved row remains — q1's passage (first seen).
-        assert len(kept) == 1, f"expected 1 kept passage, got {kept}"
-        assert kept[0][0] == "q1"
-        # Stats record the dedup
+        kept = [
+            (entry["id"], ec["chunk_key"])
+            for entry in payload["entries"]
+            for ec in entry["expected_chunks"]
+            if ec.get("chunk_key")
+        ]
+        # BOTH twin entries keep their own resolved passage.
+        assert kept == [("q1", "ck1"), ("q2", "ck1")], kept
         stats = payload["match_run"]["stats"]
-        assert stats["deduped_passages"] == 1
-        # And the stderr line surfaces the same number
-        err = capsys.readouterr().err
-        assert "deduped_passages=1" in err
+        assert "deduped_passages" not in stats
+        assert "duplicate_passages_kept" not in payload["match_run"]
+        assert "deduped_passages" not in capsys.readouterr().err
 
     def test_distinct_passages_preserved(self, tmp_path, monkeypatch):
-        """Sanity: distinct chunk-key sets (NOT duplicates) survive the dedup."""
+        """Sanity: distinct chunk-key sets survive matching untouched."""
         import match_gold_chunks as mgc
         import json
 
-        # Two previews, each matching a different chunk → two passages
         preview_a = ("First preview " * 10)
         preview_b = ("Second preview " * 10)
         chunks = [
@@ -375,4 +384,3 @@ class TestPassageDedup:
             if ec.get("chunk_key")
         ]
         assert len(kept) == 2  # both distinct passages survive
-        assert payload["match_run"]["stats"]["deduped_passages"] == 0

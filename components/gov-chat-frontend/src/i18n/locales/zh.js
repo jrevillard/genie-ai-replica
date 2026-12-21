@@ -345,7 +345,8 @@ export default {
         error: '运行安全扫描失败',
         success: '安全扫描成功完成',
         loading: '正在运行安全扫描...',
-        refreshFailed: '扫描已完成，但刷新结果失败'
+        refreshFailed: '扫描已完成，但刷新结果失败',
+        skipped: '已跳过安全扫描：{reason} — 请通过 VL LogSQL 查看。'
       },
       cancel: '取消',
       save: '保存更改'
@@ -527,6 +528,9 @@ export default {
       ingest: '提取',
       confirmIngestSelected: "您确定要提取选中的 {'{'}count{'}'} 个文件吗？",
       ingestQueuedSuccess: "{'{'}count{'}'} 个文件已加入提取队列。",
+      ingestQueuedWithDuplicates: "{'{'}count{'}'} 个文件已加入提取队列；{'{'}duplicates{'}'} 个已在进行中。",
+      ingestPartialQueuedWithDuplicates:
+        "已将 {'{'}queued{'}'}/{'{'}count{'}'} 个文件加入提取队列；{'{'}duplicates{'}'} 个已在进行中。失败：{'{'}detail{'}'}",
       ingestQueuedError: '批量提取过程中发生错误。',
       ingestPartialFailure: "已成功提取 {'{'}successCount{'}'}/{'{'}count{'}'} 个文件。失败：{'{'}detail{'}'}",
       ingestAllFailed: "全部 {'{'}count{'}'} 个文件提取失败：{'{'}detail{'}'}",
@@ -1355,6 +1359,7 @@ export default {
       translationFallback: '部分内容无法翻译 — 正在显示原文。',
       title: '浏览知识库',
       currentNotice: '显示当前已索引的内容，不一定是被引用的版本。',
+      versionDrift: '该概念在被引用后已重新发布——您正在阅读版本 {served}，引用时携带的是 {requested}。',
       filter: '筛选概念…',
       concepts: '{n} 个概念',
       loading: '正在加载 {done}/{total}…',
@@ -1377,6 +1382,38 @@ export default {
     chatUpdated: '对话已更新',
     savingConversation: '保存中…',
     thinking: '思考中…',
+    agentActivity: {
+      working: '处理中…',
+      stepCompleted: '步骤已完成',
+      stepFailed: '步骤失败。',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — 已完成。',
+      namedFailed: '{operation} — 失败。',
+      verificationUnavailable: '无法验证 — 未能对照来源核查该回答。',
+      verificationNotApplicable: '未起草基于证据的回答 — 验证不适用。',
+      verificationTranslationScope: '验证针对的是原文回答 — 译文未经核查。',
+      operations: {
+        search_knowledge: {
+          running: '正在检索知识库…',
+          completed: '知识库检索完成',
+          failed: '知识库检索失败'
+        },
+        read_source: {
+          running: '正在读取来源文档…',
+          completed: '来源文档已读取',
+          failed: '无法读取来源文档'
+        }
+      }
+    },
+    agentPause: {
+      title: '需要您做出决定',
+      approve: '批准',
+      decline: '拒绝',
+      decisionFailed: '决定未能送达，请重试。',
+      decisionInProgress: '决定仍在记录中 — 请稍后重试。'
+    },
     newChatTitle: '开始新聊天',
     exportChat: '导出聊天',
     exportFilename: '文件名',
@@ -1528,6 +1565,7 @@ export default {
       viewError: '无法加载文件进行查看。',
       ingestSuccess: '文件已成功排队等待提取。',
       ingestError: '启动提取过程失败。',
+      ingestAlreadyRunning: '该文件已在提取中。',
       retractSuccess: '文件已成功撤回。',
       retractError: '撤回文件失败。',
       deleteSuccess: '文件删除成功。',
@@ -1548,6 +1586,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: '终止抓取任务',
+      killCrawl: '确定要停止此爬取任务吗？可能会保存部分数据。',
       ingest: '您确定要提取此文件吗？这将启动数据处理流程。',
       retract: '您确定要撤回此文件吗？',
       delete: '您确定要永久删除此文件吗？此操作无法撤销。',
@@ -1740,7 +1779,16 @@ export default {
       runCancelled: '用户已取消运行',
       runStillExecuting: '运行仍在服务器上执行。',
       generationStillServerSide: '生成仍在服务器端运行。',
-      explainStillRunningShort: '解释仍在进行——稍后重新打开测试实验室；没有任何丢失。'
+      explainStillRunningShort: '解释仍在进行——稍后重新打开测试实验室；没有任何丢失。',
+      dedupNoJobId: '扫描未开始——服务器接受了请求，但没有返回可跟踪的任务。',
+      dedupFailed: '重复项扫描失败。',
+      dedupJobVanished: '去重任务在应答前消失了。',
+      dedupStillRunning: '分析仍在服务器上运行——稍后重新打开工作室查看结果。',
+      dedupJobNotVisible: '分析任务始终不可见——请重试。',
+      fetchReposFailed: '获取仓库失败。',
+      fetchConceptsFailed: '获取概念失败。',
+      dedupPruneFailed: '删除重复项失败。',
+      topicLinkStartFailed: '启动主题关联失败。'
     },
     models: {
       title: '模型配置',
@@ -1943,6 +1991,9 @@ export default {
       dupRepo: '该仓库名称已存在——请换一个。',
       failed: '无法开始导入。请检查文档后重试。'
     },
+    publish: {
+      piiScanError: '扫描器无法访问——在扫描成功之前，发布将保持封锁（故障关闭）。'
+    },
     editor: {
       resizeMeta: '拖动以调整元数据面板大小',
       resizeTip: '拖动调整大小 — 双击重置',
@@ -2010,6 +2061,8 @@ export default {
         sheetApplyCoversAll: '“应用修复”覆盖全部。',
         sheetShowMore: '显示更多',
         sheetFilter: '按概念 ID 筛选',
+        staleAfterTip:
+          'stale_after 是时效日期，必须写成 YYYY-MM-DD。其他日期格式的值在应用时会被规范化；完全不是日期的值会被清除。页面中的其他内容不会改变。',
         applySummary: '已应用 {n} 处修复。',
         applyFailed: '已应用 {n} 处修复 — {f} 个概念失败。点击“应用修复”重试。',
         failuresMore: '以及另外 {n} 项',
@@ -2036,6 +2089,7 @@ export default {
         scanning: '正在扫描知识库中的重复项…',
         empty: '未发现重复组。',
         partial: '相似度扫描已达到比较上限 —— 这些组可能不完整。',
+        loadPartial: '重复扫描未覆盖仓库中的全部条目——部分条目从未被检查。',
         exact: '完全重复',
         near: '近似重复',
         keeper: '保留',
@@ -2762,6 +2816,8 @@ export default {
         clonePh: '选择要克隆的仓库',
         cloning: '正在将主题克隆到此仓库…',
         cloneNeed: '请先选择要克隆的仓库。',
+        cloneTip:
+          '克隆会把主题及其标签复制到你的新存储库中——不会进行任何摄取；克隆件是一个普通草稿，你可以自由编辑。只有尚未提供服务的存储库才能被克隆。',
         cloneBusy: '上一个仓库仍在移除中——请返回上一步，稍候再继续。',
         cloneFailed: '克隆失败——请重试。'
       },
@@ -2907,6 +2963,7 @@ export default {
         topicsOk: '主题已审核',
         topicsPending: '尚无主题',
         topicsServing: '主题服务中',
+        noFrontmatter: 'Frontmatter 标签未获批准——LLM 可以在 Curate 中起草，然后发布前批准。',
         noTopics: '尚无主题——请返回策展步骤生成或撰写它们。',
         frozen: '此仓库正在提供服务——此处为只读摘要。请打开编辑器管理版本或执行撤回。',
         ritual: '下一步：在 Studio 仪表盘上，这张卡片在整个生命周期中只有一个按钮 — {chain}。向导有意在此止步。',
@@ -3029,7 +3086,9 @@ export default {
     },
     validation: {
       healthAria: '健康度：{pct}%，{n} 个问题',
-      frozen: '内容已冻结于 {v} — 仅供只读预览。如需更改，请先对 serving 版本执行 retract。',
+      healthAriaPartial: '健康度：{pct}%，{n} 个问题 —— {clause}',
+      healthPartial: '健康度：未确定 —— {clause}',
+      frozen: '内容已冻结于 {v} —— 仅供只读预览。如需更改，请先对 serving 版本执行 retract。',
       none: '无',
       expertHint: '切换至专家模式可查看原始校验 JSON、按严重级别过滤并覆盖检查项。',
       headline: {
@@ -3038,6 +3097,11 @@ export default {
         ok: '一切就绪。没有需要修复的问题。'
       },
       summary: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断',
+      summaryPartial: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断 —— {clause}',
+      summaryIndexFailed: ' · {n} 个页面未能建立索引',
+      partialCauseNearDup: '近似重复检查不完整，可能遗漏近似重复项',
+      partialCauseLoad: '报告只读取了仓库中的部分条目，因此计数仅涵盖这些条目',
+      partialClauseBoth: '{load}；{nearDup}',
       formatter: {
         notReady: '格式化工具将在故事 4.2b 中落地。'
       },
@@ -3047,6 +3111,12 @@ export default {
       piiTitle: '个人数据——请逐一复核每个被标记的概念',
       loading: '正在检查知识库…',
       loadFailed: '无法加载校验报告。',
+      loadPartial: '校验报告未覆盖仓库中的全部条目——部分条目从未被检查。',
+      loadGrade: '覆盖了 {eligible} 条中的 {covered} 条。',
+      loadCauseRowsMissing:
+        '部分符合条件的条目从未被读取——报告运行期间出现的条目会被后续报告覆盖，但缺少概念 ID 的条目在获得 ID 之前不会被覆盖。',
+      loadCauseDuplicateIds:
+        '仓库中的条目多于遍历所读到的数量——两行共享同一个概念 ID，只有策展人才能清除这条重复数据。',
       retry: '重试',
       issuesTitle: '待复核问题',
       howToFix: '如何修复',
@@ -3123,7 +3193,9 @@ export default {
           '这些页面的文本近乎相同。摄取时每个页面都会生成自己的分块，因此一个问题可能多次返回相同内容。修复方法：预览，保留最好的一份，删除其余。',
         citation:
           '页面在其元数据中引用了文档，但没有任何内容将它们链接到 Sources 页面——因此引用永远到不了图谱，无法在应答时被遍历或引用。修复方法：一键即可挂接所有引用页面。',
-        index_failed: '页面已导入，但其搜索索引构建失败——在重新建立索引之前无法被检索。在编辑器中保存该页面会重试构建。'
+        index_failed:
+          '页面已导入，但其搜索索引构建失败——在重新建立索引之前无法被检索。在编辑器中保存该页面会重试构建。',
+        list: '这是存储库开始服务后所有会削弱回答的问题：不符合规范的 frontmatter、没有其他页面链接的页面（图检索无法将它们关联）、几乎相同的页面（搜索会反复返回相同内容）、未建立链接的引用（它们永远不会进入图），以及索引构建失败的页面。每一行都说明问题所在及如何修复。'
       },
       piiRescan: '重新扫描所有页面',
       piiRescanWorking: '正在重新扫描每一页…',
@@ -3161,6 +3233,8 @@ export default {
       how: '修复：移除或重新表述（例如将名字改为职位），然后保存 — 重新扫描会更新此列表。',
       descFallback: '此处检测到个人数据（GDPR第4(1)条 — 涉及可识别的个人）。',
       scanError: '扫描不可用',
+      voidLegacy: '较早的“全部接受”早于内容锚定，已不再抑制任何内容 — 其检测结果在下方重新标记。请重新接受以使其持久。',
+      voidEdited: '内容在整篇“全部接受”之后发生了变化 — 该接受已不再匹配。请重新接受以使其持久。',
       type: {
         PERSON: '人名',
         LOCATION: '位置',
@@ -3266,6 +3340,15 @@ export default {
       suggestingElapsed: '正在整理… {s}s',
       suggestEmpty: 'LLM 未返回任何标签。请待语料库扩充后再试。',
       suggestCoverage: '基于 {total} 个概念中的 {sampled} 个生成，覆盖 {labels} 个知识层级标签。',
+      suggestValidationSkipped: '已跳过 {count} 个标签',
+      suggestValidationReasonTruncated: '样本已截断',
+      suggestValidationReasonBudget: '验证时间预算已耗尽',
+      suggestValidationReasonPartial: '回答不完整',
+      suggestValidationReasonParse: '回答无法解析',
+      suggestValidationReasonError: '验证错误',
+      suggestValidationReasonWindowTooSmall: '模型窗口对于样本过小',
+      suggestValidationReasonWindowUnknown: '未知模型上下文窗口',
+      suggestValidationIssues: '验证发现建议标签存在问题——请在保存前检查。',
       suggestFailed: '建议失败。',
       suggestedTag: 'LLM 建议——移除即可忽略。',
       removeTag: '移除标签',
@@ -3620,6 +3703,7 @@ export default {
         explainBusy: '解释中——模型正在建议禁用标签…',
         addTag: '添加到禁用标签',
         suggestNone: '没有建议任何禁用标签——请人工将查询与声明的范围进行比对。',
+        explainNone: '解释已运行，但未为此查询提出任何禁用标签。',
         added: '已添加到禁用标签——请重建头向量以使其生效。',
         rebuildRerun: '重建 head 并重跑',
         savingTag: '正在保存禁用标签…',
@@ -3782,6 +3866,7 @@ export default {
         deleteCancel: '取消',
         unnamedFallback: '未命名测试集',
         bindingOpen: '为整个部署生成——没有评估上下文',
+        batchEmpty: '解释已运行，但未对本次套件运行返回任何建议。',
         binding: '在“{name}”（v{version} · {repos} 个仓库）范围内度量',
         boundary: '范围边界',
         boundaryHeld: '{held} 项守住',
@@ -3809,6 +3894,7 @@ export default {
         generateTimeout: '测试集耗时异常——可能仍会出现在已保存测试集中；请一分钟后查看。',
         probe: '语料测试失败',
         suiteDelete: '无法删除测试集',
+        runTimeout: '本次运行耗时异常长——它在服务器端仍在继续，并会出现在运行历史中；请稍后一分钟重新打开该套件。',
         noFrontmatter:
           '该仓库还没有可构建头向量的标签——请在 Frontmatter 面板中创建标签（或使用“建议标签”），然后再生成测试集。'
       },
@@ -3839,7 +3925,8 @@ export default {
         scopeDetail: '测试集：{s} · 标签集：{t}',
         rowActionsTitle: '基于语料的翻转——语料能回答这些“负向”查询：将它们翻转为正向',
         flipToPositive: '翻转为正向',
-        ungroundedNote: '{n} 个失败的负向查询既无语料支撑也无安全的标签杠杆——应由竞争仓库胜出。'
+        ungroundedNote: '{n} 个失败的负向查询既无语料支撑也无安全的标签杠杆——应由竞争仓库胜出。',
+        none: '顾问已运行，未对最近的运行建议任何标签更改。'
       },
       probe: {
         answerable: '可回答',

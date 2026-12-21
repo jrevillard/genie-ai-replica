@@ -194,6 +194,33 @@ Set in `group_vars/<env>/vars.yml`:
 | `grafana_alert_email` | `""` | Email address for Grafana alert notifications (empty = disabled) |
 | `gpu_env_file` | `env.t4` | GPU defaults file (empty = none). Loaded first; Ansible `.env` takes precedence. |
 
+### Flag values
+
+The deployment compares its flags as strings, and a value written as a
+bare YAML integer (`agent_enabled: 1`) is an integer: `1 == '1'` is
+false, so a gate that read it raw would take the OFF branch and the
+deployment would run green with the tier silently dropped. Every
+profile-flag gate normalises the value it reads, so a quoted and an
+unquoted value behave identically.
+
+The deployment also **refuses a flag value it cannot interpret** — naming
+the flag and the values it accepts — instead of taking the wrong branch
+in silence:
+
+| Flag | Accepted values |
+|------|-----------------|
+| `agent_enabled`, `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
+| `deploy_opea`, `deploy_legacy_query`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
+| `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
+
+An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
+value is refused like any other unreadable value.
+
+Set them to one of the accepted values in `group_vars/<env>/vars.yml`.
+The Compose side reads some of these same variables as a REPLICA count
+(`${OKF_ENABLED:-0}`); the Ansible gates are switches, so a count above
+1 is refused rather than silently dropping the tier.
+
 ### API Gateway (NGINX)
 
 | Variable | Default | Description |
@@ -243,7 +270,7 @@ Set in `group_vars/<env>/vars.yml`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `vllm_llm_model_id` | _(undefined — auto-discovery; the GPU overlay then serves its template default `ibm-granite/granite-3.3-2b-instruct`)_ | When undefined, every service discovers the served model at `/v1/models`. Define it to pin a name (must match what the GPU serves). |
+| `vllm_llm_model_id` | _(MANDATORY on the GPU node — no template default, `deploy-gpu.yml` asserts it before any node change (#2119); undefined stays valid on the app tier, where services auto-discover the served model at `/v1/models`)_ | On the GPU overlay it is rendered verbatim into `--model`/`--served-model-name`. Define it (must match what the GPU serves) in `group_vars/itu_rtx_gpu_api/vars.yml` (NVIDIA) or `vars/rocm_gpu_nodes.yml` (ROCm). |
 | `vllm_model_id` | _(undefined)_ | The raw pin spelling — okf-server's escape hatch for a deployment whose OKF legs talk to another server (a proxy whose `/v1/models` is not readable). Applied only while `vllm_llm_model_id` is undefined, and it must name a model the called endpoint serves. |
 | `vllm_max_model_len` | `65536` | Maximum context length (template default; not set in group_vars) |
 | `vllm_gpu_utilization` | `0.55` | GPU memory fraction (0.1-1.0) |
@@ -254,7 +281,8 @@ Set in `group_vars/<env>/vars.yml`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `vllm_translation_model_id` | `google/gemma-3-4b-it` | Translation model |
+| `vllm_translation_model_id` | `google/gemma-3-4b-it` | Translation model. MANDATORY on the GPU node (no template default — `deploy-gpu.yml` asserts it, #2119); defined in `group_vars/all.yml` (NVIDIA) / `vars/rocm_gpu_nodes.yml` (ROCm). |
+| `vllm_tool_call_parser` | _(unset — derived: `granite4` for a Granite 4.x `vllm_llm_model_id`, no pin otherwise)_ | The ansible spelling of the main compose's `VLLM_TOOL_CALL_PARSER` lever (#2052) — note the empty-value semantics differ: compose's `${VAR:-...}` treats empty as unset, while here an explicit empty string forces the flags OFF. Unset renders `--enable-auto-tool-choice --tool-call-parser granite4` ONLY for Granite 4.x ids; set it to the model's documented parser to enable tool calling on another model (a Granite 3.x id additionally needs the `granite` parser's chat template, which this surface cannot reference — such a combo boots an unusable tool-calling setup). |
 | `vllm_translation_max_model_len` | `8192` | Maximum context length |
 | `vllm_translation_dtype` | `auto` | Data type |
 | `vllm_translation_gpu_utilization` | `0.9` | GPU memory fraction |
@@ -381,7 +409,7 @@ Every variable below is emitted by `env.j2` with the value in the "Default" colu
 | `dataprep_contextual_model` | (empty) | Model for context generation; empty = discover the served model; must support guided JSON |
 | `dataprep_contextual_doc_budget` | `0` | `0` = **derived** from the window the endpoint SERVES, discovered at runtime from `VLLM_ENDPOINT` (not from `vllm_max_model_len`, which is only the vLLM-side knob). The context call carries system prompt + document context + batch chunk text and reserves `dataprep_contextual_max_tokens` **per chunk in the batch**; all of that is subtracted from the window and the remainder is the budget. Set `>0` only deliberately — a budget copied from a larger-window deployment overflows this one and the rejected calls fall back to raw chunks silently |
 | `dataprep_contextual_doc_budget_doc_level` | `100000` | Max chars of doc text fed to the doc_level context LLM (one call — can afford a larger window). A maximum, not a pin: the window the endpoint serves caps it, so the default cannot overflow a smaller deployment |
-| `dataprep_max_model_len` | `0` | `0` = discover the served context window at runtime (from `VLLM_ENDPOINT`). Set `>0` to state the window the endpoint serves — the only lever on a strict OpenAI-compatible provider (its `/v1/models` carries no `max_model_len`) and the way to state the window of a `dataprep_contextual_model` that is not the model the endpoint lists first. An override larger than the served window makes the calls overflow (they fall back to raw chunks) and is warned about |
+| `dataprep_max_model_len` | `0` | `0` = discover the served context window at runtime (from `VLLM_ENDPOINT`): the window of the model the requests name (`dataprep_contextual_model`, else `VLLM_MODEL_ID`), even when the endpoint lists that model after another one. Set `>0` to state the window the endpoint serves — the only lever on a strict OpenAI-compatible provider (its `/v1/models` carries no `max_model_len`). An override wins over discovery, so it also disables the per-model lookup: state it only when discovery cannot answer. An override larger than the served window makes the calls overflow (they fall back to raw chunks) and is warned about |
 | `dataprep_contextual_max_tokens` | `512` | Max OUTPUT tokens **per chunk in the batch** for the context-generation LLM. The legacy cap of 200 truncated the JSON under load; 512 = safe margin (model stops early at ~196). A batch of 4 reserves 4× this |
 | `contextual_retrieval_prompt` | (built-in) | Prompt for per-chunk context generation (has `{document_context}` placeholder) |
 
@@ -434,7 +462,7 @@ See `site/content/en/docs/configuration/keycloak-admin-guide.md` for admin conso
 |----------|---------|-------------|
 | `certbot_email` | — | Email for Let's Encrypt notifications (required to enable) |
 | `certbot_replicas` | `0` | Set to `1` to deploy the certbot service (Swarm activation) |
-| `certbot_staging` | `false` | Use Let's Encrypt staging server (avoids rate limits) |
+| `certbot_staging` | `false` | Use Let's Encrypt staging server (avoids rate limits). Accepts `true`/`false` (or `1`/`0`), quoted or not; the rendered `.env` always carries the lowercase spelling the certbot entrypoint compares against |
 
 To enable automatic SSL certificates via Let's Encrypt, set `certbot_email` and `certbot_replicas: "1"` in `group_vars/<env>/vars.yml`:
 
@@ -477,6 +505,58 @@ Shared variables in `group_vars/all.yml`:
 | `deploy_stabilization_timeout` | `900` | Max seconds to wait for services |
 | `docker_version_pin` | `5:28.5.*` | Docker package version pin |
 | `nvidia_version_pin` | `1.18.*` | NVIDIA toolkit version pin |
+
+### Agent Tier (agentic chat)
+
+The agent tier is dark by default; `agent_enabled: "1"` turns it on.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `agent_enabled` | `"0"` | Run the agent tier (agent-service, its run-store one-shot, mock-scheduler, and with web search on: searxng + the PII sidecar) |
+| `agent_web_search_enabled` | `"0"` | Run the agent's web-search sub-tier (searxng + the PII sidecar) |
+| `agent_arango_password` | — | The agent run store's own ArangoDB credential (required when `agent_enabled` is `"1"`) |
+| `agent_runtime_id` | — | The runtime the agent-service serves (`custom-minimal-loop` / `pydantic-ai` / `deep-agents`); it must match the IMAGE the deployment pulls. Required when `agent_enabled` is `"1"` — the deploy refuses an empty one |
+
+Three facts the operator needs:
+
+- **The compose profile follows the flag.** The tier's services are
+  `profiles: [agent]`, and `docker compose config` drops a profile-gated
+  service unless the profile is active — so the deploy play adds
+  `--profile agent` to its compose commands when `agent_enabled` is `"1"`.
+  Without it the deployment runs green and ships no agent tier at all.
+- **Swarm carries no ordering.** The resolved compose file the stack
+  deploys has no `depends_on` (the play strips it — `docker stack deploy`
+  rejects it): the agent-service may start before the run-store one-shot
+  has provisioned the agent's database and credential. Until it has, the
+  agent's corpus reads are refused by ArangoDB and the retrieval comes
+  back empty (the leg logs the error). The deploy therefore checks that
+  the one-shot COMPLETED before it reports success — a failed
+  provisioning stops the deploy instead of leaving an unprovisioned store
+  behind a green deployment.
+- **The retrieval knobs stay at the agent's own values.**
+  `retriever_arango_search_mode` and its siblings tune the legacy
+  retriever; the agent's adapter serves `vector` / `chunk` / `COSINE` /
+  `AND|OR` only, so the deploy refuses a combination the agent lane
+  cannot serve (the chart refuses the same ones at render). The agent
+  lane runs hybrid retrieval by default while
+  `RETRIEVER_HYBRID_RETRIEVAL_ENABLED` is on (it is on by default), so
+  leaving the search mode at `vector` costs no hybrid recall.
+
+### OKF Tier (knowledge base)
+
+The OKF tier is dark by default; `okf_enabled: "1"` turns it on.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `okf_enabled` | `"0"` | Run the OKF tier (okf-server, ragas-service; the PII sidecar runs when this OR `agent_web_search_enabled` is `"1"`) |
+
+**The compose profile follows the flag, exactly like the agent tier.**
+The tier's services are `profiles: [okf]`, and `docker compose config`
+drops a profile-gated service unless the profile is active — so the
+deploy play adds `--profile okf` to its compose commands when
+`okf_enabled` is `"1"`. Without it the deployment runs green, every OKF
+surface outside the containers answers, and the containers themselves
+are absent.
 
 ## Playbook Tags
 

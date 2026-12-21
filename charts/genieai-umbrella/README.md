@@ -217,6 +217,7 @@ only the custom resources they manage.
 | Data layer (CNPG, kube-arangodb, Keycloak CR + convergence Job) | ✅ Shipped |
 | Service tier (backend + frontend + document-repository + clamav + redis-cache) | ✅ Shipped |
 | OPEA AI/ML (six orchestrators + four in-cluster models + NetworkPolicies + endpoint helpers) | ✅ Shipped |
+| Agentic tier (agent-service + its Service + the tool-catalog ConfigMap + the backend's routing rows + NetworkPolicy peers) | ✅ Shipped |
 | Observability (vmoperator + collector gateway + filelog agent + Grafana CRs) | ✅ Shipped |
 | Edge (Envoy Gateway dependency, Gateway API templates, TLS, nginx removed) | ✅ Shipped |
 | Keycloak theme at runtime (ConfigMap tarball + initContainer) | ✅ Shipped |
@@ -311,10 +312,18 @@ parameter change moves the values digest and triggers the release.
 
 ## Migrations
 
-`templates/migrate/db-migrations-job.yaml` is a `post-install,post-upgrade`
-hook Job that runs the ArangoDB collection / index migrations using the
+`templates/migrate/db-migrations-job.yaml` is a `pre-install,pre-upgrade`
+hook Job (weight 5) that runs the ArangoDB collection / index migrations using the
 `genie-ai-db-migrations` image (same registry / tag conventions as the
 service images, configurable via `services.backend.migrationsImage`).
+Since chart 0.2.272 (#3052) the whole migrate chain is pre-phase —
+db-migrations (w5), run-store-migrations (w6), provision-service-users
+(w7) — so the collections, the agent store and the per-service ArangoDB
+users all exist before any workload rolls, on a fresh install AND on an
+upgrade. The migrations are forward-only and irreversible: a rollback of
+a 0.2.272+ revision runs the OLD app against a forward-migrated schema,
+and no schema-affecting hook re-runs on rollback — schema-restore is a
+deploy-time operation, not a hook.
 
 ## Pre-install hooks
 
@@ -322,12 +331,15 @@ The chart's pre-install / pre-upgrade hooks run in ascending
 `helm.sh/hook-weight` order. Regular resources land only AFTER all hooks,
 so anything a hook needs must itself be a lower-weight hook:
 
-1. `-30` — ServiceAccount (hook-owned, `before-hook-creation,hook-succeeded`).
-2. `-30` — Role + RoleBinding (namespaced, hook-owned, `before-hook-creation,hook-succeeded`).
-3. **REGULAR** — ClusterRole + ClusterRoleBinding (cluster-scoped; the helm-test pod's `kubectl get ns` call relies on these — they must exist AFTER install/upgrade. The dep-check Job runs before they appear, but the Job only needs the namespaced Role).
+1. `-11` — ServiceAccount (hook-owned, `before-hook-creation` — it lingers past the release by design, so the helm-test pod can still bind to it; the weight sits before the pre-upgrade clusterprofile-detect Job, removing the same-weight tie-break from the contract).
+2. `-30` — Role + RoleBinding (namespaced, hook-owned, `before-hook-creation` — they linger past the release by design).
+3. `-30` — ClusterRole + ClusterRoleBinding (cluster-scoped, hook-owned `before-hook-creation`; they LINGER past the release by design — the helm-test pod's `kubectl get ns` call relies on them after install/upgrade. The `-5` dep-check Job itself makes no API calls at all — it mounts two JSON files — so the only `kubectl get ns` consumers, clusterprofile-detect (-10) and the helm-test pod, all run after `-30` and always find the ClusterRole in place).
 4. `-20` — dep-graph ConfigMap (`dependency-graph.json` + `enabled.json`).
 5. `-10` — cluster-profile drift detection (pre-upgrade only; emits a Warning Event on namespace-label / render mismatch).
 6. `-5`  — dependency-graph validation (services / data require their deps; iterates the `dependencyGraph` map).
+7. `-4` / `-3` — arango-bootstrap (#3052): a ConfigMap carrying the rendered ArangoDeployment CR plus a kubectl Job that applies it BEFORE the release resources land, so the operator reconciles the database while the migrate chain runs. The CR renders from one shared helper (`_lib/_arango-deployment-manifest.tpl`) that also feeds the main-manifest resource — no drift; the CR itself stays a regular resource.
+8. `-2` — the three migrate egress fences (NetworkPolicies selecting the migrate Jobs' labels; `before-hook-creation,hook-succeeded` — the fence exists exactly while the fenced pods do, delete-then-create inside the -2 hook step at each release's hook phase. Their enforce-by time leans on the pods' own startup latency outrunning the CNI's asynchronous policy programming).
+9. `5` / `6` / `7` — the migrate chain: db-migrations, run-store-migrations, provision-service-users (the last creates the per-service ArangoDB users; #2457, #3052).
 
 ## Values surface
 
@@ -344,6 +356,7 @@ the current source of truth.
 | Data | `data.postgres`, `data.arangodb`, `data.keycloak` | Data-layer CRs + Keycloak convergence |
 | Services | `services.<backend\|frontend\|documentRepository\|clamav\|redisCache>` | Stateless-tier per-service config |
 | OPEA | `opea.enabled`, `opea.gpu`, `opea.<orchestrator>`, `opea.models.<llm\|reranker>.modelId`, `opea.models.cache` | AI/ML tier |
+| Agent | `agent.enabled`, `agent.laneSlots`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Dark by default; ONE switch (`agent.enabled`) decides both the workload and the backend's routing row. `laneSlots` sizes the admission lane (default 1) |
 | Dependency graph | `dependencyGraph.services`, `dependencyGraph.data` | Read by the dep-check hook |
 
 Top-level `namespace` must equal the release namespace (`-n`) — the chart
@@ -467,6 +480,83 @@ defeating the chart-driven install path. The backend's `ARANGO_PASSWORD`
 is the one exception — wired via explicit `secretKeyRef`, not `envFrom`,
 to avoid duplicating the var.
 
+### The agentic tier
+
+`agent.enabled` is the tier's ONE switch, and it decides two things at
+once: whether the agent-service workload renders, and whether the backend
+routes the agentic branch to it (the backend's `AGENT_ENABLED` row is
+DERIVED from the same switch). One knob for one activation is the rule the
+architecture decision AD-9 states - two knobs for one activation is the
+half-activated deployment the decision exists to prevent, and
+`scripts/ci/chart-agent-tier-check.py` fails the pipeline when the two
+halves disagree.
+
+Dark by default, the same posture the OKF tier ships and the same posture
+the Compose file ships (`AGENT_ENABLED=0`). With the tier on, the chart
+renders:
+
+- the agent-service Deployment (single replica - its admission lane is a
+  flock slot pool inside the container, so a second replica would double
+  the concurrency the pool bounds), its Service on port 8010, and its
+  default-deny NetworkPolicy (ingress from the BFF; egress to the
+  document repository, the OKF server, ArangoDB, the model endpoints and
+  the collector);
+- the tool-catalog ConfigMap, the deployment file that decides what a run
+  may call - the bytes are the repo's own `configs/agent/tool-catalog.json`,
+  carried by the assets chart and compared against the source by the
+  `chart:lint` copy guard;
+- the backend's agentic rows (`AGENT_ENABLED`, `AGENT_SERVICE_URL`, and the
+  three budget knobs the agent leg reads).
+
+The tier needs the GPU block configured: the model endpoints are derived
+from `opea.gpu`, and the render fails BY NAME when the block is not
+(`opea.gpu.nodeHost` in external mode, `opea.gpu.mode=in-cluster` for an
+in-cluster model). An agent tier with no reachable model is exactly the
+deployment that must not come up half-configured.
+
+**The tool catalog names an MCP upstream the chart does not ship.**
+`configs/agent/tool-catalog.json` carries five tools; three of them are
+MCP entries pointing at a `scheduler` server. The chart renders no MCP
+upstream of its own (the Compose surface's `mock-scheduler` is a demo
+dependency of the errand pipeline, dark behind `AGENT_ENABLED` exactly
+like the agent tier, and the parity gate records it as not-compared). The
+agent rows carry `AGENT_MCP_SERVER_SCHEDULER_URL` empty - the same unset
+default Compose ships - and the assembly's own rule costs the entries that
+name it: the three scheduler tools are dropped with a LOUD error naming
+the knob at startup, never a refusal (the run surface stays up; one
+missing demo server must not take a deployment's runs down).
+
+Operators who need those tools DECLARE the upstream under
+`agent.mcpServers`, one entry per server name:
+
+```yaml
+agent:
+  mcpServers:
+    scheduler:
+      url: http://mock-scheduler:8080/mcp
+      port: 8080            # the POD's port - the policy is evaluated after DNAT
+      podSelector:
+        matchLabels:
+          app: mock-scheduler
+```
+
+One declaration carries BOTH halves of the upstream, and the chart renders
+them together: the agent container's `AGENT_MCP_SERVER_SCHEDULER_URL` row
+and the egress rule the agent-service NetworkPolicy needs to reach that
+pod on that port. The tier's policy is default-deny and names only the
+peers the run surface dials (the document repository, the OKF server,
+ArangoDB, the model endpoints, the collector and DNS), so an upstream
+declared any other way - a hand-set `AGENT_MCP_SERVER_*_URL` row in
+`agent.server.env` - leaves the row reaching the pod while the call is
+dropped: on a policy-enforcing CNI the scheduler call becomes a tool
+timeout, and the agent refuses every catalog entry naming that server.
+That half-wired state is therefore not renderable: a non-empty
+`AGENT_MCP_SERVER_*_URL` row in `agent.server.env` that no
+`agent.mcpServers` entry declares fails the render, naming the row and
+the knob. A declared server's own row comes from the declaration and
+supersedes an operator row of the same name, so the URL and the egress
+rule cannot disagree. Nothing is left to extend by hand.
+
 ### document-repository image requirement
 
 The chart points the document repository at the ClamAV Service
@@ -560,10 +650,10 @@ reconcile brings the collector up as soon as the operator lands.
 **The Victoria CRs take `extraArgs`.** `observability.{logs,metrics,
 traces}.extraArgs` is rendered onto the VLSingle / VMSingle / VTSingle CR
 as `spec.extraArgs`; each key is the flag name WITHOUT its leading dash
-(`fs.disableMmap` → `-fs.disableMmap=true`). The traces tier defaults to
-`fs.disableMmap: "true"` — the remedy the VictoriaTraces binary names
-in its own "cannot mmap" panic, on a node whose filesystems cannot back
-the mmap of the trace index files.
+(`fs.disableMmap` → `-fs.disableMmap=true`). The logs and traces tiers
+default to `fs.disableMmap: "true"` — the remedy the binary names in its
+own "cannot mmap" panic, on a node whose filesystems cannot back the
+mmap of the index files. The metrics tier carries no mmap default.
 
 ## Data layer
 

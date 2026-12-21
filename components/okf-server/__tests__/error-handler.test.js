@@ -123,4 +123,30 @@ describe('#2173 — the designed client refusal is quiet', () => {
     expect(logger.error.mock.calls[0][0]).toContain('db.query');
     expect(logger.warn).not.toHaveBeenCalled();
   });
+
+  test('a cause with no usable string form never escapes the log line (the handler is the last middleware)', () => {
+    const err = new Error('the job store is unreachable');
+    err.status = 503;
+    err.cause = Object.create(null); // a driver details object: no prototype
+    const { res } = run(err);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    // A plain object cause keeps its fields readable, not '[object Object]'.
+    const err2 = new Error('wrapper');
+    err2.status = 500;
+    err2.cause = { code: 'ECONNREFUSED' };
+    run(err2);
+    expect(logger.error.mock.calls[1][0]).toContain('ECONNREFUSED');
+  });
+
+  test('a 5xx error carrying a cause logs the cause too (a typed wrapper hides the driver detail from its own stack)', () => {
+    const err = new Error('the job store is unreachable');
+    err.status = 503;
+    err.cause = new Error('connect ECONNREFUSED 10.0.0.5:8529');
+    const { res } = run(err);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logger.error.mock.calls[0][0]).toContain('ECONNREFUSED');
+    expect(logger.error.mock.calls[0][0]).toContain('the job store is unreachable');
+  });
 });

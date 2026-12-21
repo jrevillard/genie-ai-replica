@@ -77,9 +77,19 @@ const COMPOSE_KNOB_ROW = /^[ \t]*(?:-[ \t]*)?(RETRIEVER_ROUTE_[A-Z_]+)\s*[:=]\s*
 const CHART_KNOB_ROW =
   /\(dict "name" "(RETRIEVER_ROUTE_[A-Z_]+)" "value" \(\$opeaRetriever\.([A-Za-z0-9]+)[^|\n]*\| default "([^"]*)"/g;
 
-/** A chart env row in the BOOLEAN form the retriever template uses. */
-const CHART_KNOB_INCLUDE_ROW =
-  /\(dict "name" "(RETRIEVER_ROUTE_[A-Z_]+)" "value" \(include "genieai-umbrella\.boolEnvValue" \(dict "value" \$opeaRetriever\.([A-Za-z0-9]+) "default" (true|false)\)\)/g;
+/** A chart env row routed through one of the row helpers: the BOOLEAN
+ * form (boolEnvValue, unquoted true|false default) and the NUMERIC form
+ * (numEnvValue — #2800: an integral float64 renders through its int
+ * form instead of scientific notation, quoted string default). One
+ * pattern for both: the parse contract is the same for every helper
+ * row — the values key and the default. */
+const CHART_KNOB_HELPER_ROW =
+  /\(dict "name" "(RETRIEVER_ROUTE_[A-Z_]+)" "value" \(include "genieai-umbrella\.(?:boolEnvValue|numEnvValue)" \(dict "value" \$opeaRetriever\.([A-Za-z0-9]+) "default" ("[^"]*"|true|false)\)\)/g;
+
+/** The chart-row patterns, in one place: the plain row and the
+ * helper-form row share the capture shape (name, values key, default),
+ * so one loop serves both. */
+const CHART_KNOB_ROWS = [CHART_KNOB_ROW, CHART_KNOB_HELPER_ROW];
 
 /** The chart's values.yaml block for the retriever: retrieverRouteX: "v" (a trailing comment is allowed). */
 const VALUES_ROUTE_KNOB = /^\s*(retrieverRoute[A-Za-z0-9]*)\s*:\s*["']?([^"'\n#]*?)\s*["']?\s*(?:#.*)?$/gm;
@@ -152,11 +162,14 @@ function parseComposeKnobs(content) {
  */
 function parseChartKnobs(content) {
   const out = new Map();
-  for (const match of content.matchAll(CHART_KNOB_ROW)) {
-    out.set(match[1], { src: match[2], default: match[3] });
-  }
-  for (const match of content.matchAll(CHART_KNOB_INCLUDE_ROW)) {
-    out.set(match[1], { src: match[2], default: match[3] });
+  for (const pattern of CHART_KNOB_ROWS) {
+    for (const match of content.matchAll(pattern)) {
+      // The helper-form default carries its quotes (the bool rows spell
+      // true/false bare, the numeric rows "40"); the plain row's capture
+      // is already the bare content. One strip normalizes both.
+      const dflt = match[3].replace(/^"(.*)"$/, '$1');
+      out.set(match[1], { src: match[2], default: dflt });
+    }
   }
   return out;
 }

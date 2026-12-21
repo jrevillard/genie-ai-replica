@@ -1,0 +1,187 @@
+{
+  "producer": "measurement.s05_pipeline_comparison",
+  "venue": "ai.assembly.govstack.global",
+  "captured_at_utc": "2026-11-27T22:19:56+00:00",
+  "identity": {
+    "generation_endpoint": "https://ai.assembly.govstack.global:444/llm",
+    "version_raw": "{\"version\": \"0.29.0\"}",
+    "version_note": null,
+    "model_id": "ibm-granite/granite-4.1-8b",
+    "max_model_len": null,
+    "served_at_utc": "2026-11-27T22:19:20+00:00",
+    "venue": "ai.assembly.govstack.global"
+  },
+  "posture": {
+    "model_endpoint_reachable": true,
+    "web_search": {
+      "reachable": false,
+      "detail": "TransientError: the pii scan failed: ConnectError: [Errno -2] Name or service not known"
+    },
+    "corpus_source": "not_wired",
+    "notes": [
+      "the web source's search sidecars (pii + searxng) may be undeployed: a transient search failure flows back to the model as tool data and the run continues on the evidence it has \u2014 that posture is the record's subject here, not a defect of the arms"
+    ]
+  },
+  "questions": [
+    {
+      "id": "sample-ans-pub-1",
+      "query": "How do I submit the quarterly service report?"
+    },
+    {
+      "id": "sample-cite-pub-1",
+      "query": "Which document defines the complaint-filing deadline?"
+    },
+    {
+      "id": "sample-mh-pub-1",
+      "query": "Which unit reviews request SR-1, and which desk handles commercial filings?"
+    },
+    {
+      "id": "sample-mh-pub-2",
+      "query": "Where does an applicant follow up on a request, and where is that desk located?"
+    }
+  ],
+  "arms": {
+    "simple": {
+      "questions": 4,
+      "outcome_counts": {
+        "answered": 4
+      },
+      "answered": 4,
+      "model_calls": 13,
+      "tool_calls": 9,
+      "wall_clock_seconds": 24.141
+    },
+    "pipeline": {
+      "questions": 4,
+      "outcome_counts": {
+        "error": 4
+      },
+      "answered": 0,
+      "model_calls": 31,
+      "tool_calls": 25,
+      "wall_clock_seconds": 11.678
+    }
+  },
+  "outcomes": [
+    {
+      "question_id": "sample-ans-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 9.20528791891411,
+      "prompt_tokens": 1285,
+      "completion_tokens": 351,
+      "answer_preview": "I'm sorry, but I don't have access to the necessary tools or information to provide a specific answer on how to submit a quarterly service report. The process can vary depending on the organization, i",
+      "error": null
+    },
+    {
+      "question_id": "sample-ans-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "error",
+      "steps": 8,
+      "model_calls": 8,
+      "aux_model_calls": 0,
+      "tool_calls": 7,
+      "wall_clock_seconds": 2.4093449851498008,
+      "prompt_tokens": 2619,
+      "completion_tokens": 208,
+      "answer_preview": null,
+      "error": "pipeline 'extended_research' required step 'search' failed: RuntimeError: every branch of 'search' failed: the run's step budget is exhausted (8 steps used)"
+    },
+    {
+      "question_id": "sample-cite-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 3.4868640911299735,
+      "prompt_tokens": 1294,
+      "completion_tokens": 149,
+      "answer_preview": "I'm unable to retrieve the specific document that defines the complaint-filing deadline using the available tools, as both the knowledge corpus search and web search are currently unavailable due to t",
+      "error": null
+    },
+    {
+      "question_id": "sample-cite-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "error",
+      "steps": 8,
+      "model_calls": 8,
+      "aux_model_calls": 0,
+      "tool_calls": 7,
+      "wall_clock_seconds": 2.9222785029560328,
+      "prompt_tokens": 2620,
+      "completion_tokens": 211,
+      "answer_preview": null,
+      "error": "pipeline 'extended_research' required step 'search' failed: RuntimeError: every branch of 'search' failed: the run's step budget is exhausted (8 steps used)"
+    },
+    {
+      "question_id": "sample-mh-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 4.264990495983511,
+      "prompt_tokens": 1328,
+      "completion_tokens": 154,
+      "answer_preview": "I'm sorry, but I don't have access to the necessary tools or databases to provide the specific information you're looking for regarding which unit reviews request SR-1 and which desk handles commercia",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "error",
+      "steps": 7,
+      "model_calls": 7,
+      "aux_model_calls": 0,
+      "tool_calls": 4,
+      "wall_clock_seconds": 3.57928677694872,
+      "prompt_tokens": 2516,
+      "completion_tokens": 208,
+      "answer_preview": null,
+      "error": "pipeline 'extended_research' required step 'search' failed: step 'search' breached its model-call cap (6 > 4)"
+    },
+    {
+      "question_id": "sample-mh-pub-2",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 4,
+      "model_calls": 4,
+      "aux_model_calls": 0,
+      "tool_calls": 3,
+      "wall_clock_seconds": 7.183809387963265,
+      "prompt_tokens": 1916,
+      "completion_tokens": 265,
+      "answer_preview": "I'm sorry, but I'm unable to perform web searches or access external knowledge bases at the moment due to technical issues. However, I can provide general guidance based on common practices.\n\nTypicall",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-2",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "error",
+      "steps": 8,
+      "model_calls": 8,
+      "aux_model_calls": 0,
+      "tool_calls": 7,
+      "wall_clock_seconds": 2.766917472006753,
+      "prompt_tokens": 2629,
+      "completion_tokens": 213,
+      "answer_preview": null,
+      "error": "pipeline 'extended_research' required step 'search' failed: RuntimeError: every branch of 'search' failed: the run's step budget is exhausted (8 steps used)"
+    }
+  ]
+}

@@ -34,18 +34,23 @@ describe('QueryService query-store port', () => {
 
   it('setQueryStore rejects a connector missing a port method', () => {
     const service = require('../../src/host/chat/query-service');
-    expect(() => service.setQueryStore({ saveQuery: jest.fn(), updateQuery: jest.fn(), findQuery: jest.fn() })).toThrow(
-      /query-store does not implement the port \(removeQuery\)/
-    );
+    expect(() =>
+      service.setQueryStore({
+        saveQuery: jest.fn(),
+        updateQuery: jest.fn(),
+        findQuery: jest.fn(),
+        findOwnedQuery: jest.fn()
+      })
+    ).toThrow(/query-store does not implement the port \(removeQuery\)/);
   });
 
   it('reads a query through the connector', async () => {
     const service = freshService();
-    const store = fakeStore({ findQuery: jest.fn().mockResolvedValue({ _key: 'q1', text: 'hi' }) });
+    const store = fakeStore({ findOwnedQuery: jest.fn().mockResolvedValue({ _key: 'q1', text: 'hi' }) });
     service.queryStore = store;
 
-    await expect(service.getQuery('q1')).resolves.toEqual({ _key: 'q1', text: 'hi' });
-    expect(store.findQuery).toHaveBeenCalledWith('q1');
+    await expect(service.getOwnedQuery('q1', 'u1')).resolves.toEqual({ _key: 'q1', text: 'hi' });
+    expect(store.findOwnedQuery).toHaveBeenCalledWith('q1', 'u1');
   });
 
   it('persists feedback through the connector and returns its updated document', async () => {

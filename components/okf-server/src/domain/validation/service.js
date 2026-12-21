@@ -41,6 +41,7 @@
  */
 'use strict';
 
+const { ELIGIBLE_ROW } = require('../eligible-row');
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/validation-store');
 
@@ -97,7 +98,31 @@ const DUP_MIN_BODY = 400; // too short to judge similarity meaningfully
 const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit at 0.896 — 0.9 missed them
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
 
-function createValidation({ repositoryService, ingestService, conceptMeta, store, logger, withSpan }) {
+const DUP_YIELD_MS = 25;
+const DUP_YIELD_CHECK = 50;
+// The yield primitive the scan's budget breathes with (setImmediate — the
+// event loop serves I/O between pages and comparison batches).
+const breatheYield = () => new Promise((resolve) => setImmediate(resolve));
+
+/** The length window of one candidate pair - the ONE definition the scan
+ * breaks on and the pair counter counts with (they must never disagree). */
+const outsideWindow = (lenI, lenJ) => lenJ - lenI > Math.max(lenI, lenJ) * 0.05;
+
+/** How many pairs the scan WOULD compare, in O(n) (two-pointer walk over the
+ * length-sorted candidates): the cap report's skipped-pair count without
+ * walking the pairs the cap skipped. */
+function countWindowPairs(cand) {
+  let total = 0;
+  let end = 0;
+  for (let i = 0; i < cand.length; i += 1) {
+    if (end < i + 1) end = i + 1;
+    while (end < cand.length && !outsideWindow(cand[i].len, cand[end].len)) end += 1;
+    total += end - i - 1;
+  }
+  return total;
+}
+
+function createValidation({ repositoryService, ingestService, conceptMeta, store, getDb, logger, withSpan }) {
   assertPort(store, 'validation-store', PORT_MEMBERS);
   /**
    * #2232 — the SAME scan, reporting its stats: whether the comparison cap
@@ -105,11 +130,32 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
    * and how many comparisons ran. The legacy findNearDuplicateGroups keeps
    * its exact shape and delegates here.
    */
-  function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
-    const cand = rows
-      .filter((r) => (r.body_len || 0) >= DUP_MIN_BODY)
-      .map((r) => ({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) }))
-      .sort((a, b) => a.len - b.len);
+  async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
+    const cand = [];
+    // ONE budget for the whole scan: the clock guard below yields whenever
+    // DUP_YIELD_MS has passed since the LAST yield of either phase, so the
+    // event loop never waits longer than the budget plus one row's work (or
+    // one DUP_YIELD_CHECK-sized batch of comparisons). The budget reads a
+    // MONOTONIC clock: the wall clock can step backwards (NTP) or stand
+    // still (a frozen host), and either would silence the yields — the very
+    // starvation this scan must not cause.
+    let lastYield = process.hrtime.bigint();
+    const breathe = async () => {
+      const now = process.hrtime.bigint();
+      if (Number(now - lastYield) / 1e6 >= DUP_YIELD_MS) {
+        lastYield = now;
+        await breatheYield();
+      }
+    };
+    // The candidates, built with their shingle fingerprints — building one
+    // costs milliseconds on a 24k-char body, so the construction pass is
+    // CPU-bound like the comparison pass and breathes with it.
+    for (const r of rows) {
+      if ((r.body_len || 0) < DUP_MIN_BODY) continue;
+      cand.push({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) });
+      await breathe();
+    }
+    cand.sort((a, b) => a.len - b.len);
     const parent = new Map(cand.map((c) => [c.id, c.id]));
     const find = (x) => {
       while (parent.get(x) !== x) {
@@ -120,23 +166,41 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
     };
     let comparisons = 0;
     let capped = false;
-    for (let i = 0; i < cand.length; i += 1) {
+    outer: for (let i = 0; i < cand.length; i += 1) {
       for (let j = i + 1; j < cand.length; j += 1) {
-        if (cand[j].len - cand[i].len > Math.max(cand[i].len, cand[j].len) * 0.05) break;
+        if (outsideWindow(cand[i].len, cand[j].len)) break;
         if (comparisons >= cap) {
+          // The cap has tripped: comparisons and groups are frozen from
+          // here on — walking the remaining candidates only re-checks the
+          // cap, so the scan stops.
           capped = true;
-          logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
-            comparisons
-          });
-          break;
+          break outer;
         }
         comparisons += 1;
+        if (comparisons % DUP_YIELD_CHECK === 0) await breathe();
         if (cand[i].sh.size && jaccard(cand[i].sh, cand[j].sh) >= DUP_SIM) {
           const ra = find(cand[i].id);
           const rb = find(cand[j].id);
           if (ra !== rb) parent.set(ra, rb);
         }
       }
+    }
+    if (capped) {
+      // The corpus, the CANDIDATES the scan considered (the rows that
+      // passed the length floor — the rest were never near-duplicate
+      // checked) and the pairs the cap left uncompared. The candidates are
+      // not what the scan COVERED: on a capped scan the tail of the
+      // candidate list never entered a comparison at all — `skipped_pairs`
+      // is what measures that.
+      const skipped = countWindowPairs(cand) - comparisons;
+      logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
+        rows: rows.length,
+        candidates_eligible: cand.length,
+        min_body: DUP_MIN_BODY,
+        comparisons,
+        cap,
+        skipped_pairs: skipped
+      });
     }
     const groups = new Map();
     for (const c of cand) {
@@ -153,8 +217,8 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
   }
 
   /** Legacy shape — [[id, id, ...], ...], multi-member groups only. */
-  function findNearDuplicateGroups(rows) {
-    return findNearDuplicateGroupsDetailed(rows).groups;
+  async function findNearDuplicateGroups(rows) {
+    return (await findNearDuplicateGroupsDetailed(rows)).groups;
   }
 
   /**
@@ -212,7 +276,7 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
    * Row shape: { concept_id, title, is_index, links, issues, sources,
    *              body_head, body_len }.
    */
-  function computeReport(rows) {
+  async function computeReport(rows) {
     const issues = [];
     const titleOf = (r) => (r && (r.title || norm(r.concept_id))) || '';
 
@@ -247,7 +311,8 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
     }
 
     // 3. Near-duplicate groups (one issue per group).
-    for (const members of findNearDuplicateGroups(rows)) {
+    const near = await findNearDuplicateGroupsDetailed(rows);
+    for (const members of near.groups) {
       issues.push({
         type: 'near_duplicate',
         severity: 'warning',
@@ -280,6 +345,9 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
     return {
       issues,
       citations: cit,
+      // #2203 - the near-dup scan's own evidence grade: false when the
+      // comparison cap cut the scan short (the groups above are partial).
+      near_dup_complete: near.complete,
       summary: {
         total: issues.length,
         blockers: issues.filter((i) => i.severity === 'blocker').length,
@@ -301,15 +369,49 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
     return withSpan('okf.validation.report', async (span) => {
       span.setAttribute('okf.repo_id', repo_id);
       const rows = await loadRows(repo_id);
+      // The repository's ids NOW, read AFTER the walk (see listEligibleIds).
+      const eligibleIds = await listEligibleIds(repo_id);
+      // A WARN, like the near-dup partial: under an active import the corpus
+      // moves under every report, and an ERROR per report would be noise.
+      const grade = gradeLoad(rows, eligibleIds);
+      if (!grade.load_complete) {
+        logger.warn('OKF validation load: the report did not cover every row of the repository - it is partial', {
+          repo_id,
+          loaded: rows.length,
+          eligible: eligibleIds.length,
+          missed: grade.missed,
+          reason: grade.load_partial_reason
+        });
+      }
       span.setAttribute('okf.concepts', rows.length);
-      const report = computeReport(rows);
+      const report = await computeReport(rows);
       logger.info('OKF validation report', {
         repo_id,
         concepts: rows.length,
         issues: report.summary.total,
         blockers: report.summary.blockers
       });
-      return { repo_id, generated_at: new Date().toISOString(), ...report };
+      return {
+        repo_id,
+        generated_at: new Date().toISOString(),
+        ...report,
+        // The load's own evidence grade - a DIFFERENT fact from
+        // near_dup_complete (that one is the scan's comparison cap): false
+        // when the report does not cover every row the repository holds.
+        load_complete: grade.load_complete,
+        // WHY the report is partial: 'rows_missing' (the walk did not read
+        // every eligible id) or 'duplicate_ids' (every id read, yet the repo
+        // holds MORE eligible rows - a pair sharing one concept_id across a
+        // page boundary).
+        load_partial_reason: grade.load_partial_reason,
+        rows_loaded: rows.length,
+        // How many eligible rows the repository holds NOW (it can be SMALLER
+        // than rows_loaded: a row deleted after the walk read it).
+        rows_eligible: eligibleIds.length,
+        // How many ELIGIBLE ID ENTRIES the walk did not read (a duplicated
+        // id counts once per entry).
+        rows_missed: grade.missed
+      };
     });
   }
 
@@ -426,7 +528,58 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
       };
     });
   }
+
+  /**
+   * The concept_ids the repository holds NOW - the eligible rows, by
+   * IDENTITY (with a count conjunct on the verdict - see getValidationReport).
+   *
+   * A count cannot tell a MISSED row from a row REMOVED while the walk was
+   * running (the two cancel out, and the report then calls a partial corpus
+   * complete); the ids can - every eligible id the walk did not read is a row
+   * the report does not cover. One column per row, an explicit batch size.
+   */
+  async function listEligibleIds(repo_id) {
+    const db = await getDb('default');
+    const rows = await (
+      await db.query(
+        `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} RETURN { eligible_id: m.concept_id }`,
+        { r: repo_id },
+        // An explicit batch size, so the transfer is deliberate rather than
+        // a driver default (the default cursor batch is 1000).
+        { batchSize: 5000 }
+      )
+    ).all();
+    // A row whose concept_id is MISSING comes back as null - that is the
+    // row the walk can never read, and it must stay visible here.
+    return rows.map((r) => (r && r.eligible_id !== undefined ? r.eligible_id : null));
+  }
+
+  /**
+   * Grade a corpus walk against the repository's eligible ids: did the read
+   * cover every row? ONE implementation because TWO surfaces publish the
+   * verdict (the validation report and the bulk-dedup analysis).
+   *
+   * - `missed` is id-based: every eligible id the walk did NOT read,
+   *   including the rows whose concept_id is missing (the keyset can never
+   *   read those).
+   * - the COUNT conjunct catches two eligible rows sharing one concept_id
+   *   across a page boundary (the keyset is strict).
+   * - when BOTH causes apply, the unread id wins (the actionable one).
+   */
+  function gradeLoad(rows, eligibleIds) {
+    const readIds = new Set(rows.map((r) => r.concept_id));
+    const missed = eligibleIds.filter((id) => !readIds.has(id));
+    const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
+    return {
+      load_complete: loadComplete,
+      load_partial_reason: loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids',
+      missed: missed.length
+    };
+  }
+
   return {
+    listEligibleIds,
+    gradeLoad,
     getValidationReport,
     wireCitationHub,
     computeReport,

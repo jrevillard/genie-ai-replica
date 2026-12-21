@@ -5,12 +5,17 @@
 {{- $servicesFrontend := $services.frontend | default dict -}}
 {{- $servicesDocumentRepository := $services.documentRepository | default dict -}}
 {{- $servicesRedisCache := $services.redisCache | default dict -}}
-{{- $opea := .Values.opea | default dict -}}
-{{- if $obsMetrics.enabled }}
+{{- if and $obsMetrics.enabled (.Capabilities.APIVersions.Has "operator.victoriametrics.com/v1beta1/VMServiceScrape") }}
 {{- /*
   VMServiceScrapes — one per Service the chart renders that exposes a
   Prometheus-friendly metrics surface. Reconciled by vmoperator; the
   CRD group is operator.victoriametrics.com/v1beta1.
+
+  The guard above renders these CRs ONLY where the vmoperator's CRD is
+  served — see the guard's reasoning in vlsingle.yaml (an unmappable
+  kind aborts the whole atomic upgrade; the absence is RECORDED in the
+  operator-prereqs ConfigMap instead). VMServiceScrape is served at
+  v1beta1.
 
   selector.matchLabels targets `genieai.io/component: <slug>` — the
   label every chart-rendered Service emits via the
@@ -123,39 +128,12 @@ spec:
     - port: redis
       interval: 30s
 {{ end }}
-{{ if $opea.enabled }}
-{{- /* All six OPEA orchestrators render together — the per-service
-templates are gated on the umbrella .Values.opea.enabled flag. */ -}}
----
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMServiceScrape
-metadata:
-  name: chatqna
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
-spec:
-  selector:
-    matchLabels:
-      genieai.io/component: chatqna
-  endpoints:
-    - port: http
-      interval: 30s
----
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMServiceScrape
-metadata:
-  name: retriever
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
-spec:
-  selector:
-    matchLabels:
-      genieai.io/component: retriever
-  endpoints:
-    - port: http
-      interval: 30s
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" }}
+{{- /* Every scrape follows its workload's own two-switch gate through
+the genieai-umbrella.opeaGate helper (#2376): a node listed in
+opea.legacyQuery.components renders with opea.legacyQuery.enabled, every
+other node with opea.enabled (#2359) — a scrape for a Deployment that
+does not render is dead config the operator cannot see. */ -}}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape
@@ -171,6 +149,42 @@ spec:
   endpoints:
     - port: http
       interval: 30s
+{{- end }}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: chatqna
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      genieai.io/component: chatqna
+  endpoints:
+    - port: http
+      interval: 30s
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "retriever" "Values" .Values)) "true" }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: retriever
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      genieai.io/component: retriever
+  endpoints:
+    - port: http
+      interval: 30s
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "reranker" "Values" .Values)) "true" }}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape
@@ -186,6 +200,8 @@ spec:
   endpoints:
     - port: http
       interval: 30s
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "embedding" "Values" .Values)) "true" }}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape
@@ -201,6 +217,8 @@ spec:
   endpoints:
     - port: http
       interval: 30s
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" }}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape

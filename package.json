@@ -1,4 +1,6 @@
 {
+  "name": "genie-ai",
+  "private": true,
   "scripts": {
     "prepare": "husky",
     "test:e2e": "npx playwright test tests/e2e/",
@@ -8,11 +10,13 @@
     "lint:fix": "npm run lint:playwright-config:fix && npm run lint:fix --prefix components/gov-chat-frontend && npm run lint:fix --prefix components/gov-chat-backend && npm run lint:fix --prefix components/document-repository && npm run lint:fix --prefix components/shared/lib && npm run lint:fix --prefix components/okf-server && npm run lint:fix --prefix tests/config-validator && npm run lint:fix --prefix tests/e2e",
     "lint:playwright-config": "tests/e2e/node_modules/.bin/eslint --max-warnings 0 --config tests/e2e/eslint.config.js playwright.config.js",
     "lint:playwright-config:fix": "npm run lint:playwright-config -- --fix",
-    "format": "npm run format --prefix components/gov-chat-frontend && npm run format --prefix components/gov-chat-backend && npm run format --prefix components/document-repository && npm run format --prefix components/shared/lib && npm run format --prefix components/okf-server && npm run format --prefix tests/config-validator && npm run format:scripts && npm run format:site-scripts && npm run format:e2e",
-    "format:check": "npm run format:check --prefix components/gov-chat-frontend && npm run format:check --prefix components/gov-chat-backend && npm run format:check --prefix components/document-repository && npm run format:check --prefix components/shared/lib && npm run format:check --prefix components/okf-server && npm run format:check --prefix tests/config-validator && npm run format:scripts:check && npm run format:site-scripts:check && npm run format:e2e:check",
+    "format": "npm run format --prefix components/gov-chat-frontend && npm run format --prefix components/gov-chat-backend && npm run format --prefix components/document-repository && npm run format --prefix components/shared/lib && npm run format --prefix components/okf-server && npm run format --prefix tests/config-validator && npm run format:scripts && npm run format:integration-helpers && npm run format:site-scripts && npm run format:e2e",
+    "format:check": "npm run format:check --prefix components/gov-chat-frontend && npm run format:check --prefix components/gov-chat-backend && npm run format:check --prefix components/document-repository && npm run format:check --prefix components/shared/lib && npm run format:check --prefix components/okf-server && npm run format:check --prefix tests/config-validator && npm run format:scripts:check && npm run format:integration-helpers:check && npm run format:site-scripts:check && npm run format:e2e:check",
     "format:prettier": "node components/shared/lib/node_modules/prettier/bin/prettier.cjs",
     "format:scripts": "npm run format:prettier -- --write \"scripts/**/*.{js,cjs}\"",
     "format:scripts:check": "npm run format:prettier -- --check \"scripts/**/*.{js,cjs}\"",
+    "format:integration-helpers": "npm run format:prettier -- --write \"tests/integration-helpers/**/*.js\"",
+    "format:integration-helpers:check": "npm run format:prettier -- --check \"tests/integration-helpers/**/*.js\"",
     "format:site-scripts": "npm run format:prettier -- --write \"site/scripts/**/*.mjs\"",
     "format:site-scripts:check": "npm run format:prettier -- --check \"site/scripts/**/*.mjs\"",
     "format:e2e": "npm run format:prettier -- --write \"tests/e2e/**/*.js\"",

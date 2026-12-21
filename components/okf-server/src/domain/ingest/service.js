@@ -610,12 +610,24 @@ function createIngestService(deps) {
   async function ingestRepoConcepts(repo_id, input, actor) {
     return withSpan('okf.ingest.repo', async (span) => {
       span.setAttribute('okf.repo_id', repo_id);
-      return _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span);
+      // The sweep's idle gate must see a live zip import: the zip path takes
+      // no conversion reservation (#2523). The entry is ref-counted and is
+      // released exactly once per import: by the record's own close
+      // (including an async-curation close on the background tail), or by
+      // this catch when the import died before its close. A release without
+      // a matching begin would steal ANOTHER import's entry.
+      const zipRun = input && input.zip ? crawlHelpers.beginZipRun(repo_id) : null;
+      try {
+        return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span, zipRun);
+      } catch (err) {
+        if (zipRun) crawlHelpers.endZipRun(zipRun);
+        throw err;
+      }
     });
   }
 
   /** Cap-enforcing core (test hook: pass an explicit cap). */
-  async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFromEnv(), span) {
+  async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFromEnv(), span, zipRun) {
     // [2] Resolve repo — authz/existence handled by the controller's getById
     // pre-gate; this fetch carries the derivation fields (domain/graph/version).
     const repo = await repositoryService.getById(repo_id);
@@ -717,9 +729,15 @@ function createIngestService(deps) {
     const zipTotal = input.zip ? rawInputs.length : 0;
     let zipDone = 0;
     let zipLastTick = 0;
+    // The zip run's token: the record's started_at names the run that owns
+    // the shared slot, and the LAST writer owns it. A write without the
+    // token would leave the slot owned by whichever converting run
+    // overwrote it last, and this import's ownership-scoped close would
+    // then match nothing.
+    const zipStartedAt = input.zip ? new Date().toISOString() : null;
     const zipConvWrite = async (patch) => {
       try {
-        await store.mergeConversionRecord(repo_id, patch);
+        await store.mergeConversionRecord(repo_id, { ...patch, started_at: zipStartedAt });
       } catch (e) {
         logger.warn('Zip conversion record write failed (non-fatal)', { repo_id, error: e.message });
       }
@@ -729,8 +747,7 @@ function createIngestService(deps) {
         status: 'adding',
         stage: 'adding',
         pages_done: 0,
-        concepts_total: zipTotal,
-        started_at: new Date().toISOString()
+        concepts_total: zipTotal
       });
     }
     // [4g] Story 2.9.5-amend (2026-08-18): when the input was a ZIP bundle, ALSO
@@ -893,24 +910,45 @@ function createIngestService(deps) {
     // dependency one-way (the lookup happens at call time).
     const closeZipRecord = () => {
       const failed = summary.enqueue_errors.length > 0;
-      if (!failed) {
-        return zipConvWrite({
+      let terminal;
+      if (failed) {
+        const first = summary.enqueue_errors[0] || {};
+        terminal = crawlHelpers.closeConversionDurably(
+          repo_id,
+          zipStartedAt,
+          crawlHelpers.failedConversionRecord(
+            Object.assign(new Error(`enqueue failed: ${first.stage || 'unknown'} ${first.concept_id || ''}`.trim()), {
+              code: 'CONVERSION_FAILED'
+            }),
+            { pages_done: zipDone }
+          )
+        );
+      } else {
+        terminal = crawlHelpers.closeConversionDurably(repo_id, zipStartedAt, {
           status: 'done',
           stage: 'done',
           pages_done: zipDone,
+          // A stale failure from a foreign flip must not survive a completed
+          // import — the same clearing the 'adding' write does.
+          error: null,
           finished_at: new Date().toISOString()
         });
       }
-      const { failedConversionRecord } = crawlHelpers;
-      const first = summary.enqueue_errors[0] || {};
-      return zipConvWrite(
-        failedConversionRecord(
-          Object.assign(new Error(`enqueue failed: ${first.stage || 'unknown'} ${first.concept_id || ''}`.trim()), {
-            code: 'CONVERSION_FAILED'
-          }),
-          { pages_done: zipDone }
-        )
-      );
+      return terminal
+        .then((closed) => {
+          // The slot may no longer be this import's (a converting run took
+          // it, #2533): the outcome is then in this log, not on the card.
+          if (!closed.written && !closed.armed) {
+            crawlHelpers.warnForeignClose(repo_id, 'Zip', "the import's outcome");
+          }
+        })
+        .finally(() => {
+          // The import's OWN release: the close ends the entry, including an
+          // async-curation close that lands on the tail after the caller
+          // returned. A direct call to the cap-enforcing test hook takes no
+          // handle — the release is then a no-op.
+          if (zipRun) crawlHelpers.endZipRun(zipRun);
+        });
     };
     // ZIP CONVERSION RECORD CLOSE — AFTER the curation pass, so the dashboard
     // card does not flip to completed while labels are still landing (live:

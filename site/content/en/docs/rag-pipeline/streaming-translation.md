@@ -144,19 +144,22 @@ nothing in the response to say so. The check now runs once at startup only;
 after that, a failure is reported as a failure.
 
 When no GPU API is configured, `TRANSLATION_BACKEND` decides, and `auto`
-still probes once and commits:
+probes with backoff inside a 30-second readiness window and commits:
 
 | `GPU_NODE_HOST` / endpoint | `TRANSLATION_BACKEND` | Result |
 |---|---|---|
 | configured | any value | GPU — service fails to start if it does not answer |
-| not configured | `auto` (default) | GPU if it answers, otherwise CPU |
+| not configured | `auto` (default) | GPU if it answers within the readiness window, otherwise CPU |
 | not configured | `cpu` | CPU |
 | not configured | `gpu` | GPU — service fails to start if it does not answer |
 
-`TRANSLATION_PROBE_TIMEOUT_SECONDS` (default `30`) bounds that startup check.
-It must cover a cold TLS handshake to a remote node: the endpoint's `/health`
-answers in tens of milliseconds once connected, so a budget that can expire on
-a healthy API would stop a working deployment.
+`TRANSLATION_PROBE_TIMEOUT_SECONDS` (default `30`) bounds each probe attempt
+inside that window. It must cover a cold TLS handshake to a remote node: the
+endpoint's `/health` answers in tens of milliseconds once connected, so a
+budget that can expire on a healthy API would stop a working deployment. The
+readiness window is wall-clock: a probe that hangs for its full timeout
+consumes the window in one attempt and lands on CPU after a single probe —
+the one-shot behavior, never worse.
 
 The flag is **read on every request** at
 [`query-routes.js:208`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)
@@ -289,7 +292,7 @@ skipped once the streaming translation failed.
 |---------|-------|-----|
 | Spanish stream is **all-English** then flips at the end | `STREAMING_TRANSLATION_ENABLED=0`, or the request did not carry `context.language` | Confirm the env var. Confirm the frontend sets `context.language` from `currentLocale` (see [Frontend → Chat UX](/docs/frontend/chat-ux/)). |
 | Spanish stream is **half English, half Spanish** | Translator threw on one unit, fallback fired for the rest | Check `docker service logs genieai_backend --since 5m 2>&1 \| grep stream_translation_unit_failed`. Common causes: GPU node down, model not loaded, OOM in the GPU. |
-| The request is refused with `400 UNSUPPORTED_LANGUAGE` | The requested language is not one the translation models have | Nothing to fix on the backend: the answer would have been in a language the caller did not ask for. The covered languages are the keys of the shipped map (`components/gov-chat-backend/services/translation/language-maps/<model>-map.js`). |
+| The request is refused with `400 UNSUPPORTED_LANGUAGE` | The requested language is not one the translation models have | Nothing to fix on the backend: the answer would have been in a language the caller did not ask for. The covered languages are the keys of the shipped map (`components/gov-chat-backend/src/domain/translation/language-maps/<model>-map.js`). |
 | Spanish stream has collapsed spacing (`"Frase uno.Frase dos."`) | Boundary detector missing the whitespace separator | This is the bug the boundary detector was designed to prevent — open an MR with a repro and the debug logs (`grep STREAM-TRANSLATE`). |
 | Translation latency is higher than the English stream rate | Translator is CPU-bound and falling behind | Switch `TRANSLATION_BACKEND` to `gpu` (much faster for the model). See [Deployment → Remote GPU node](/docs/deploy/gpu/). |
 | Every unit emits a debug line in production | `LOG_LEVEL=debug` was set and not reverted | The default `LOG_LEVEL=info` suppresses the `[STREAM-TRANSLATE]` lines. Confirm via `docker exec genieai_backend sh -c 'echo $LOG_LEVEL'`. |

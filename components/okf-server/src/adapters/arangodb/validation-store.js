@@ -5,6 +5,7 @@
 // src/domain/validation/service.js.
 
 const { PORT_MEMBERS } = require('../../ports/validation-store');
+const { ELIGIBLE_ROW } = require('../../domain/eligible-row');
 const { assertPort } = require('../../domain/port-check');
 
 function createValidationStore({ getDb }) {
@@ -15,7 +16,7 @@ function createValidationStore({ getDb }) {
       const db = await getDb('default');
       return (
         await db.query(
-          'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
+          `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} SORT m.concept_id ` +
             'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
             'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
             'body_len: LENGTH(m.body) }',
@@ -27,7 +28,7 @@ function createValidationStore({ getDb }) {
       const db = await getDb('default');
       return (
         await db.query(
-          'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
+          `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} SORT m.concept_id ` +
             'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index, links: m.links, ' +
             'sources: m.frontmatter.sources, fm_links: m.frontmatter.links }',
           { r: repo_id }

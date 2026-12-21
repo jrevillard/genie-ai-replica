@@ -29,8 +29,20 @@ void main() {
   final tree = quickHelpTreeFixture();
 
   late Uint8List config;
+  late Uint8List autoSendConfig;
   setUpAll(() async {
     config = await chatbotConfigBytesWithButtons([tileCard]);
+    autoSendConfig = await chatbotConfigBytesWithButtons(const [
+      {
+        'title': {'en': 'Births Card'},
+        'category': '2',
+        'serviceLabels': ['Births'],
+        'action': {
+          'visibleText': {'en': 'Ask about births'},
+          'hiddenPrompt': {'en': 'the hidden births prompt'},
+        },
+      },
+    ]);
   });
 
   setUp(resetChatbotTestState);
@@ -65,6 +77,7 @@ void main() {
 
       expect(bodies, hasLength(1));
       final first = capturedBodies(bodies).single;
+      expect(first['userQuestion'], 'tomato question');
       final context = first['context'] as Map<String, dynamic>;
       expect(context['serviceLabels'], ['Births']);
       expect(context['categoryLabel'], 'Civil Registry');
@@ -90,6 +103,30 @@ void main() {
       expect(cleared['categoryLabel'], isNull);
       // The cleared scope is an unscoped query — the plain mode.
       expect(second['contextOption'], 'single-message');
+    },
+  );
+
+  testWidgets(
+    'a Quick Help card send carries the visible userQuestion while messages carries the hidden prompt',
+    (tester) async {
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, autoSendConfig);
+      final bodies = <String>[];
+      final mock = _QueriesCapturingMockClient(tree, bodies);
+      await pumpChatBot(
+        tester,
+        mock,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+
+      expect(bodies, hasLength(1));
+      final body = capturedBodies(bodies).single;
+      final messages = body['messages'] as List<dynamic>;
+      expect(messages.last['content'], 'the hidden births prompt');
+      expect(body['userQuestion'], 'Ask about births');
     },
   );
 }

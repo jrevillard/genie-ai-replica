@@ -344,7 +344,8 @@ export default {
         error: 'Error al ejecutar el análisis de seguridad',
         success: 'Escaneo de seguridad completado con éxito',
         loading: 'Ejecutando escaneo de seguridad...',
-        refreshFailed: 'El análisis terminó, pero la actualización de los resultados falló'
+        refreshFailed: 'El análisis terminó, pero la actualización de los resultados falló',
+        skipped: 'Análisis de seguridad omitido: {reason} — revise mediante VL LogSQL.'
       },
       cancel: 'Cancelar',
       save: 'Guardar Cambios'
@@ -535,6 +536,10 @@ export default {
       ingest: 'Ingerir',
       confirmIngestSelected: "¿Está seguro de que desea ingerir {'{'}count{'}'} archivo(s) seleccionado(s)?",
       ingestQueuedSuccess: "{'{'}count{'}'} archivo(s) ha(n) sido puesto(s) en cola para ingestión.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} archivo(s) puesto(s) en cola para ingestión; {'{'}duplicates{'}'} ya en curso.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} de {'{'}count{'}'} archivo(s) puesto(s) en cola para ingestión; {'{'}duplicates{'}'} ya en curso. Fallaron: {'{'}detail{'}'}",
       ingestQueuedError: 'Ocurrió un error durante el proceso de ingestión por lotes.',
       ingestPartialFailure: "{'{'}successCount{'}'} de {'{'}count{'}'} ingerido(s). Fallaron: {'{'}detail{'}'}",
       ingestAllFailed: "Todos los {'{'}count{'}'} archivo(s) fallaron: {'{'}detail{'}'}",
@@ -1394,6 +1399,8 @@ export default {
       translationFallback: 'Algunos contenidos no se pudieron traducir: se muestra el original.',
       title: 'Explorar el repositorio',
       currentNotice: 'Muestra lo que está indexado ahora, no necesariamente la versión citada.',
+      versionDrift:
+        'Este concepto fue republicado desde que se citó — está leyendo la versión {served}, la cita llevaba {requested}.',
       filter: 'Filtrar conceptos…',
       concepts: '{n} conceptos',
       loading: 'Cargando {done} de {total}…',
@@ -1416,6 +1423,39 @@ export default {
     chatUpdated: 'Conversación actualizada',
     savingConversation: 'Guardando…',
     thinking: 'Pensando…',
+    agentActivity: {
+      working: 'Trabajando…',
+      stepCompleted: 'Paso completado',
+      stepFailed: 'Paso fallido.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — completado.',
+      namedFailed: '{operation} — falló.',
+      verificationUnavailable: 'Verificación no disponible — no se pudo comprobar la respuesta contra las fuentes.',
+      verificationNotApplicable: 'No se redactó ninguna respuesta basada en evidencia — verificación no aplicable.',
+      verificationTranslationScope:
+        'La verificación cubrió la respuesta en el idioma original — la traducción no quedó verificada.',
+      operations: {
+        search_knowledge: {
+          running: 'Buscando en la base de conocimientos…',
+          completed: 'Base de conocimientos consultada',
+          failed: 'Error al buscar en la base de conocimientos'
+        },
+        read_source: {
+          running: 'Leyendo el documento fuente…',
+          completed: 'Documento fuente leído',
+          failed: 'No se pudo leer el documento fuente'
+        }
+      }
+    },
+    agentPause: {
+      title: 'Se necesita su decisión',
+      approve: 'Aprobar',
+      decline: 'Rechazar',
+      decisionFailed: 'No se pudo entregar la decisión. Inténtalo de nuevo.',
+      decisionInProgress: 'Todavía se está registrando una decisión — inténtalo de nuevo en un momento.'
+    },
     newChatTitle: 'Iniciar Nuevo Chat',
     exportChat: 'Exportar Chat',
     exportFilename: 'Nombre de Archivo',
@@ -1569,6 +1609,7 @@ export default {
       viewError: 'No se pudo cargar el archivo para su visualización.',
       ingestSuccess: 'El archivo se ha puesto en cola para su ingestión correctamente.',
       ingestError: 'Error al iniciar el proceso de ingestión.',
+      ingestAlreadyRunning: 'Este archivo ya se está ingiriendo.',
       retractSuccess: 'El archivo ha sido retractado correctamente.',
       retractError: 'Error al retractar el archivo.',
       deleteSuccess: 'Archivo eliminado correctamente.',
@@ -1589,6 +1630,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Detener el rastreo',
+      killCrawl: '¿Seguro que desea detener esta tarea de rastreo? Puede que se guarden datos parciales.',
       ingest: '¿Está seguro de que desea ingerir este archivo? Esto iniciará el proceso de tratamiento de datos.',
       retract: '¿Está seguro de que desea retractar este archivo?',
       delete: '¿Está seguro de que desea eliminar permanentemente este archivo? Esta acción no se puede deshacer.',
@@ -1808,7 +1850,18 @@ export default {
       runCancelled: 'Ejecución cancelada por el usuario',
       runStillExecuting: 'La ejecución sigue en curso en el servidor.',
       generationStillServerSide: 'La generación sigue en curso en el servidor.',
-      explainStillRunningShort: 'La explicación sigue en curso — vuelva a abrir el Lab más tarde; no se perdió nada.'
+      explainStillRunningShort: 'La explicación sigue en curso — vuelva a abrir el Lab más tarde; no se perdió nada.',
+      dedupNoJobId:
+        'El escaneo no se inició: el servidor aceptó la solicitud pero no devolvió ninguna tarea que seguir.',
+      dedupFailed: 'El escaneo de duplicados ha fallado.',
+      dedupJobVanished: 'La tarea de deduplicación desapareció antes de responder.',
+      dedupStillRunning:
+        'El análisis sigue ejecutándose en el servidor: vuelva a abrir el Studio más tarde para ver su resultado.',
+      dedupJobNotVisible: 'La tarea de análisis nunca se hizo visible: inténtelo de nuevo.',
+      fetchReposFailed: 'No se pudieron obtener los repositorios.',
+      fetchConceptsFailed: 'No se pudieron obtener los conceptos.',
+      dedupPruneFailed: 'La eliminación de duplicados ha fallado.',
+      topicLinkStartFailed: 'No se pudo iniciar el pase de enlace de temas.'
     },
     models: {
       title: 'Configuraciones de modelo',
@@ -2015,6 +2068,10 @@ export default {
       dupRepo: 'Ese nombre de repositorio ya existe — elija otro.',
       failed: 'No se pudo iniciar la importación. Revise los documentos e inténtelo de nuevo.'
     },
+    publish: {
+      piiScanError:
+        'El escáner no está disponible: la publicación sigue bloqueada (fallo cerrado) hasta que un análisis tenga éxito.'
+    },
     editor: {
       resizeMeta: 'Arrastra para redimensionar el panel de metadatos',
       resizeTip: 'Arrastra para redimensionar — doble clic para restablecer',
@@ -2087,6 +2144,8 @@ export default {
         sheetApplyCoversAll: '«Aplicar correcciones» los cubre todos.',
         sheetShowMore: 'Mostrar más',
         sheetFilter: 'Filtrar por id de concepto',
+        staleAfterTip:
+          'stale_after es la fecha de vigencia y debe escribirse AAAA-MM-DD. Los valores con otro formato de fecha se normalizan al aplicar; los que no son fechas se borran. Nada más en la página cambia.',
         applySummary: 'Se aplicaron {n} corrección(es).',
         applyFailed:
           'Se aplicaron {n} corrección(es) — FALLARON {f} concepto(s). Pulsa «Aplicar correcciones» para reintentar.',
@@ -2114,6 +2173,7 @@ export default {
         scanning: 'Escaneando el repositorio en busca de duplicados…',
         empty: 'No se encontraron grupos duplicados.',
         partial: 'El escaneo de similitud alcanzó su límite de comparaciones — estos grupos pueden ser parciales.',
+        loadPartial: 'El escaneo no cubrió cada fila del repositorio — algunas filas nunca se comprobaron.',
         exact: 'Duplicado exacto',
         near: 'Duplicado cercano',
         keeper: 'Se conserva',
@@ -2879,6 +2939,8 @@ export default {
         clonePh: 'Seleccione el repositorio del que clonar',
         cloning: 'Clonando temas en este repositorio…',
         cloneNeed: 'Elija primero el repositorio del que clonar.',
+        cloneTip:
+          'El clonado copia los temas Y sus etiquetas en su nuevo repositorio: no se ingiere nada; el clon es un borrador normal que puede editar libremente. Solo se pueden clonar los repositorios que aún no están sirviendo.',
         cloneBusy:
           'El repositorio anterior aún se está eliminando — vuelva a Atrás y Continuar de nuevo en un momento.',
         cloneFailed: 'Falló la clonación — inténtelo de nuevo.'
@@ -3030,6 +3092,8 @@ export default {
         topicsOk: 'Temas revisados',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Etiquetas de frontmatter sin aprobar: el LLM puede redactarlas en Curate y aprobarlas antes de publicar.',
         noTopics: 'Aún no hay temas — vuelva a Curate para producirlos o escribirlos.',
         frozen:
           'Este repositorio está en servicio — aquí, un resumen de solo lectura. Abra el Editor para gestionar versiones o retirarlo.',
@@ -3158,6 +3222,8 @@ export default {
     },
     validation: {
       healthAria: 'Salud: {pct} por ciento, {n} problema(s)',
+      healthAriaPartial: 'Salud: {pct} por ciento, {n} problema(s) — {clause}',
+      healthPartial: 'Salud: no establecida — {clause}',
       frozen:
         'Contenido fijado en {v} — vista previa de solo lectura. Aplique retract en la versión en serving para hacer cambios.',
       none: 'Ninguno',
@@ -3169,6 +3235,13 @@ export default {
         ok: 'Todo correcto. Nada que corregir.'
       },
       summary: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes',
+      summaryPartial: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes — {clause}',
+      summaryIndexFailed: ' · {n} página(s) no se pudieron indexar',
+      partialCauseNearDup:
+        'el escaneo de duplicados cercanos fue parcial, por lo que pueden faltar duplicados cercanos',
+      partialCauseLoad:
+        'el informe solo leyó algunas filas del repositorio, por lo que las cuentas cubren solo esas filas',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'El formateador estará disponible en la historia 4.2b.'
       },
@@ -3176,8 +3249,15 @@ export default {
         notReady: 'La validación se integrará en una historia posterior.'
       },
       piiTitle: 'Datos personales — revise cada concepto marcado',
-      loading: 'Checking the repository…',
+      loading: 'Comprobando el repositorio…',
       loadFailed: 'No se pudo cargar el informe de validación.',
+      loadPartial:
+        'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
+      loadGrade: 'Cubrió {covered} de las {eligible} fila(s).',
+      loadCauseRowsMissing:
+        'Algunas filas elegibles nunca se leyeron — una fila que apareció durante el informe la cubrirá un informe posterior, pero una fila sin id de concepto sigue sin cubrir hasta que se le asigne uno.',
+      loadCauseDuplicateIds:
+        'El repositorio tiene más filas de las que recorrió la lectura — dos filas comparten el mismo id de concepto y solo un curador puede eliminar el duplicado.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
@@ -3244,7 +3324,7 @@ export default {
       wireCreated: 'Creada la página de fuentes y enlazadas {n} página(s).',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Cargando el contenido de la página…',
         truncated: 'Primeros {n} caracteres — abra el editor para la página completa.'
       },
       tip: {
@@ -3257,7 +3337,8 @@ export default {
         citation:
           'Las páginas citan documentos en sus metadatos pero nada las enlaza a la página de fuentes — las citas nunca llegan al grafo y no se pueden recorrer ni citar al responder. Solución: un clic conecta todas las páginas citantes.',
         index_failed:
-          'La página se importó pero falló la construcción de su índice de búsqueda — no se puede recuperar hasta que se reindexe. Guardar la página en el editor reintenta la construcción.'
+          'La página se importó pero falló la construcción de su índice de búsqueda — no se puede recuperar hasta que se reindexe. Guardar la página en el editor reintenta la construcción.',
+        list: 'Esto es todo lo que debilitaría las respuestas cuando el repositorio entre en servicio: frontmatter que no cumple la especificación, páginas a las que ninguna otra enlaza (la recuperación por grafo no puede relacionarlas), páginas casi idénticas (la búsqueda devuelve el mismo material repetidamente), citas sin enlazar (nunca llegan al grafo) y páginas cuya construcción del índice falló. Cada fila dice qué está mal y cómo corregirlo.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3301,6 +3382,10 @@ export default {
       descFallback:
         'Se detectaron datos personales aquí (RGPD Art. 4(1) — relacionados con una persona identificable).',
       scanError: 'Análisis no disponible',
+      voidLegacy:
+        'Un «Aceptar todo» anterior es previo al anclaje de contenido y no suprime nada — sus hallazgos vuelven a marcarse abajo. Vuelva a aceptar para hacerlo duradero.',
+      voidEdited:
+        'El contenido cambió desde el «Aceptar todo» de todo el concepto — esa aceptación ya no coincide. Vuelva a aceptar para hacerla duradera.',
       type: {
         PERSON: 'Nombre de persona',
         LOCATION: 'Ubicación',
@@ -3412,6 +3497,15 @@ export default {
       suggestCoverage:
         'Derivado de {sampled} de {total} conceptos, repartidos en {labels} etiquetas de la jerarquía del conocimiento.',
       suggestFailed: 'Suggest failed.',
+      suggestValidationSkipped: '{count} etiquetas omitidas',
+      suggestValidationReasonTruncated: 'extracto truncado',
+      suggestValidationReasonBudget: 'presupuesto de tiempo de validación agotado',
+      suggestValidationReasonPartial: 'respuesta incompleta',
+      suggestValidationReasonParse: 'respuesta ilegible',
+      suggestValidationReasonError: 'error de validación',
+      suggestValidationReasonWindowTooSmall: 'ventana del modelo demasiado pequeña para la muestra',
+      suggestValidationReasonWindowUnknown: 'ventana de contexto del modelo desconocida',
+      suggestValidationIssues: 'La validación marcó problemas en las etiquetas sugeridas — revísalos antes de guardar.',
       suggestedTag: 'Sugerencia del LLM — quítela para descartarla.',
       removeTag: 'Remove tag',
       fieldEmpty: '—',
@@ -3810,6 +3904,7 @@ export default {
         addTag: 'Añadir a etiquetas prohibidas',
         suggestNone:
           'No se sugirió ninguna etiqueta prohibida — revise la consulta frente al alcance declarado manualmente.',
+        explainNone: 'La explicación se ejecutó y no propuso ninguna etiqueta prohibida para esta consulta.',
         added: 'Añadidas a las etiquetas prohibidas — reconstruya la cabecera para aplicarlas.',
         rebuildRerun: 'Reconstruir cabecera y repetir',
         savingTag: 'Guardando la etiqueta prohibida…',
@@ -3991,6 +4086,7 @@ export default {
         deleteCancel: 'Cancelar',
         unnamedFallback: 'suite sin nombre',
         bindingOpen: 'Creada para el despliegue — sin contexto de evaluación',
+        batchEmpty: 'La explicación se ejecutó y no devolvió ningún consejo para esta ejecución de la suite.',
         binding: 'Medida sobre «{name}» (v{version} · {repos} repositorios)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4021,6 +4117,8 @@ export default {
           'La suite está tardando demasiado — puede que aparezca en suites guardadas; revise en un minuto.',
         probe: 'Falló la prueba del corpus',
         suiteDelete: 'No se pudo eliminar la suite',
+        runTimeout:
+          'La ejecución está tardando mucho: sigue en el servidor y aparecerá en el historial de ejecuciones; vuelva a abrir esta suite en un minuto.',
         noFrontmatter:
           'Este repositorio aún no tiene etiquetas de cabecera: cree etiquetas en el panel Frontmatter (o use Sugerir etiquetas) y luego genere una suite.'
       },
@@ -4054,7 +4152,8 @@ export default {
           'Cambios respaldados por el corpus — el corpus responde a estos «negativos»: conviértalos en positivos',
         flipToPositive: 'Convertir en positivo',
         ungroundedNote:
-          '{n} negativo(s) fallido(s) sin respaldo en el corpus y sin palanca de etiquetas segura: el repositorio competidor debe ganarlos.'
+          '{n} negativo(s) fallido(s) sin respaldo en el corpus y sin palanca de etiquetas segura: el repositorio competidor debe ganarlos.',
+        none: 'El asesor se ejecutó y no recomendó cambios de etiquetas para las ejecuciones recientes.'
       },
       probe: {
         answerable: 'respondible',

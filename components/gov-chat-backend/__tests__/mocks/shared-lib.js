@@ -25,6 +25,9 @@ const { createClientCredentialsMinter } = require('../../../shared/lib/client-cr
 // Re-exported for real (pure function, no deps): the okf scope parser the
 // retrieval-config client keys its authz cache with.
 const { parseOkfScopes } = require('../../../shared/lib/okf-scope');
+// Re-exported for real (pure function, no deps): the caller-abort join the
+// translation leg and service run against live AbortControllers in tests.
+const { joinAbortSignal } = require('../../../shared/lib/abort-join');
 
 module.exports = {
   logger: {
@@ -44,6 +47,7 @@ module.exports = {
   readCollectionUsage,
   createClientCredentialsMinter,
   parseOkfScopes,
+  joinAbortSignal,
   spanAttrs,
   tracingBaggage
 };

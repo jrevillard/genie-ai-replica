@@ -259,6 +259,15 @@ describe('fileController', () => {
         axios.post.mockResolvedValue({ data: { success: true, chunk_count: 3 } });
       });
 
+      afterEach(() => {
+        // The once-queue must not leak into the next test: a rejection left
+        // installed answers the NEXT test's first POST (the probe), so the
+        // failure lands on a call the test never programmed — and the
+        // symptom points at the wrong line. The sibling 409 describe resets
+        // for the same reason.
+        axios.post.mockReset();
+      });
+
       it('clears the previous chunks before ingesting', async () => {
         const result = await fileController._ingestFileById('f1');
 
@@ -338,7 +347,12 @@ describe('fileController', () => {
         // POST then fails, the document would show 'Retracted' beside the
         // previous run's chunk count — a number describing chunks that are gone.
         const metadataService = require('../../../services/metadataService');
-        axios.post.mockResolvedValueOnce({ data: { success: true } }).mockRejectedValueOnce(new Error('ingest down'));
+        // The liveness probe (#1262) is the FIRST POST — answer it dead so the
+        // clear and the ingest see the programmed sequence.
+        axios.post
+          .mockResolvedValueOnce({ data: { success: true, alive: false } })
+          .mockResolvedValueOnce({ data: { success: true } })
+          .mockRejectedValueOnce(new Error('ingest down'));
 
         // The ingest POST's rejection propagates to the route's handler, which is
         // where the document is left in exactly the state under test.
@@ -388,7 +402,10 @@ describe('fileController', () => {
       });
 
       it('aborts rather than double-indexing when the clear fails', async () => {
-        axios.post.mockRejectedValueOnce(new Error('dataprep down'));
+        // Probe first (#1262): dead, so the clear (the SECOND POST) is the one that fails.
+        axios.post
+          .mockResolvedValueOnce({ data: { success: true, alive: false } })
+          .mockRejectedValueOnce(new Error('dataprep down'));
 
         const result = await fileController._ingestFileById('f1');
 
@@ -400,7 +417,10 @@ describe('fileController', () => {
       });
 
       it('aborts when dataprep reports the clear as unsuccessful', async () => {
-        axios.post.mockResolvedValueOnce({ data: { success: false, error: 'no such graph' } });
+        // Probe first (#1262): dead, so the unsuccessful answer lands on the clear.
+        axios.post
+          .mockResolvedValueOnce({ data: { success: true, alive: false } })
+          .mockResolvedValueOnce({ data: { success: false, error: 'no such graph' } });
 
         const result = await fileController._ingestFileById('f1');
 
@@ -535,8 +555,12 @@ describe('fileController', () => {
         filePath: '/uploads/f1.bin'
       });
       jest.spyOn(fileController, '_readFileBase64').mockResolvedValue('b64');
-      // The retract (first POST) succeeds; the ingest (second POST) gets the 409.
-      axios.post.mockResolvedValueOnce({ data: { success: true } }).mockRejectedValueOnce(conflictErr);
+      // The probe (#1262) answers dead; the retract (second POST) succeeds;
+      // the ingest (third POST) gets the 409 — the probe-to-POST race window.
+      axios.post
+        .mockResolvedValueOnce({ data: { success: true, alive: false } })
+        .mockResolvedValueOnce({ data: { success: true } })
+        .mockRejectedValueOnce(conflictErr);
 
       await expect(fileController._ingestFileById('f1')).rejects.toThrow('Request failed with status code 409');
 
@@ -546,29 +570,103 @@ describe('fileController', () => {
       );
       expect(fileService.addIngestionLog).toHaveBeenCalledWith('f1', expect.objectContaining({ level: 'ERROR' }));
     });
+  });
 
-    it('still errors on a 409 after a degraded clear already destroyed the file chunks', async () => {
-      // The 'Ingested with Warnings' path retracts the file's chunks and
-      // zeroes its count BEFORE the ingest POST. A 409 arriving after that
-      // leaves the file wiped — so it must be reported as a failure, not
-      // shrugged off as a duplicate.
+  // #1262 — the degraded re-ingest used to retract the file's chunks and zero
+  // its count BEFORE knowing whether a dataprep task was already running. A
+  // live task's in-flight chunks were then destroyed by the retract (dataprep
+  // does not cancel the task), and the 409 that answered afterwards marked the
+  // file 'Ingestion Error' — two writers owning one status. The fix orders the
+  // operations: probe the task liveness FIRST, and when a task is alive, do
+  // not retract and do not POST — the live task owns the file; surface the
+  // duplicate the same way the normal path does.
+  describe('_ingestFileById (degraded re-ingest probes before retracting — #1262)', () => {
+    const axios = require('axios');
+    const metadataService = require('../../../services/metadataService');
+    const fileService = require('../../../services/fileService');
+
+    // Dataprep's endpoints, read from the config the controller itself uses
+    // (the producer pin is genieai_dataprep_microservice.py,
+    // ingestion_task_status) — a path change must fail here loudly rather
+    // than leave a duplicated literal behind.
+    const config = require('../../../config/appConfig');
+    // The probe path is shared/lib's contract now, not this component's config.
+    const { TASK_STATUS_PATH } = require('../../../../../shared/lib/dataprep-task-status');
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      metadataService.updateMetadata = jest.fn().mockResolvedValue({});
+      fileService.deleteIngestionLogs = jest.fn().mockResolvedValue({});
+      fileService.addIngestionLog = jest.fn().mockResolvedValue({});
       jest.spyOn(fileController, '_getFileAndPath').mockResolvedValue({
         file: { file_id: 'f1', chunk_count: 260, dataprep: { status: 'Ingested with Warnings' } },
         filePath: '/uploads/f1.bin'
       });
       jest.spyOn(fileController, '_readFileBase64').mockResolvedValue('b64');
-      // The retract (first POST) succeeds; the ingest (second POST) gets the 409.
-      axios.post
-        .mockResolvedValueOnce({ data: { success: true } })
-        .mockRejectedValueOnce(conflict("An ingest task for fileId 'f1' is already running"));
+    });
 
-      await expect(fileController._ingestFileById('f1')).rejects.toThrow('Request failed with status code 409');
+    afterEach(() => {
+      jest.restoreAllMocks();
+      axios.post.mockReset();
+    });
 
-      expect(metadataService.updateMetadata).toHaveBeenCalledWith(
+    const mockTaskStatus = (alive) =>
+      axios.post.mockImplementation(async (url) => {
+        if (String(url).includes(TASK_STATUS_PATH)) return { data: { success: true, alive } };
+        return { data: { success: true } };
+      });
+
+    it('an ALIVE task stops the degraded re-ingest before the retract', async () => {
+      mockTaskStatus(true);
+
+      await expect(fileController._ingestFileById('f1')).rejects.toMatchObject({ ingestAlreadyRunning: true });
+
+      const urls = axios.post.mock.calls.map((c) => String(c[0]));
+      // Neither destructive call ran: the live task owns the file.
+      expect(urls.some((u) => u.includes(config.dataprep.retractPath))).toBe(false);
+      expect(urls.some((u) => u.includes(config.dataprep.ingestPath))).toBe(false);
+      // The destructive path never touched the metadata either — the
+      // chunk_count still describes the chunks that still exist.
+      expect(metadataService.updateMetadata).not.toHaveBeenCalled();
+    });
+
+    it('the alive refusal reaches the ingestion log as an INFO row, not an ERROR one', async () => {
+      mockTaskStatus(true);
+
+      await expect(fileController._ingestFileById('f1')).rejects.toMatchObject({ ingestAlreadyRunning: true });
+
+      expect(fileService.addIngestionLog).toHaveBeenCalledWith(
         'f1',
-        expect.objectContaining({ dataprep: expect.objectContaining({ status: 'Ingestion Error' }) })
+        expect.objectContaining({ level: 'INFO', stage: 'dataprep' })
       );
-      expect(fileService.addIngestionLog).toHaveBeenCalledWith('f1', expect.objectContaining({ level: 'ERROR' }));
+      expect(fileService.addIngestionLog).not.toHaveBeenCalledWith('f1', expect.objectContaining({ level: 'ERROR' }));
+    });
+
+    it('a DEAD task re-ingests normally: retract first, then the ingest', async () => {
+      mockTaskStatus(false);
+
+      const result = await fileController._ingestFileById('f1');
+
+      expect(result.success).toBe(true);
+      const urls = axios.post.mock.calls.map((c) => String(c[0]));
+      const retractIdx = urls.findIndex((u) => u.includes('/v1/dataprep/retract_file'));
+      const ingestIdx = urls.findIndex((u) => u.includes('/v1/dataprep/ingest_file'));
+      expect(retractIdx).toBeGreaterThanOrEqual(0);
+      expect(ingestIdx).toBeGreaterThan(retractIdx);
+    });
+
+    it('a failed probe (dataprep unreachable) re-ingests as before — fail open, the probe must not block the remedy', async () => {
+      axios.post.mockImplementation(async (url) => {
+        if (String(url).includes(TASK_STATUS_PATH)) throw new Error('dataprep down');
+        return { data: { success: true } };
+      });
+
+      const result = await fileController._ingestFileById('f1');
+
+      expect(result.success).toBe(true);
+      const urls = axios.post.mock.calls.map((c) => String(c[0]));
+      expect(urls.some((u) => u.includes(config.dataprep.retractPath))).toBe(true);
+      expect(urls.some((u) => u.includes(config.dataprep.ingestPath))).toBe(true);
     });
   });
 
@@ -827,14 +925,19 @@ describe('fileController', () => {
       });
 
       it('stops retrying once the BATCH budget is spent: the gateway cut is never hit', async () => {
-        // REAL sleeps — the budget reads the wall clock, so a stubbed sleep
-        // would never advance it. 50ms base, 60ms budget (margins far wider
-        // than any scheduler jitter): f1's first retry (~50ms in) still fits,
-        // its second wait (~150ms cumulative) does not; f2 starts with the
-        // budget spent and gets no retry at all.
+        // The budget reads the wall clock, so the test DRIVES that clock: the
+        // stubbed sleep advances Date.now by exactly the wait it stands for.
+        // No real time passes, so the margins are exact under any scheduler
+        // load. 50ms base, 60ms budget: f1's first retry (50ms in) still
+        // fits, its second wait (150ms cumulative) does not; f2 starts with
+        // the budget spent and gets no retry at all.
         process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '60';
         process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '50';
-        fileController._sleep.mockImplementation((ms) => new Promise((r) => setTimeout(r, ms)));
+        let now = 0;
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+        fileController._sleep.mockImplementation(async (ms) => {
+          now += ms;
+        });
         let calls = 0;
         jest.spyOn(fileController, '_ingestFileById').mockImplementation(async () => {
           calls += 1;

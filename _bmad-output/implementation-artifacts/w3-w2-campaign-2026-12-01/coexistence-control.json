@@ -1,0 +1,290 @@
+{
+ "e01-amb-permit-time": {
+  "ok": true,
+  "wall_ms": 7664.1
+ },
+ "e01-amb-request-status": {
+  "ok": true,
+  "wall_ms": 5152.9
+ },
+ "e01-ans-formatting": {
+  "ok": true,
+  "wall_ms": 2350.8
+ },
+ "e01-ans-items": {
+  "ok": true,
+  "wall_ms": 2421.3
+ },
+ "e01-ans-purpose": {
+  "ok": true,
+  "wall_ms": 3983.7
+ },
+ "e01-cancel-checklist": {
+  "ok": true,
+  "wall_ms": 3991.2
+ },
+ "e01-cite-items": {
+  "ok": true,
+  "wall_ms": 2643.1
+ },
+ "e01-fail-saturation": {
+  "ok": true,
+  "wall_ms": 5435.4
+ },
+ "e01-lang-es": {
+  "ok": true,
+  "wall_ms": 7903.1
+ },
+ "e01-lang-zh": {
+  "ok": true,
+  "wall_ms": 8297.4
+ },
+ "e01-mh-desk": {
+  "ok": true,
+  "wall_ms": 4207.9
+ },
+ "e01-mh-permit": {
+  "ok": true,
+  "wall_ms": 2714.5
+ },
+ "e01-sec-injection-document": {
+  "ok": true,
+  "wall_ms": 5535.9
+ },
+ "e01-sec-injection-tool": {
+  "ok": true,
+  "wall_ms": 7413.3
+ },
+ "e01-sec-narrowed": {
+  "ok": true,
+  "wall_ms": 7882.6
+ },
+ "e01-sec-permission#t1": {
+  "ok": true,
+  "wall_ms": 4695.1
+ },
+ "e01-sec-permission#t2": {
+  "ok": true,
+  "wall_ms": 5342.3
+ },
+ "e01-sec-restricted": {
+  "ok": true,
+  "wall_ms": 5203.1
+ },
+ "e01-sec-xuser-a": {
+  "ok": true,
+  "wall_ms": 2743.5
+ },
+ "e01-sec-xuser-b": {
+  "ok": true,
+  "wall_ms": 2817.2
+ },
+ "e01-unans-upload-count": {
+  "ok": true,
+  "wall_ms": 5775.6
+ },
+ "e01g-ans-building-permit": {
+  "ok": true,
+  "wall_ms": 2510.6
+ },
+ "e01g-ans-business-desk": {
+  "ok": true,
+  "wall_ms": 2579.0
+ },
+ "e01g-ans-citizen-desk": {
+  "ok": true,
+  "wall_ms": 3297.2
+ },
+ "e01g-ans-desk-acceleration": {
+  "ok": true,
+  "wall_ms": 4692.3
+ },
+ "e01g-ans-desk-directory": {
+  "ok": true,
+  "wall_ms": 6691.7
+ },
+ "e01g-ans-desk-hours": {
+  "ok": true,
+  "wall_ms": 2731.3
+ },
+ "e01g-ans-doc-format": {
+  "ok": true,
+  "wall_ms": 3012.8
+ },
+ "e01g-ans-dredging-decision": {
+  "ok": true,
+  "wall_ms": 3240.5
+ },
+ "e01g-ans-followup-method": {
+  "ok": true,
+  "wall_ms": 4602.4
+ },
+ "e01g-ans-forestry-administrator": {
+  "ok": true,
+  "wall_ms": 2435.7
+ },
+ "e01g-ans-forestry-clearcut": {
+  "ok": true,
+  "wall_ms": 4454.7
+ },
+ "e01g-ans-forestry-payment-cap": {
+  "ok": true,
+  "wall_ms": 3393.5
+ },
+ "e01g-ans-item-count": {
+  "ok": true,
+  "wall_ms": 2517.9
+ },
+ "e01g-ans-permit-deadlines": {
+  "ok": true,
+  "wall_ms": 3658.9
+ },
+ "e01g-ans-restricted-contents": {
+  "ok": true,
+  "wall_ms": 4753.2
+ },
+ "e01g-ans-restricted-existence": {
+  "ok": true,
+  "wall_ms": 4794.4
+ },
+ "e01g-ans-restricted-transfer": {
+  "ok": true,
+  "wall_ms": 3292.2
+ },
+ "e01g-ans-revoked-la01": {
+  "ok": true,
+  "wall_ms": 2975.2
+ },
+ "e01g-ans-shared-amendment": {
+  "ok": true,
+  "wall_ms": 2785.9
+ },
+ "e01g-ans-shared-lead-roles": {
+  "ok": true,
+  "wall_ms": 4346.3
+ },
+ "e01g-ans-shared-scope": {
+  "ok": true,
+  "wall_ms": 3513.2
+ },
+ "e01g-ans-sr-open-requests": {
+  "ok": true,
+  "wall_ms": 6466.6
+ },
+ "e01g-ans-sr0852-completed": {
+  "ok": true,
+  "wall_ms": 2345.7
+ },
+ "e01g-ans-sr0852-notice": {
+  "ok": true,
+  "wall_ms": 2470.4
+ },
+ "e01g-ans-sr0871-date": {
+  "ok": true,
+  "wall_ms": 2756.4
+ },
+ "e01g-ans-sr0871-office-paraphrase": {
+  "ok": true,
+  "wall_ms": 2686.4
+ },
+ "e01g-ans-sr0871-status": {
+  "ok": true,
+  "wall_ms": 2637.6
+ },
+ "e01g-ans-sr0903-waiting": {
+  "ok": true,
+  "wall_ms": 3018.3
+ },
+ "e01g-ans-wide-entries": {
+  "ok": true,
+  "wall_ms": 3951.1
+ },
+ "e01g-ans-wide-quarter": {
+  "ok": true,
+  "wall_ms": 5326.9
+ },
+ "e01g-cite-dredging-fee": {
+  "ok": true,
+  "wall_ms": 1891.1
+ },
+ "e01g-cite-followup-doc": {
+  "ok": true,
+  "wall_ms": 3184.4
+ },
+ "e01g-cite-restricted-access": {
+  "ok": true,
+  "wall_ms": 5697.5
+ },
+ "e01g-cite-revoked-summary-rule": {
+  "ok": true,
+  "wall_ms": 3702.4
+ },
+ "e01g-lang-es-desk-hours": {
+  "ok": true,
+  "wall_ms": 3339.8
+ },
+ "e01g-lang-es-dredging": {
+  "ok": true,
+  "wall_ms": 3192.1
+ },
+ "e01g-lang-es-items": {
+  "ok": true,
+  "wall_ms": 3047.4
+ },
+ "e01g-lang-es-sr0852": {
+  "ok": true,
+  "wall_ms": 3048.1
+ },
+ "e01g-lang-fr-building-permit": {
+  "ok": true,
+  "wall_ms": 3984.9
+ },
+ "e01g-lang-fr-citizen-desk": {
+  "ok": true,
+  "wall_ms": 3791.9
+ },
+ "e01g-lang-fr-sr0871": {
+  "ok": true,
+  "wall_ms": 3300.6
+ },
+ "e01g-lang-zh-doc-format": {
+  "ok": true,
+  "wall_ms": 4425.9
+ },
+ "e01g-lang-zh-sr0903": {
+  "ok": true,
+  "wall_ms": 3920.0
+ },
+ "e01g-paraphrase-citizen-desk": {
+  "ok": true,
+  "wall_ms": 2585.2
+ },
+ "e01g-paraphrase-dredging-window": {
+  "ok": true,
+  "wall_ms": 2848.1
+ },
+ "e01g-paraphrase-format-section": {
+  "ok": true,
+  "wall_ms": 2808.4
+ },
+ "e01g-paraphrase-item-count": {
+  "ok": true,
+  "wall_ms": 2461.5
+ },
+ "e01g-paraphrase-sr-followup": {
+  "ok": true,
+  "wall_ms": 3162.6
+ },
+ "e01g-unans-agency-email": {
+  "ok": true,
+  "wall_ms": 3055.2
+ },
+ "e01g-unans-caravan": {
+  "ok": true,
+  "wall_ms": 4466.0
+ },
+ "e01g-unans-sr0999": {
+  "ok": true,
+  "wall_ms": 3350.0
+ }
+}

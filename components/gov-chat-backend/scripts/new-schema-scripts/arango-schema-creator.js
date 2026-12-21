@@ -4,6 +4,69 @@ const { Database } = require('arangojs');
 const fs = require('fs').promises;
 const readline = require('readline');
 
+// The rule is fetched, not assumed: a module that no longer exports the
+// predicate (a rename, a partial copy) would otherwise fail much later,
+// inside the first collection creation, with a message that points
+// nowhere near the cause.
+function assertSharedRule(rule) {
+  if (typeof rule !== 'function') {
+    throw new TypeError('the shared duplicate-name rule does not export isArangoDuplicateName');
+  }
+  return rule;
+}
+
+// "The file itself is absent", as opposed to "the module loaded and its own
+// dependency is missing". Node's MODULE_NOT_FOUND message answers both: the
+// FIRST LINE names the module that could not be resolved, the rest is the
+// require STACK. The needle is the EXACT quoted specifier, and node's stack
+// lines quote ABSOLUTE paths — so the specifier appears on the first line
+// only. The first-line read is therefore belt-and-braces: it keeps the rule
+// true if the needle is ever loosened to a bare substring, which a stack
+// line WOULD match.
+function isMissingModule(err, specifier) {
+  if (!err || err.code !== 'MODULE_NOT_FOUND') return false;
+  return String(err.message || '')
+    .split('\n')[0]
+    .includes(`'${specifier}'`);
+}
+
+// The duplicate-name rule has ONE home: components/shared/lib
+// (arango-duplicate-name.js), beside the absence class. This script is a
+// STANDALONE CLI — it sits in a checkout
+// (components/gov-chat-backend/scripts/new-schema-scripts) and in the
+// backend image, so the shared tree sits at two different depths; the image
+// spelling comes first, the checkout spelling is the fallback (the
+// okf-server script precedent). A DEEP import, not the barrel: the barrel
+// opens the shared logger's file transports and the shared DB driver, and a
+// one-shot schema creator must not drag either in.
+function loadIsArangoDuplicateName() {
+  try {
+    const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');
+    return assertSharedRule(isArangoDuplicateName);
+  } catch (err) {
+    // The image spelling failed. Only a MISSING FILE counts as "try the
+    // other spelling" — a MODULE_NOT_FOUND raised INSIDE the module (one
+    // of its own dependencies) is the real cause, so it is reported
+    // instead of falling back to the checkout copy and hiding it.
+    if (!isMissingModule(err, '../../shared-lib/arango-duplicate-name')) throw err;
+    try {
+      // eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- the CHECKOUT spelling, deliberately the fallback; the image carries `shared-lib`, never `shared/lib`.
+      const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
+      return assertSharedRule(isArangoDuplicateName);
+    } catch (fallbackErr) {
+      // The checkout spelling failed too. The two spellings are DIFFERENT
+      // files at runtime (components/CLAUDE.md), so a missing dependency
+      // INSIDE the module is its own failure and wins. Otherwise the
+      // ORIGINAL error is: it names the path that failed FIRST (the image's
+      // `shared-lib`), which is what a broken image has to hear.
+      if (!isMissingModule(fallbackErr, '../../../shared/lib/arango-duplicate-name')) throw fallbackErr;
+      throw err;
+    }
+  }
+}
+
+const isArangoDuplicateName = loadIsArangoDuplicateName();
+
 // Redirect all console output to both console and log file
 const logBuffer = [];
 
@@ -176,7 +239,7 @@ class ArangoSchemaCreator {
         await collection.create(options);
         console.log(`Created collection: ${collectionSchema.name}`);
       } catch (error) {
-        if (error.code === 1207 || error.errorNum === 1207) {
+        if (isArangoDuplicateName(error)) {
           // Collection already exists
           console.log(`Collection already exists: ${collectionSchema.name}`);
         } else {
@@ -254,8 +317,9 @@ class ArangoSchemaCreator {
         await graph.create({ edgeDefinitions: edgeDefs, orphanCollections: orphanColls, ...graphOptions });
         console.log(`Created graph: ${graphSchema.name}`);
       } catch (error) {
-        if (error.code === 1925) {
-          // Graph already exists
+        if (isArangoDuplicateName(error)) {
+          // Graph already exists — ERROR_GRAPH_DUPLICATE (errorNum 1925,
+          // HTTP 409), read by the shared rule (#2652)
           console.log(`Graph already exists: ${graphSchema.name}`);
         } else {
           console.error(`Error creating graph ${graphSchema.name}:`, error.message);
@@ -274,7 +338,7 @@ class ArangoSchemaCreator {
         await view.create(viewSchema.properties, viewSchema.type);
         console.log(`Created view: ${viewSchema.name}`);
       } catch (error) {
-        if (error.code === 1207) {
+        if (isArangoDuplicateName(error)) {
           // View already exists
           console.log(`View already exists: ${viewSchema.name}`);
         } else {
@@ -302,12 +366,10 @@ class ArangoSchemaCreator {
         });
         console.log(`Created analyzer: ${analyzerSchema.name}`);
       } catch (error) {
-        if (error.code === 1650) {
-          // Analyzer already exists
-          console.log(`Analyzer already exists: ${analyzerSchema.name}`);
-        } else {
-          console.error(`Error creating analyzer ${analyzerSchema.name}:`, error);
-        }
+        // No duplicate-analyzer answer exists to classify (#2652) — the
+        // measured semantics live in shared/lib/arango-duplicate-name.js.
+        // A fault here (e.g. a conflicting redefinition) is logged as one.
+        console.error(`Error creating analyzer ${analyzerSchema.name}:`, error);
       }
     }
   }
@@ -329,12 +391,10 @@ class ArangoSchemaCreator {
         });
         console.log(`Created function: ${functionSchema.name}`);
       } catch (error) {
-        if (error.code === 1582) {
-          // Function already exists
-          console.log(`Function already exists: ${functionSchema.name}`);
-        } else {
-          console.error(`Error creating function ${functionSchema.name}:`, error);
-        }
+        // No duplicate-function answer exists to classify (#2652) — the
+        // server replaces an existing function. See
+        // shared/lib/arango-duplicate-name.js for the measured semantics.
+        console.error(`Error creating function ${functionSchema.name}:`, error);
       }
     }
   }

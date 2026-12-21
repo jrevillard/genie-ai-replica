@@ -28,25 +28,14 @@ jest.mock('@/services/repoOkfService', () => ({
   }
 }));
 
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  default: {
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     exportRepoZip: jest.fn(),
     lifecycle: jest.fn(),
     deleteRepo: jest.fn(),
-    listVersions: jest.fn(),
-    isBuilding: () => false,
-    isRedraining: () => false,
-    friendlyLifecycleError: (code) => String(code || '')
-  },
-  exportRepoZip: jest.fn(),
-  lifecycle: jest.fn(),
-  deleteRepo: jest.fn(),
-  listVersions: jest.fn(),
-  isBuilding: () => false,
-  isRedraining: () => false,
-  friendlyLifecycleError: (code) => String(code || '')
-}));
+    listVersions: jest.fn()
+  })
+);
 
 const StudioDashboard = require('@/components/okf/StudioDashboard.vue').default;
 const ConceptList = require('@/components/okf/editor/ConceptList.vue').default;

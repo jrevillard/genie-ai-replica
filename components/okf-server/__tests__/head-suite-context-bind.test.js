@@ -21,6 +21,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
 jest.mock('../src/domain/frontmatter/service', () => {
   const real = jest.requireActual('../src/domain/frontmatter/service');
   return {
+    ...real,
     FrontmatterError: real.FrontmatterError,
     createFrontmatterService: () => ({
       ...jest.requireActual('../src/domain/frontmatter/service'),

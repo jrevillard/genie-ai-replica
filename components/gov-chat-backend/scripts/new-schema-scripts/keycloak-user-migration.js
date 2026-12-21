@@ -85,13 +85,7 @@ async function migrateUsersCollection() {
 
     // --- Create iss_sub unique index (sparse: skip legacy users without iss_sub) ---
     console.log('Ensuring "iss_sub" unique index exists...');
-    await collection.ensureIndex({
-      type: 'persistent',
-      fields: ['iss_sub'],
-      unique: true,
-      sparse: true,
-      name: 'idx_users_iss_sub_unique'
-    });
+    await collection.ensureIndex(ISS_SUB_INDEX_DEF);
     console.log('"iss_sub" unique index is in place.');
 
     // --- Create email persistent index (non-unique) ---
@@ -131,4 +125,15 @@ if (require.main === module) {
     });
 }
 
-module.exports = { initializeDatabase, migrateUsersCollection };
+// The index this migration ensures, exposed for the cross-surface drift
+// sweep (arango-schema.test.js): the same definition must hold on every
+// surface that creates idx_users_iss_sub_unique.
+const ISS_SUB_INDEX_DEF = {
+  type: 'persistent',
+  fields: ['iss_sub'],
+  unique: true,
+  sparse: true,
+  name: 'idx_users_iss_sub_unique'
+};
+
+module.exports = { initializeDatabase, migrateUsersCollection, ISS_SUB_INDEX_DEF };

@@ -201,7 +201,7 @@ spec:
           # Same transform set as the filelog agent — OTLP-sourced logs
           # (app services with ENABLE_OBSERVABILITY) get identical PII
           # redaction and body normalisation before VictoriaLogs.
-          processors: [transform/pii_redact, transform/extract_envelope_trace_context, transform/stamp_log_metadata_from_msg, transform/normalize_log_body, transform/strip_python_log_prefix, memory_limiter, batch]
+          processors: [transform/pii_redact, transform/extract_envelope_trace_context, transform/extract_run_event_attributes, transform/stamp_log_metadata_from_msg, transform/normalize_log_body, transform/strip_python_log_prefix, memory_limiter, batch]
           exporters: [otlphttp/victorialogs]
 {{- end }}
 {{- if $obsMetrics.enabled }}
@@ -245,6 +245,8 @@ data:
     overlay's HelmRelease) and the next reconcile brings the collector
     up on its own. This record covers the otel-operator CRs only — the
     VictoriaMetrics and Grafana tiers keep their own operator
-    prerequisites (charts/README.md).
+    prerequisites and their own records (this release's
+    victoria-prereq / grafana-prereq records;
+    charts/README.md).
 {{- end }}
 {{- end }}

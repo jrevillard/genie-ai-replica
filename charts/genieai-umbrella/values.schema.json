@@ -71,7 +71,10 @@
           "type": "object",
           "properties": {
             "bruteForceProtected": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "convergence": {
               "type": "object",
@@ -82,7 +85,10 @@
               }
             },
             "duplicateEmailsAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "enabled": {
               "type": "boolean"
@@ -107,22 +113,37 @@
               }
             },
             "internationalizationEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "loginWithEmailAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "registrationAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "resetPasswordAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "startOptimized": {
               "type": "boolean"
             },
             "verifyEmail": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "instances": {
               "type": [
@@ -229,6 +250,12 @@
               "properties": {
                 "streamingEnabled": {
                   "type": "boolean"
+                },
+                "timeoutMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647,
+                  "description": "Outer bound for one translation, in milliseconds (env TRANSLATION_TIMEOUT_MS). Default 3600000 (1 hour, sized for large documents); lower it when callers carry a tighter HTTP deadline (#2666). The schema floor is stricter than the application: a Compose value below 1 warns and falls back to the default, while here an out-of-range value fails the render instead."
                 }
               }
             },
@@ -440,6 +467,42 @@
               "description": "Per-service override of global.progressDeadlineSeconds \u2014 the Deployment's progress window in seconds. Optional: not declared in values.yaml, because a concrete value there would always win over the chart-wide one (an overlay can set the key, never remove it, and the template reads the service key before the chart-wide one). A value below 1 second is rejected by the render. An explicit null is not accepted here \u2014 clear the chart-wide knob instead."
             }
           }
+        },
+        "okf-server": {
+          "type": "object",
+          "description": "The OKF tier's server as a per-service entry. It WINS field by field over the tier block (okf.server.*) where both are set, so its knobs are typed exactly like the tier's: an unvalidated override here would bypass the HA gate's inputs.",
+          "properties": {
+            "replicas": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 2,
+              "description": "Same contract as okf.server.replicas: the HA floor of two is judged on the RESOLVED count, and this entry wins over the tier block where both are set."
+            },
+            "podDisruptionBudget": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "minAvailable": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "description": "At two replicas or more its minAvailable must be replicas - 1 (the render refuses any other value)."
+            },
+            "topologySpreadConstraints": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "description": "The pods' spread constraints. The label selector is always completed with the release's labels: an absent, null or partial one is filled in, and operator labels narrow it but can never override the release's."
+            }
+          }
         }
       }
     },
@@ -450,10 +513,16 @@
           "type": "object",
           "properties": {
             "chatqnaEnforceAbstention": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverArangoTraversalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             }
           }
         },
@@ -461,15 +530,29 @@
           "type": "object",
           "properties": {
             "contextualRetrievalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "contextualLabelRaw": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             }
           }
         },
         "enabled": {
           "type": "boolean"
+        },
+        "imageTagSuffix": {
+          "type": "string",
+          "enum": [
+            "",
+            "-slim"
+          ],
+          "description": "The VARIANT suffix for the tag of the three model-serving images (the reranker, the retriever, the dataprep): \"\" (the default build) or \"-slim\" (issue #2000). The enum is the published vocabulary \u2014 a suffix the CI does not build pulls nothing."
         },
         "gpu": {
           "type": "object",
@@ -496,19 +579,52 @@
           "type": "object",
           "properties": {
             "retrieverArangoTraversalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverHybridRetrievalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverFanoutEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverRouteEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverRouteHeadsSupersede": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
+            }
+          }
+        },
+        "legacyQuery": {
+          "type": "object",
+          "description": "The legacy-query family (issue #2359): chatqna, retriever, the embedding/reranker wrappers, translation. Retired from the default deployment - the agentic path carries none of them. Set enabled to restore the BFF legacy relay (AGENT_ENABLED=0). dataprep and the model Deployments stay on opea.enabled.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render the legacy-query family (the chatqna pipeline and its wrappers)."
+            },
+            "components": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              },
+              "description": "The family membership's data home (#2376): the dependencyGraph.opea nodes the legacy-query gate owns. The pre-install dep-check hook derives each node's gate from this list; the CI split-posture scan and the compose render gate derive their tuples from it. dataprep must NOT be listed - it follows opea.enabled (the two-switch model)."
             }
           }
         }
@@ -602,10 +718,276 @@
             "IfNotPresent",
             "Never"
           ],
-          "description": "Global pull-policy override for the service images; empty = follows the tag (mutable tags pull Always, pinned tags IfNotPresent), and a per-service services.<svc>.image.pullPolicy beats both."
+          "description": "Global pull-policy override for the service images; empty = follows the tag (every tag that is NOT a release version \u2014 MAJOR.MINOR or MAJOR.MINOR.PATCH, optionally v-prefixed and -prerelease/+build-suffixed \u2014 pulls Always, a release version pulls IfNotPresent), and a per-service services.<svc>.image.pullPolicy beats both."
         }
       },
       "additionalProperties": false
+    },
+    "retrieval": {
+      "type": "object",
+      "description": "The retrieval service (ADR agentic-018 T5, issue #2411). It has NO enabled flag of its own: it renders with the agent tier (agent.enabled), the same switch Compose's agent profile carries. Nothing is switched until the caller slice wires it.",
+      "properties": {
+        "server": {
+          "type": "object",
+          "description": "The service deployment knobs. The env map is the opea-style override surface: rows here win over the template's derived rows of the same name; the identity-join credential rides the okf-identity-secret Secret, never an override row.",
+          "properties": {
+            "image": {
+              "type": "object",
+              "properties": {
+                "repository": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "pullPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
+                }
+              }
+            },
+            "replicas": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "resources": {
+              "type": "object"
+            },
+            "securityContext": {
+              "type": "object",
+              "properties": {
+                "runAsNonRoot": {
+                  "type": "boolean"
+                },
+                "runAsUser": {
+                  "type": "integer"
+                },
+                "allowPrivilegeEscalation": {
+                  "type": "boolean"
+                },
+                "capabilities": {
+                  "type": "object"
+                }
+              }
+            },
+            "env": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The agentic tier \u2014 the governed document-QA agent (the agent-service). Dark by default \u2014 mirrors Compose's AGENT_ENABLED=0.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9)."
+        },
+        "store": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The agent's OWN run store (ADR-017 D2): the database, the least-privilege user and the Secret carrying its password. The migrate-tier hook Job provisions them; the agent fails fast when the store is missing and never creates schema itself.",
+          "properties": {
+            "database": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The agent's run-store database (ARANGO_DB of the agent service)."
+            },
+            "user": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The least-privilege ArangoDB user the migrate tier creates (ARANGO_USERNAME of the agent service) - never root."
+            },
+            "secretName": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Operator-provided Secret carrying AGENT_ARANGO_PASSWORD, read by both the provisioning Job and the agent workload."
+            }
+          }
+        },
+        "laneSlots": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs may be in flight at once. One slot is enough for one user. A shared venue that runs an E2E suite next to a human tester needs more \u2014 a refused run answers 429 and no answer is streamed (issue #2388)."
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The runtime this deployment serves \u2014 the ONE value that carries both facts of the agent's image: the runtime id (AGENT_RUNTIME_ID) and the VARIANT suffix the CI publishes per harness. NO default when the tier is served: the render refuses an absent runtime and a dissonant pair, because a deployment that names no runtime serves the base loop in silence. The runtime ids are the CODE's registry, so this schema names none of them; the suffix vocabulary is a BUILD FACT (the CI publishes exactly those variants), so it is enums.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "The runtime id the service serves (AGENT_RUNTIME_ID) \u2014 the code's registry names them (components/agent-service/agent/runtimes/__init__.py). Empty = the deployment names no runtime: the render refuses it when the tier is served."
+            },
+            "imageTagSuffix": {
+              "type": "string",
+              "description": "The VARIANT suffix for the agent-server image's tag \u2014 the runtime variant the CI publishes per harness: \"\" (the default build), \"-pydantic-ai\", \"-deep-agents\". Applies to this ONE image; a per-service pin (agent.server.image.tag) names the exact tag and never receives it. The pull policy judges the BASE tag. The enum keeps the OPEA and agent vocabularies tail-disjoint (a custom suffix that is a TAIL of the other tier's would flip the strip).",
+              "enum": [
+                "",
+                "-pydantic-ai",
+                "-deep-agents"
+              ]
+            }
+          }
+        },
+        "server": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "object"
+            },
+            "replicas": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "Pod count for the agent service. The floor is TWO (ADR-018 R1): the admission lane is a store-backed global bound (ADR-017 D7), so replicas do not multiply the bound, and the posture is two replicas behind a PodDisruptionBudget (minAvailable = replicas - 1)."
+            },
+            "securityContext": {
+              "type": "object",
+              "properties": {
+                "runAsNonRoot": {
+                  "type": "boolean"
+                },
+                "runAsUser": {
+                  "type": "integer"
+                },
+                "allowPrivilegeEscalation": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "resources": {
+              "type": "object"
+            },
+            "env": {
+              "type": "object"
+            }
+          }
+        },
+        "mcpServers": {
+          "type": "object",
+          "default": {},
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "url",
+              "port",
+              "podSelector"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^https?://\\S+$",
+                "description": "The upstream's URL \u2014 the value of the agent's AGENT_MCP_SERVER_<NAME UPPERCASED>_URL row, which the agent dials at startup discovery."
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "The port the peer's POD serves: the egress rule is evaluated after DNAT, so a Service port here would admit a port the pod does not listen on."
+              },
+              "podSelector": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "matchLabels"
+                ],
+                "properties": {
+                  "matchLabels": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "The labels of the pod that serves the upstream \u2014 a same-namespace peer, like every other podSelector rule on the agent's policy. An empty selector would admit every pod in the namespace instead of that peer."
+                  }
+                },
+                "description": "The peer half of the declaration: the podSelector the agent-service NetworkPolicy's egress rule names."
+              }
+            }
+          },
+          "description": "The MCP upstreams this deployment declares \u2014 one entry per server, keyed by the server name the tool catalog addresses it by. ONE entry carries BOTH halves of an upstream: the agent's AGENT_MCP_SERVER_<NAME UPPERCASED>_URL env row and the agent-service NetworkPolicy's egress rule to the peer that serves it, so a deployment cannot carry the row without the rule (the agent's policy is default-deny and a hand-set row left the call dropped \u2014 the agent then refused every catalog entry naming that server). An AGENT_MCP_SERVER_*_URL row in agent.server.env that no entry here declares fails the render. Empty by default."
+        },
+        "webSearch": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The agent's web_search tool \u2014 the opt-in meta-search sub-tier. Dark by default: the flag decides whether the searxng workload renders, whether the agent's env carries the web-search rows and whether the tool-catalog ConfigMap declares the web_search entry \u2014 the pieces render together or not at all. PII_SERVICE_URL is not one of them: it follows the pii-service's deployment (this flag OR the OKF pillar). Requires agent.enabled (the render refuses a sub-tier without its parent).",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "THE sub-tier's switch: it renders the searxng workload, the agent's web-search env rows and the tool-catalog entry together. Dark by default."
+            },
+            "externalApiCIDRs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Egress CIDRs searxng may reach the public engines on (a port-scoped ipBlock over 80/443; a NetworkPolicy cannot express a domain). Empty = every IPv4 destination on those ports."
+            },
+            "server": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "image": {
+                  "type": "object",
+                  "description": "The upstream searxng image; the tag is PINNED to the tag the compose block ships (an upstream third-party image does not follow the GENIE.AI version axis)."
+                },
+                "securityContext": {
+                  "type": "object",
+                  "description": "Container securityContext; the values pin the image's own user (searxng, uid 977).",
+                  "properties": {
+                    "runAsNonRoot": {
+                      "type": "boolean"
+                    },
+                    "runAsUser": {
+                      "type": "integer"
+                    },
+                    "runAsGroup": {
+                      "type": "integer"
+                    },
+                    "allowPrivilegeEscalation": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "resources": {
+                  "type": "object"
+                },
+                "env": {
+                  "type": "object",
+                  "description": "opea-style env override map \u2014 rows here win over the template's derived rows of the same name (SEARXNG_SECRET carries the compose block's static default)."
+                }
+              }
+            }
+          }
+        },
+        "laneHeartbeatMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How often a run renews its admission-lane claim (AGENT_LANE_HEARTBEAT_MS, ADR-017 D7). Must be shorter than laneLeaseFreshMs."
+        },
+        "laneLeaseFreshMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How long an unrenewed admission-lane claim stays unstealable (AGENT_LANE_LEASE_FRESH_MS, ADR-017 D7). Must exceed laneHeartbeatMs."
+        }
+      }
     },
     "okf": {
       "type": "object",
@@ -622,6 +1004,43 @@
             },
             "env": {
               "type": "object"
+            },
+            "replicas": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 2,
+              "description": "Pod count for the OKF tier's server. The HA posture (ADR agentic-018 T13) is a FLOOR of two: the single authorization authority must answer while a pod is lost, and the render refuses less. null = the cluster profile's count (clusterProfileReplicas) \u2014 which the same floor then judges."
+            },
+            "podDisruptionBudget": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "minAvailable": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "description": "The disruption budget. At two replicas or more its minAvailable must be replicas - 1 (the render refuses any other value): the budget keeps ONE pod standing through a voluntary disruption, which is the whole point of the second replica."
+            },
+            "topologySpreadConstraints": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "description": "The pods' spread constraints. The HA posture needs the replicas APART: without a spread constraint both can land on one node, and the second replica buys nothing against a node loss. The template merges the release labels into whatever label selector a constraint carries - a nil selector matches no pods upstream."
+            },
+            "authzRateLimitMax": {
+              "type": [
+                "string",
+                "integer"
+              ],
+              "description": "The authorization derivation's budget (OKF_AUTHZ_RATE_LIMIT_MAX): requests per caller per 15 minutes per pod on GET /api/okf/authz/graphs. Default 20000; an explicit 0 DISABLES it (the raw-capacity probe run requires that)."
             }
           }
         },

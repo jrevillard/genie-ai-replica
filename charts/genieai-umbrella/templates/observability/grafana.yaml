@@ -7,6 +7,10 @@ parent — the helper below fails by NAME, which is the contract. */ -}}
 {{- $obsLogs := $obs.logs | default dict -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $obsTraces := $obs.traces | default dict -}}
+{{- /* The grafana-operator serves its group at ONE version; the
+datasource CR is guarded on it three times below (one per tier the
+datasource is wired into), so the check is bound once here. */ -}}
+{{- $grafanaDatasource := .Capabilities.APIVersions.Has "grafana.integreatly.org/v1beta1/GrafanaDatasource" -}}
 {{- if $obsGrafana.enabled }}
 {{- /* Grafana without a datasource is a blank canvas: every dashboard
 renders broken. Fail at render time when no storage component is
@@ -46,6 +50,12 @@ enabled alongside it. */ -}}
   them. Logs datasource stays local — VL is namespace-scoped to
   the admin-logs UI per environment.
 
+  Every CR in this file is rendered ONLY where the grafana-operator's
+  CRD is served, and the absence is RECORDED (the operator-prereqs
+  ConfigMap) instead of passing silently — the guard's reasoning, and
+  the reason the guard names the version each CR uses, are in
+  vlsingle.yaml.
+
   Admin secret: the operator owns "<cr-name>-admin-credentials" and
   reads exactly two keys — GF_SECURITY_ADMIN_USER and
   GF_SECURITY_ADMIN_PASSWORD (grafana-operator v5 constants). With an
@@ -60,6 +70,7 @@ enabled alongside it. */ -}}
   gateway / ingress in front of the cluster sets the public origin
   via the existing `ingress.host` + `ingress.scheme` values.
 */}}
+{{- if .Capabilities.APIVersions.Has "grafana.integreatly.org/v1beta1/Grafana" }}
 apiVersion: grafana.integreatly.org/v1beta1
 kind: Grafana
 metadata:
@@ -168,8 +179,9 @@ spec:
       # the API server and takes the whole Grafana CR — datasources,
       # folders, dashboards, alert rules — with it.
       admin_user: {{ $obsGrafana.adminUser | default "admin" | quote }}
+{{- end }}
 ---
-{{- if $obsLogs.enabled }}
+{{- if and $obsLogs.enabled $grafanaDatasource }}
 ---
 # VictoriaLogs datasource — mirrors vm-datasource.yml's "VictoriaLogs"
 # entry (type victoriametrics-logs-datasource, uid
@@ -204,7 +216,7 @@ spec:
           name: SpanID
           url: "$${__value.raw}"
 {{- end }}
-{{- if $obsMetrics.enabled }}
+{{- if and $obsMetrics.enabled $grafanaDatasource }}
 ---
 # VictoriaMetrics datasource — mirrors vm-datasource.yml's
 # "VictoriaMetrics" entry (type prometheus, uid victoriametrics,
@@ -233,7 +245,7 @@ spec:
       timeInterval: "15s"
       httpMethod: POST
 {{- end }}
-{{- if $obsTraces.enabled }}
+{{- if and $obsTraces.enabled $grafanaDatasource }}
 ---
 # VictoriaTraces datasource — the datasource talks to the VTSingle
 # Service directly: VictoriaTraces serves the Jaeger HTTP API

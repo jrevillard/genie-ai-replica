@@ -134,8 +134,7 @@ the `env` template are `google/translategemma-4b-it` and
 
 **Supported language codes** come from two places: the UI's own locale
 whitelist (`components/gov-chat-frontend/src/i18n/locales/`) — `ar, bn, de,
-en, es, fr, id, man, pt, ru, st, sw, th, zh` (Mandinka uses the `man` code
-only; there is no separate `mnk` file) — and the translation models'
+en, es, fr, id, pt, ru, sw, th, zh` — and the translation models'
 registry (`language-registry.json`), which decides what the translator
 itself accepts. A language the registry does not cover is refused, not
 guessed; see

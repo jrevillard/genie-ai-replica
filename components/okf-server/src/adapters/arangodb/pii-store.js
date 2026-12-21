@@ -13,8 +13,11 @@ const META = 'okf_concepts_meta';
 const REPOS = 'okf_repositories';
 const FILES = 'files';
 const PII_SCAN_RUNS_COLLECTION = 'okf_pii_scan_runs';
+// #2816 — the repo-scoped concept-scan claim: ONE doc per repo, its key
+// carrying the repo id, so a save on a taken key is the atomic take.
+const SCAN_CLAIM_KEY_PREFIX = 'claim:concept_scan:';
 
-function createPiiStore({ getDb, aql }) {
+function createPiiStore({ getDb, aql, runLease }) {
   const out = {
     // firstExample that treats a not-found as null (real arangojs throws;
     // the unit mock returns null). Rejects falsy ids — an undefined bind
@@ -176,22 +179,117 @@ function createPiiStore({ getDb, aql }) {
     updateScanRunProgress: async (key, patch) => {
       await (await getDb()).collection(PII_SCAN_RUNS_COLLECTION).update(key, patch);
     },
+    // Boot-time self-heal: the in-memory lock dies with the process, so
+    // every 'running' doc after a restart is an orphan - EXCEPT the ones a
+    // peer replica still holds. #2482: the sweep reaps a 'running' doc only
+    // when it carries no lease or a STALE foreign one (the lease vocabulary
+    // is INJECTED - run-lease lives in the host layer, and an adapter
+    // imports no host module). The ISO stamps compare lexicographically, so
+    // no date function is needed.
     sweepRunningScans: async () => {
+      const staleBefore = runLease.leaseStaleBefore(runLease.leaseFreshMs());
       const swept = await (
         await (
           await getDb()
         ).query(
           'FOR d IN ' +
             PII_SCAN_RUNS_COLLECTION +
-            " FILTER d.status == 'running' UPDATE d WITH " +
+            " FILTER d.status == 'running' " +
+            `FILTER ${runLease.leaseReapPredicate('d', 'liveness')} ` +
+            'UPDATE d WITH ' +
             "{ status: 'failed', error: { code: 'PII_SCAN_INTERRUPTED', " +
             "message: 'the server restarted while this rescan was executing — start a new one' }, " +
-            'completed_at: DATE_ISO8601(DATE_NOW()) } IN ' +
+            'liveness: null, completed_at: DATE_ISO8601(DATE_NOW()) } IN ' +
             PII_SCAN_RUNS_COLLECTION +
-            ' RETURN 1'
+            ' RETURN 1',
+          { staleBefore }
         )
       ).all();
       return swept.length;
+    },
+    // #2816 — the store-backed claim primitives. The claim is one doc per
+    // repo; the save's unique-constraint violation is the atomic "already
+    // held" answer (translated to FALSE here so the domain never reads a
+    // driver error number). The steal and the sweep use the SAME reap rule
+    // as the running-scan sweep above (runLease, injected).
+    saveScanClaim: async (claim) => {
+      try {
+        await (
+          await getDb()
+        )
+          .collection(PII_SCAN_RUNS_COLLECTION)
+          .save({ ...claim, _key: SCAN_CLAIM_KEY_PREFIX + claim.repo_id });
+        return true;
+      } catch (err) {
+        if (isArangoUniqueViolation(err)) return false;
+        throw err;
+      }
+    },
+    getScanClaim: async (repo_id) =>
+      fetchDocOrNull(await getDb(), PII_SCAN_RUNS_COLLECTION, SCAN_CLAIM_KEY_PREFIX + repo_id),
+    stealScanClaim: async (repo_id, staleBefore) => {
+      const cursor = await (
+        await getDb()
+      ).query(
+        'FOR d IN ' +
+          PII_SCAN_RUNS_COLLECTION +
+          ' FILTER d._key == @key ' +
+          `FILTER ${runLease.leaseReapPredicate('d', 'liveness')} ` +
+          'REMOVE d IN ' +
+          PII_SCAN_RUNS_COLLECTION,
+        { key: SCAN_CLAIM_KEY_PREFIX + repo_id, staleBefore }
+      );
+      return (await cursor.all()).length;
+    },
+    // The terminal release is keyed on the claim AND the releasing run's own
+    // scan_key: a REMOVE by key alone would erase a PEER's live claim when our
+    // lease went silent and a peer legitimately stole the claim mid-scan (the
+    // run-lease own-instance rule).
+    releaseScanClaim: async (repo_id, scan_key) => {
+      await (
+        await getDb()
+      )
+        .query(
+          'FOR d IN ' +
+            PII_SCAN_RUNS_COLLECTION +
+            ' FILTER d._key == @key && d.scan_key == @scan_key ' +
+            'REMOVE d IN ' +
+            PII_SCAN_RUNS_COLLECTION,
+          { key: SCAN_CLAIM_KEY_PREFIX + repo_id, scan_key }
+        )
+        .catch(() => {});
+    },
+    // The boot sweep's claim half: a claim whose holder is gone leaves the
+    // repo wedged behind a PII_SCAN_IN_FLIGHT nobody will answer.
+    sweepScanClaims: async (staleBefore) => {
+      const cursor = await (
+        await getDb()
+      ).query(
+        'FOR d IN ' +
+          PII_SCAN_RUNS_COLLECTION +
+          " FILTER d.kind == 'concept_scan_claim' " +
+          `FILTER ${runLease.leaseReapPredicate('d', 'liveness')} ` +
+          'REMOVE d IN ' +
+          PII_SCAN_RUNS_COLLECTION,
+        { staleBefore }
+      );
+      return (await cursor.all()).length;
+    },
+    // The lease heartbeat on the scan doc AND its repo claim (a peer reading
+    // the claim must see a live holder, or it would steal a live scan's).
+    startScanHeartbeat: async (scan_key, repo_id, heartbeatMs) => {
+      const db = await getDb();
+      const releaseScan = runLease.startLeaseHeartbeat(db, PII_SCAN_RUNS_COLLECTION, scan_key, heartbeatMs);
+      const releaseClaim = runLease.startLeaseHeartbeat(
+        db,
+        PII_SCAN_RUNS_COLLECTION,
+        SCAN_CLAIM_KEY_PREFIX + repo_id,
+        heartbeatMs
+      );
+      return () => {
+        releaseScan();
+        releaseClaim();
+      };
     }
   };
   assertPort(out, 'pii-store', PORT_MEMBERS);

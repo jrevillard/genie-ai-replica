@@ -141,7 +141,7 @@ function createRagasStore({ getDb, logger }) {
     runningRuns: async () => {
       const db = await resolveDb();
       const cursor = await db.query(
-        `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_run" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "sidecar_job_id"])`
+        `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_run" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "sidecar_job_id", "liveness"])`
       );
       return cursor.all();
     },
@@ -150,7 +150,7 @@ function createRagasStore({ getDb, logger }) {
       const db = await resolveDb();
       return (
         await db.query(
-          `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_explain" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key"])`
+          `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_explain" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "liveness"])`
         )
       ).all();
     },

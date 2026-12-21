@@ -2,20 +2,54 @@ const { EventEmitter } = require('events');
 
 jest.mock('http', () => ({ request: jest.fn() }));
 jest.mock('https', () => ({ request: jest.fn() }));
-jest.mock(
-  '../../../shared-lib',
-  () => ({
-    // The real helpers, not copies: a test that asserts the timeout parser
-    // rejects a negative budget is worthless against a reimplementation of it.
-    ...jest.requireActual('../../../../shared/lib/validation-utils'),
-    logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
-  }),
-  { virtual: true }
-);
+jest.mock('../../../shared-lib', () => require('../../mocks/shared-lib'), { virtual: true });
 
 const http = require('http');
 const https = require('https');
 const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
+const { createRequestDouble } = require('../../helpers/translation-http-stub');
+
+// The shared http.request double for this file's standard request/response
+// scenarios — every request that completes gets the same response, and the
+// timed-out ones all time out. The init test's two sequential responses and
+// the abort test's incomplete response stay hand-rolled — one-off shapes
+// this builder does not parameterize. The REQUEST/RESPONSE INTERFACE itself
+// (the EventEmitter req with its write/setTimeout/destroy stubs, the
+// response with its setEncoding and drain) comes from the shared helper —
+// one home for the model the service touches, so a new interface piece is
+// added once and no copy drifts.
+const serveRequest = ({ client = http, statusCode = 200, body = null, timeout = false } = {}) => {
+  const capturedOpts = [];
+  const writtenBodies = [];
+  const responses = [];
+  client.request.mockImplementation((opts, cb) => {
+    capturedOpts.push(opts);
+    const { req, res } = createRequestDouble({
+      captureWrite: (chunk) => writtenBodies.push(JSON.parse(chunk))
+    });
+    res.statusCode = statusCode;
+    if (timeout) {
+      // Node fires 'timeout' on the request when the `timeout` option expires.
+      req.end = () => process.nextTick(() => req.emit('timeout'));
+      return req;
+    }
+    responses.push(res);
+    // A request that never ends never gets a response, like a real socket:
+    // the answer is delivered by `end`, then finishes itself (`healthCheck`
+    // reads only `statusCode`; the body readers get 'data' + 'end').
+    req.end = () =>
+      process.nextTick(() => {
+        cb(res);
+        if (body !== null) res.emit('data', JSON.stringify(body));
+        res.emit('end');
+      });
+    return req;
+  });
+  return { capturedOpts, writtenBodies, responses };
+};
+
+// The standard completed chat answer most usage tests serve.
+const serveHola = () => serveRequest({ body: { choices: [{ finish_reason: 'stop', message: { content: 'Hola' } }] } });
 
 describe('GpuTranslateBackend translation', () => {
   let backend;
@@ -104,23 +138,6 @@ describe('GpuTranslateBackend translation', () => {
     });
     afterEach(() => jest.clearAllMocks());
 
-    const serveBody = (body) => {
-      const res = new EventEmitter();
-      res.statusCode = 200;
-      res.setEncoding = () => {};
-      http.request.mockImplementation((opts, cb) => {
-        const req = new EventEmitter();
-        req.write = () => {};
-        req.end = () => {};
-        process.nextTick(() => {
-          cb(res);
-          res.emit('data', JSON.stringify(body));
-          res.emit('end');
-        });
-        return req;
-      });
-    };
-
     it('rejects when the response errors mid-body instead of crashing', async () => {
       // #2782: an unhandled 'error' on the IncomingMessage takes the process
       // down; the request must fail visibly instead.
@@ -141,6 +158,40 @@ describe('GpuTranslateBackend translation', () => {
       await expect(
         backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })
       ).rejects.toThrow(/socket hang up/);
+    });
+
+    it('removes the caller-abort listener when the response errors mid-body (remove-on-settle)', async () => {
+      // The response-error settlement runs through the same settle wrapper
+      // as every other path: the caller's AbortSignal must not stay wired
+      // to a settled request (the leak the joinAbortSignal extraction
+      // fixed — the listener otherwise survives until the signal itself
+      // aborts, keeping the settled request reachable).
+      const controller = new AbortController();
+      const { getEventListeners } = require('events');
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.setEncoding = () => {};
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          res.emit('error', new Error('socket hang up'));
+        });
+        return req;
+      });
+
+      await expect(
+        backend.callVllmService(
+          { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
+          {
+            signal: controller.signal
+          }
+        )
+      ).rejects.toThrow(/socket hang up/);
+
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
     });
 
     it('keeps a multi-byte character split across two chunks', async () => {
@@ -186,9 +237,7 @@ describe('GpuTranslateBackend translation', () => {
     it('rejects a non-streaming translation that stopped at max_tokens', async () => {
       // A budget is a ceiling: without this the caller cannot tell a short text
       // from a cut-off one, and the shortened answer reaches the cache.
-      serveBody({
-        choices: [{ finish_reason: 'length', message: { content: 'Une traduc' } }]
-      });
+      serveRequest({ body: { choices: [{ finish_reason: 'length', message: { content: 'Une traduc' } }] } });
       await expect(
         backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })
       ).rejects.toThrow(/truncated/);
@@ -197,16 +246,14 @@ describe('GpuTranslateBackend translation', () => {
     it('rejects a choice carrying no content', async () => {
       // Resolving this as an empty string would blank the paragraph: the
       // markdown path substitutes whatever came back for the node's core.
-      serveBody({ choices: [{ finish_reason: 'content_filter', message: { content: null } }] });
+      serveRequest({ body: { choices: [{ finish_reason: 'content_filter', message: { content: null } }] } });
       await expect(
         backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })
       ).rejects.toThrow(/no message content/);
     });
 
     it('resolves a completed non-streaming translation', async () => {
-      serveBody({
-        choices: [{ finish_reason: 'stop', message: { content: ' Hola ' } }]
-      });
+      serveRequest({ body: { choices: [{ finish_reason: 'stop', message: { content: ' Hola ' } }] } });
       await expect(backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })).resolves.toBe(
         'Hola'
       );
@@ -248,20 +295,7 @@ describe('GpuTranslateBackend translation', () => {
 
     it('callVllmService sends a request and returns the translated text (non-streaming)', async () => {
       // Mock the HTTP response — this tests the request/response handling, not a mock return.
-      const res = new EventEmitter();
-      res.setEncoding = () => {};
-      http.request.mockImplementation((opts, cb) => {
-        const req = new EventEmitter();
-        req.write = () => {};
-        req.end = () => {};
-        process.nextTick(() => {
-          res.statusCode = 200;
-          cb(res);
-          res.emit('data', JSON.stringify({ choices: [{ message: { content: 'Hola mundo' } }] }));
-          res.emit('end');
-        });
-        return req;
-      });
+      serveRequest({ body: { choices: [{ message: { content: 'Hola mundo' } }] } });
 
       const result = await backend.callVllmService({
         model: 'google/gemma-3-4b-it',
@@ -378,18 +412,6 @@ describe('GpuTranslateBackend startup probe', () => {
   // outcome and the budget are asserted here.
   let savedEnv;
 
-  const requestThatTimesOut = (captured) => {
-    http.request.mockImplementation((opts) => {
-      captured.opts = opts;
-      const req = new EventEmitter();
-      req.write = () => {};
-      req.setTimeout = () => {};
-      req.destroy = jest.fn();
-      req.end = () => process.nextTick(() => req.emit('timeout'));
-      return req;
-    });
-  };
-
   beforeEach(() => {
     savedEnv = {
       endpoint: process.env.VLLM_TRANSLATION_ENDPOINT,
@@ -406,6 +428,8 @@ describe('GpuTranslateBackend startup probe', () => {
       else process.env[envKey] = value;
     }
     jest.clearAllMocks();
+    // `clearAllMocks` keeps installed implementations — reset the request mock.
+    http.request.mockReset();
   });
 
   const backendWithEnv = (env) => {
@@ -421,7 +445,7 @@ describe('GpuTranslateBackend startup probe', () => {
   };
 
   it('rejects when the health check times out', async () => {
-    requestThatTimesOut({});
+    serveRequest({ timeout: true });
     await expect(new GpuTranslateBackend().healthCheck()).rejects.toThrow(/health check timeout/);
   });
 
@@ -452,17 +476,15 @@ describe('GpuTranslateBackend startup probe', () => {
   });
 
   it('spends the configured probe budget on the health check', async () => {
-    const captured = {};
-    requestThatTimesOut(captured);
+    const probe = serveRequest({ timeout: true });
 
     await expect(backendWithEnv({ TRANSLATION_PROBE_TIMEOUT_SECONDS: '7' }).healthCheck()).rejects.toThrow();
 
-    expect(captured.opts.timeout).toBe(7000);
+    expect(probe.capturedOpts[0].timeout).toBe(7000);
   });
 
   it.each(['-1', '0', 'abc', ''])('refuses a budget of "%s" and keeps the default', async (value) => {
-    const captured = {};
-    requestThatTimesOut(captured);
+    const probe = serveRequest({ timeout: true });
     const backend = backendWithEnv({ TRANSLATION_PROBE_TIMEOUT_SECONDS: value });
 
     await expect(backend.healthCheck()).rejects.toThrow();
@@ -471,24 +493,44 @@ describe('GpuTranslateBackend startup probe', () => {
     // truthy and therefore survives an `|| DEFAULT` fallback. Node's HTTP layer
     // does not honour a negative timeout, so the gate would stop expiring and
     // fall back to OS defaults instead.
-    expect(captured.opts.timeout).toBe(30000);
+    expect(probe.capturedOpts[0].timeout).toBe(30000);
   });
 
   it('keeps a default budget generous enough for a cold TLS handshake', async () => {
-    const captured = {};
-    requestThatTimesOut(captured);
+    const probe = serveRequest({ timeout: true });
 
     await expect(new GpuTranslateBackend().healthCheck()).rejects.toThrow();
 
     // The endpoint answered /health in 32 ms in production, so any budget that
     // can expire on a healthy remote node is a false-negative gate.
-    expect(captured.opts.timeout).toBeGreaterThanOrEqual(30000);
+    expect(probe.capturedOpts[0].timeout).toBeGreaterThanOrEqual(30000);
   });
 
   it('does not let the model-info read fail the service', async () => {
-    requestThatTimesOut({});
+    serveRequest({ timeout: true });
 
     await expect(new GpuTranslateBackend().fetchModelInfo()).resolves.toBeUndefined();
+  });
+
+  // A /health answer that is not 2xx: `healthCheck` reads only `statusCode`
+  // and drains the response before rejecting.
+  const servingStatus = (statusCode) => serveRequest({ statusCode, body: null });
+
+  it.each([500, 503, 404])('rejects on health status %d — an unready service fails the gate', async (status) => {
+    const probe = servingStatus(status);
+
+    await expect(new GpuTranslateBackend().healthCheck()).rejects.toThrow(new RegExp(`status ${status}`));
+    expect(probe.responses[0].resume).toHaveBeenCalled();
+  });
+
+  it('keeps init from marking a 503-serving vLLM as initialized', async () => {
+    servingStatus(503);
+    const backend = new GpuTranslateBackend();
+
+    await expect(backend.init()).rejects.toThrow(/unhealthy/);
+
+    expect(backend.initialized).toBe(false);
+    expect(backend.healthCheckPassed).toBe(false);
   });
 
   it('does not treat the in-cluster worker as a configured GPU API', () => {
@@ -506,36 +548,6 @@ describe('GpuTranslateBackend endpoint addressing', () => {
   // Where the request goes and what it carries: the bearer token, and the
   // endpoint path prefix that a remote GPU API is addressed through.
   let savedEnv;
-
-  // A response that ends on its own: `healthCheck` reads only `statusCode`,
-  // the other two read data and wait for 'end'.
-  const responding = (statusCode, chunks = []) => {
-    const res = new EventEmitter();
-    res.statusCode = statusCode;
-    res.setEncoding = () => {};
-    res.end = () =>
-      process.nextTick(() => {
-        chunks.forEach((c) => res.emit('data', c));
-        res.emit('end');
-      });
-    return res;
-  };
-
-  const captures = (sink) => (opts, cb) => {
-    sink.opts = opts;
-    const req = new EventEmitter();
-    req.write = () => {};
-    req.setTimeout = () => {};
-    req.destroy = jest.fn();
-    req.end = () => {
-      const res = sink.res();
-      cb(res);
-      // `healthCheck` reads only `statusCode` and returns; the other two read
-      // 'data' and wait for 'end', so the response has to finish itself.
-      if (typeof res.end === 'function') res.end();
-    };
-    return req;
-  };
 
   // `VLLM_API_KEY` is read once at module load, so a backend with a key needs
   // a fresh module rather than a mutated instance.
@@ -596,67 +608,63 @@ describe('GpuTranslateBackend endpoint addressing', () => {
     const REMOTE = 'https://gpu-node.example.com/translation';
 
     it.each([
-      ['health check', (b) => b.healthCheck(), '/health', []],
-      ['model info', (b) => b.fetchModelInfo(), '/v1/models', []],
+      ['health check', (b) => b.healthCheck(), '/health', null],
+      ['model info', (b) => b.fetchModelInfo(), '/v1/models', null],
       [
         'chat completion',
         (b) => b.callVllmService({ messages: [] }),
         '/v1/chat/completions',
-        [JSON.stringify({ choices: [{ message: { content: 'traduit' } }] })]
+        { choices: [{ message: { content: 'traduit' } }] }
       ]
     ])('prefixes the %s path with the endpoint path', async (_label, invoke, suffix, body) => {
       process.env.VLLM_TRANSLATION_ENDPOINT = REMOTE;
-      const sink = { res: () => responding(200, body) };
-      https.request.mockImplementation(captures(sink));
+      const probe = serveRequest({ client: https, body });
 
       const backend = new GpuTranslateBackend();
       backend.initialized = true;
       await invoke(backend);
 
-      expect(sink.opts.path).toBe(`/translation${suffix}`);
+      expect(probe.capturedOpts[0].path).toBe(`/translation${suffix}`);
     });
 
     it('drops a trailing slash so the prefix does not double up', async () => {
       process.env.VLLM_TRANSLATION_ENDPOINT = `${REMOTE}/`;
-      const sink = { res: () => responding(200, []) };
-      https.request.mockImplementation(captures(sink));
+      const probe = serveRequest({ client: https });
 
       await new GpuTranslateBackend().healthCheck();
 
-      expect(sink.opts.path).toBe('/translation/health');
+      expect(probe.capturedOpts[0].path).toBe('/translation/health');
     });
 
     it('sends a remote https endpoint to the default port', async () => {
       process.env.VLLM_TRANSLATION_ENDPOINT = REMOTE;
-      const sink = { res: () => responding(200, []) };
-      https.request.mockImplementation(captures(sink));
+      const probe = serveRequest({ client: https });
 
       await new GpuTranslateBackend().healthCheck();
 
-      expect(sink.opts.hostname).toBe('gpu-node.example.com');
-      expect(sink.opts.port).toBe(443);
+      expect(probe.capturedOpts[0].hostname).toBe('gpu-node.example.com');
+      expect(probe.capturedOpts[0].port).toBe(443);
     });
 
     it('authenticates the startup probe itself, not only the helper', async () => {
       // The probe is the boot gate for a remote HTTPS GPU node, which rejects
       // an unauthenticated request. A token applied everywhere except here
       // would let boot succeed against a node every later call is refused by.
-      const sink = { res: () => responding(200, []) };
-      https.request.mockImplementation(captures(sink));
+      const probe = serveRequest({ client: https });
       const backend = backendWithKey();
       backend.endpoint = REMOTE;
 
       await backend.healthCheck();
 
-      expect(sink.opts.headers.Authorization).toBe('Bearer test-key-123');
-      expect(sink.opts.method).toBe('GET');
+      expect(probe.capturedOpts[0].headers.Authorization).toBe('Bearer test-key-123');
+      expect(probe.capturedOpts[0].method).toBe('GET');
     });
 
     it('carries the bearer token on a real request, not just on the helper', async () => {
-      const sink = {
-        res: () => responding(200, [JSON.stringify({ choices: [{ message: { content: 'traduit' } }] })])
-      };
-      https.request.mockImplementation(captures(sink));
+      const probe = serveRequest({
+        client: https,
+        body: { choices: [{ message: { content: 'traduit' } }] }
+      });
       process.env.VLLM_TRANSLATION_ENDPOINT = REMOTE;
 
       const backend = backendWithKey();
@@ -664,8 +672,8 @@ describe('GpuTranslateBackend endpoint addressing', () => {
       backend.endpoint = REMOTE;
 
       expect(await backend.callVllmService({ messages: [{ role: 'user', content: 'hello' }] })).toBe('traduit');
-      expect(sink.opts.headers.Authorization).toBe('Bearer test-key-123');
-      expect(sink.opts.method).toBe('POST');
+      expect(probe.capturedOpts[0].headers.Authorization).toBe('Bearer test-key-123');
+      expect(probe.capturedOpts[0].method).toBe('POST');
     });
   });
 
@@ -748,5 +756,230 @@ describe('GpuTranslateBackend endpoint addressing', () => {
       expect(JSON.stringify(req.messages)).not.toContain('verbatim');
       expect(JSON.stringify(req.messages)).toContain('Hello world');
     });
+  });
+});
+
+describe('GpuTranslateBackend usage-returning entry point and per-call options (story 2.10)', () => {
+  // The agentic leg's surface: usage returned-or-estimated, the private 30s
+  // timeout overridable, the request abortable. The legacy `translate` and
+  // the option-less `callVllmService` keep their deployed behavior.
+  let backend;
+
+  beforeAll(() => {
+    backend = new GpuTranslateBackend();
+    backend.initialized = true;
+  });
+  afterEach(() => jest.clearAllMocks());
+
+  it('returns the endpoint-served usage verbatim', async () => {
+    serveRequest({
+      body: {
+        choices: [{ finish_reason: 'stop', message: { content: 'Hola' } }],
+        usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 }
+      }
+    });
+    const r = await backend.translateWithUsage(['Hello'], 'en', 'es');
+    expect(r.translations).toEqual(['Hola']);
+    expect(r.usage).toEqual({ prompt_tokens: 7, completion_tokens: 3 });
+    expect(r.estimated).toBe(false);
+  });
+
+  it('estimates chars/4, flagged estimated, when the response carries no usage', async () => {
+    const probe = serveHola();
+    const r = await backend.translateWithUsage(['Hello'], 'en', 'es');
+    expect(r.estimated).toBe(true);
+    expect(r.usage).toEqual({
+      prompt_tokens: Math.ceil(JSON.stringify(probe.writtenBodies[0].messages).length / 4),
+      completion_tokens: Math.ceil('Hola'.length / 4)
+    });
+  });
+
+  it('caps the output budget at options.maxTokens on top of the window math', async () => {
+    const probe = serveHola();
+    await backend.translateWithUsage(['Hello world'], 'en', 'es', { maxTokens: 40 });
+    // A request the window math would have budgeted far above 40 comes out
+    // capped at the caller's bound.
+    expect(probe.writtenBodies[0].max_tokens).toBe(40);
+  });
+
+  it('overrides the request timeout with options.timeoutMs', async () => {
+    const probe = serveHola();
+    await backend.translateWithUsage(['Hello'], 'en', 'es', { timeoutMs: 4321 });
+    expect(probe.capturedOpts[0].timeout).toBe(4321);
+  });
+
+  it('shrinks the timeout across texts so a later one cannot start past the deadline', async () => {
+    const probe = serveHola();
+    // A 50ms budget with two texts: after the first call the elapsed time is
+    // subtracted before the second request is built. The wall clock advances
+    // a readable step on EVERY Date.now read, so the shrink is discriminable
+    // even when the two requests are built inside one real millisecond — the
+    // second timeout is STRICTLY smaller than the first, and a production
+    // that skipped the elapsed subtraction would build two equal timeouts
+    // and turn this red.
+    const realNow = Date.now.bind(Date);
+    let reads = 0;
+    const dateSpy = jest.spyOn(Date, 'now').mockImplementation(() => {
+      reads += 1;
+      return realNow() + reads * 10;
+    });
+    await backend.translateWithUsage(['Hello', 'world'], 'en', 'es', { timeoutMs: 50 });
+    dateSpy.mockRestore();
+    expect(probe.capturedOpts).toHaveLength(2);
+    expect(probe.capturedOpts[0].timeout).toBeLessThanOrEqual(50);
+    expect(probe.capturedOpts[1].timeout).toBeLessThanOrEqual(probe.capturedOpts[0].timeout);
+    expect(probe.capturedOpts[1].timeout).toBeLessThan(probe.capturedOpts[0].timeout);
+    expect(probe.capturedOpts[1].timeout).toBeGreaterThan(0);
+  });
+
+  it('refuses to start a call past the deadline the caller set', async () => {
+    const realNow = Date.now.bind(Date);
+    const dateSpy = jest.spyOn(Date, 'now').mockReturnValueOnce(realNow()).mockReturnValueOnce(realNow());
+    // Third read (the per-text deadline check) jumps far ahead: the second
+    // text never starts.
+    dateSpy.mockReturnValue(realNow() + 60000);
+    serveHola();
+    await expect(backend.translateWithUsage(['Hello', 'world'], 'en', 'es', { timeoutMs: 50 })).rejects.toThrow(
+      /request timeout/
+    );
+    dateSpy.mockRestore();
+  });
+
+  it('destroys the in-flight request when the caller aborts mid-call', async () => {
+    const controller = new AbortController();
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.setEncoding = () => {};
+    let capturedReq = null;
+    http.request.mockImplementation((opts, cb) => {
+      const req = new EventEmitter();
+      capturedReq = req;
+      req.write = () => {};
+      req.end = () => process.nextTick(() => controller.abort());
+      req.setTimeout = () => {};
+      req.destroy = jest.fn((err) => {
+        if (err) req.emit('error', err);
+      });
+      process.nextTick(() => {
+        cb(res);
+        // The response never completes: the abort destroys the socket first.
+      });
+      return req;
+    });
+    await expect(backend.translateWithUsage(['Hello'], 'en', 'es', { signal: controller.signal })).rejects.toThrow(
+      /aborted|failed/
+    );
+    expect(capturedReq.destroy).toHaveBeenCalled();
+  });
+
+  it('rejects immediately, without a request, on an already-aborted signal', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const probe = serveHola();
+    await expect(backend.translateWithUsage(['Hello'], 'en', 'es', { signal: controller.signal })).rejects.toThrow(
+      /aborted/
+    );
+    expect(probe.capturedOpts).toHaveLength(0);
+  });
+
+  it('skips empty texts without a call, like translate', async () => {
+    const probe = serveHola();
+    const r = await backend.translateWithUsage(['', 'Hello', '   '], 'en', 'es');
+    expect(r.translations).toEqual(['', 'Hola', '']);
+    expect(probe.writtenBodies).toHaveLength(1);
+  });
+
+  it('answers an empty array with no usage and no estimate', async () => {
+    const probe = serveHola();
+    const r = await backend.translateWithUsage([], 'en', 'es');
+    expect(r).toEqual({ translations: [], usage: null, estimated: false });
+    expect(probe.capturedOpts).toHaveLength(0);
+  });
+
+  it('answers an input of only empty texts with usage null — no-call is not zero-usage', async () => {
+    const probe = serveHola();
+    const r = await backend.translateWithUsage(['', '   '], 'en', 'es');
+    expect(r.translations).toEqual(['', '']);
+    expect(r.usage).toBeNull();
+    expect(r.estimated).toBe(false);
+    expect(probe.capturedOpts).toHaveLength(0);
+  });
+
+  it('treats a non-finite timeoutMs as not provided (the 30s default)', async () => {
+    const probeNaN = serveHola();
+    await backend.translateWithUsage(['Hello'], 'en', 'es', { timeoutMs: NaN });
+    expect(probeNaN.capturedOpts[0].timeout).toBe(30000);
+
+    const probeInf = serveHola();
+    await backend.translateWithUsage(['Hello'], 'en', 'es', { timeoutMs: Infinity });
+    expect(probeInf.capturedOpts[0].timeout).toBe(30000);
+  });
+
+  it('accepts options: null on both entry points (no TypeError)', async () => {
+    const probe = serveHola();
+    await expect(
+      backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 10 }, null)
+    ).resolves.toBe('Hola');
+    await expect(backend.translateWithUsage(['Hello'], 'en', 'es', null)).resolves.toMatchObject({
+      translations: ['Hola']
+    });
+    expect(probe.capturedOpts[0].timeout).toBe(30000);
+  });
+
+  describe('legacy behavior pins', () => {
+    it('callVllmService keeps the deployed 30s timeout when called without options', async () => {
+      const probe = serveHola();
+      await backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] });
+      expect(probe.capturedOpts[0].timeout).toBe(30000);
+    });
+
+    it('translate still resolves plain strings and ignores any usage in the response', async () => {
+      serveRequest({
+        body: {
+          choices: [{ finish_reason: 'stop', message: { content: 'Hola' } }],
+          usage: { prompt_tokens: 7, completion_tokens: 3 }
+        }
+      });
+      const out = await backend.translate(['Hello'], 'en', 'es');
+      expect(out).toEqual(['Hola']);
+    });
+  });
+});
+
+describe('GpuTranslateBackend translate — the deadline abort (#2878)', () => {
+  // The service's deadline race hands its own AbortSignal down with the
+  // texts. The legacy translate() used to drop it: an abort then destroyed
+  // nothing, and the sequential per-text loop kept issuing vLLM calls for
+  // minutes after the caller was refused.
+  let backend;
+  beforeAll(() => {
+    backend = new GpuTranslateBackend();
+    backend.initialized = true;
+  });
+  afterEach(() => jest.clearAllMocks());
+
+  it('threads the signal down to callVllmService for every text', async () => {
+    const spy = jest.spyOn(backend, 'callVllmService').mockResolvedValue('Hola');
+    const controller = new AbortController();
+
+    await backend.translate(['a', 'b'], 'en', 'es', { signal: controller.signal });
+
+    expect(spy).toHaveBeenCalledTimes(2);
+    for (const call of spy.mock.calls) {
+      expect(call[1]).toEqual({ signal: controller.signal });
+    }
+    spy.mockRestore();
+  });
+
+  it('ends the loop on an aborted signal — no further text starts', async () => {
+    // An already-aborted signal makes _postChatCompletion refuse before any
+    // request: the first text throws, and the loop must end there instead
+    // of issuing calls for the remaining texts.
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(backend.translate(['a', 'b', 'c'], 'en', 'es', { signal: controller.signal })).rejects.toThrow(
+      /aborted/i
+    );
   });
 });

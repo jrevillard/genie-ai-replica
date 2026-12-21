@@ -163,6 +163,10 @@ test('DRAIN_CLAIM_RESET is the ONE static identity through the domain and the fa
   expect(svc.DRAIN_CLAIM_RESET).toEqual({
     next_attempt_after: null,
     worker_claimed_at: null,
+    // The lease owner goes with the claim: a requeued row is unowned, so the
+    // lane that held it before the requeue cannot release it afterwards (its
+    // token must not match anything).
+    worker_claimed_by: null,
     ingest_attempts: 0,
     reindex_retry: 0,
     last_error: null

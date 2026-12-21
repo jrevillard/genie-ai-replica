@@ -6,7 +6,7 @@ section: "architecture"
 mode: explanation
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-14
 ---
 
 # Trust Boundaries & Security Architecture
@@ -78,7 +78,20 @@ GET <KEYCLOAK_URL>/realms/<REALM>/protocol/openid-connect/certs
 → { "keys": [ { "kid": "...", "kty": "RSA", "n": "...", "e": "..." }, ... ] }
 ```
 
-Cache policy:
+The deployment runs **three validator implementations** for the server Bearer path, and each carries its own cache policy. They share the skeleton — a cache miss fetches the JWKS, the cache TTL is 5 minutes, concurrent misses coalesce into one fetch, a token naming an unknown `kid` forces a bounded refetch (rotation recovery), and a fetch failure never wipes a cached set — but the numbers and the failure verdicts differ. Know which validator a surface runs before changing a realm's key policy. (Surfaces that validate with their own libraries sit outside this table: the browser validates its `id_token` through `oidc-client-ts` (§3), and SSO clients such as Grafana validate realm-signed tokens with their own OIDC stack.)
+
+| | Shared verifier | Fleet validator | Agent ingress |
+|---|---|---|---|
+| **Runs on** | the backend, the document repository, the OKF server | ChatQnA | the agent service (`POST /v1/runs`) |
+| **Implementation** | `components/shared/lib/keycloak-auth-service.js` (jose's remote key set) | `genie-ai-overlay/chatqna/keycloak_token_validator.py` | `components/agent-service/auth.py` |
+| **Forced refetch on unknown `kid`, floored to** | 1 per second per issuer | 1 per 10 s | 1 per 10 s |
+| **Fetch failure with a cached set** | the request whose refresh fails answers 5xx | the cached set keeps serving; a `kid` miss during the outage answers 503 | the cached set keeps serving; a `kid` miss during the outage answers 503 |
+| **Fetch failure with a cold cache** | 503 (outage) | 503 (outage) | 503 (outage) |
+| **An unusable answer** (the realm answered with no usable key) | outage — 503 | no distinct verdict — a `kid` miss answers 401 | the key set is marked unknown — a `kid` miss answers 503 |
+| **A token that names no `kid`** | verified against ≤ 3 published candidates | rejected (401) | rejected (401) |
+
+**The shared OIDC verifier** (the backend, the document repository, the OKF server) — the cache is jose's own remote key set, one per issuer:
+
 - **Cache miss** → service fetches the JWKS over HTTPS, caches keys keyed by `kid`.
 - **Cache hit but unknown `kid`** (e.g. Keycloak rotated the signing key) → service refreshes the JWKS. The refresh is floored to one per second per issuer, so junk tokens cannot make the service hammer the realm's certificate endpoint; a rotation that lands inside that window is observed by the NEXT refresh.
 - **Cache TTL** — 5 minutes. The re-read is LAZY: it happens on the next verification after the cached set is that old, so an idle service holds its key set past the TTL and observes a rotation only when its next request arrives.
@@ -86,6 +99,19 @@ Cache policy:
 - **A broken realm** — a realm that publishes no usable signing key, or publishes the same key id twice, is reported as an outage (503), not as a rejected token.
 - **A token that names no key id** — RFC 7515 makes `kid` optional, so a token may carry none. Such a token is verified against the published candidate keys, at most three of them; the first one whose signature matches wins. When the realm publishes more candidates than that cap, the trial stops after three: a token that none of the three tried could resolve is rejected (401), and the log names the realm's key set as the reason. A token signed by one of the three tried is still accepted.
 - **A key id that is not a string** — RFC 7515 types `kid` as a string, so a token carrying a number or `null` there is malformed, not a token that names no key id. It is rejected without being resolved against the published keys: under some builds of the token library a key id that is not a string matches every published key, so resolving it would accept a token whose key binding the realm never expressed.
+
+**The fleet validator** (ChatQnA) — a process-global key list with a single-flight lock. What the table compresses:
+
+- The forced refetch is bounded to one per **10 seconds** (anchored on the last fetch of any kind, the TTL refresh included); inside that window the cached set answers and the miss stands.
+- A failed fetch sets a failure marker, and the cached keys keep serving the requests whose key they carry. While the marker stands, a `kid` miss whose forced refetch lands inside the 10-second window answers **503** — an identity-provider outage is never misread as a bad token — and so does the forced refetch itself when it runs and fails. A successful fetch clears the marker.
+- The marker carries no time window of its own: an outage that outlasts the 5-minute TTL costs one JWKS attempt **per request**.
+- An unusable ANSWER (the realm answered, but the document carries no usable key) is not a distinct shape: an empty document keeps the cached set, a document whose keys are present but unusable replaces it and re-arms the TTL — and either way a `kid` miss answers 401.
+
+**The agent ingress validator** (the agent service) — the fleet's shape (process-global cache, single-flight lock, and the same 10-second forced-refetch floor) with a hardened failure model:
+
+- A TRANSPORT failure (the realm unreachable, an HTTP error, a body that is not JSON) arms a **30-second outage window**: inside it a cold cache answers 503 without a fetch, and a cached set keeps serving whatever its age. The failed attempt also counts as a fetch, so a sustained outage costs one attempt per TTL window — never one per request. (Once an unusable answer has marked the set unreadable, the timestamp stops moving and the 30-second window is the retry bound.)
+- An unusable ANSWER (an empty document, a JSON body that carries no key list, or one whose every key fails to parse) never re-arms the TTL — the warm set keeps its true age — and marks the realm's CURRENT key set unknown. A `kid` miss against that known-unreadable set answers **503**: a stale set cannot claim the realm does not serve the key. The mark is cleared by the next successful refresh, and then the 401 is the true verdict of the set that stands.
+- The forced refetch a `kid` miss forces answers 503 when it fails.
 
 > **Verify JWKS is reachable from each service.** If a service is deployed with the wrong `KEYCLOAK_URL` (e.g. `http://keycloak:8080` instead of the public `https://.../auth`), it cannot fetch the JWKS and every request answers 503 `AUTH_SERVICE_UNAVAILABLE`.
 

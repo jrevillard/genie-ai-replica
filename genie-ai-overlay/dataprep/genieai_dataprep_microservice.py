@@ -485,11 +485,22 @@ async def ingest_file_from_repo(payload: DocRepoIngestPayload):
         # would die INSIDE the accepted task — the exact mid-drain posture the
         # gate exists to prevent, reintroduced through the sibling knob.
         if CHUNK_OVERLAP >= CHUNK_SIZE:
+            # Name the SOURCE the value came from: the request payload wins
+            # over the env (the reads above), so blaming the env knob would
+            # point an operator at a setting they never touched.
+            overlap_source = "payload.chunkOverlap" if payload.chunkOverlap is not None else "DATAPREP_CHUNK_OVERLAP"
             logger.warning(
-                f"[ ingest ] DATAPREP_CHUNK_OVERLAP={CHUNK_OVERLAP} >= the clamped chunk size {CHUNK_SIZE} "
+                f"[ ingest ] {overlap_source}={CHUNK_OVERLAP} >= the clamped chunk size {CHUNK_SIZE} "
                 f"(window ceiling {embed_ceiling}) — clamping the overlap to {max(0, CHUNK_SIZE - 1)}."
             )
             CHUNK_OVERLAP = max(0, CHUNK_SIZE - 1)
+        # The EFFECTIVE pair, post-clamp — the earlier "Resolved chunk size"
+        # line logs the configured value before the window clamp replaces it,
+        # so this is the line that states what ingest will actually run with.
+        logger.info(
+            f"[ ingest ] effective chunking: size={CHUNK_SIZE} overlap={CHUNK_OVERLAP} "
+            f"(window ceiling {embed_ceiling})."
+        )
 
         # --- Environment-specific Arango config, still pre-lock: a malformed
         # env value (int() on ARANGO_BATCH_SIZE, for one) must fail before

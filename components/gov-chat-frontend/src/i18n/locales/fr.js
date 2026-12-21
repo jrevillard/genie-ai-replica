@@ -345,7 +345,8 @@ export default {
         error: "Échec du lancement de l'analyse de sécurité",
         success: 'Analyse de sécurité terminée avec succès',
         loading: "Exécution de l'analyse de sécurité...",
-        refreshFailed: "L'analyse est terminée, mais l'actualisation des résultats a échoué"
+        refreshFailed: "L'analyse est terminée, mais l'actualisation des résultats a échoué",
+        skipped: 'Analyse de sécurité ignorée : {reason} — consultez plutôt via VL LogSQL.'
       },
       cancel: 'Annuler',
       save: 'Enregistrer les modifications'
@@ -537,6 +538,10 @@ export default {
       ingest: 'Ingérer',
       confirmIngestSelected: "Êtes-vous sûr de vouloir ingérer {'{'}count{'}'} fichier(s) sélectionné(s) ?",
       ingestQueuedSuccess: "{'{'}count{'}'} fichier(s) ont été mis en file d'attente pour ingestion.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} fichier(s) mis en file d'attente pour ingestion ; {'{'}duplicates{'}'} déjà en cours.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} fichier(s) mis en file d'attente pour ingestion sur {'{'}count{'}'} ; {'{'}duplicates{'}'} déjà en cours. Échec(s) : {'{'}detail{'}'}",
       ingestQueuedError: "Une erreur s'est produite lors du processus d'ingestion par lot.",
       ingestPartialFailure:
         "{'{'}successCount{'}'} fichier(s) ingéré(s) sur {'{'}count{'}'}. Échec(s) : {'{'}detail{'}'}",
@@ -1401,6 +1406,8 @@ export default {
       translationFallback: "Certains contenus n'ont pas pu être traduits — affichage de l'original.",
       title: 'Parcourir le dépôt',
       currentNotice: 'Affiche ce qui est indexé actuellement — pas nécessairement la version citée.',
+      versionDrift:
+        'Ce concept a été republié depuis sa citation — vous lisez la version {served}, la citation portait {requested}.',
       filter: 'Filtrer les concepts…',
       concepts: '{n} concepts',
       loading: 'Chargement de {done} sur {total}…',
@@ -1423,6 +1430,40 @@ export default {
     chatUpdated: 'Conversation mise à jour',
     savingConversation: 'Enregistrement…',
     thinking: 'Réflexion…',
+    agentActivity: {
+      working: 'Traitement en cours…',
+      stepCompleted: 'Étape terminée',
+      stepFailed: 'Étape échouée.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — terminé.',
+      namedFailed: '{operation} — échec.',
+      verificationUnavailable: 'Vérification indisponible — la réponse n’a pas pu être confrontée aux sources.',
+      verificationNotApplicable:
+        'Aucune réponse fondée sur des preuves n’a été produite — vérification non applicable.',
+      verificationTranslationScope:
+        'La vérification a porté sur la réponse dans la langue d’origine — la traduction n’a pas été vérifiée.',
+      operations: {
+        search_knowledge: {
+          running: 'Recherche dans la base de connaissances…',
+          completed: 'Base de connaissances consultée',
+          failed: 'Échec de la recherche dans la base de connaissances'
+        },
+        read_source: {
+          running: 'Lecture du document source…',
+          completed: 'Document source lu',
+          failed: 'Impossible de lire le document source'
+        }
+      }
+    },
+    agentPause: {
+      title: 'Votre décision est requise',
+      approve: 'Approuver',
+      decline: 'Refuser',
+      decisionFailed: 'La décision n’a pas pu être transmise. Veuillez réessayer.',
+      decisionInProgress: 'Une décision est encore en cours d’enregistrement — réessayez dans un instant.'
+    },
     newChatTitle: 'Commencer une nouvelle discussion',
     exportChat: 'Exporter la discussion',
     exportFilename: 'Nom du fichier',
@@ -1576,6 +1617,7 @@ export default {
       viewError: "Impossible de charger le fichier pour l'affichage.",
       ingestSuccess: "Le fichier a été mis en file d'attente pour ingestion avec succès.",
       ingestError: "Échec du démarrage du processus d'ingestion.",
+      ingestAlreadyRunning: "Ce fichier est déjà en cours d'ingestion.",
       retractSuccess: 'Le fichier a été rétracté avec succès.',
       retractError: 'Échec de la rétractation du fichier.',
       deleteSuccess: 'Fichier supprimé avec succès.',
@@ -1596,6 +1638,8 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Arrêter le crawl',
+      killCrawl:
+        "Voulez-vous vraiment arrêter cette tâche d'exploration ? Des données partielles peuvent être enregistrées.",
       ingest: 'Êtes-vous sûr de vouloir ingérer ce fichier ? Cela lancera le pipeline de traitement des données.',
       retract: 'Êtes-vous sûr de vouloir rétracter ce fichier ?',
       delete: 'Êtes-vous sûr de vouloir supprimer définitivement ce fichier ? Cette action est irréversible.',
@@ -1814,7 +1858,16 @@ export default {
       runCancelled: "Exécution annulée par l'utilisateur",
       runStillExecuting: "L'exécution se poursuit sur le serveur.",
       generationStillServerSide: 'La génération se poursuit côté serveur.',
-      explainStillRunningShort: "L'explication est encore en cours — rouvrez le Lab plus tard ; rien n'a été perdu."
+      explainStillRunningShort: "L'explication est encore en cours — rouvrez le Lab plus tard ; rien n'a été perdu.",
+      dedupNoJobId: "Le scan n'a pas démarré — le serveur a accepté la requête mais n'a renvoyé aucune tâche à suivre.",
+      dedupFailed: 'Le scan de doublons a échoué.',
+      dedupJobVanished: 'La tâche de déduplication a disparu avant de répondre.',
+      dedupStillRunning: "L'analyse se poursuit sur le serveur — rouvrez le Studio plus tard pour voir son résultat.",
+      dedupJobNotVisible: "La tâche d'analyse n'est jamais devenue visible — réessayez.",
+      fetchReposFailed: 'La récupération des dépôts a échoué.',
+      fetchConceptsFailed: 'La récupération des concepts a échoué.',
+      dedupPruneFailed: 'La suppression des doublons a échoué.',
+      topicLinkStartFailed: "Le démarrage de l'interliage a échoué."
     },
     models: {
       title: 'Configurations de modèle',
@@ -2021,6 +2074,10 @@ export default {
       dupRepo: 'Ce nom de dépôt existe déjà — choisissez-en un autre.',
       failed: "L'import n'a pas pu être lancé. Vérifiez les documents et réessayez."
     },
+    publish: {
+      piiScanError:
+        "Le scanner est injoignable — la publication reste bloquée (échec fermé) jusqu'à ce qu'une analyse réussisse."
+    },
     editor: {
       resizeMeta: 'Faites glisser pour redimensionner le panneau de métadonnées',
       resizeTip: 'Glisser pour redimensionner — double-clic pour réinitialiser',
@@ -2093,6 +2150,8 @@ export default {
         sheetApplyCoversAll: '« Appliquer les corrections » les couvre tous.',
         sheetShowMore: 'Afficher plus',
         sheetFilter: 'Filtrer par id de concept',
+        staleAfterTip:
+          "stale_after est la date de fraîcheur et doit être écrite AAAA-MM-JJ. Les valeurs dans un autre format de date sont normalisées lors de l'application ; celles qui ne sont pas des dates sont effacées. Rien d'autre dans la page ne change.",
         applySummary: '{n} correction(s) appliquée(s).',
         applyFailed:
           '{n} correction(s) appliquée(s) — {f} concept(s) en ÉCHEC. Cliquez « Appliquer les corrections » pour réessayer.',
@@ -2120,6 +2179,8 @@ export default {
         scanning: 'Analyse du dépôt à la recherche de doublons…',
         empty: 'Aucun groupe de doublons trouvé.',
         partial: "L'analyse de similarité a atteint sa limite de comparaisons — ces groupes peuvent être partiels.",
+        loadPartial:
+          "L'analyse des doublons n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
         exact: 'Doublon exact',
         near: 'Doublon proche',
         keeper: 'Conservé',
@@ -2886,6 +2947,8 @@ export default {
         clonePh: 'Sélectionnez le dépôt à cloner',
         cloning: 'Clonage des sujets dans ce dépôt…',
         cloneNeed: "Choisissez d'abord le dépôt à cloner.",
+        cloneTip:
+          "Le clonage copie les sujets ET leurs étiquettes dans votre nouveau dépôt — rien n'est ingéré ; le clone est un brouillon normal que vous pouvez modifier librement. Seuls les dépôts qui ne servent pas encore peuvent être clonés.",
         cloneBusy:
           'Le dépôt précédent est encore en cours de suppression — revenez en arrière, puis continuez dans un instant.',
         cloneFailed: 'Le clonage a échoué — réessayez.'
@@ -3040,6 +3103,8 @@ export default {
         topicsOk: 'Sujets examinés',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Étiquettes de frontmatter non approuvées — le LLM peut les rédiger dans Curate, puis les approuver avant la publication.',
         noTopics: 'Aucun sujet pour le moment — revenez à la curation pour les produire ou les rédiger.',
         frozen:
           "Ce dépôt est en service — un résumé en lecture seule ici. Ouvrez l'éditeur pour gérer les versions ou le retirer.",
@@ -3168,6 +3233,8 @@ export default {
     },
     validation: {
       healthAria: 'Santé : {pct} pour cent, {n} problème(s)',
+      healthAriaPartial: 'Santé : {pct} pour cent, {n} problème(s) — {clause}',
+      healthPartial: 'Santé : non établie — {clause}',
       frozen:
         'Contenu figé à la version {v} — aperçu en lecture seule. Exécutez retract sur la version serving pour apporter des modifications.',
       none: 'Aucun',
@@ -3179,6 +3246,12 @@ export default {
         ok: 'Tout est correct. Rien à corriger.'
       },
       summary: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s)',
+      summaryPartial: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s) — {clause}',
+      summaryIndexFailed: " · {n} page(s) n'ont pas pu être indexée(s)",
+      partialCauseNearDup: "l'analyse des doublons proches a été partielle, des doublons proches peuvent donc manquer",
+      partialCauseLoad:
+        "le rapport n'a lu que certaines lignes du dépôt, les comptes ne portent donc que sur ces lignes",
+      partialClauseBoth: '{load} ; {nearDup}',
       formatter: {
         notReady: "L'outil de formatage arrive dans la Story 4.2b."
       },
@@ -3186,8 +3259,15 @@ export default {
         notReady: 'La validation sera raccordée dans une story ultérieure.'
       },
       piiTitle: 'Données personnelles — vérifiez chaque concept signalé',
-      loading: 'Checking the repository…',
+      loading: 'Vérification du référentiel…',
       loadFailed: 'Impossible de charger le rapport de validation.',
+      loadPartial:
+        "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
+      loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}.',
+      loadCauseRowsMissing:
+        "Certaines lignes éligibles n'ont jamais été lues — une ligne apparue pendant l'exécution du rapport sera couverte par un rapport ultérieur, mais une ligne dont l'identifiant de concept manque reste non couverte jusqu'à ce qu'il lui en soit attribué un.",
+      loadCauseDuplicateIds:
+        'Le dépôt contient plus de lignes que la lecture en a parcouru — deux lignes partagent le même identifiant de concept, et seul un curateur peut supprimer le doublon.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
@@ -3254,7 +3334,7 @@ export default {
       wireCreated: 'Page Sources créée et {n} page(s) liée(s).',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Chargement du contenu de la page…',
         truncated: "Premiers {n} caractères — ouvrez l'éditeur pour la page complète."
       },
       tip: {
@@ -3267,7 +3347,8 @@ export default {
         citation:
           "Les pages citent des documents dans leurs métadonnées mais rien ne les lie à la page Sources — les citations n'atteignent donc jamais le graphe et ne peuvent être parcourues ni citées au moment de la réponse. Correction : un seul clic relie toutes les pages citantes.",
         index_failed:
-          "La page a été importée mais la construction de son index de recherche a échoué — elle ne peut pas être récupérée tant qu'elle ne s'est pas ré-indexée. Enregistrer la page dans l'éditeur relance la construction."
+          "La page a été importée mais la construction de son index de recherche a échoué — elle ne peut pas être récupérée tant qu'elle ne s'est pas ré-indexée. Enregistrer la page dans l'éditeur relance la construction.",
+        list: "Voici tout ce qui affaiblirait les réponses une fois le dépôt en service : un frontmatter qui ne respecte pas la spécification, des pages vers lesquelles aucune autre page ne pointe (la récupération par graphe ne peut pas les relier), des pages quasi identiques (la recherche renvoie le même contenu à répétition), des citations non liées (elles n'atteignent jamais le graphe) et des pages dont la construction de l'index a échoué. Chaque ligne dit ce qui ne va pas et comment le corriger."
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3311,6 +3392,10 @@ export default {
       descFallback:
         'Des données personnelles ont été détectées ici (RGPD Art. 4(1) — se rapportant à une personne identifiable).',
       scanError: 'Analyse non disponible',
+      voidLegacy:
+        "Un précédent « Tout accepter » est antérieur à l'ancrage du contenu et ne supprime plus rien — ses détections sont signalées à nouveau ci-dessous. Ré-acceptez pour le rendre durable.",
+      voidEdited:
+        'Le contenu a changé depuis le « Tout accepter » global — cette acceptation ne correspond plus. Ré-acceptez pour la rendre durable.',
       type: {
         PERSON: 'Nom de personne',
         LOCATION: 'Lieu',
@@ -3420,6 +3505,16 @@ export default {
       suggestCoverage:
         'Dérivé de {sampled} concepts sur {total}, répartis sur {labels} étiquettes de la hiérarchie de connaissances.',
       suggestFailed: 'Suggest failed.',
+      suggestValidationSkipped: '{count} tags ignorés',
+      suggestValidationReasonTruncated: 'extrait tronqué',
+      suggestValidationReasonBudget: 'budget temps de validation épuisé',
+      suggestValidationReasonPartial: 'réponse incomplète',
+      suggestValidationReasonParse: 'réponse illisible',
+      suggestValidationReasonError: 'erreur de validation',
+      suggestValidationReasonWindowTooSmall: 'fenêtre du modèle trop petite pour l’échantillon',
+      suggestValidationReasonWindowUnknown: 'fenêtre de contexte du modèle inconnue',
+      suggestValidationIssues:
+        "La validation a signalé des problèmes dans les tags suggérés — vérifiez-les avant d'enregistrer.",
       suggestedTag: 'Suggestion du LLM — retirez-la pour ignorer.',
       removeTag: 'Remove tag',
       fieldEmpty: '—',
@@ -3816,6 +3911,7 @@ export default {
         addTag: 'Ajouter aux tags interdits',
         suggestNone:
           "Aucun tag interdit n'a été suggéré — vérifiez manuellement la requête par rapport au périmètre déclaré.",
+        explainNone: "L'explication a tourné et n'a proposé aucune étiquette interdite pour cette requête.",
         added: 'Ajouté aux tags interdits — reconstruisez la tête pour les appliquer.',
         rebuildRerun: 'Reconstruire la tête et relancer',
         savingTag: 'Enregistrement du tag interdit…',
@@ -3995,6 +4091,7 @@ export default {
         deleteCancel: 'Annuler',
         unnamedFallback: 'suite sans nom',
         bindingOpen: 'Créée pour le déploiement — aucun contexte d’évaluation',
+        batchEmpty: "L'explication a tourné et n'a renvoyé aucun conseil pour cette exécution de suite.",
         binding: 'Mesurée sur « {name} » (v{version} · {repos} dépôts)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4024,6 +4121,8 @@ export default {
           'La suite tarde anormalement — elle apparaîtra peut-être dans les suites enregistrées ; vérifiez dans une minute.',
         probe: 'Échec du test du corpus',
         suiteDelete: 'Impossible de supprimer la suite',
+        runTimeout:
+          "L'exécution prend anormalement longtemps — elle continue côté serveur et apparaîtra dans l'historique des exécutions ; rouvrez cette suite dans une minute.",
         noFrontmatter:
           "Ce dépôt n'a pas encore de tags de tête — créez des tags dans le panneau Frontmatter (ou utilisez Suggérer des tags), puis générez une suite."
       },
@@ -4057,7 +4156,8 @@ export default {
           'Retournements fondés sur le corpus — le corpus répond à ces « négatifs » : retournez-les en positifs',
         flipToPositive: 'Rendre positif',
         ungroundedNote:
-          '{n} négatif(s) en échec sans ancrage dans le corpus ni levier de tag sûr — le dépôt concurrent doit les remporter.'
+          '{n} négatif(s) en échec sans ancrage dans le corpus ni levier de tag sûr — le dépôt concurrent doit les remporter.',
+        none: "L'advisor a tourné et n'a recommandé aucun changement d'étiquette pour les exécutions récentes."
       },
       probe: {
         answerable: 'répondable',

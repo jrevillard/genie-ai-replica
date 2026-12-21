@@ -12,6 +12,12 @@ const { reactive } = require('vue');
 const { createAuthenticatedState } = require('../fixtures/store-state');
 // The real en locale — the wording the notification must end up showing.
 const enChatbot = require('../../i18n/locales/en.js').default.chatbot;
+const { realI18nMock } = require('../helpers/realI18n');
+const { installFrameStub, runFrames, restoreFrameStub } = require('../helpers/rafFrameStub');
+// The REAL primitive definition — the stub the file mounts under is created
+// FOR this definition, so findAllComponents(DsButton) locates the stub
+// instances and their props without un-stubbing anything.
+const DsButton = require('../../components/ds/Button.vue').default;
 
 // ---------------------------------------------------------------------------
 // Service mocks (closure-based refs for per-test control)
@@ -25,9 +31,11 @@ const mockSubmitQueryStream = jest.fn((_queryData, callbacks) => {
   capturedCallbacks = callbacks;
   return { abort: jest.fn(), signal: {} };
 });
+const mockSubmitDecisionStream = jest.fn(() => ({ abort: jest.fn(), signal: {} }));
 
 jest.mock('../../services/chatbotService', () => ({
   submitQueryStream: mockSubmitQueryStream,
+  submitDecisionStream: mockSubmitDecisionStream,
   submitFeedback: jest.fn().mockResolvedValue({}),
   submitQuery: jest.fn().mockResolvedValue({}),
   updateQueryResponseTime: jest.fn().mockResolvedValue({}),
@@ -38,6 +46,7 @@ jest.mock('../../services/chatHistoryService', () => ({
   getConversation: jest.fn().mockResolvedValue({ messages: [] }),
   createConversation: jest.fn().mockResolvedValue({ _key: 'new-conv' }),
   addMessage: jest.fn().mockResolvedValue({}),
+  deleteMessage: jest.fn().mockResolvedValue({}),
   updateConversation: jest.fn().mockResolvedValue({}),
   deleteConversation: jest.fn().mockResolvedValue({})
 }));
@@ -92,6 +101,7 @@ jest.mock('../../utils/document-opener', () => ({
   openOkfConcept: jest.fn(),
   openOkfSource: jest.fn(),
   openRepositoryDocument: jest.fn(),
+  resolveOkfRepoId: jest.fn(),
   fetchOkfConcept: (...a) => mockHopFetch(...a)
 }));
 
@@ -166,13 +176,15 @@ jest.mock('@lucide/vue', () => ({
   Plus: { template: '<svg />' },
   Save: { template: '<svg />' },
   FileText: { template: '<svg />' },
-  Library: { template: '<svg />' }
+  Library: { template: '<svg />' },
+  Info: { template: '<svg />' }
 }));
 
 // ---------------------------------------------------------------------------
 // Component import (after mocks)
 // ---------------------------------------------------------------------------
 const ChatBotComponent = require('../../components/ChatBotComponent.vue').default;
+const { SIDEBAR_DEFAULTS } = require('../../composables/sidebarLayout.js');
 const statusModule = require('../../store/modules/status.js').default;
 const conversationModule = require('../../store/modules/conversation.js').default;
 const okfModule = require('../../store/modules/okf.js').default;
@@ -269,7 +281,20 @@ function chatbotStubs() {
   };
 }
 
-function createChatBotWrapper(storeOverrides = {}, { rehydrate = false, renderStubDefaultSlot = false } = {}) {
+// Seeds a saved conversation whose only turn failed: the retry tests'
+// shared setup (the saved question + failed answer with their server keys).
+function seedSavedFailedPair(vm) {
+  vm.$store.commit('conversation/setConversationId', 'conv-1');
+  vm.$store.commit('conversation/setMessages', [
+    { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+    { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+  ]);
+}
+
+function createChatBotWrapper(
+  storeOverrides = {},
+  { rehydrate = false, renderStubDefaultSlot = false, t = null, extraStubs = {} } = {}
+) {
   const store = createChatBotStore(storeOverrides);
   if (rehydrate) rehydrateConversation(store.state.conversation);
   return mount(ChatBotComponent, {
@@ -280,12 +305,16 @@ function createChatBotWrapper(storeOverrides = {}, { rehydrate = false, renderSt
       // asks for the slot.
       renderStubDefaultSlot,
       mocks: {
-        $t: (key) => key,
+        // [t] overrides the identity $t with a catalogue-aware lookup —
+        // the label-resolution tests need keys that RESOLVE.
+        $t: t || ((key) => key),
         // Reactive, so a test can switch the locale the way the app does and
         // the component's locale watchers run.
         $i18n: reactive({ locale: 'en' })
       },
-      stubs: chatbotStubs()
+      // [extraStubs] replaces one of the shared stubs — the place for a
+      // probe that reads what the component handed a child.
+      stubs: { ...chatbotStubs(), ...extraStubs }
     }
   });
 }
@@ -312,9 +341,40 @@ function resetQuickHelpButtons() {
   });
 }
 
+// The rAF stub the #2379 resize tests use comes from the shared helper
+// (src/__tests__/helpers/rafFrameStub.js) — the same owner the
+// gatedStore.js extraction gave the fake store.
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+// A restored interrupted turn loaded through the real restore path: the
+// shared preamble the restored-retry tests drive.
+async function mountRestoredInterruptedTurn({ userContent, metadata }) {
+  const chatHistoryService = require('../../services/chatHistoryService');
+  chatHistoryService.getConversation.mockResolvedValueOnce({
+    _key: 'conv-1',
+    messages: [
+      { _key: 'm-u', sender: 'user', content: userContent },
+      {
+        _key: 'm-b',
+        sender: 'assistant',
+        content: 'partial ans',
+        queryId: 'q-9',
+        metadata: { answer_interrupted: true, ...metadata }
+      }
+    ]
+  });
+  const wrapper = createChatBotWrapper();
+  const vm = wrapper.vm;
+  await flushPromises();
+  await vm.loadExistingConversation('conv-1');
+  await flushPromises();
+  mockSubmitQueryStream.mockClear();
+  const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+  return { wrapper, vm, failedIndex };
+}
 
 describe('ChatBotComponent', () => {
   beforeEach(() => {
@@ -492,7 +552,7 @@ describe('ChatBotComponent', () => {
       await wrapper.vm.$nextTick();
 
       expect(vm.isStreaming).toBe(false);
-      expect(vm.streamingQueryId).toBe('q-1');
+      expect(vm.openConversation.streamingQueryId).toBe('q-1');
     });
   });
 
@@ -625,6 +685,39 @@ describe('ChatBotComponent', () => {
       // what the user reads), as the en locale writes it.
       expect(streamingMsg.content).toBe(enChatbot.unsupportedLanguage);
     });
+
+    it('an unsupported-language refusal names the reason and offers no Retry', async () => {
+      const wrapper = createChatBotWrapper({}, { t: realI18nMock().t });
+      const vm = wrapper.vm;
+      vm.newMessage = 'Question in a refused language';
+      await vm.sendMessage();
+      await wrapper.vm.$nextTick();
+
+      const refusal = new Error('Unsupported target language');
+      refusal.status = 400;
+      refusal.code = 'UNSUPPORTED_LANGUAGE';
+      capturedCallbacks.onError(refusal);
+      await wrapper.vm.$nextTick();
+
+      const errorRow = wrapper.find('[data-testid="answer-error"]');
+      expect(errorRow.exists()).toBe(true);
+      expect(errorRow.text()).toContain(enChatbot.unsupportedLanguage);
+      expect(wrapper.find('[data-testid="answer-retry"]').exists()).toBe(false);
+    });
+
+    it('an ordinary failed answer still offers Retry', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.newMessage = 'Question that fails';
+      await vm.sendMessage();
+      await wrapper.vm.$nextTick();
+
+      capturedCallbacks.onError(new Error('Stream failed'));
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.find('[data-testid="answer-error"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="answer-retry"]').exists()).toBe(true);
+    });
   });
 
   // -----------------------------------------------------------------------
@@ -741,6 +834,90 @@ describe('ChatBotComponent', () => {
       expect(msg.isGrounded).toBe(true);
       expect(msg.userFeedback).toBe('up');
     });
+
+    it('a restored message carries its stored key, so a retry can reach the server copy', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        messages: [{ _key: 'm-9', sender: 'user', content: 'restored q' }]
+      });
+      const wrapper = createChatBotWrapper();
+      await flushPromises();
+      await wrapper.vm.loadExistingConversation('conv-1');
+      await flushPromises();
+
+      const restored = wrapper.vm.openMessages.find((m) => m.content === 'restored q');
+      expect(restored.isSaved).toBe(true);
+      expect(restored.serverId).toBe('m-9');
+    });
+
+    it('derives the interrupted state from the persisted answer_interrupted marker (#2830)', async () => {
+      // A truncated answer persists as a COMPLETE turn whose metadata
+      // carries the backend's honesty marker. The server-history reload
+      // (sidebar selection, deep links) must derive the retry affordance
+      // from it — the same contract the live path and the sessionStorage
+      // rehydrate already follow — or the partial answer renders as a
+      // normal final bubble.
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        messages: [
+          { sender: 'user', content: 'the truncated question' },
+          { sender: 'assistant', content: 'partial ans', queryId: 'q-9', metadata: { answer_interrupted: true } },
+          { sender: 'user', content: 'a later question' },
+          { sender: 'assistant', content: 'a later answer', queryId: 'q-10', metadata: {} }
+        ]
+      });
+      const wrapper = createChatBotWrapper();
+      await flushPromises();
+      await wrapper.vm.loadExistingConversation('conv-1');
+      await flushPromises();
+      const byContent = (content) => wrapper.vm.openMessages.find((m) => m.content === content);
+      const truncated = byContent('partial ans');
+      expect(truncated.isError).toBe(true);
+      expect(truncated.errorKey).toBe('chatbot.streamingError');
+      // the truncated answer's own question is marked — the retry splices both
+      expect(byContent('the truncated question').isError).toBe(true);
+      // an answer WITHOUT the marker stays untouched
+      expect(byContent('a later answer').isError).toBeFalsy();
+      expect(byContent('a later question').isError).toBeFalsy();
+    });
+
+    it('restores the answer-translation outcome: the live warning survives the reload', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        messages: [
+          { sender: 'user', content: 'q' },
+          {
+            sender: 'assistant',
+            content: 'failed answer',
+            queryId: 'q-2',
+            metadata: { translation_status: 'failed' }
+          },
+          {
+            sender: 'assistant',
+            content: 'translated answer',
+            queryId: 'q-3',
+            metadata: { translation_status: 'ok' }
+          },
+          {
+            sender: 'assistant',
+            content: 'english answer',
+            queryId: 'q-4',
+            metadata: { is_grounded: true }
+          }
+        ]
+      });
+      const wrapper = createChatBotWrapper();
+      await flushPromises();
+      await wrapper.vm.loadExistingConversation('conv-1');
+      await flushPromises();
+      const byContent = (content) => wrapper.vm.openMessages.find((m) => m.content === content);
+      // Only an attempted-and-failed translation is a warning — the key is
+      // presence-keyed ('ok' and absent are not failures).
+      expect(byContent('failed answer').translationFailed).toBe(true);
+      expect(byContent('translated answer').translationFailed).toBe(false);
+      expect(byContent('english answer').translationFailed).toBe(false);
+      wrapper.unmount();
+    });
   });
 
   // #1817 — the restore rebuilds the citations the live path had: per-message
@@ -823,6 +1000,83 @@ describe('ChatBotComponent', () => {
       const msg = wrapper.vm.openMessages.find((m) => m.sender === 'bot' && m.content === 'a');
       expect(Array.isArray(msg.sources)).toBe(true);
       expect(msg.sources.length).toBe(0);
+      expect(mockResolveRepo).not.toHaveBeenCalled();
+    });
+
+    // The restore is the rollback contract's render half: an agentic-era
+    // conversation loads through the same legacy path, the snapshot rows the
+    // backend now carries identify the okf citations directly (no dead
+    // download URL, no live re-resolution), and the agentic metadata extras
+    // ride verbatim while the render reads only the legacy fields.
+    it('an agentic-era conversation restores on the legacy path: snapshot identity, extras unread', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        files: [
+          {
+            id: 'conc_1',
+            documentName: 'conc 1',
+            url: null,
+            score: 0.9,
+            source: 'okf-concept',
+            concept_id: 'conc_1',
+            repo_id: 'repo-1',
+            bundle_version: 3
+          }
+        ],
+        messages: [
+          { sender: 'user', content: 'q' },
+          {
+            sender: 'assistant',
+            content: 'a',
+            queryId: 'q-7',
+            metadata: {
+              grounding_status: 'grounded',
+              agent_run: { run_id: 'run-9' },
+              confidence_score: 0.92,
+              is_grounded: true,
+              abstained: false,
+              source_documents: [
+                {
+                  document_id: 'conc_1',
+                  document_name: 'conc 1',
+                  url: '',
+                  source: 'okf-concept',
+                  concept_id: 'conc_1',
+                  repo_id: 'repo-1',
+                  bundle_version: 3,
+                  score: 0.9
+                }
+              ]
+            }
+          }
+        ]
+      });
+
+      const wrapper = createChatBotWrapper();
+      await flushPromises();
+      await wrapper.vm.loadExistingConversation('conv-1');
+      await flushPromises();
+
+      // The per-message citation rebuilt through the existing path,
+      // identified and URL-free.
+      const msg = wrapper.vm.openMessages.find((m) => m.sender === 'bot' && m.content === 'a');
+      expect(msg.sources.length).toBe(1);
+      expect(msg.sources[0].source).toBe('okf-concept');
+      expect(msg.sources[0].repoId).toBe('repo-1');
+      expect(msg.sources[0].url).toBe('');
+      // The render fields are the legacy ones; the agentic extras sit on the
+      // carried metadata, unread by the restore mapping.
+      expect(msg.isGrounded).toBe(true);
+      expect(msg.confidenceScore).toBe(0.92);
+      expect(msg.metadata.agent_run).toEqual({ run_id: 'run-9' });
+      expect(msg.metadata.grounding_status).toBe('grounded');
+
+      // The sidebar resolved from the snapshot identity directly: no dead
+      // doc-repo URL, and no live repo re-resolution needed.
+      const sidebarRow = wrapper.vm.relatedDocuments.find((d) => d.id === 'conc_1');
+      expect(sidebarRow.source).toBe('okf-concept');
+      expect(sidebarRow.repoId).toBe('repo-1');
+      expect(sidebarRow.url).toBe('');
       expect(mockResolveRepo).not.toHaveBeenCalled();
     });
   });
@@ -1864,6 +2118,53 @@ describe('ChatBotComponent', () => {
       expect(vm.selectedContextItems[0].service).toBe('Tomate');
     });
 
+    it('a restored transcript renders only once its scope is restored (#2990)', async () => {
+      // The Retry affordance rides the restored answer; committing the
+      // transcript before the scope wait opens a window where Retry sends
+      // an unscoped query. The transcript and its scope commit together.
+      let resolveTree;
+      const treePromise = new Promise((resolve) => {
+        resolveTree = resolve;
+      });
+      const serviceTreeService = require('../../services/serviceTreeService');
+      serviceTreeService.getAllCategories.mockReturnValue(treePromise);
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        _key: 'c1',
+        title: 'Saved chat',
+        messages: [
+          { _key: 'm-u', sender: 'user', content: 'restored q' },
+          {
+            _key: 'm-b',
+            sender: 'assistant',
+            content: 'partial',
+            queryId: 'q-1',
+            metadata: { answer_interrupted: true }
+          }
+        ],
+        tags: ['Tomato']
+      });
+
+      mockSubmitQueryStream.mockClear();
+      const restoring = vm.loadExistingConversation('c1');
+      await flushPromises();
+      expect(vm.openMessages).toHaveLength(0);
+      // The composer refuses a send during the restore wait instead of
+      // sending it unscoped into the transcript the restore will replace.
+      await vm.sendMessageFromText('too early');
+      expect(mockSubmitQueryStream).not.toHaveBeenCalled();
+
+      resolveTree([
+        { catKey: '2', name: 'Cultivos', nameEN: 'Crops', children: [{ name: 'Tomate', nameEN: 'Tomato' }] }
+      ]);
+      await restoring;
+
+      expect(vm.openMessages).toHaveLength(2);
+      expect(vm.selectedContextItems[0].serviceKey).toBe('Tomato');
+    });
+
     it('restores a Quick Help button when the config has not loaded yet', async () => {
       // The configuration is fetched asynchronously. A conversation restored
       // before the fetch resolved would find no button for its tag, fall
@@ -2022,6 +2323,667 @@ describe('ChatBotComponent', () => {
       const payload = mockSubmitQueryStream.mock.calls[0][0];
       expect(payload.context.categoryLabel).toBe('Crops');
       expect(payload.context.serviceLabels).toEqual(['Tomato']);
+    });
+
+    it("a retry re-asks with the FAILED turn's scope, not the composer's current one (#2982)", async () => {
+      const wrapper = await createChatBotWrapperAsync([
+        { catKey: '1', name: 'Alpha local', nameEN: 'Alpha' },
+        { catKey: '2', name: 'Beta local', nameEN: 'Beta' }
+      ]);
+      const vm = wrapper.vm;
+
+      // The failed turn was asked in scope 1.
+      vm.currentCategoryId = '1';
+      vm.$store.commit('conversation/setContextItems', [{ service: 'S1', serviceKey: 'Label1', category: '1' }]);
+      vm.newMessage = 'the question';
+      await vm.sendMessage();
+      capturedCallbacks.onError(new Error('boom'));
+      await vm.$nextTick();
+
+      // The composer moved on since: scope 2 is selected now.
+      vm.currentCategoryId = '2';
+      vm.$store.commit('conversation/setContextItems', [{ service: 'S2', serviceKey: 'Label2', category: '2' }]);
+
+      expect(vm.currentCategoryId).toBe('2');
+      expect(vm.getCategoryEnLabel('2')).toBe('Beta');
+      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+      expect(failedIndex).toBeGreaterThan(0);
+      await vm.retryAnswer(failedIndex);
+
+      const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
+      expect(payload.context.categoryLabel).toBe('Alpha');
+      expect(payload.context.serviceLabels).toEqual(['Label1']);
+
+      // The retry borrows the scope, it does not steal it: the composer's
+      // own selection is back afterwards.
+      expect(vm.currentCategoryId).toBe('2');
+      expect(vm.selectedContextItems.map((i) => i.serviceKey)).toEqual(['Label2']);
+    });
+
+    it("a retry of a turn with no stamped scope keeps the composer's scope", async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.serviceCategories = [{ catKey: '2', name: 'Beta local', nameEN: 'Beta' }];
+
+      // A restored transcript (no stamp on its messages).
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'restored question' },
+        { sender: 'bot', content: '', _query: 'restored question', isError: true }
+      ]);
+      vm.currentCategoryId = '2';
+      vm.$store.commit('conversation/setContextItems', [{ service: 'S2', serviceKey: 'Label2', category: '2' }]);
+
+      await vm.retryAnswer(1);
+
+      const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
+      expect(payload.context.categoryLabel).toBe('Beta');
+      expect(payload.context.serviceLabels).toEqual(['Label2']);
+    });
+
+    it('a retry of a restored interrupted turn re-asks the preceding user message content (#2990)', async () => {
+      const { wrapper, vm, failedIndex } = await mountRestoredInterruptedTurn({
+        userContent: 'the restored question',
+        metadata: {}
+      });
+      expect(failedIndex).toBeGreaterThan(0);
+      await vm.retryAnswer(failedIndex);
+
+      // The restored turn has no _query; the retry falls back to the
+      // preceding user message's content instead of sending undefined.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.userQuestion).toBe('the restored question');
+      expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot']);
+      wrapper.unmount();
+    });
+
+    it('a retry of a restored hidden-prompt turn re-asks the persisted wire query (#2990)', async () => {
+      const { wrapper, vm, failedIndex } = await mountRestoredInterruptedTurn({
+        userContent: 'Ask about births',
+        metadata: { wire_query: 'the hidden births prompt' }
+      });
+      await vm.retryAnswer(failedIndex);
+
+      // The restored answer's metadata carries the wire query; the wire
+      // gets the hidden prompt while userQuestion and the bubble show the
+      // visible text.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.text).toBe('the hidden births prompt');
+      expect(capturedQueryData.userQuestion).toBe('Ask about births');
+      expect(vm.openMessages.find((m) => m.sender === 'user').content).toBe('Ask about births');
+      // The replacement answer keeps the wire query for a later save/restore.
+      const retriedBot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
+      expect(vm.storableMetadata(retriedBot).wire_query).toBe('the hidden births prompt');
+      wrapper.unmount();
+    });
+
+    it('a hidden-prompt send persists its wire query in the saved answer metadata (#2990)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.hiddenPromptForNextMessage = 'the hidden prompt';
+      vm.hiddenPromptForText = 'visible question';
+
+      await vm.sendMessageFromText('visible question');
+
+      const bot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
+      expect(vm.storableMetadata(bot).wire_query).toBe('the hidden prompt');
+      // An ordinary send carries no _query and saves no duplicate.
+      const ordinary = { metadata: {}, _query: null };
+      expect(vm.storableMetadata(ordinary).wire_query).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it('a retry deletes the saved halves of the failed turn from the server once the replacement completes (#2983)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+
+      seedSavedFailedPair(vm);
+      const scrollSpy = jest.spyOn(vm, 'scrollToBottom');
+
+      await vm.retryAnswer(1);
+      await vm.$nextTick();
+      // A tail replacement still autoscrolls to its streaming answer.
+      expect(scrollSpy).toHaveBeenCalled();
+      // The replacement stream has not settled yet: the saved halves stay
+      // the fallback until it succeeds.
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
+      await flushPromises();
+
+      // Both saved halves are stale after the retry: a reload would
+      // otherwise bring the dead pair back beside the new answer.
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
+    it('deletes the saved halves even when the view unmounts before the replacement completes (#3000)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      seedSavedFailedPair(vm);
+
+      await vm.retryAnswer(1);
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      wrapper.unmount();
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
+    it('an onDone without queryId keeps the saved halves on the server', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      seedSavedFailedPair(vm);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onDone({});
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      const { isStorableTurn } = require('../../store/modules/conversation.js');
+      expect(vm.openMessages[0]._staleHalves).toHaveLength(2);
+      expect(vm.openMessages[1]._staleHalves).toHaveLength(2);
+      expect(vm.openMessages[1].isError).toBe(true);
+      expect(vm.openMessages[1].errorKey).toBe('chatbot.streamingError');
+      expect(vm.openMessages[0].isError).toBe(true);
+      expect(isStorableTurn(vm.openMessages[0])).toBe(false);
+      expect(isStorableTurn(vm.openMessages[1])).toBe(false);
+    });
+
+    it('a retry in a conversation-with-labels chat keeps the re-asked question in context', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setContextItems', [
+        { id: 'grow', source: 'quickHelp', serviceLabels: ['Tomato'], selected: true }
+      ]);
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'prior question', isSaved: true, serverId: 'm-u0' },
+        { sender: 'bot', content: 'prior answer', queryId: 'q-0', isSaved: true, serverId: 'm-b0' },
+        { sender: 'user', content: 'failed question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'failed question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(3);
+
+      const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
+      expect(payload.contextOption).toBe('conversation-with-context-labels');
+      expect(payload.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+      expect(payload.messages.at(-1).content).toBe('failed question');
+    });
+
+    it('retrying the first turn keeps the sidebar preview and title on its question', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'retry first question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'retry first question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+
+      expect(vm.chatPreview).toBe('retry first question');
+      expect(vm.generateChatTitle()).toBe('retry first question');
+    });
+
+    it('a paused turn creates no conversation and saves nothing', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.createConversation.mockClear();
+      mockNotificationInfo.mockClear();
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'paused question' },
+        { sender: 'bot', content: '', isStreaming: true, queryId: 'q-p' }
+      ]);
+      vm.$store.commit('conversation/agentPauseFrame', {
+        pauseId: 'p-1',
+        kind: 'approval',
+        items: [],
+        options: []
+      });
+      await vm.$nextTick();
+
+      await vm.handleSaveChat();
+
+      expect(chatHistoryService.createConversation).not.toHaveBeenCalled();
+      expect(mockNotificationInfo).toHaveBeenCalledWith(vm.translate('chatbot.nothingToSave'));
+    });
+
+    it('loading a restored interrupted conversation does not toast its failure again', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        _key: 'conv-1',
+        messages: [
+          { _key: 'm-u', sender: 'user', content: 'saved question' },
+          {
+            _key: 'm-b',
+            sender: 'assistant',
+            content: 'partial ans',
+            queryId: 'q-9',
+            metadata: { answer_interrupted: true }
+          }
+        ]
+      });
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      await flushPromises();
+      const notificationService = require('../../services/notificationService');
+      notificationService.error.mockClear();
+      const originalTranslate = vm.translate;
+      vm.translate = (key, ...args) =>
+        key === 'chatbot.streamingError' ? 'OUR_RESTORED_ERROR' : originalTranslate.call(vm, key, ...args);
+
+      await vm.loadExistingConversation('conv-1');
+      await flushPromises();
+
+      const restoredBot = vm.openMessages.find((m) => m.sender === 'bot');
+      expect(restoredBot.isError).toBe(true);
+      expect(restoredBot.errorKey).toBe('chatbot.streamingError');
+      expect(notificationService.error).not.toHaveBeenCalledWith('OUR_RESTORED_ERROR');
+    });
+
+    it('a malformed stale-halves marker does not crash a retry', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u', _staleHalves: {} },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await expect(vm.retryAnswer(1)).resolves.toBeUndefined();
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('an undecidable pause followed by done keeps the saved halves on the server', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      seedSavedFailedPair(vm);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({});
+      capturedCallbacks.onDone({ queryId: 'q-x' });
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('a retry whose replacement stream fails keeps the saved halves on the server (#3000)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+
+      seedSavedFailedPair(vm);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onError(new Error('boom'));
+      await flushPromises();
+
+      // The old saved pair is the honest fallback: nothing was deleted.
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('a later retry of the failed replacement still deletes the original saved halves (#3000)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+
+      seedSavedFailedPair(vm);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onError(new Error('boom'));
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+
+      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+      await vm.retryAnswer(failedIndex);
+      capturedCallbacks.onDone({ queryId: 'q-3' });
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
+    it('the saved halves are deleted one after the other, never concurrently', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      let resolveFirst;
+      chatHistoryService.deleteMessage
+        .mockClear()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = () => resolve({ deleted: true });
+            })
+        )
+        .mockResolvedValue({ deleted: true });
+
+      seedSavedFailedPair(vm);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
+      await flushPromises();
+
+      // The second delete waits for the first: two concurrent writers of the
+      // conversation stats document make ArangoDB abort one.
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledTimes(1);
+      // A conversation switch while the chain runs must not retarget the
+      // remaining delete: the halves belong to the conversation they were
+      // saved in.
+      vm.$store.commit('conversation/setConversationId', 'conv-2');
+      resolveFirst();
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledTimes(2);
+      expect(chatHistoryService.deleteMessage).toHaveBeenLastCalledWith('conv-1', 'm-b');
+    });
+
+    it('a retry inserts the replacement at the failed turn position (#3001)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const failedBot = {
+        sender: 'bot',
+        content: '',
+        _query: 'failed question',
+        isError: true
+      };
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'first question' },
+        { sender: 'bot', content: 'first answer', queryId: 'q-1' },
+        { sender: 'user', content: 'failed question' },
+        failedBot,
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+      const scrollSpy = jest.spyOn(vm, 'scrollToBottom');
+
+      await vm.retryAnswer(3);
+      await vm.$nextTick();
+
+      expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot', 'user', 'bot', 'user', 'bot']);
+      expect(vm.openMessages[2].content).toBe('failed question');
+      expect(vm.openMessages[3]).not.toBe(failedBot);
+      expect(vm.openMessages[4].content).toBe('later question');
+      expect(vm.openMessages[5].content).toBe('later answer');
+      // An in-place mid-transcript retry never jumps to the tail.
+      expect(scrollSpy).not.toHaveBeenCalled();
+
+      // The stream writes to the inserted placeholder, not to the later
+      // turn that stays at the tail.
+      capturedCallbacks.onChunk('new answer');
+      await vm.$nextTick();
+      expect(scrollSpy).not.toHaveBeenCalled();
+      expect(vm.openMessages[3].content).toBe('new answer');
+      expect(vm.openMessages[5].content).toBe('later answer');
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await vm.$nextTick();
+      expect(vm.openMessages[3].isStreaming).toBe(false);
+      expect(vm.openMessages[3].queryId).toBe('q-2');
+      expect(vm.$store.state.conversation.conversations.open.isStreaming).toBe(false);
+    });
+
+    it('a failed turn with assistant rows between question and marker scans back (#3001)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'restored question' },
+        { sender: 'bot', content: 'assistant row', queryId: 'q-old' },
+        { sender: 'bot', content: '', isError: true, errorKey: 'chatbot.streamingError' }
+      ]);
+
+      await vm.retryAnswer(2);
+
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.userQuestion).toBe('restored question');
+      expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot']);
+      expect(vm.openMessages[0].content).toBe('restored question');
+      expect(vm.openMessages[1].isError).toBeFalsy();
+    });
+
+    it('aborting an in-place retry interrupts its own placeholder, not the later turn', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'failed question' },
+        { sender: 'bot', content: '', _query: 'failed question', isError: true },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+
+      await vm.retryAnswer(1);
+      const replacement = vm.openMessages[1];
+      const later = vm.openMessages[3];
+      vm.$store.dispatch('conversation/abortStream');
+      await vm.$nextTick();
+
+      expect(replacement.isError).toBe(true);
+      expect(replacement.isStreaming).toBe(false);
+      expect(later.isError).toBeFalsy();
+      expect(mockNotificationError).toHaveBeenCalledWith(expect.stringContaining('streamingError'));
+    });
+
+    it('an undecidable pause on an in-place retry marks the inserted placeholder', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'failed question' },
+        { sender: 'bot', content: '', _query: 'failed question', isError: true },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({});
+      await vm.$nextTick();
+
+      expect(vm.openMessages[1].isError).toBe(true);
+      expect(vm.openMessages[3].isError).toBeFalsy();
+    });
+
+    it('a paused in-place retry completes, deletes its stale halves and clears streaming state', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'failed question', isSaved: true, serverId: 'm-u' },
+        {
+          sender: 'bot',
+          content: '',
+          _query: 'failed question',
+          isError: true,
+          isSaved: true,
+          serverId: 'm-b'
+        },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({ pauseId: 'p-1', kind: 'approval', items: [], options: [] });
+      capturedCallbacks.onDone({ queryId: 'q-p' });
+      await vm.$nextTick();
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      const { isStorableTurn } = require('../../store/modules/conversation.js');
+      expect(isStorableTurn(vm.openMessages[0])).toBe(false);
+      expect(isStorableTurn(vm.openMessages[1])).toBe(false);
+      expect(vm.openMessages.slice(2).filter(isStorableTurn)).toHaveLength(2);
+
+      vm.$store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-p',
+        pauseId: 'p-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const decisionCallbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      decisionCallbacks.onAccepted();
+      await vm.$nextTick();
+      decisionCallbacks.onChunk('resumed answer');
+      decisionCallbacks.onDone({ queryId: 'q-p-2' });
+      await vm.$nextTick();
+      await flushPromises();
+      await flushPromises();
+
+      const resumed = vm.openMessages[1];
+      expect(resumed.isError).toBeFalsy();
+      expect(resumed.content).toBe('resumed answer');
+      expect(vm.$store.state.conversation.conversations.open.isStreaming).toBe(false);
+      expect(isStorableTurn(vm.openMessages[0])).toBe(true);
+      expect(isStorableTurn(vm.openMessages[1])).toBe(true);
+      expect(vm.openMessages[0]._staleHalves).toBeUndefined();
+      expect(vm.openMessages[1]._staleHalves).toBeUndefined();
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
+    it('abandoning a paused in-place retry keeps the saved halves on the server', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        {
+          sender: 'bot',
+          content: '',
+          _query: 'saved question',
+          isError: true,
+          isSaved: true,
+          serverId: 'm-b'
+        }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({ pauseId: 'p-1', kind: 'approval', items: [], options: [] });
+      capturedCallbacks.onDone({ queryId: 'q-p' });
+      await vm.$nextTick();
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+
+      mockNotificationError.mockClear();
+      vm.$store.dispatch('conversation/abortStream');
+      await vm.$nextTick();
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      expect(mockNotificationError).not.toHaveBeenCalledWith(expect.stringContaining('streamingError'));
+      // The abandoned paused replacement is not storable beside the stale
+      // pair still on the server.
+      expect(vm.openMessages[0].isError).toBe(true);
+      expect(vm.openMessages[1].isError).toBe(true);
+    });
+
+    it('an unexpected send error restores the failed pair', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      seedSavedFailedPair(vm);
+      jest.spyOn(vm, 'sendMessageFromText').mockRejectedValueOnce(new Error('boom'));
+
+      await expect(vm.retryAnswer(1)).rejects.toThrow('boom');
+
+      expect(vm.openMessages).toHaveLength(2);
+      expect(vm.openMessages[0].content).toBe('saved question');
+    });
+
+    it('a send that throws AFTER appending keeps the new pair instead of duplicating', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      seedSavedFailedPair(vm);
+      jest.spyOn(vm, 'sendMessageFromText').mockImplementationOnce(async () => {
+        vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'new q' });
+        throw new Error('late boom');
+      });
+
+      await expect(vm.retryAnswer(1)).rejects.toThrow('late boom');
+
+      // Restoring the removed turn here would put the old pair above the
+      // new question, which the send already committed.
+      expect(vm.openMessages.map((m) => m.content)).toEqual(['new q']);
+    });
+
+    it('a retry whose borrowed scope can no longer be sent keeps the failed pair', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear();
+      vm.serviceCategories = [];
+
+      const user = {
+        sender: 'user',
+        content: 'saved q',
+        isSaved: true,
+        serverId: 'm-u',
+        // The scope the question rode is gone from the hierarchy.
+        _scope: { categoryId: 'gone', contextItems: [{ service: 'X', source: 'sidebar', category: 'gone' }] }
+      };
+      const bot = { sender: 'bot', content: '', _query: 'saved q', isError: true, isSaved: true, serverId: 'm-b' };
+      vm.$store.commit('conversation/setMessages', [user, bot]);
+
+      await vm.retryAnswer(1);
+
+      // Nothing left the transcript and nothing saved was deleted: a
+      // refused send must not take the failed question with it.
+      expect(vm.openMessages).toHaveLength(2);
+      expect(vm.openMessages[0].content).toBe('saved q');
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('a retry of unsaved halves deletes nothing from the server (#2983)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear();
+
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'live question', isSaved: false },
+        { sender: 'bot', content: '', _query: 'live question', isError: true, isSaved: false }
+      ]);
+
+      await vm.retryAnswer(1);
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      expect(mockSubmitQueryStream).toHaveBeenCalled();
+    });
+
+    it('a failed server deletion never blocks the re-ask (#2983)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockRejectedValue(new Error('offline'));
+
+      seedSavedFailedPair(vm);
+      mockSubmitQueryStream.mockClear();
+
+      await vm.retryAnswer(1);
+      // The stale pair is the honest fallback: the question still goes out.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalled();
     });
 
     it('marks a Quick Help button broken when a declared label left the hierarchy', () => {
@@ -4308,6 +5270,46 @@ describe('ChatBotComponent', () => {
   // Saving stores every turn exactly once
   // -----------------------------------------------------------------------
   describe('Conversation saving', () => {
+    it('records the server key of every saved message', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.createConversation.mockResolvedValue({ _key: 'conv-ids' });
+      chatHistoryService.addMessage.mockClear().mockResolvedValueOnce({ _key: 'm-7' });
+
+      vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'hello', isSaved: false });
+      vm.$store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: 'Hi there',
+        queryId: 'q1',
+        isSaved: false
+      });
+      vm.saveChatDialog = { visible: true, title: 'Ids', folderId: 'default' };
+      await vm.handleSaveChat();
+
+      const bot = vm.openMessages.find((m) => m.sender === 'bot' && m.content === 'Hi there');
+      expect(bot.isSaved).toBe(true);
+      expect(bot.serverId).toBe('m-7');
+    });
+
+    it('records the stored key of the first question, which createConversation posted', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.createConversation.mockResolvedValue({ _key: 'conv-init', initialMessageId: 'm-init' });
+      chatHistoryService.addMessage.mockClear();
+
+      vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'first q', isSaved: false });
+      vm.saveChatDialog = { visible: true, title: 'Init', folderId: 'default' };
+      await vm.handleSaveChat();
+
+      const first = vm.openMessages.find((m) => m.sender === 'user' && m.content === 'first q');
+      expect(first.isSaved).toBe(true);
+      expect(first.serverId).toBe('m-init');
+      // The first question rides the conversation's creation, not a second POST.
+      expect(chatHistoryService.addMessage).not.toHaveBeenCalled();
+    });
+
     it('stores a repeated user message; only the first question rides as initialMessage', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
@@ -5146,12 +6148,68 @@ describe('ChatBotComponent', () => {
       });
       await wrapper.vm.$nextTick();
 
-      const badge = wrapper.find('[data-testid="answer-source-card-0"] .file-type-badge');
+      const badge = wrapper.find('[data-testid="answer-source-card-okf-0"] .file-type-badge');
       expect(badge.exists()).toBe(true);
       expect(badge.text()).toBe('OKF');
-      expect(wrapper.find('[data-testid="answer-source-card-0"] .answer-source-card__title').text()).toBe(
+      expect(wrapper.find('[data-testid="answer-source-card-okf-0"] .answer-source-card__title').text()).toBe(
         'hadith nawawi 36'
       );
+    });
+
+    // A projected web citation is not a file: its url has no extension, so
+    // the extension fallback renders the first four characters of the url's
+    // path ("GOV/" class garbage — here the badge would read "THE"). The
+    // badge names the variant, the mirror of the OKF branch above.
+    it('badges a web citation as WEB, not as a file extension', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+
+      vm.newMessage = 'Web citation test';
+      await vm.sendMessage();
+      await wrapper.vm.$nextTick();
+
+      capturedCallbacks.onMetadata({
+        source_documents: [
+          {
+            document_id: 'https://example.gov/policy',
+            document_name: 'The policy',
+            url: 'https://example.gov/policy',
+            score: null,
+            source: 'web'
+          }
+        ]
+      });
+      await wrapper.vm.$nextTick();
+
+      const badge = wrapper.find('[data-testid="answer-source-card-web-0"] .file-type-badge');
+      expect(badge.exists()).toBe(true);
+      expect(badge.text()).toBe('WEB');
+      expect(wrapper.find('[data-testid="answer-source-card-web-0"] .answer-source-card__title').text()).toBe(
+        'The policy'
+      );
+    });
+
+    // The default kind: an ordinary document citation is neither OKF nor web,
+    // so its handle says 'file' — the branch a mutation could silently fold
+    // into one of the two named kinds.
+    it('keys an ordinary document citation as the file kind', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+
+      vm.newMessage = 'File citation test';
+      await vm.sendMessage();
+      await wrapper.vm.$nextTick();
+
+      capturedCallbacks.onMetadata({
+        source_documents: [
+          { document_id: 'doc-1', document_name: 'Test Doc', url: 'http://example.com/file.pdf', score: 0.9 }
+        ]
+      });
+      await wrapper.vm.$nextTick();
+
+      const card = wrapper.find('[data-testid="answer-source-card-file-0"]');
+      expect(card.exists()).toBe(true);
+      expect(card.find('.answer-source-card__title').text()).toBe('Test Doc');
     });
 
     it('filters duplicate source documents', async () => {
@@ -6043,7 +7101,7 @@ describe('Quick Help card with no title', () => {
     // expectation reads the same locale file the app translates from, so
     // a copy reword keeps this green while a dropped clause (an empty
     // caption) or a dropped key (the raw key coming back) goes red. The
-    // text ships in all 14 locales.
+    // text ships in all 12 locales.
     expect(vm.quickHelpCardCaption(button)).toBe(en.chatbot.quickHelpTitleMissing);
   });
 
@@ -6085,6 +7143,7 @@ describe('CAP-3 okf-concept open branch', () => {
   afterEach(() => {
     documentOpener.openOkfConcept.mockReset();
     documentOpener.openRepositoryDocument.mockReset();
+    documentOpener.resolveOkfRepoId.mockReset();
     mockNotificationInfo.mockClear();
     mockNotificationError.mockClear();
   });
@@ -6099,11 +7158,47 @@ describe('CAP-3 okf-concept open branch', () => {
     expect(mockNotificationInfo).not.toHaveBeenCalled();
   });
 
-  it('a concept without repo identity degrades to the honest info notice', async () => {
+  it('a concept without repo identity resolves the repository live (#2184)', async () => {
     const wrapper = createChatBotWrapper();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-7', status: 'resolved' });
+    documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
+    await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('old_concept');
+    expect(documentOpener.openOkfConcept).toHaveBeenCalledWith('repo-7', 'old_concept');
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+  });
+
+  it('a concept whose live resolution finds no repository degrades to the honest info notice', async () => {
+    const wrapper = createChatBotWrapper();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'unavailable' });
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(documentOpener.openRepositoryDocument).not.toHaveBeenCalled();
+    expect(mockNotificationInfo).toHaveBeenCalledWith(enChatbot.okfSourceUnavailable);
+  });
+
+  it('a failed or rejected-session resolution answers the generic open error', async () => {
+    const wrapper = createChatBotWrapper();
+    // Every throw maps to the resolver's `failed` arm — a transport failure
+    // and a rejected session are the same answer.
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
+    await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+    expect(mockNotificationError).toHaveBeenCalled();
+  });
+
+  it('a concept the store settled as unavailable never re-queries the resolver', async () => {
+    const wrapper = createChatBotWrapper();
+    await wrapper.vm.openSourceDocument({
+      id: 'gone_concept',
+      source: 'okf-concept',
+      repoId: null,
+      titleResolved: false,
+      url: ''
+    });
+    expect(documentOpener.resolveOkfRepoId).not.toHaveBeenCalled();
+    expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(mockNotificationInfo).toHaveBeenCalledWith(enChatbot.okfSourceUnavailable);
   });
 
@@ -6224,7 +7319,7 @@ describe('CAP-4 origin rows rendering', () => {
     await wrapper.vm.$nextTick();
     // the card list renders all three; the origin rows render exactly one,
     // under the concept card that RESOLVED its origins
-    expect(wrapper.findAll('[data-testid="answer-source-card-0"]').length).toBe(1);
+    expect(wrapper.findAll('[data-testid="answer-source-card-okf-0"]').length).toBe(1);
     const origins = wrapper.findAll('.answer-source-origin');
     expect(origins.length).toBe(1);
     expect(origins[0].attributes('data-testid')).toBe('answer-source-origin-0-0');
@@ -6282,10 +7377,12 @@ describe('#1827 missing origin rows rendering', () => {
 });
 
 // ===========================================================================
-// W9 (concept tree browse): the browse affordance on WORKING okf-concept
-// cards — repo identity present — in the answer-card grid. A pre-CAP-1 row
-// (no repoId) and a legacy document get NO affordance (never a dead entry);
-// clicking dispatches the shared store open (one dialog for both surfaces).
+// W9 (concept tree browse): the browse affordance on okf-concept cards in
+// the answer-card grid. A legacy document gets NO affordance (never a dead
+// entry); a repo-less row (#2184, the mobile twin's behaviour) renders the
+// affordance and RESOLVES the repository live at click; a row with repo
+// identity opens directly. Clicking dispatches the shared store open (one
+// dialog for both surfaces).
 // Review r0: the composition is exercised for real — the store registers the
 // okf module, the click drives the real store path, and the tests assert
 // browserVisible and the dialog's visible prop (a rename of the getter /
@@ -6293,6 +7390,16 @@ describe('#1827 missing origin rows rendering', () => {
 // modal never opens).
 // ===========================================================================
 describe('W9 browse affordance (answer cards)', () => {
+  const documentOpener = require('../../utils/document-opener');
+
+  afterEach(() => {
+    // The resolution arms assert on the notifications: a leftover call from
+    // the previous test would answer for this one.
+    documentOpener.resolveOkfRepoId.mockReset();
+    mockNotificationInfo.mockClear();
+    mockNotificationError.mockClear();
+  });
+
   // One page for the walk; the hop fetch returns the cited card.
   function primeBrowserMocks() {
     mockTreePage.mockImplementation(async (_r, { offset }) => ({
@@ -6307,7 +7414,7 @@ describe('W9 browse affordance (answer cards)', () => {
     mockHopFetch.mockResolvedValue({ concept_id: 'alpha_concept', title: 'Alpha', body: '# Alpha', links: [] });
   }
 
-  it('renders the browse affordance only on working okf-concept cards', async () => {
+  it('renders the browse affordance on every okf-concept card with a concept id', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
     vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', isSaved: false });
@@ -6326,9 +7433,11 @@ describe('W9 browse affordance (answer cards)', () => {
     });
     await wrapper.vm.$nextTick();
     const browses = wrapper.findAll('.answer-source-browse-btn');
-    expect(browses.length).toBe(1);
+    // The working row AND the repo-less row both carry the affordance
+    // (#2184): the repo-less one resolves the repository live at click.
+    expect(browses.length).toBe(2);
     expect(browses[0].attributes('data-testid')).toBe('answer-source-browse-0');
-    expect(wrapper.findAll('[data-testid="answer-source-browse-1"]').length).toBe(0);
+    expect(browses[1].attributes('data-testid')).toBe('answer-source-browse-1');
     expect(wrapper.findAll('[data-testid="answer-source-browse-2"]').length).toBe(0);
     wrapper.unmount();
   });
@@ -6345,12 +7454,116 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
-  it('canBrowseSource refuses rows without repo identity or a concept id', () => {
+  it('a repo-less row resolves the repository live before opening (#2184)', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-9', status: 'resolved' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('alpha_concept');
+    // The resolver answers the CURRENT bundle: the mobile twin pins the
+    // resolution to nothing (okf_citation_open.dart), so the browse carries
+    // no version either.
+    expect(dispatchSpy).toHaveBeenCalledWith('okf/openConceptBrowser', {
+      repoId: 'repo-9',
+      conceptId: 'alpha_concept'
+    });
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+    dispatchSpy.mockRestore();
+  });
+
+  it('a repo-less row whose resolution is REFUSED answers the honest unavailable notice', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'unavailable' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    expect(dispatchSpy).not.toHaveBeenCalledWith(
+      'okf/openConceptBrowser',
+      expect.objectContaining({ conceptId: 'alpha_concept' })
+    );
+    expect(mockNotificationInfo).toHaveBeenCalled();
+    dispatchSpy.mockRestore();
+  });
+
+  it('a failed or rejected-session resolution answers the generic open error, never an unavailability claim', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    // Every throw maps to the resolver's `failed` arm — a transport failure
+    // and a rejected session are the same answer.
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    // A 401 whose redirect never fires (a valid stored user, a revoked
+    // token) must still be ANSWERED: silence is never an answer.
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+    expect(mockNotificationError).toHaveBeenCalled();
+    expect(dispatchSpy).not.toHaveBeenCalledWith(
+      'okf/openConceptBrowser',
+      expect.objectContaining({ conceptId: 'alpha_concept' })
+    );
+    dispatchSpy.mockRestore();
+  });
+
+  it('the click path grafts NOTHING onto the row — the store owns that write', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    const doc = { id: 'alpha_concept', source: 'okf-concept', repoId: null };
+    documentOpener.resolveOkfRepoId.mockResolvedValue({ repoId: 'repo-9', status: 'resolved' });
+    const commitSpy = jest.spyOn(vm.$store, 'commit');
+    await vm.browseSourceTree(doc);
+    // A write-back would have to go through the store's patchSource, which
+    // reaches only the sidebar's rows and the LAST message's sources — on
+    // a restored transcript (per-message copies) it would leave two copies
+    // of one citation, one with a repository and one without. The click
+    // path therefore grafts nothing: no direct write on the row, and no
+    // conversation mutation.
+    expect(doc.repoId).toBeNull();
+    expect(commitSpy).not.toHaveBeenCalledWith('conversation/patchSource', expect.anything());
+    commitSpy.mockRestore();
+  });
+
+  it("the browse resolves and opens the row's CONCEPT id, not its document id (#2184 review)", async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-9', status: 'resolved' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree({
+      id: 'document-slug',
+      conceptId: 'concept-slug',
+      source: 'okf-concept',
+      repoId: null
+    });
+    // ONE key for the resolution and the browser: the resolver must not
+    // validate one concept while the browser opens another.
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('concept-slug');
+    expect(dispatchSpy).toHaveBeenCalledWith('okf/openConceptBrowser', {
+      repoId: 'repo-9',
+      conceptId: 'concept-slug'
+    });
+    dispatchSpy.mockRestore();
+  });
+
+  it('canBrowseSource refuses rows without a concept id — a repo-less row still browses (#2184)', () => {
     const wrapper = createChatBotWrapper();
     expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r' })).toBe(true);
-    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(false);
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(true);
     expect(wrapper.vm.canBrowseSource({ id: null, source: 'okf-concept', repoId: 'r' })).toBe(false);
     expect(wrapper.vm.canBrowseSource({ id: 'doc', url: '/api/files/doc' })).toBe(false);
+  });
+
+  it('canBrowseSource refuses a row the store settled as unavailable (#2184 review)', () => {
+    const wrapper = createChatBotWrapper();
+    // titleResolved === false is the store's TERMINAL marker for a concept
+    // the server refuses (restricted / retracted / deleted): the affordance
+    // would be an entry that can only dead-end.
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r', titleResolved: false })).toBe(
+      false
+    );
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null, titleResolved: false })).toBe(
+      false
+    );
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r', titleResolved: true })).toBe(true);
   });
 
   it('closeConceptBrowser closes through the store; the sidebar emit rides the same open', async () => {
@@ -6431,5 +7644,973 @@ describe('W9 browse affordance (answer cards)', () => {
     expect(dialog.exists()).toBe(true);
     expect(dialog.props('visible')).toBe(true);
     wrapper.unmount();
+  });
+
+  // -----------------------------------------------------------------------
+  // The agent activity line + the verdict truth table
+  // -----------------------------------------------------------------------
+  describe('the agent activity line', () => {
+    // The en catalogue, the way the app resolves it — the label tests need
+    // keys that RESOLVE, so this mount's $t is the real vue-i18n instance
+    // over the shipped en file (the shared rig, not a hand-rolled resolver).
+    const enAgent = enChatbot.agentActivity;
+    const tCatalogue = realI18nMock().t;
+
+    function mountStreaming({ t = null } = {}) {
+      const wrapper = createChatBotWrapper({}, { t });
+      wrapper.vm.$store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: '',
+        timestamp: '2026-11-22T00:00:00.000Z',
+        isSaved: false,
+        metadata: {},
+        isStreaming: true,
+        translationFailed: false
+      });
+      return wrapper;
+    }
+
+    function frame(wrapper, status, operation) {
+      wrapper.vm.$store.commit('conversation/agentActivityFrame', { type: 'agent_activity', status, operation });
+      return wrapper.vm.$nextTick();
+    }
+
+    it('renders as the answer card’s FIRST child with role=status and a polite live region', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', 'search_knowledge');
+      // The line rides the turn in flight — the LAST answer card (the
+      // transcript carries the welcome answer ahead of it). Older cards
+      // must not repeat the live region.
+      const cards = wrapper.findAll('[data-testid="answer-card"]');
+      const card = cards.at(cards.length - 1);
+      const first = card.element.firstElementChild;
+      expect(first.getAttribute('data-testid')).toBe('agent-activity-line');
+      expect(first.getAttribute('role')).toBe('status');
+      expect(first.getAttribute('aria-live')).toBe('polite');
+      // Exactly ONE live region: the earlier cards carry no line.
+      expect(wrapper.findAll('[data-testid="agent-activity-line"]').length).toBe(1);
+      // The state carried by the word, not by the marker alone.
+      expect(first.textContent).toContain(enAgent.operations.search_knowledge.running);
+      wrapper.unmount();
+    });
+
+    it('running state: the per-op handle, the spinner marker (decorative), and the typing indicator replaced', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', 'search_knowledge');
+      const line = wrapper.find('[data-testid="agent-activity-line"]');
+      expect(line.find('[data-testid="agent-activity-op-search_knowledge"]').exists()).toBe(true);
+      // The marker hides from assistive tech; the spinner is the running marker.
+      expect(line.find('.agent-activity__marker').attributes('aria-hidden')).toBe('true');
+      expect(line.find('.ds-spinner').exists()).toBe(true);
+      // The line REPLACES the typing indicator, not stacks beside it.
+      expect(wrapper.find('[data-testid="streaming-indicator"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('completed state: the per-op completed label and the static dot, still pre-chunk', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', 'search_knowledge');
+      await frame(wrapper, 'completed', 'search_knowledge');
+      const line = wrapper.find('[data-testid="agent-activity-line"]');
+      expect(line.text()).toContain(enAgent.operations.search_knowledge.completed);
+      expect(line.find('.ds-spinner').exists()).toBe(false);
+      expect(line.find('.agent-activity__dot').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('failed state: the warning-family chip (never danger) with the failed label', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'failed', 'read_source');
+      const line = wrapper.find('[data-testid="agent-activity-line"]');
+      expect(line.text()).toContain(enAgent.operations.read_source.failed);
+      // The failed chip IS its class family — warning, never danger.
+      expect(line.classes()).toContain('agent-activity--failed');
+      expect(line.classes().join(' ')).not.toMatch(/danger/);
+      wrapper.unmount();
+    });
+
+    it('an operation the catalogue does not curate names itself — the identifier humanized into the translated frame', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      // The web tool: real case that shipped as the generic "step completed".
+      // All THREE lifecycle states take the named frame — a named key that
+      // points at its sibling (running/completed/failed swapped) goes red.
+      const states = [
+        ['started', 'namedRunning'],
+        ['completed', 'namedCompleted'],
+        ['failed', 'namedFailed']
+      ];
+      for (const [status, key] of states) {
+        await frame(wrapper, status, 'web_search');
+        const line = wrapper.find('[data-testid="agent-activity-line"]');
+        expect(line.text()).toContain(enAgent[key].replace('{operation}', 'Web search'));
+        // The handle keeps the RAW identifier — the humanized copy is display-only.
+        expect(wrapper.find('[data-testid="agent-activity-op-web_search"]').exists()).toBe(true);
+      }
+      wrapper.unmount();
+    });
+
+    it('the humanizer keeps the promised shapes: dash-separated and camelCase identifiers', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', 'web-search');
+      expect(wrapper.find('[data-testid="agent-activity-line"]').text()).toContain(
+        enAgent.namedRunning.replace('{operation}', 'Web search')
+      );
+      await frame(wrapper, 'started', 'httpFetch');
+      expect(wrapper.find('[data-testid="agent-activity-line"]').text()).toContain(
+        enAgent.namedRunning.replace('{operation}', 'HttpFetch')
+      );
+      wrapper.unmount();
+    });
+
+    it('a null operation keeps the generic label — nothing to name; the handle is omitted', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', null);
+      const line = wrapper.find('[data-testid="agent-activity-line"]');
+      expect(line.text()).toContain(enAgent.working);
+      expect(line.find('[data-testid^="agent-activity-op-"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('the collapse latch: the first chunk removes the line and post-chunk frames never re-open it', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', 'search_knowledge');
+      expect(wrapper.find('[data-testid="agent-activity-line"]').exists()).toBe(true);
+      // The exact pair the sendStream wiring commits per chunk (the latch's
+      // own provenance — frame latched at the first chunk — is the store
+      // suite's test: conversation-agent-activity.test.js).
+      wrapper.vm.$store.commit('conversation/appendChunk', 'the answer starts');
+      wrapper.vm.$store.commit('conversation/collapseAgentActivity');
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-activity-line"]').exists()).toBe(false);
+      // A post-chunk frame: accepted by the store (parsed, no error), unrendered.
+      wrapper.vm.$store.commit('conversation/agentActivityFrame', {
+        type: 'agent_activity',
+        status: 'completed',
+        operation: 'search_knowledge'
+      });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-activity-line"]').exists()).toBe(false);
+      // The answer itself still streams (the transcript carries the
+      // welcome message ahead of it — the last bot bubble is the turn).
+      const bubbles = wrapper.findAll('[data-testid="message-bubble-bot"]');
+      expect(bubbles.at(bubbles.length - 1).text()).toContain('the answer starts');
+      wrapper.unmount();
+    });
+
+    it('legacy path invariance: a turn with no activity frame keeps the typing indicator and never renders the line', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="streaming-indicator"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="agent-activity-line"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    describe('the verdict truth table', () => {
+      // The served-row shape every caption predicate and the sources panel
+      // read — one const, the round-0 fixtures repeat it four times.
+      const servedRow = {
+        id: 'doc-1',
+        document_name: 'Doc one',
+        url: '',
+        categoryLabels: [],
+        serviceLabels: [],
+        score: 0.9
+      };
+      // The real metadata path: the metadata frame lands through
+      // setLastBotMetadata, exactly as sendStream's onMetadata commits it.
+      function mountAnswerWithMetadata(wrapper, metadata, sources = []) {
+        wrapper.vm.$store.commit('conversation/setLastBotMetadata', { metadata, sources });
+        return wrapper.vm.$nextTick();
+      }
+
+      async function mountSettledAnswer() {
+        const wrapper = createChatBotWrapper({}, { t: tCatalogue });
+        wrapper.vm.$store.commit('conversation/appendBotMessage', {
+          sender: 'bot',
+          content: 'the delivered answer',
+          timestamp: '2026-11-22T00:00:00.000Z',
+          isSaved: false,
+          metadata: {},
+          isStreaming: false,
+          translationFailed: false
+        });
+        return wrapper;
+      }
+
+      it('grounded with no translation: no warning, no note, no caption', async () => {
+        const wrapper = await mountSettledAnswer();
+        await mountAnswerWithMetadata(wrapper, {
+          grounding_status: 'grounded',
+          is_grounded: true,
+          translation_mode: 'none'
+        });
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-translation-scope"]').exists()).toBe(false);
+        wrapper.unmount();
+      });
+
+      it('grounded with a delivered translation: the scope caption only', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The verdict frame wrote translationMode ahead of the metadata frame.
+        wrapper.vm.$store.commit('conversation/setLastBotProperty', ['translationMode', 'streaming-units']);
+        await mountAnswerWithMetadata(wrapper, {
+          grounding_status: 'grounded',
+          is_grounded: true,
+          translation_mode: 'none'
+        });
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        const caption = wrapper.find('[data-testid="answer-translation-scope"]');
+        expect(caption.exists()).toBe(true);
+        expect(caption.text()).toContain(enAgent.verificationTranslationScope);
+        wrapper.unmount();
+      });
+
+      it('the caption falls back to the metadata row when no verdict property exists (a restored answer or the JSON path)', async () => {
+        const wrapper = await mountSettledAnswer();
+        await mountAnswerWithMetadata(wrapper, {
+          grounding_status: 'grounded',
+          is_grounded: true,
+          translation_mode: 'post-stream'
+        });
+        expect(wrapper.find('[data-testid="answer-translation-scope"]').exists()).toBe(true);
+        wrapper.unmount();
+      });
+
+      it('persistence folds the translation mode into the saved metadata (a restored answer keeps the caption)', () => {
+        const wrapper = createChatBotWrapper({});
+        const saved = wrapper.vm.storableMetadata({
+          metadata: { grounding_status: 'grounded', is_grounded: true },
+          translationMode: 'streaming-units'
+        });
+        expect(saved.translation_mode).toBe('streaming-units');
+        expect(saved.grounding_status).toBe('grounded');
+        // A message with no mode on it saves none — legacy turns persist
+        // metadata with nothing added.
+        expect(wrapper.vm.storableMetadata({ metadata: { is_grounded: false } }).translation_mode).toBeUndefined();
+        wrapper.unmount();
+      });
+
+      it('persistence records the answer-translation outcome, presence-keyed', () => {
+        const wrapper = createChatBotWrapper({});
+        // A delivered translation: the key says so.
+        expect(wrapper.vm.storableMetadata({ metadata: {}, translationMode: 'post-stream' }).translation_status).toBe(
+          'ok'
+        );
+        expect(
+          wrapper.vm.storableMetadata({ metadata: {}, translationMode: 'streaming-units' }).translation_status
+        ).toBe('ok');
+        // An attempted-and-failed translation: the warning's own fact.
+        expect(
+          wrapper.vm.storableMetadata({ metadata: {}, translationMode: 'post-stream', translationFailed: true })
+            .translation_status
+        ).toBe('failed');
+        // No translation asked for, none delivered: the key stays ABSENT —
+        // it must never claim a translation that never happened.
+        expect(wrapper.vm.storableMetadata({ metadata: {} }).translation_status).toBeUndefined();
+        expect(
+          wrapper.vm.storableMetadata({ metadata: {}, translationMode: 'none' }).translation_status
+        ).toBeUndefined();
+        wrapper.unmount();
+      });
+
+      it('persistence folds the answer-side status under its lane-explicit key', () => {
+        const wrapper = createChatBotWrapper({});
+        // The agentic lane's done-frame status saves under the backend's
+        // persisted key (the answer-side V05 fact, presence-keyed).
+        expect(
+          wrapper.vm.storableMetadata({ metadata: { is_grounded: true }, answerTranslationStatus: 'translated' })
+            .answer_translation_status
+        ).toBe('translated');
+        // A legacy turn carries the query-side fact on the metadata frame
+        // itself and gains no answer-side key: the two lanes never share a
+        // doc.
+        const legacy = wrapper.vm.storableMetadata({ metadata: { query_translation_status: 'translated' } });
+        expect(legacy.query_translation_status).toBe('translated');
+        expect(legacy.answer_translation_status).toBeUndefined();
+        wrapper.unmount();
+      });
+
+      it('unverified with served sources: the neutral note and NEVER the ungrounded warning', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The agent metadata assembly: is_grounded is DERIVED false for
+        // unverified — the exact case that must not read as ungrounded.
+        // The generic caption is the verification-failed-after-evidence
+        // note, so this shape carries served sources (#2363): the judge
+        // could not complete over them.
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false }, [servedRow]);
+        const warning = wrapper.find('[data-testid="answer-warning"]');
+        expect(warning.exists()).toBe(false);
+        const note = wrapper.find('[data-testid="answer-verification-note"]');
+        expect(note.exists()).toBe(true);
+        expect(note.text()).toContain(enAgent.verificationUnavailable);
+        wrapper.unmount();
+      });
+
+      it('unverified + insufficient_evidence.required: the dedicated no-evidence caption (#2363)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The mechanical insufficiency pair: nothing was drafted from
+        // evidence (the drafted text was replaced by the standard
+        // message), so the generic "verification could not be completed"
+        // note would read as a failure of a verification that never
+        // applied. The dedicated caption renders instead — never the
+        // generic one, never the ungrounded warning.
+        await mountAnswerWithMetadata(
+          wrapper,
+          {
+            grounding_status: 'unverified',
+            is_grounded: false,
+            insufficient_evidence: { required: true, reasons: ['no_successful_retrieval'] }
+          },
+          [servedRow]
+        );
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        const note = wrapper.find('[data-testid="answer-insufficiency-note"]');
+        expect(note.exists()).toBe(true);
+        expect(note.text()).toContain(enAgent.verificationNotApplicable);
+        wrapper.unmount();
+      });
+
+      it('unverified with nothing served and no insufficiency: the dedicated caption (the social turn, review-round-1 rule)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // Deliberate update (global review round 1): the zero-dispatch
+        // carve-out's display half renders the DEDICATED caption, not
+        // silence — a factual draft answered from the model's own
+        // knowledge (the search mandate ignored) is unverified with
+        // nothing served too, and silence would make the hallucination
+        // visually indistinguishable from a greeting. The caption is the
+        // honest "nothing here was verified against evidence" marker on
+        // both; the acceptance line allows it on the greeting ("no
+        // caption (or the dedicated one)").
+        await mountAnswerWithMetadata(wrapper, {
+          grounding_status: 'unverified',
+          is_grounded: false,
+          insufficient_evidence: { required: false, reasons: [] }
+        });
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        const note = wrapper.find('[data-testid="answer-insufficiency-note"]');
+        expect(note.exists()).toBe(true);
+        expect(note.text()).toContain(enAgent.verificationNotApplicable);
+        wrapper.unmount();
+      });
+
+      it('unverified with an absent decision key and nothing served: the dedicated caption (an older producer)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The verdict-less / mixed-version shape (global review round 1):
+        // a metadata without insufficient_evidence and without sources
+        // takes the dedicated caption too — absence of the decision reads
+        // as nothing-served, never as silence.
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false });
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-insufficiency-note"]').exists()).toBe(true);
+        wrapper.unmount();
+      });
+
+      it('ungrounded: the existing warning (and neither note)', async () => {
+        const wrapper = await mountSettledAnswer();
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'ungrounded', is_grounded: false });
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(true);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-translation-scope"]').exists()).toBe(false);
+        wrapper.unmount();
+      });
+
+      it('legacy metadata (no grounding_status): the warning renders on is_grounded false, exactly as before', async () => {
+        const wrapper = await mountSettledAnswer();
+        await mountAnswerWithMetadata(wrapper, { is_grounded: false, confidence_score: 0.78 });
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(true);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        wrapper.unmount();
+      });
+
+      it('ungrounded with served rows: the sources panel collapses by default (#2366)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The panel reads as "the basis of this answer"; beside the
+        // ungrounded chip that claim is exactly the incoherence #2366
+        // fixes. The rows stay reachable (diagnostics one click away) but
+        // the panel's DEFAULT state is collapsed — the chip is the
+        // headline.
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'ungrounded', is_grounded: false }, [servedRow]);
+        const list = wrapper.find('[data-testid="answer-sources-list"]');
+        expect(list.exists()).toBe(true);
+        expect(list.isVisible()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-sources-toggle"]').attributes('aria-expanded')).toBe('false');
+        wrapper.unmount();
+      });
+
+      it('grounded with served rows: the sources panel opens by default (unchanged)', async () => {
+        const wrapper = await mountSettledAnswer();
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'grounded', is_grounded: true }, [servedRow]);
+        const list = wrapper.find('[data-testid="answer-sources-list"]');
+        expect(list.exists()).toBe(true);
+        expect(list.isVisible()).toBe(true);
+        expect(wrapper.find('[data-testid="answer-sources-toggle"]').attributes('aria-expanded')).toBe('true');
+        wrapper.unmount();
+      });
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // The agent pause card: the paused turn's decision surface, fed through
+  // the store exactly as the live agent_pause frame arrives.
+  // -----------------------------------------------------------------------
+  describe('the agent pause card', () => {
+    const enPause = enChatbot.agentPause;
+    const tCatalogue = realI18nMock().t;
+
+    // This describe lives outside the top-level beforeEach's scope (it
+    // hangs off the W9 describe, which registers none): the decision
+    // mock's call counts are cleared here, per test.
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    const INPUT_PAUSE = {
+      type: 'agent_pause',
+      version: 1,
+      pauseId: 'pause-1',
+      kind: 'input',
+      items: [
+        { tool: 'book_slot', label: 'Tue 10:00 — Room alpha', argument_summary: 'slot=2026-12-01T10:00; room=alpha' }
+      ],
+      options: ['10:00', '11:00'],
+      mintedAt: 1700000000.5,
+      lifetimeS: 3600
+    };
+    const APPROVAL_PAUSE = {
+      ...INPUT_PAUSE,
+      kind: 'approval',
+      options: []
+    };
+
+    // Mount + feed the frame through the store, exactly as the live SSE
+    // intake commits it; the done frame's queryId rides the message (the
+    // id the decision URL builds from).
+    async function mountWithPause(pause = INPUT_PAUSE, { queryId = 'q-turn-1' } = {}) {
+      const wrapper = createChatBotWrapper({}, { t: tCatalogue });
+      wrapper.vm.$store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: '',
+        timestamp: '2026-11-22T00:00:00.000Z',
+        isSaved: false,
+        metadata: {},
+        isStreaming: true,
+        translationFailed: false
+      });
+      wrapper.vm.$store.commit('conversation/agentPauseFrame', pause);
+      // Production-shape: `done` ALWAYS carries the minted id
+      // (query-routes' single doneFrame write) — a done without one is a
+      // window production never builds. The live swallow window is the
+      // stream still OPEN (isStreaming true, no id yet); `queryId: null`
+      // models exactly that by skipping the finalize pair, and the armed
+      // state arrives through onDone's exact two commits.
+      if (queryId) {
+        wrapper.vm.$store.commit('conversation/finishStream', queryId);
+        wrapper.vm.$store.commit('conversation/setLastBotProperty', ['queryId', queryId]);
+      }
+      await wrapper.vm.$nextTick();
+      return wrapper;
+    }
+
+    it('renders the card with the items’ LABELS as the primary text (the summary is secondary, never the label)', async () => {
+      // Production mutation flipped red (the label-only gate): rendering
+      // item.argument_summary in the label span makes the card announce
+      // the raw bounded summary as the choice's name — labels only.
+      const wrapper = await mountWithPause();
+      const cards = wrapper.findAll('[data-testid="answer-card"]');
+      const card = cards.at(cards.length - 1);
+      expect(card.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      const item = card.find('[data-testid="agent-pause-item-0"]');
+      expect(item.exists()).toBe(true);
+      expect(item.find('.agent-pause__item-label').text()).toBe(INPUT_PAUSE.items[0].label);
+      expect(item.find('.agent-pause__item-label').text()).not.toContain(INPUT_PAUSE.items[0].argument_summary);
+      const summary = item.find('.agent-pause__item-summary');
+      expect(summary.exists()).toBe(true);
+      expect(summary.text()).toBe(INPUT_PAUSE.items[0].argument_summary);
+      wrapper.unmount();
+    });
+
+    it('an input-kind pause renders one button per option; a click posts chosen_option through the store', async () => {
+      const wrapper = await mountWithPause();
+      const option0 = wrapper.find('[data-testid="agent-pause-option-0"]');
+      const option1 = wrapper.find('[data-testid="agent-pause-option-1"]');
+      expect(option0.exists()).toBe(true);
+      expect(option1.exists()).toBe(true);
+      expect(option0.text()).toBe(INPUT_PAUSE.options[0]);
+      // An approval-kind card never shows on an input pause (and vice versa).
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').exists()).toBe(false);
+
+      await option1.trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      const [queryId, pauseId, decision, callbacks] = mockSubmitDecisionStream.mock.calls.at(-1);
+      expect(queryId).toBe('q-turn-1');
+      expect(pauseId).toBe('pause-1');
+      expect(decision).toEqual({ call_index: 0, chosen_option: INPUT_PAUSE.options[1] });
+      expect(typeof callbacks.onAccepted).toBe('function'); // the acceptance hook is the contract — not just any object
+      wrapper.unmount();
+    });
+
+    it('an approval-kind pause renders approve/decline; approve posts approve true', async () => {
+      // Production mutation flipped red: a decision body without the
+      // approve flag (or the wrong call_index) is refused by the endpoint's
+      // shape — the card must post exactly { call_index: 0, approve }.
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="agent-pause-decline"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').exists()).toBe(false);
+
+      await wrapper.find('[data-testid="agent-pause-approve"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1).slice(0, 3)).toEqual([
+        'q-turn-1',
+        'pause-1',
+        { call_index: 0, approve: true }
+      ]);
+      wrapper.unmount();
+    });
+
+    it('the decision actions render the design-system button, not a native bypass (#2825)', async () => {
+      // Production mutation flipped red: hand-styled native <button>s
+      // outside the design system drift from every theme change — the
+      // pause actions must render DsButton, carrying the variant that
+      // says which decision is the affirmative one. The stub the file
+      // mounts under renders no DsButton classes, so the guard asserts
+      // the PROPS the primitive was given (the stub's own vocabulary).
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      const card = wrapper.findAll('[data-testid="answer-card"]').at(-1);
+      const pauseCard = card.find('[data-testid="agent-pause-card"]');
+      const actions = pauseCard.findAllComponents(DsButton);
+      expect(actions.length).toBe(2);
+      const variantByHandle = {};
+      actions.forEach((button) => {
+        variantByHandle[button.attributes('data-testid')] = button.props('variant');
+      });
+      expect(variantByHandle['agent-pause-approve']).toBe('primary');
+      expect(variantByHandle['agent-pause-decline']).toBe('secondary');
+      wrapper.unmount();
+
+      // An input pause renders one DsButton per option, secondary —
+      // never the affirmative variant.
+      const inputWrapper = await mountWithPause(INPUT_PAUSE);
+      const inputCard = inputWrapper.findAll('[data-testid="answer-card"]').at(-1);
+      const inputActions = inputCard.find('[data-testid="agent-pause-card"]').findAllComponents(DsButton);
+      expect(inputActions.length).toBe(INPUT_PAUSE.options.length);
+      inputActions.forEach((button) => {
+        expect(button.props('variant')).toBe('secondary');
+      });
+      inputWrapper.unmount();
+    });
+
+    it('decline posts approve false (its own mount — the first decision unmounts the card)', async () => {
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-decline"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1).slice(0, 3)).toEqual([
+        'q-turn-1',
+        'pause-1',
+        { call_index: 0, approve: false }
+      ]);
+      wrapper.unmount();
+    });
+
+    it('no decision POST for a frame without a pauseId (the handler’s malformed-frame defense)', async () => {
+      // The binding disables on the same shape; this pin drives the handler
+      // DIRECTLY because the disabled UI can no longer reach it — a frame
+      // whose upstream carried no pause id stores pauseId: null, and only a
+      // programmatic call can present that shape to decidePause.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      const last = wrapper.vm.$store.state.conversation.conversations.open.messages.at(-1);
+      last.agentPause.pauseId = null;
+      wrapper.vm.decidePause(last, { chosen_option: INPUT_PAUSE.options[0] });
+      expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it('a settled turn whose done carried no queryId renders the controls DISABLED and posts nothing (the malformed-done defense)', async () => {
+      // The twin of the streaming window: the stream CLOSED (the mobile
+      // terminal writes isStreaming=false and a null queryId in one batch)
+      // but the done frame named no turn — a responsive-looking control
+      // whose decision would be swallowed by the store action's silent
+      // return. The mobile card closes this shape in its binding and
+      // handler; the web pair must too (parity — the backend's single
+      // done-write carries the id today, the defense costs one term).
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      const last = wrapper.vm.$store.state.conversation.conversations.open.messages.at(-1);
+      last.queryId = undefined;
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      wrapper.vm.decidePause(last, { chosen_option: INPUT_PAUSE.options[0] });
+      expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it('the decision buttons are DISABLED while the turn streams (the swallow window)', async () => {
+      // The venue proof's live finding: the card renders on the pause frame
+      // while the stream is still open, and a click in that window hit
+      // decidePause's silent early-return — the user's decision swallowed
+      // with no POST, no error, no retry. The window's signal is the
+      // message's streaming flag, not the query id: a CHAINED pause
+      // re-pauses with the PREVIOUS turn's id already on the message, and a
+      // queryId guard ALONE would arm the buttons on a stale id (the endpoint
+      // 404s PAUSE_NOT_FOUND, the retry only works after the resumed done).
+      // Streaming-open = disabled; a human sees a grey control, Playwright's
+      // actionability waits it out.
+      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      expect(wrapper.find('[data-testid="agent-pause-option-1"]').attributes('disabled')).toBeDefined();
+      wrapper.unmount();
+
+      const approval = await mountWithPause(APPROVAL_PAUSE, { queryId: null });
+      expect(approval.find('[data-testid="agent-pause-approve"]').attributes('disabled')).toBeDefined();
+      expect(approval.find('[data-testid="agent-pause-decline"]').attributes('disabled')).toBeDefined();
+      approval.unmount();
+    });
+
+    it('a chained pause stays DISABLED on the stale id and arms on the resumed done', async () => {
+      // The chain: the first pause decided → the resumed stream re-pauses →
+      // the message still carries the FIRST turn's queryId — armed-on-id
+      // would invite the 404. The buttons arm only when the RESUMED turn's
+      // done lands (its own id replaces the stale one through onDone's pair).
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      const store = wrapper.vm.$store;
+      // the first decision accepted: the card clears, the resumed stream opens
+      store.commit('conversation/beginAgentResume', 'pause-1');
+      // the core pauses again on the resumed run — a new pause frame lands
+      store.commit('conversation/agentPauseFrame', {
+        ...APPROVAL_PAUSE,
+        pauseId: 'pause-2'
+      });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').attributes('disabled')).toBeDefined();
+      // the resumed done lands: the id pair arrives, the buttons arm
+      store.commit('conversation/finishStream', 'q-turn-2');
+      store.commit('conversation/setLastBotProperty', ['queryId', 'q-turn-2']);
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').attributes('disabled')).toBeUndefined();
+      await wrapper.find('[data-testid="agent-pause-approve"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1)[0]).toBe('q-turn-2');
+      wrapper.unmount();
+    });
+
+    it('the decision buttons ARM when the stream closes (the done frame settles the turn)', async () => {
+      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      wrapper.vm.$store.commit('conversation/finishStream', 'q-turn-1');
+      wrapper.vm.$store.commit('conversation/setLastBotProperty', ['queryId', 'q-turn-1']);
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeUndefined();
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1)[0]).toBe('q-turn-1');
+      wrapper.unmount();
+    });
+
+    it('the card survives the done frame (a paused turn finished streaming — the decision is still pending)', async () => {
+      // Production mutation flipped red: gating the card on msg.isStreaming
+      // dismisses the surface the moment the paused stream's done frame
+      // lands — the user could never decide.
+      const wrapper = await mountWithPause();
+      const last = wrapper.vm.$store.state.conversation.conversations.open.messages.at(-1);
+      expect(last.isStreaming).toBe(false);
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('the decision clears the card on the SERVER’s acceptance; the tap alone moves nothing', async () => {
+      // Production mutation flipped red: a card that survives its own
+      // decision invites a second POST (the endpoint 409s — the client
+      // must not ask twice). The flip side (r1): the reset rides the
+      // endpoint's 200, not the tap — a refused decision (409/410,
+      // transient) leaves the surface up for a retry while the pause is
+      // still live server-side.
+      const wrapper = await mountWithPause();
+      // While pending, the pause turn's own bubble yields to the card (the
+      // welcome card ahead of it is untouched).
+      const cards = wrapper.findAll('[data-testid="answer-card"]');
+      expect(
+        cards
+          .at(cards.length - 1)
+          .find('[data-testid="message-bubble-bot"]')
+          .exists()
+      ).toBe(false);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      await wrapper.vm.$nextTick();
+      // The tap alone moved nothing: the card is still up.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      // The acceptance (the POST returned 200 — the resumed stream's start)
+      // is what clears it.
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onAccepted();
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('uses the catalogue wording for the decision affordances', async () => {
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').text()).toBe(enPause.approve);
+      expect(wrapper.find('[data-testid="agent-pause-decline"]').text()).toBe(enPause.decline);
+      expect(wrapper.find('[data-testid="agent-pause-card"]').text()).toContain(enPause.title);
+      wrapper.unmount();
+    });
+
+    it('the decision buttons disable while a decision is in flight — the double-tap loser never POSTs', async () => {
+      // Production bug flipped red: two taps fired two POSTs; the 409 loser
+      // marked the winner's resumed stream errored. The disabled binding on
+      // the in-flight store flag is the primary half of that fix.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      await wrapper.vm.$nextTick();
+
+      // The dispatch set the flag synchronously; no response has arrived.
+      expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      // The card itself stays up until the server answers.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('a decision refusal renders the backend’s reason on the card — never the question Retry', async () => {
+      const wrapper = await mountWithPause();
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onError(
+        Object.assign(new Error('the pause expired — its minted lifetime was 3600 seconds'), {
+          status: 410,
+          code: 'PAUSE_EXPIRED'
+        })
+      );
+      await wrapper.vm.$nextTick();
+
+      const refusal = wrapper.find('[data-testid="agent-pause-refusal"]');
+      expect(refusal.exists()).toBe(true);
+      expect(refusal.text()).toBe('the pause expired — its minted lifetime was 3600 seconds');
+      // The card stays (the retry IS the card); the question-level Retry
+      // affordance (armed by isError) never renders for a decision refusal.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="answer-retry"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('a send during an in-flight decision is refused honestly — no turn committed', async () => {
+      // Production bug flipped red: the send raced the decision POST's
+      // acceptance — the resume reset wiped the new turn's placeholder and
+      // the two answers interleaved into one bubble. The guard refuses
+      // before any commit, naming the in-flight decision.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      const entry = wrapper.vm.$store.state.conversation.conversations.open;
+      const before = entry.messages.length;
+
+      await wrapper.vm.sendMessageFromText('a question sent mid-decision');
+
+      expect(entry.messages.length).toBe(before);
+      expect(mockNotificationError).toHaveBeenCalled();
+      // The decision POST itself was not disturbed (still in flight).
+      expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
+      wrapper.unmount();
+    });
+  });
+});
+
+// #2379 — the right drawer's resize close is the CROSSING, not the width.
+// The mount-time default (#2233) settles the first view; the coalesced
+// resize handler once re-applied `closedForViewport` on EVERY resize
+// event, so a drawer the user deliberately opened snapped shut when a
+// soft keyboard, an orientation change or a zoom step fired resize at an
+// unchanged narrow width. The handler now forces the close only on the
+// WIDE→NARROW crossing; the narrow band keeps the user's own choice.
+describe('ChatBotComponent handleResize — the right drawer close is the crossing (#2379)', () => {
+  let originalRaf;
+  let originalCancelRaf;
+  let originalInnerWidth;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    originalRaf = window.requestAnimationFrame;
+    originalCancelRaf = window.cancelAnimationFrame;
+    originalInnerWidth = window.innerWidth;
+    installFrameStub();
+  });
+
+  afterEach(() => {
+    restoreFrameStub(originalRaf, originalCancelRaf);
+    window.innerWidth = originalInnerWidth;
+  });
+
+  it('collapses the open right panel when the viewport crosses into the narrow range', async () => {
+    window.innerWidth = 1600;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    // In flow the stored choice stands: the panel starts open.
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+
+    window.innerWidth = 1399;
+    wrapper.vm.handleResize();
+    runFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.unmount();
+  });
+
+  // The wiring the handler depends on: the component registers a
+  // 'resize' listener with ITS OWN handler, so a viewport change
+  // reaches the drawer. Asserted through a spy on the registration
+  // rather than a dispatched event: this file mounts the component
+  // hundreds of times without unmounting it, so a real dispatch would
+  // reach every stale listener of the earlier tests and couple this
+  // suite to their teardown.
+  it('registers the resize handler on the window', async () => {
+    const addEventListener = jest.spyOn(window, 'addEventListener');
+    window.innerWidth = 1600;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+
+    // Read the calls and restore the spy BEFORE asserting, so a failing
+    // assertion cannot leak the spy into the rest of the file.
+    const registered = addEventListener.mock.calls.some(
+      ([type, handler]) => type === 'resize' && handler === wrapper.vm.handleResize
+    );
+    addEventListener.mockRestore();
+
+    expect(registered).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('keeps a right drawer the user opened when a resize stays inside the narrow range', async () => {
+    window.innerWidth = 900;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    // The first view at a narrow width mounts the drawer closed (#2233);
+    // the user then opens it through the handle.
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.vm.onRightCollapsedChange(false);
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+
+    // The soft keyboard / orientation change / zoom step: resize at an
+    // unchanged narrow width.
+    wrapper.vm.handleResize();
+    runFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('does not re-open the right drawer on the narrow→wide crossing (the one-directional rule stands)', async () => {
+    window.innerWidth = 900;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+
+    // A resize that stays narrow, then one that widens past the
+    // breakpoint: neither may force the drawer's state.
+    wrapper.vm.handleResize();
+    runFrames();
+    window.innerWidth = 1600;
+    wrapper.vm.handleResize();
+    runFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+// The right panel's persisted state belongs to the FIRST render. It was
+// restored in `mounted` instead: the panel painted at its expanded
+// default, a sibling's mounted hook forced a style recalculation, and the
+// restore flipped the class in a queued render — so on every reload the
+// panel's own width transition ran default → stored (320 → 24 px for a
+// user who had collapsed it, 320 → the stored width for one who had
+// resized it). The state is read in `data()` now. A first paint uses the
+// props the panel's child is CREATED with, so that is what is read here;
+// `wrapper.vm` after the mount cannot tell the two apart. A paint that is
+// right and then undone is the same flash, so the probe also reports any
+// later render that changed the props.
+describe('ChatBotComponent — the right panel is created with its persisted state', () => {
+  let originalInnerWidth;
+
+  // The props the right panel's child was created with, and how many
+  // renders after that changed them — over one mount. The promises are
+  // flushed first: a state assigned in `mounted` queues a render there.
+  async function firstRenderedProps() {
+    const createdWith = [];
+    let changesAfterCreation = 0;
+    const RightSideBarProbe = {
+      props: ['collapsed', 'width'],
+      template: '<div />',
+      created() {
+        createdWith.push({ collapsed: this.collapsed, width: this.width });
+      },
+      updated() {
+        if (this.collapsed !== createdWith[0].collapsed || this.width !== createdWith[0].width) {
+          changesAfterCreation += 1;
+        }
+      }
+    };
+    const wrapper = createChatBotWrapper({}, { extraStubs: { RightSideBarComponent: RightSideBarProbe } });
+    await flushPromises();
+    wrapper.unmount();
+    expect(createdWith).toHaveLength(1);
+    return { atCreation: createdWith[0], changesAfterCreation };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    originalInnerWidth = window.innerWidth;
+  });
+
+  afterEach(() => {
+    window.innerWidth = originalInnerWidth;
+    localStorage.clear();
+  });
+
+  it('a panel the user collapsed is collapsed on the first render', async () => {
+    window.innerWidth = 1600;
+    localStorage.setItem('sidebarOpenRight', 'false');
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toMatchObject({ collapsed: true });
+  });
+
+  it('the width the user chose is the width of the first render', async () => {
+    window.innerWidth = 1600;
+    localStorage.setItem('sidebarOpenRight', 'true');
+    localStorage.setItem('sidebarWidthRight', '400');
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toEqual({ collapsed: false, width: 400 });
+  });
+
+  it('below the in-flow breakpoint the first render is the closed drawer, whatever is stored', async () => {
+    window.innerWidth = 900;
+    localStorage.setItem('sidebarOpenRight', 'true');
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toMatchObject({ collapsed: true });
+  });
+
+  it('with nothing stored the first render is the expanded panel at its default width', async () => {
+    window.innerWidth = 1600;
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toEqual({ collapsed: false, width: SIDEBAR_DEFAULTS.right });
+  });
+
+  it('no render after the first one changes the panel, so no transition runs on it', async () => {
+    window.innerWidth = 1600;
+    localStorage.setItem('sidebarOpenRight', 'false');
+
+    const { changesAfterCreation } = await firstRenderedProps();
+
+    expect(changesAfterCreation).toBe(0);
   });
 });

@@ -54,6 +54,13 @@ function filesUnder(src, p, acc = []) {
  * that share this helper count the same call sites. The pattern decides the
  * namespace: pass /(translate|\$t)\(\s*['"`](okf[A-Za-z0-9_.]*)['"`]/ to
  * anchor on okf.*, or the prefix-free form for whole-surface contracts.
+ *
+ * The scan runs over the WHOLE source, not line by line (#2886/#2893): the
+ * patterns separate the call from its key with \s*, which spans newlines, so
+ * a key authored on its own line after `translate(` is a live reference like
+ * any other. A per-line scan silently dropped those call sites from every
+ * contract that imports this helper, shrinking the guarded set while the
+ * pinned count stayed green.
  */
 function extractLiteralKeys(files, pattern, base) {
   // matchAll requires a global regex; accept plain patterns from callers.
@@ -62,15 +69,38 @@ function extractLiteralKeys(files, pattern, base) {
   for (const f of files) {
     const src = fs
       .readFileSync(f, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      // Blank a block comment WITHOUT eating its newlines: the reported
+      // `file:line` is counted in this stripped text, and collapsing a
+      // multi-line comment to one space shifted every line below it.
+      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
       .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
-    src.split(/\r?\n/).forEach((line, i) => {
-      for (const m of line.matchAll(re)) {
-        if (!literal.has(m[1])) literal.set(m[1], `${path.relative(base, f)}:${i + 1}`);
+    for (const m of src.matchAll(re)) {
+      if (!literal.has(m[1])) {
+        const line = src.slice(0, m.index).split('\n').length;
+        literal.set(m[1], `${path.relative(base, f)}:${line}`);
       }
-    });
+    }
   }
   return literal;
 }
 
-module.exports = { flattenKeys, deepGet, filesUnder, extractLiteralKeys };
+/**
+ * The keys of `used` the catalogue does not carry as non-empty strings. One
+ * definition shared by the per-key assertion and the tracked-set ratchet of
+ * every contract suite, so the two can never disagree about what "missing"
+ * means.
+ */
+function missingCatalogueKeys(used, catalogue) {
+  return used.filter((k) => {
+    const v = deepGet(catalogue, k);
+    return typeof v !== 'string' || v.length === 0;
+  });
+}
+
+module.exports = {
+  flattenKeys,
+  deepGet,
+  filesUnder,
+  extractLiteralKeys,
+  missingCatalogueKeys
+};

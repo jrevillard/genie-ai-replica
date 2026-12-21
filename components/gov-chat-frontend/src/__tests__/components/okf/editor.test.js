@@ -23,32 +23,16 @@ jest.mock('@/services/notificationService', () => ({
 
 // Subject Areas load from the Knowledge Hierarchy via okfRepoOps — the
 // dashboard's domain-filter regression test pins that contract with a
-// canned tree (no network in jsdom). isBuilding mirrors the real semantics
-// (conversion non-terminal) so the dashboard's building-poll test can drive it.
-jest.mock('@/services/okfRepoOps', () => {
-  // BOTH spellings: components import .default; others use the named exports.
-  const impl = {
+// canned tree (no network in jsdom).
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([
       { value: 'Water Supply', label: 'Water Supply' },
       { value: 'Health Services', label: 'Health Services' },
       { value: 'transport', label: 'transport (legacy)' }
-    ]),
-    isBuilding: jest.fn((r) => !!(r && r.conversion && !['done', 'failed'].includes(r.conversion.status))),
-    // P0-UI: publish-state drains are REBUILDS, never building — the
-    // dashboard poll keys on this plus the drain flags.
-    isRedraining: jest.fn(
-      (r) =>
-        !!r &&
-        r.lifecycle_state === 'publish' &&
-        (r.rag_drain_active === true || !!(r.rag_ingestion && r.rag_ingestion.status === 'draining'))
-    ),
-    friendlyLifecycleError: (code, message) => message || String(code),
-    // The REAL pure predicate — FrontmatterPanel's #932 marker computes from
-    // it, and a stub would decide the pill on nothing.
-    isLabelsStale: jest.requireActual('@/services/okfRepoOps').isLabelsStale
-  };
-  return { __esModule: true, default: impl, ...impl };
-});
+    ])
+  })
+);
 
 function fakeStore() {
   const dispatched = [];
@@ -418,6 +402,35 @@ describe('OkfDedupPanel (#2232 — detect, preview, prune before publish)', () =
     expect(wrapper.emitted('done')).toBeUndefined();
   });
 
+  it('a labErrors-keyed scan failure is translated, not rendered as a raw key (#2783)', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': { ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupFailed' }
+    });
+    const wrapper = mount(OkfDedupPanel, {
+      global: {
+        mocks: {
+          $store: store,
+          $i18n: { locale: 'en', messages: { en: { okf: { labErrors: { dedupFailed: 'The scan failed.' } } } } }
+        },
+        stubs: { teleport: true }
+      },
+      props: { visible: true, repoId: 'r-1' }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.error).toBe('The scan failed.');
+  });
+
+  it('a server-worded scan failure passes through verbatim (#2783)', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': { ok: false, code: 'DEDUP_FAILED', message: 'the repo is locked' }
+    });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.error).toBe('the repo is locked');
+  });
+
   it('a partial near-dup scan says so', async () => {
     const store = panelStore({ 'okf/dedupAnalyze': { ...RESULT, near_dup_complete: false, cap: 20000 } });
     const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
@@ -426,6 +439,18 @@ describe('OkfDedupPanel (#2232 — detect, preview, prune before publish)', () =
     await wrapper.vm.$nextTick();
     expect(wrapper.vm.nearDupComplete).toBe(false);
     const banner = wrapper.find('[data-test-id="okf-dedup-partial"]');
+    expect(banner.exists()).toBe(true);
+  });
+
+  it('#2694 a partial load says so — the rows the walk never read are admitted', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': { ...RESULT, load_complete: false, load_partial_reason: 'rows_missing' }
+    });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.loadComplete).toBe(false);
+    const banner = wrapper.find('[data-test-id="okf-dedup-load-partial"]');
     expect(banner.exists()).toBe(true);
   });
 

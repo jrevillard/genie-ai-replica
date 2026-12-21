@@ -30,6 +30,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
 // readFrontmatterFromRepoDoc for rebuild, vllmChatCompletions for the
 // Story 1-8c explain suggestions).
 jest.mock('../src/domain/frontmatter/service', () => ({
+  ...jest.requireActual('../src/domain/frontmatter/service'),
   createFrontmatterService: () => {
     const actual = jest.requireActual('../src/domain/frontmatter/service');
     return {

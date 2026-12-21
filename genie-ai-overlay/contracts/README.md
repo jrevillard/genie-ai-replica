@@ -71,6 +71,8 @@ matching `build:` job, or no contract-only MR will be buildable.
 | `test_contract_reranker.py` | Reranker v1.5 coupling surface: `GenieTEIReranking` adapter imports, `OpeaComponentRegistry` registration, `ServiceType.RERANK` enum, `@opea_telemetry` decorator, invoke signature compatibility |
 | `test_contract_telemetry.py` | Span operation names the dashboards rely on are emitted; dashboard service set stays populated. Runs in `contract:unit` (dev-env, scans repo dashboards), not in the per-module image suites. |
 | `test_contract_e2e_pipeline.py` | Label-filter `search_start` roundtrip, streaming metadata shape, one full graph schedule |
+| `test_contract_http_budget.py` | The vendored graph transformer's budget is NOT ours to set: the `VLLM_TIMEOUT` reader exists, compose injects the key into no service, and the graph call's retry ladder is the openai SDK's default (comps passes no `max_retries`; langchain-openai forwards nothing when its field is `None`; the SDK applies `DEFAULT_MAX_RETRIES`) — an OPEA or SDK bump that moves any leg of it fails here |
+| `test_contract_mock_reality_parity.py` | The mocked suite's stub inventory matches real v1.5 `comps`. **Not wired into CI**: the contract template docker-cp's only `contracts/` into the image and this test reads `../tests/conftest.py` for its stub inventory, so a job naming it would red on an empty inventory (see the chatqna contract job's comment). Runs only by hand, with the repo tree mounted. |
 | `test_contract_nfrp_budgets.py` | Wire latency + one-doc ingest wall-clock budgets |
 
 ## Red-green validation

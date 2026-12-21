@@ -11,6 +11,7 @@ import '../design_system/components/ds_input.dart';
 import '../design_system/components/ds_spinner.dart';
 import '../design_system/components/ds_state_display.dart';
 import '../design_system/tokens/app_tokens.dart';
+import '../design_system/tokens/radii.dart';
 import '../design_system/tokens/spacing.dart';
 import '../services/i18n_service.dart';
 import '../utils/theme_manager.dart';
@@ -25,6 +26,138 @@ final RegExp _conceptsPrefixRe = RegExp(r'^concepts/');
 final RegExp _dotSlashPrefixRe = RegExp(r'^\./');
 final RegExp _unsafeIdCharsRe = RegExp(r'[^A-Za-z0-9._-]');
 
+/// The longest concept body the pane renders. A concept may carry up to the
+/// deployment's ceiling (~250 000 characters); the pane shows a bounded
+/// PREVIEW and says so (the truncation notice).
+const int _maxPreviewChars = 20000;
+
+/// The longest run of letters and digits a preview shows before a soft
+/// space is inserted inside it.
+///
+/// One unbroken run (a base64 blob, a hex digest, a long identifier) is
+/// what makes the markdown inline parser backtrack quadratically: on the
+/// pinned markdown version, 20 000 characters in one run cost ~1.4 s on
+/// the UI thread, the same characters broken every 500 cost ~4 ms.
+const int _previewRunWidth = 500;
+
+/// The body the pane shows: the concept's markdown, bounded, and whether
+/// the bound dropped anything.
+///
+/// The bound has two halves, and both matter:
+///  - the LENGTH: a concept may carry up to the deployment's ceiling
+///    (~250 000 characters), which freezes the UI thread on a phone;
+///  - the longest unbroken run of letters and digits: the markdown inline
+///    parser backtracks quadratically over one, and a naive cut CREATES
+///    that shape (cutting a long line leaves a long run).
+///
+/// The cut never leaves an ill-formed string: a surrogate is not a letter
+/// or a digit, so the run resets at one and a break can never land inside
+/// a surrogate pair; a trailing lone high surrogate is dropped.
+({String text, bool truncated}) _boundedPreview(String body) {
+  if (body.length <= _maxPreviewChars && !_hasLongRun(body)) {
+    return (text: body, truncated: false);
+  }
+  final fenced = _fencedCodeRanges(body);
+  final buffer = StringBuffer();
+  int run = 0;
+  // The body characters the preview keeps — the breaks the preview inserts
+  // count against the bound, so they cannot be the measure of what was
+  // dropped.
+  int kept = 0;
+  for (var i = 0; i < body.length; i++) {
+    if (buffer.length >= _maxPreviewChars) break;
+    final int unit = body.codeUnitAt(i);
+    buffer.writeCharCode(unit);
+    kept++;
+    if (!_isAlnum(unit)) {
+      run = 0;
+      continue;
+    }
+    run++;
+    // A FENCED code block is never broken: its content is copied verbatim
+    // (a base64 blob or a hex digest broken by a soft space decodes to
+    // nothing, and the truncation notice does not say the preview rewrote
+    // it). The run continues across the block, so the prose after it is
+    // still broken when it needs it.
+    if (run >= _previewRunWidth &&
+        buffer.length < _maxPreviewChars &&
+        !_insideFence(fenced, i)) {
+      buffer.write(' ');
+      run = 0;
+    }
+  }
+  String text = buffer.toString();
+  if (text.isNotEmpty) {
+    final int last = text.codeUnitAt(text.length - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) {
+      text = text.substring(0, text.length - 1);
+      kept--;
+    }
+  }
+  // Truncated EXACTLY when body characters were dropped: the breaks the
+  // preview inserts count against the bound, so the flag cannot be derived
+  // from the body's length alone.
+  return (text: text, truncated: kept < body.length);
+}
+
+/// The fenced code blocks' ranges (the ``` and ~~~ fences), as
+/// (start, end) offsets into the body.
+///
+/// The preview must not alter a fenced block's content: the runs inside it
+/// are data (a base64 blob, a hex digest), not prose.
+List<(int, int)> _fencedCodeRanges(String body) {
+  final ranges = <(int, int)>[];
+  int? fenceStart;
+  String? fenceMarker;
+  var offset = 0;
+  for (final line in body.split('\n')) {
+    final trimmed = line.trimLeft();
+    final isFence = trimmed.startsWith('```') || trimmed.startsWith('~~~');
+    if (isFence) {
+      if (fenceStart == null) {
+        fenceStart = offset;
+        fenceMarker = trimmed.substring(0, 3);
+      } else if (trimmed.startsWith(fenceMarker!)) {
+        ranges.add((fenceStart, offset + line.length));
+        fenceStart = null;
+        fenceMarker = null;
+      }
+    }
+    offset += line.length + 1; // the newline the split consumed
+  }
+  if (fenceStart != null) {
+    // An unterminated fence: everything from it on is code.
+    ranges.add((fenceStart, body.length));
+  }
+  return ranges;
+}
+
+/// Whether the offset sits inside one of the fenced code blocks.
+bool _insideFence(List<(int, int)> ranges, int offset) {
+  for (final range in ranges) {
+    if (offset >= range.$1 && offset < range.$2) return true;
+  }
+  return false;
+}
+
+bool _isAlnum(int unit) =>
+    (unit >= 0x30 && unit <= 0x39) ||
+    (unit >= 0x41 && unit <= 0x5A) ||
+    (unit >= 0x61 && unit <= 0x7A);
+
+bool _hasLongRun(String body) {
+  int run = 0;
+  for (var i = 0; i < body.length; i++) {
+    if (_isAlnum(body.codeUnitAt(i))) {
+      run++;
+      if (run >= _previewRunWidth) return true;
+    } else {
+      run = 0;
+    }
+  }
+  return false;
+}
+
 /// The mobile OKF concept-tree browser (#1939 — the W9 browser's mobile
 /// mirror). Citizen-scoped reads only: the tree list, the concept pane,
 /// back/forward over visited concepts, related-concept chips, download.
@@ -36,6 +169,7 @@ class ConceptBrowserScreen extends ConsumerStatefulWidget {
     super.key,
     required this.repoId,
     this.initialConceptId,
+    this.initialBundleVersion,
   });
 
   final String repoId;
@@ -45,6 +179,12 @@ class ConceptBrowserScreen extends ConsumerStatefulWidget {
   /// a manual tree walk. The concept fetch is by id, so it need not be on
   /// the first page.
   final String? initialConceptId;
+
+  /// The bundle version the CITATION carried: the deep-open read is pinned
+  /// to it (?bundle_version=) and a mismatching card raises the drift
+  /// banner. Manual tree taps stay unpinned — the reader browsing freely
+  /// reads the repository as it is now.
+  final String? initialBundleVersion;
 
   @override
   ConsumerState<ConceptBrowserScreen> createState() =>
@@ -67,6 +207,10 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
   // the exact UI thread the chunking exists to protect).
   String? _chunksFor;
   List<String> _chunks = const [''];
+
+  // Whether the bounded preview dropped part of the body — the pane says
+  // so instead of pretending the document ended here.
+  bool _truncated = false;
 
   @override
   void initState() {
@@ -111,7 +255,10 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
       return;
     }
     _deepOpened = true;
-    await controller.select(initial);
+    await controller.select(
+      initial,
+      bundleVersion: widget.initialBundleVersion,
+    );
     await openFuture;
   }
 
@@ -583,14 +730,19 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     // repo's citizen card carried a 249,557-char body and one
     // whole-document MarkdownBody wedged the render pipeline — the card
     // pane painted nothing. The chunker cuts at paragraph boundaries and
-    // the ListView builds only the visible slice: a 250k body parses
-    // viewport-sized pieces, the FULL content kept. MarkdownBody DEFAULTS
+    // the ListView builds only the visible slice. MarkdownBody DEFAULTS
     // — no HTML extension. A concept body's raw HTML renders as text; it
     // never executes. The chunk list is memoized per concept id (the
     // /simplify review: _cardView runs on every rebuild — a 250k re-walk
     // per filter keystroke was the exact UI-thread work the chunking
     // exists to protect).
-    // The memo key carries the locale: a locale switch mid-session
+    //
+    // The chunking is the RENDER strategy; the preview bound is the
+    // CONTENT bound (#2169): the pane shows a bounded preview of the
+    // concept and says so when the bound dropped something — the user
+    // learns the document continues instead of believing it ended.
+    //
+    // The memo key carries the LOCALE too: a locale switch mid-session
     // re-opens the repository fresh (#2595) and the SAME conceptId now
     // carries a different body — keying on the id alone would render the
     // old locale's cached chunks under the new locale's title.
@@ -598,9 +750,16 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
         '${card.conceptId}:${I18nService().currentLocale.languageCode}';
     if (_chunksFor != chunkKey) {
       _chunksFor = chunkKey;
-      _chunks = chunkMarkdownBody(card.body ?? '');
+      final preview = _boundedPreview(card.body ?? '');
+      _truncated = preview.truncated;
+      _chunks = chunkMarkdownBody(preview.text);
     }
     final chunks = _chunks;
+    final truncated = _truncated;
+    // Hoisted so the drift banner reads the promoted local (the generated
+    // model's field is non-final — the null check on `card` promotes
+    // nothing).
+    final mismatch = card.bundleVersionMismatch;
     final hasChips = chips.isNotEmpty;
 
     Widget buildItem(BuildContext context, int index) {
@@ -631,6 +790,47 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
               ],
             ),
             const SizedBox(height: DsSpacing.sm),
+            // The pinned read's verdict (#2113): a non-null mismatch = the
+            // repository moved past the cited version — the drift banner
+            // speaks. A WARNING tint over the notice shape (the web
+            // mirror's contract): "this is not the cited text" is an
+            // alert, not the soft informational line it escalates. The
+            // body is ALWAYS served — the reader learns the drift, never
+            // a dead link. A versionless served row renders the dash —
+            // the interpolation never sees null.
+            if (card.bundleVersionMismatch != null) ...[
+              Container(
+                key: const ValueKey('okf-browser-version-drift'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(DsSpacing.sm),
+                decoration: BoxDecoration(
+                  color: tokens.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(DsRadii.sm),
+                ),
+                child: Text(
+                  tr(
+                    'okfBrowser.versionDrift',
+                    args: {
+                      'requested': mismatch?.requested ?? '',
+                      'served': mismatch?.served ?? '—',
+                    },
+                  ),
+                  style: TextStyle(
+                    color: tokens.warning,
+                    fontSize: tokens.textSm,
+                  ),
+                ),
+              ),
+              const SizedBox(height: DsSpacing.sm),
+            ],
+            if (truncated) ...[
+              Text(
+                tr('sidebar.okfConceptTruncated'),
+                key: const ValueKey('okf-browser-truncated-notice'),
+                style: TextStyle(color: tokens.muted, fontSize: tokens.textSm),
+              ),
+              const SizedBox(height: DsSpacing.sm),
+            ],
           ],
         );
       }

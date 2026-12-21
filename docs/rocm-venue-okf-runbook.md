@@ -24,6 +24,14 @@ docker compose -p genieai-rocm \
   up -d [<service>...]
 ```
 
+Since #2359 the chatqna family (chatqna, retriever, the embedding/reranker
+wrappers, translation) is retired from the default deployment: this venue
+answers chat through it (the RAGAS SERVE mode dials chatqna), so the venue
+`.env` must also carry `DEPLOY_LEGACY_QUERY=1` and the invocation the
+`--profile legacy-query` flag, or the family does not start (Swarm: the
+env var alone gates it) and every SERVE-mode benchmark run fails at the
+chatqna leg.
+
 - `--profile okf` is needed whenever a command names okf-server,
   pii-service, or kong-config with OKF intent (the two OKF services are
   profile-gated; kong-config re-applies the declarative Kong config and
@@ -292,6 +300,7 @@ re-importing.
 | RAGAS serve run aborts 0/20 with `run_answer_leg_aborted chatqna HTTP 401` | the mint silently failed over to `http://keycloak:8080` — TWO stacked causes: (1) containers cannot hairpin to the host-published edge on this machine (curl from the container times out — TLS knobs are irrelevant, OPEA_SSL_SKIP_VERIFY patches Python only and okf-server is Node), (2) hostname-only `KC_HOSTNAME` let the in-network mint self-report `http://<domain>:8080/...` — chatqna accepts only the public-URL issuer (#1636) | set `KEYCLOAK_HOSTNAME=https://<domain>:8443/auth` in `.env` (hostname-v2 absolute URL — every mint everywhere carries the public issuer); proven by decoding an in-network-minted token + chatqna passing auth on it. NOTE: Keycloak reads `KC_HOSTNAME` at boot — recreate the keycloak container after changing it (`docker compose up -d --force-recreate keycloak`) |
 | model calls fail with DNS/connect errors; the vLLM instance container shows `Exited(137)` | OOM kill under GTT pressure — the GPU-tier claim + baseline exceeded the aperture/host RAM | `restart: unless-stopped` self-heals once memory frees (check `rocm-smi --showmeminfo gtt`); if it crashloops, lower the instance's `*_GPU_UTILIZATION` or stop a neighbor |
 | repo stuck draining at N-1/N; import never completes (#2005) | a drain claim went stale (worker died mid-concept) — the row keeps its `worker_claimed_at` stamp | the claim-staleness reaper dead-letters the row on its next pass (recovery = clear the stamp on the stuck concept row, or wait out the row's staleness window) |
+| `agent.tool_call errored=true tool=web_search` with `ConnectError: All connection attempts failed` on every call (model retries, then falls back to `search_knowledge`) | a NetworkPolicy drop, never the adapter: on the k8s chart the agent→searxng `:8080` / agent→pii `:8000` egress rows and the pii-service→agent-service ingress half render only under `agent.webSearch.enabled` — one half missing on a default-deny CNI is this exact signature (#2353) | check both halves of the pair render (`kubectl -n genieai get networkpolicy agent-service pii-service -o yaml | grep -A4 '8000\|8080'`); on a hand-patched venue, the HelmRelease reconcile erases the patches — fold them into the values |
 
 ## 10. ArangoDB coexistence
 

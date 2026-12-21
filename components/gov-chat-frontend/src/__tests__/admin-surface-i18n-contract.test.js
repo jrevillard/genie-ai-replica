@@ -3,10 +3,10 @@
 // helpers/i18nKeys.js): every catalogue key referenced through a LITERAL
 // translate()/$t() call in the admin dashboard and its file dialog MUST
 // exist in the shipped en catalogue. Before this test existed, a key renamed
-// in the component but not in the 14 locale files rendered the English
+// in the component but not in the 12 locale files rendered the English
 // fallback in every locale with the whole suite green (review round, P1 —
 // the first run of this suite exposed 22 such keys and this wave catalogued
-// them). localeConsistency keeps the other 13 locales key-identical to en,
+// them). localeConsistency keeps the other 11 locales key-identical to en,
 // so owning en owns all.
 //
 // The extraction is prefix-free on purpose: these surfaces may reference
@@ -17,7 +17,7 @@
 
 const path = require('path');
 
-const { deepGet, filesUnder, extractLiteralKeys } = require('./helpers/i18nKeys');
+const { deepGet, filesUnder, extractLiteralKeys, missingCatalogueKeys } = require('./helpers/i18nKeys');
 
 const SRC = path.join(__dirname, '..', '..');
 const en = require('../i18n/locales/en.js').default;
@@ -30,6 +30,7 @@ const files = filesUnder(SRC, SURFACES[0])
 
 const literal = extractLiteralKeys(files, /(?:translate|\$t)\(\s*['"`]([A-Za-z][A-Za-z0-9_.]*)['"`]/, SRC);
 const used = [...literal.keys()].sort();
+const missing = missingCatalogueKeys(used, en);
 
 describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
   test('the extraction is not vacuous — both surfaces are scanned and reference the catalogue', () => {
@@ -39,13 +40,28 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     // "the old >=20 floor still passed when the set dropped 21→20"). A key
     // dropped from a surface must be a conscious bump of this number, not a
     // silently shrinking guard.
-    expect(used.length).toBe(284);
+    expect(used.length).toBe(337);
+    // The extraction spans lines (#2886/#2893): these keys are authored on
+    // their own line after `translate(`, so the old per-line scan never saw
+    // them and their catalogue existence went unguarded.
+    expect(used).toContain('admin.documents.ingestQueuedSuccess');
+    expect(used).toContain('details.tabs.dashboardHint');
   });
 
-  test.each(used)('%s exists in the shipped en catalogue as a non-empty string', (key) => {
-    const v = deepGet(en, key);
-    if (typeof v !== 'string' || v.length === 0) {
-      throw new Error(`"${key}" (referenced at ${literal.get(key)}) is not a non-empty catalogue string`);
+  test.each(used.filter((k) => !missing.includes(k)))(
+    '%s exists in the shipped en catalogue as a non-empty string',
+    (key) => {
+      const v = deepGet(en, key);
+      if (typeof v !== 'string' || v.length === 0) {
+        throw new Error(`"${key}" (referenced at ${literal.get(key)}) is not a non-empty catalogue string`);
+      }
     }
+  );
+
+  test('the unguarded remainder is empty (#2913) — no key grows unguarded', () => {
+    // Exact equality against the empty set: a NEW missing key turns the
+    // suite red. Never allow a key here to silence a new failure: fix it
+    // or file it first.
+    expect(missing).toEqual([]);
   });
 });

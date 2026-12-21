@@ -1,0 +1,1741 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests for the chart version gate (main()).
+
+The gate answers ONE question: did THIS change move the chart's version
+when it moved the chart's content? WHICH commits it compares depends on
+the pipeline shape it runs in:
+
+  * a merge-request pipeline compares the diff-base range (the change's
+    own commits);
+  * a branch pipeline compares the merge-base range with the branch's
+    own fork point (the branch's commits since it forked — from its
+    parent, whatever branch that is, not the default branch);
+  * a checkout WITHOUT a usable fork point compares the last two
+    chart-touching commits of HEAD (the last resort).
+
+Each of those is a VERDICT, so each is pinned here. A gate that starts
+comparing commits the change never touched reports a bump that is not
+there (or fails on a pair the change never made — #2381); a gate that
+stops comparing a range it should judge silently stops catching a
+missing bump. Every test builds a real git history shaped like the
+pipeline it models and asserts the gate's own exit code and its own
+words.
+"""
+
+import itertools
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).with_name("chart-version-check.py")
+CHART = "charts/genieai-umbrella"
+
+# The commit kinds a fixture history is built from. "chart-nobump" and
+# "chart-bump" both change the chart's CONTENT; only the second moves the
+# version with it. "other" touches no chart at all.
+CHART_NOBUMP = "chart-nobump"
+CHART_BUMP = "chart-bump"
+OTHER = "other"
+
+
+def _git(repo, *args, date=None):
+    env = dict(os.environ)
+    if date:
+        env["GIT_COMMITTER_DATE"] = date
+    proc = subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=False, env=env
+    )
+    assert proc.returncode == 0, f"git {' '.join(args)} failed: {proc.stderr}"
+    return proc.stdout.strip()
+
+
+def _write(repo, name, text):
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _init_repo(repo):
+    """The shared base every fixture starts from: a main branch with the
+    chart at 0.2.1 and one committed tree."""
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "gate@example.org")
+    _git(repo, "config", "user.name", "Gate")
+    _git(repo, "config", "commit.gpgsign", "false")
+    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
+    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
+    _write(repo, "README.md", "readme\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+
+
+def _orphan_repo(path, commits=1):
+    """A repository whose history is its own: `commits` commits from a root."""
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    _git(path, "config", "user.email", "gate@example.org")
+    _git(path, "config", "user.name", "Gate")
+    for index in range(commits):
+        _write(path, "README.md", f"an unrelated history {index}\n")
+        _git(path, "add", "-A")
+        _git(path, "commit", "-qm", f"unrelated {index}")
+
+
+def _commit_step(repo, kind, version, value, message, date=None):
+    """One fixture step: a chart commit (content always moves; only
+    CHART_BUMP moves the version with it) or a non-chart commit. Returns
+    the (version, value) state after the step."""
+    if kind in (CHART_NOBUMP, CHART_BUMP):
+        value += 1
+        _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
+        if kind == CHART_BUMP:
+            version += 1
+            _write(
+                repo,
+                f"{CHART}/Chart.yaml",
+                f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+            )
+    else:
+        _write(repo, "README.md", f"readme {message}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", message, date=date)
+    return version, value
+
+
+def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
+    """A git history shaped like the pipeline the gate runs in.
+
+    The first `main_count` steps sit on the default branch, the rest on a
+    feature branch cut from it. `origin/main` is the ref the gate's
+    merge-base path reads; `origin_main=False` models the shallow
+    checkout that has no default branch at all. `origin_at_head=True`
+    models a push to the default branch itself — the runner fetches the
+    pushed tip, so `origin/main` IS `HEAD` and the merge-base range is
+    empty by construction. `origin_at_head` takes precedence: when it is
+    set, `main_count` and `origin_main` are ignored and every step sits
+    on the default branch.
+
+    Returns the SHA the default branch points at — the merge base the
+    branch pipelines compare from, and the diff base a merge-request
+    pipeline compares from.
+    """
+    _init_repo(repo)
+    shas = [_git(repo, "rev-parse", "HEAD")]
+    version, value = 1, 0
+    for index, kind in enumerate(steps):
+        if index == main_count and not origin_at_head:
+            # The branch forks here: the remaining steps are its own.
+            _git(repo, "checkout", "-q", "-b", "feature", "HEAD")
+        version, value = _commit_step(
+            repo, kind, version, value, f"step {index} {kind}"
+        )
+        shas.append(_git(repo, "rev-parse", "HEAD"))
+
+    if origin_at_head:
+        # A default-branch push: everything is on the fetched tip.
+        _git(repo, "branch", "origin/main", "HEAD")
+        return shas[-1]
+    split = shas[main_count]
+    if main_count == len(steps):
+        # The mid-loop fork never fired (every step sat on the default
+        # branch): the branch still exists, carrying nothing. Stand on it
+        # the way the mid-loop fork leaves the other shapes, so `main`
+        # can be rewound to the fork point.
+        _git(repo, "checkout", "-q", "-b", "feature", split)
+    _git(repo, "branch", "-f", "main", split)
+    if origin_main:
+        _git(repo, "branch", "origin/main", split)
+    return split
+
+
+def _stacked_history(repo, main_steps, parent_steps, branch_steps):
+    """A history stacked TWO deep, shaped like a branch pipeline of a
+    branch forked from a NON-default parent (#2396): main carries
+    `main_steps`, the parent branch (`prd`) forks from main's tip and
+    carries `parent_steps`, the change (`feature`) forks from the
+    parent's tip and carries `branch_steps`. The runner's remote refs
+    are modelled for all three, so the gate's fork-point scan sees the
+    same refs a real checkout carries."""
+    _init_repo(repo)
+
+    version, value = 1, 0
+
+    def _apply(steps):
+        nonlocal version, value
+        for kind in steps:
+            version, value = _commit_step(repo, kind, version, value, kind)
+
+    _apply(main_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "prd")
+    _apply(parent_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _apply(branch_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+
+def _merge_result(repo):
+    """The merge-result checkout a merge-request pipeline tests against:
+    a merge commit whose second parent is the branch — unless the branch
+    carries nothing, where the no-op merge leaves HEAD on the default
+    branch's tip and the gate reads the diff base straight from HEAD."""
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
+
+
+def _run_full(repo, pipeline="branch", diff_base=None):
+    """The gate's own verdict: (exit code, its whole output)."""
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.pop("CHART_BASE_REF", None)
+    if pipeline == "mr":
+        _merge_result(repo)
+        env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+    elif pipeline == "mr-squash":
+        # GitLab's SQUASH and REBASE merge methods check out a NON-merge
+        # HEAD — the branch's own tip. The gate's HEAD^2 resolution
+        # cannot succeed there, so the fallback path is the one that
+        # runs. The fixture's HEAD already IS the branch tip (the last
+        # step lands on the feature branch), so nothing is checked out.
+        env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    return proc.returncode, (proc.stdout.strip() or proc.stderr.strip())
+
+
+def _run(repo, pipeline="branch", diff_base=None):
+    """The gate's own verdict: (exit code, first line of its output)."""
+    code, output = _run_full(repo, pipeline, diff_base)
+    return code, output.split("\n")[0]
+
+
+@pytest.fixture
+def gate(tmp_path):
+    """Drive the gate over a history built to order. Each call gets its
+    own directory, so one test may drive several shapes side by side."""
+    made = itertools.count()
+
+    def _drive(steps, main_count, pipeline="branch", origin_main=True,
+               origin_at_head=False):
+        repo = tmp_path / f"history-{next(made)}"
+        repo.mkdir()
+        diff_base = _history(repo, steps, main_count, origin_main, origin_at_head)
+        return _run(repo, pipeline, diff_base)
+
+    return _drive
+
+
+@pytest.fixture
+def stacked_gate(tmp_path):
+    """Drive the gate over a TWO-deep stacked history (main -> prd ->
+    feature). Same per-call directory policy as `gate`."""
+    made = itertools.count()
+
+    def _drive_stacked(main_steps, parent_steps, branch_steps):
+        repo = tmp_path / f"history-{next(made)}"
+        repo.mkdir()
+        _stacked_history(repo, main_steps, parent_steps, branch_steps)
+        return _run(repo)
+
+    return _drive_stacked
+
+
+def test_a_branch_change_that_touches_no_chart_is_not_judged_on_older_commits(gate):
+    """The branch pipeline's merge-base range holds no chart commit: the
+    change made none, so the gate says so. Before #2381 it fell through
+    to the last two chart commits of HEAD and FAILED on a pair the
+    change never touched — a false FAIL on a branch whose older history
+    carried an unbumped chart pair."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_branch_change_that_touches_no_chart_reports_nothing_to_check(gate):
+    """The same shape with a BUMPED older pair: the change made no chart
+    commit, so the gate must not report a bump it did not make — the
+    verdict stays a pass, the words become honest."""
+    code, first = gate([CHART_BUMP, CHART_BUMP, OTHER], main_count=2)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_the_gate_still_fails_a_branch_change_that_changes_the_chart_without_a_bump(gate):
+    """The fix must not neuter the gate: a change that touches the chart
+    and leaves the version behind still FAILS."""
+    code, first = gate([OTHER, CHART_NOBUMP], main_count=1)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_branch_change_that_bumps_the_version_passes(gate):
+    """A branch change that moves the version with the content passes."""
+    code, first = gate([OTHER, CHART_BUMP], main_count=1)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_branch_stacked_on_a_non_default_parent_is_not_judged_on_the_parent_stack(stacked_gate):
+    """The #2396 shape: the change (`feature`) forks from a non-default
+    parent (`prd`), whose own stack ends in an UNBUMPED chart pair. The
+    change touches no chart, so its range — from ITS fork point, the
+    parent's tip — holds zero chart commits and the gate says so.
+    Merged against origin/main instead, the range reaches back to the
+    default branch's fork point and swallows the parent's stack: the
+    gate would FAIL on a pair the change never made."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_NOBUMP, CHART_NOBUMP],
+        branch_steps=[OTHER],
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_branch_stacked_on_a_non_default_parent_with_a_bumped_stack(stacked_gate):
+    """Same shape with the parent's pair BUMPED: the verdict must still
+    be the range-empty answer, not a pass that silently validated the
+    parent's pair — the change made nothing, and the words say so."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_BUMP, CHART_BUMP],
+        branch_steps=[OTHER],
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_stacked_branch_still_fails_its_own_unbumped_change(stacked_gate):
+    """The fork-point fix must not neuter the gate on stacked branches:
+    a change that touches the chart from its parent's tip and leaves the
+    version behind still FAILS — the pair it judges is its own commit
+    against the parent's tip, the state the change starts from."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_BUMP],
+        branch_steps=[CHART_NOBUMP],
+    )
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_stacked_branch_that_bumps_its_own_change_passes(stacked_gate):
+    """A stacked change that moves the version with its content passes —
+    judged against its parent's tip, exactly the pair it made."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_NOBUMP],
+        branch_steps=[CHART_BUMP],
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_side_lineage_merged_into_the_branch_is_not_the_fork_point(tmp_path):
+    """A NEWER lineage merged into the branch produces a second maximal
+    fork-point candidate whose tip is NOT a fork point: it entered
+    through a merge's SECOND parent, so it is not on HEAD's first-parent
+    chain and must lose to the real parent's tip. The parent's stack
+    ends unbumped, so the wrong candidate (newest-date tie-break alone)
+    picks the merged lineage's tip and the range swallows the parent's
+    pair — a FAIL on a change that touched no chart at all."""
+    repo = tmp_path / "history-side-lineage"
+    repo.mkdir()
+    _init_repo(repo)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main bump", date="2026-12-01T10:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    # The parent stack: two unbumped chart commits, dated EARLIER.
+    _git(repo, "checkout", "-q", "-b", "prd", "main")
+    _write(repo, f"{CHART}/values.yaml", "a: 2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "prd one", date="2026-12-02T10:00:00 +0000")
+    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "prd two", date="2026-12-02T11:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    # The side lineage: forks from main's tip, commits LATER than the
+    # parent's tip, and is merged into the branch as its first act.
+    _git(repo, "checkout", "-q", "-b", "side", "main")
+    _write(repo, "README.md", "side one\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "side one", date="2026-12-03T10:00:00 +0000")
+    _write(repo, "README.md", "side two\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "side two", date="2026-12-03T11:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/side", "HEAD")
+    _git(repo, "checkout", "-q", "feature")
+    _git(repo, "reset", "-q", "--hard", "prd")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    _write(repo, "README.md", "branch work\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "branch work", date="2026-12-04T10:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    code, first = _run(repo)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_the_merge_request_range_is_judged_on_its_own_commits(gate):
+    """The merge-request path is untouched by the branch-path fix: the
+    diff-base range's own unbumped pair still FAILS."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP], main_count=0, pipeline="mr")
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_the_merge_request_range_with_a_bumped_pair_passes(gate):
+    """The merge-request path's own bumped pair still passes."""
+    code, first = gate([CHART_BUMP, CHART_BUMP], main_count=0, pipeline="mr")
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_the_merge_request_range_does_not_fall_through_to_older_history(gate):
+    """The #2375 fix, still true: an empty diff-base range is the answer,
+    even when the branch's older history carries an unbumped chart pair."""
+    code, first = gate(
+        [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2, pipeline="mr"
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_checkout_without_the_default_branch_still_compares_two_chart_commits(gate):
+    """The last resort is the ONLY fall-through: a checkout with no
+    default branch has no merge-base, so the gate compares the last two
+    chart commits of HEAD — and still fails on an unbumped pair."""
+    code, first = gate(
+        [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2, origin_main=False
+    )
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_shallow_checkout_without_the_default_branch_does_not_ask_for_more_history(
+    tmp_path,
+):
+    """#3031: no remote ref yields a merge base and `origin/main` does not
+    exist AT ALL. A merge-base failure on a missing ref is not a shallow
+    proximity failure: there is nothing to deepen, so asking for more
+    history loops the job until its depth budget fails naming a knob that
+    cannot help. The answer is the last resort, a pair of this history."""
+    source = tmp_path / "no-default-source"
+    source.mkdir()
+    _history(source, [CHART_BUMP, CHART_BUMP, OTHER], main_count=2,
+             origin_main=False)
+    checkout = _shallow_checkout(
+        tmp_path,
+        "no-default-checkout",
+        source,
+        [("+refs/heads/feature:refs/remotes/origin/feature", 3)],
+    )
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_multi_commit_orphan_remote_branch_does_not_block_the_fork_point_scan(
+    tmp_path,
+):
+    """#3030: the unrelated ref is an ORPHAN BRANCH with two commits, not a
+    single root. Its fetched history is complete (the deepen settled it),
+    so no depth of fetch can ever produce a merge base with it: treating
+    it as an unreadable fork point blocks the scan until the depth budget
+    fails naming a knob that cannot help. Disjointness is a fact about the
+    complete history, not about a one-commit root."""
+    source = tmp_path / "multi-orphan-source"
+    source.mkdir()
+    _history(source, [OTHER] * 9, main_count=8)
+    orphan = tmp_path / "multi-orphan-source-branch"
+    _orphan_repo(orphan, commits=2)
+
+    checkout = tmp_path / "multi-orphan-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "3",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    )
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    # The deepen completes the orphan's history: its two commits have no
+    # cut left, so the unreadable merge base is a fact, not a depth bound.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--deepen",
+        "50",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_complete_orphan_with_no_other_candidate_still_asks_for_history(tmp_path):
+    """A complete orphan ref looks disjoint, but while HEAD's own chain is
+    cut the shared commit may sit below the cut. With no other candidate
+    left the gate must not answer from the last resort (a pair this change
+    never made): it asks the job to deepen. Once HEAD's chain is complete
+    the same ref is settled as disjoint and the last-resort pair answers
+    normally."""
+    source = tmp_path / "orphan-only-source"
+    source.mkdir()
+    _history(source, [CHART_BUMP, CHART_BUMP, OTHER], main_count=2,
+             origin_main=False)
+    orphan = tmp_path / "orphan-only-branch"
+    _orphan_repo(orphan, commits=2)
+
+    checkout = tmp_path / "orphan-only-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    _git(checkout, "fetch", "-q", "--depth", "3", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "--depth", "1", "orphan",
+         "+refs/heads/main:refs/remotes/origin/orphan")
+    _git(checkout, "fetch", "-q", "--deepen", "50", "orphan",
+         "+refs/heads/main:refs/remotes/origin/orphan")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+    # The job's answer: deepen this checkout's own chain until it is complete.
+    _git(checkout, "fetch", "-q", "--deepen", "100", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_checkout_without_the_default_branch_passes_on_a_bumped_pair(gate):
+    """The last resort's pass branch: the two chart commits it compares
+    carry their bump."""
+    code, first = gate(
+        [CHART_BUMP, CHART_BUMP, OTHER], main_count=2, origin_main=False
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_push_to_the_default_branch_still_judges_its_own_chart_pair(gate):
+    """A default-branch push puts `origin/main` AT `HEAD`, so the
+    merge-base range is empty by construction and is NOT the #2381
+    answer: the last two chart commits of HEAD are the pair this push
+    must be judged on, and an unbumped pair still FAILS. Before the
+    merge-base==HEAD guard this returned "no chart commits in this
+    change" — the gate stopped catching a missing bump on the very
+    branch the deploy overlay reads."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP], main_count=0,
+                       origin_at_head=True)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_push_to_the_default_branch_with_a_bump_passes(gate):
+    """The default-branch push's pass branch: the pushed chart pair
+    carries its bump."""
+    code, first = gate([CHART_BUMP, CHART_BUMP], main_count=0,
+                       origin_at_head=True)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
+    tmp_path,
+):
+    """A branch FULLY merged into the default branch and then re-pushed
+    stands at `merge-base HEAD origin/main` == HEAD: the merge-base
+    range is empty by construction and is NOT the #2381 answer, so the
+    gate falls through to the last two chart commits of HEAD. This
+    verdict MOVED in the #2381 fix — the first cut answered "no chart
+    commits in this change" — so this pin keeps the fall-through
+    visible."""
+    repo = tmp_path / "merged-repush"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    _merge_result(repo)
+    _git(repo, "branch", "-f", "origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "feature")
+    code, first = _run(repo)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_merge_tip_whose_branch_has_no_chart_commit_is_not_judged_on_older_history(
+    tmp_path,
+):
+    """A merged-result tip whose branch commit touches no chart reaches
+    the merge-base path with merge-base != HEAD and an empty range (the
+    merge commit itself is excluded by --no-merges): the empty range is
+    the #2381 answer, not a reason to compare the older history's chart
+    pair."""
+    repo = tmp_path / "merge-tip"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    _merge_result(repo)
+    # origin/main stays at the pre-merge default-branch tip: merge-base
+    # (HEAD, origin/main) is that tip, not the merge commit.
+    code, first = _run(repo)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_an_mr_whose_branch_carries_no_commit_of_its_own_reports_nothing(tmp_path):
+    """The empty-branch shape: every step sits on the default branch, the
+    merge result is a no-op, and the diff base IS the checkout — the
+    diff-base range is empty, so the answer is "no chart commits in this
+    change", not the older history's chart pair."""
+    repo = tmp_path / "empty-branch"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=3)
+    code, first = _run(repo, "mr", diff_base)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_squash_checkout_merge_request_is_judged_on_its_own_commit(tmp_path):
+    """GitLab's SQUASH and REBASE merge methods check out a NON-merge
+    HEAD — the branch's own tip, not a merge commit. The gate's HEAD^2
+    resolution cannot succeed there, so the merge-request path runs on
+    its fallback, and it must still judge EXACTLY the change's own
+    commit: an unbumped chart change FAILS (#2397)."""
+    repo = tmp_path / "squash"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_NOBUMP], main_count=0)
+    head = _git(repo, "rev-parse", "HEAD")
+    code, output = _run_full(repo, "mr-squash", diff_base)
+    assert code == 1
+    assert output.startswith("FAIL: the chart's content changed without a version bump.")
+    # the pair it judged is the change's own commit against its parent
+    assert head[:8] in output
+    assert "charts/genieai-umbrella/values.yaml" in output
+
+
+def test_a_squash_checkout_merge_request_passes_on_a_bumped_pair(tmp_path):
+    """The same squash shape with the bump carried: the fallback judges
+    the change's own commit and finds the version moved with the
+    content."""
+    repo = tmp_path / "squash-bump"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_BUMP], main_count=0)
+    code, first = _run(repo, "mr-squash", diff_base)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_checkout_without_the_history_fails_loudly_instead_of_passing(tmp_path):
+    """The depth-1 checkout the runner makes (#2187, #2400): the
+    checked-out commit is GRAFTED — git treats it as parentless — so the
+    gate can neither resolve the merge result's second parent nor diff
+    the commit against its parent. The gate KNOWS it checked nothing,
+    and a gate that checked nothing must not pass: the answer is a
+    FAILURE naming the remedy, not a green "nothing to check"."""
+    source = tmp_path / "history-source"
+    source.mkdir()
+    _history(source, [CHART_NOBUMP], main_count=0)
+    shallow = tmp_path / "shallow-checkout"
+    shallow.mkdir()
+    _git(shallow, "init", "-q", "-b", "main")
+    _git(shallow, "remote", "add", "origin", f"file://{source}")
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+    code, first = _run(shallow)
+    assert code == 1
+    assert first.startswith("FAIL: the chart history could not be diffed")
+
+
+def test_a_merge_request_whose_range_cannot_be_read_fails_loudly(tmp_path):
+    """A diff base the checkout does not carry — the fork-merge-request
+    shape, where the base lives in the target project and `origin` is
+    the fork — used to fall through to the fork-point range and judge a
+    DIFFERENT pair of commits: a cross-branch laundering the diff-base
+    path exists to prevent (#2187). The gate now says it checked
+    nothing and FAILS."""
+    repo = tmp_path / "unreadable-range"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP], main_count=0)
+    code, first = _run(repo, "mr", "0" * 40)
+    assert code == 1
+    assert first.startswith("FAIL: the chart history this change lives in could not be read")
+
+
+def test_an_unreadable_range_with_a_bumped_change_still_fails_loudly(tmp_path):
+    """The green-laundering variant of the unreadable range: the change
+    DOES carry its bump, and the pre-fix fall-through answered exit 0
+    green by judging a DIFFERENT pair of commits — the exact verdict
+    this fix exists to make honest. The unreadable range fails loudly
+    either way."""
+    repo = tmp_path / "unreadable-range-bump"
+    repo.mkdir()
+    _history(repo, [CHART_BUMP], main_count=0)
+    code, first = _run(repo, "mr", "0" * 40)
+    assert code == 1
+    assert first.startswith("FAIL: the chart history this change lives in could not be read")
+
+
+def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
+    """The unreadable-range failure names the sizing knob AND the value
+    it ran at, so the reader of a red job knows which knob to raise
+    without opening the job config (the fix review of becc8be53)."""
+    source = tmp_path / "knob-source"
+    source.mkdir()
+    _history(source, [CHART_NOBUMP], main_count=0)
+    shallow = tmp_path / "knob-checkout"
+    shallow.mkdir()
+    _git(shallow, "init", "-q", "-b", "main")
+    _git(shallow, "remote", "add", "origin", f"file://{source}")
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+    env = dict(os.environ)
+    env.pop("CHART_BASE_REF", None)
+    # The merge-request base is popped: the gate reads it from the
+    # environment, and a merge-request pipeline carries one that this
+    # fixture's checkout cannot resolve — the gate would then take the
+    # diff-base path (a different loud failure) instead of the branch
+    # path this fixture models.
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env["CHART_HISTORY_DEPTH"] = "777"
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=shallow,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    output = proc.stdout.strip()
+    assert proc.returncode == 1
+    assert output.startswith("FAIL:")
+    assert "CHART_HISTORY_DEPTH=777" in output
+
+
+def test_a_diff_base_with_a_cut_ancestry_asks_for_more_history(tmp_path):
+    """The diff-base range EXCLUDES the base's ancestors. A base whose
+    own ancestry is cut (a shallow root — the checkout does not carry
+    the history) makes the range carry the shared history with the
+    target branch, and the read still SUCCEEDS: the gate cannot tell a
+    complete range from a truncated one, so it says it checked nothing.
+    In a SHALLOW checkout that cut is recoverable — the job's deepening
+    carries it — so the gate answers "out of reach" and the job deepens
+    rather than failing a pipeline its own deepening would fix."""
+    source = tmp_path / "cut-source"
+    source.mkdir()
+    diff_base = _history(source, [CHART_NOBUMP], main_count=0)
+    shallow = tmp_path / "cut-checkout"
+    shallow.mkdir()
+    _git(shallow, "init", "-q", "-b", "main")
+    _git(shallow, "remote", "add", "origin", f"file://{source}")
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The base, fetched at depth 1: its ancestry is cut (it is a
+    # shallow root), while the range itself would still read.
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        f"+{diff_base}:refs/remotes/origin/base",
+    )
+    env = dict(os.environ)
+    env.pop("CHART_BASE_REF", None)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=shallow,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    output = proc.stdout.strip()
+    assert proc.returncode == 3
+    assert output.startswith("OUT OF REACH:")
+
+
+def _branch_with_a_cut_parent(tmp_path):
+    """A checkout whose PARENT's chain stops at its tip.
+
+    The shape the job's fixed fetch bound produces: the branch tips are
+    fetched at a fixed depth, so a branch that forked further back than
+    that depth LOSES its fork point — the merge base cannot be computed
+    against the parent's tip. The branch's own chain is deep enough
+    that HEAD is not grafted: the checkout carries this change's own
+    history, and only the fork point is out of reach.
+
+    Returns (checkout, fork_point).
+    """
+    source = tmp_path / "cut-parent-source"
+    source.mkdir()
+    _init_repo(source)
+    # An UNBUMPED chart commit on the parent: the pair the last resort
+    # would judge, which this change never made.
+    _write(source, f"{CHART}/values.yaml", "a: 1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "an unbumped chart commit")
+    fork = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    # The change itself touches no chart.
+    _write(source, "README.md", "readme by the change\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    # The parent moves on, so its tip is NOT the fork point: the fork
+    # point only lies inside the parent's chain.
+    _git(source, "checkout", "-q", "main")
+    for index in range(3):
+        _write(source, "README.md", f"readme {index}\n")
+        _git(source, "add", "-A")
+        _git(source, "commit", "-qm", f"the parent moves on {index}")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    checkout = tmp_path / "cut-parent-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The branch's own chain: deep enough that HEAD is not grafted.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--deepen",
+        "2",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The parent's chain stops at its tip: the fork point is not visible
+    # from it, so the merge base cannot be computed.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/main",
+    )
+    return checkout, fork
+
+
+def test_a_fork_point_beyond_the_fetched_depth_is_not_answered_with_the_last_resort(
+    tmp_path,
+):
+    """The job's fetch bound was fixed: every branch tip at depth 50, and
+    the branch path's fork point (the merge base with the branch's
+    parent) then falls outside that depth for a branch that forked
+    further back. The gate could not read the fork point, and it fell
+    through to the last resort — the last two chart commits of HEAD. In
+    this fixture that pair is the PARENT's unbumped chart commit, so the
+    gate FAILED a change that touched no chart at all: a verdict on a
+    pair this change never made (#2555).
+
+    The gate now says the range is out of reach — the job deepens and
+    asks again — instead of answering about a pair it never read.
+    """
+    checkout, _ = _branch_with_a_cut_parent(tmp_path)
+    code, first = _run(checkout)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+
+
+def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
+    """The out-of-reach answer names the knob the job stops deepening
+    at, so the reader of a red pipeline knows which one to raise
+    without opening the job config.
+
+    It names the OTHER cause too: a bound that does not lie on this
+    change's line is not a depth problem, and a reader who is told
+    only to raise the knob will raise it for nothing."""
+    checkout, _ = _branch_with_a_cut_parent(tmp_path)
+    env = dict(os.environ)
+    env.pop("CHART_BASE_REF", None)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env["CHART_HISTORY_MAX_DEPTH"] = "777"
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    output = proc.stdout.strip()
+    assert proc.returncode == 3
+    assert "CHART_HISTORY_MAX_DEPTH=777" in output
+    assert "no depth of history puts it there" in output
+
+
+def _run_env(repo, env_extra):
+    """The gate's own verdict with extra environment: (exit code, stdout,
+    stderr)."""
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.pop("CHART_BASE_REF", None)
+    env.update(env_extra)
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+
+
+def test_a_child_remote_branch_does_not_truncate_the_range_when_the_base_is_named(
+    tmp_path,
+):
+    """#3028: a remote branch forked FROM this branch is the closest
+    merge-base, so the scan would select it and the range would start at
+    the change's own unbumped chart commit (a "no chart commits" pass).
+
+    The local graph cannot tell that child from a real parent (the same
+    shape seen from the other side, #2396), so the base is NAMED: with
+    CHART_BASE_REF set to the branch the change was made against, the
+    scan is skipped and the unbumped commit is judged."""
+    repo = tmp_path / "child-branch"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_step(repo, OTHER, 1, 0, "the base line moves on")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    version, value = _commit_step(repo, CHART_NOBUMP, 1, 0, "unbumped chart change")
+    fork = _git(repo, "rev-parse", "HEAD")
+    # A child branch forked from the change's own commit.
+    _git(repo, "branch", "child", fork)
+    _git(repo, "update-ref", "refs/remotes/origin/child", fork)
+    _commit_step(repo, OTHER, version, value, "the change continues")
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    code, first, _ = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/main"})
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_backdated_cut_parent_is_retried_when_the_base_is_named(tmp_path):
+    """#3029: the real parent's fetched history is entirely backdated before
+    the selected fork point and its shallow cut hides the merge base: the
+    date fallback dismisses it and the gate judges the parent's chart
+    commit, failing a change that touched no chart.
+
+    With the base NAMED the scan is not consulted: the cut base is
+    deepened (the job's loop) and the retry judges this change's own
+    (empty) range."""
+    source = tmp_path / "backdated-cut-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "commit", "--amend", "-q", "-m", "base",
+         date="2025-01-01T10:00:00 +0000")
+    version, value = 1, 0
+    for index in range(3):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-06-0{index + 1}T10:00:00 +0000",
+        )
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(source, "checkout", "-q", "-b", "prd")
+    version, value = _commit_step(
+        source, CHART_NOBUMP, version, value, "prd chart change",
+        date="2025-01-02T10:00:00 +0000",
+    )
+    fork = _git(source, "rev-parse", "HEAD")
+    for index in range(4):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"prd moves on {index}",
+            date=f"2025-01-0{index + 3}T10:00:00 +0000",
+        )
+    _git(source, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature", fork)
+    _commit_step(
+        source, OTHER, version, value, "the change touches no chart",
+        date="2026-06-10T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = tmp_path / "backdated-cut-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "5", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "--depth", "6", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/prd:refs/remotes/origin/prd")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    env = {"CHART_BASE_REF": "refs/remotes/origin/prd"}
+    code, first, _ = _run_env(checkout, env)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+    # The job's answer: deepen the base's chain, and the retry reads the
+    # merge base the cut was hiding.
+    _git(checkout, "fetch", "-q", "--deepen", "10", "origin",
+         "+refs/heads/prd:refs/remotes/origin/prd")
+    code, first, _ = _run_env(checkout, env)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_complete_named_base_still_asks_for_history_while_head_is_cut(tmp_path):
+    """A named base whose history is complete can still share a commit with
+    HEAD below HEAD's own cut: while HEAD is cut, "no merge base" is not a
+    fact, so the gate asks for history (exit 3) instead of failing. Once
+    HEAD's chain is complete the same base is settled as not in this line
+    and the gate fails loudly (exit 1)."""
+    source = tmp_path / "cut-head-source"
+    source.mkdir()
+    _history(source, [OTHER] * 4, main_count=3)
+    orphan = tmp_path / "cut-head-orphan"
+    _orphan_repo(orphan)
+
+    checkout = tmp_path / "cut-head-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    # HEAD's chain is cut (depth 2), but HEAD itself is not grafted.
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "orphan",
+         "+refs/heads/main:refs/remotes/origin/orphan")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    env = {"CHART_BASE_REF": "refs/remotes/origin/orphan"}
+    code, first, _ = _run_env(checkout, env)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+    # Deepen HEAD's chain to completion: the base is then provably not in
+    # this change's line, and the answer becomes a loud failure.
+    _git(checkout, "fetch", "-q", "--deepen", "100", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    code, first, _ = _run_env(checkout, env)
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+
+
+def test_a_named_base_outside_the_change_s_line_fails_loudly(tmp_path):
+    """A named base the checkout holds but that shares nothing with this
+    change is not an ambiguity: no depth of history resolves it, so the
+    gate says the history is unreadable instead of letting the scan answer
+    in its place (a child branch's fork point would truncate the range)."""
+    repo = tmp_path / "named-disjoint"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_step(repo, CHART_NOBUMP, 1, 0, "an unbumped chart change")
+    orphan = tmp_path / "named-disjoint-orphan"
+    _orphan_repo(orphan)
+    _git(repo, "remote", "add", "orphan", f"file://{orphan}")
+    _git(repo, "fetch", "-q", "orphan", "+refs/heads/main:refs/remotes/origin/orphan")
+    code, first, _ = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/orphan"})
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+    assert "CHART_BASE_REF" in first
+
+
+def test_a_named_base_that_does_not_resolve_warns_and_scans(tmp_path):
+    """A CHART_BASE_REF naming a ref the checkout does not have is a
+    configuration mistake, not a shallow bound: the gate warns and keeps
+    the fork-point scan (deepening would not conjure the ref)."""
+    repo = tmp_path / "named-missing"
+    repo.mkdir()
+    _history(repo, [CHART_BUMP], main_count=0)
+    code, out, err = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/nope"})
+    assert code == 0
+    assert out == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+    assert "CHART_BASE_REF=refs/remotes/origin/nope does not resolve" in err
+
+
+def _run_gate(checkout, diff_base=None):
+    """The gate's own verdict in a checkout: (exit code, its output)."""
+    env = {} if diff_base is None else {"CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base}
+    code, out, _ = _run_env(checkout, env)
+    return code, out
+
+
+def test_a_diff_base_range_the_checkout_truncated_is_not_read_as_complete(tmp_path):
+    """The diff-base range is `base..HEAD^2`: it EXCLUDES the base's
+    ancestors and INCLUDES the head's chain. When the checkout stops
+    above the change's older commits, the range holds only what the
+    checkout carries, and the read SUCCEEDS — so the gate could not
+    tell a complete range from a truncated one. It then failed on the
+    DIFF of the pair it read, which names the wrong thing: the range
+    was short, not the pair (#2584).
+
+    The gate now compares the CUTS: a range whose head reaches a commit
+    the bound's chain does not is not a range the gate can certify, and
+    it says so — the job deepens, and the change's own range comes
+    back with the unbumped chart commit in it.
+    """
+    source = tmp_path / "truncated-range-source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, f"{CHART}/values.yaml", "a: 1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the fork point")
+    fork = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    # The change's own chart commit — the one a truncated range drops.
+    _write(source, f"{CHART}/values.yaml", "a: 2\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "an unbumped chart commit")
+    # And a commit after it that touches no chart: the checkout stops
+    # here, and the chart commit above falls out of the range.
+    _write(source, "README.md", "readme by the change\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = tmp_path / "truncated-range-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The checkout carries the branch's tip only: the change's older
+    # commits are not in the range.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The base, fetched at depth 2: its ancestry is cut DEEPER (its
+    # parent is here, its grandparent is not), so the base is not itself
+    # a shallow root — the shallowness check cannot see this case.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "2",
+        "origin",
+        f"+{fork}:refs/remotes/origin/base",
+    )
+    code, output = _run_gate(checkout, fork)
+    assert code == 3
+    assert output.startswith("OUT OF REACH:")
+    # The job's answer to "out of reach": deepen, and the gate judges
+    # the change's own range — the unbumped chart commit is back in it.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--deepen",
+        "5",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    code, output = _run_gate(checkout, fork)
+    assert code == 1
+    assert output.startswith("FAIL: the chart's content changed without a version bump")
+
+
+def _three_line_history(tmp_path):
+    """A history with three lines: the default branch, a release line,
+    and a feature forked from the release's chart commit.
+
+    The feature's fork point with the release is HIGHER than the one
+    with the default branch, so a gate that cannot read the release's
+    fork point adopts the default branch's — and judges the release's
+    chart commit, which this change never made.
+
+    Returns (source, release_head) — the release tip, the commit whose
+    chain a shallow fetch cuts.
+    """
+    source = tmp_path / "three-line-source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, "README.md", "main moves on\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main moves on")
+    main_head = _git(source, "rev-parse", "HEAD")
+    # The release line: an UNBUMPED chart commit, then a commit of its
+    # own — so the release's tip is NOT on the feature's line, and a
+    # shallow fetch of it cuts only its own chain.
+    _git(source, "checkout", "-q", "-b", "release")
+    _write(source, f"{CHART}/values.yaml", "a: 1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "an unbumped chart commit")
+    release_fork = _git(source, "rev-parse", "HEAD")
+    _write(source, "README.md", "the release moves on\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the release head")
+    release_head = _git(source, "rev-parse", "HEAD")
+    # The feature forks from the release's chart commit and touches no
+    # chart itself.
+    _git(source, "checkout", "-q", "-b", "feature", release_fork)
+    _write(source, "README.md", "the change touches no chart\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/release", release_head)
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", main_head)
+    return source, release_head
+
+
+def test_a_parent_whose_fork_point_cannot_be_read_is_not_replaced_by_another_ref(
+    tmp_path,
+):
+    """The branch path picks the CLOSEST fork point among the refs it can
+    read. When the branch's real parent cannot be read — its chain is
+    cut short — another ref's fork point stands in for it, and the range
+    the gate judges carries that parent's stack: commits this change
+    never made (#2396).
+
+    The gate must not answer on a scan it knows is incomplete: it says
+    the range is out of reach, and the job deepens and asks again.
+    """
+    source, _ = _three_line_history(tmp_path)
+    checkout = tmp_path / "three-line-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The feature's own chain, deep enough that HEAD is not grafted.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "4",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The default branch reads fine; the release — the feature's real
+    # parent — is cut at its tip, so its fork point cannot be read.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "4",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/main",
+    )
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/release:refs/remotes/origin/release",
+    )
+    code, first = _run(checkout)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+
+
+def test_a_diff_base_the_checkout_does_not_carry_asks_for_more_history(tmp_path):
+    """A merge request from a fork: its diff base lives in the target
+    project, and the fetch that would bring it there was refused. The
+    base is not in this checkout AT ALL — and the checkout is shallow,
+    so the gate cannot tell "the commit sits deeper than the fetch
+    reached" from "this repository does not carry the commit". It
+    answers "out of reach" and the job deepens; when the budget runs
+    out, the job's message names BOTH causes, and says that raising the
+    knob cannot help for the second."""
+    source = tmp_path / "absent-base-source"
+    source.mkdir()
+    _history(source, [CHART_NOBUMP], main_count=0)
+    checkout = tmp_path / "absent-base-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    env = dict(os.environ)
+    env.pop("CHART_BASE_REF", None)
+    env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = "0" * 40
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert proc.returncode == 3
+    assert proc.stdout.strip().startswith("OUT OF REACH:")
+
+
+def test_a_diff_base_outside_this_change_s_history_fails_loudly(tmp_path):
+    """A diff base that is not an ancestor of this change — a stale
+    merge base after the branch was rebased — makes the range carry the
+    shared trunk between the two histories: commits this change never
+    made, and a verdict about them. No depth of history brings the base
+    into this change's line, so the gate says the history is unreadable
+    rather than deepening forever."""
+    source = tmp_path / "divergent-base-source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, f"{CHART}/values.yaml", "a: 1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "an unbumped chart commit")
+    _git(source, "checkout", "-q", "-b", "stale")
+    _write(source, "README.md", "the stale line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the stale line moves on")
+    stale = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "main")
+    _write(source, "README.md", "main moves on\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main moves on")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    checkout = tmp_path / "divergent-base-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "4",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The base, fetched at depth 2: it is on the other line, so the
+    # change's history does not contain it.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "2",
+        "origin",
+        f"+{stale}:refs/remotes/origin/base",
+    )
+    code, output = _run_gate(checkout, stale)
+    assert code == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+
+
+def test_an_unrelated_remote_ref_does_not_block_the_fork_point_scan(tmp_path):
+    """A remote ref whose history is DISJOINT from this change's can
+    never yield a merge base — and no depth of fetch changes that. The
+    repo carries such a ref (a branch that starts from its own root
+    commit), and a scan that waits for it would block every branch
+    pipeline for good: the job would deepen to its budget and then fail
+    naming a knob that cannot help."""
+    source = tmp_path / "unrelated-ref-source"
+    source.mkdir()
+    # A history longer than the fetch depth, so the checkout stays
+    # shallow — the CI's shape.
+    _history(source, [OTHER] * 9, main_count=8)
+    # A history of its own: one root commit, no parents.
+    orphan = tmp_path / "orphan-source"
+    _orphan_repo(orphan)
+
+    checkout = tmp_path / "unrelated-ref-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    # The CI's own fetch shape: a depth-1 checkout, then a deepen. It
+    # matters that the deepen runs — a root commit the fetch stops at
+    # is a shallow root, and the rule reads that as "its chain may be
+    # cut" (which is what the deepen settles).
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "3",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    )
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    # The deepen settles the orphan's chain: a root commit the fetch
+    # stopped at is a shallow root, and the deepen shows its history is
+    # complete after all.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--deepen",
+        "50",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_stale_remote_branch_does_not_block_the_fork_point_scan(tmp_path):
+    """An unrelated remote branch that forked from the trunk long ago is
+    not a parent candidate: its fork point lies BELOW the branch's
+    readable fork point with the default branch. In a shallow checkout
+    its merge base cannot be read, and the scan must not take that for a
+    closer parent and ask for the whole history back to it — the gate
+    judges the change from the readable parent's fork point."""
+    source = tmp_path / "stale-branch-source"
+    source.mkdir()
+    _init_repo(source)
+    # The base predates the stale line, so fetching deep enough to include
+    # it still shows the stale branch as strictly older than the trunk.
+    _git(source, "commit", "--amend", "-q", "-m", "base",
+         date="2025-12-01T10:00:00 +0000")
+    # A stale line forks from the base and is never merged: its commits
+    # predate the recent trunk commits the change forks from.
+    _git(source, "checkout", "-q", "-b", "stale")
+    _commit_step(source, OTHER, 1, 0, "stale one", date="2026-01-01T10:00:00 +0000")
+    _commit_step(source, OTHER, 1, 0, "stale two", date="2026-01-02T10:00:00 +0000")
+    _commit_step(source, OTHER, 1, 0, "stale three", date="2026-01-03T10:00:00 +0000")
+    _git(source, "update-ref", "refs/remotes/origin/stale", "HEAD")
+    _git(source, "checkout", "-q", "main")
+    for index in range(8):
+        _commit_step(
+            source,
+            OTHER,
+            1,
+            0,
+            f"main moves on {index}",
+            date=f"2026-02-{index + 1:02d}T10:00:00 +0000",
+        )
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(
+        source, OTHER, 1, 0, "the change touches no chart",
+        date="2026-02-10T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    # The change's chain reaches the default branch's fork point; the
+    # stale branch's history stops just short of the trunk it forked from.
+    checkout = _shallow_checkout(
+        tmp_path,
+        "stale-branch-checkout",
+        source,
+        [("+refs/heads/*:refs/remotes/origin/*", 3)],
+    )
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def _shallow_checkout(tmp_path, name, source, fetch_specs):
+    """A shallow checkout detached at origin/feature after fetching the
+    given (refspec, depth) pairs from `source`."""
+    checkout = tmp_path / name
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    for refspec, depth in fetch_specs:
+        _git(checkout, "fetch", "-q", "--depth", str(depth), "origin", refspec)
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    return checkout
+
+
+def test_a_parent_branch_with_a_backdated_tip_still_guards_the_fork_point(tmp_path):
+    """A real parent whose chain is cut must keep OUT_OF_REACH even when
+    its whole fetched history is backdated before the selected fork
+    point: the shallow cut's raw parent is present and lies on HEAD's
+    line, so the branch DOES share history past the cut — the graft hid
+    the merge base, and a date comparison must not dismiss it."""
+    source = tmp_path / "backdated-parent-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(2):
+        _commit_step(
+            source, OTHER, 1, 0, f"main moves on {index}",
+            date=f"2027-01-0{index + 1}T10:00:00 +0000",
+        )
+    main_tip = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", main_tip)
+    # The real parent: an unbumped chart commit, then two more commits,
+    # every one dated before the main fork point.
+    _git(source, "checkout", "-q", "-b", "parent")
+    _commit_step(
+        source, CHART_NOBUMP, 1, 0, "parent chart change",
+        date="2026-11-01T10:00:00 +0000",
+    )
+    _commit_step(
+        source, OTHER, 1, 0, "parent moves on",
+        date="2026-11-02T10:00:00 +0000",
+    )
+    _commit_step(
+        source, OTHER, 1, 0, "parent tip backdated",
+        date="2026-11-03T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/parent", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature", "HEAD~2")
+    _commit_step(
+        source, OTHER, 1, 0, "the change touches no chart",
+        date="2027-01-05T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = _shallow_checkout(
+        tmp_path,
+        "backdated-parent-checkout",
+        source,
+        [
+            ("+refs/heads/feature:refs/remotes/origin/feature", 3),
+            ("+refs/heads/main:refs/remotes/origin/main", 3),
+            ("+refs/heads/parent:refs/remotes/origin/parent", 2),
+        ],
+    )
+    code, first = _run(checkout)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+
+
+def test_a_diff_base_whose_ancestry_is_cut_answers_out_of_reach(tmp_path):
+    """A diff base whose own ancestry is cut short is recoverable: the
+    job's deepening carries the missing history into the base's chain
+    and the gate answers on the next round. Answering a permanent
+    failure instead would leave the pipeline red on a checkout one
+    `git fetch --deepen` away from a verdict."""
+    source = tmp_path / "cut-base-source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, f"{CHART}/values.yaml", "a: 1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main moves on")
+    base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change touches no chart\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = tmp_path / "cut-base-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The change's own chain, deep enough that HEAD is not grafted.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "2",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The diff base, fetched at depth 1: its ancestry is cut.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        f"+{base}:refs/remotes/origin/base",
+    )
+    code, first = _run_gate(checkout, base)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+
+
+def test_a_diff_base_off_this_change_s_line_fails_loudly(tmp_path):
+    """A diff base that is not in this change's line is not this
+    change's base at all, and no depth of history changes that. The
+    gate says so instead of deepening until the budget runs out on a
+    knob that cannot help."""
+    source = tmp_path / "off-line-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "stale")
+    _write(source, "README.md", "the stale line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the stale line moves on")
+    stale = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "main")
+    _write(source, "README.md", "main moves on\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main moves on")
+    main_head = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", main_head)
+
+    checkout = tmp_path / "off-line-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, output = _run_gate(checkout, stale)
+    assert code == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+
+
+def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):
+    """The check "is the base in this change's line?" cannot be answered
+    in a shallow checkout: "not an ancestor" there can also mean "the
+    ancestry proof is cut". Answering the cut case as a permanent
+    failure would turn a recoverable "ask again" into a red pipeline —
+    and the base here IS this change's base."""
+    source = tmp_path / "cut-proof-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(9):
+        _write(source, "README.md", f"main moves on {index}\n")
+        _git(source, "add", "-A")
+        _git(source, "commit", "-qm", f"main moves on {index}")
+    # Not the repository's root commit: the base has to be present with
+    # its own ancestry cut, or the shallowness check answers first.
+    base = _git(source, "rev-parse", "HEAD~7")
+    main_head = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change touches no chart\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", main_head)
+
+    checkout = tmp_path / "cut-proof-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The change's chain, cut short; the target's chain, cut shorter.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "3",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/target",
+    )
+    # The diff base, deeper than either chain reaches — and cut
+    # itself, one commit in.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "2",
+        "origin",
+        f"+{base}:refs/remotes/origin/base",
+    )
+    code, first = _run_gate(checkout, base)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")

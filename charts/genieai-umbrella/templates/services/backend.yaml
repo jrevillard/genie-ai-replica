@@ -1,5 +1,7 @@
 {{- $services := .Values.services | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
+{{- /* The legacy-query family's flag (#2359): the BFF legacy relay dials the
+chatqna Service, whose tier moved off opea.enabled to its own switch. */ -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opeaRetriever := $opea.retriever | default dict -}}
 {{- $data := .Values.data | default dict -}}
@@ -11,6 +13,22 @@
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $opeaGpu := $opea.gpu | default dict -}}
 {{- $svcBackend := $services.backend | default dict -}}
+{{- /* The agentic tier's flag and address — the BFF's agentic run leg.
+ONE flag decides the whole tier (AD-9): the agent workload renders only
+when `agent.enabled` is true, and the backend's AGENT_ENABLED row is
+DERIVED from that same switch, so the deployment can never be
+half-activated — the agent running while the BFF still answers with the
+legacy leg, or the reverse. The address is the chart's own Service
+(the compose spelling is the same one: the service name and the
+documented port). */ -}}
+{{- $agent := .Values.agent | default dict -}}
+{{- /* The agent's port is PINNED, not a knob: the agent image binds 8010
+unconditionally (`uvicorn app:app --port 8010`), and no code reads PORT.
+A values knob could name a port the image never listens on — a Service
+that publishes 9000 while the pod answers on 8010, and the backend's
+AGENT_SERVICE_URL dialing a dead port. The chart therefore states the
+port the image binds. */ -}}
+{{- $agentPort := 8010 -}}
 {{- /* The document-repository's port: bound parent-first (see the same
 note in frontend.yaml) — a cleared services.documentRepository must
 degrade this egress rule to the default port. */ -}}
@@ -19,6 +37,28 @@ degrade this egress rule to the default port. */ -}}
 {{- if $svcBackend.enabled -}}
 {{- $ns := .Values.namespace -}}
 {{- $backendVals := deepCopy .Values -}}
+{{- /* The two REQUIRED agentic translation knobs (issue #2353 — the
+#2348 guard shape, one service over). The backend leg reads both
+fail-closed at construction: a deployment missing one skips answer
+translation with an ERROR log and the agent answer stays English — the
+only signal is a log line, and the trap is exactly #2348's class
+(mandatory knobs, discoverable only from runtime behavior). The rows
+below render them EMPTY by design (the budget is the deployment's own
+choice, never defaulted), so the render refuses a tier-on deployment
+that has not set them, naming the values path the operator rows go
+through. */ -}}
+{{- if eq true (index $agent "enabled") -}}
+{{- $backendEnv := $svcBackend.env | default dict -}}
+{{- $missingTranslationKnobs := list -}}
+{{- range $_ := list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS" -}}
+{{- if eq (trim (index $backendEnv . | default "" | toString)) "" -}}
+{{- $missingTranslationKnobs = append $missingTranslationKnobs . -}}
+{{- end -}}
+{{- end -}}
+{{- if $missingTranslationKnobs -}}
+{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $missingTranslationKnobs)) -}}
+{{- end -}}
+{{- end -}}
 {{- /* Remote translation API (OpenAI-compatible vLLM). An explicit
 value wins. Otherwise the endpoint derives from the OPEA tier the same
 way the other five orchestrators derive theirs, through
@@ -86,8 +126,24 @@ application parses the value with a minimum of 1 and falls back to its
 own 30 s default for anything below, so a 0 in the manifest buys the
 default, not an immediate failure. */ -}}
 {{- if not (kindIs "invalid" $probeTimeout) -}}
+{{- /* int before toString, like the sibling ms bound below: values-sourced
+numbers decode as float64 and printf "%v"/toString would spell 1000000
+as "1e+06", which parseInt reads as 1 (#2800). The application's own
+parse truncates a fraction the same way. */ -}}
 {{- $translationEnv = concat $translationEnv (list
-    (dict "name" "TRANSLATION_PROBE_TIMEOUT_SECONDS" "value" (printf "%v" $probeTimeout))) -}}
+    (dict "name" "TRANSLATION_PROBE_TIMEOUT_SECONDS" "value" ($probeTimeout | int | toString))) -}}
+{{- end -}}
+{{- $translationTimeoutMs := $translation.timeoutMs -}}
+{{- /* Same presence check as the probe budget above: Sprig truthiness
+would silently drop an explicit 0. Note that 0 does NOT shorten the
+bound: the application parses the value with a minimum of 1 and falls
+back to its own 1 h default for anything below, and values above
+2147483647 saturate at that ceiling (#2666). */ -}}
+{{- if not (kindIs "invalid" $translationTimeoutMs) -}}
+{{- /* int before toString: values-sourced numbers decode as float64 and
+printf "%v"/toString would spell 3600000 as "3.6e+06". */ -}}
+{{- $translationEnv = concat $translationEnv (list
+    (dict "name" "TRANSLATION_TIMEOUT_MS" "value" ($translationTimeoutMs | int | toString))) -}}
 {{- end -}}
 {{- if $translationEndpoint }}
 {{- $translationEnv = concat $translationEnv (list
@@ -97,34 +153,23 @@ default, not an immediate failure. */ -}}
 {{- $translationSecrets = list (include "genieai-umbrella.secretKeyRefEnv" (dict
     "var" "VLLM_API_KEY" "secret" "vllm-api-key" "key" "VLLM_API_KEY") | fromJson) -}}
 {{- end }}
-{{- /* OPEA chat pipeline (chatqna). When the OPEA tier is enabled the
-host defaults to the in-cluster chatqna Service; the code default names
-a compose-only service that does not resolve here. */ -}}
+{{- /* OPEA chat pipeline (chatqna). The row renders ALWAYS, like the
+compose block's own (issue #2359): the legacy relay is off unless the
+family is deployed, and an env row naming a Service that does not
+exist is inert there — while dropping the row on the flag would make
+clearing `opea.legacyQuery` silently change the backend's environment
+(a cleared-block contract the sweep enforces). An explicit
+services.backend.opeaHost wins. */ -}}
 {{- $opeaHost := $svcBackend.opeaHost -}}
-{{- if and (not $opeaHost) $opea.enabled -}}
+{{- if not $opeaHost -}}
 {{- $opeaHost = printf "chatqna.%s.svc.cluster.local" .Values.namespace -}}
 {{- end -}}
 {{- if $opeaHost }}
 {{- $translationEnv = concat $translationEnv (list (dict "name" "OPEA_HOST" "value" $opeaHost) (dict "name" "OPEA_PORT" "value" "8888")) -}}
 {{- end }}
-{{- /* STREAMING_TRANSLATION_ENABLED is a strict YAML boolean. Non-bool
-values (0, "0", "false") fail at render time: Sprig's default/coalesce
-treat false as empty and a non-empty string flips ternary to its true
-branch, so a lenient coercion would silently stream translated output
-against an operator's explicit off switch. */ -}}
-{{- $streamingTranslation := $translation.streamingEnabled -}}
-{{- /* Absent (key removed or the whole block cleared) falls back to the
-declared default; a PRESENT non-boolean still fails — the strict-typing
-guard exists for the fat-fingered value, not for the cleared block. */ -}}
-{{- if and (not (kindIs "invalid" $streamingTranslation)) (not (kindIs "bool" $streamingTranslation)) -}}
-{{- fail "services.backend.translation.streamingEnabled must be a YAML boolean (true or false)" -}}
-{{- end -}}
-{{- /* Absent key -> the declared default (true). A plain `| default`
-cannot be used: Sprig treats `false` as empty, so it would flip an
-explicit `false` back to `true`. */ -}}
-{{- if kindIs "invalid" $streamingTranslation -}}
-{{- $streamingTranslation = true -}}
-{{- end -}}
+{{- /* STREAMING_TRANSLATION_ENABLED is a strict YAML boolean — the
+guard lives in the shared helper (_lib/_env-rows.tpl, the same contract
+the agent-service row renders through). */ -}}
 {{- /* The ARANGO_GRAPH_NAME row: the legacy graph name the BFF prepends
 in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
 (opea.retriever), or the legacy leg diverges from the fan-out leg. */ -}}
@@ -134,21 +179,25 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "KEYCLOAK_CLIENT_ID" "value" ($dataKeycloak.webClientId | default "genie-app" | toString))
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_USER" "value" "root")
     (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
     (dict "name" "KEYCLOAK_PUBLIC_URL" "value" (index ($dataKeycloak | default dict) "publicUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_JWKS_URL" "value" (index ($dataKeycloak | default dict) "jwksUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_BROWSER_ISSUER" "value" (index ($dataKeycloak | default dict) "browserIssuer" | default "" | toString))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" (eq true (index $okf "enabled"))))
-    (dict "name" "OKF_SERVER_URL" "value" (index ($okf.server | default dict) "url" | default "http://okf-server:3002" | toString))
-    (dict "name" "OKF_RETRIEVAL_CONFIG_TTL_MS" "value" (index ($okf.retrievalConfig | default dict) "ttlMs" | default "30000" | toString))
-    (dict "name" "OKF_RETRIEVAL_CONFIG_TIMEOUT_MS" "value" (index ($okf.retrievalConfig | default dict) "timeoutMs" | default "3000" | toString))
+    (dict "name" "OKF_SERVER_URL" "value" (include "genieai-umbrella.okfServerURL" .))
+    (dict "name" "OKF_RETRIEVAL_CONFIG_TTL_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($okf.retrievalConfig | default dict) "ttlMs") "default" "30000")))
+    (dict "name" "OKF_RETRIEVAL_CONFIG_TIMEOUT_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($okf.retrievalConfig | default dict) "timeoutMs") "default" "3000")))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "TRANSLATION_CACHE" "value" "on")
     (dict "name" "TRANSLATION_CACHE_HOST" "value" (printf "redis-cache.%s.svc.cluster.local" $ns))
-    (dict "name" "TRANSLATION_CACHE_PORT" "value" ($servicesRedisCache.port | default 6379 | toString))
-    (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (ternary "1" "0" $streamingTranslation))
+    (dict "name" "TRANSLATION_CACHE_PORT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $servicesRedisCache.port "default" "6379")))
+    (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (include "genieai-umbrella.strictBoolEnvValue" (dict "value" $translation.streamingEnabled "default" true "path" "services.backend.translation.streamingEnabled")))
+    (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
+    (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))
+    (dict "name" "AGENT_UPSTREAM_TIMEOUT_MS" "value" "3600000")
+    (dict "name" "AGENT_TRANSLATION_MAX_TOKENS" "value" "")
+    (dict "name" "AGENT_TRANSLATION_MAX_CALLS" "value" "")
 -}}
 {{- /* The public origin: the browser's origin is the deployment's ingress,
 not a localhost list. Compose derives the same two rows from
@@ -183,7 +232,7 @@ the backend's translation endpoint is what declares one. */ -}}
 {{- $urls = concat $urls (list (dict "name" "VICTORIALOGS_URL" "value" (printf "http://vlsingle-victorialogs.%s.svc.cluster.local:9428" $ns))) -}}
 {{- end }}
 {{- $urls = concat $urls $translationEnv -}}
-{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "backend") | fromJsonArray -}}
 {{- $secretEnv = concat $secretEnv $translationSecrets -}}
 {{- $existing := index $backendVals.services.backend "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existing | fromJsonArray -}}
@@ -213,12 +262,13 @@ spec:
     {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
 ---
 # Default-deny with ingress allowlist and egress scoped to the data tier.
-# Egress uses port-scoped ipBlock rules because the operator-managed peers
-# (kube-arangodb, CloudNative-PG, Keycloak operator) expose their real pod
-# labels only at runtime; guessed labels silently block traffic. A
-# follow-up that inspects live pod labels can tighten these to
-# namespaceSelector / podSelector peers when the operator label shape
-# is known.
+# Every data-tier egress row names its peer by the pod labels that peer
+# actually carries (issue #2454): the kube-arangodb operator stamps
+# `app: arangodb` on its member pods, CNPG stamps `cnpg.io/cluster` with
+# the cluster's name, the keycloak-operator stamps the labels the chart's
+# own keycloak policy selects on the pods its Keycloak CR renders, and the
+# Redis cache is this chart's own Deployment. No row admits every
+# destination on its port any more.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -298,26 +348,48 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Data tier: ArangoDB (8529), CNPG keycloak-db (5432), Keycloak (8080),
-    # Redis cache (services.redisCache.port, default 6379 — the same knob
-    # the Service and the backend's TRANSLATION_CACHE_PORT derive from).
-    # Port-scoped any-destination pending verified
-    # peer labels — see header note above. Operators tightening to
-    # specific peers should override this rule via the pluggable
-    # `networkPolicy.peers` surface (Plan 6) rather than editing the
-    # rendered NetworkPolicy in place.
+    # Data tier, one NAMED peer per row (issue #2454 — the agent's twin
+    # row; each peer's label is the one named in this policy's header):
+    # ArangoDB (8529), CNPG keycloak-db (5432), Keycloak (8080), Redis
+    # cache (services.redisCache.port, default 6379 — the same knob the
+    # Service and the backend's TRANSLATION_CACHE_PORT derive from).
+    {{- if $dataArangodb.enabled }}
     - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
+        - podSelector:
+            matchLabels:
+              app: arangodb
       ports:
         - protocol: TCP
           port: 8529
+    {{- end }}
+    {{- if ($data.postgres | default dict).enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ $dataKeycloak.cnpgServiceName | default "keycloak-db" }}
+      ports:
         - protocol: TCP
           port: 5432
+    {{- end }}
+    {{- if $dataKeycloak.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
+      ports:
         - protocol: TCP
           port: 8080
+    {{- end }}
+    {{- if $servicesRedisCache.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: redis-cache
+      ports:
         - protocol: TCP
           port: {{ $servicesRedisCache.port | default 6379 }}
+    {{- end }}
     {{- /* External HTTPS API egress: the backend dials public APIs
     directly (weather: api.open-meteo.com — WeatherService). NetworkPolicy
     peers cannot express a domain, and the upstream sits behind a DNS
@@ -380,7 +452,7 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $servicesDocumentRepository.port | default 3001 }}
-    {{- if $opea.enabled }}
+    {{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" }}
     # Chat stream: the backend dials the chatqna orchestrator directly
     # (OPEA_HOST:8888) when the OPEA tier is enabled. query-service.js
     # builds the URL internally; this egress rule is the only
@@ -392,6 +464,8 @@ spec:
       ports:
         - protocol: TCP
           port: 8888
+    {{- end }}
+    {{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" }}
     # The OPEA translation Service (component "translation"), which
     # serves the same OpenAI-compatible API on 8888 (its Service maps
     # 9031 to it). An endpoint pointing at it — the natural choice for
@@ -424,6 +498,25 @@ spec:
         - protocol: TCP
           port: 3002
     {{- end }}
+    # Agent service (AGENT_SERVICE_URL) — the BFF's agentic run leg.
+    # The row was pre-wired while the chart carried no agent workload, so
+    # the podSelector matched nothing; the agent tier (agent.enabled)
+    # makes it live. Without this row, the chart deployment that adopts
+    # the service would boot green and answer every agentic run with a
+    # refused hop — this policy's egress list admits specific ports only,
+    # and a missing row on a rejecting CNI is an ECONNREFUSED with no
+    # error naming the policy. A ClusterIP Service is enough once the row
+    # exists (the port is admitted regardless of the Service shape). The
+    # port is the IMAGE's, pinned at 8010: the agent's entrypoint binds it
+    # unconditionally, and the Service, the probes and this row all state
+    # the same number.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: {{ $agentPort }}
     {{- if and $opea.enabled (eq $opeaGpu.mode "in-cluster") }}
     # In-cluster translation model (VLLM_TRANSLATION_ENDPOINT default).
     - to:

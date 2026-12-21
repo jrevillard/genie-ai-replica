@@ -1026,3 +1026,280 @@ def discovered_llm_model():
     """Override the conftest stand-in: this file exercises the REAL probe
     path end-to-end (transport mocks, cache semantics, loud failure)."""
     yield
+
+
+def _models_resp(*entries):
+    """A /v1/models payload MagicMock from ``(id, max_model_len)`` tuples."""
+    mock = MagicMock()
+    mock.json.return_value = {"data": [dict(id=k, max_model_len=v) for k, v in entries]}
+    return mock
+
+
+# ---------------------------------------------------------------------------
+# get_max_model_len(model=...) — the per-model window lookup (#1202)
+# ---------------------------------------------------------------------------
+class TestPerModelWindow:
+    """A multi-model endpoint lists several entries; the window dataprep needs
+    is the one the model its requests NAME serves, not whatever the payload
+    lists first (#1202). The lookup reads the SAME probe and cache entry as
+    the plain accessor — one HTTP call serves id, first window and the
+    per-model map."""
+
+    def test_named_model_window_wins_over_first_listed(self):
+        with patch("httpx.get", return_value=_models_resp(("small", 2048), ("big", 65536))):
+            assert get_max_model_len("https://gpu-host/llm", model="big") == 65536
+
+    def test_first_model_is_its_own_lookup(self):
+        with patch("httpx.get", return_value=_models_resp(("small", 2048), ("big", 65536))):
+            assert get_max_model_len("https://gpu-host/llm", model="small") == 2048
+
+    def test_an_unnamespaced_name_matches_the_namespaced_id(self):
+        """A deployment names the model without its namespace
+        ("granite-4.1-8b") while the payload lists it namespaced
+        ("ibm-granite/granite-4.1-8b") — the alias the repo's mismatch
+        guard already tolerates. The lookup must resolve it, or the window
+        silently comes from another model."""
+        with patch("httpx.get", return_value=_models_resp(("small", 2048), ("ibm-granite/granite-4.1-8b", 65536))):
+            assert get_max_model_len("https://gpu-host/llm", model="granite-4.1-8b") == 65536
+
+    def test_a_namespaced_name_does_not_match_another_namespace(self):
+        """Two DIFFERENT namespaces are different models (the guard's rule):
+        "org-b/granite" must not pick up "org-a/granite"'s window."""
+        with patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048))):
+            assert get_max_model_len("https://gpu-host/llm", model="org-b/granite") is None
+
+    def test_an_ambiguous_base_name_matches_nothing(self, caplog):
+        """Two ids sharing the base name ("org-a/granite", "org-b/granite"):
+        an un-namespaced request cannot name which one it means — no
+        per-model window, rather than a coin flip. The warning says so (and
+        names the two ids): "the endpoint does not list it" would send the
+        operator to fix a name that is not wrong."""
+        with (
+            patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048), ("org-b/granite", 65536))),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
+            assert get_max_model_len("https://gpu-host/llm", model="granite") is None
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("org-a/granite" in m and "org-b/granite" in m for m in messages), messages
+
+    def test_the_missing_model_warning_comes_back_after_the_gap_closes_and_reopens(self, caplog):
+        """The latch spans the GAP, not the payload and not the process: a
+        re-probe that still lacks the model keeps the warning quiet (the gap
+        persists — a bulk import must not ship the line every TTL window),
+        and a gap that closes and comes back warns again."""
+        without = MagicMock()
+        without.json.return_value = {"data": [{"id": "small", "max_model_len": 2048}]}
+        with_model = MagicMock()
+        with_model.json.return_value = {
+            "data": [{"id": "small", "max_model_len": 2048}, {"id": "other", "max_model_len": 4096}]
+        }
+        with caplog.at_level(logging.WARNING, logger="core.model_cache"):
+            with patch("httpx.get", return_value=without):
+                get_max_model_len("https://gpu-host/llm", model="other")
+                get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # gap persists
+            with patch("httpx.get", return_value=with_model):
+                get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # gap closed
+            with patch("httpx.get", return_value=without):
+                get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # gap reopened
+        assert len([r for r in caplog.records if "does not list" in r.getMessage()]) == 2, [
+            r.getMessage() for r in caplog.records
+        ]
+
+    def test_concurrent_discovery_gaps_do_not_raise(self):
+        """dataprep resolves the window from a worker thread (asyncio.
+        to_thread) once per ingested document, and chatqna from the request
+        thread: the guarded-warning set is ADDED to by one thread while
+        another ITERATES it (the payload refresh). An unlocked iteration
+        raises "Set changed size during iteration" inside the probe path —
+        aborting a document's client build (raw chunks) or failing a chat
+        request."""
+        import sys
+        import threading
+
+        errors: list[Exception] = []
+        resp = MagicMock()
+        resp.json.return_value = {"data": [{"id": "m", "max_model_len": 2048}]}
+
+        def worker(n: int) -> None:
+            try:
+                for i in range(40):
+                    # A distinct model per iteration: every lookup adds to
+                    # the guarded set while the others iterate it.
+                    get_max_model_len("https://gpu-host/llm", model=f"missing-{n}-{i}")
+                    # ttl 0 forces the re-probe, so the refresh pass (the
+                    # iteration) runs on every call.
+                    get_max_model_len("https://gpu-host/llm", ttl_seconds=0, model=f"missing-{n}-{i}")
+            except Exception as exc:  # noqa: BLE001 — the point of the test
+                errors.append(exc)
+
+        # The race window is microseconds wide: with the default 5 ms GIL
+        # switch interval it is unreachable and the test would pass against
+        # the unlocked code too. A microsecond switch interval makes the
+        # threads interleave inside the iteration.
+        previous_interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        try:
+            with patch("httpx.get", return_value=resp):
+                threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+        finally:
+            sys.setswitchinterval(previous_interval)
+        assert errors == [], errors
+
+    def test_the_missing_model_warning_ships_once_per_endpoint_and_model(self, caplog):
+        """A bulk ingest resolves the window per document: an unguarded
+        warning would ship one identical line per document — the volume
+        the once-per-deployment warnings exist to prevent."""
+        with (
+            patch("httpx.get", return_value=_models_resp(("small", 2048))),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
+            get_max_model_len("https://gpu-host/llm", model="other")
+            get_max_model_len("https://gpu-host/llm", model="other")
+        assert len([r for r in caplog.records if "does not list" in r.getMessage()]) == 1
+
+    def test_unlisted_model_warns_and_returns_none(self, caplog):
+        with (
+            patch("httpx.get", return_value=_models_resp(("small", 2048))),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
+            assert get_max_model_len("https://gpu-host/llm", model="other") is None
+        assert any("other" in r.getMessage() for r in caplog.records)
+
+    def test_listed_model_with_unusable_window_warns_and_returns_none(self, caplog):
+        """The entry exists but its max_model_len cannot serve as a window —
+        the lookup answers None (no knowledge), never the first model's, and
+        says so: a silently ignored per-model entry gives the debugger no
+        core-level trace of why the named window was not used."""
+        with (
+            patch("httpx.get", return_value=_models_resp(("small", 2048), ("big", -1))),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
+            assert get_max_model_len("https://gpu-host/llm", model="big") is None
+        assert any("big" in r.getMessage() for r in caplog.records)
+
+    def test_one_probe_serves_id_first_window_and_per_model(self):
+        resp = _models_resp(("small", 2048), ("big", 65536))
+        with patch("httpx.get", return_value=resp) as mock_get:
+            assert get_model_id("https://gpu-host/llm") == "small"
+            assert get_max_model_len("https://gpu-host/llm") == 2048
+            assert get_max_model_len("https://gpu-host/llm", model="big") == 65536
+        assert mock_get.call_count == 1
+
+    def test_stale_per_model_windows_served_on_failed_reprobe(self):
+        """After a successful probe a failed re-probe serves the stale map —
+        stale is better than broken, as for the first-listed window."""
+        with patch("httpx.get", return_value=_models_resp(("small", 2048), ("big", 65536))):
+            assert get_max_model_len("https://gpu-host/llm", ttl_seconds=0, model="big") == 65536
+        with patch("httpx.get", side_effect=httpx.ConnectError("down")) as mock_get:
+            assert get_max_model_len("https://gpu-host/llm", ttl_seconds=0, model="big") == 65536
+            assert get_max_model_len("https://gpu-host/llm", ttl_seconds=0, model="big") == 65536
+            assert mock_get.call_count == 1
+
+    def test_failed_probe_with_no_history_negatively_caches_the_lookup(self):
+        """An endpoint that never answered costs one probe per window, not one
+        per request — the same negative cache the plain accessor has."""
+        with patch("httpx.get", side_effect=httpx.ConnectError("down")) as mock_get:
+            assert get_max_model_len("https://gpu-host/llm", model="big") is None
+            assert get_max_model_len("https://gpu-host/llm", model="big") is None
+            assert mock_get.call_count == 1
+
+    def test_empty_endpoint_returns_none(self):
+        assert get_max_model_len("", model="big") is None
+
+
+# ---------------------------------------------------------------------------
+# resolve_serving_window — the shared override → discovery → fallback rule
+# ---------------------------------------------------------------------------
+class TestResolveServingWindow:
+    """One resolver for the tier rule both consumers duplicated (#1202):
+    the deployer override wins, then discovery (the named model's own window
+    when one is named), then the caller's fallback. The returned
+    ``(authoritative, source)`` flags mark the fallback as a GUESS and name
+    the tier that answered — dataprep refuses to cap an operator's budget
+    against a guess and warns on the first-listed source, chatqna ignores
+    both flags."""
+
+    def test_positive_override_wins_over_discovery(self):
+        with patch("httpx.get") as mock_get:
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", override=4096) == (
+                4096,
+                True,
+                "override",
+            )
+        mock_get.assert_not_called()
+
+    def test_zero_or_negative_override_is_unset(self):
+        """Sentinels: 0 = "unset" (chatqna reads the env with a 0 default),
+        negative = a caller's disable marker. Neither is a window."""
+        with patch("httpx.get", return_value=_models_resp(("m", 8192))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", override=0) == (
+                8192,
+                True,
+                "first-listed",
+            )
+        with patch("httpx.get", return_value=_models_resp(("m", 8192))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", override=-1) == (
+                8192,
+                True,
+                "first-listed",
+            )
+
+    def test_discovery_answers_when_no_override(self):
+        with patch("httpx.get", return_value=_models_resp(("m", 8192))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm") == (8192, True, "first-listed")
+
+    def test_named_model_window_beats_first_listed(self):
+        with patch("httpx.get", return_value=_models_resp(("small", 2048), ("big", 65536))):
+            got = model_cache.resolve_serving_window("https://gpu-host/llm", model="big")
+            assert got == (65536, True, "named")
+
+    def test_named_model_with_identical_window_value_is_still_named(self):
+        """A named model whose window VALUE equals the first entry's is still
+        resolved from ITS OWN entry: the source says "named", so a consumer
+        guarding on the source never warns that the window may not be this
+        model's — a value comparison could not tell the two apart."""
+        with patch("httpx.get", return_value=_models_resp(("small", 4096), ("big", 4096))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", model="big") == (4096, True, "named")
+
+    def test_an_ambiguous_named_model_reports_the_ambiguity(self):
+        """The named model's base name fits several ids: the window falls back
+        to the first-listed entry, and the SOURCE says why — a consumer that
+        must warn "this window may not be your model's" keys on the source,
+        and the ambiguity must not hide behind a plain "first-listed"."""
+        with patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048), ("org-b/granite", 65536))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", model="granite") == (
+                2048,
+                True,
+                "ambiguous",
+            )
+
+    def test_unlisted_named_model_falls_to_first_listed(self):
+        """Discovery still answers when the named model is not listed: the
+        first-listed window (with the caller's own mismatch guard on top)."""
+        with patch("httpx.get", return_value=_models_resp(("small", 2048))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", model="other") == (
+                2048,
+                True,
+                "first-listed",
+            )
+
+    def test_no_answer_falls_back_non_authoritative(self):
+        """The fallback is a guess: authoritative=False is what dataprep's
+        budget resolver keys on (never cap an operator budget against it)."""
+        with patch("httpx.get", side_effect=httpx.ConnectError("down")):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", fallback=2048) == (
+                2048,
+                False,
+                "fallback",
+            )
+
+    def test_empty_endpoint_falls_back_non_authoritative(self):
+        assert model_cache.resolve_serving_window("", fallback=2048) == (2048, False, "fallback")
+
+    def test_model_none_uses_plain_discovery(self):
+        with patch("httpx.get", return_value=_models_resp(("small", 2048), ("big", 65536))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm") == (2048, True, "first-listed")

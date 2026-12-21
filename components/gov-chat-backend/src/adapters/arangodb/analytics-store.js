@@ -3,12 +3,20 @@
 // consuming service keeps its date policy, logging and its own error handling.
 const { ANALYTICS_COLLECTION, QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
+const { activeUserPredicate } = require('./active-user-predicate');
+
+// The ONE active-user predicate (#2661), by alias: the analytics and
+// queries figures read the same exclusion, so they cannot drift apart on
+// an empty-string userId. The queries-collection site (#2890) binds it to
+// `u` — a null and an empty-string userId are anonymous traffic, not a user.
+const ACTIVE_USER_PREDICATE = activeUserPredicate('a');
+const QUERIES_ACTIVE_USER_PREDICATE = activeUserPredicate('u');
 const COUNT_UNIQUE_USERS_AQL = `
   LET usersList = (
     FOR a IN ${ANALYTICS_COLLECTION}
       FILTER a.type == 'query'
       FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-      FILTER a.userId != null AND a.userId != ""
+      FILTER ${ACTIVE_USER_PREDICATE}
       RETURN DISTINCT a.userId
   )
 
@@ -140,7 +148,7 @@ const DASHBOARD_AQL = `
       FOR a IN ${ANALYTICS_COLLECTION}
         FILTER a.type == 'query'
         FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-        FILTER a.userId != null
+        FILTER ${ACTIVE_USER_PREDICATE}
 
         COLLECT userId = a.userId
 
@@ -157,18 +165,13 @@ const DASHBOARD_AQL = `
       FILTER a.type == 'query'
       FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
 
-      COLLECT queryText = a.data.text WITH COUNT INTO queryTextCount
-      LET responseTimeData = (
-        FOR q IN ${ANALYTICS_COLLECTION}
-          FILTER q.type == 'query'
-          FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
-          FILTER q.data.text == queryText
-          FILTER q.data.responseTime > 0
-          RETURN q.data.responseTime
-      )
+      COLLECT queryText = a.data.text AGGREGATE
+        queryTextCount = COUNT(),
+        responseTimeCount = SUM(a.data.responseTime > 0 ? 1 : 0),
+        responseTimeSum = SUM(a.data.responseTime > 0 ? a.data.responseTime : 0)
 
-      LET avgResponseTimeForQuery = LENGTH(responseTimeData) > 0 ?
-        AVERAGE(responseTimeData) : 0
+      LET avgResponseTimeForQuery = responseTimeCount > 0 ?
+        responseTimeSum / responseTimeCount : 0
 
         SORT queryTextCount DESC
         LIMIT 5
@@ -208,7 +211,13 @@ const QUERY_ACTIVITY_BY_BUCKET_AQL = `
   FOR q IN ${QUERIES_COLLECTION}
     FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
     COLLECT dateGroup = DATE_FORMAT(q.timestamp, @dateFormat) INTO groups
-    LET uniqueUsers = LENGTH(UNIQUE(groups[*].q.userId))
+    LET uniqueUsers = LENGTH(
+      (
+        FOR u IN groups[*].q
+          FILTER ${QUERIES_ACTIVE_USER_PREDICATE}
+          RETURN DISTINCT u.userId
+      )
+    )
     LET totalQueries = LENGTH(groups)
     RETURN {
       date: dateGroup,

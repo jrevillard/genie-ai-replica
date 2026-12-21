@@ -64,6 +64,32 @@ function parseAuthError(errorResponse) {
   return { code, message };
 }
 
+/**
+ * The HTTP status of a rejection, whichever shape it carries: this adapter's
+ * own envelope ({status, data, ...}) or a raw axios error
+ * ({response: {status, data}}). ONE place for the two shapes.
+ *
+ * @param {*} err - A rejection of either shape
+ * @returns {number|null} The status, or null when neither shape carries one
+ *   (null, not undefined: a switch on it stays exhaustive, and a caller that
+ *   compares with === never mistakes an absent status for a real one)
+ */
+export function httpErrorStatus(err) {
+  if (!err || typeof err !== 'object') return null;
+  const status = err.status ?? err.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+/**
+ * The error body of a rejection, whichever shape it carries.
+ * @param {*} err - A rejection of either shape
+ * @returns {*} The body, or null when neither shape carries one
+ */
+export function httpErrorBody(err) {
+  if (!err || typeof err !== 'object') return null;
+  return err.data ?? err.response?.data ?? null;
+}
+
 function addAccessToken(config) {
   const token = keycloakAuthService.getAccessToken();
   if (token) {
@@ -111,9 +137,9 @@ async function handleResponseError(error, retry) {
             // The retried request re-enters this interceptor: a second 401
             // skips the refresh branch (._retryCount is set) and comes back
             // normalized to the {status, ...} envelope, which carries NO
-            // .response. Read the status from both shapes, or a retried 401
-            // looks like a server-side problem.
-            const retryStatus = retryError.response ? retryError.response.status : (retryError.status ?? null);
+            // .response. The shared two-shape read (this module's own
+            // helper), or a retried 401 looks like a server-side problem.
+            const retryStatus = httpErrorStatus(retryError);
             if (retryStatus !== 401) {
               return Promise.reject(retryError);
             }
@@ -158,7 +184,13 @@ async function handleResponseError(error, retry) {
     // 401 redirects to login, so only non-401 errors announce themselves.
     // {silent: true} skips both the toast and the console line: the caller
     // owns the outcome (probe-style lookups where a 404 is expected).
-    if (!error.config?.silent) {
+    // #2728 - {silentStatuses: [404]} scopes that silence to the statuses the
+    // caller EXPECTS: a probe that treats a 404 as "not there yet" must not
+    // also mute the 500 that says the probe itself is broken. `silent: true`
+    // still wins when both are passed (the blanket form).
+    const silentStatuses = error.config?.silentStatuses;
+    const silenced = !!error.config?.silent || (Array.isArray(silentStatuses) && silentStatuses.includes(status));
+    if (!silenced) {
       notificationService.error(parsedError.message);
       console.error('API response error:', {
         status,

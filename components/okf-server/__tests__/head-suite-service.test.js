@@ -4951,6 +4951,9 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     // the store exists only after a handle was handed out (the mock creates
     // it lazily and _reset() wipes it) — touch the handle before writing
     __mockDb.collection('okf_head_test_runs');
+    // The mock's existence model: the handle lookup does not create the store
+    // entry — the first WRITE does. Provision before the direct store write.
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
     __mockDb._stores.okf_head_test_runs[runKey] = {
       _key: runKey,
       repo_id: 'me',

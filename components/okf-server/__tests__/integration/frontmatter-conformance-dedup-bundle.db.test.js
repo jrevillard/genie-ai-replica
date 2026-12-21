@@ -58,6 +58,24 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
     expect(policy.sample[0].extra).toBeUndefined();
     const unlabeled = groups.find((g) => g.label === '(unlabeled)');
     expect(unlabeled.total).toBe(2);
+    await meta.save({ _key: 's5', repo_id: 'fm1', concept_id: 'c5', title: 'T5', body: 'Concept body text.' });
+    await meta.save({ _key: 's6', repo_id: 'fm1', concept_id: 'c6', title: 'T6', body: '' });
+    await meta.save({ _key: 's7', repo_id: 'other', concept_id: 'c7', title: 'T7', body: 'Other repo body.' });
+    await meta.save({
+      _key: 's8',
+      repo_id: 'fm1',
+      concept_id: 'c8',
+      title: 'T8',
+      index_status: 'rejected',
+      body: 'Rejected concept body.'
+    });
+    const groupsWithRejected = await fm.sampleConceptsByLabel('fm1', 10);
+    const unlabeledAfter = groupsWithRejected.find((g) => g.label === '(unlabeled)');
+    expect(unlabeledAfter.total).toBe(4);
+    expect(unlabeledAfter.sample.every((row) => row.concept_id !== 'c8')).toBe(true);
+    await expect(fm.sampleConceptBodies('fm1', 10)).resolves.toEqual([
+      expect.objectContaining({ body: 'Concept body text.', truncated: false, title: 'T5' })
+    ]);
 
     await db.collection('fm_retired').save({ _key: 'r1', repo_id: 'fm1' });
     await db.collection('fm_retired').save({ _key: 'r2', repo_id: 'other' });
@@ -119,7 +137,10 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
   });
 
   test('concept-dedup: the version stamp excludes rejected rows and the page sorts', async () => {
-    const dedup = createConceptDedupStore({ getDb: async () => db });
+    const dedup = createConceptDedupStore({
+      getDb: async () => db,
+      eligibleRow: require('../../src/host/http/lib/eligible-row').ELIGIBLE_ROW
+    });
     const meta = db.collection(META);
     await meta.save({ _key: 'u1', repo_id: 'dd1', concept_id: 'b', index_status: 'indexed', updated_at: '2026-01-01' });
     await meta.save({ _key: 'u2', repo_id: 'dd1', concept_id: 'a', index_status: 'parsed', updated_at: '2026-02-01' });
@@ -133,9 +154,10 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
 
     await expect(dedup.repoVersionStamp('dd1')).resolves.toEqual({ count: 2, stamp: '2026-02-01' });
     await expect(dedup.repoVersionStamp('empty')).resolves.toEqual({ count: 0, stamp: null });
-    const page = await dedup.loadDedupPage('dd1', 0, 10);
+    // #2579 keyset: the cursor is the last concept_id of the previous page.
+    const page = await dedup.loadDedupPage('dd1', '', 10);
     expect(page.map((r) => r.concept_id)).toEqual(['a', 'b']);
-    const second = await dedup.loadDedupPage('dd1', 1, 10);
+    const second = await dedup.loadDedupPage('dd1', 'a', 10);
     expect(second.map((r) => r.concept_id)).toEqual(['b']);
   });
 

@@ -182,8 +182,20 @@ spec:
   # alternative if the site can tolerate overlapping migrations.
   update:
     strategy: {{ $kcUpdate.strategy | default "RecreateOnImageChange" }}
-  # KC 26 default probe timing is fine (10min startup grace). Memory request
-  # is the real knob: lower it and the pod OOMs before becoming ready.
+  # The operator's probe budget. The CRD exposes only failureThreshold and
+  # periodSeconds here — no timeoutSeconds — so the tolerance is bought in
+  # FAILURES. At the default 3, three consecutive 1 s probe timeouts on a
+  # loaded node kill the pod: measured on the shared 16-core venue at load
+  # 18-20, Keycloak was killed by its liveness probe (exit 137) and the
+  # probes had to be relaxed live to get an E2E run through. Five failures
+  # keep the upstream period and widen the tolerance from 30 s to 50 s; the
+  # startup probe is untouched (its 600-failure grace already covers a cold
+  # boot). Memory request is the real knob: lower it and the pod OOMs
+  # before becoming ready.
+  livenessProbe:
+    failureThreshold: 5
+  readinessProbe:
+    failureThreshold: 5
   resources:
     requests:
       cpu: 500m

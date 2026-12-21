@@ -134,7 +134,11 @@ def test_retriever_forwards_filter_clause_to_vector_search(comps):
     # connection the real __init__ makes — the behavior under test is the
     # filter_clause forwarding inside invoke, not the client setup).
     retriever = object.__new__(mod.GenieaiArangoRetriever)
-    retriever._bm25_views_ensured = set()
+    # The BM25 availability check's state (read with .get/.pop on the hybrid
+    # path): ensured = graph -> monotonic verification time; warned = graph ->
+    # the reported failure signature.
+    retriever._bm25_views_ensured = {}
+    retriever._bm25_views_warned = {}
 
     # Mock self.db to pass the validation gates invoke() hits before the
     # vector search (has_graph, has_vertex_collection, count, random).

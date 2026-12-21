@@ -989,7 +989,7 @@ flowchart LR
   <div class="metric"><div class="number">1</div><div class="label">Same source code, all brands</div></div>
 </div>
 
-<div class="ops-benefit"><strong>Key idea:</strong> per-deployment branding without forking the codebase. 14 languages at strict key parity — locale whitelist controls web, mobile, and Keycloak from a single config file.</div>
+<div class="ops-benefit"><strong>Key idea:</strong> per-deployment branding without forking the codebase. 12 languages at strict key parity — locale whitelist controls web, mobile, and Keycloak from a single config file.</div>
 
 ---
 

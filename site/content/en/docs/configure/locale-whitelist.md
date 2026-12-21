@@ -15,7 +15,7 @@ configuration knobs — one per runtime surface:
 
 | Surface | Knob | Where it is read | Default (unset) |
 |---|---|---|---|
-| **Web UI** (language selector, vue-i18n runtime) | `VUE_APP_AVAILABLE_LOCALES` | Frontend `.env` (build-time, then injected into `window.APP_CONFIG`) | All 14 locales |
+| **Web UI** (language selector, vue-i18n runtime) | `VUE_APP_AVAILABLE_LOCALES` | Frontend `.env` (build-time, then injected into `window.APP_CONFIG`) | All 12 locales |
 | **Keycloak login pages** | `KEYCLOAK_SUPPORTED_LOCALES` | Keycloak realm config (JSON array, read at realm import / restart) | Curated default set |
 | **Flutter mobile app** | `KeycloakConfig.supportedLocaleCodes` | Per-flavor Dart config (e.g. `mobile/genie_ai_mobile/lib/config/flavors/template.dart`) | Curated default set |
 
@@ -155,7 +155,7 @@ JSON.stringify(window.APP_CONFIG.availableLocales)
 ```
 
 If the array is empty or `undefined`, the env var was unset at build
-time (default = all 14 locales).
+time (default = all 12 locales).
 
 ## Related
 

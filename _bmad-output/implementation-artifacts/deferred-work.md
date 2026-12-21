@@ -2,6 +2,14 @@
 
 Items deferred during code reviews. Revisit when the related component is next modified.
 
+## Resolved in MR !1064 (story 4.5, 2026-11-24)
+
+Two pre-existing observations the global review round 2 carried forward, closed by the same MR that recorded them:
+
+- The config-B row carrying BOTH `status: "failure"` and the limit marker counted as a failure in the E02 gains but as a limit hit in counter_metrics → the gains census now reads the terminal states in the counter-metrics vocabulary's order (the limit marker first), so the report never calls the same row two different things.
+- A row whose base case id is in no assessment-set class fell out of the gains' census with no trace → the gains record now names `excluded_rows` (per leg, with ids) and its note.
+
+
 ## Resolved in MR !383 (prd-fix-shared-lib, 2026-09-18)
 
 Findings from the 2026-09-16 SPEC code-review catalog closed by this branch:
@@ -2973,7 +2981,18 @@ origin: !597 Jerome AI review (simplify, threads 80153bb3 + 8dcd8e36, 2026-10-29
 location: scripts/okf-testing-lab/
 severity: low (dev-only; the spine encodes live-learned Keycloak rules — a rule change currently means ~15 edits)
 reason: The README's copy-one-file-into-the-container workflow justifies per-file helpers, so the shared spine must be a file copied ALONGSIDE (two-file copy note in the README), not a module import. The reqJson x5 canonical body landed in this MR; the shared-file redesign is the next step if the file count grows.
-status: open
+status: PARTIALLY RESOLVED (2026-12-04, the one-shot prune): the ~90% clones
+and the other incident one-shots were DELETED (19 files, git history keeps
+them). The lab's own shared spine (`lib/harness.js`, whose header said the
+ROPC dance "lives here, once") lost its last two importers in the same prune
+and was deleted with them — so TODAY six survivors hand-roll the dance with
+no shared home: `ragas-probe.js`, `ragas-compare.js`,
+`ragas-precision-analysis.js`, `ragas-row-inspector.js`, `smoke-8-6.js`,
+`lab-scoped-scenario.js`. Adopting them onto one copied-alongside lib is the
+remaining work, under the two-file-copy constraint above. The re-growth
+sensor now exists: `scripts/ci/lab-inventory-check.cjs` refuses a lab script
+the README's manifest does not name, so a new salvage lands loud or not at
+all.
 
 ### DW-441: ragas-service Dockerfile build toolchain unpinned (apt-get install -y python3 make g++ ...) — move build-only tooling into a multi-stage builder (repo slimming playbook) rather than pinning rot-prone exact versions
 origin: !597 Jerome AI review (quality/SAST, thread 59bd811d, 2026-10-29)
@@ -3100,3 +3119,73 @@ status: open
 - source_spec: `_bmad-output/specs/spec-okf-curator-split/stories/2-editor-surface.md`
   summary: Collision TOCTOU in the split write — a `-part-N` concept created by a concurrent admin between the preflight's conceptIdsExist check and the upserts is silently overwritten (upsert semantics).
   evidence: Pre-existing story-1 window, width unchanged by the story-2 refactor (the security layer measured it); both actors are repo-admins of the same repo and the window is sub-second. A real fix needs create-only write semantics or a per-write recheck (N roundtrips) — its own decision.
+- source_spec: `_bmad-output/implementation-artifacts/stories/1-3-stand-up-components-agent-service-deployable-and-switchable.md`
+  summary: The OPEA overlay's images install setuptools unpinned, and setuptools 82 dropped `pkg_resources` — which `opentelemetry-instrumentation` 0.48b0 imports at import time — so the tier's FastAPI auto-instrumentation fails silently on any image built with setuptools >= 82, and the OPEA services emit no HTTP server spans.
+  evidence: Pre-existing, and outside this story: `genie-ai-overlay/dataprep/Dockerfile-dataprep_genie-ai` runs `pip install --no-cache-dir --upgrade pip setuptools wheel` (unpinned) before the hashed install, and the slim lock does not pin setuptools; setuptools 82.0.0/83.0.0/84.x ship no `pkg_resources` (81.0.0 still does — verified against the published wheels), and `import opentelemetry.instrumentation.fastapi` raises ModuleNotFoundError without it (reproduced in a venv built from the exact pins). The overlay's `tracing.py` swallows the failure with a "FastAPI auto-instrumentation unavailable" warning, so the symptom is missing server spans, not an error — and the monthly rebuild pulls the latest setuptools, so the tier will cross the line silently. The remedy is a `setuptools<82` pin (or an instrumentation release that dropped pkg_resources) in the overlay's Dockerfile; this story's own tree already carries `setuptools==81.0.0` for exactly this reason.
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-4-bff-frame-writer-and-disconnect-detection.md`
+  summary: Both streaming upstream legs (chatqna relay and the new agent frame writer) create per-request `http.Agent`/`https.Agent` instances with `keepAlive: true` and never destroy them — pooled sockets outlive the request until GC.
+  evidence: The deployed legacy idiom (query-routes.js chatqna options, pre-existing) was mirrored by the new agent-leg call in agent-frame-writer.js — the change added a new instance of the pattern, not the pattern itself. A real fix is module-level shared agents (or per-request destroy in a `finally`) spanning BOTH paths plus fd-leak evidence under load — a cross-path refactor with its own measurement, not a story-2.4 patch.
+
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-10-answer-translation-on-the-agentic-path.md`
+  summary: ~~Wire AGENT_TRANSLATION_MAX_TOKENS/MAX_CALLS (and 2.3's AGENT_* knobs) into the chart backend.yaml and the ansible env.j2 surfaces when the agentic path deploys.~~ **DONE (issue #2273, chart 0.2.190)** — the chart's backend renders AGENT_TRANSLATION_MAX_TOKENS/MAX_CALLS (empty by default, fail-closed) beside the agent tier's other rows, the agent service itself carries the run-budget knobs the run surface reads fail-closed, and the ansible surface already carried them.
+  evidence: **Closed by #2273**: the chart adopted the agent tier and the wiring is in — the backend renders `AGENT_TRANSLATION_MAX_TOKENS`/`AGENT_TRANSLATION_MAX_CALLS` and the parity gate compares every agent-service row against the Compose block. What the adoption does NOT change: the chart renders both budget knobs **empty** (the fail-closed posture Compose ships too), so a chart deployment that does not set them still skips the translation leg exactly as before — the wiring was the deferred item, the budget SIZING stays with the operator (the sizing guidance is the sibling deferred entry below).
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-10-answer-translation-on-the-agentic-path.md`
+  summary: Add AGENT_TRANSLATION_MAX_TOKENS/MAX_CALLS sizing guidance to .claude/rules/ENVIRONMENT.md with a worked example against AGENT_UPSTREAM_TIMEOUT_MS.
+  evidence: The knobs' pair rule lives in docs/agent-budget-deadline-pairs.md, but the repo's env-variable reference (agent-context file — defer-by-rule edit) carries neither the new knobs nor a sizing example.
+
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-5-the-governed-answer-path-integration-slice.md`
+  summary: The BFF pairing test pins the run usage-record contract against a hand-copied fixture; the producer↔consumer contract can drift with both suites green.
+  evidence: verification-gap V2 — renaming `aux_model_calls` or `prompt_tokens` in `RunUsageRecord` reds nothing on either side while production silently under-bounds or skips translation; the natural home is a shared committed snapshot of the Python `as_dict` the JS test reads, when story 2.4 wires the real record through.
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-5-the-governed-answer-path-integration-slice.md`
+  summary: Tool-name coupling duplicated — `taint.scan_tool_result` and `RetrievalLedger.record` each hardcode `search_knowledge`/`read_source` separately, no shared guard.
+  evidence: blind B11 — a third retrieval-shaped tool registered later is silently unscanned and unledgered; no third tool exists today, so the shared guard (registry-derived names or a shared constant) is machinery without a current consumer.
+
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-12-non-streaming-integration-json-path.md`
+  summary: The per-request keepAlive http/https agents and the upstream-call + status-mapping idiom are now duplicated across the two agent consumers (frame writer + JSON runner); extracting a shared run client that owns the agents and the call skeleton remains open.
+  evidence: Blind-hunter round G1 of story 2-12; the per-request agents are the deployed legacy idiom whose shared-agent refactor story 2.4's quality round already deferred (see its quality-round notes) — story 2.4b copied the idiom for the second consumer, so the duplication is now two sites wide and the shared run client is the follow-up that closes both.
+
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-12-non-streaming-integration-json-path.md`
+  summary: The streaming terminal's catch (`doAgentTerminal` in agent-frame-writer.js) swallows a relay-flush/handleStreamDone throw with only a log line — no `done`/`error` frame follows and the socket dangles until the client times out.
+  evidence: Global review 1 (story 2-12) nit; streaming-side, shipped by story 2.4, outside 2.12's contract — the fix (attempt the error frame or `res.end()` in the catch) belongs to a streaming-contract story (2.9 owns SSE contract regression coverage).
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-12-non-streaming-integration-json-path.md`
+  summary: The story-2.10 translation leg and its residual-budget contract still have no production consumer while the compose backend block ships `AGENT_TRANSLATION_MAX_TOKENS`/`AGENT_TRANSLATION_MAX_CALLS` as if active — an operator setting them gets no bounding, and translation can pick the CPU backend the leg's GPU-only rule forbids.
+  evidence: Global review 1 (story 2-12) nit; the wiring deferral is 2.12's recorded scope line ("both modes move together later") — the consumer-wiring story (2.5 follow-through or the translation story) must either wire the leg or drop the two env entries until it lands.
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-12-non-streaming-integration-json-path.md`
+  summary: A legacy chatqna stream that ends with neither a `done` event nor any chunk text leaves the SSE response open forever (keepalive comment frames until the client gives up; the queries doc stays unanswered with no terminal state).
+  evidence: Global review 1 (story 2-12), severity pre_existing — unchanged from origin/main (base line 643); adjacent to the V05 inventory §9 gap 3 (swallowed upstream error events). Fix: on `end` with no text and no handled done, still run the terminal (finalize empty + done) or end the response.
+
+- source_spec: `_bmad-output/implementation-artifacts/stories/2-12-non-streaming-integration-json-path.md`
+  summary: Test-mode precedence is asymmetric across the two query entries — on AGENT_ENABLED=1 + CONTEXT_OPTION=test-mode, POST /api/queries serves the deterministic mock (2.12's gate) while /api/queries/stream still serves the agent leg (it gates on the flag only).
+  evidence: FIX review of the 2.12 correction chain (non-blocking finding 2); the streaming entry has no test-mode concept anywhere today — the symmetric gate (or an explicit "test-mode deployments keep AGENT_ENABLED=0 for streaming" rule) belongs to story 2.9's SSE contract regression coverage.
+- source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
+  summary: Epic 2's FRs-covered list (epics.md ~158) omits FR-19 although the coverage map assigns it (V07a) to Epic 2.
+  evidence: global review round 1, spot-verified — coverage map line 130 vs the per-epic covered list; pre-existing umbrella planning artifact, outside the story diff.
+- source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
+  summary: The traceability strip invents FR-19a/FR-19b sub-ids (epics.md 649/669) that exist nowhere in the PRD's FR inventory.
+  evidence: global review round 1, spot-verified by grep — no definition anywhere; pre-existing.
+- source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
+  summary: Routing prd.md frontmatter sources_of_truth dropped the epics.md and sprint-status.yaml pointers the previous routing artifact carried.
+  evidence: global review round 1, spot-verified at prd.md:10-14; pre-existing.
+- source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
+  summary: Living PRD open question 3 (contract placement) still reads open while the D01 decision row records the acted placement.
+  evidence: global review round 1; pre-existing document-internal inconsistency.
+- source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
+  summary: sprint-status.yaml carries the unfilled template placeholder project_key: NOKEY on the active initiative tracker.
+  evidence: global review round 1, spot-verified; pre-existing template line.
+- source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
+  summary: sprint-status.yaml generated/last_updated use US MM-DD-YYYY while the artifact set otherwise uses ISO dates.
+  evidence: global review round 1, spot-verified; pre-existing template convention.
+- source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
+  summary: The admin-logs-victorialogs archival commit (cc4238fcc) landed on feat/agentic-foundations/prd instead of main, against POST-PRD-ARCHIVAL's archive-on-main rule.
+  evidence: global review round 1; pre-existing history; remedy (cherry-pick to main) is the operator's — surfaced to the orchestrator.
+- source_spec: `_bmad-output/implementation-artifacts/stories/4-1-evaluation-harness-one-runway.md`
+  summary: tests/rag-benchmarks/CLAUDE.md's Layout tree predates the story-4.1 protocol/ package and its five test files.
+  evidence: Global code-review round 1 (confirmed — the Layout section enumerates eval/, scripts/, capture_baseline.py only). Deferred per protocol: the fix edits an agent-context file (CLAUDE.md). Next toucher of tests/rag-benchmarks extends the tree with protocol/ (evalset/manifest/pairs/gate/reuse/drivers/run_protocol/config_b_driver), the sample sets, the evaluator instructions and the test_protocol_*.py files.
+
+- source_spec: `_bmad-output/implementation-artifacts/stories/4-3-e01-behavior-preservation-a-vs-b.md`
+  summary: The run manifest records `model_ids` and `prompt_digests` unredacted — a credential-named key inside either map would reach the committed manifest (the E01 report redacts what it copies, the manifest itself does not).
+  evidence: Found by story 4.3's altitude review (the manifest's `redact()` covers `resolved_env` only, and is top-level-only). Story 4.1 owns the manifest's shape; deepening its redaction changes every manifest digest, which story 4.4's thresholds lineage references — so the fix belongs to the manifest's owner, not to this story.
+
+- source_spec: `_bmad-output/implementation-artifacts/stories/4-4-thresholds-and-counter-metrics.md`
+  summary: The lineage/ledger/digest helpers e01.py carries privately (`_manifest_lineage`, `verify_defects_lineage`, `reference_defects_file`, `e01_report_digest`) still exist beside the shared `manifest.manifest_lineage` / `manifest.digest_without_embedded` this story added — the ledger-construction/verification pattern is now two homes.
+  evidence: /simplify (reuse + altitude, 2026-11-23): thresholds.py and counter_metrics.py were switched to the shared helpers this round, but consolidating e01.py's own private copies means rewriting story 4.3's delivered module and its 81-test suite — a cross-story refactor, deferred per protocol. Next toucher of protocol/e01.py switches its private helpers to the shared manifest helpers (the ledger-construction/verification parameterization across e01 + counter_metrics rides the same touch).

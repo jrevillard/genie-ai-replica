@@ -22,6 +22,7 @@
       "compose": "backend",
       "chart": "backend",
       "mayDiffer": {
+        "AGENT_ENABLED": "the chart's activation flag IS the agent tier's own switch (`agent.enabled`) - ONE knob decides the whole tier (AD-9): the agent workload renders only when it is on, and the backend's routing row is DERIVED from it, so the deployment can never be half-activated. Compose carries the same flag as an environment variable; on this surface the switch is the tier's values key, so the rendered value follows the tier, not the operator's env file.",
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
         "ARANGO_PASSWORD": "carried by the arango-root-secret Secret the operator provides",
@@ -37,7 +38,9 @@
         "CORS_ALLOWED_ORIGINS": "same allowlist intent, expressed with the deployment's public origin (ingress.host) instead of Compose's localhost list",
         "CSP_CONNECT_SRC": "same policy intent, expressed with the deployment's public origin",
         "GPU_NODE_HOST": "the chart names the GPU node it was configured with; Compose leaves it empty unless the remote-GPU topology is used",
-        "OKF_ENABLED": "the flag follows the tier gate: the parity render switches the tier on (--set okf.enabled=true) so its rows get compared, while the Compose reference ships dark (OKF_ENABLED=0). A production deployment chooses the value on both surfaces; the gate compares them at opposite states by construction"
+        "OKF_ENABLED": "the flag follows the tier gate: the parity render switches the tier on (--set okf.enabled=true) so its rows get compared, while the Compose reference ships dark (OKF_ENABLED=0). A production deployment chooses the value on both surfaces; the gate compares them at opposite states by construction",
+        "AGENT_TRANSLATION_MAX_TOKENS": "the #2353 render guard refuses a tier-on render that leaves the knob unset, so the parity fixture sets it — a fixture-set budget differs from Compose's empty default by design: the budget is the deployment's own choice, sized from a measured long answer (docs/agent-budget-deadline-pairs.md). Same treatment as the eleven agent.run knobs #2348 filed.",
+        "AGENT_TRANSLATION_MAX_CALLS": "the #2353 render guard refuses a tier-on render that leaves the knob unset, so the parity fixture sets it — a fixture-set budget differs from Compose's empty default by design: the budget is the deployment's own choice. Same treatment as the eleven agent.run knobs #2348 filed."
       },
       "notRead": {
         "EMAIL_FROM": "read by no service in the repository — the Keycloak convergence job is the only consumer of the EMAIL_* names, and it takes the password from a Secret",
@@ -67,6 +70,71 @@
         }
       },
       "composeOnly": {}
+    },
+    "agent-service": {
+      "compose": "agent-service",
+      "chart": "agent-service",
+      "mayDiffer": {
+        "AGENT_DOCREPO_URL": "the chart points the agent's document port at the in-cluster document-repository Service the chart renders; Compose leaves the base URL to the operator's env file",
+        "AGENT_ENABLED": "the chart's activation flag IS the tier's switch (`agent.enabled`) - ONE knob for the whole tier (AD-9): the workload renders only when it is on, and the backend's routing row is derived from the same switch, so the deployment can never be half-activated. Compose carries the same flag as an environment variable; the two surfaces agree on the semantics and differ only in where the switch lives",
+        "AGENT_RUNTIME_ID": "the runtime the deployment serves (ADR agentic-018 R5) - REQUIRED on both surfaces, with no shipped default: the chart's render refuses a tier that leaves agent.runtime.id unset, the service refuses a stack whose row is empty at startup (the readiness answer is a 503 naming the refusal). Compose ships the row empty by design - the same fail-closed posture the budget knobs ship - and the chart's render fixture carries a value, so the two surfaces agree on the contract, not on a literal",
+        "AGENT_OKF_URL": "the chart renders the okf-server Service address when the OKF tier is on (the same knob the backend and the frontend read) and leaves it empty when the pillar is off - the flag and the address agree by construction. Compose leaves the URL to the operator's env file",
+        "ARANGO_DB": "the agent's OWN run store database (ADR-017 D2): the chart renders agent.store.database (default genie-agent) - the database the migrate-tier hook Job provisions - and Compose names the same default through AGENT_ARANGO_DB. A dedicated store on both surfaces, never the corpus database",
+        "ARANGO_USERNAME": "the agent's least-privilege ArangoDB user (ADR-017 D2): the chart renders agent.store.user (default agent-service) - the user the migrate tier creates - and Compose names the same default through AGENT_ARANGO_USERNAME. Never root",
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
+        "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
+        "OKF_ENABLED": "the chart states the OKF pillar's posture from its own tier switch (okf.enabled) - the same posture the backend, the frontend and the OKF tier read; Compose carries the same variable",
+        "OPEA_SSL_SKIP_VERIFY": "the chart states the flag (0 = verify) where Compose leaves it unset: the agent's TLS decision compares the variable against '1', so an unset value and '0' are the same decision - but a stated value is what an operator reads in the rendered pod",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
+        "TRANSLATION_SERVICE_HOST_IP": "the chart's translation model is the OPEA tier's own in-cluster Service (vllm-translation); Compose names vllm-translation-guardrail. The pair is the LEGACY compose-shaped fallback and stays INERT on both surfaces - VLLM_TRANSLATION_ENDPOINT (the derived endpoint) takes precedence over it",
+        "VLLM_ENDPOINT": "the chart reaches the LLM through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
+        "VLLM_TRANSLATION_ENDPOINT": "the chart reaches the translation model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
+        "AGENT_RUN_MAX_STEPS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_RUN_MAX_MODEL_CALLS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_RUN_MAX_TOOL_CALLS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_RUN_MAX_TOTAL_TOKENS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_RUN_MAX_EVIDENCE_BYTES": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_RUN_MAX_WALL_CLOCK_SECONDS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_TOOL_TIMEOUT_MS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_TOOL_MAX_RESULTS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_TOOL_MAX_RESULT_BYTES": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_VERDICT_JUDGE_TIMEOUT_MS": "deployment-specific run budget — the ten budget knobs are read fail-closed at run time and AGENT_AUTHORIZED_GRAPHS names the deployment's declared corpus; Compose ships them empty by design and the chart's render fixture carries a representative set (the render guard refuses an agent tier that leaves one unset)",
+        "AGENT_AUTHORIZED_GRAPHS": "the deployment's DECLARED corpus — the graphs that carry no per-user rights; the legacy mode's whole authorization, and the deployment-scoped half in OKF mode. Compose defaults it to the deployment's own graph name (${ARANGO_GRAPH_NAME:-GRAPH}) and the chart refuses an agent tier that leaves it unset; an unset knob declares no corpus and every run is refused, naming it",
+        "AGENT_WEB_SEARCH_ENABLED": "the web-search sub-tier's switch (agent.webSearch.enabled) decides this row and the searxng endpoint beside it (the pii URL follows the sidecar's deployment, its own entry); Compose resolves them from the operator's env file (empty by default, the shipped dark posture)",
+        "AGENT_RETRIEVAL_SERVICE_URL": "the chart derives the in-cluster Service URL (retrieval-service:7010); Compose names the service through the operator's env (${AGENT_RETRIEVAL_SERVICE_URL})",
+        "AGENT_SEARXNG_URL": "the web-search sub-tier's switch (agent.webSearch.enabled) decides this row and the searxng endpoint beside it (the pii URL follows the sidecar's deployment, its own entry); Compose resolves them from the operator's env file (empty by default, the shipped dark posture)",
+        "PII_SERVICE_URL": "the pii-service's DEPLOYMENT decides this row (the union of its consumers: the OKF pillar or the agent's web search, #2772) — not the web-search switch, which owns only the flag and the searxng endpoint beside it; the OKF pillar alone renders the URL while the web sub-tier stays dark. Compose resolves it from the operator's env file (empty by default, the shipped dark posture)",
+        "KEYCLOAK_URL": "the chart pins the PUBLIC issuer (ingress.host + the Keycloak context path) — the issuer the browser's session token carries, the one the #2369 run ingress validates against; Compose reaches Keycloak through the public origin (NGINX_PUBLIC_DOMAIN + the /auth context). Two spellings of the same deployment's public address, one deployment per surface",
+        "KEYCLOAK_INTERNAL_URL": "the chart ALWAYS fills the in-cluster Keycloak Service address (the /auth context included) because the #2369 run ingress fetches the realm JWKS from it on a cold cache; Compose passes the deployment's own KEYCLOAK_INTERNAL_URL empty by default and the fetch host falls back to the Compose service DNS http://keycloak:8080 (auth.py _internal_base). The #1636 issuer set accepts both hosts of the same deployment, so the mint side and the fetch side stay consistent either way"
+      },
+      "composeOnly": {},
+      "notRead": {},
+      "codeDefault": {},
+      "secretProvided": {
+        "AGENT_PAUSE_SECRET": {
+          "why": "carried by the operator's own agent-pause-secret Secret; while it is absent the pause path stays dark (the fail-closed default Compose ships too)",
+          "secret": "agent-pause-secret",
+          "via": "secretKeyRef"
+        },
+        "ARANGO_PASSWORD": {
+          "why": "carried by the arango-root-secret Secret the operator provides; there is no literal to compare",
+          "secret": "arango-root-secret",
+          "via": "secretKeyRef"
+        },
+        "OPENAI_API_KEY": {
+          "why": "carried by the vllm-api-key Secret the operator provides - the GPU node's key backs the agent's data calls",
+          "secret": "vllm-api-key",
+          "via": "secretKeyRef"
+        },
+        "VLLM_API_KEY": {
+          "why": "carried by the vllm-api-key Secret the operator provides",
+          "secret": "vllm-api-key",
+          "via": "secretKeyRef"
+        }
+      },
+      "composeOnly": {
+        "PII_SERVICE_ENABLED": "the chart's agent carries no such row: the sidecar's deployment gate is expressed on the chart by its own values (the pii-service deploys when the OKF pillar or the agent's web search is on), and the agent's env already carries OKF_ENABLED and AGENT_WEB_SEARCH_ENABLED, so the pack's gate fallback reads the chart's facts directly. Compose adds the row so an EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the pack with it - a divergence that REMAINS for the WORKLOAD only: on the chart no explicit 0 can park the pii-service, while the agent still reads an operator-set row in agent.server.env and parks the pack with it (#2772 fixed the union wiring, not this row's absence)"
+      }
     },
     "documentRepository": {
       "compose": "document-repository",
@@ -274,7 +342,58 @@
       "chart": "migrate-db",
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
+        "ARANGO_USER": "the chart's db-migrations Job renders ARANGO_USER=root (the deploy-time migrations credential it always ran as); Compose's db-migrations service reads ${ARANGO_USER:-root} - root unless a .env overrides the migrations credential, which is the Compose file's deliberate knob, not a Kubernetes adaptation"
+      }
+    },
+    "agent-run-store-migrations": {
+      "compose": "agent-run-store-migrations",
+      "chart": "migrate-agent-store",
+      "mayDiffer": {
+        "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name"
+      },
+      "secretProvided": {
+        "AGENT_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided agent-arango-secret Secret (agent.store.secretName); the operator provides the key, so there is no literal to compare",
+          "secret": "agent-arango-secret",
+          "via": "secretKeyRef"
+        }
+      }
+    },
+    "provision-service-users": {
+      "compose": "provision-service-users",
+      "chart": "migrate-service-users",
+      "mayDiffer": {
+        "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name"
+      },
+      "secretProvided": {
+        "BACKEND_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-backend-secret Secret (data.arangodb.arangoCredentials.backend); the operator provides the key, so there is no literal to compare",
+          "secret": "arango-backend-secret",
+          "via": "secretKeyRef"
+        },
+        "DOCUMENT_REPOSITORY_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-document-repository-secret Secret (data.arangodb.arangoCredentials.documentRepository)",
+          "secret": "arango-document-repository-secret",
+          "via": "secretKeyRef"
+        },
+        "DATAPREP_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-dataprep-secret Secret (data.arangodb.arangoCredentials.dataprep)",
+          "secret": "arango-dataprep-secret",
+          "via": "secretKeyRef"
+        },
+        "RETRIEVAL_SERVICE_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-retrieval-service-secret Secret (data.arangodb.arangoCredentials.retrievalService)",
+          "secret": "arango-retrieval-service-secret",
+          "via": "secretKeyRef"
+        },
+        "OKF_SERVER_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-okf-server-secret Secret (data.arangodb.arangoCredentials.okfServer)",
+          "secret": "arango-okf-server-secret",
+          "via": "secretKeyRef"
+        }
       }
     },
     "keycloakConvergence": {
@@ -383,6 +502,7 @@
       "compose": "ragas-service",
       "chart": "ragas-service",
       "mayDiffer": {
+        "VLLM_ENDPOINT": "the deployment's own LLM base, the anchor of the #1209 credential-scoping rule (#2771): the chart derives it from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose takes the operator's VLLM_ENDPOINT, defaulting to its own vllm container (the remote-GPU topology sets the GPU node's /llm path)",
         "RAGAS_JUDGE_BASE_URL": "the chart derives the LLM endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose points at its own vllm container",
         "RAGAS_EMBED_BASE_URL": "the chart derives the embedding endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose names its own TEI container — a name that exists on neither Kubernetes surface, so the derived address is the only live one here",
         "RAGAS_EMBED_MODEL": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly"
@@ -400,12 +520,42 @@
           "why": "the judge's Bearer key is the GPU node key the chart delivers from the vllm-api-key Secret under this row's name; the operator provides the key, so there is no value to compare",
           "secret": "vllm-api-key",
           "via": "secretKeyRef"
+        },
+        "VLLM_API_KEY": {
+          "why": "the deployment bearer the #1209 scoping rule compares the judge key against (#2771); the chart delivers it from the vllm-api-key Secret, the operator provides the key",
+          "secret": "vllm-api-key",
+          "via": "secretKeyRef"
         }
+      }
+    },
+    "searxng": {
+      "compose": "searxng",
+      "chart": "searxng",
+      "mayDiffer": {
+        "SEARXNG_SECRET": "the instance is INTERNAL-only (no gateway route, no published port) and the limiter is off, so the key guards no user-facing surface — a static default rather than a deployment secret is deliberate, and the chart carries the compose block's own default; the web-search sub-tier's flag decides whether either surface runs it"
+      }
+    },
+    "retrieval-service": {
+      "compose": "retrieval-service",
+      "chart": "retrieval-service",
+      "mayDiffer": {
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
+        "ARANGO_PASSWORD": "Compose resolves the credential from the deployment env (RETRIEVAL_SERVICE_ARANGO_PASSWORD); the chart reads the same per-service user from arango-retrieval-service-secret (#2457). Same user, different Secret delivery.",
+        "ARANGO_DB": "the chart's ArangoDB instance serves _system, Compose uses a dedicated genie-ai database - the same adaptation the other services' ARANGO_DB row carries (data.arangodb.database)",
+        "TEI_EMBEDDING_ENDPOINT": "the chart reaches the embedding model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
+        "TEI_RERANKING_ENDPOINT": "the chart reaches the reranking model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
+        "OKF_ENABLED": "the chart states the OKF pillar's posture from its own tier switch (okf.enabled) - the same posture the backend and the legacy retriever read; Compose carries the same variable",
+        "OKF_IDENTITY_JOIN_URL": "the chart derives the batched endpoint from the okf-server Service it renders when the pillar is on (the same by-construction agreement the agent's AGENT_OKF_URL row carries); Compose leaves the URL to the operator's env file",
+        "OKF_IDENTITY_CLIENT_SECRET": "the chart reads the okf-identity-secret Secret (optional; the enrichment stays skipped until an overlay materializes it); Compose resolves it from the deployment env",
+        "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
+        "OPEA_SSL_SKIP_VERIFY": "the chart states the flag (0 = verify) where Compose leaves it unset: the TLS decision compares the variable against '1', so an unset value and '0' are the same decision - but a stated value is what an operator reads in the rendered pod"
       }
     }
   },
   "unpaired": {
     "arango-vector-db": "the chart's ArangoDB is a kube-arangodb operator custom resource, configured through the CR rather than through an environment; the operator owns the database and its creation",
+    "arango-bootstrap": "the chart's pre-install/pre-upgrade hook that applies the ArangoDeployment CR before the release resources land (#3052) has no Compose counterpart — Compose runs ArangoDB as a plain container, so there is no operator CR to pre-apply and no hook lifecycle to mirror",
     "certbot": "the chart terminates TLS with cert-manager; there is no certbot container",
     "chatqna-xeon-nginx-server": "the OPEA demo UI is not deployed by the chart",
     "chatqna-xeon-ui-server": "the OPEA demo UI is not deployed by the chart",
@@ -437,6 +587,7 @@
     "secrets-ssl-init": "one-shot re-permission of the host ./secrets/ssl tree to root:101 for the gid-101 nginx edge — the chart's edge is Envoy Gateway with cert-manager TLS; there is no ssl tree and no nginx to own it",
     "victorialogs-init": "one-shot chown of the VictoriaLogs data volume to uid 65534 — the chart's log store is a vmoperator VMSingle custom resource whose storage the operator owns",
     "vllm-embedding": "the ROCm GPU-tier's fourth vLLM instance (pooling for the bge-large-en-v1.5 embedder on gfx1151, where the TEI image cannot run); Compose gates it behind the `rocm-models` profile, so it is absent from the NVIDIA render entirely. The chart deploys the OPEA tier's embedding model through values (paired as `tei`/`textgen`-style Deployments) and carries no ROCm pooling variant — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
-    "vllm-reranker": "the ROCm GPU-tier's vLLM reranker instance (serving bge-reranker-v2-m3 as a Cohere-shaped /v1/rerank on gfx1151, where the TEI image cannot run); Compose gates it behind the `rocm-models` profile, so it is absent from the NVIDIA render entirely. The chart's reranking model is the OPEA tier's TEI Deployment (paired as `tei_reranker`) and carries no ROCm pooling variant — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)"
+    "vllm-reranker": "the ROCm GPU-tier's vLLM reranker instance (serving bge-reranker-v2-m3 as a Cohere-shaped /v1/rerank on gfx1151, where the TEI image cannot run); Compose gates it behind the `rocm-models` profile, so it is absent from the NVIDIA render entirely. The chart's reranking model is the OPEA tier's TEI Deployment (paired as `tei_reranker`) and carries no ROCm pooling variant — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
+    "mock-scheduler": "the chart does not install the mock scheduler — it is the demo MCP upstream of the errand pipeline (ADR agentic-005 §5), delivered on the Compose surface only and dark behind AGENT_ENABLED exactly like the agent-service itself; the chart templates the agent tier (0.2.190) but no MCP upstream - the mock scheduler is a demo dependency, not part of the tier"
   }
 }

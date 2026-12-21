@@ -297,6 +297,9 @@ const Map<String, dynamic> thLocale = {
     "noDocuments": "ไม่มีเอกสารที่เกี่ยวข้อง",
     "faq": "คำถามที่พบบ่อย",
     "faqTranslationUnavailable": "ไม่สามารถแปลได้ — กำลังแสดงต้นฉบับภาษาอังกฤษ",
+    "okfConceptTruncated": "ตัวอย่างถูกตัด — เอกสารยาวกว่าที่จะแสดงได้ที่นี่",
+    "okfSourceUnavailable": "แหล่งข้อมูลนี้ไม่สามารถดูได้",
+    "documentOpenError": "ไม่สามารถเปิดเอกสารได้",
     "tab": {
       "all": "แชททั้งหมด",
       "folders": "โฟลเดอร์",
@@ -1015,12 +1018,19 @@ const Map<String, dynamic> thLocale = {
     "fileReceived": "ได้รับไฟล์เรียบร้อยแล้ว",
     "fileUploadError": "เกิดข้อผิดพลาดในการอัปโหลดไฟล์",
     "processingError": "เกิดข้อผิดพลาดในการประมวลผลคำขอของคุณ",
+    "retry": "ลองอีกครั้ง",
+    "answerInterrupted": "คำตอบนี้ถูกขัดจังหวะและอาจไม่สมบูรณ์",
     "unsupportedLanguage": 'ภาษานี้ไม่พร้อมใช้งานในการติดตั้งนี้',
+    "nothingToSave":
+        "ยังไม่มีอะไรให้บันทึก — คำตอบทั้งหมดล้มเหลว โปรดลองบทสนทนาอีกครั้งก่อน",
     "noResponse": "ไม่ได้รับคำตอบ",
+    "streamTimeout": "ผู้ช่วยไม่ตอบสนอง — คำขอหมดเวลาแล้ว",
+    "streamingError": "การตอบกลับถูกขัดจังหวะ โปรดลองอีกครั้ง",
     "attachFile": "แนบไฟล์",
     "fileTooLarge": "ไฟล์มีขนาดใหญ่เกินไป ขนาดสูงสุดคือ {maxSize}",
     "saveChat": "บันทึกแชท",
     "chatSaved": "บันทึกแชทแล้ว",
+    "saveWhileGenerating": "โปรดรอให้คำตอบเสร็จสิ้นก่อนบันทึก",
     "chatTitle": "ชื่อแชท",
     "chatTitlePlaceholder": "ป้อนชื่อสำหรับแชทนี้",
     "selectFolder": "เลือกโฟลเดอร์",
@@ -1069,6 +1079,37 @@ const Map<String, dynamic> thLocale = {
     "exportError": "ส่งออกแชทล้มเหลว โปรดลองอีกครั้ง",
     "thinking": "Genie กำลังคิด...",
     "generating": "กำลังสร้างคำตอบ...",
+    "agentActivity": {
+      "working": "กำลังทำงาน…",
+      "stepCompleted": "ขั้นตอนเสร็จสมบูรณ์",
+      "stepFailed": "ขั้นตอนหนึ่งล้มเหลว",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — เสร็จสิ้น",
+      "namedFailed": "{operation} — ล้มเหลว",
+      "verificationUnavailable": "ไม่สามารถตรวจสอบความถูกต้องของคำตอบได้",
+      "verificationNotApplicable":
+          "ไม่มีคำตอบที่อ้างอิงจากหลักฐาน — การตรวจสอบไม่เกี่ยวข้อง",
+      "verificationTranslationScope":
+          "การตรวจสอบครอบคลุมคำตอบในภาษาต้นฉบับ — คำแปลไม่ได้รับการตรวจสอบ",
+      "operations": {
+        "search_knowledge": {
+          "running": "กำลังค้นหาในฐานความรู้…",
+          "completed": "ค้นหาในฐานความรู้แล้ว",
+          "failed": "การค้นหาในฐานความรู้ล้มเหลว",
+        },
+        "read_source": {
+          "running": "กำลังอ่านแหล่งข้อมูล…",
+          "completed": "อ่านแหล่งข้อมูลแล้ว",
+          "failed": "การอ่านแหล่งข้อมูลล้มเหลว",
+        },
+      },
+    },
+    "agentPause": {
+      "title": "ผู้ช่วยต้องการการตัดสินใจของคุณเพื่อดำเนินการต่อ:",
+      "approve": "อนุมัติ",
+      "decline": "ปฏิเสธ",
+      "decisionFailed": "ไม่สามารถส่งการตัดสินใจได้ โปรดลองอีกครั้ง",
+    },
     "contextPrefix": "บริบท:",
     "removeContext": "นำบริบทออก",
     "dialogs": {
@@ -1170,6 +1211,8 @@ const Map<String, dynamic> thLocale = {
     "title": "เรียกดูคลังข้อมูล",
     "currentNotice":
         "แสดงสิ่งที่จัดทำดัชนีไว้ในปัจจุบัน — ไม่จำเป็นต้องเป็นเวอร์ชันที่ถูกอ้างถึง",
+    "versionDrift":
+        "คอนเซ็ปต์นี้ถูกเผยแพร่ใหม่หลังจากถูกอ้างถึง — คุณกำลังอ่านเวอร์ชัน {served} ซึ่งการอ้างอิงมี {requested}",
     "selectHint": "เลือกแนวคิดจากมุมมองต้นไม้เพื่ออ่านที่นี่",
     "showMore": "แสดงเพิ่มเติม",
     "back": "ย้อนกลับ",

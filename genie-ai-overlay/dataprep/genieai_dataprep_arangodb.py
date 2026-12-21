@@ -29,7 +29,14 @@ from core.embedding_backend import (
     resolve_embedding_backend,
     resolved_embed_model,
 )
-from core.model_cache import MAX_SANE_MODEL_WINDOW_TOKENS, get_max_model_len, get_model_id, resolve_model_id
+from core.env import int_env
+from core.model_cache import (
+    MAX_SANE_MODEL_WINDOW_TOKENS,
+    get_max_model_len,
+    get_model_id,
+    resolve_model_id,
+    resolve_serving_window,
+)
 from core.model_http_policy import (
     AIOHTTP_CONNECT_TIMEOUT_SECONDS,
     CONTROL_PLANE_TIMEOUT_SECONDS,
@@ -94,6 +101,20 @@ _VLLM_CONTEXT_OVERFLOW_MARKERS = (
 )
 
 
+def _normalize_ws(text: str) -> str:
+    """Collapse every whitespace run (spaces, tabs, newlines) to one space.
+
+    The invariant the marker consumers of the aggregated exception haystack
+    rely on: an endpoint's error body may wrap a marker phrase across lines
+    ('maximum context\\nlength is ...'), and a matcher left on the raw
+    fragments would miss exactly the bodies the aggregation exists to
+    rescue. Both matching boundaries call this — the aggregation's return
+    value and the embed-cap classifier's own input (whose contract accepts
+    raw messages, not only the aggregated haystack).
+    """
+    return " ".join(text.split())
+
+
 def _overflow_message_from_exc(exc: BaseException) -> str:
     """Aggregate every string-shaped field of an exception into one lowercased haystack.
 
@@ -140,7 +161,7 @@ def _overflow_message_from_exc(exc: BaseException) -> str:
             parts.append(msg)
     except Exception:
         pass
-    return " ".join(parts).lower()
+    return _normalize_ws(" ".join(parts)).lower()
 
 
 # Class-name fragments of the timeout exceptions the model-endpoint clients
@@ -279,16 +300,6 @@ from rank_bm25 import BM25Okapi
 logger = CustomLogger("GENIE_DATAPREP_ARANGODB")
 
 
-def _env_int(name: str, default: int) -> int:
-    """Parse an int env var tolerantly: unset, empty (compose's default
-    injection) or non-numeric all fall back to the default instead of
-    crash-looping the service at import."""
-    try:
-        return int(os.getenv(name) or default)
-    except ValueError:
-        return default
-
-
 def _sanitize_output_tokens(value: int, default: int) -> int:
     """Return a usable output-token reservation.
 
@@ -366,6 +377,11 @@ LABELING_STRATEGY = os.getenv("LABELING_STRATEGY", "llm")
 EMBEDDING_LABEL_THRESHOLD = float(os.getenv("EMBEDDING_LABEL_THRESHOLD", "0.75"))
 BM25_LABEL_THRESHOLD = float(os.getenv("BM25_LABEL_THRESHOLD", "2.00"))
 CONTENT_EXTRACTION_METHOD = os.getenv("CONTENT_EXTRACTION_METHOD", "opea")
+# The analyzer the <GRAPH>_BM25_VIEW is linked with at ingest. Same variable
+# + default the retriever's BM25 queries use (retriever/config.py) — a view
+# linked with a different analyzer than the queries tokenize with answers
+# zero rows to every BM25 query.
+HYBRID_BM25_ANALYZER = os.getenv("RETRIEVER_HYBRID_BM25_ANALYZER", "text_en")
 LOCK_FILE_PATH = "/tmp/genie_dataprep.lock"
 # PARALLEL INGEST (David, 2026-09-03: "repositories are independent units of
 # work ... MUST run in parallel and utilize the machine resources"). Number of
@@ -424,9 +440,10 @@ _BACKGROUND_TASKS: set = set()
 # capable models validated for batched JSON (e.g. granite-4.1-8b). Batches that
 # fail to parse fall back to per-chunk labeling, so output is always correct.
 LABEL_LLM_BATCH_SIZE = max(1, int(os.getenv("DATAPREP_LLM_LABEL_BATCH_SIZE", "4")))
-# Sampling temperature for LLM labeling. 0.0 = greedy → deterministic, maximal
-# format adherence (clean JSON) for a classification task; correct default for
-# every instruction model. Tunable per model if ever needed.
+# Sampling temperature for LLM labeling and context generation (both phase
+# call sites read it). 0.0 = greedy → deterministic, maximal format adherence
+# (clean JSON); correct default for every instruction model. Tunable per model
+# if ever needed.
 LLM_LABEL_TEMPERATURE = float(os.getenv("DATAPREP_LLM_TEMPERATURE", "0.0"))
 
 # OKF ACL label prefixes — access-control tokens (t:<tenant>, r:<repo_id>,
@@ -514,6 +531,185 @@ def _is_acl_label(label: Any) -> bool:
 # budget for a slower model DOES cross one: 300 s per call is 4 x 300 = 1200 s
 # of waves, over the ceiling.
 DATAPREP_LLM_PHASE_TIMEOUT_SECONDS = positive_float_env("DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", default=900.0)
+
+# Document size the wave arithmetic is stated for: the one in the incident
+# report. Raising the ceiling is the fix for a larger document; this only makes
+# the startup check speak about a concrete case instead of an abstract one.
+_PHASE_REFERENCE_CHUNKS = 260
+
+
+# Worst case for one batched call: every attempt at the full per-request budget.
+def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float:
+    return (1 + retries) * per_call_seconds
+
+
+# The GRAPH call's per-chunk worst case: comps' hardcoded 600 s per attempt on
+# the openai SDK's retry ladder. The vendored transformer builds its own HTTP
+# client, so neither MODEL_LLM_TIMEOUT_SECONDS nor MODEL_LLM_MAX_RETRIES reach
+# it (genie-ai-overlay/OVERRIDES.yaml — the single remaining gap of the comps
+# HTTP-budget debt). Verified against what the image installs
+# (dataprep/requirements-cpu.txt): comps' ``arangodb.py`` builds its
+# ``ChatOpenAI`` with no ``max_retries`` kwarg, langchain-openai passes
+# nothing to the client when its field is ``None``, and the openai SDK then
+# applies its own ``DEFAULT_MAX_RETRIES = 2`` — retrying timeouts and
+# connection errors, the dead-GPU case this budget exists for. So one dead
+# socket costs (1 + 2) x 600 s, not 600 s, and this constant MIRRORS that
+# whole ladder rather than configuring it
+# (``contracts/test_contract_http_budget.py`` pins the chain in-image — the
+# no-explicit-retries construction in the vendored source, and the retry count
+# a client built WITHOUT a ladder ends up with, which is the leg
+# langchain-openai owns — so an OPEA bump that changes any leg of it fails the
+# contract suite instead of silently moving this number).
+_GRAPH_CALL_RETRIES = 2  # the openai SDK's DEFAULT_MAX_RETRIES
+_GRAPH_CALL_ATTEMPTS = 1 + _GRAPH_CALL_RETRIES
+_GRAPH_CALL_ATTEMPT_SECONDS = 600.0  # comps' hardcoded ChatOpenAI timeout
+_GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
+
+# The resilient ladder the graph call sites actually run under (#2809). The
+# batch extraction call sits inside ``_call_llm_resilient``, which re-runs
+# a transient-failed call up to ``OKF_LLM_RETRY_ATTEMPTS`` times (each
+# attempt burning the SDK ladder above per chunk), and a batch whose forward
+# ladder still fails gets two more full passes — per-document rounds r1 and
+# r2, each document through the same resilient ladder. The derivation prices
+# that WHOLE designed envelope per chunk: the rounds x the retry attempts x
+# the SDK ladder. (Why: pricing the SDK ladder alone expired the derived
+# default on a sustained gateway storm — the #2522 shape one ladder up; the
+# derivation-history comment at the default carries the full story.) The
+# backoff and storm-wait seconds ride in the headroom. They DO stack on
+# the ladder — the storm wait runs before each attempt, and the cooldown one
+# failure arms is waited out in full before the next attempt starts — but at
+# the shipped caps the whole phase's waits and backoffs stay under ~41,000 s
+# across the reference document, under a third of the 25 % headroom. Both
+# caps are env-tunable (OKF_LLM_STORM_COOLDOWN_MAX_S, OKF_LLM_RETRY_MAX_MS):
+# retuning them far above the shipped values grows that term — re-check the
+# budget, the same discipline as any knob retune.
+_GRAPH_LLM_RESILIENCE_ROUNDS = 3  # forward + r1 + r2 (see _process_batch)
+
+
+def _llm_retry_attempts() -> int:
+    """``OKF_LLM_RETRY_ATTEMPTS`` through ONE shared read.
+
+    Both import-time readers bind straight under this parser — the
+    ``_LLM_RETRY_ATTEMPTS`` global below (the envelope and the startup
+    warning print it; the resilient ladder at the bottom of the module runs
+    on the same global) — and a second parser would drift (the #1588 shape:
+    a site that misses the shared value silently falls back to its code
+    default while its sibling uses the deployment's). An unusable value
+    fails the import loudly here, exactly as the resilience block's own
+    read always has.
+    """
+    return max(1, int(os.getenv("OKF_LLM_RETRY_ATTEMPTS", "5") or 5))
+
+
+_LLM_RETRY_ATTEMPTS = _llm_retry_attempts()  # ONE import-time read — see the parser above
+_GRAPH_CHUNK_ENVELOPE_SECONDS = _GRAPH_LLM_RESILIENCE_ROUNDS * _LLM_RETRY_ATTEMPTS * _GRAPH_CALL_CEILING_SECONDS
+
+
+# The DATAPREP_GRAPH_BATCH_SIZE fallback (unset/empty/non-numeric) — one
+# literal so the two returns and the two warning strings cannot disagree.
+_GRAPH_BATCH_DEFAULT = 10
+
+
+def _graph_batch_size() -> int:
+    """DATAPREP_GRAPH_BATCH_SIZE through ONE tolerant, clamped read (#2813).
+
+    The knob is a divisor and a range step on the phase path (``total_batches
+    = (n + BATCH_SIZE - 1) // BATCH_SIZE``), so a hand-set value must never
+    reach it raw: unset/empty/non-numeric falls back to the default and
+    a value below 1 clamps to 1 (0 schedules no batches, a negative one
+    schedules none either). The derived-budget arithmetic and the phase's own
+    batch split BOTH read this helper — the startup warning can no longer
+    report a batch size the phase then fails to run with. An unusable raw
+    value warns once, naming the knob, so a misconfiguration is visible in
+    the log instead of only in the timings.
+    """
+    raw = os.getenv("DATAPREP_GRAPH_BATCH_SIZE")
+    if raw is None or not raw.strip():
+        return _GRAPH_BATCH_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError:
+        _warn_once(
+            f"graph-batch-size|{raw}",
+            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} is not a number — running the default "
+            f"({_GRAPH_BATCH_DEFAULT}). Accepted range: >= 1.",
+        )
+        return _GRAPH_BATCH_DEFAULT
+    if value < 1:
+        _warn_once(
+            f"graph-batch-size|{raw}",
+            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} schedules no batches (it is a divisor and a range "
+            f"step) — running 1. Accepted range: >= 1.",
+        )
+        return 1
+    return value
+
+
+def _graph_reference_arithmetic():
+    """The batch/wave count behind one graph phase's worst case, spelled out.
+
+    One copy of the two-level formula: chunks to graph batches, batches to
+    waves over the gate, waves x batch size x the per-chunk envelope. The phase
+    function, the startup warning and the tests all read their numbers here,
+    so the printed segments and the printed total cannot drift apart after an
+    edit to any one of them.
+
+    The per-chunk envelope is the graph call's OWN, not the labelling one —
+    see ``_GRAPH_CHUNK_ENVELOPE_SECONDS`` for the resilient ladder and the
+    two retry rounds it prices (#2809), and ``_GRAPH_CALL_CEILING_SECONDS``
+    for the vendored SDK ladder it is built on and why that is mirrored
+    rather than configured.
+    """
+    batch_size = _graph_batch_size()
+    batches = -(-_PHASE_REFERENCE_CHUNKS // batch_size)
+    waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
+    return batch_size, batches, waves, waves * batch_size * _GRAPH_CHUNK_ENVELOPE_SECONDS
+
+
+def _graph_phase_worst_case_seconds() -> float:
+    """What one graph-insertion phase can cost: every chunk call at its designed envelope.
+
+    Unlike labelling, the graph phase has NO degradation path: an expiry fails
+    the ingest and retracts the partial graph. The gate bounds BATCHES, not
+    chunks: each batch thread makes one vLLM call per chunk SEQUENTIALLY, so one
+    wave's WALL CLOCK is one batch's worth of sequential calls (the batches run
+    concurrently; the wave's call count is the gate x the batch size), and the
+    waves are the batch count over the gate.
+    """
+    return _graph_reference_arithmetic()[3]
+
+
+# The GRAPH phase's own budget (#2008 finding 5): its unit is the CHUNK (one
+# sequential call per chunk inside a batch thread), ~10x the labelling unit, and
+# it has NO degradation path — an expiry fails the ingest and retracts the
+# partial graph. Sharing the labelling ceiling made a shared-GPU graph phase
+# fail on documents that ingested fine while the phase was unbounded.
+#
+# Default: DERIVED from the worst case above, not hand-picked. The first
+# default (1800 s) sat BELOW the worst case it claimed to cover — the reference
+# document needs 36,000 s at the shipped knobs (2 waves x 10 chunks x the
+# graph call's (1 + 2 retries) x 600 s ladder) — so the startup warning fired
+# on every stock deployment, and a contended GPU abandoned the phase at the
+# ceiling, failing the whole ingest (#2522). A second under-derivation hid
+# one ladder up (#2809): the call sites run the resilient retry ladder and
+# the two per-document retry rounds, which the 36,000 s arithmetic never
+# priced — a sustained gateway storm could still expire the budget and
+# retract the graph. The envelope now prices them: the reference document's
+# worst case is 540,000 s at the shipped knobs, and the same headroom the
+# labelling default carries over its own worst case (900 s over 720 s)
+# lands the default on 675,000 s. The surfaces (docker-compose.yaml, the
+# chart values) ship the 0-derive sentinel rather than a competing static — 0
+# does not parse as a positive budget, so positive_float_env falls back to the
+# derivation, and the derivation keeps adapting to retuned knobs; the suite
+# pins the surfaces to the sentinel and the docs (env, Ansible) to the number,
+# so drift surfaces instead of passing silently.
+_GRAPH_PHASE_DEFAULT_HEADROOM = 1.25  # the labelling default's ratio over its
+#                                        own worst case (900 s over its 720 s
+#                                        of fully-budgeted waves)
+_GRAPH_PHASE_DEFAULT_SECONDS = round(_GRAPH_PHASE_DEFAULT_HEADROOM * _graph_phase_worst_case_seconds())
+DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS = positive_float_env(
+    "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", default=_GRAPH_PHASE_DEFAULT_SECONDS
+)
 
 # Why a phase degraded. A phase can stop early for reasons that have DIFFERENT
 # fixes — an expired budget is fixed by raising the budget, a vLLM client that
@@ -604,17 +800,10 @@ DEGRADED_REMEDIES = {
     ),
 }
 
-# Document size the wave arithmetic above is stated for: the one in the incident
-# report. Raising the ceiling is the fix for a larger document; this only makes
-# the startup check speak about a concrete case instead of an abstract one.
-_PHASE_REFERENCE_CHUNKS = 260
 
-
-# Worst case for one batched call: every attempt at the full per-request budget.
-def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float:
-    return (1 + retries) * per_call_seconds
-
-
+# Waves the reference document costs at the LABEL unit's concurrency: this is
+# the labelling/context wave count the LLM-phase ceiling is sized against (the
+# graph phase has its own, chunk-sequential arithmetic above).
 def _phase_waves_for_reference_document(chunks: int | None = None) -> int:
     """Waves the reference document costs at the configured concurrency.
 
@@ -623,9 +812,9 @@ def _phase_waves_for_reference_document(chunks: int | None = None) -> int:
     document being ingested, so this only says whether the SHIPPED default
     survives a document of that size with every call at its full budget.
 
-    The default is read from the global inside the body, not as a default
-    argument: a default is bound once at ``def`` time, which would both freeze
-    the value and fail to resolve, since the constant is declared below.
+    The default is read from the global inside the body rather than bound as a
+    default argument, so the value is resolved at call time, not frozen at
+    ``def`` time.
     """
     if chunks is None:
         chunks = _PHASE_REFERENCE_CHUNKS
@@ -633,12 +822,17 @@ def _phase_waves_for_reference_document(chunks: int | None = None) -> int:
     return -(-batches // max(1, MAX_CONCURRENT_BATCHES))
 
 
-def _warn_if_phase_ceiling_too_low(phase_seconds: float, retries: int, per_call_seconds: float) -> bool:
+def _warn_if_phase_ceiling_too_low(
+    phase_seconds: float, retries: int, per_call_seconds: float, graph_seconds: float | None = None
+) -> bool:
     """Warn when the phase ceiling cannot outlast one call's retry ladder.
 
     Takes its arguments rather than reading the module globals so the condition
     is testable: at import time the values are already fixed, and the case worth
     testing is the one the shipped defaults never take.
+
+    ``graph_seconds`` is the graph phase's separate budget; omitted, the graph
+    unit is checked against ``phase_seconds`` (the pre-split behaviour).
 
     Returns whether it warned.
     """
@@ -649,8 +843,34 @@ def _warn_if_phase_ceiling_too_low(phase_seconds: float, retries: int, per_call_
     # large document whose calls each finish inside their own budget, because the
     # waves run back to back and share the one ceiling.
     needed = max(worst, waves * per_call_seconds)
+    ref_batch_size, ref_batches, ref_waves, graph_needed = _graph_reference_arithmetic()
+    graph_budget = graph_seconds if graph_seconds is not None else phase_seconds
+    # <= not <: a budget equal to the worst case leaves zero margin for the
+    # per-wave overhead, so it is not "above" it.
+    if graph_budget <= graph_needed:
+        # No fallback in the graph phase: the warning says FAIL, not degrade.
+        # The printed arithmetic is the helper's own two-level count (see
+        # _graph_reference_arithmetic) — NOT the chunks-over-gate shortcut,
+        # which skips the batch level and prints a number the knob would
+        # still sit under.
+        logger.warning(
+            f"DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS ({graph_budget:.0f} s) does not exceed what one graph "
+            f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "
+            f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({ref_batch_size}) = "
+            f"{ref_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
+            f"{ref_waves} waves x {ref_batch_size} chunks x the graph call's envelope "
+            f"({_GRAPH_LLM_RESILIENCE_ROUNDS} rounds x {_LLM_RETRY_ATTEMPTS} resilient attempts x "
+            f"{_GRAPH_CALL_ATTEMPTS:.0f} SDK attempts x {_GRAPH_CALL_ATTEMPT_SECONDS:.0f} s) = "
+            f"{graph_needed:.0f} s. "
+            "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
+            f"no fallback) — raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS above {graph_needed:.0f} s, "
+            f"or raise DATAPREP_MAX_CONCURRENT_BATCHES to shorten the wave count."
+        )
+        graph_warned = True
+    else:
+        graph_warned = False
     if phase_seconds > needed:
-        return False
+        return graph_warned
     logger.warning(
         "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS (%.0f s) does not exceed what one "
         "LLM phase needs: %d waves of the %d-chunk reference document x "
@@ -675,7 +895,12 @@ def _warn_if_phase_ceiling_too_low(phase_seconds: float, retries: int, per_call_
     return True
 
 
-_warn_if_phase_ceiling_too_low(DATAPREP_LLM_PHASE_TIMEOUT_SECONDS, LLM_MAX_RETRIES, LLM_TIMEOUT_SECONDS)
+_warn_if_phase_ceiling_too_low(
+    DATAPREP_LLM_PHASE_TIMEOUT_SECONDS,
+    LLM_MAX_RETRIES,
+    LLM_TIMEOUT_SECONDS,
+    graph_seconds=DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS,
+)
 # How often a still-running phase reports progress to the ingestion log. The log
 # is the only channel an operator watches during an ingest (the admin UI reads
 # it), so a phase that is alive but slow has to say so — silence is what made
@@ -730,7 +955,7 @@ DATAPREP_CONTEXTUAL_MODEL = os.getenv("DATAPREP_CONTEXTUAL_MODEL", "")
 #
 # Deriving per install is the fix; a single literal cannot be correct for a T4
 # (2048) and a default install (65536) at the same time.
-DATAPREP_CONTEXTUAL_DOC_BUDGET = _env_int("DATAPREP_CONTEXTUAL_DOC_BUDGET", 0)
+DATAPREP_CONTEXTUAL_DOC_BUDGET = int_env("DATAPREP_CONTEXTUAL_DOC_BUDGET", 0)
 # ~4 chars/token for English prose + markdown. Same figure the budget comment
 # above has always used; the clamp in _resolve_doc_budget absorbs the error.
 CHARS_PER_TOKEN = 4
@@ -751,14 +976,19 @@ DOC_LEVEL_USER_TURN = "Write the document-level context."
 # budget that only fits on hardware nobody runs fails closed; defaulting to
 # the largest window would silently produce prompts the GPU cannot accept.
 DERIVE_FALLBACK_WINDOW = 2048
-# Doc-context budget for the doc_level strategy (ONE call, so it can afford a
-# much larger window than per_chunk). ~4 chars/token. This is a MAXIMUM: the
-# window the endpoint serves caps it, so the 100000-char default cannot
-# overflow a deployment that serves less (a rejected call falls back to raw
-# chunks silently). Set 0 to let the window decide entirely. Docs larger than
-# the budget are truncated — Map-Reduce hierarchical summarization is the
-# future fix for that case.
-DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL = _env_int("DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL", 100000)
+# Doc-context budget for the doc_level strategy. ONE call for the whole
+# document, and no per-chunk output reservation to carry (per_chunk reserves
+# DATAPREP_CONTEXTUAL_MAX_TOKENS for EVERY chunk in the batch), which is why
+# a large STATIC default is safe here — not because it is "larger than
+# per_chunk": the per-chunk budget is DERIVED from the served window
+# (≈220k chars at the 65536-token window) and exceeds this 100000-char
+# default on every window big enough to contextualize at all. ~4
+# chars/token. This is a MAXIMUM: the window the endpoint serves caps it, so
+# the default cannot overflow a deployment that serves less (a rejected call
+# falls back to raw chunks silently). Set 0 to let the window decide
+# entirely. Docs larger than the budget are truncated — Map-Reduce
+# hierarchical summarization is the future fix for that case.
+DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL = int_env("DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL", 100000)
 # Strategy when CONTEXTUAL_RETRIEVAL_ENABLED=true:
 #   "per_chunk" (default) — one LLM call per chunk; each chunk gets a context
 #      tailored to its section (Anthropic recipe; highest quality, N calls/doc).
@@ -776,16 +1006,18 @@ CONTEXTUAL_LABEL_RAW = os.getenv("CONTEXTUAL_LABEL_RAW", "true").lower() == "tru
 # legacy hard cap of 200 left no headroom, so under concurrent vLLM load the JSON
 # `{"context":"..."}` was truncated mid-string -> JSONDecodeError -> raw-chunk
 # fallback. 512 gives comfortable margin at no extra cost (the model stops early).
-CONTEXTUAL_MAX_TOKENS = _sanitize_output_tokens(_env_int("DATAPREP_CONTEXTUAL_MAX_TOKENS", 512), 512)
+CONTEXTUAL_MAX_TOKENS = _sanitize_output_tokens(int_env("DATAPREP_CONTEXTUAL_MAX_TOKENS", 512), 512)
 
 
 # Explicit statement of the context window (tokens) the LLM endpoint serves.
-# 0 = discover it at runtime from the endpoint (see _serving_model_window);
-# >0 = the deployer states it. The override is the only lever on a strict
-# OpenAI-compatible provider (its /v1/models carries no max_model_len, so
-# discovery never answers) and the way to state the window of a
-# DATAPREP_CONTEXTUAL_MODEL that is not the model the endpoint lists first.
-DATAPREP_MAX_MODEL_LEN = _sanitize_window_override(_env_int("DATAPREP_MAX_MODEL_LEN", 0))
+# 0 = discover it at runtime from the endpoint (see _serving_model_window):
+# the window of the model the requests name (DATAPREP_CONTEXTUAL_MODEL, else
+# VLLM_MODEL_ID), even when the endpoint lists that model after another one.
+# >0 = the deployer states it — the only lever on a strict OpenAI-compatible
+# provider (its /v1/models carries no max_model_len, so discovery never
+# answers). An override wins over discovery, so it also disables the
+# per-model lookup: state it only when discovery cannot answer.
+DATAPREP_MAX_MODEL_LEN = _sanitize_window_override(int_env("DATAPREP_MAX_MODEL_LEN", 0))
 
 # The embed path's override knob (#2844) — the deployer's statement of the
 # cap the embedding endpoint serves per input, when the /info probe cannot
@@ -793,7 +1025,7 @@ DATAPREP_MAX_MODEL_LEN = _sanitize_window_override(_env_int("DATAPREP_MAX_MODEL_
 # discover it at runtime from the endpoint; the refusal posture when both
 # fail is the module's EmbedWindowUnusableError, never a guessed clamp.
 DATAPREP_EMBED_MAX_INPUT_LENGTH = _sanitize_window_override(
-    _env_int("DATAPREP_EMBED_MAX_INPUT_LENGTH", 0), name="DATAPREP_EMBED_MAX_INPUT_LENGTH"
+    int_env("DATAPREP_EMBED_MAX_INPUT_LENGTH", 0), name="DATAPREP_EMBED_MAX_INPUT_LENGTH"
 )
 
 # Spec 5.3: Externalized Prompt - Two-tier priority
@@ -925,24 +1157,26 @@ def _build_vllm_client_and_window() -> tuple[AsyncOpenAI, str, int, bool]:
     both.
 
     The model the generation requests name — DATAPREP_CONTEXTUAL_MODEL when
-    set, the resolved model id otherwise — is what the window has to match,
-    and it is computed here.
+    set, VLLM_MODEL_ID otherwise — is what the window has to match, and it
+    is computed here WITHOUT a model-id read: when neither knob is set the
+    generation names the first-listed model anyway (the one plain discovery
+    answers for), and model_id is the field with no negative cache — a read
+    here would add an un-negatively-cached probe per client build on a down
+    endpoint (#1127's territory).
     """
     endpoint = os.getenv("VLLM_ENDPOINT", "")
+    # The name the generation requests carry: env knobs only, never a probe.
+    # The name is an optimization (per-model discovery), never a blocker —
+    # None falls through to plain first-listed discovery, and the window
+    # resolution below still runs (and still reports its own failure) before
+    # the client build raises.
+    named_model = DATAPREP_CONTEXTUAL_MODEL.strip() or os.getenv("VLLM_MODEL_ID", "") or None
     # The window FIRST: its own failure (no answer, no max_model_len) must
     # still be reported even when the client build below fails — otherwise
     # the loud fallback warning is unreachable exactly when the endpoint is
     # down, and the operator gets a client error that names no remedy.
-    window, authoritative = _serving_model_window(endpoint)
+    window, authoritative = _serving_model_window(endpoint, model=named_model)
     client, model = _build_vllm_client(endpoint)
-    # The mismatch check compares the model the request names with the one the
-    # endpoint lists first: the explicit contextual model when it is set, the
-    # resolved model id otherwise. It only makes sense for a DISCOVERED
-    # window — an override is the operator's own statement (they set it
-    # precisely because discovery could not answer), and the fail-closed
-    # fallback is a guess, not a model.
-    if DATAPREP_MAX_MODEL_LEN <= 0 and authoritative:
-        _warn_on_contextual_model_mismatch(endpoint, window, DATAPREP_CONTEXTUAL_MODEL.strip() or model)
     return client, model, window, authoritative
 
 
@@ -1005,21 +1239,27 @@ def _warn_once(key: str, message: str) -> None:
     logger.warning(message)
 
 
-def _serving_model_window(endpoint: str) -> tuple[int, bool]:
+def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int, bool]:
     """The serving model's context window in tokens, in three tiers.
 
     1. DATAPREP_MAX_MODEL_LEN (import-time constant) wins — the deployer's
        explicit statement of the window the endpoint serves. It is the lever
        for a strict OpenAI-compatible provider that serves /v1/models without
-       a ``max_model_len`` field (discovery can never answer there), and for
-       a deployment whose context model (DATAPREP_CONTEXTUAL_MODEL) is not
-       the one the endpoint lists first (see the mismatch note below). When
-       it disagrees with the served window, that is warned about too: an
+       a ``max_model_len`` field (discovery can never answer there). An
+       override wins over discovery, so it also disables the per-model
+       lookup: state it only when discovery cannot answer. When it
+       disagrees with the served window, that is warned about too: an
        override larger than what the server accepts recreates exactly the
-       silent overflow this issue exists to stop.
-    2. Otherwise the endpoint is probed (core/model_cache.py): the window the
-       vLLM server actually serves, TTL-cached and sharing the probe with
-       model-id detection — the same pattern as chatqna's _get_max_model_len.
+       silent overflow this issue exists to stop. The comparison is against
+       the named model's OWN window when one is named and its lookup answers
+       (#2883), the first-listed entry's otherwise — the warning says which.
+    2. Otherwise the endpoint is probed (core/model_cache.py) — the window
+       *model* names when the payload lists it (its OWN window, even from a
+       non-first entry), the first-listed entry otherwise. The tier rule
+       lives in ``core.model_cache.resolve_serving_window``, which also
+       names the tier that answered — this wrapper routes its knob-specific
+       warnings off that fact. TTL-cached and sharing the probe with
+       model-id detection.
     3. The explicit fallback (DERIVE_FALLBACK_WINDOW, the smallest supported
        profile) when the probe has no answer, with a warning naming the
        consequence and the remedy.
@@ -1031,44 +1271,88 @@ def _serving_model_window(endpoint: str) -> tuple[int, bool]:
     the GPU node and the copy goes stale in every direction at once. The
     endpoint is the source of truth.
 
-    Tiering stays here rather than in core/model_cache.py: that module owns
-    the probe and the cache, but the two consumers of ONE probe legitimately
-    disagree on the no-answer posture — dataprep sizes a request budget and
-    fails CLOSED (the smallest profile: a budget that fits nowhere fails
-    visibly), chatqna asks the model to answer and falls back to the
-    project-standard Granite window. Consolidating them is a separate change
-    from this one.
+    The TIER RULE is core's since #1202 (``resolve_serving_window``, shared
+    with chatqna's _get_max_model_len); what stays here is this consumer's
+    no-answer posture (fail closed to the smallest profile) and its knob-
+    named warnings. ``model`` is the model the generation requests name —
+    DATAPREP_CONTEXTUAL_MODEL when set, VLLM_MODEL_ID otherwise, None when
+    neither knob is set (the generation names the first-listed model, whose
+    window plain discovery answers). When discovery answered with a window
+    that is NOT that model's own (the model is unlisted, its name fits
+    several ids, or its value cannot serve as a window), the first-listed
+    window is used and the mismatch guard below fires — the contexts could
+    be sized for the wrong model.
 
     Returns ``(window, authoritative)``. ``authoritative`` is False for the
     fail-closed fallback — a GUESS, not knowledge of the served window — and
     the budget resolver uses that to leave an operator's explicit budget
     alone instead of capping it against a number nobody knows.
     """
-    discovered = get_max_model_len(endpoint)
-    if DATAPREP_MAX_MODEL_LEN > 0:
-        if discovered and discovered != DATAPREP_MAX_MODEL_LEN:
+    window, authoritative, source = resolve_serving_window(
+        endpoint, override=DATAPREP_MAX_MODEL_LEN, fallback=DERIVE_FALLBACK_WINDOW, model=model
+    )
+    if source == "override":
+        # The mismatch comparison is the SAME named-vs-first-listed selection
+        # the resolver just ran on the discovery tiers (#2883) — re-run it
+        # WITHOUT the override so it answers what the endpoint serves: a
+        # multi-model endpoint lists several windows, and comparing against
+        # the FIRST-listed entry warned about a CORRECT override — and hid a
+        # real one — whenever the named model was not the first entry. The
+        # tier rule stays core's; this consumer only keys its wording on
+        # which tier answered.
+        compared, _comparison_authoritative, comparison_source = resolve_serving_window(
+            endpoint, override=0, fallback=0, model=model
+        )
+        if compared and compared != DATAPREP_MAX_MODEL_LEN:
+            # The resolver answers "named" only when a model was named and its
+            # own entry served the window, so keying the wording on the source
+            # is the whole story: "named" names the model, "ambiguous" says
+            # the coin flip, anything else is the first-listed window.
+            if comparison_source == "named":
+                served = f"the window {endpoint} serves for {model}"
+            elif comparison_source == "ambiguous":
+                # The resolver's contract: an ambiguous name must be SAID to
+                # be ambiguous — the first-listed entry decided the comparison
+                # by coin flip, and "align the override" must not read as
+                # aligning with a window nobody confirmed.
+                served = (
+                    f"the first-listed window {endpoint} serves — the named model {model} is "
+                    f"ambiguous, its name fits several ids, the first-listed entry decided"
+                )
+            else:
+                served = f"the first-listed window {endpoint} serves"
             _warn_once(
                 f"override|{endpoint}",
-                f"Contextual Retrieval: DATAPREP_MAX_MODEL_LEN={DATAPREP_MAX_MODEL_LEN} does not match the "
-                f"window {endpoint} serves ({discovered} tokens) — document contexts sized for "
+                f"Contextual Retrieval: DATAPREP_MAX_MODEL_LEN={DATAPREP_MAX_MODEL_LEN} does not match "
+                f"{served} ({compared} tokens) — document contexts sized for "
                 f"{DATAPREP_MAX_MODEL_LEN} are rejected when it is the larger of the two, and the "
                 f"batches fall back to raw chunks. Align the override with the served window.",
             )
-        return DATAPREP_MAX_MODEL_LEN, True
-    if discovered:
-        return discovered, True
-
-    _warn_once(
-        f"fallback|{endpoint}",
-        f"Contextual Retrieval: no model window discovered at VLLM_ENDPOINT={endpoint or '<unset>'}; "
-        f"deriving document-context budgets from the fail-closed fallback of {DERIVE_FALLBACK_WINDOW} "
-        f"tokens (the smallest profile we support) — larger documents get their context truncated to "
-        f"that budget. Make the endpoint answer the /v1/models probe (failures logged by "
-        f"core.model_cache), set DATAPREP_MAX_MODEL_LEN to the window it serves, or set the "
-        f"document-context budget explicitly (DATAPREP_CONTEXTUAL_DOC_BUDGET, or "
-        f"DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL under the doc_level strategy).",
-    )
-    return DERIVE_FALLBACK_WINDOW, False
+        return window, True
+    if not authoritative:
+        _warn_once(
+            f"fallback|{endpoint}",
+            f"Contextual Retrieval: no model window discovered at VLLM_ENDPOINT={endpoint or '<unset>'}; "
+            f"deriving document-context budgets from the fail-closed fallback of {DERIVE_FALLBACK_WINDOW} "
+            f"tokens (the smallest profile we support) — larger documents get their context truncated to "
+            f"that budget. Make the endpoint answer the /v1/models probe (failures logged by "
+            f"core.model_cache), set DATAPREP_MAX_MODEL_LEN to the window it serves, or set the "
+            f"document-context budget explicitly (DATAPREP_CONTEXTUAL_DOC_BUDGET, or "
+            f"DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL under the doc_level strategy).",
+        )
+        return window, False
+    if model and source in ("first-listed", "ambiguous"):
+        # The resolver said so: the named model is unlisted, its name is
+        # ambiguous (it fits several ids), or its value cannot serve as a
+        # window — and the FIRST-listed entry's window served instead. A
+        # named model whose own entry answered ("named") never reaches
+        # here — even when its window value happens to equal the first
+        # entry's. The guard compares the names and points at the override;
+        # an ambiguous name is compared WITHOUT the base-name tolerance
+        # (the tolerance that reads an alias as the same model would hide
+        # the coin flip between two models).
+        _warn_on_contextual_model_mismatch(endpoint, window, model, strict=source == "ambiguous")
+    return window, True
 
 
 # ── the EMBED window (#2844) ─────────────────────────────────────────────────
@@ -1088,14 +1372,12 @@ def _serving_model_window(endpoint: str) -> tuple[int, bool]:
 # the backend (TEI /info), and DATAPREP_EMBED_MAX_INPUT_LENGTH is the
 # operator's override when the probe cannot answer.
 
-# Reserved for the per-chunk context prefix + tokenizer drift (the issue's
-# "cap − 32" margin): a chunk clamped to cap−32 keeps its prefix inside the
-# served cap even when the tokenizer disagrees with CHARS_PER_TOKEN. Sized
-# for the raw-chunk embed leg (CONTEXTUAL_LABEL_RAW decouples label from
-# embed input when the context is small or absent); the contextual prefix
-# itself is a separate budget (see the follow-up issue — the ~196-token
-# generated context is not bounded by this margin, and a long context on a
-# small window still 422s, now with the classified failure naming the cap).
+# Reserved for tokenizer drift + the per-chunk context prefix the window
+# can still carry (the issue's "cap − 32" margin): a chunk clamped to
+# cap−32 leaves room beside it, and the generated context prefix is BUDGETED
+# against that room at assembly (_cap_embed_prefix — the prefix yields, the
+# chunk content is never cut), so the composite embed input stays inside the
+# served cap without either piece being guessed.
 EMBED_INPUT_MARGIN = 32
 # Below this a "chunk" carries no retrievable content — a window that cannot
 # hold one after the margin is unusable, not clampable.
@@ -1180,6 +1462,25 @@ def embed_window_ceiling(window: int | None) -> int | None:
     chunking garbage. This is the ONE copy of the ceiling math: the gate
     delegates its unusable-window decision here and the ingest entry clamps its
     per-extension chunk size against the returned ceiling.
+
+    THE EMBED-INPUT INVENTORY this ceiling serves (the family invariant
+    "every embed input is bounded by the discovered window" holds through
+    exactly these bound points; a NEW embed consumer must take one of
+    them or extend this list, or it silently bypasses the invariant on a
+    small window):
+
+    1. the CHUNK — clamped at kick (``min(configured, ensure_embed_window_usable())``);
+    2. the CONTEXTUAL PREFIX riding a chunk — budgeted at assembly
+       (_assemble_contextual_texts → _cap_embed_prefix, per_chunk AND doc_level);
+    3. the LABEL VOCABULARY — sliced in _label_with_embedding;
+    4. the GRAPH NODE/EDGE DESCRIPTIONS — truncated at the one insertion
+       funnel (_bound_graph_descriptions in _insert_graph_documents).
+
+    Points 2–4 resolve the window through _current_embed_ceiling and pass
+    through unchanged when it answers None (a mid-pass discovery loss is
+    not a license to guess). Point 1 goes through ensure_embed_window_usable
+    instead, which RAISES on a None (or too-small) window — refusing the
+    kick is the ingest boundary's stricter posture.
     """
     if window is None:
         return None
@@ -1224,14 +1525,129 @@ def ensure_embed_window_usable() -> int:
     return ceiling
 
 
+def _cap_embed_prefix(ctx: str, chunk: str, ceiling: int | None) -> str:
+    """Trim the context prefix so ``<ctx>\\n\\n<chunk>`` fits the embed ceiling (#2848).
+
+    The chunk clamp at kick bounds the CHUNK, but the contextualized embed
+    input is prefix + chunk: on a small window a long context pushes the
+    composite over the cap even though every piece is inside it. The prefix
+    yields, NEVER the chunk — a chunk-only vector still retrieves its
+    section, a prefix-only vector is document-shaped noise (which is what
+    truncating the composite head-kept would produce: the context LEADS the
+    string). The ceiling is the window-derived CHAR ceiling
+    (embed_window_ceiling); ``None`` (the window cannot be established — the
+    kick gate refuses that posture at ingest) passes the prefix through
+    rather than guess a cap.
+    """
+    if ceiling is None:
+        return ctx
+    keep = ceiling - len(chunk) - 2  # 2 = the "\n\n" separator the assembly adds
+    if keep >= len(ctx):
+        return ctx
+    return ctx[:keep] if keep > 0 else ""
+
+
+def _current_embed_ceiling() -> int | None:
+    """The window-derived CHAR ceiling every embed-input bound enforces, or None.
+
+    ONE composition of the two-call lookup every bound reads — the kick
+    gate, the two contextualization assemblies, the label vocabulary and
+    the graph funnel all resolve the window the same way, through the same
+    TTL cache. ``None`` = the window cannot be established: the bounds pass
+    through (the kick gate refuses that posture at ingest) instead of
+    guessing a cap.
+    """
+    return embed_window_ceiling(resolve_embed_window())
+
+
+def _assemble_contextual_texts(
+    contexts: dict[int, str], chunks: list[str], ceiling: int | None
+) -> tuple[list[str], int, int, int]:
+    """``<context>\\n\\n<chunk>`` with the prefix budgeted against the embed ceiling (#2848).
+
+    ONE copy of the assembly the per_chunk and doc_level strategies share:
+    the prefix yields to the room the chunk left (_cap_embed_prefix), a
+    fully-elided prefix assembles as the bare chunk (the separator rides
+    the prefix budget), and the same facts come back for the single INFO
+    row each strategy writes. Returns (texts, with_context, chars_dropped,
+    prefixes_trimmed) — with_context counts the chunks that carry a
+    non-empty context, the caller's all-or-nothing guard.
+    """
+    texts = []
+    with_context = 0
+    dropped = 0
+    trimmed = 0
+    for i, chunk in enumerate(chunks):
+        ctx = (contexts.get(i, "") or "").strip()
+        if not ctx:
+            texts.append(chunk)
+            continue
+        with_context += 1
+        capped = _cap_embed_prefix(ctx, chunk, ceiling)
+        if capped != ctx:
+            trimmed += 1
+        dropped += len(ctx) - len(capped)
+        texts.append(f"{capped}\n\n{chunk}" if capped else chunk)
+    return texts, with_context, dropped, trimmed
+
+
+def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
+    """Truncate every over-ceiling string property on the graph documents (#2848).
+
+    The graph node/edge DESCRIPTIONS the extraction LLM wrote are embedded
+    verbatim by add_graph_documents and never pass through the chunk clamp;
+    on a small window they 422 mid-drain. The bound lands here — the one
+    funnel both the batch path and the per-doc retry path insert through —
+    and covers every string property over the ceiling (the description is
+    the only one extraction writes at that length; ids and types never
+    reach it). The truncation also bounds what is STORED: a description is
+    extraction output, and a property this long carries no retrievable tail.
+    ``ceiling`` ``None`` (window unestablishable) leaves the documents
+    untouched — same posture as _cap_embed_prefix.
+    """
+    if ceiling is None or not graph_docs:
+        return 0
+    trimmed = 0
+    seen: set[int] = set()
+
+    def _trim_node(node) -> None:
+        if id(node) in seen:
+            return  # an edge's source/target IS a node from the same doc
+        seen.add(id(node))
+        properties = getattr(node, "properties", None)
+        if not isinstance(properties, dict):
+            return
+        for key, value in properties.items():
+            if isinstance(value, str) and len(value) > ceiling:
+                properties[key] = value[:ceiling]
+                nonlocal trimmed
+                trimmed += 1
+
+    for doc in graph_docs:
+        for node in getattr(doc, "nodes", []) or []:
+            _trim_node(node)
+        for edge in getattr(doc, "edges", []) or []:
+            _trim_node(getattr(edge, "source", None))
+            _trim_node(getattr(edge, "target", None))
+            # The edge's OWN properties trim through the same rule; the
+            # seen-guard is inert for it (edges are visited once each).
+            _trim_node(edge)
+    return trimmed
+
+
 # The TEI 422 shape: "Input validation error: `inputs` must have less than 512
 # tokens. Given: 516". The vLLM/OpenAI shape the pooling backend raises: "This
 # model's maximum context length is 4096 tokens. However, you requested 5000
 # tokens". Both classified by substring markers, the same lock-out decision as
 # the vLLM overflow markers above.
-# Both patterns are written lowercase: the classifier lowercases the haystack
-# first (the aggregated _overflow_message_from_exc body is already lowercase,
-# and TEI's "Given:" capitalizes in its raw form only).
+# Both patterns are written lowercase: the classifier lowercases its input
+# first (TEI's "Given:" capitalizes in its raw form only). The input is also
+# whitespace-normalized (_normalize_ws — the invariant is documented there),
+# so a body that wraps the markers across lines still matches; a multi-line
+# body left unnormalized answers (None, None, None) and the drain renders a
+# raw dump instead of the diagnosable row. The aggregated
+# _overflow_message_from_exc body arrives lowercase and normalized already;
+# this second pass covers the raw-string callers.
 _EMBED_CAP_PATTERN = r"must have less than (\d+) tokens\. given: (\d+)"
 _EMBED_VLLM_CAP_PATTERN = r"maximum context length is (\d+) tokens.*?requested (\d+)"
 
@@ -1249,7 +1665,7 @@ def classify_embed_failure(message: str) -> tuple[str | None, int | None, int | 
     exceptions does not survive str()). Any unclassified failure answers
     (None, None, None).
     """
-    haystack = (message or "").lower()
+    haystack = _normalize_ws(message or "").lower()
     m = re.search(_EMBED_CAP_PATTERN, haystack)
     if m:
         return "embed_input_too_long", int(m.group(1)), int(m.group(2))
@@ -1278,18 +1694,22 @@ def render_embed_failure(message: str) -> str:
     )
 
 
-def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: str) -> None:
-    """Warn when the model the request names is not the model the endpoint lists first.
+def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: str, strict: bool = False) -> None:
+    """Warn when the served window is NOT the model the requests name.
 
-    Discovery reads the FIRST entry of /v1/models (core/model_cache.py), so the
-    window it reports is that model's. The contexts are generated by
-    DATAPREP_CONTEXTUAL_MODEL when it is set, and otherwise by the resolved
-    model id (VLLM_MODEL_ID or the discovered one). A vLLM server hosting
-    several models can then serve a smaller window for the model that answers
-    than the one discovery reported — the budget would be sized for the wrong
-    model and the request would be rejected (silently falling back to raw
-    chunks). The mismatch cannot be resolved from here (the probe exposes one
-    model), so it is surfaced and the operator is pointed at the override.
+    Called only when discovery answered from the FIRST-listed entry while a
+    model was named (the resolver's ``"first-listed"`` or ``"ambiguous"``
+    source): that model is unlisted in /v1/models, its name fits several
+    ids, or its value cannot serve as a window — so the first-listed
+    entry's window was used. ``strict`` (the ambiguous case) drops the
+    base-name tolerance: an alias read as "the same model" would silence
+    the alarm on a coin flip between two models. A named model whose own entry
+    answered is served its own window and never reaches here. The contexts
+    are generated by DATAPREP_CONTEXTUAL_MODEL when it is set, and otherwise
+    by the resolved model id (VLLM_MODEL_ID or the discovered one); a window
+    sized for a different model can get every context request rejected
+    (silently falling back to raw chunks). The mismatch cannot be resolved
+    from here, so it is surfaced and the operator is pointed at the override.
     """
     discovered_model = get_model_id(endpoint)
     if not discovered_model:
@@ -1301,7 +1721,14 @@ def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: 
     # can serve different windows, so the full ids are compared then.
     discovered_ns, _, discovered_base = discovered_model.rpartition("/")
     named_ns, _, named_base = named_model.rpartition("/")
-    same_model = discovered_model == named_model if discovered_ns and named_ns else discovered_base == named_base
+    if strict:
+        # The named model's name fits SEVERAL ids: comparing by base name
+        # would read any of them as "the same model" and silence the alarm
+        # on a coin flip between windows that differ by an order of
+        # magnitude. Full ids only.
+        same_model = discovered_model == named_model
+    else:
+        same_model = discovered_model == named_model if discovered_ns and named_ns else discovered_base == named_base
     if same_model:
         return
     _warn_once(
@@ -1502,13 +1929,40 @@ def _read_positive_int_env(name: str, default: int = 1) -> int:
     return value
 
 
+# The metric values ArangoDB vector indexes accept at add_index (3.12).
+# Query-time strategies the retriever knows (EUCLIDEAN_DISTANCE) are NOT in
+# this set: add_index would reject the definition, and ensure_vector_index
+# swallows that rejection by design — ingest would complete with no index
+# (or, after the drift check's delete, with the existing good index gone).
+#
+# Interaction with a pre-existing non-cosine index: once the value goes
+# invalid, the cosine fallback drifts against that index and the next ingest
+# recreates it as cosine. That recreate costs nothing observable: the
+# retriever reads the same var for query-time scoring and rejects the same
+# invalid value regardless of the index metric (exact-scan mode scores
+# explicitly), and once the env is fixed the next ingest recreates the index
+# at the operator's metric again.
+_VALID_VECTOR_INDEX_METRICS = ("cosine", "l2", "ip")
+
+
 def _read_index_params():
     """Read RETRIEVER_ARANGO_{DISTANCE_STRATEGY,NUM_CENTROIDS,NPROBE} defensively.
 
     Returns (metric, n_lists, n_probe). Invalid int knobs log a WARNING and
-    fall back to 1 (the legacy default) — see `_read_positive_int_env`.
+    fall back to 1 (the legacy default) — see `_read_positive_int_env`. The
+    metric is validated the same way (see `_VALID_VECTOR_INDEX_METRICS` for
+    why): anything else logs a WARNING and falls back to cosine, never raises.
     """
-    metric = os.getenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", "COSINE").lower()
+    raw_metric = os.getenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", "COSINE")
+    metric = raw_metric.strip().lower()
+    if metric not in _VALID_VECTOR_INDEX_METRICS:
+        logger.warning(
+            f"Invalid RETRIEVER_ARANGO_DISTANCE_STRATEGY={raw_metric!r}; ArangoDB "
+            f"vector indexes accept {', '.join(_VALID_VECTOR_INDEX_METRICS)} "
+            f"(query-time strategies like EUCLIDEAN_DISTANCE are not index metrics); "
+            f"falling back to 'cosine'."
+        )
+        metric = "cosine"
     n_lists = _read_positive_int_env("RETRIEVER_ARANGO_NUM_CENTROIDS")
     n_probe = _read_positive_int_env("RETRIEVER_ARANGO_NPROBE")
     return metric, n_lists, n_probe
@@ -1580,7 +2034,8 @@ async def _safe_log(write_ingestion_log, file_id, level, component, message):
 # 4xx (auth/model errors) fail fast. Honest accounting is untouched: when
 # retries exhaust, the row fails loudly through the 'Ingestion Error' path —
 # resilience must NEVER reintroduce silent success (the P0 lesson).
-_LLM_RETRY_ATTEMPTS = max(1, int(os.getenv("OKF_LLM_RETRY_ATTEMPTS", "5") or 5))
+# (_LLM_RETRY_ATTEMPTS binds beside the shared parser, at the envelope
+# derivation — the only knob of this block defined off-block.)
 _LLM_RETRY_BASE_MS = max(250, int(os.getenv("OKF_LLM_RETRY_BASE_MS", "2000") or 2000))
 _LLM_RETRY_MAX_MS = max(_LLM_RETRY_BASE_MS, int(os.getenv("OKF_LLM_RETRY_MAX_MS", "90000") or 90000))
 _LLM_STORM_COOLDOWN_S = max(0, int(os.getenv("OKF_LLM_STORM_COOLDOWN_S", "20") or 20))
@@ -1589,6 +2044,41 @@ _LLM_ROUND2_DELAY_S = max(0, int(os.getenv("OKF_LLM_ROUND2_DELAY_S", "45") or 45
 
 _LLM_STORM_UNTIL = 0.0  # module-level monotonic timestamp — the SHARED cool-down
 _LLM_STORM_STRIKES = 0
+
+# The black-hole abort (#2867). A fully black-holed endpoint (packets
+# dropped, every attempt a silent read-until-timeout) costs a resilient
+# ladder its FULL envelope per exhaustion — ~9,000 s at the shipped knobs
+# (5 attempts x the 1,800 s SDK ladder) — and _process_batch re-prices that
+# per document across the forward + r1 + r2 rounds, so every batch grinds
+# its whole designed envelope, the gather completes "normally", and the
+# empty-graph refusal fires only after ~6.25 days: the phase budget is
+# DERIVED from exactly that envelope (#2809), so it can no longer expire
+# first. With DATAPREP_INGEST_CONCURRENCY=1 that is the ONE ingest lane,
+# held for days. The discriminator is the timeout CLASS, read through the
+# classifier the timeout labelling already trusts (_is_timeout): a gateway
+# storm's attempts fail fast (502/503/504 — "Timeout" in their text, never
+# in the class name) and every success resets the count, so the storm shape
+# the envelope exists for (#2809) never arms the abort; a black hole's
+# attempts die in APITimeoutError / httpx.TimeoutException. After
+# OKF_LLM_BLACKHOLE_LADDERS consecutive timeout-class ladder exhaustions
+# (default 2 — the first is already ~2.5 h of silence, the second one full
+# extra ladder of grace) every later ladder entry raises
+# _LLMEndpointBlackholeError immediately instead of burning another
+# envelope, and the phase fails through the empty-graph refusal it always
+# had — hours instead of days. 0 disables the abort (the pre-#2867
+# behavior). Scoped to the graph phase by construction: the resilient
+# ladder's only callers are the graph extraction call sites.
+OKF_LLM_BLACKHOLE_LADDERS = max(0, int(os.getenv("OKF_LLM_BLACKHOLE_LADDERS", "2") or 2))
+_LLM_BLACKHOLE_STRIKES = 0  # module-level — consecutive timeout-class ladder exhaustions
+
+
+class _LLMEndpointBlackholeError(Exception):
+    """The endpoint timed out on every attempt of too many consecutive
+    resilient ladders (#2867). Raised instead of burning another ladder so a
+    black-holed endpoint cannot hold the ingest lane for the whole graph
+    envelope; lands in the batch's last_error and then the empty-graph
+    refusal's 'Last error'."""
+
 
 _TRANSIENT_LLM_MARKERS = (
     "502",
@@ -1637,20 +2127,58 @@ async def _llm_storm_wait():
         await asyncio.sleep(_LLM_STORM_UNTIL - now)
 
 
+def _raise_if_blackhole_armed(what: str, last: BaseException | None = None) -> None:
+    """Raise the black-hole abort when the count sits at the threshold (#2867).
+
+    ONE home for the threshold test and the message — the armed-entry raise
+    (no *last*) and the post-exhaustion raise (with it) cannot drift apart.
+    Reads the knob and the count at call time: the tests' monkeypatch seam.
+    """
+    if not (OKF_LLM_BLACKHOLE_LADDERS and _LLM_BLACKHOLE_STRIKES >= OKF_LLM_BLACKHOLE_LADDERS):
+        return
+    if last is None:
+        raise _LLMEndpointBlackholeError(
+            f"{what}: the endpoint already exhausted {_LLM_BLACKHOLE_STRIKES} consecutive "
+            "timeout-only resilient ladders (OKF_LLM_BLACKHOLE_LADDERS; 0 = off) — failing "
+            "fast without another attempt."
+        )
+    raise _LLMEndpointBlackholeError(
+        f"{what}: black-holed endpoint abort after {_LLM_BLACKHOLE_STRIKES} consecutive "
+        "timeout-only resilient ladders (OKF_LLM_BLACKHOLE_LADDERS; 0 = off) — failing "
+        "fast instead of burning another envelope; the phase fails through its "
+        f"empty-graph refusal. Last ladder error: {type(last).__name__}: {str(last)[:160]}"
+    ) from last
+
+
+def _reset_llm_blackhole_strikes() -> None:
+    """Zero the black-hole count — the phase-start reset (#2867).
+
+    The latch's one mutation outside the ladder, kept beside the ladder's
+    own state ops (arming, the reset-on-success) so a reader sees the whole
+    latch in one region.
+    """
+    global _LLM_BLACKHOLE_STRIKES
+    _LLM_BLACKHOLE_STRIKES = 0
+
+
 async def _call_llm_resilient(afn, *, what: str):
     """Run one LLM call (``afn`` is a zero-arg factory returning an awaitable)
     with the transient-failure retry ladder + storm cool-down. Returns the
     result; raises the LAST error when the ladder exhausts. 4xx classes raise
-    immediately (retrying an auth/model error can never succeed)."""
-    global _LLM_STORM_UNTIL, _LLM_STORM_STRIKES
+    immediately (retrying an auth/model error can never succeed). Once the
+    black-hole abort is armed (#2867), every entry raises
+    _LLMEndpointBlackholeError without touching the endpoint."""
+    global _LLM_STORM_UNTIL, _LLM_STORM_STRIKES, _LLM_BLACKHOLE_STRIKES
     import time
 
+    _raise_if_blackhole_armed(what)
     last = None
     for attempt in range(_LLM_RETRY_ATTEMPTS):
         await _llm_storm_wait()
         try:
             result = await afn()
             _LLM_STORM_STRIKES = 0  # a success ends the storm
+            _LLM_BLACKHOLE_STRIKES = 0  # and the black-hole count (#2867)
             return result
         except Exception as e:  # noqa: BLE001 — classified below
             last = e
@@ -1668,6 +2196,13 @@ async def _call_llm_resilient(afn, *, what: str):
                 f"{str(e)[:160]} — retrying in {delay:.1f}s"
             )
             await asyncio.sleep(delay)
+    # The ladder exhausted. A timeout-class LAST error is the black-hole
+    # signature (#2867): count it, and past the threshold abort here instead
+    # of handing the same silence to the caller's next round (per-document
+    # retries r1/r2 would otherwise re-price the whole envelope).
+    if _is_timeout(last):
+        _LLM_BLACKHOLE_STRIKES += 1
+        _raise_if_blackhole_armed(what, last)
     raise last
 
 
@@ -1790,7 +2325,14 @@ _LATE_WRITE_PURGE_RETRY_SECONDS = 2
 
 
 async def _gather_with_phase_budget(
-    tasks: list, *, phase: str, phase_label: str, total: int, file_id: str, write_ingestion_log
+    tasks: list,
+    *,
+    phase: str,
+    phase_label: str,
+    total: int,
+    file_id: str,
+    write_ingestion_log,
+    budget_seconds: float | None = None,
 ) -> tuple[list, bool]:
     """Run *tasks* concurrently under a wall-clock bound, reporting progress.
 
@@ -1816,7 +2358,9 @@ async def _gather_with_phase_budget(
         "dataprep.llm.phase",
         attributes={
             ATTRIBUTE_NAMES["dataprep_llm_phase"]: phase_label,
-            ATTRIBUTE_NAMES["dataprep_llm_timeout_seconds"]: DATAPREP_LLM_PHASE_TIMEOUT_SECONDS,
+            ATTRIBUTE_NAMES["dataprep_llm_timeout_seconds"]: (
+                budget_seconds if budget_seconds is not None else DATAPREP_LLM_PHASE_TIMEOUT_SECONDS
+            ),
             ATTRIBUTE_NAMES["dataprep_llm_timed_out"]: False,
         },
     ) as span:
@@ -1827,13 +2371,21 @@ async def _gather_with_phase_budget(
             total=total,
             file_id=file_id,
             write_ingestion_log=write_ingestion_log,
+            budget_seconds=budget_seconds,
         )
         span.set_attribute(ATTRIBUTE_NAMES["dataprep_llm_timed_out"], timed_out)
     return results, timed_out
 
 
 async def _gather_with_phase_budget_inner(
-    tasks: list, *, phase: str, phase_label: str, total: int, file_id: str, write_ingestion_log
+    tasks: list,
+    *,
+    phase: str,
+    phase_label: str,
+    total: int,
+    file_id: str,
+    write_ingestion_log,
+    budget_seconds: float | None = None,
 ) -> tuple[list, bool]:
     """Run *tasks* concurrently under a wall-clock bound, reporting progress.
 
@@ -1861,6 +2413,9 @@ async def _gather_with_phase_budget_inner(
         return [], False
 
     started = time.monotonic()
+    # The phase's own budget: the labelling/context phases share the LLM ceiling,
+    # the graph phase passes its own (#2008 finding 5).
+    budget = budget_seconds if budget_seconds is not None else DATAPREP_LLM_PHASE_TIMEOUT_SECONDS
     # Wrapped in submission order so a failed batch can be picked
     # deterministically: asyncio.wait hands back a set, and iterating one would
     # make "which exception aborts the ingest" depend on set ordering.
@@ -1887,7 +2442,7 @@ async def _gather_with_phase_budget_inner(
             # the shorter of the two, this single wait IS the phase deadline —
             # which is why the reporting below forces a tick whenever
             # remaining_phase <= 0 rather than relying on the interval alone.
-            remaining_phase = DATAPREP_LLM_PHASE_TIMEOUT_SECONDS - (time.monotonic() - started)
+            remaining_phase = budget - (time.monotonic() - started)
 
             settled = {t for t in pending if t.done()}
             pending -= settled
@@ -1912,7 +2467,7 @@ async def _gather_with_phase_budget_inner(
                 # whether to break lets the phase overshoot its own deadline by
                 # up to one tick, which is the difference between a bound and
                 # an approximation of one.
-                remaining_phase = DATAPREP_LLM_PHASE_TIMEOUT_SECONDS - (time.monotonic() - started)
+                remaining_phase = budget - (time.monotonic() - started)
 
             for task in sorted(done, key=lambda t: order[id(t)]):
                 # Propagate a raised task exactly as gather would — but record it
@@ -1960,7 +2515,7 @@ async def _gather_with_phase_budget_inner(
                 message = (
                     f"{phase} in progress: {len(results)}/{total} batches completed, "
                     f"{len(pending)} in flight, {now - started:.0f}s elapsed "
-                    f"(budget {DATAPREP_LLM_PHASE_TIMEOUT_SECONDS:g}s)"
+                    f"(budget {budget:g}s)"
                 )
                 logger.info(message)
                 await _safe_log(write_ingestion_log, file_id, "INFO", phase, message)
@@ -1969,7 +2524,7 @@ async def _gather_with_phase_budget_inner(
                 # longest thing in the tick. Testing the deadline against the
                 # value from before it lets the phase run another whole tick
                 # past its budget.
-                remaining_phase = DATAPREP_LLM_PHASE_TIMEOUT_SECONDS - (time.monotonic() - started)
+                remaining_phase = budget - (time.monotonic() - started)
 
                 # The log write yields the event loop for a full ingestion-log
                 # round trip. A batch that answers during it holds a complete
@@ -2075,7 +2630,7 @@ async def _gather_with_phase_budget_inner(
         # sub-second budget as "0s", which reads as a misconfiguration rather
         # than the fast test deadline it is.
         message = (
-            f"{phase} exceeded its {DATAPREP_LLM_PHASE_TIMEOUT_SECONDS:g}s budget after "
+            f"{phase} exceeded its {budget:g}s budget after "
             f"{time.monotonic() - started:.1f}s: {len(results)}/{total} batches completed, "
             f"{abandoned} abandoned."
         )
@@ -3112,8 +3667,12 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         No-op when CONTEXTUAL_RETRIEVAL_ENABLED is false (returns chunks
         unchanged). When enabled, returns ``(contextualized_texts, reasons)``
         — the texts in the same order and length, of the form
-        ``<context>\\n\\n<chunk>``. Chunks whose context generation fails fall
-        back to the raw chunk so ingestion never blocks.
+        ``<context>\\n\\n<chunk>`` where the context prefix is budgeted
+        against the embed window beside the chunk (_cap_embed_prefix): a
+        prefix that does not fit yields, up to assembling as the bare chunk
+        (the separator rides the prefix budget). Chunks whose context
+        generation fails fall back to the raw chunk so ingestion never
+        blocks.
 
         ``reasons`` lists human-readable causes, empty when the phase completed,
         and it is what stops the document being reported as plainly Ingested. A
@@ -3279,15 +3838,22 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         for partial in partial_contexts:
             contexts.update(partial)
 
-        result = []
-        with_context = 0
-        for i, chunk in indexed:
-            ctx = (contexts.get(i, "") or "").strip()
-            if ctx:
-                with_context += 1
-                result.append(f"{ctx}\n\n{chunk}")
-            else:
-                result.append(chunk)
+        # #2848: the embed input is prefix + chunk — the prefix is budgeted
+        # against the room the clamped chunk left (the chunk yields nothing;
+        # see _cap_embed_prefix). Resolved ONCE per document (the probe is
+        # TTL-cached).
+        prefix_ceiling = _current_embed_ceiling()
+        result, with_context, prefix_dropped, prefixes_trimmed = _assemble_contextual_texts(
+            contexts, chunks, prefix_ceiling
+        )
+        if prefix_dropped:
+            await self._write_ingestion_log(
+                file_id,
+                "INFO",
+                "Contextualization",
+                f"{prefixes_trimmed} context prefix(es) trimmed by {prefix_dropped} chars total to fit the embed "
+                f"window ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
+            )
 
         if with_context == 0:
             # Silent-degradation guard: a misconfigured DATAPREP_CONTEXTUAL_MODEL
@@ -3504,7 +4070,22 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             )
             return list(chunks), False
         logger.info(f"Contextual Retrieval (doc_level): context generated, prepending to {total} chunks.")
-        return [f"{summary}\n\n{chunk}" for chunk in chunks], True
+        # #2848: same shared assembly as the per_chunk path — the prefix
+        # yields to the clamped chunk, never the reverse. The one summary
+        # rides every chunk, keyed by index like the per_chunk contexts.
+        prefix_ceiling = _current_embed_ceiling()
+        texts, _with_context, prefix_dropped, prefixes_trimmed = _assemble_contextual_texts(
+            {i: summary for i in range(total)}, chunks, prefix_ceiling
+        )
+        if prefix_dropped:
+            await self._write_ingestion_log(
+                file_id,
+                "INFO",
+                "Contextualization",
+                f"doc_level: {prefixes_trimmed} context prefix(es) trimmed by {prefix_dropped} chars total to "
+                f"fit the embed window ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
+            )
+        return texts, True
 
     async def _context_doc_call(self, client, model, system_prompt, file_id: str) -> str:
         """One LLM call generating a single document-level context (3 retries).
@@ -4191,7 +4772,16 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         if not self.embeddings:
             self._initialize_embeddings()
 
-        label_vecs = self.embeddings.embed_documents(all_labels)
+        # #2848: the label vocabulary rides embed_documents like every other
+        # embed input — the taxonomy is the pool here and carries NO length
+        # bound at fetch (payload file_labels reach only the post-selection
+        # ACL union, never this path), so one over-ceiling entry would 422
+        # the whole file out of a path with no classifier. Bound the EMBED
+        # input only (head-kept; the slice is identity for short labels):
+        # selection still maps the full label text.
+        label_ceiling = _current_embed_ceiling()
+        embed_labels = all_labels if label_ceiling is None else [l[:label_ceiling] for l in all_labels]
+        label_vecs = self.embeddings.embed_documents(embed_labels)
         results = []
         for text in chunks:
             chunk_vec = self.embeddings.embed_query(text)
@@ -4628,6 +5218,17 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         the settle callback would then fire BEFORE the write landed — the
         purge would delete nothing and the rows would survive.
         """
+        # #2848: the extraction LLM's node/edge descriptions are embedded
+        # verbatim and never pass through the chunk clamp — bound them
+        # against the embed window at the ONE funnel both the batch path and
+        # the per-doc retry insert through.
+        desc_ceiling = _current_embed_ceiling()
+        trimmed = _bound_graph_descriptions(graph_docs, desc_ceiling)
+        if trimmed:
+            logger.info(
+                f"[ embed-inputs ] trimmed {trimmed} graph description(s) against the embed window "
+                f"ceiling ({desc_ceiling} chars)."
+            )
         inner = asyncio.ensure_future(
             asyncio.to_thread(
                 self.graph.add_graph_documents,
@@ -4701,13 +5302,20 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # rejection renders classified (class + cap + measured) in the
                 # WARN row, so PARTIAL failures are diagnosable too — not just
                 # the all-batches-failed refusal. Unclassified errors render
-                # verbatim (behavior-preserving passthrough).
+                # verbatim (behavior-preserving passthrough). The body goes
+                # through the SAME aggregation the per-doc retry path uses
+                # (_overflow_message_from_exc): str() drops openai/httpx
+                # exception bodies, and without it exactly those shapes keep
+                # rendering unclassified here. Unclassified errors render the
+                # aggregated body verbatim (the passthrough classifier
+                # leaves alone).
                 logger.warning(f"Batch {current_batch_num} failed graph extraction: {ve}")
                 await self._write_ingestion_log(
                     input.file_id,
                     "WARN",
                     "Graph",
-                    f"Batch {current_batch_num} skipped due to extraction error: {render_embed_failure(str(ve))}",
+                    f"Batch {current_batch_num} skipped due to extraction error: "
+                    f"{render_embed_failure(_overflow_message_from_exc(ve))}",
                 )
 
                 async def _retry_round(round_label):
@@ -4756,6 +5364,58 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     inserted, last_err = await _retry_round("r2")
                 return {"inserted": inserted, "failed": True, "last_error": last_err or str(ve)[:300]}
 
+    def _create_bm25_view(self, graph_name: str) -> None:
+        """Create the <graph>_BM25_VIEW ArangoSearch view over the graph's
+        _SOURCE collection. This method is the view's ONLY creator (see
+        ADR-017, D13): the retriever never writes schema — it degrades
+        dense-only, observably, while the view is missing.
+
+        The one schema-writing service left at runtime (ADR agentic-018
+        T15, #2457): the graph and its view are born at ingest under a name
+        no migration can know, so dataprep's Arango user keeps
+        database-level rw while every other service is narrowed.
+
+        Runs on every ingest of the graph and is idempotent: the registration
+        path covers new graphs; the healthy-graph path covers graphs that
+        pre-date view-at-ingest, so an existing repo is never dense-only
+        forever. A view that already exists is skipped, never recreated.
+        Best-effort: never raises — on failure the next ingest of the graph
+        retries. Links the chunk ``text`` field plus ``chunk_labels`` (the
+        shape the retriever's BM25 leg queries); the analyzer comes from the
+        shared RETRIEVER_HYBRID_BM25_ANALYZER knob.
+        """
+        view_name = f"{graph_name}_BM25_VIEW"
+        collection = f"{graph_name}_SOURCE"
+        try:
+            # python-arango StandardDatabase has no has_view(); use views().
+            _existing_views = {v.get("name") for v in (self.db.views() or [])}
+            if view_name in _existing_views:
+                return
+            properties = {
+                "links": {
+                    collection: {
+                        "analyzers": [HYBRID_BM25_ANALYZER],
+                        "fields": {
+                            "text": {},
+                            "chunk_labels": {},
+                        },
+                        "includeAllFields": False,
+                        "storeValues": "none",
+                    }
+                }
+            }
+            self.db.create_arangosearch_view(view_name, properties)
+            logger.info(f"[ ensure-graph ] Created ArangoSearch BM25 view '{view_name}' on collection '{collection}'.")
+        except Exception as e:  # pragma: no cover - already-exists / transient
+            # Not a claim about the channel's state: a concurrent ingest lane
+            # may have created the view between views() and create (409), or
+            # an existing view may answer with a stale spec. The view is
+            # simply not created by THIS ingest; the next one retries.
+            logger.warning(
+                f"[ ensure-graph ] Could not create BM25 view '{view_name}' this ingest: {e} — "
+                "the next ingest of this graph retries."
+            )
+
     def _ensure_graph_collections(self, graph_name: str):
         """Register the per-repo NAMED graph (gharial) — its creation
         auto-creates the four member collections (David, 2026-09-09: manual
@@ -4766,13 +5426,23 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         member collection is missing (a partial teardown), drop the
         DEFINITION (collections untouched) and re-register — auto-creation
         fills exactly the gaps. A healthy graph is a no-op return.
+
+        The graph create/rename needs database-level rw on the corpus
+        database (ArangoDB refuses it at collection level) - the recorded
+        exception of ADR agentic-018 T15, #2457.
+
+        Also creates the graph's <GRAPH>_BM25_VIEW — on EVERY ingest of the
+        graph (healthy graphs included), so graphs that pre-date
+        view-at-ingest get it on their next re-ingest. See _create_bm25_view.
         """
         suffixes = ("_SOURCE", "_ENTITY", "_HAS_SOURCE", "_LINKS_TO")
         try:
             missing = [s for s in suffixes if not self.db.has_collection(f"{graph_name}{s}")]
             if self.db.has_graph(graph_name):
                 if not missing:
-                    return  # healthy — nothing to do
+                    # transition: graphs that pre-date view-at-ingest get theirs here
+                    self._create_bm25_view(graph_name)
+                    return  # healthy — nothing else to do
                 logger.warning(
                     f"[ ensure-graph ] Graph {graph_name} exists but {len(missing)} member collection(s) "
                     f"missing {missing} — re-registering the definition (auto-creation fills the gaps)."
@@ -4794,6 +5464,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 ],
             )
             logger.info(f"[ ensure-graph ] Registered named graph {graph_name}")
+            self._create_bm25_view(graph_name)
         except Exception as e:  # pragma: no cover - already-exists / transient
             logger.warning(f"[ ensure-graph ] Could not register named graph {graph_name}: {e}")
 
@@ -5055,9 +5726,21 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     # shipped gate of 20 that is ~200 chunks in flight: a smaller
                     # batch buys parallelism while the batches fit under the gate,
                     # and only shortens the tail of the last batch once they
-                    # saturate it.
-                    BATCH_SIZE = int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10"))
+                    # saturate it. Read through the ONE clamped parser
+                    # (_graph_batch_size) the budget arithmetic uses — a raw
+                    # int() here died on a hand-set 0 or typo mid-drain (#2813).
+                    BATCH_SIZE = _graph_batch_size()
                     total_batches = (len(documents_to_process) + BATCH_SIZE - 1) // BATCH_SIZE
+
+                    # A fresh phase starts from a zero black-hole count (#2867):
+                    # the strikes are the consecutive silence of ONE endpoint
+                    # episode, and an armed entry raises before any attempt — so
+                    # no success inside the ladder could ever reset it, and
+                    # without this reset one arming wedged the PROCESS (every
+                    # later ingest failed at its first graph call without
+                    # touching the endpoint until a container restart, even
+                    # hours after the operator fixed it).
+                    _reset_llm_blackhole_strikes()
 
                     self.graph = ArangoGraph(db=self.db, generate_schema_on_init=False)
                     semaphore = _global_batch_gate()
@@ -5130,6 +5813,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                                 total=len(tasks),
                                 file_id=input.file_id,
                                 write_ingestion_log=self._write_ingestion_log,
+                                # The graph phase is sized on its own unit (#2008
+                                # finding 5): one sequential call per chunk, no
+                                # fallback.
+                                budget_seconds=DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS,
                             )
                         except Exception:
                             # A batch raised: a sibling may still be inside an
@@ -5160,13 +5847,14 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                         # partial graph.
                         await self._settle_graph_writers()
                         raise Exception(
-                            f"Graph insertion exceeded its {DATAPREP_LLM_PHASE_TIMEOUT_SECONDS:g}s budget "
+                            f"Graph insertion exceeded its {DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS:g}s budget "
                             "with batches still running — the ingest failed rather than degraded a "
                             "partial graph; the document is retracted and needs a re-kick (the "
                             "automatic re-ingest covers OKF re-indexes only). A batch makes one call per "
-                            "chunk sequentially (10 chunks per batch by default) and the retry "
-                            "ladder repeats it, so a wedged endpoint burns far more than the ceiling: "
-                            "fix the endpoint, or raise DATAPREP_LLM_PHASE_TIMEOUT_SECONDS."
+                            "chunk sequentially and the resilient retry rounds repeat it — the budget "
+                            "prices that envelope, so an expiry means the endpoint stayed wedged past "
+                            "every designed retry: fix the endpoint, or raise "
+                            "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS."
                         )
 
                     # Empty-graph refusal (P0, David 2026-09-09): a batch/model

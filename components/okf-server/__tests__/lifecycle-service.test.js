@@ -47,6 +47,7 @@ jest.mock('../src/domain/concept-meta/service', () => {
 jest.mock('../src/domain/frontmatter/service', () => {
   const real = jest.requireActual('../src/domain/frontmatter/service');
   return {
+    ...real,
     FrontmatterError: real.FrontmatterError,
     createFrontmatterService: () => ({
       writeFrontmatterToRepoDoc: jest.fn().mockResolvedValue({ topic: ['t1'], forbidden: ['f1'] }),

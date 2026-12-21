@@ -30,7 +30,7 @@ const CHAT_TITLE_INPUT = '[data-testid="chat-title"]';
 // SSE envelope — no credential in it, so a spec that intercepts the
 // stream and needs nothing else never imports the credential module.
 // Re-exported here for the specs that already import the login helpers.
-const { CORS_HEADERS, STREAM_PATH, STREAM_ROUTE, sseBody, sseFulfill } = require('./stream-route');
+const { CORS_HEADERS, STREAM_PATH, STREAM_ROUTE, sseBody, sseFrame, sseFulfill } = require('./stream-route');
 
 // The wait from the submit click to the dashboard: the identity provider
 // deciding to issue a code, then the app exchanging it. On an idle stack the
@@ -38,6 +38,19 @@ const { CORS_HEADERS, STREAM_PATH, STREAM_ROUTE, sseBody, sseFulfill } = require
 // sessions), so this budget is not sized for the happy path — it is sized for
 // a stack that stalls or rejects, and the retry is what recovers from that.
 const AUTH_BUDGET_MS = 30000;
+
+// The answer wait must cover the agent's OWN model-call budget, not just an
+// idle venue: the agent's generation call is bounded by
+// MODEL_LLM_TIMEOUT_SECONDS (default 180 s — components/agent-service/
+// agent/config.py), so a surface budget under it lets the CLIENT give up
+// first on a busy venue and abandons a run that was still inside its own
+// bounds (#2181). Today: the 180 s model budget plus the retrieval, rerank
+// and translation stages and the UI render on top of them — the gate
+// accepts AT OR ABOVE that sum (equality is the shipped configuration).
+// The relation is machine-checked, not prose: tests/config-validator/
+// __tests__/e2e-answer-budget.test.js fails the build when either default
+// moves without the other (#2315).
+const ANSWER_BUDGET_MS = 240000;
 
 // The retry catches a partially recovered stack: a token exchange that
 // completed just after the first wait expired, or a slow identity
@@ -152,6 +165,99 @@ async function sendMessage(page, message) {
   await textarea.press('Enter');
 }
 
+// The pause card's handle — the chat surface's `data-testid` spelling
+// (ChatBotComponent.vue renders the card when the streaming message carries
+// the agent_pause frame's state). ONE home: the round-trip spec's waits and
+// its negative control resolve the same element through this string.
+const AGENT_PAUSE_CARD = '[data-testid="agent-pause-card"]';
+
+/**
+ * Send a message that names a pipeline — the plan leg (the BFF reads `plan`
+ * off the POST body and persists it beside the question; the decision
+ * endpoint replays it into the resume). The composer's payload has no plan
+ * field — the chat surface ships no plan selector — so the helper wraps the
+ * page's fetch to ADD the key to the outgoing stream POST's JSON body. Only
+ * the outgoing request is touched: no route interception, no fulfillment,
+ * every response passes through the app's own path untouched (the venue
+ * premise the round-trip spec runs under). The wrapper is ONE-SHOT: it
+ * restores the page's fetch on the first stream POST it rewrites, so a later
+ * plain `sendMessage` in the same page never inherits the plan.
+ *
+ * The wrapper matches the stream endpoint by path, so the decision POST
+ * (a different URL, whose resume replays the stored plan) never carries a
+ * client-added plan.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {string} message - the question text
+ * @param {string} plan - the pipeline name the run should carry
+ */
+async function sendMessageWithPlan(page, message, plan) {
+  // The merge lives page-side (the fetch wrapper is serialized to the page
+  // and cannot close over Node scope): parse the outgoing JSON body, add
+  // the key, re-stringify. The evaluator argument carries the endpoint path
+  // and the plan — the same literals the Node side uses.
+  //
+  // The wrapper is ONE-SHOT: it restores `window.fetch` as it rewrites the
+  // first stream POST, so a later plain send in the same page can never
+  // inherit this plan (a leaked plan makes the backend route the plain turn
+  // into a pipeline it was never asked for).
+  await page.evaluate(
+    ({ streamPath, plan: planName }) => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input && input.url;
+        if (typeof url === 'string' && url.includes(streamPath) && init && typeof init.body === 'string') {
+          window.fetch = originalFetch;
+          const parsed = JSON.parse(init.body);
+          init = { ...init, body: JSON.stringify({ ...parsed, plan: planName }) };
+        }
+        return originalFetch(input, init);
+      };
+    },
+    { streamPath: STREAM_PATH, plan }
+  );
+  await sendMessage(page, message);
+}
+
+/**
+ * Wait for the pause card to render — the turn paused and the decision
+ * surface is up. The card mounts the moment the agent_pause frame lands
+ * (the frame precedes the terminal metadata + done), so this is the
+ * wait-for-condition with a hard bound the pause turn needs; an expiry is
+ * the failure (a venue whose run never pauses fails here, honestly).
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {object} [options]
+ * @param {number} [options.timeout] - the hard bound in ms
+ */
+async function waitForAgentPause(page, options = {}) {
+  const timeout = options.timeout || 60000;
+  await expect(page.locator(AGENT_PAUSE_CARD)).toBeVisible({ timeout });
+}
+
+/**
+ * Click one of the pause card's option buttons — the decision for an input
+ * kind (the errand's slot choice). The card mounts the moment the
+ * agent_pause frame lands, while the turn still streams — the decision
+ * controls are disabled until the turn settles, and a click on a disabled
+ * control is a Playwright timeout, not a swallowed decision. So the
+ * enabled state is waited for here (wait-for-condition, hard bound)
+ * before the click. The POST goes out and the resumed run's stream
+ * replaces the turn's streaming state; the resumed answer is read with
+ * `waitForBotResponse` + `getLastBotMessage` like any turn's.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {number} index - the option's index in the card's option set
+ * @param {object} [options]
+ * @param {number} [options.timeout] - the enabled-state hard bound in ms
+ */
+async function clickAgentPauseOption(page, index, options = {}) {
+  const timeout = options.timeout || 15000;
+  const option = page.locator(`[data-testid="agent-pause-option-${index}"]`);
+  await expect(option).toBeEnabled({ timeout });
+  await option.click();
+}
+
 /**
  * Wait for a bot response to complete in the chat window.
  *
@@ -167,13 +273,50 @@ async function sendMessage(page, message) {
  *    `streaming-indicator` element exists only while the answer is
  *    still EMPTY), so the flag is read from the store the component
  *    renders from.
+ *
+ * @param {object} [options]
+ * @param {number} [options.timeout] - the hard bound in ms
+ * @param {number} [options.sinceCount] - the bot bubble count read BEFORE
+ *   the send: the wait then first requires one more bubble, the new turn's
+ *   own, before reading the last one
  */
 async function waitForBotResponse(page, options = {}) {
   const timeout = options.timeout || 60000;
 
+  if (options.sinceCount !== undefined) {
+    // The turn's OWN bubble first: the last-bubble read below can pass on the
+    // previous turn's bubble while the new placeholder has not mounted yet,
+    // and a reader right after would then read the empty placeholder.
+    await expect(page.locator(BOT_BUBBLE)).toHaveCount(options.sinceCount + 1, { timeout });
+  }
+
   await expect(page.locator(BOT_BUBBLE).last()).toContainText(/\S/, { timeout });
 
   await expect.poll(() => botStreamingFlag(page), { timeout }).toBe(false);
+}
+
+/**
+ * One bot bubble, addressed FROM THE END of the conversation — the read a
+ * multi-turn spec needs once a later turn has landed above the turn it
+ * captured (`getLastBotMessage` answers only "the last one").
+ *
+ * @param {object} page - the Playwright page
+ * @param {number} indexFromEnd - 0 = the newest bot bubble, 1 = the one
+ *   before it, ...
+ * @returns {Promise<string>} the bubble's trimmed text ('' when absent)
+ */
+async function botBubbleCount(page) {
+  return page.locator(BOT_BUBBLE).count();
+}
+
+async function botBubbleTextAt(page, indexFromEnd) {
+  const botMessages = page.locator(BOT_BUBBLE);
+  const count = await botMessages.count();
+  const at = count - 1 - indexFromEnd;
+  if (at < 0) {
+    return '';
+  }
+  return (await botMessages.nth(at).innerText()).trim();
 }
 
 /**
@@ -191,6 +334,39 @@ async function waitForBotResponse(page, options = {}) {
  */
 async function botStreamingFlag(page) {
   return page.evaluate(readStreamingState).then(streamingFlagOf);
+}
+
+/**
+ * The page-side read behind the ungrounded-warning assertion: the LAST bot
+ * answer card's warning element, the paint it carries, the design-system
+ * `--warning-bg` token it must equal (read through a throwaway probe div —
+ * a hardcoded expected color would drift from the token), and whether the
+ * card carries a sources section (an ungrounded answer must not).
+ *
+ * ONE home for the DOM mechanics — both warning-path specs
+ * (chat-conversation, sse-contract) read through it, so a warning-handle
+ * rename or a token readout change is one edit, not two drifting copies.
+ * The assertions stay in the specs, where they are visible.
+ *
+ * @param {object} page - the Playwright page
+ * @returns {Promise<{warnBg: string|null, token: string, sources: boolean}>}
+ */
+async function ungroundedWarningOf(page) {
+  return page.evaluate(() => {
+    const cards = document.querySelectorAll('[data-testid="chat-message-bot"] [data-testid="answer-card"]');
+    const card = cards[cards.length - 1];
+    const warn = card.querySelector('[data-testid="answer-warning"]');
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--warning-bg)';
+    document.body.appendChild(probe);
+    const token = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return {
+      warnBg: warn ? getComputedStyle(warn).backgroundColor : null,
+      token,
+      sources: !!card.querySelector('[data-testid="answer-sources"]')
+    };
+  });
 }
 
 /**
@@ -239,15 +415,16 @@ function readStreamingState() {
   if (!hasGetter) return { state: 'no-getter' };
   if (!open) return { state: 'no-open-conversation' };
   // Only what the decision needs: each message's sender, streaming flag,
-  // the metadata frame's responseTime and the done frame's translation
-  // verdict. The whole conversation would cross the wire on every poll
-  // tick — and WHICH messages are the bot's is decided on this side, where
-  // it is unit tested.
+  // the metadata frame's responseTime and grounding verdict, and the done
+  // frame's translation verdict. The whole conversation would cross the
+  // wire on every poll tick — and WHICH messages are the bot's is decided
+  // on this side, where it is unit tested.
   const messages = open.messages
     ? open.messages.map((m) => ({
         sender: m.sender,
         isStreaming: m.isStreaming,
         responseTime: m.metadata ? m.metadata.responseTime : undefined,
+        groundingStatus: m.metadata ? m.metadata.grounding_status : undefined,
         translationFailed: m.translationFailed
       }))
     : [];
@@ -365,6 +542,36 @@ function lastBotResponseTimeOf(read) {
 }
 
 /**
+ * The metadata frame's grounding_status of the last bot message, from a
+ * read of the store's public getter (the same shape the other deciders
+ * read). Pure, and OUT of the page — the same decider pattern, so the
+ * read's named causes stay decidable where they are unit tested.
+ *
+ * The verdict is the agent verification's tri-state
+ * `grounded | unverified | ungrounded` (components/agent-service/agent/
+ * verification.py), recorded on the metadata frame; the sources panel's
+ * default state derives from it (the store's #2366 rule: collapsed only
+ * for `ungrounded`, whatever the evidence pool that grounded the answer
+ * — a web-only-sourced answer is verdicted `grounded` by design, #3054).
+ * NOT_READABLE / undefined mean what they mean in lastBotResponseTimeOf:
+ * a broken store contract is the caller's to report; a bot row without
+ * the field (the welcome bubble, a backend whose metadata frame predates
+ * the agent verdict) reads as undefined — the caller decides whether its
+ * premise tolerates that.
+ *
+ * @param {{state: string, messages?: object[]}} read - what the page read
+ * @returns {string|undefined|symbol} the verdict, undefined, or NOT_READABLE
+ */
+function lastBotGroundingStatusOf(read) {
+  if (!read || (read.state !== 'ok' && read.state !== 'no-open-conversation')) {
+    return NOT_READABLE;
+  }
+  const last = lastBotMessageOf(read);
+  if (last === undefined) return undefined;
+  return last.groundingStatus;
+}
+
+/**
  * The done frame's translation verdict of the last bot message, from a read
  * of the store's public getter (the same shape the other deciders read).
  * Pure, and OUT of the page — the same decider pattern, so the read's named
@@ -459,20 +666,102 @@ async function waitForBotMessage(page, text, { timeout = 30000 } = {}) {
 
 /**
  * Mock the chat answer stream. `chunks` arrive as chunk frames; `metadata`,
- * when given, rides a metadata frame before the done frame. The interception
- * sits at the network layer (page.route), so the app's own fetch + SSE
- * parsing path runs — only the bytes on the wire are scripted.
+ * when given, rides a metadata frame before the done frame. `options`
+ * passes through to `sseBody`'s agentic extension: `activity`
+ * frames interleaved with the chunks, an `agent_verdict` frame before the
+ * metadata frame. The interception sits at the network layer (page.route),
+ * so the app's own fetch + SSE parsing path runs — only the bytes on the
+ * wire are scripted.
  */
-async function mockChatStream(page, chunks, metadata) {
+async function mockChatStream(page, chunks, metadata, options) {
   // The body is registration-invariant: chunks and metadata are literals at
   // every call site, so build the wire bytes once, not per interception.
-  const body = sseBody(chunks, metadata);
+  const body = sseBody(chunks, metadata, options);
   await page.route(
     STREAM_ROUTE,
     runPostOnlyRouteHandler(page, async (route) => {
       await sseFulfill(route, body);
     })
   );
+}
+
+/**
+ * Script the answer stream in STAGES — the render windows a
+ * single-body mock cannot produce. A
+ * single-body mock processes every frame inside one read, so a frame
+ * followed by its chunk never paints between them; the activity line's
+ * pre-chunk render needs the body delivered incrementally. `page.route`
+ * cannot stream one fulfilment in stages, so the interception sits in
+ * an init script wrapping window.fetch: the app's own fetch + SSE
+ * parsing path still runs, only the bytes and their timing are
+ * scripted. Everything but the stream endpoint passes through, so a
+ * login that runs after the install is untouched.
+ *
+ * The spec drives the frames through the page-side controls
+ * (`window.__stagedStream`, via `stagedSend`) and asserts the RENDERED
+ * state between stages — each stage's assertion is the gate for the
+ * next send, so the staging has no fixed waits.
+ *
+ * Install BEFORE the login: withWelcomeSession's `setupPage` hook runs
+ * ahead of it, and addInitScript survives the session's navigations.
+ */
+async function mockStagedChatStream(page) {
+  // The endpoint travels as the init script's ARGUMENT (the page-side
+  // function cannot close over Node scope) — the literal stays owned by
+  // stream-route.js, per the e2e-stream-route gate.
+  await page.addInitScript((streamPath) => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input && input.url;
+      if (typeof url === 'string' && url.includes(streamPath)) {
+        const encoder = new TextEncoder();
+        let streamController = null;
+        const body = new ReadableStream({
+          start(controller) {
+            streamController = controller;
+            // The object's existence IS the readiness signal.
+            window.__stagedStream = {
+              send: (text) => streamController.enqueue(encoder.encode(text)),
+              close: () => streamController.close()
+            };
+          }
+        });
+        return Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+      }
+      return originalFetch(input, init);
+    };
+  }, STREAM_PATH);
+}
+
+/**
+ * Wait for the page-side staged stream to exist — the send/close are only
+ * meaningful once the app's request has been answered by the shim (the
+ * wait is a condition with a budget, never a sleep).
+ * @param {import('@playwright/test').Page} page
+ */
+async function ensureStagedStream(page) {
+  await page.waitForFunction(() => window.__stagedStream != null, undefined, { timeout: 15000 });
+}
+
+/**
+ * Send one staged frame.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} line - The full `data: ...` line, from `sseFrame`.
+ */
+async function stagedSend(page, line) {
+  await ensureStagedStream(page);
+  await page.evaluate((text) => window.__stagedStream.send(text), line);
+}
+
+/**
+ * Close the staged stream — the terminal of a staged turn (the done
+ * frame ends the app's processing; the close ends the body so the
+ * transport does not sit open under the turn).
+ * @param {import('@playwright/test').Page} page
+ */
+async function stagedClose(page) {
+  await ensureStagedStream(page);
+  await page.evaluate(() => window.__stagedStream.close());
 }
 
 /**
@@ -516,18 +805,30 @@ module.exports = {
   readStreamingState,
   streamingFlagOf,
   lastBotResponseTimeOf,
+  lastBotGroundingStatusOf,
   lastBotTranslationFailedOf,
   NOT_READABLE,
   botStreamingFlag,
+  ungroundedWarningOf,
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
+  sendMessageWithPlan,
+  waitForAgentPause,
+  clickAgentPauseOption,
   waitForBotResponse,
+  botBubbleCount,
+  botBubbleTextAt,
   waitForBotMessage,
   sseBody,
+  sseFrame,
   sseFulfill,
   mockChatStream,
+  mockStagedChatStream,
+  stagedSend,
+  stagedClose,
   mockStreamError,
   ackFeedback,
   getMessages,
@@ -540,6 +841,7 @@ module.exports = {
   MESSAGE_ROW,
   BOT_BUBBLE,
   USER_BUBBLE,
+  AGENT_PAUSE_CARD,
   NAV_STATUS,
   STREAM_PATH,
   STREAM_ROUTE

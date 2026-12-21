@@ -1131,6 +1131,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // The stored record's key: a retry of this turn deletes the
             // saved half through it.
             'serverId': m['_key'],
+            // The server's query id for this answer (the conversation GET
+            // joins it): the feedback POST's target, and what the footer
+            // gates on. Absent on a legacy record the join could not
+            // resolve.
+            'queryId': m['queryId'],
             'confidence': m['confidence'],
             'metadata': metadata,
             // Whatever the live path sets, the restore sets too — the
@@ -1842,6 +1847,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   static bool _usablePauseId(Object? id) =>
       id is String && id.trim().isNotEmpty;
 
+  /// A query id a feedback POST can target: the endpoint is keyed by it, so
+  /// blank-after-trim is not one. ONE definition for the footer's gate, the
+  /// POST and the pause card's query check, so they cannot drift.
+  static String? _usableQueryId(Object? id) {
+    if (id is! String) return null;
+    final trimmed = id.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   /// The turn-pause state a message carries (`agentPause`): the frame's
   /// fields verbatim — the envelope keys camelCase, the items the core's
   /// snake_case rows. ONE builder for both arms that receive the frame
@@ -2448,13 +2462,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   bool _pauseDecidable(Map<String, dynamic> msg) {
     final pause = msg['agentPause'];
     final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
-    final queryId = msg['queryId'];
     return !_agentPauseDeciding &&
         !_isStreaming &&
         !_isLoading &&
         _usablePauseId(pauseId) &&
-        queryId is String &&
-        queryId.isNotEmpty;
+        _usableQueryId(msg['queryId']) != null;
   }
 
   void _sendPauseDecision(
@@ -3184,7 +3196,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       builder: (context) => ChatResponseFeedbackDialog(
         message: message,
         onSubmit: (feedbackData) async {
-          final String? queryId = message['queryId'] ?? message['id'];
+          // The server query id, never the bubble id: a local-only bubble's
+          // id is not a query, and the footer does not offer the button on
+          // one. No caller may reintroduce that fallback.
+          final String? queryId = _usableQueryId(message['queryId']);
 
           if (queryId == null) {
             NotificationService.error(tr('feedback.error'));
@@ -3976,6 +3991,32 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // server error frame): the answer reads as errored, not
                     // as a normal "No response" success.
                     final bool isErrored = !isUser && msg['isError'] == true;
+                    // The feedback POST's own predicate: a usable server
+                    // query id (the done frame's, or a restored record's).
+                    // A local-only bubble (the welcome greeting, the
+                    // in-flight placeholder) has none, and neither has an
+                    // errored turn that never reached a done frame.
+                    final bool hasQueryId =
+                        _usableQueryId(msg['queryId']) != null;
+                    // The footer renders only when it has something to
+                    // say: the button's query id, a verdict caption, or a
+                    // confidence. Every bubble gets the same rule, so a
+                    // fact-less one (the welcome greeting) renders no
+                    // empty row.
+                    final bool hasFooterFacts =
+                        hasQueryId ||
+                        verdict.ungrounded ||
+                        verdict.insufficient ||
+                        verdict.unverified ||
+                        msg['confidence'] != null;
+                    // An errored turn without a query id reports nothing,
+                    // whatever a stale field suggests: no footer.
+                    final bool showFooter =
+                        !isUser && (!isErrored || hasQueryId) && hasFooterFacts;
+                    // The retry-in-place placeholder (#3023 follow-up): a
+                    // streaming answer whose turn was replaced in place is
+                    // not the transcript tail, so the tile carries its own
+                    // streaming marker instead of the list-tail one.
                     final bool isStreamingMid =
                         _streamingPlaceholderId != null &&
                         !isUser &&
@@ -4204,8 +4245,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                               ),
 
                             // Footer: Confidence & Feedback
-                            if (!isUser)
+                            if (showFooter)
                               Padding(
+                                key: const ValueKey('feedback-footer'),
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.md,
                                 ),
@@ -4275,26 +4317,30 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                           ),
                                         ),
                                       ),
-                                    // Feedback Button
-                                    Tooltip(
-                                      message: tr('feedback.title'),
-                                      child: InkWell(
-                                        onTap: () => _openFeedbackDialog(msg),
-                                        borderRadius: BorderRadius.circular(
-                                          DsRadii.lg,
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(
-                                            DsSpacing.xs,
+                                    // Feedback Button: offered only when
+                                    // there is a query to attach it to
+                                    // (the POST's own predicate, and the
+                                    // web twin's gate).
+                                    if (hasQueryId)
+                                      Tooltip(
+                                        message: tr('feedback.title'),
+                                        child: InkWell(
+                                          onTap: () => _openFeedbackDialog(msg),
+                                          borderRadius: BorderRadius.circular(
+                                            DsRadii.lg,
                                           ),
-                                          child: Icon(
-                                            Icons.thumb_up_alt_outlined,
-                                            size: 16,
-                                            color: tokens.fg50,
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(
+                                              DsSpacing.xs,
+                                            ),
+                                            child: Icon(
+                                              Icons.thumb_up_alt_outlined,
+                                              size: 16,
+                                              color: tokens.fg50,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),

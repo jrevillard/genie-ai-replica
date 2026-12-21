@@ -1055,4 +1055,41 @@ void main() {
       expect(mock.savedMessageBodies.map((body) => body['sender']), ['user']);
     },
   );
+
+  testWidgets(
+    'the save persists the trimmed query id the predicate validated',
+    (tester) async {
+      // The positive control of the blank-id case: a padded id is usable,
+      // so the answer saves — carrying the same trimmed id the pause URL
+      // and the storable predicate read, never the padded text.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SavingFramesMockClient(tree, [
+        {'type': 'chunk', 'content': 'the answer'},
+        {'type': 'done', 'queryId': ' q-padded '},
+      ]);
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        httpClient: mock,
+        streamBaseUrl: 'http://mock',
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'a question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies.map((body) => body['sender']), [
+        'user',
+        'assistant',
+      ]);
+      expect(mock.savedMessageBodies.last['queryId'], 'q-padded');
+    },
+  );
 }

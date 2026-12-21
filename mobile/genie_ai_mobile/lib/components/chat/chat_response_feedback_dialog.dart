@@ -53,16 +53,11 @@ class _ChatResponseFeedbackDialogState
   void _submit() {
     if (_selectedRating == null && _thumbFeedback == null) return;
 
-    // FIX: Get ID and strip 'messages/' prefix to prevent 404s in URL construction
-    String rawId = widget.message['id'] ?? widget.message['timestamp'];
-    String cleanId = rawId.toString().replaceFirst('messages/', '');
-
     widget.onSubmit({
       'rating': _selectedRating,
       'thumbFeedback': _thumbFeedback,
       'skinTone': _skinToneColor.toARGB32().toRadixString(16),
       'text': _feedbackText,
-      'messageId': cleanId, // Sending clean ID (e.g. "274711...")
     });
 
     Navigator.of(context).pop();

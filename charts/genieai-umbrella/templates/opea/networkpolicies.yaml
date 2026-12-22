@@ -1025,7 +1025,7 @@ spec:
     # sidecar, the Keycloak token call (the operator-managed pod labels are
     # outside the genieai.io/component convention — same port-scoped ipBlock
     # the orchestrators carry), and the OTLP exporter. The agent run API's
-    # serve path carries its own row above (the peer pair with the agent
+    # serve path carries its own row below (the peer pair with the agent
     # tier's policy).
     - to:
         - podSelector:

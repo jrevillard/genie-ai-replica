@@ -2723,10 +2723,12 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
     await begun.done;
     const baseFetch = global.fetch;
+    const serveCalls = { row0: 0 };
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
       if (u.includes('/v1/runs')) {
         const isRow0 = String((opts && opts.body) || '').includes(GEN_SAMPLES[0].user_input);
+        if (isRow0) serveCalls.row0 += 1;
         return Promise.resolve(
           isRow0
             ? seamResponse([
@@ -2743,8 +2745,89 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
     const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
     expect(doc.status).toBe('done');
     expect(doc.payload.results[0].error.message).toMatch(/run exhausted its budget/);
+    // A governed terminal is NOT retryable — the completeness sweep must
+    // leave it alone (the retryable verdict travels on the row's error).
+    expect(doc.payload.results[0].error.retryable).toBe(false);
+    expect(doc.payload.results[0].error.sweep_retried).toBeUndefined();
+    expect(serveCalls.row0).toBe(1);
     expect(doc.payload.results[1].error).toBeNull();
     expect(doc.payload.summary.n_errors).toBe(1);
+  });
+
+  it('a run_paused terminal is an honest non-retryable error row too', async () => {
+    const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
+    await begun.done;
+    const baseFetch = global.fetch;
+    const serveCalls = { row1: 0 };
+    global.fetch = jest.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/v1/runs')) {
+        const isRow1 = String((opts && opts.body) || '').includes(GEN_SAMPLES[1].user_input);
+        if (isRow1) serveCalls.row1 += 1;
+        return Promise.resolve(
+          isRow1
+            ? seamResponse([
+                seamFrame('run_started', { question: 'q' }, 0),
+                seamFrame('pause_requested', { reason: 'approval gate' }, 1),
+                seamFrame('run_paused', { pause_id: 'p1' }, 2)
+              ])
+            : answeredSeam()
+        );
+      }
+      return baseFetch(url, opts);
+    });
+    const run = await svc.beginRunSuite('me', begun.suite_key, {}, { actor: { user_id: 'u1' } });
+    await run.done;
+    const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
+    expect(doc.status).toBe('done');
+    expect(doc.payload.results[1].error.message).toMatch(/paused awaiting an approval/);
+    expect(doc.payload.results[1].error.retryable).toBe(false);
+    expect(doc.payload.results[1].error.sweep_retried).toBeUndefined();
+    expect(serveCalls.row1).toBe(1);
+    expect(doc.payload.results[0].error).toBeNull();
+    expect(doc.payload.summary.n_errors).toBe(1);
+  });
+
+  it('a sweep-recovered serve row carries the FULL recorded contract (not the reduced shape)', async () => {
+    // F2 probe: the first /v1/runs call dies on a transient 503, the sweep's
+    // retry succeeds — the recovered row must read like a worker-built row
+    // (grounding evidence, per-source provenance, histogram, error null).
+    const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
+    await begun.done;
+    const baseFetch = global.fetch;
+    let row0Calls = 0;
+    global.fetch = jest.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/v1/runs')) {
+        const isRow0 = String((opts && opts.body) || '').includes(GEN_SAMPLES[0].user_input);
+        if (isRow0) {
+          row0Calls += 1;
+          if (row0Calls === 1) {
+            const err = new Error('agent lane saturated');
+            err.status = 503;
+            return Promise.reject(err);
+          }
+        }
+        return Promise.resolve(answeredSeam());
+      }
+      return baseFetch(url, opts);
+    });
+    const run = await svc.beginRunSuite('me', begun.suite_key, {}, { actor: { user_id: 'u1' } });
+    await run.done;
+    const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
+    expect(doc.status).toBe('done');
+    expect(row0Calls).toBe(2);
+    const r0 = doc.payload.results[0];
+    expect(r0.error).toBeNull();
+    expect(r0.error_sweep_retried || r0.sweep_retried).toBeUndefined();
+    expect(Array.isArray(r0.source_attribution)).toBe(true);
+    expect(r0.source_attribution.length).toBeGreaterThan(0);
+    expect(r0.source_repo_histogram).toMatchObject({ 'repo-agri': 2 }); // both SERVE_CITATIONS rows
+    expect(r0.is_grounded).toBe(true);
+    expect(r0.related_documents).toBe(2); // the served citation count, not an array
+    expect(Array.isArray(r0.contexts)).toBe(true);
+    expect(r0.contexts.length).toBeGreaterThan(0);
+    expect(r0.wrong_source_rate).toBeNull();
   });
 
   it('detects a served abstention from the agent insufficiency verdict (nothing citable served)', async () => {
@@ -4190,8 +4273,10 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
       mode: 'whatif'
     });
     const wg = whatif.find((e) => e.id === 'grounding-prompt');
+    expect(wg.component).toMatch(/okf-server/);
     expect(wg.changes[0].env).toBe('CHATQNA_SYSTEM_PROMPT');
-    expect(wg.apply).toMatch(/recreate chatqna/);
+    expect(wg.changes[0].note).toMatch(/answers IN okf-server/);
+    expect(wg.apply).toMatch(/recreate okf-server/);
   });
 
   it('fires the abstention rule only when the run actually abstained', () => {
@@ -4213,15 +4298,19 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     expect(a.changes.map((c) => c.env)).toContain('AGENT_RUN_SYSTEM_PROMPT');
     expect(a.apply).toMatch(/governance itself is code/);
     expect(a.trade_off).toMatch(/hallucination|faithfulness/i);
-    // The whatif branch keeps the enforce-knob prescription.
+    // The whatif replay answers IN okf-server and abstains through
+    // okf-server code (matchAbstention + the model JSON flag) — its advice
+    // names the okf-server answer prompt, the only lever it has.
     const wsome = svc.buildEnvAdvice({
       attributions: [row('new-9', 'abstention', ['answer_relevancy'])],
       runFacts: { rows: 50, abstentions: 4, mean_answer_chars: 400 },
       mode: 'whatif'
     });
     const wa = wsome.find((e) => e.id === 'abstention-contract');
-    expect(wa.changes.map((c) => c.env)).toContain('CHATQNA_ABSTENTION_INSTRUCTIONS');
-    expect(wa.changes.map((c) => c.env)).toContain('CHATQNA_ENFORCE_ABSTENTION');
+    expect(wa.component).toMatch(/okf-server/);
+    expect(wa.changes.map((c) => c.env)).toContain('CHATQNA_SYSTEM_PROMPT');
+    expect(wa.changes.map((c) => c.env)).not.toContain('CHATQNA_ABSTENTION_INSTRUCTIONS');
+    expect(wa.apply).toMatch(/matchAbstention/);
   });
 
   it('escalates to the embedding-model note when the K the evidence demands crosses ~100', () => {

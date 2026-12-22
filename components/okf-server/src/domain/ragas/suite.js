@@ -897,7 +897,8 @@ function createRagasSuite({
   /** What the run's fidelity block records about the ANSWER leg.
    *
    * SERVE mode answers through the citizen pipeline (the agent run API
-   * since #2460), which serves the DEPLOYMENT chat model. The `ragas_answers` config is consulted ONLY
+   * since #2460), which serves the DEPLOYMENT chat model. The
+   * `ragas_answers` config is consulted ONLY
    * by the WHATIF answer leg (`generateAnswer`); the served call carries no
    * model at all. Recording the config in serve mode therefore claimed a
    * model that never answered — live 2026-10-25, a serve run recorded
@@ -2677,7 +2678,11 @@ function createRagasSuite({
               error: {
                 code: err.code || 'ENTRY_FAILED',
                 status: statusOfErr(err),
-                message: err.message
+                message: err.message,
+                // Carry the throw's retryability verdict (serveAnswer stamps
+                // run_error / run_paused false): the completeness sweep reads
+                // this field to leave governed terminals alone.
+                ...(typeof err.retryable === 'boolean' ? { retryable: err.retryable } : {})
               }
             };
             if (isTerminal(err) && !abortErr) {
@@ -3988,14 +3993,16 @@ function createRagasSuite({
         // pipeline's grounding verdict says the documents support the answer
         // (the badge the citizen saw) and the related documents came back —
         // while the judge says the claims drift. That disagreement is a JUDGE
-        // finding, not a prompt defect. (On serve rows self_confidence is
-        // null — the agent seam carries no such number — so this arm reads
-        // only the verdict's is_grounded/related_documents; on whatif rows
-        // the replayed self-grade still feeds it.)
+        // finding, not a prompt defect. Two evidence shapes, one guard: on
+        // serve rows the evidence is the verdict (self_confidence is null —
+        // the agent seam carries no such number); on whatif rows it was the
+        // replayed leg's self-grade (which the current replay rows do not
+        // record — that arm is inert today on both modes, kept for a row
+        // source that reports a self-grade again).
         const selfHigh =
           typeof r.self_confidence === 'number' && r.self_confidence === r.self_confidence && r.self_confidence >= 0.8;
         const servedGrounded = r.is_grounded === true && Number(r.related_documents || 0) > 0;
-        if (faithPassed || (selfHigh && servedGrounded)) {
+        if (faithPassed || (serveMode ? servedGrounded : selfHigh && servedGrounded)) {
           stage = 'judge';
           recommendation =
             'the answer IS grounded in the retrieved context (faithfulness ' +
@@ -4009,8 +4016,9 @@ function createRagasSuite({
             secondJudgeSentence(judgeComparison, 'factual_correctness');
         } else {
           stage = 'llm';
-          recommendation =
-            'the answer drifts from the retrieved context — tighten CHATQNA_SYSTEM_PROMPT grounding or reassess the model minimums';
+          recommendation = serveMode
+            ? 'the answer drifts from the retrieved context — tighten the served prompt grounding (AGENT_RUN_SYSTEM_PROMPT on agent-service) or reassess the model minimums'
+            : 'the answer drifts from the retrieved context — tighten CHATQNA_SYSTEM_PROMPT grounding (on okf-server, the replay answer leg) or reassess the model minimums';
         }
       } else if (failed.includes('answer_relevancy') && r.abstained) {
         stage = 'abstention';
@@ -4153,9 +4161,9 @@ function createRagasSuite({
    *   measured failure actually passed through. A serve run was answered by
    *   the served retriever's own cut (RETRIEVER_ARANGO_K on retrieval-service,
    *   compose default 20, unknowable from okf-server); a whatif run replayed
-   *   retrieval inside
-   *   okf-server (OKF_RAGAS_CANDIDATE_K — the run's OWN value arrives in
-   *   p.candidateK, recorded on the run doc at scoring time). Prescribing the
+   *   retrieval inside okf-server (OKF_RAGAS_CANDIDATE_K — the run's OWN
+   *   value arrives in p.candidateK, recorded on the run doc at scoring
+   *   time). Prescribing the
    *   serve knob for a whatif failure sends the operator to a surface that
    *   never influenced the measured run — the re-run could not improve no
    *   matter what they set.
@@ -4403,7 +4411,9 @@ function createRagasSuite({
       };
       out.push({
         id: 'reranker-posture',
-        component: 'retrieval-service (rerank stage) + reranker service',
+        component: isWhatif
+          ? 'okf-server (benchmark replay rerank)'
+          : 'retrieval-service (rerank stage) + reranker service',
         changes,
         rows: [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))],
         targets: TARGETS[dir],
@@ -4455,18 +4465,18 @@ function createRagasSuite({
       const chars = facts.mean_answer_chars;
       out.push({
         id: 'grounding-prompt',
-        component: isWhatif ? 'chatqna (answer leg)' : 'agent-service (answer leg)',
+        component: isWhatif ? 'okf-server (benchmark replay)' : 'agent-service (answer leg)',
         changes: [
           isWhatif
             ? {
                 env: 'CHATQNA_SYSTEM_PROMPT',
                 to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
-                note: 'the deployment pins its own prompt — extend it, do not replace it'
+                note: 'the whatif replay answers IN okf-server (generateAnswer reads this env) — extend it, do not replace it'
               }
             : {
                 env: 'AGENT_RUN_SYSTEM_PROMPT',
                 to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
-                note: 'unset, the agent serves its governed production prompt — an override env extends it'
+                note: 'unset, the agent serves its governed production prompt — an override REPLACES it wholesale, so carry the governed mandates into the override'
               }
         ],
         rows: llmRows.map((r) => r.id),
@@ -4484,9 +4494,9 @@ function createRagasSuite({
           'on run_facts: with 0 abstentions the run can afford it; a run already abstaining should NOT ' +
           'tighten further (see the abstention entry).',
         apply: isWhatif
-          ? 'Extend CHATQNA_SYSTEM_PROMPT on chatqna (the deployment already pins one — the compose forwards ' +
-            'it) and recreate chatqna. Change ONE clause per iteration; a prompt is a config surface with a ' +
-            'continuum of settings, not a switch.'
+          ? 'Set CHATQNA_SYSTEM_PROMPT on okf-server (the whatif replay answers in-process through ' +
+            'ANSWER_SYSTEM_PROMPT, which reads this env) and recreate okf-server. Change ONE clause per ' +
+            'iteration; a prompt is a config surface with a continuum of settings, not a switch.'
           : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment (the config-B-only CHATQNA_SYSTEM_PROMPT ' +
             'never reaches the serving path) and recreate it. Change ONE clause per iteration; a prompt is a ' +
             'config surface with a continuum of settings, not a switch.',
@@ -4507,18 +4517,13 @@ function createRagasSuite({
     if (abstentionRows.length && (facts.abstentions || 0) > 0) {
       out.push({
         id: 'abstention-contract',
-        component: isWhatif ? 'chatqna (answer leg)' : 'agent-service (answer leg)',
+        component: isWhatif ? 'okf-server (benchmark replay)' : 'agent-service (answer leg)',
         changes: isWhatif
           ? [
               {
-                env: 'CHATQNA_ABSTENTION_INSTRUCTIONS',
-                to: '<soften the decline criteria — answer when the context supports any part of the question>',
-                note: 'override of the built-in abstention prompt'
-              },
-              {
-                env: 'CHATQNA_ENFORCE_ABSTENTION',
-                to: 'keep true',
-                note: 'disable the enforcement only as a diagnostic, never as the fix'
+                env: 'CHATQNA_SYSTEM_PROMPT',
+                to: '<current prompt> + a softened abstention clause — answer when the context supports any part of the question',
+                note: 'the replay abstention is okf-server code (the sentinel + the model JSON flag) — the answer prompt is the only lever'
               }
             ]
           : [
@@ -4540,8 +4545,9 @@ function createRagasSuite({
           'in a public-sector deployment an unsupported answer costs more than a decline. Loosen toward ' +
           '"answer the supported parts", never toward "always answer".',
         apply: isWhatif
-          ? 'Set CHATQNA_ABSTENTION_INSTRUCTIONS on chatqna with softened decline criteria and recreate it. ' +
-            "Keep CHATQNA_ENFORCE_ABSTENTION=true — the enforcement flag is the contract's backbone."
+          ? 'Set CHATQNA_SYSTEM_PROMPT on okf-server with a softened abstention clause and recreate okf-server — ' +
+            'the replay abstention is okf-server code (matchAbstention + the model JSON flag), so the prompt ' +
+            'clause is the only lever.'
           : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment with a softened abstention clause and ' +
             'recreate it (the config-B-only CHATQNA_* family never reaches the serving path). The verdict ' +
             'governance itself is code, not config — the prompt clause is the only lever.',
@@ -4674,8 +4680,7 @@ function createRagasSuite({
    * Verbatim containment of a passage inside the SERVED contexts.
    *
    * Serve rows record the served pipeline's document ids, not graph chunk
-   * keys, so the
-   * delivered tier cannot be decided by key membership. Containment is decided
+   * keys, so the delivered tier cannot be decided by key membership. Containment is decided
    * by two 8-word needles per passage (start and middle): if either appears
    * verbatim in a served context, the model saw content carrying the passage.
    * A context need only contain ONE needle — chunks are cut mid-passage all

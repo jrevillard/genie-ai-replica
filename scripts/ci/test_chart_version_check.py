@@ -192,8 +192,14 @@ def _merge_result(repo):
 def _run_full(repo, pipeline="branch", diff_base=None):
     """The gate's own verdict: (exit code, its whole output)."""
     env = dict(os.environ)
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
-    env.pop("CHART_BASE_REF", None)
+    for var in (
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
+        "CHART_BASE_REF",
+        "CI_COMMIT_BRANCH",
+        "CI_DEFAULT_BRANCH",
+        "CI_COMMIT_BEFORE_SHA",
+    ):
+        env.pop(var, None)
     if pipeline == "mr":
         _merge_result(repo)
         env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
@@ -823,16 +829,19 @@ def test_a_named_tip_off_the_line_on_a_complete_checkout_judges_the_first_parent
     _commit_step(source, CHART_BUMP, 1, 0, "the pushed chart change")
     _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
     stale_tip = _git(source, "rev-parse", "refs/remotes/origin/stale")
-    code, first, _ = _run_env(source, {
+    code, first, err = _run_env(source, {
         "CI_COMMIT_BRANCH": "main",
         "CI_DEFAULT_BRANCH": "main",
         "CI_COMMIT_BEFORE_SHA": stale_tip,
     })
     # The force-push fact is honored: HEAD^1 judges the newest pushed
     # commit (its bump carries), and the checkout does NOT answer OUT OF
-    # REACH on a line no depth of history would mend.
+    # REACH on a line no depth of history would mend. The narrowed
+    # judgment is named, never silent.
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+    assert "is not on the pushed line" in err
+    assert "NOT judged" in err
 
 
 def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
@@ -1057,8 +1066,13 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     # environment, and a merge-request pipeline carries one that this
     # fixture's checkout cannot resolve — the gate would then take the
     # diff-base path (a different loud failure) instead of the branch
-    # path this fixture models.
+    # path this fixture models. The default-branch push variables are
+    # popped for the same reason (a push pipeline to main would take
+    # the pushed-range path instead of the branch path).
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.pop("CI_COMMIT_BRANCH", None)
+    env.pop("CI_DEFAULT_BRANCH", None)
+    env.pop("CI_COMMIT_BEFORE_SHA", None)
     env["CHART_HISTORY_DEPTH"] = "777"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -1254,8 +1268,14 @@ def _run_env(repo, env_extra):
     """The gate's own verdict with extra environment: (exit code, stdout,
     stderr)."""
     env = dict(os.environ)
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
-    env.pop("CHART_BASE_REF", None)
+    for var in (
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
+        "CHART_BASE_REF",
+        "CI_COMMIT_BRANCH",
+        "CI_DEFAULT_BRANCH",
+        "CI_COMMIT_BEFORE_SHA",
+    ):
+        env.pop(var, None)
     env.update(env_extra)
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -1282,6 +1302,9 @@ def _run_deepen_script(checkout, env_extra):
         "CI_MERGE_REQUEST_DIFF_BASE_SHA",
         "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
         "CHART_BASE_REF",
+        "CI_COMMIT_BRANCH",
+        "CI_DEFAULT_BRANCH",
+        "CI_COMMIT_BEFORE_SHA",
     ):
         env.pop(var, None)
     env.update(env_extra)
@@ -2095,8 +2118,14 @@ def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
     repo.mkdir()
     _history(repo, [CHART_NOBUMP, OTHER], main_count=1)
     env = dict(os.environ)
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
-    env.pop("CHART_BASE_REF", None)
+    for var in (
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
+        "CHART_BASE_REF",
+        "CI_COMMIT_BRANCH",
+        "CI_DEFAULT_BRANCH",
+        "CI_COMMIT_BEFORE_SHA",
+    ):
+        env.pop(var, None)
     typo = subprocess.run(
         [sys.executable, str(SCRIPT), "charts/genieai-identity-asset"],
         cwd=repo,

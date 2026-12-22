@@ -129,8 +129,10 @@ Three answers, and the third one is not a failure:
 | 3 | the range's bound lies beyond the fetched history | the job deepens and asks again |
 
 The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
-absolute ceiling on the commits of history the checkout holds, not a
-number of commits to add. When the bound is out of reach past it, the
+absolute ceiling on the depth of the JUDGED chain (the counter measures
+HEAD's first-parent chain; a merge-request's target branch deepens in
+lockstep and is not part of the measurement), not a number of commits
+to add. When the bound is out of reach past it, the
 job fails naming the knob — and says plainly that a bound which does
 not lie on this change's line is not a depth problem at all.
 

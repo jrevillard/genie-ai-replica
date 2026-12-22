@@ -608,10 +608,14 @@ def default_branch_push_base():
     gives for an absent base). On a complete checkout, absence is a
     fact: a force-push rewrote the history, and HEAD^1 stands in — the
     first parent is on this line always, and the range then judges the
-    newest pushed commit. The variable is absent (zeros) on a first
-    push, a re-run, a scheduled pipeline: HEAD^1 then judges that newest
-    commit directly. A root commit (no parent) returns None and the
-    caller takes the last resort.
+    newest pushed commit. That substitution is NARROWER than the batch
+    the variable names (an older commit of a rewritten batch escapes
+    the pair), so it prints a warning naming the narrowed judgment; a
+    silent pass would be the laundering this gate exists to prevent.
+    The variable is absent (zeros) on a first push, a re-run, a
+    scheduled pipeline: HEAD^1 then judges that newest commit directly.
+    A root commit (no parent) returns None and the caller takes the
+    last resort.
 
     A tip that IS HEAD (a re-pushed tip, nothing new) stays: the range
     is empty by construction and the honest answer is that the push
@@ -629,6 +633,16 @@ def default_branch_push_base():
             return resolved_before
         if is_shallow():
             return OUT_OF_REACH
+        # The named tip exists and is provably off this line: the
+        # history was rewritten. HEAD^1 judges the newest pushed commit
+        # only — say the judgment was narrowed, never silently.
+        print(
+            f"warning: CI_COMMIT_BEFORE_SHA={before} is not on the pushed "
+            "line (a force-push rewrote the history); judging the newest "
+            "pushed commit only (HEAD^1) — an older commit of the "
+            "rewritten batch is NOT judged",
+            file=sys.stderr,
+        )
     rc, first = git("rev-parse", "--verify", "HEAD^1")
     if rc == 0 and first:
         return first.strip()

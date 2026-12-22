@@ -4800,7 +4800,9 @@ describe('the backing-service images are version-aligned across compose, chart a
     // operator must stay matched with the server version it manages).
     const operator = read('scripts/install-prereqs.sh').match(/KC_OPERATOR_VERSION="\$\{KC_OPERATOR_VERSION:-([\w.-]+)\}"/);
     expect(operator).not.toBeNull();
-    expect(operator[1]).toBe(pins.find(([rel]) => rel === 'docker-compose.yaml')[1]);
+    const composePin = pins.find(([rel]) => rel === 'docker-compose.yaml');
+    expect(composePin).toBeDefined(); // a clean failure, not a TypeError, if compose's pin shape ever changes
+    expect(operator[1]).toBe(composePin[1]);
   });
 
   test('arangodb', () => {

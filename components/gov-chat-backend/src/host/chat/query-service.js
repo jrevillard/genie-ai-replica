@@ -156,10 +156,6 @@ function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
 }
 
-// The member lists are single-homed in src/ports (#3013); the QUERY_STORE
-// alias keeps the export name the port tests pin (see module.exports below).
-const QUERY_STORE_METHODS = QUERY_STORE_MEMBERS;
-
 // The agentic branch's flag and target come from the shared routing module —
 // the ONLY place in the component that reads AGENT_ENABLED (its own suite
 // pins the single-read invariant). This adapter is the decision shape both
@@ -2790,4 +2786,3 @@ module.exports.agentRunTurns = agentRunTurns;
 // Pure helper, no instance state — the production branch points are the two
 // request entries, which read it internally.
 module.exports.resolveQueryRoute = resolveQueryRoute;
-module.exports.QUERY_STORE_METHODS = QUERY_STORE_METHODS;

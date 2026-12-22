@@ -1337,4 +1337,4 @@ if (_implementedMethods.length !== PORT_MEMBERS.length || !PORT_MEMBERS.every((m
   throw new Error('conversation-store: the port method list drifted from the connector');
 }
 
-module.exports = { createConversationStore, PORT_MEMBERS };
+module.exports = { createConversationStore };

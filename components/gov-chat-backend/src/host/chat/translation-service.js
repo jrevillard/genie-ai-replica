@@ -971,10 +971,7 @@ class TranslationService {
 
 // Export singleton instance
 module.exports = new TranslationService();
-// The member lists are single-homed in src/ports (#3013); the historical
-// export names stay for the tests that pin them.
-module.exports.BACKEND_PORT_MEMBERS = TRANSLATION_MEMBERS;
-module.exports.CACHE_PORT_MEMBERS = CACHE_CLIENT_MEMBERS;
 // Exposed for the tests that pin them — production code reads nothing here
-// (same convention as the CPU backend's `_internals`).
+// (same convention as the CPU backend's `_internals`). The member lists are
+// single-homed in src/ports (#3013) and no longer re-exported here.
 module.exports._internals = { TRANSLATION_TIMEOUT_MS };

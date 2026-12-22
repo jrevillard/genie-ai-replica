@@ -89,7 +89,6 @@ const KNOWN_ADAPTER_PACKAGES = {
 // removes each use (the store-port work for D-DB, injected clocks for
 // D-CLOCK): a new hit in a listed file, or any hit in a file not listed,
 // goes red. An empty map is the final state.
-const PURITY_RULES = ['D-ENV', 'D-DB', 'D-NET', 'D-CLOCK', 'D-CONSOLE'];
 const DOMAIN_PURITY_RATCHET = {
   // streamingTranslationEnabled() reads the deployment flag directly (the
   // agentic PRD's design, consumed by the relay and the frame writer); the
@@ -100,6 +99,8 @@ const DOMAIN_PURITY_RATCHET = {
   'D-CLOCK': {},
   'D-CONSOLE': {}
 };
+// Derived from the ratchet's keys: a new D-rule is one edit here, not two.
+const PURITY_RULES = Object.keys(DOMAIN_PURITY_RATCHET);
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 const SOURCE_EXT = /\.(js|cjs|mjs)$/;
@@ -876,7 +877,7 @@ describe('architecture: import boundaries', () => {
       expect(g.adapterLegacyEdges().has('src/adapters/arangodb/x.js -> config')).toBe(true);
       // ...and when it is spelled WITH the extension — the ratchet absorbs
       // both spellings or it is a dead end for the .js form (the target is
-      // normalized before the legacy match, exactly like isLegacy()).
+      // normalized, .js suffix dropped, before the legacy match).
       expect(g.adapterLegacyEdges().has('src/adapters/arangodb/x.js -> config.js')).toBe(true);
       // services/ is allowlisted, index (extensionless for index.js) must be too.
       expect(g.c4().length).toBe(2);

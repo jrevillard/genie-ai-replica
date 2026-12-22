@@ -22,7 +22,7 @@
 // its model.
 
 const { assertPort } = require('../../src/domain/port-check');
-const { BACKEND_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
+const { PORT_MEMBERS: BACKEND_PORT_MEMBERS } = require('../../src/ports/translation');
 
 function conformanceTranslation(text, sourceCode, targetCode) {
   return `${sourceCode}>${targetCode}:${text.toUpperCase()}`;

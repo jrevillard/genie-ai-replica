@@ -228,7 +228,15 @@ source tip disagreeing.
 ### Rollback
 
 Revert the chart commit and push, then reconcile: the install follows the
-source branch tip, so the reverted chart is what installs. The overlay's
+source branch tip, so the reverted chart is what installs. ONE
+migration-specific trap (#3061): an umbrella rollback to a chart that
+still renders the keycloak-theme ConfigMap makes the target manifest
+carry an object the identity release now OWNS — helm's upgrade refuses
+the CREATE on ownership metadata (`meta.helm.sh/release-name must be
+set to ...`) and the reconcile freezes until the identity release is
+uninstalled or scaled back; the `resource-policy: keep` annotation
+suppresses only DELETES, not this. Uninstall `genieai-identity-assets`
+before rolling the umbrella back past it, then reinstall after. The overlay's
 label is bookkeeping and cannot break the rollback even when it still
 names the newer number — update it in the deploy repo for tidiness, but a
 chart rollback with a stale label is cosmetic, not broken.

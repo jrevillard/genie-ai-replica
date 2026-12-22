@@ -97,8 +97,11 @@ spec:
       {{- /* Per-service initContainers (the same pass-through shape as
       `volumes` above — e.g. #3102's frontend branding copier): the
       caller's entries render verbatim; the factory adds no policy of
-      its own here (the pod-level securityContext above already covers
-      every container in the pod). */}}
+      its own here. NOTE the pod-level securityContext above carries
+      ONLY seccompProfile — runAsNonRoot/runAsUser live on the service
+      container and do NOT reach an init container, so a caller whose
+      init must not run as root sets the container-level
+      securityContext itself (the branding copier does). */}}
       {{- with $svc.initContainers }}
       initContainers:
         {{- toYaml . | nindent 8 }}

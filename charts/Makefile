@@ -90,5 +90,6 @@ docs-check:
 # behind the #3051/#3061 numbers. A measurement, not a gate: run it
 # against a live release Secret (--from-secret) or a render (--model).
 # The script's docstring carries the recipes.
+SNAPSHOT_ARGS ?= -h
 snapshot-size:
-	python3 ../scripts/ci/release-snapshot-size.py
+	python3 ../scripts/ci/release-snapshot-size.py $(SNAPSHOT_ARGS)

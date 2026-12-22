@@ -1066,13 +1066,16 @@ services:
     # with an exec error naming /bin/sh; build FROM busybox or alpine,
     # or any base carrying a shell. EMPTY (the default) renders
     # nothing: the image's baked branding serves, byte-identical to the
-    # pre-#3102 deployment. FILE MODE: the copier runs as the branding
-    # image's own default user and `cp -a` preserves ownership — build
-    # the branding image with files world-readable (or owned by uid 101,
-    # nginx, the frontend image's USER) or the frontend container cannot
-    # read its own branding; the compose bind mount has the same
-    # contract (the seeded host dir must be readable by the container's
-    # runtime user). Why an image and not a ConfigMap: the tree
+    # pre-#3102 deployment. IMAGE REQUIREMENTS: a POSIX shell at /bin/sh
+    # (the copier runs inside the branding image) — a FROM-scratch image
+    # with only assets has no shell and fails init with an exec error
+    # naming /bin/sh; build FROM busybox or alpine, or any base carrying
+    # a shell. FILE MODE: the copier runs as uid 101 (nginx, the
+    # frontend image's USER — pinned by the chart) and `cp -r` copies
+    # CONTENT (ownership becomes 101), so build the branding image with
+    # files world-readable and it serves however they were owned; the
+    # compose bind mount has the same contract (the seeded host dir must
+    # be readable by the container's runtime user). Why an image and not a ConfigMap: the tree
     # measures 5.4 MB (splash PNG alone 1.6 MB) and both a ConfigMap and
     # the identity-assets release snapshot are capped at 1 MiB; the UX
     # differs from compose (rebrand = build/push a small asset image

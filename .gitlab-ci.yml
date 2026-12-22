@@ -6202,8 +6202,13 @@ chart:lint:
       assert len(mounts) == 1, 'frontend container lacks the /app/dist/config branding mount'
       vols = [v for v in pod.get('volumes', []) if v['name'] == 'frontend-branding']
       assert len(vols) == 1 and 'emptyDir' in vols[0], 'frontend-branding emptyDir missing'
+      # EXECUTE-class check, not just a string match: a shell compound
+      # group followed by cp once passed every substring gate while
+      # failing /bin/sh -ec at pod init (the global-3 find on #3102).
+      open('/tmp/branding-cmd.sh', 'w').write(init['command'][2])
       print('frontend branding: the branded render carries copier+guard+mount+volume')
       PY
+    - sh -n /tmp/branding-cmd.sh || { echo "the rendered branding command does not parse under sh - a branded pod would die at init"; exit 1; }
     # The render-time guards, EXERCISED. `helm lint --strict` downgrades
     # every `fail()` to an INFO line and still exits 0 (helm 3.16.3
     # prints `level=INFO msg="funcMap fail"` for each guard it hits), and

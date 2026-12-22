@@ -63,13 +63,25 @@ that matches whatever origin the page was served from. */ -}}
 {{- $brandingMount := dict "name" "frontend-branding" "mountPath" "/app/dist/config" "readOnly" true -}}
 {{- $existingMounts := index $vals.services.frontend "volumeMounts" | default list -}}
 {{- $_ := set $vals.services.frontend "volumeMounts" (concat $existingMounts (list $brandingMount)) -}}
+{{- /* The copier carries an EXPLICIT container-level securityContext: the
+   pod-level block sets ONLY seccompProfile (runAsNonRoot/runAsUser live
+   on the service container), so without it the chart-generated init would
+   run as the branding image's default user — uid 0 on the busybox/alpine
+   bases the docs recommend, breaking the no-root convention (and a
+   PSA-restricted namespace would reject the whole pod). uid 101 = nginx,
+   the frontend image's USER; the emptyDir it fills is world-writable by
+   default and the frontend container reads the result. */ -}}
 {{- $brandingInit := list (dict
       "name" "apply-frontend-branding"
       "image" $brandingImage
-      "command" (list "/bin/sh" "-ec" (join " " (list
-          "[ -f /config/theme-variables.css ]"
-          "|| { echo \"the branding image carries no /config/theme-variables.css - it does not mirror the repo's public/config tree\"; exit 1; }"
-          "cp -a /config/. /branding/")))
+      "securityContext" (dict
+        "runAsNonRoot" true
+        "runAsUser" 101
+        "allowPrivilegeEscalation" false
+        "capabilities" (dict "drop" (list "ALL")))
+      "command" (list "/bin/sh" "-ec" (join "; " (list
+          "[ -f /config/theme-variables.css ] || { echo \"the branding image carries no /config/theme-variables.css - it does not mirror the repo's public/config tree\"; exit 1; }"
+          "cp -r /config/. /branding/")))
       "volumeMounts" (list (dict "name" "frontend-branding" "mountPath" "/branding"))) -}}
 {{- $existingInits := index $vals.services.frontend "initContainers" | default list -}}
 {{- $_ := set $vals.services.frontend "initContainers" (concat $existingInits $brandingInit) -}}

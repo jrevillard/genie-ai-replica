@@ -50,6 +50,8 @@ genie-ai/
 │   │   │   └── _helpers.tpl          # name/fullname/labels/selectors/annotations
 │   │   ├── values.schema.json        # JSON schema for values validation
 │   │   └── README.md
+│   ├── genieai-assets/               # Cargo chart (realm, theme tarball, dashboards as FILES, no templates)
+│   ├── genieai-identity-assets/      # Own release: the Keycloak theme ConfigMap, out of the umbrella snapshot (#3061)
 │   └── genieai-umbrella/             # Umbrella chart (single install, 28 services)
 │       ├── Chart.yaml                # depends on genieai-common + operators-as-deps
 │       ├── values.yaml               # DEFAULTS only (chart is generic + org-shareable)

@@ -128,7 +128,10 @@ spec:
     podTemplate:
       metadata:
         annotations:
-          genieai.io/keycloak-theme-checksum: {{ $assets.Files.Get "files/keycloak-themes.tgz" | sha256sum | trunc 16 }}
+          # `required` keeps the deleted template's loud failure on THIS
+          # side too: Files.Get of a missing tarball would otherwise
+          # render sha256-of-empty and roll pods on a bogus annotation.
+          genieai.io/keycloak-theme-checksum: {{ $assets.Files.Get "files/keycloak-themes.tgz" | required "missing files/keycloak-themes.tgz in the genieai-assets chart — run `make keycloak-theme` and commit the tarball" | sha256sum | trunc 16 }}
       spec:
         volumes:
           - name: keycloak-themes-src

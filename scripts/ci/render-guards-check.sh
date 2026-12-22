@@ -1783,6 +1783,28 @@ GUARD_CHART="${identity_chart}" GUARD_KUBE_VERSION="${identity_kube}" \
 expect_render_contains_all "frontend branding with an explicit image" \
   "apply-frontend-branding" "registry.example/genie-branding:v1" "mountPath: /app/dist/config" \
   -- $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1
+# EXECUTE-class check on the rendered copier, not just a string match: the
+# syntax class (a shell compound group followed by cp) is exactly what a
+# substring check waved through while every branded pod failed at init
+# (the global-3 find on #3102). sh -n parses without running.
+branding_render="$(mktemp)"
+helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 > "${branding_render}" 2>&1
+python3 - "${branding_render}" <<'PYX' > "${branding_render}.cmd" 2>/dev/null || true
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d.get('kind') == 'Deployment' and d['metadata']['name'].endswith('-frontend'))
+init = next(c for c in dep['spec']['template']['spec']['initContainers'] if c['name'] == 'apply-frontend-branding')
+print(init['command'][2])
+PYX
+if [ -s "${branding_render}.cmd" ] && sh -n "${branding_render}.cmd" 2>/dev/null; then
+  echo "PASS: the branding copier's rendered command parses under sh"
+else
+  echo "FAIL: the branding copier's rendered command does not parse under sh (a branded pod would die at init):"
+  head -c 200 "${branding_render}.cmd" 2>/dev/null || echo "(command not extractable from the render)"
+  echo
+  fails=$((fails + 1))
+fi
+rm -f "${branding_render}" "${branding_render}.cmd"
 render_capture $(valid_flags)
 branding_unset="${GUARD_OUTPUT}"
 if [[ "${branding_unset}" == *"apply-frontend-branding"* || "${branding_unset}" == *"frontend-branding"* || "${branding_unset}" == *"/app/dist/config"* ]]; then
@@ -1790,6 +1812,31 @@ if [[ "${branding_unset}" == *"apply-frontend-branding"* || "${branding_unset}" 
   fails=$((fails + 1))
 else
   echo "PASS: frontend branding with the default (empty) image — no branding plumbing renders"
+fi
+
+# The umbrella-side checksum guard (#3061 follow): the deleted theme
+# ConfigMap took its `required` off this chart, and the checksum
+# annotation now carries its own — an umbrella render whose genieai-assets
+# tree lacks the tarball must FAIL (the old failure mode was
+# sha256-of-empty rolling pods on a bogus annotation). Same mutation
+# pattern as the identity chart's: a throwaway tree copy without the
+# tarball, pre-captured verdict.
+checksum_dir="$(mktemp -d)"
+cp -R "$(dirname "${CHART}")/genieai-common" "$(dirname "${CHART}")/genieai-assets" "$(dirname "${CHART}")/genieai-umbrella" "${checksum_dir}/"
+rm "${checksum_dir}/genieai-assets/files/keycloak-themes.tgz"
+helm dependency update "${checksum_dir}/genieai-umbrella" >/dev/null 2>&1
+checksum_out="$(helm template test "${checksum_dir}/genieai-umbrella" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) 2>&1)"
+checksum_rc=$?
+rm -rf "${checksum_dir}"
+if [ "${checksum_rc}" -eq 0 ]; then
+  echo "FAIL: the umbrella without the genieai-assets tarball — the render SUCCEEDED; the checksum guard did not fire"
+  fails=$((fails + 1))
+elif [[ "${checksum_out}" != *"missing files/keycloak-themes.tgz in the genieai-assets chart"* ]]; then
+  echo "FAIL: the umbrella without the genieai-assets tarball — the render failed, but not with the expected message:"
+  printf '%s\n' "${checksum_out}" | head -6
+  fails=$((fails + 1))
+else
+  echo "PASS: the umbrella without the genieai-assets tarball — checksum guard fired"
 fi
 
 if [ "${fails}" -ne 0 ]; then

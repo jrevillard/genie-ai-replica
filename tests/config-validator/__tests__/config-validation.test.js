@@ -4798,7 +4798,9 @@ describe('the backing-service images are version-aligned across compose, chart a
     // it lives in a shell variable the image scan above structurally cannot
     // see — the exact edit a grep-driven sweep misses (UPGRADE.md says the
     // operator must stay matched with the server version it manages).
-    const operator = read('scripts/install-prereqs.sh').match(/KC_OPERATOR_VERSION="\$\{KC_OPERATOR_VERSION:-([\w.-]+)\}"/);
+    const operator = read('scripts/install-prereqs.sh').match(
+      /KC_OPERATOR_VERSION="\$\{KC_OPERATOR_VERSION:-([\w.-]+)\}"/
+    );
     expect(operator).not.toBeNull();
     const composePin = pins.find(([rel]) => rel === 'docker-compose.yaml');
     expect(composePin).toBeDefined(); // a clean failure, not a TypeError, if compose's pin shape ever changes

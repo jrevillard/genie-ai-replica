@@ -1501,11 +1501,14 @@ container_scanning:
 
 # The chart version gate's own paths: the gate AND the test file that
 # drives its branches — an MR that loosens the gate must run the gate's
-# tests, the property the lock checker's lane carries (#2182).
+# tests, the property the lock checker's lane carries (#2182). The
+# deepen loop script rides the same lane: it drives the gate and carries
+# the budget arithmetic the tests pin (#3125).
 .chart_version_check_changes: &chart_version_check_changes
   [
     "scripts/ci/chart-version-check.py",
     "scripts/ci/test_chart_version_check.py",
+    "scripts/ci/chart-lint-deepen.sh",
     ".gitlab-ci.yml"
   ]
 
@@ -6728,116 +6731,19 @@ chart:lint:
     # instance-count check, the cluster-scope check) and turn the job
     # green without them. Only a FAILURE exits, and then the job is red
     # anyway.
-    - |
-      # A subshell: `set -u` is scoped to it, so a later script item of
-      # this job (GitLab runs them all in ONE shell) is not left with an
-      # unset-variable trap it did not ask for.
-      (
-      set -u
-      # Name the base when the pipeline knows it: the fork-point scan
-      # cannot tell a CHILD branch forked from this one from this one's
-      # own PARENT (the local graph is the same shape seen from either
-      # side), so a child truncates the judged range (#3028). The PRD
-      # umbrella branch's own pipeline has no merge request naming its
-      # base (it is what merge requests target) and is cut from the
-      # default branch. Every other branch pipeline keeps the scan: its
-      # merge request's pipeline judges the authoritative diff-base
-      # range, and a stacked branch without one still needs the scan
-      # (#2396).
-      if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
-        case "${CI_COMMIT_BRANCH:-}" in
-          */prd)
-            # An operator-set CHART_BASE_REF (a project CI variable)
-            # wins: a PRD branch cut from something other than the
-            # default branch declares it there. Naming the default
-            # branch is an ASSUMPTION (a PRD stacked on another PRD is
-            # over-included: its parent's stack enters the range and the
-            # verdict can be about an older pair) — a declared base (a
-            # project CI variable, or a pipeline-level one) is the way to
-            # correct it.
-            CHART_BASE_REF="${CHART_BASE_REF:-refs/remotes/origin/${CI_DEFAULT_BRANCH:-main}}"
-            export CHART_BASE_REF
-            ;;
-        esac
-      fi
-      # The depth the fetched history has reached, MEASURED rather than
-      # estimated, in the unit the deepening moves: `--deepen=N` adds N
-      # FIRST-PARENT commits to a ref's chain, so the counter counts
-      # first-parent commits too. Counting every reachable commit would
-      # read a merge-heavy history as far deeper than any deepen can
-      # explain (on this repository: 205 first-parent at depth 200,
-      # 552 reachable) and spend the bound before the loop starts.
-      fetched_depth="$(git rev-list --first-parent --count HEAD 2>/dev/null || echo "${CHART_HISTORY_DEPTH:-200}")"
-      step=50
-      max="${CHART_HISTORY_MAX_DEPTH:-}"
-      case "$max" in
-        '' | *[!0-9]*)
-          echo "CHART_HISTORY_MAX_DEPTH must be a number of commits (got '$max')" >&2
-          exit 1
-          ;;
-      esac
-      case "$fetched_depth" in
-        '' | *[!0-9]*)
-          echo "CHART_HISTORY_DEPTH must be a number of commits (got '$fetched_depth')" >&2
-          exit 1
-          ;;
-      esac
-      while :; do
-        # Two chart releases ship their own HelmRelease now: the umbrella
-        # and the identity-assets chart (#3061). Each is gated against its
-        # OWN watched paths (the identity release does not install what
-        # the umbrella installs, so its changes demand no umbrella bump),
-        # and the loop deepens while EITHER range is out of reach.
-        status_u=0
-        python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status_u=$?
-        status_i=0
-        python3 scripts/ci/chart-version-check.py charts/genieai-identity-assets || status_i=$?
-        for st in "$status_u" "$status_i"; do
-          if [ "$st" -ne 3 ] && [ "$st" -ne 0 ]; then
-            exit "$st"
-          fi
-        done
-        if [ "$status_u" -ne 3 ] && [ "$status_i" -ne 3 ]; then
-          break
-        fi
-        # The counter follows what the fetches apply: a counter that
-        # read less than the job fetched would let the bound pass while
-        # the history grew past it. Both deepens of a round advance the
-        # chain the gate reads, so it gains two steps.
-        if [ $((fetched_depth + 2 * step)) -gt "$max" ]; then
-          echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
-          echo "  Either the range's bound (the merge request's diff base, or the branch's fork point) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
-          exit 1
-        fi
-        fetched_depth=$((fetched_depth + 2 * step))
-        # Deepen the chains the job's OWN fetch block fetched — the
-        # target branch's chain (the diff base sits in it, and for a
-        # merge request from a fork that chain lives in the TARGET
-        # project, not in origin) and this checkout's own chain (the
-        # merge result's second parent). Deepening a chain the block
-        # never fetched would move no history the gate reads.
-        target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-        if [ -n "$target" ]; then
-          refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
-          # The same order the fetch block used: the target project
-          # first when the pipeline runs in a fork (origin is the fork
-          # there, and its branch of the same name is a different
-          # branch), origin otherwise.
-          if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
-            git fetch --quiet --deepen="$step" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-              || git fetch --quiet --deepen="$step" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-              || git fetch --quiet --deepen="$step" origin "$refspec" \
-              || true
-          else
-            git fetch --quiet --deepen="$step" origin "$refspec" || true
-          fi
-        else
-          git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
-        fi
-        git fetch --quiet --deepen="$step" origin "$CI_COMMIT_SHA" || true
-        step=$((step * 2))
-      done
-      )
+    # The adaptive deepen loop and the two gate invocations live in
+    # their own script now: a shell loop embedded in a YAML script
+    # item cannot be driven by a test, and the budget arithmetic it
+    # carried is what failed on the #3125 main pipeline (the counter
+    # credited both of a round's deepens to the chain only one of
+    # them advances, so the loop quit at ~800 fetched of a 2000
+    # budget and chart:lint went red on a main push). The script is
+    # TESTED (verify:chart-version-check drives it); exit codes:
+    # 0 = both gates answered, 1 = a gate failed or the budget ran
+    # out — the job is red either way. Success must NOT exit the
+    # job's remaining steps, and a script process returns without
+    # touching this job's shell.
+    - bash scripts/ci/chart-lint-deepen.sh
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF
     # (the same meaning as `enabled: false`) — and the chart degrades to

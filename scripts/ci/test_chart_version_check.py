@@ -574,6 +574,164 @@ def test_a_push_to_the_default_branch_with_a_bump_passes(gate):
     assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
 
 
+def _merged_push_fixture(tmp_path, name, change_kind):
+    """A default-branch push pipeline's checkout: the tip is the MERGE
+    COMMIT a merge-to-default push produces, and the remote branches are
+    the failure-time set of #3125 — the merged change's branch (readable)
+    plus a long-lived unrelated branch whose fork point sits below every
+    fetch and whose tip is dated NEWER than any main commit (the wave/*
+    shape: an unreadable ref the staleness rule cannot dismiss).
+
+    The checkout is shallow the way the runner makes it: main at depth 3
+    (HEAD is not grafted, HEAD^1 is present), the change's branch deep
+    enough that its shallow cut lands BELOW the fork point, the unrelated
+    branch at depth 1 (cut at its tip).
+
+    Returns (before_sha, checkout) — the pre-push default-branch tip
+    (CI_COMMIT_BEFORE_SHA) and the checkout to run the gate in.
+    """
+    source = tmp_path / f"{name}-source"
+    source.mkdir()
+    _init_repo(source)
+    version, value = 1, 0
+    for index in range(4):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    _git(source, "checkout", "-q", "-b", "change")
+    version, value = _commit_step(
+        source, change_kind, version, value, "the merged change",
+        date="2026-12-10T10:00:00 +0000",
+    )
+    _git(source, "checkout", "-q", "main")
+    _git(source, "merge", "-q", "--no-ff", "-m", "merge the change", "change")
+    merge_tip = _git(source, "rev-parse", "HEAD")
+    before = _git(source, "rev-parse", "HEAD^1")
+    # The unrelated line: forked four commits back (below main's fetch
+    # depth) and dated after everything on main.
+    _git(source, "branch", "wave", "main~4")
+    _git(source, "checkout", "-q", "wave")
+    for index in range(2):
+        _write(source, "README.md", f"wave {index}\n")
+        _git(source, "add", "-A")
+        _git(source, "commit", "-qm", f"wave moves on {index}",
+             date=f"2026-12-2{index + 5}T10:00:00 +0000")
+    _git(source, "checkout", "-q", "main")
+    _git(source, "update-ref", "refs/remotes/origin/main", merge_tip)
+    _git(source, "update-ref", "refs/remotes/origin/change",
+         _git(source, "rev-parse", "change"))
+    _git(source, "update-ref", "refs/remotes/origin/wave",
+         _git(source, "rev-parse", "wave"))
+
+    checkout = tmp_path / f"{name}-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "3", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "fetch", "-q", "--depth", "4", "origin",
+         "+refs/heads/change:refs/remotes/origin/change")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         "+refs/heads/wave:refs/remotes/origin/wave")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    return before, checkout
+
+
+def test_a_default_branch_push_of_a_merge_judges_the_merged_change(tmp_path):
+    """#3125: a push pipeline to the DEFAULT branch has no merge-request
+    diff base, so the gate used to fall into the fork-point scan — and on
+    main that scan reads UNRELATED branches. When no branch forked from
+    main within the fetched depth (the failure-time branch set: the PRD
+    branch ~1020 commits behind, the wave/* lines deep and unreadable),
+    the scan cannot name a fork point and answers OUT OF REACH — the
+    #3125 main pipeline failed five deepen rounds and skipped every later
+    stage.
+
+    The push itself names the range: CI_COMMIT_BEFORE_SHA is the tip main
+    carried before the push, and a merge commit's own change rides its
+    SECOND parent — the same walk the merge-request path makes. The gate
+    must judge exactly the merged change and never consult the unrelated
+    branch."""
+    before, checkout = _merged_push_fixture(tmp_path, "main-push", CHART_BUMP)
+    code, first, _ = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_default_branch_push_of_a_merge_still_fails_an_unbumped_change(tmp_path):
+    """The same shape with the merged change UNBUMPED: the push path must
+    keep the gate's teeth on the default branch — the change rides the
+    merge's second parent, and a missing bump there still FAILS."""
+    before, checkout = _merged_push_fixture(tmp_path, "main-push-nobump",
+                                            CHART_NOBUMP)
+    code, first, _ = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_default_branch_push_without_before_sha_falls_back_to_the_first_parent(
+    tmp_path,
+):
+    """CI_COMMIT_BEFORE_SHA is absent on a first push, a re-run, a
+    scheduled pipeline; the first parent stands in — it is on the pushed
+    line by construction. The verdict is the same pair."""
+    _, checkout = _merged_push_fixture(tmp_path, "main-push-nobefore",
+                                       CHART_BUMP)
+    code, first, _ = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_default_branch_push_judges_the_whole_pushed_batch(tmp_path):
+    """A DIRECT push that carries several commits at once: the range is
+    the pushed batch (before_sha..HEAD), not only its newest commit —
+    the batch's chart pair is judged as a pair. Pins the before_sha
+    derivation; the verdict happens to coincide with the last resort's
+    on this shape (the pushed batch ends at HEAD), so this test guards
+    the derivation, not a verdict change."""
+    repo = tmp_path / "push-batch"
+    repo.mkdir()
+    _history(repo, [OTHER, CHART_NOBUMP, CHART_BUMP], main_count=0,
+             origin_at_head=True)
+    before = _git(repo, "rev-parse", "HEAD~3")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_default_branch_push_batch_without_a_bump_fails(tmp_path):
+    """The pushed-batch fail branch: two unbumped chart commits pushed
+    together still FAIL — the push path does not neuter the gate."""
+    repo = tmp_path / "push-batch-nobump"
+    repo.mkdir()
+    _history(repo, [OTHER, CHART_NOBUMP, CHART_NOBUMP], main_count=0,
+             origin_at_head=True)
+    before = _git(repo, "rev-parse", "HEAD~3")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
 def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
     tmp_path,
 ):
@@ -1777,3 +1935,89 @@ def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
     )
     assert known.returncode == 0
     assert "not a known chart release" not in known.stderr, "the known name stays silent"
+
+
+def test_the_deepen_loop_spends_the_history_budget_to_the_measured_depth(tmp_path):
+    """#3125: the job's deepen loop kept a COUNTER it incremented by
+    `2 * step` per round, crediting both of the round's deepens to the
+    chain only one of them advances on a branch pipeline — so the loop
+    quit at roughly half its budget while the checkout held a fraction
+    of the depth the bound promises. The counter is now MEASURED fresh
+    every round (`git rev-list --first-parent --count HEAD`), and the
+    loop deepens while the measurement plus the next step still fits the
+    budget.
+
+    The fixture keeps the gate answering OUT OF REACH forever: a NAMED
+    base (CHART_BASE_REF) fetched as a raw SHA at depth 1 — a shallow
+    root the branch-tips deepen never touches (the ref is not a branch
+    in the source, so the wildcard fetch cannot reach it) — whose merge
+    base with HEAD sits further back than the budget can ever reach.
+
+    The failure must come AFTER the budget was spent: the checkout's own
+    chain must be deeper than the pre-loop state by at least the first
+    deepen. The old arithmetic exits before ANY deepen here (counter
+    3 + 2*50 > 60 on the first check)."""
+    source = tmp_path / "deepen-source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "main")
+    _git(source, "config", "user.email", "gate@example.org")
+    _git(source, "config", "user.name", "Gate")
+    _write(source, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
+    _write(source, f"{CHART}/values.yaml", "a: 0\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "base")
+    # A deep main: long enough that a budget of 60 can never complete
+    # HEAD's chain (the loop's one round of deepening reaches ~103) nor
+    # the base ref fetched below (it sits 151 first-parent commits back).
+    for index in range(200):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
+    deep_base = _git(source, "rev-parse", "main~150")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main",
+         _git(source, "rev-parse", "main"))
+    _git(source, "update-ref", "refs/remotes/origin/feature", feature_tip)
+
+    checkout = tmp_path / "deepen-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "3", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    # The named base, fetched as a RAW SHA: not a branch in the source,
+    # so the loop's branch-tips deepen cannot complete its chain.
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         f"+{deep_base}:refs/remotes/origin/base")
+    depth_before = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
+    assert depth_before == 3
+
+    script = Path(__file__).with_name("chart-lint-deepen.sh")
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.update({
+        "CI_COMMIT_BRANCH": "feature",
+        "CI_COMMIT_SHA": feature_tip,
+        "CHART_BASE_REF": "refs/remotes/origin/base",
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "60",
+    })
+    proc = subprocess.run(
+        ["bash", str(script)],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert proc.returncode == 1
+    assert "could not read this change's commit range within 60 commits" in (
+        proc.stdout + proc.stderr
+    )
+    depth_after = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
+    assert depth_after >= depth_before + 20, (
+        f"the loop deepened nothing before giving up: {depth_before} -> {depth_after}"
+    )

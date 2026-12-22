@@ -128,7 +128,7 @@ it. */ -}}
     (dict "name" "DATAPREP_CHUNK_SIZE_MD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSizeMd "default" "500")))
     (dict "name" "CONTEXTUAL_RETRIEVAL_PROMPT" "value" ($opeaDataprep.contextualRetrievalPrompt | default "" | toString))
     (dict "name" "OKF_KICK_429_COOLDOWN_MS" "value" "15000")
-    (dict "name" "VLLM_ENDPOINT" "value" "")
+    (dict "name" "VLLM_ENDPOINT" "value" ($okfServer.vllmEndpoint | default "" | toString))
     (dict "name" "VLLM_MODEL_ID" "value" "")
     (dict "name" "TEI_EMBED_HOST" "value" $embeddingEndpoint)
     (dict "name" "MODEL_DETECT_TTL" "value" "60")

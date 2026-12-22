@@ -840,8 +840,8 @@ dependencyGraph:
 #   volumeMounts: optional container volumeMounts (subPath supported)
 #   initContainers: optional PodSpec initContainers entries (rendered
 #     verbatim; #3102's frontend branding copier is the in-chart user —
-#     the pod-level securityContext already covers every container in
-#     the pod)
+#     set the container-level securityContext yourself: the pod-level
+#     block is seccomp-only and does NOT reach init containers)
 #   probes: readiness/liveness/startup probe definitions
 #   progressDeadlineSeconds: OPTIONAL per-service override of
 #     global.progressDeadlineSeconds (the Deployment's progress window).

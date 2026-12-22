@@ -68,7 +68,7 @@ description: |
       runbook #3100 (the operational sequence), and
       .claude/rules/K8s-WORKFLOW.md (the full contract incl. updates).
 type: application
-version: 0.1.1
+version: 0.1.2
 # `appVersion` snapshots the umbrella chart version this chart was born
 # alongside, frozen since (the genieai-assets convention — unlike the
 # umbrella, which mirrors its own version). Deployed image tags come from

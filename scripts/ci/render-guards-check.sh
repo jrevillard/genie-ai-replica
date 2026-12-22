@@ -1788,7 +1788,12 @@ expect_render_contains_all "frontend branding with an explicit image" \
 # substring check waved through while every branded pod failed at init
 # (the global-3 find on #3102). sh -n parses without running.
 branding_render="$(mktemp)"
-helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 > "${branding_render}" 2>&1
+if ! helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 > "${branding_render}" 2>/dev/null; then
+  echo "FAIL: the branding copier parse check — the branded RENDER itself failed:"
+  tail -3 "${branding_render}"
+  rm -f "${branding_render}" "${branding_render}.cmd"
+  fails=$((fails + 1))
+fi
 python3 - "${branding_render}" <<'PYX' > "${branding_render}.cmd" 2>/dev/null || true
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
@@ -1796,15 +1801,17 @@ dep = next(d for d in docs if d.get('kind') == 'Deployment' and d['metadata']['n
 init = next(c for c in dep['spec']['template']['spec']['initContainers'] if c['name'] == 'apply-frontend-branding')
 print(init['command'][2])
 PYX
-if [ -s "${branding_render}.cmd" ] && sh -n "${branding_render}.cmd" 2>/dev/null; then
-  echo "PASS: the branding copier's rendered command parses under sh"
-else
-  echo "FAIL: the branding copier's rendered command does not parse under sh (a branded pod would die at init):"
-  head -c 200 "${branding_render}.cmd" 2>/dev/null || echo "(command not extractable from the render)"
-  echo
-  fails=$((fails + 1))
+if [ -f "${branding_render}" ]; then
+  if [ -s "${branding_render}.cmd" ] && sh -n "${branding_render}.cmd" 2>/dev/null; then
+    echo "PASS: the branding copier's rendered command parses under sh"
+  else
+    echo "FAIL: the branding copier's rendered command does not parse under sh (a branded pod would die at init):"
+    if [ -s "${branding_render}.cmd" ]; then head -c 200 "${branding_render}.cmd"; else echo "(command not extractable from the render)"; fi
+    echo
+    fails=$((fails + 1))
+  fi
+  rm -f "${branding_render}" "${branding_render}.cmd"
 fi
-rm -f "${branding_render}" "${branding_render}.cmd"
 render_capture $(valid_flags)
 branding_unset="${GUARD_OUTPUT}"
 if [[ "${branding_unset}" == *"apply-frontend-branding"* || "${branding_unset}" == *"frontend-branding"* || "${branding_unset}" == *"/app/dist/config"* ]]; then
@@ -1824,7 +1831,16 @@ fi
 checksum_dir="$(mktemp -d)"
 cp -R "$(dirname "${CHART}")/genieai-common" "$(dirname "${CHART}")/genieai-assets" "$(dirname "${CHART}")/genieai-umbrella" "${checksum_dir}/"
 rm "${checksum_dir}/genieai-assets/files/keycloak-themes.tgz"
-helm dependency update "${checksum_dir}/genieai-umbrella" >/dev/null 2>&1
+# Seed the copy's vendored tarballs from the checkout's own for the
+# gateway dep (helm dependency update here would fetch the OCI gateway
+# chart — network-dependent on an offline runner for a local gate) — and
+# RE-PACKAGE the mutated genieai-assets from its copied SOURCE: seeding
+# the checkout's assets tarball would smuggle the deleted theme back in
+# (the vendored tgz carries the files the template reads) and the guard
+# would not fire. helm package is local-only.
+mkdir -p "${checksum_dir}/genieai-umbrella/charts"
+cp "${CHART}"/charts/genieai-common-*.tgz "${CHART}"/charts/gateway-helm-*.tgz "${checksum_dir}/genieai-umbrella/charts/" 2>/dev/null || true
+helm package "${checksum_dir}/genieai-assets" -d "${checksum_dir}/genieai-umbrella/charts/" >/dev/null 2>&1
 checksum_out="$(helm template test "${checksum_dir}/genieai-umbrella" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) 2>&1)"
 checksum_rc=$?
 rm -rf "${checksum_dir}"

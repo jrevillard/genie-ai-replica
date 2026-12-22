@@ -235,8 +235,15 @@ carry an object the identity release now OWNS — helm's upgrade refuses
 the CREATE on ownership metadata (`meta.helm.sh/release-name must be
 set to ...`) and the reconcile freezes until the identity release is
 uninstalled or scaled back; the `resource-policy: keep` annotation
-suppresses only DELETES, not this. Uninstall `genieai-identity-assets`
-before rolling the umbrella back past it, then reinstall after. The overlay's
+suppresses only DELETES, not this. The remedy is TWO steps — uninstall
+`genieai-identity-assets` AND delete the kept ConfigMap
+(`kubectl -n genieai delete cm keycloak-theme`: `keep` makes the
+uninstall LEAVE the object, still carrying the identity release's
+ownership labels, and the rolled-back umbrella's CREATE refuses on
+them until it is gone) — and identity stays uninstalled until the
+umbrella moves FORWARD past the boundary again (the rolled-back chart
+renders the theme itself; reinstalling identity against it re-collides
+in the reverse direction). The overlay's
 label is bookkeeping and cannot break the rollback even when it still
 names the newer number — update it in the deploy repo for tidiness, but a
 chart rollback with a stale label is cosmetic, not broken.

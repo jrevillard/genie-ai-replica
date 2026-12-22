@@ -117,9 +117,13 @@ archive a branch-side commit had created and never merged.
 against the FETCH_HEAD, not against a branch's stale base. A cleanup branch
 must be rebased onto the current `main` before its candidate set is computed.
 
-The content is recoverable — `origin/feat/agentic-foundations/prd` still
-carries the deleted archive — but the point of the rule is that a cleanup
-must never depend on a branch ref surviving.
+The content is recoverable — every one of those 73 files is in `ee357fa2c`
+(the branch-side commit that deleted them), and the deleted
+`admin-logs-victorialogs` archive is in `cc4238fcc`/`d65fe8d33`, both
+reachable from `origin/feat/agentic-foundations/prd`. But the point of the
+rule is that a cleanup must never depend on a branch ref surviving: `git log
+--diff-filter=D -- <path>` is the recovery path, and it works for every file
+ever committed, on any branch.
 
 ## What NOT to Do
 

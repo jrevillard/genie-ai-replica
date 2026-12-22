@@ -36,6 +36,47 @@ uninstall `genieai-identity-assets` AND delete the kept ConfigMap
 identity stays uninstalled until the umbrella moves forward past the
 boundary again. Compose and Ansible deployments are unaffected.
 
+### The Keycloak server moves to 26.8.3 — the fix for CVE-2026-127227
+
+The upstream Keycloak image moves from `26.8.2` to `26.8.3`: 26.8.2
+completed an identity-provider broker login without binding the
+"flow finished" state to the user who completed it, so a remote attacker
+holding a valid brokered account could take over any local user — realm
+administrators included — without the victim's password or MFA (Red Hat
+Critical, CVSS 9.6). The genie realm configures no identity provider
+today, so the exposed path is not wired in the shipped deployment; the
+bump is still required, because any future IdP configuration would
+inherit the vulnerable server. 26.8.3 keeps the Java4Shell runtime fix
+(Red Hat OpenJDK 21.0.13.1, CVE-2026-114938) and additionally enforces
+the SAML OneTimeUse condition for brokered logins.
+
+**Compose.** The image tag changed (`26.8.2` → `26.8.3`), so the next
+`docker compose up -d` resolves and pulls the new tag — the `docker
+compose pull keycloak` step the 26.8.2 move required applied to THAT
+tag's republish history and does not apply here. (Upstream republishes
+26.8.x tags on rebuilds; if a host ever caches an older build of the
+pinned tag, a plain `docker compose pull keycloak` refreshes it.)
+
+**Kubernetes.** The server image rides the chart's `Keycloak` CR
+(`spec.image`), so the chart upgrade alone delivers the fix — the
+operator runs whatever image the CR names. Re-run the operator
+installer to keep the operator matched with the server version it
+manages (upstream tests that combination):
+
+```bash
+./scripts/install-prereqs.sh
+```
+
+then confirm the server picked up the new image:
+
+```bash
+kubectl -n genieai get statefulset keycloak -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+**Air-gapped operators:** mirror `quay.io/keycloak/keycloak:26.8.3`
+(and `quay.io/keycloak/keycloak-operator:26.8.3`) instead of the 26.8.2
+tags.
+
 ### A deployment upgraded onto the per-service ArangoDB users must add the *_ARANGO_PASSWORD keys
 
 `provision-service-users` (#2457, ADR-018 T15) creates one ArangoDB user per

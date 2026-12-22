@@ -26,7 +26,10 @@ re-signature binds it.
 - `build-candidate-v2.py` — the derivation (the only writer; its inputs
   are read-only): the remap chain = old id → the 11-24 ingestion ledger's
   doc name → the files collection's current file_id, asserted against the
-  living corpus dump. The builder refuses on any unresolved piece.
+  living corpus dump. The builder refuses on any unresolved piece. Its
+  raw-identity base was deleted with the initiative's working files (the
+  git history keeps it): the builder refuses to re-run without it — the
+  committed set below is the artifact of record.
 - `corpus-dump-2026-12-01.json`, `files-map-2026-12-01.json`,
   `ledger-11-24.json` — the remap's inputs, committed for reproducibility.
 - The contract test: `tests/rag-benchmarks/test_assessment_candidate_v2.py`

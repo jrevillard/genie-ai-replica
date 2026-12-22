@@ -7,7 +7,7 @@ route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: 'd1fc99714284305bb49adb695b5b2e4e72801c81'
 context:
-  - '{project-root}/_bmad-output/implementation-artifacts/epic-2-context.md'
+  - '{project-root}/_bmad-output/implementation-artifacts/epic-2-context.md' (deleted with the initiative's working files; the git history keeps it)
   - '{project-root}/_bmad-output/planning-artifacts/architecture/architecture-genie-ai-2026-11-16/ARCHITECTURE-SPINE.md'
 ---
 

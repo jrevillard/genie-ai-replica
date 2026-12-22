@@ -7,7 +7,7 @@ route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '268243f7718fbb2e8115059e4ea57e97ed10a994'
 context:
-  - '{project-root}/_bmad-output/implementation-artifacts/epic-2-context.md'
+  - '{project-root}/_bmad-output/implementation-artifacts/epic-2-context.md' (deleted with the initiative's working files; the git history keeps it)
 ---
 
 <frozen-after-approval reason="human-owned intent — the issue #1963 acceptance criteria, operator-authored (scope ruling: board note 132214)">

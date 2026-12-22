@@ -5,6 +5,12 @@
 **Companions consulted:** `.memlog.md`, `phases.md`
 **Method:** For each AD, construct two implementations that each obey **every** AD to the letter yet build incompatibly. A finding is genuine iff a unit obeying every AD could be paired with a second unit also obeying every AD and the pair would fail to interoperate at runtime, in CI, or under rollback.
 
+> **Provenance:** the spine this review judged
+> (`_bmad-output/architecture/architecture-genieai-2026-08-31/ARCHITECTURE-SPINE.md`),
+> its `.memlog.md` and the admin-logs spec's `phases.md` were deleted with the
+> initiative's working files — the git history keeps them. The findings below
+> quote them as they stood on 2026-08-31.
+
 ---
 
 ## TL;DR — Verdict

@@ -3103,7 +3103,7 @@ status: open
   evidence: Verified in review (B16+SR-O3, triage row 21): pre-diff callers got the same full row via the same handler; security traced it as documented steward intent ("a scope naming THIS repo" = editor's working set). If ops internals should not reach read-level editors, that is a product decision on the steward-class definition — operator's call, pre-existing surface.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-csr-w9-concept-tree-browse.md`
-  summary: the agent-context doc (epic-9-context.md) still says both author and parser edges are walkable; the approved W9 spec and the implementation narrowed the tree index to AUTHOR edges only — the compiled context doc needs the one-line amendment when next touched.
+  summary: the agent-context doc (epic-9-context.md — deleted with the initiative's working files; the git history keeps it) still says both author and parser edges are walkable; the approved W9 spec and the implementation narrowed the tree index to AUTHOR edges only — the compiled context doc needs the one-line amendment when next touched.
   evidence: the agent-context doc's "Technical Decisions" vs the approved spec's Design Notes (author edges 13-16k per large repo; raw parser edge collections reach 483k rows on Bali — the index must never join them). Fix edits an agent-context file, so it defers per the review rules. The context doc itself was deleted with the initiative's working files (git history keeps it), so this entry is carried against the approved spec, not against a file in the tree.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-csr-w9-concept-tree-browse.md`

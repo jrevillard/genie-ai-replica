@@ -13,7 +13,9 @@
 # now fingerprints the raw chunk_text layer). The anchor aggregates
 # reproduced the 11-24 reference exactly (delta-0.0 on every scored M-1
 # metric); M-4's bound moved to the re-derived 17000 ms by the operator's
-# 2026-12-01 signature (thresholds-draft-raw-2026-12-01.yaml); every other
+# 2026-12-01 signature (the operator's consolidated draft — the draft file
+# was deleted with the initiative's working files; the git history keeps it);
+# every other
 # bound is value-unchanged.
 #
 # The M-2 enforcement prose was restated on 2026-12-03 to name the

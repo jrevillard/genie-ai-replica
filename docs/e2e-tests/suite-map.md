@@ -23,7 +23,7 @@ Phase traceability survives the reorganization in two places:
 
 The rule for new work: **one spec, one place, one axis**. A new spec goes
 under its area's directory. A spec whose area is unclear becomes a
-follow-up issue with `status::backlog` (the worked precedent: a spec
+follow-up issue at the `Backlog` status (the worked precedent: a spec
 the CI pinned at the tree root until #1823 moved the pin with the
 file) —
 never a root-level file and never a revival of a phase directory. Feature
@@ -175,7 +175,7 @@ already enforce:
 When you move or add a spec: move it into its area directory, update this
 map's row, and let the validator suite tell you which pin lists followed.
 If the honest answer to "which area is this?" does not exist, do not invent
-a directory — file a follow-up issue with `status::backlog` and leave the
+a directory — file a follow-up issue at the `Backlog` status and leave the
 file where the axis currently least lies about it.
 
 ---

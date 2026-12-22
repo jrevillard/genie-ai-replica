@@ -154,21 +154,41 @@ else:
       - CHECK: empty issue_id
         FALSE:
           # Found — check status
+          #   GitLab: the state is the NATIVE STATUS (GraphQL only — the REST
+          #   issue endpoint carries no status, and ?status= is silently
+          #   ignored, so a REST read answers "no status" for every item).
+          #   The BMAD vocabulary is not the lifecycle's names, so the target
+          #   is mapped too — the SAME mapping as the NAMES table in
+          #   common/update-issue-status.yaml; keep the two in step.
+          #   GitHub: no native status there — the `status:<x>` label is it.
           - CHECK: platform eq "gitlab"
             TRUE:
-              - RUN: glab api "projects/{project_enc}/issues/{issue_id}" --hostname {host} | uv run --no-project python -c "
+              - RUN: glab api graphql --hostname {host} -f query='query { project(fullPath: "{project}") { workItems(iids: ["{issue_id}"]) { nodes { iid widgets { ... on WorkItemWidgetStatus { status { name } } } } } } }' | uv run --no-project python -c "
 import json, sys
-for l in json.load(sys.stdin)['labels']:
-    if l.startswith('status'):
-        print(l)
+for node in json.load(sys.stdin)['data']['project']['workItems']['nodes']:
+    for w in node.get('widgets') or []:
+        if 'status' in w:
+            print(w['status']['name'])
 "
                   STORE: current_status_label
+                  PLATFORM: gitlab
+              - RUN: uv run --no-project python -c "
+import sys
+NAMES = {'backlog': 'Backlog', 'ready-for-dev': 'Ready for dev',
+         'awaiting-operator': 'Awaiting operator', 'deferred': 'Deferred',
+         'optional': 'Optional', 'in-progress': 'In progress',
+         'review': 'In review', 'done': 'Done', 'closed': 'Won\'t do',
+         'wont-fix': 'Won\'t do', 'duplicate': 'Duplicate'}
+print(NAMES.get(sys.argv[1].strip().lower(), ''))
+" {mapped_status}
+                  STORE: target_status
                   PLATFORM: gitlab
               FALSE:
                 - RUN: gh api "repos/{project}/issues/{issue_id}" --hostname {host} --jq '[.labels[] | select(.name | startswith("status:")) | .name][0] // "none"'
                   STORE: current_status_label
                   PLATFORM: github
-          - CHECK: current_status_label eq "status{sep}{mapped_status}"
+                - SET: { variable: target_status, value: "status{sep}{mapped_status}" }
+          - CHECK: current_status_label eq "{target_status}"
             TRUE:
               # Already in sync
               - RUN: uv run --no-project python -c "
@@ -180,38 +200,37 @@ print(n)
             FALSE:
               # Status differs — update
               - SET: { variable: new_status, value: "{mapped_status}" }
-              - CHECK: mapped_status eq "done"
+              # A CLOSING status closes the work item (on GitLab the status IS
+              # the state): done, closed (Won't do), wont-fix and duplicate
+              # close it; the others leave the state alone.
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
                 TRUE:
                   - SET: { variable: close, value: "true" }
                 FALSE:
-                  - CHECK: mapped_status eq "closed"
+                  - CHECK: mapped_status matches "^(backlog|deferred|optional|awaiting-operator)$"
                     TRUE:
-                      - SET: { variable: close, value: "true" }
+                      - SET: { variable: close, value: "none" }
                     FALSE:
-                      - CHECK: mapped_status eq "backlog"
-                        TRUE:
-                          - SET: { variable: close, value: "none" }
-                        FALSE:
-                          - CHECK: mapped_status eq "deferred"
-                            TRUE:
-                              - SET: { variable: close, value: "none" }
-                            FALSE:
-                              - CHECK: mapped_status eq "optional"
-                                TRUE:
-                                  - SET: { variable: close, value: "none" }
-                                FALSE:
-                                  - CHECK: mapped_status eq "awaiting-operator"
-                                    TRUE:
-                                      - SET: { variable: close, value: "none" }
-                                    FALSE:
-                                      - SET: { variable: close, value: "false" }
+                      - SET: { variable: close, value: "false" }
               - INCLUDE: common/update-issue-status
-              - RUN: uv run --no-project python -c "
+              # The write reports what it did: a status that could not be
+              # written (a closed item that must keep its state) is SKIPPED,
+              # and it must not be counted as an update.
+              - CHECK: status_write_result contains "skipped"
+                TRUE:
+                  - RUN: uv run --no-project python -c "
+import sys
+n = int(sys.argv[1]) + 1
+print(n)
+" {sync_skipped}
+                    STORE: sync_skipped
+                FALSE:
+                  - RUN: uv run --no-project python -c "
 import sys
 n = int(sys.argv[1]) + 1
 print(n)
 " {sync_updated}
-                STORE: sync_updated
+                    STORE: sync_updated
         TRUE:
           # No issue found — create
           - SET: { variable: issue_id, value: "" }
@@ -246,14 +265,36 @@ else:
                       content: "**Sprint Key:** `{entry}`\n**Epic:** {epic_num}\n**PRD:** {prd_key}\n\n---\n\n{epic_body}"
                       mode: overwrite
           - SET: { variable: title, value: "{entry_title}" }
-          - SET: { variable: labels, value: "type{sep}{entry_type}\nstatus{sep}{mapped_status}\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_num}" }
+          # The state is NOT a label on GitLab (the native status carries it);
+          # on GitHub the `status:<x>` label is still the carrier.
+          - CHECK: platform eq "gitlab"
+            TRUE:
+              - SET: { variable: labels, value: "type{sep}{entry_type}\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_num}" }
+            FALSE:
+              - SET: { variable: labels, value: "type{sep}{entry_type}\nstatus{sep}{mapped_status}\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_num}" }
           - SET: { variable: description_file, value: "/tmp/issue-desc-{entry}.md" }
           - INCLUDE: common/create-issue
-          - CHECK: mapped_status eq "done"
+          # The new issue starts at Backlog; the status is set through the
+          # native status (GitLab) — and a closing status closes it.
+          - CHECK: platform eq "gitlab"
             TRUE:
+              - SET: { variable: new_status, value: "{mapped_status}" }
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
+                TRUE:
+                  - SET: { variable: close, value: "true" }
+                FALSE:
+                  - SET: { variable: close, value: "none" }
               - INCLUDE: common/update-issue-status
             FALSE:
-              - CHECK: mapped_status eq "closed"
+              # GitHub: the `status:<x>` label set at creation is the carrier
+              # there; the close still needs the explicit state call.
+              - SET: { variable: new_status, value: "{mapped_status}" }
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
+                TRUE:
+                  - SET: { variable: close, value: "true" }
+                FALSE:
+                  - SET: { variable: close, value: "none" }
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
                 TRUE:
                   - INCLUDE: common/update-issue-status
           - RUN: rm -f /tmp/issue-desc-{entry}.md

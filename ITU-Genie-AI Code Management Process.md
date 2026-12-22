@@ -172,7 +172,12 @@ Create or claim a GitLab issue and classify it with the project label axes:
 
 - `type::*` — `bug`, `enhancement`, `chore`, `task`
 - `area::*` — the component (`backend`, `frontend`, `okf`, `deploy`, …)
-- `status::*` — the lifecycle state (one at a time)
+- the work item's **native status** — the lifecycle state (`Backlog`,
+  `Ready for dev`, `In progress`, `In review`, `Done`, `Won't do`,
+  `Duplicate`, `Awaiting operator`, `Deferred`, `Optional`); one at a time.
+  It is a FIELD, not a label, and it doubles as the open/closed state. The
+  `status::*` labels are its retired predecessor — see
+  [`.claude/rules/ISSUE-LABELS.md`](.claude/rules/ISSUE-LABELS.md).
 
 ### 2. Create the branch
 

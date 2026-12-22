@@ -397,7 +397,7 @@ The Compose side reads some of these same variables as a REPLICA count
 
 ### Contextual Retrieval (ON by default)
 
-Per-chunk LLM document-context prefix → embedding, so chunks carry the document's subject. Labels run on the raw chunk. See `site/content/en/docs/rag-pipeline/contextual-retrieval.md` + `_bmad-output/implementation-artifacts/spec-contextual-retrieval.md`.
+Per-chunk LLM document-context prefix → embedding, so chunks carry the document's subject. Labels run on the raw chunk. See `site/content/en/docs/rag-pipeline/contextual-retrieval.md` + `_bmad-output/archived/opea-1.5-upgrade/implementation-artifacts/spec-contextual-retrieval.md`.
 
 Every variable below is emitted by `env.j2` with the value in the "Default" column, so a swarm `.env` states each one explicitly rather than inheriting it. `tests/config-validator` (AC8) fails the build if this table and `docker-compose.yaml` disagree.
 

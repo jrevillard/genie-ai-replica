@@ -493,7 +493,7 @@ snapshot (AC:5), the three homes of `RERANKER_TOP_N` / `RERANKING_STRATEGY`
 #   CHATQNA_CONTAINER, CHATQNA_SERVICE_NAME, VICTORIATRACES_SVC
 python3 capture_baseline.py --runs 3 --seed 42 \
   --gold tests/rag-benchmarks/eval/gold_dataset.json \
-  --out _bmad-output/implementation-artifacts/rag-baseline-v1.3.json \
+  --out _bmad-output/archived/opea-1.5-upgrade/implementation-artifacts/rag-baseline-v1.3.json \
   --stack <stack-name> \
   --stack-prefix <stack-prefix>_        # disambiguate on multi-stack nodes \
   --repo-root <repo checkout>                # for code/compose/env homes

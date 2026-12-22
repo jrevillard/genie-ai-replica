@@ -46,6 +46,7 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
     (dict "name" "NODE_ENV" "value" "production")
     (dict "name" "KEYCLOAK_PUBLIC_URL" "value" (index $dataKeycloak "publicUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_JWKS_URL" "value" (index $dataKeycloak "jwksUrl" | default "" | toString))
+    (dict "name" "KEYCLOAK_DISCOVERY_URL" "value" (index $dataKeycloak "discoveryUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_BROWSER_ISSUER" "value" (index $dataKeycloak "browserIssuer" | default "" | toString))
     (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (index $dataKeycloak "internalUrl" | default "" | toString))
     (dict "name" "NODE_TLS_REJECT_UNAUTHORIZED" "value" "1")

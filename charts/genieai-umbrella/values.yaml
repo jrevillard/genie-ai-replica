@@ -560,6 +560,12 @@ data:
     # makes the derived answer wrong.
     publicUrl: ""
     jwksUrl: ""
+    # Container-reachable OIDC DISCOVERY override (KEYCLOAK_DISCOVERY_URL):
+    # pins the HOST the discovery document is fetched from when the realm's
+    # pinned public origin is unreachable from inside the cluster (the
+    # shared verifier falls back to KEYCLOAK_URL). The document itself still
+    # publishes the realm's public issuer, so verification agrees.
+    discoveryUrl: ""
     browserIssuer: ""
     internalUrl: ""
     # Login/account/admin/email theme name, exported as KEYCLOAK_THEME.

@@ -33,6 +33,17 @@ moved too. Two derivations matter:
     unrelated bump on the other side launders an unbumped change here.
     The diff base (CI_MERGE_REQUEST_DIFF_BASE_SHA, set in every MR
     pipeline) pins the comparison to this change's own commits.
+    A push pipeline to the default branch has no diff base; its range is
+    the PUSH itself (CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed
+    batch, merge commits dropped by --no-merges; HEAD^1 when the
+    variable is absent, or when a complete checkout cannot prove the tip) — a
+    fork-point scan would read unrelated branches there, since every
+    branch's merge base with main is just an old commit of main
+    (#3125). A feature-branch pipeline keeps the fork-point scan — by
+    contract, not as a fallback for a missing variable: a branch's
+    parent is not named by CI, and the branch's whole outstanding range
+    is what the branch path judges; the pushed batch (the last push
+    only) would be strictly weaker there.
   * WHICH paths. The library chart charts/genieai-common renders INTO the
     umbrella's output, so a library-only fix changes what the umbrella
     installs while leaving the umbrella's version where it was — the
@@ -565,6 +576,79 @@ def is_shallow_root(sha):
     return resolved(sha) in shallow_roots()
 
 
+def is_default_branch_push():
+    """Whether this pipeline pushes the repository's default branch.
+
+    A push pipeline (no merge-request context — the caller has already
+    established that) whose commit branch IS the default branch. CI
+    names both facts; anything else (a local run, a tag pipeline, a
+    scheduled pipeline without the variables) keeps the derivations
+    below.
+    """
+    branch = os.environ.get("CI_COMMIT_BRANCH") or ""
+    return bool(branch) and branch == (os.environ.get("CI_DEFAULT_BRANCH") or "")
+
+
+def default_branch_push_base():
+    """The base of the pushed range on a default-branch pipeline.
+
+    The push itself names what changed — not a fork point scanned out of
+    unrelated branches (#3125): on main, every branch's merge base is
+    just an old commit of main's own line, and the scan then judges — or
+    refuses to judge — a range shaped by whichever branches happen to
+    exist at fetch time.
+
+    CI_COMMIT_BEFORE_SHA is the tip the branch carried before the push —
+    a commit on THIS line by definition — so a batch push judges every
+    commit it pushed, not only the newest. Returns OUT_OF_REACH when
+    that tip is named but cannot be PROVEN on this line and the checkout
+    is shallow: the commit is absent from the fetch, or the ancestry
+    proof is cut — a fetch bound, not a fact about the push, and the
+    job's deepen brings the tip in (the same answer the diff-base path
+    gives for an absent base). On a complete checkout, absence is a
+    fact: a force-push rewrote the history, and HEAD^1 stands in — the
+    first parent is on this line always, and the range then judges the
+    newest pushed commit. That substitution is NARROWER than the batch
+    the variable names (an older commit of a rewritten batch escapes
+    the pair), so it prints a warning naming the narrowed judgment; a
+    silent pass would be the laundering this gate exists to prevent.
+    The variable is absent (zeros) on a first push, a re-run, a
+    scheduled pipeline: HEAD^1 then judges that newest commit directly.
+    A root commit (no parent) returns None and the caller takes the
+    last resort.
+
+    A tip that IS HEAD (a re-pushed tip, nothing new) stays: the range
+    is empty by construction and the honest answer is that the push
+    carries no commits of its own.
+    """
+    rc, head = git("rev-parse", "HEAD")
+    if rc != 0 or not head:
+        return None
+    head = head.strip()
+    before = os.environ.get("CI_COMMIT_BEFORE_SHA") or ""
+    if before and before.strip("0"):
+        rc, resolved_before = git("rev-parse", "--verify", f"{before}^{{commit}}")
+        proven = rc == 0 and resolved_before and is_ancestor(resolved_before, head)
+        if proven:
+            return resolved_before
+        if is_shallow():
+            return OUT_OF_REACH
+        # The named tip exists and is provably off this line: the
+        # history was rewritten. HEAD^1 judges the newest pushed commit
+        # only — say the judgment was narrowed, never silently.
+        print(
+            f"warning: CI_COMMIT_BEFORE_SHA={before} is not on the pushed "
+            "line (a force-push rewrote the history); judging the newest "
+            "pushed commit only (HEAD^1) — an older commit of the "
+            "rewritten batch is NOT judged",
+            file=sys.stderr,
+        )
+    rc, first = git("rev-parse", "--verify", "HEAD^1")
+    if rc == 0 and first:
+        return first.strip()
+    return None
+
+
 def chart_commits():
     """The chart-touching commits of THIS change, newest first.
 
@@ -573,10 +657,11 @@ def chart_commits():
     unbumped change. The log is bounded where it can be, so the gate does
     not materialize the branch's whole chart history to read two SHAs.
 
-    Returns None when a range that IS this change (the diff-base range
-    or the merge-base range) was consulted and holds zero chart commits —
-    a definitive answer the caller must report as such, not a reason to
-    look at older history. Returns UNREADABLE when not even the last
+    Returns None when a range that IS this change (the pushed range on a
+    default-branch pipeline, the diff-base range, or the merge-base
+    range) was consulted and holds zero chart commits — a definitive
+    answer the caller must report as such, not a reason to look at
+    older history. Returns UNREADABLE when not even the last
     resort could be read: the gate knows it checked nothing. Returns
     OUT_OF_REACH when the range's bound lies beyond the fetched history:
     a deeper fetch resolves it, and the gate must not answer on a pair
@@ -666,7 +751,52 @@ def chart_commits():
         # print a branch-scoped verdict as if it validated this
         # change.
         return out.split("\n") if out else None
-    # No MR base: a branch pipeline. The comparison must still stay
+    # No MR base: a branch pipeline. On a push to the DEFAULT branch the
+    # branch pipeline's question answers itself — the push names the
+    # range, and the fork-point scan would read UNRELATED branches: on
+    # main, every other branch's merge base is an old commit of main's
+    # own line, so the scan's range (and its out-of-reach refusals) is
+    # shaped by whichever branches happen to exist at fetch time (#3125:
+    # a main pipeline failed OUT OF REACH on ~1000-commit-deep wave/*
+    # branches that had nothing to do with the push). The pushed range
+    # is CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed batch, merge
+    # commits dropped by --no-merges (HEAD^1 when the variable is absent
+    # or a complete checkout cannot prove the tip). An explicit CHART_BASE_REF
+    # (the job's own `*/prd` naming, or an operator's) still wins: the
+    # named base is authoritative, and the scan it replaces would answer
+    # the same question worse.
+    if is_default_branch_push() and not os.environ.get("CHART_BASE_REF"):
+        push_base = default_branch_push_base()
+        if push_base is OUT_OF_REACH:
+            return OUT_OF_REACH
+        if push_base:
+            # The range is the whole pushed batch: before..HEAD, with
+            # --no-merges dropping the merge commits. NOT a HEAD^2 walk —
+            # on a push pipeline HEAD can be any merge commit, including
+            # the "merge main INTO my branch, then push" shape whose
+            # second parent is the OLD main tip itself (below the bound):
+            # HEAD^2 would judge an empty range there and launder the
+            # batch's first-parent commits. before..HEAD excludes the old
+            # main line by the range bound's own construction, and for a
+            # merge-the-MR push it names exactly the merged branch's
+            # commits — the same pair the HEAD^2 walk gave.
+            if not range_is_certified(push_base, "HEAD"):
+                # The pushed range's head chain is cut above a cut the
+                # base's chain did not reach: the range's contents are
+                # not certifiable, and a deeper fetch carries the
+                # missing history in (the job's deepen loop).
+                return OUT_OF_REACH
+            rc, log = git(
+                "log", "--no-merges", "--format=%H",
+                f"{push_base}..HEAD", "--", *WATCHED,
+            )
+            if rc != 0:
+                return UNREADABLE
+            return log.split("\n") if log else None
+        # A root-commit push has no parent to measure against: the
+        # derivations below (the fork-point scan, then the last resort)
+        # decide.
+    # A feature-branch pipeline. The comparison must still stay
     # inside THIS branch's commits. HEAD's history on a DIVERGED branch
     # carries the shared base's commits too, and "the last two
     # chart-touching commits of HEAD" can then be one branch commit and
@@ -741,10 +871,11 @@ def main():
         print(
             "OUT OF REACH: this change's commit range starts beyond the "
             "fetched history — the gate checked nothing.\n"
-            "  The range starts at the branch's fork point (a branch "
-            "pipeline) or the merge request's diff base (a merge-request "
-            "pipeline), and the fetched history stops before it: the "
-            "checkout is shallow and the fork point / diff base sits "
+            "  The range starts at the pushed range's bound (a "
+            "default-branch pipeline), the branch's fork point (a "
+            "feature-branch pipeline) or the merge request's diff base "
+            "(a merge-request pipeline), and the fetched history stops "
+            "before it: the checkout is shallow and that bound sits "
             "deeper than the fetch reached.\n"
             "  A gate that answers anyway judges a pair this change never "
             "made — the last two chart commits of HEAD, or a range "

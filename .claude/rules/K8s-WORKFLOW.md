@@ -113,8 +113,10 @@ OUTSIDE the watched paths and need no bump.
 
 The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job),
 run once per release against each chart's own watched paths: it reads the
-change's OWN commit range — the merge request's diff base, or the branch's
-fork point — and fails when the content moved without the version moving.
+change's OWN commit range — the pushed range on a default-branch
+pipeline (`CI_COMMIT_BEFORE_SHA`..HEAD), the merge request's diff base,
+or the branch's fork point — and fails when the content moved without
+the version moving.
 It runs in CI, so a missed bump is caught by the pipeline — but it is
 cheaper not to trip it.
 
@@ -127,8 +129,11 @@ Three answers, and the third one is not a failure:
 | 3 | the range's bound lies beyond the fetched history | the job deepens and asks again |
 
 The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
-absolute ceiling on the commits of history the checkout holds, not a
-number of commits to add. When the bound is out of reach past it, the
+absolute ceiling on the depth of the JUDGED chain (the counter measures
+HEAD's first-parent chain; the other chains a round deepens — a
+merge-request's source branch below the merge result — are not part of
+the measurement), not a number of commits to add. When the bound is out
+of reach past it, the
 job fails naming the knob — and says plainly that a bound which does
 not lie on this change's line is not a depth problem at all.
 

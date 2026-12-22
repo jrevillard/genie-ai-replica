@@ -3176,7 +3176,7 @@ status: open
   summary: sprint-status.yaml generated/last_updated use US MM-DD-YYYY while the artifact set otherwise uses ISO dates.
   evidence: global review round 1, spot-verified; pre-existing template convention.
 - source_spec: `_bmad-output/implementation-artifacts/stories/3-3-rehearsed-rollback-and-rollout-record-v08.md`
-  summary: The admin-logs-victorialogs artifacts never reached main — the branch archived them (cc4238fcc) and the branch's cleanup commit then deleted that archive as "prd-only" against a stale origin/main. Under POST-PRD-ARCHIVAL's delete-not-archive rule there is nothing to cherry-pick: the content lives in the git history (origin/feat/agentic-foundations/prd carries cc4238fcc and d65fe8d33) and no permanent surface names the files, so the working-tree copy is intentionally absent.
+  summary: The admin-logs-victorialogs artifacts never reached main — the branch archived them (cc4238fcc) and the branch's cleanup commit then deleted that archive as "prd-only" against a stale origin/main. Under the post-initiative cleanup's delete-not-archive rule there is nothing to cherry-pick: the content lives in the git history (origin/feat/agentic-foundations/prd carries cc4238fcc and d65fe8d33) and no permanent surface names the files, so the working-tree copy is intentionally absent.
   evidence: global review round 1; resolved 2026-12-22 by the delete-not-archive cleanup — the remedy is now "read the history", not "restore the tree".
 - source_spec: `_bmad-output/implementation-artifacts/stories/4-1-evaluation-harness-one-runway.md`
   summary: tests/rag-benchmarks/CLAUDE.md's Layout tree predates the story-4.1 protocol/ package and its five test files.

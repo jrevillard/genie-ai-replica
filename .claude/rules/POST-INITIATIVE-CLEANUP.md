@@ -1,6 +1,6 @@
-# Post-PRD Initiative Cleanup (stub)
+# Post-Initiative Cleanup (stub)
 
-Full procedure: `docs/post-prd-archival.md` — what is deleted when a completed
+Full procedure: `docs/post-initiative-cleanup.md` — what is deleted when a completed
 BMAD initiative is cleaned up before the next one starts.
 
 **The rule: DELETE, do not archive.** The repository's git history IS the
@@ -50,5 +50,5 @@ are the BMAD-root files ABSENT from `origin/main` ("prd-only"), so files
 
 **Branch-local cleanup (the not-yet-merged initiative):** the same deletion,
 run ON THE BRANCH before the merge — so the merge lands none of them. Full
-mechanics: `docs/post-prd-archival.md` § *The not-yet-merged initiative:
+mechanics: `docs/post-initiative-cleanup.md` § *The not-yet-merged initiative:
 branch-local cleanup*.

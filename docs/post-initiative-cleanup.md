@@ -1,8 +1,8 @@
-# Post-PRD Initiative Cleanup
+# Post-Initiative Cleanup
 
-When a PRD initiative is completed (all epics implemented, sprints closed) and a
-new PRD initiative begins in the same project, clean the completed initiative's
-working files before starting the new one.
+When an initiative is completed (all epics implemented, sprints closed) and a
+new one begins in the same project, clean the completed initiative's working
+files before starting the new one.
 
 ## The rule: delete, do not archive
 

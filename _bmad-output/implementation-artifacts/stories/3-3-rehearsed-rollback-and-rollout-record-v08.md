@@ -124,7 +124,7 @@ context:
 - R1-4 (living PRD OQ-3 still open while D01 acted) — real, nit, pre-existing — defer.
 - R1-5 (sprint-status.yaml project_key: NOKEY template placeholder) — real, nit, pre-existing (line predates this diff) — defer.
 - R1-6 (sprint-status.yaml MM-DD-YYYY dates vs ISO everywhere else) — real, nit, pre-existing — defer.
-- R1-7 (admin-logs archival commit cc4238fcc landed on the feature branch, violating POST-PRD-ARCHIVAL's "archive on main") — real, nit, pre-existing history — defer; operator/orchestrator remedy (cherry-pick to main), surfaced in the worker report.
+- R1-7 (admin-logs archival commit cc4238fcc landed on the feature branch, violating the post-initiative cleanup's "archive on main") — real, nit, pre-existing history — defer; operator/orchestrator remedy (cherry-pick to main), surfaced in the worker report.
 
 - R2 (global round 2, /code-review medium on the MR !1023 diff — the correctly-targeted round): 8 findings on the runbook/record, all verified real against the files.
 - R2-1 (runbook:467 cleanup deletes svc/v08-rehearsal-agent but Phase 2 creates v08-rehearsal-agent-hl) — verified real (grep: 174 vs 467) — important — patch (the -hl name).

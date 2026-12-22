@@ -10,10 +10,9 @@ created: '2026-11-16'
 updated: '2026-12-02'
 binds: [FG-1, FG-2, FG-3, FG-4, FG-5, SC-01]
 sources:
-  - _bmad-output/planning-artifacts/prds/prd-genie-ai-2026-11-16/prd.md
-  - _bmad-output/planning-artifacts/prds/prd-genie-ai-2026-11-16/addendum.md
   - _bmad-output/planning-artifacts/research/technical-opea-free-agentic-document-qa-architectu-2026-11-16/research.md
   - 'GitLab issue #1729 (framing)'
+  - 'the initiative PRD and its addendum (deleted with the initiative working files; the git history keeps them)'
 companions: []
 ---
 

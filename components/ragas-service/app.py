@@ -16,7 +16,8 @@ silently open).
 
 Models are NOT indexed to any specific model (David 2026-10-17) — the
 RAGAS_JUDGE_* / RAGAS_EMBED_* env vars point at the deployment's chosen
-endpoints; capability minimums live in the spec's model-requirements.md.
+endpoints; capability minimums live in the spec's model-requirements.md
+(_bmad-output/specs/spec-okf-frontier-model-routing/model-requirements.md).
 """
 
 from __future__ import annotations

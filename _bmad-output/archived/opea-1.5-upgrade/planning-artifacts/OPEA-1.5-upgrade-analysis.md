@@ -163,7 +163,7 @@ Greenfield (no LangGraph code exists). New `genie-ai-overlay/workflows/` microse
 
 ## 7. Team evaluation — considerations addressed
 
-The team's `considerations_for_discussion_opea_1_5_for_agentic_enablement.md` raised 4 concerns about adopting OPEA's `comps/agent`. **All 4 are valid and well-cited — and all 4 are moot under this decision, because we are NOT adopting OPEA's agent.** They further validate the "own the agentic logic" call, and surface one refinement (build on LangChain Deep Agents).
+The team's the team's considerations doc raised 4 concerns about adopting OPEA's `comps/agent`. **All 4 are valid and well-cited — and all 4 are moot under this decision, because we are NOT adopting OPEA's agent.** They further validate the "own the agentic logic" call, and surface one refinement (build on LangChain Deep Agents).
 
 | # | Consideration (from the file) | How this decision addresses it |
 |---|---|---|

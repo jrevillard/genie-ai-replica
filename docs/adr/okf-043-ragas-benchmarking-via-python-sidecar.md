@@ -48,7 +48,7 @@ Two hard facts shape the decision:
    Driving chatqna over HTTP (Jerome's dump-tuples path, VT trace harvest) is explicitly
    out of scope for v1 — the CLI harness owns full-stack fidelity, and the xlsx interop
    bridges Lab suites to it.
-3. **Compatibility contract** (see the spec companion `xlsx-compat-formats.md`): suite
+3. **Compatibility contract** (see `docs/superpowers/specs/2026-12-03-suite-xlsx-import-export-design.md`): suite
    export emits his input format (sheet `Test Dataset`, header row 1, positional
    id/difficulty/query/answer/passages/source, `new-N` id joins, blank-line passages,
    `N/A` = out-of-scope) so it feeds `xlsx_to_gold.py` unmodified; results export uses his

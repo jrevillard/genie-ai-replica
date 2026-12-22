@@ -7,7 +7,9 @@ run_ragas_eval.py: LangchainLLMWrapper/LangchainEmbeddingsWrapper over an
 OpenAI-compatible client pointed at the deployment's local endpoints
 (RAGAS_JUDGE_* / RAGAS_EMBED_*). NO feature is indexed on a specific
 model (David 2026-10-17) — the minimums live in the spec's
-model-requirements.md companion; these env vars only say WHERE.
+model-requirements.md companion
+(_bmad-output/specs/spec-okf-frontier-model-routing/model-requirements.md);
+these env vars only say WHERE.
 
 The fanout ChatOpenAI reproduces his _FanoutChatOpenAI behavior: some
 local judge chains reject n>1 (and langchain-openai silently collapses
@@ -72,7 +74,8 @@ except ImportError:
 os.environ.setdefault("RAGAS_DO_NOT_TRACK", "true")
 
 # --------------------------------------------------------------------------
-# Config (env — compose supplies deployment defaults; see stack.md)
+# Config (env — compose supplies deployment defaults; see the sidecar's stack
+# in docs/adr/okf-043-ragas-benchmarking-via-python-sidecar.md)
 # --------------------------------------------------------------------------
 
 

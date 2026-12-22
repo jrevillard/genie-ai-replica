@@ -18,20 +18,21 @@ Hard rules:
 - **Keep-set = a permanent surface names the file.** An ADR, a `docs/baselines/`
   checklist, a CI `changes:` entry, a LIVE test that reads the artifact as
   input data (those directories are test fixtures, not scratch), a committed
-  deck or its source links, a code comment carrying a `See <path>` pointer —
-  and a reference by BARE FILENAME counts too (a code comment saying "the
-  capability minimums live in the spec's `model-requirements.md`" names that
-  file even without the `_bmad-output/` prefix). Plus the explicit keepers:
-  `deferred-work.md` (its `source_spec:` pointers must stay actionable),
-  `planning-artifacts/research/` (shared), the completion plan, the
-  acceptance REPORT.
-- **The keep-set is CLOSED under reference.** A kept artifact's own links and
-  front-matter `sources:` keep their targets: if the ARCHITECTURE-SPINE
-  survives (an ADR cites it) its declared PRD survives with it.
+  deck or its source links, a code comment carrying a `See <path>` pointer.
+  Plus the explicit keepers: `deferred-work.md` (its `source_spec:` pointers
+  must stay actionable), `planning-artifacts/research/` (shared), the
+  completion plan, the acceptance REPORT.
 - **Never let an index keep anything**: `sprint-status.yaml`, `epics.md`,
-  memlogs, inventory lists are state, not evidence.
-- **Repairs ship in the same MR**: repoint every permanent surface whose
-  target was deleted; prune a CI `changes:` entry naming a deleted directory.
+  memlogs, inventory lists are state, not evidence — their references may
+  dangle.
+- **Repairs ship in the same MR, and they repair the REFERENCE, not the
+  tree.** A reference whose target was deleted is fixed IN THE FILE THAT
+  CARRIES IT — never by restoring the target. Repoint it at a live file with
+  the same content; drop it when the text already states the content; or,
+  when the deleted file IS the evidence, name the history in prose ("deleted
+  with the initiative's working files; the git history keeps it"). A kept
+  artifact whose own link points at a deleted file does NOT pull that file
+  back — it gets its pointer repaired.
 - **Never repoint a WRITE target at a locked artifact.** A documented
   `--out` path must not point at a committed reference artifact — the command
   would overwrite the baseline it is supposed to compare against.

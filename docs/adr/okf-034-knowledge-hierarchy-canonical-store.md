@@ -9,7 +9,7 @@
 The 2026-08-13 label-onboarding design review surfaced a cross-cutting hazard: the system has **two label stores** and they are not consistent.
 
 - **`service-categories`** (the Knowledge Hierarchy) — read by the dataprep labeler at ingest time via `_fetch_all_labels` (`GET /api/service-categories/categories`, genieai_dataprep_arangodb.py:355-396). This is the set chunks are labeled against.
-- **the document-repository `labels` collection** (`labelController`) — a separate store that Story 7.3's AC (epics.md) requires hierarchy/label edits to write to ("via the EXISTING service-category CRUD + labelService").
+- **the document-repository `labels` collection** (`labelController`) — a separate store that Story 7.3's AC requires hierarchy/label edits to write to ("via the EXISTING service-category CRUD + labelService").
 
 The labeler reads only `service-categories`; if Label Onboarding (Epic 9) or the producer (Story 7.3) writes only one store, the other drifts — chunks get labeled against a taxonomy that does not match the admin-edited hierarchy, and the `new_labels` WARN fires on labels a steward already "added". The 2026-08-13 design workflow flagged this as ADR-worthy and **blocking** Story 9.2/9.4 + Story 7.3.
 
@@ -43,4 +43,4 @@ Basis: [label-onboarding-design-2026-08-13 §2.5/§4](../../_bmad-output/plannin
 
 ## References
 
-[label-onboarding-design-2026-08-13 §2.5/§4](../../_bmad-output/planning-artifacts/label-onboarding-design-2026-08-13.md); [ADR-okf-033](okf-033-label-onboarding.md); epics.md Story 7.3; `genieai_dataprep_arangodb.py:355-396`.
+[label-onboarding-design-2026-08-13 §2.5/§4](../../_bmad-output/planning-artifacts/label-onboarding-design-2026-08-13.md); [ADR-okf-033](okf-033-label-onboarding.md); `genieai_dataprep_arangodb.py:355-396`.

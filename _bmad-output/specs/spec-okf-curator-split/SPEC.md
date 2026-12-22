@@ -1,13 +1,10 @@
 ---
 id: SPEC-okf-curator-split
-companions:
-  - implementation-grounding.md
-sources:
-  - ../../implementation-artifacts/csr-w7-concept-ceiling-story.md
-  - ../../planning-artifacts/workplans/workplan-okf-2026-11-05.md
+companions: []
+sources: []
 ---
 
-> **Canonical contract.** This SPEC and `implementation-grounding.md` are the complete, preservation-validated contract for what to build, test, and validate. Source documents in frontmatter are traceability only.
+> **Canonical contract.** This SPEC is the complete, preservation-validated contract for what to build, test, and validate. The grounding companion and the source documents it was drafted with were deleted with the initiative's working files (the git history keeps them).
 
 # Curator-initiated concept split (#1577)
 

@@ -37,17 +37,6 @@ A permanent surface is: an ADR, a `docs/baselines/` checklist, a CI `changes:`
 entry, a LIVE test that reads the artifact as input data, a committed deck or
 its source links, a code comment carrying a `See <path>` pointer.
 
-A reference counts whether it names the full path or only the **bare
-filename**: a code comment saying "the capability minimums live in the spec's
-`model-requirements.md`" names that file even without the `_bmad-output/`
-prefix. A scan that matches only full paths misses those and deletes a file
-the code points at.
-
-The keep-set is also **closed under reference**: a kept artifact's own links
-and front-matter `sources:` keep their targets. If the ARCHITECTURE-SPINE
-survives (an ADR cites it), the PRD it declares as a source survives with it —
-otherwise the surviving spine points at nothing.
-
 Plus these explicit keepers:
 
 | Keeper                         | Why                                                                   |
@@ -71,11 +60,24 @@ And these explicit non-keepers — an index is state, not evidence:
      `docs/superpowers/`. For a LANDED initiative every one of them is a
      candidate — the keep-set decides.
    - Compute the keep-set (above) and delete the rest.
-   - Repoint every permanent surface whose target was deleted, in the same
-     commit. A repoint must never aim a **write** target at a locked
-     artifact: a documented `--out` path that lands on a committed
-     reference baseline would overwrite the thing it compares against —
-     point it at a versioned path instead.
+   - **Repair every reference whose target was deleted, in the same commit.**
+     A reference is repaired IN THE FILE THAT CARRIES IT — never by
+     restoring the target. Three repairs, in order of preference:
+     - **repoint** it at a live file that carries the same content (a
+       surviving companion, a successor spec, the ADR that states the
+       decision);
+     - **drop** the pointer when the referring text already states the
+       content without it (a code comment that spells out the rule it
+       points at needs no path);
+     - **name the history** when the deleted file is the evidence the
+       reference is about: say so in prose and point at the git history,
+       which keeps it. "the design addendum (deleted with the
+       initiative's working files; the git history keeps it)" is a repaired
+       reference; a dangling path is not.
+   - A repoint must never aim a **write** target at a locked artifact: a
+     documented `--out` path that lands on a committed reference baseline
+     would overwrite the thing it compares against — point it at a versioned
+     path instead.
    - Prune any CI `changes:` entry naming a deleted directory.
 3. **In the new initiative worktree**: name files with standard BMAD names
    (`prd.md`, `architecture.md`, `epics.md`) since the active directories are
@@ -110,8 +112,8 @@ branch over `feat/agentic-foundations/prd`):
    list of a campaign's artifacts) are not evidence — their references may
    dangle; they are state, not product docs. (The completion plan of rule 2
    is kept as a ledger the checklist cites, not as evidence.)
-4. **Repairs ship in the same MR**: a permanent file whose link target is
-   deleted is repointed in the same commit (the deck's archify link now
+4. **Repairs ship in the same MR**: every reference whose target was deleted
+   is repaired in the file that carries it (the deck's archify link now
    points at the committed asset under
    `docs/presentations/agentic-migration/src/assets/archify/`); when a run
    deletes a directory that a CI `changes:` entry names, that entry is

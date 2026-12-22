@@ -228,7 +228,7 @@ card is operable while the system serves traffic (TTL ≤30s means live effect).
 
 ## References
 
-PRD FR-24/FR-35 (amended 2026-09-10), new FR-44; epics.md Epic 1 (Story 1.1
+PRD FR-24/FR-35 (amended 2026-09-10), new FR-44; Epic 1 (Story 1.1
 amendment, new Story 1.7), Epic 10 (new Story 10.7); [ADR-okf-012](okf-012-multi-graph-grounding.md),
 [ADR-okf-024](okf-024-graph-selection-router.md), [ADR-okf-025](okf-025-authz-resolver.md),
 [ADR-okf-027](okf-027-cross-graph-rrf.md), [ADR-okf-035](okf-035-bundle-manifest-and-author-graph.md);

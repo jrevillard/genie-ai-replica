@@ -1,10 +1,9 @@
 'use strict';
 
-// Story 1.1 — the BFF's chatqna payload shape for every I/O Matrix scenario
-// (spec: spec-1-1-retriever-multigraph-fanout-rrf.md). Pins the carrier
-// construction rules: the server's `engaged` flag gates everything, GRAPH is
-// prepended ONLY in hybrid mode, okf_only passes exclude_legacy, and legacy
-// mode adds NOTHING (byte-identical payload).
+// Story 1.1 — the BFF's chatqna payload shape for every I/O Matrix scenario.
+// Pins the carrier construction rules: the server's `engaged` flag gates
+// everything, GRAPH is prepended ONLY in hybrid mode, okf_only passes
+// exclude_legacy, and legacy mode adds NOTHING (byte-identical payload).
 
 require('./setup-env');
 

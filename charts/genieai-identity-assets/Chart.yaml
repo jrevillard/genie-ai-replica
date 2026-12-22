@@ -57,7 +57,8 @@ description: |
       (cleanly: the object is the umbrella's own). THEN this release
       installs and creates the ConfigMap fresh. The template carries
       `helm.sh/resource-policy: keep`, so even an out-of-order path
-      (identity installed while the umbrella still owns the object,
+      (identity installed while the umbrella still NAMES the object in
+      its stored release manifest,
       then the umbrella upgrade) skips the prune instead of deleting
       another release's object — helm's delete path checks ONLY that
       annotation, never the ownership labels. In the window between
@@ -69,7 +70,13 @@ description: |
       converge on its own — the umbrella upgrade would prune the
       fresh object (no ownership check on helm's delete path) and,
       with no driftDetection on the venue, nothing recreates it; the
-      keep annotation is what makes that order survivable too.
+      keep annotation is what makes that order survivable too. (An
+      identity install while the umbrella STILL NAMES the object in
+      its stored release manifest — as opposed to the live cluster —
+      is exactly this case: helm refused the INSTALL itself while the
+      umbrella owned the live object, so reaching this state requires
+      the manual delete; the keep annotation is what stops the next
+      umbrella upgrade from undoing it.)
 type: application
 version: 0.1.1
 # `appVersion` snapshots the umbrella chart version this chart was born

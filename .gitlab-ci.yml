@@ -6172,9 +6172,12 @@ chart:lint:
       PY
     # The frontend branding surface (#3102): one render with the knob SET
     # asserts the pod gains the branding initContainer, its guard, the
-    # emptyDir and the /app/dist/config mount; the DEFAULT render (the
-    # full-flags one above) must carry NONE of it — the default
-    # deployment stays byte-identical to the pre-#3102 one.
+    # emptyDir and the /app/dist/config mount. The DEFAULT-render half of
+    # the contract (no branding plumbing at all) is asserted AFTER the
+    # full-flags render below — this block must only read files it (or an
+    # earlier step) has already produced: a fresh CI container has no
+    # /tmp leftovers, and a read-before-produce here was a red job on
+    # every run (the f=1 fix-review finding).
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set services.frontend.branding.image=registry.example/genie-branding:v1
@@ -6195,10 +6198,7 @@ chart:lint:
       assert len(mounts) == 1, 'frontend container lacks the /app/dist/config branding mount'
       vols = [v for v in pod.get('volumes', []) if v['name'] == 'frontend-branding']
       assert len(vols) == 1 and 'emptyDir' in vols[0], 'frontend-branding emptyDir missing'
-      default = [d for d in yaml.safe_load_all(open('/tmp/rendered-full.yaml')) if d]
-      dep0 = next(d for d in default if d.get('kind') == 'Deployment' and d['metadata']['name'].endswith('-frontend'))
-      assert 'apply-frontend-branding' not in yaml.safe_dump(dep0), 'the DEFAULT render must carry no branding initContainer'
-      print('frontend branding: set renders copier+mount+volume, default renders none')
+      print('frontend branding: the branded render carries copier+guard+mount+volume')
       PY
     # The render-time guards, EXERCISED. `helm lint --strict` downgrades
     # every `fail()` to an INFO line and still exits 0 (helm 3.16.3
@@ -6263,6 +6263,23 @@ chart:lint:
       --set agent.webSearch.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-full.yaml
+    # The DEFAULT-render half of the branding contract (#3102), placed
+    # here because it reads THIS render: no branding plumbing at all may
+    # appear — not the initContainer, not the volume, not the mount —
+    # so the default deployment stays byte-identical to the pre-#3102
+    # one (the render-guards harness asserts the same absence).
+    - |
+      python3 - <<'PY'
+      import sys, yaml
+
+      docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-full.yaml')) if d]
+      dep = next(d for d in docs if d.get('kind') == 'Deployment' and d['metadata']['name'].endswith('-frontend'))
+      dump = yaml.safe_dump(dep)
+      assert 'apply-frontend-branding' not in dump, 'the DEFAULT render carries the branding initContainer'
+      assert 'frontend-branding' not in dump, 'the DEFAULT render carries the branding volume/mount'
+      assert '/app/dist/config' not in dump, 'the DEFAULT render mounts over the baked config'
+      print('frontend branding: the default render carries no branding plumbing')
+      PY
     # Production topology render. The GPU node host is the SAME in every
     # CI render (https://gpu.ci-render.local:444 — see
     # charts/ci/README.md): this job's prod render and chart:crd-validate's

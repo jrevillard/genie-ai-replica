@@ -1787,8 +1787,8 @@ fi
 # analog). Two renders, one assertion each: a surface that appears
 # unbidden (or fails to appear when summoned) ships broken branding.
 branding_unset="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) 2>&1)"
-if [[ "${branding_unset}" == *"apply-frontend-branding"* ]]; then
-  echo "FAIL: frontend branding with the default (empty) image — the branding initContainer rendered UNBIDDEN; the default deployment is no longer byte-identical to the pre-#3102 one"
+if [[ "${branding_unset}" == *"apply-frontend-branding"* || "${branding_unset}" == *"frontend-branding"* || "${branding_unset}" == *"/app/dist/config"* ]]; then
+  echo "FAIL: frontend branding with the default (empty) image — branding plumbing (initContainer, volume/mount or a /app/dist/config mount) rendered UNBIDDEN; the default deployment is no longer byte-identical to the pre-#3102 one"
   fails=$((fails + 1))
 else
   echo "PASS: frontend branding with the default (empty) image — no branding plumbing renders"

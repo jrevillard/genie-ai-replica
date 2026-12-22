@@ -36,7 +36,7 @@ ENV TIKTOKEN_CACHE_DIR=/app/tiktoken_cache
 # silently breaks if tiktoken's source URL or verification moves — then the
 # runtime deletes the stale file and re-fetches without a timeout).
 RUN mkdir -p /app/tiktoken_cache && \
-    python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); print('cl100k_base cached')"
+    python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base'); print('cl100k_base + o200k_base cached')"
 
 COPY app.py ragas_engine.py xlsx_io.py ./
 

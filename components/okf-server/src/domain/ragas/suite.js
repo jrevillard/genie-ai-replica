@@ -666,6 +666,9 @@ function createRagasSuite({
         throw markOwnAbortRetryable(e);
       }
       if (!resp.ok) {
+        // Release the connection — a thrown error abandons the body unread
+        // and Node holds the socket until GC.
+        await resp.body?.cancel();
         const err = new Error(`agent run API HTTP ${resp.status}`);
         err.status = resp.status;
         err.retryable = resp.status === 429 || resp.status >= 500;
@@ -3995,21 +3998,18 @@ function createRagasSuite({
         // pipeline's grounding verdict says the documents support the answer
         // (the badge the citizen saw) and the related documents came back —
         // while the judge says the claims drift. That disagreement is a JUDGE
-        // finding, not a prompt defect. Two evidence shapes, one guard: on
-        // serve rows the evidence is the verdict (self_confidence is null —
-        // the agent seam carries no such number); on whatif rows it was the
-        // replayed leg's self-grade (which the current replay rows do not
-        // record — that arm is inert today on both modes, kept for a row
-        // source that reports a self-grade again).
-        const selfHigh =
-          typeof r.self_confidence === 'number' && r.self_confidence === r.self_confidence && r.self_confidence >= 0.8;
-        const servedGrounded = r.is_grounded === true && Number(r.related_documents || 0) > 0;
-        if (faithPassed || (serveMode ? servedGrounded : selfHigh && servedGrounded)) {
+        // finding, not a prompt defect. On serve rows the evidence is the
+        // verdict (the agent seam carries no confidence number); on whatif
+        // rows the replayed leg records neither a self-grade nor a verdict,
+        // so only a passing faithfulness licenses the judge stage there.
+        // The replayed leg records neither a verdict nor a self-grade, so
+        // the served-verdict arm exists on serve rows only.
+        const groundedOnServe = serveMode && r.is_grounded === true && Number(r.related_documents || 0) > 0;
+        if (faithPassed || groundedOnServe) {
           stage = 'judge';
           recommendation =
             'the answer IS grounded in the retrieved context (faithfulness ' +
             `${typeof m.faithfulness === 'number' ? m.faithfulness.toFixed(2) : 'n/a'}` +
-            (selfHigh ? `, served self-grade ${r.self_confidence.toFixed(2)}` : '') +
             ') — the gap is judge claim-matching, not a prompt defect. ' +
             // The second-judge verdict is COMPUTED from the sibling re-score
             // (same answers, different judge), never asserted. It used to be
@@ -4438,14 +4438,23 @@ function createRagasSuite({
         loosen: ['context_recall', 'factual_correctness'],
         tighten: ['noise_sensitivity', 'context_precision']
       };
-      out.push(
-        isWhatif
+      // The two modes share the entry's spine (id/rows/targets/verify) and
+      // differ in the five mode fields — spread, not two literals: the next
+      // edit to the spine is made once.
+      const postureRows = [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))];
+      const postureVerify =
+        'Re-run the suite. The turned direction should show fewer of the rows it serves (gate-cut or ' +
+        'noise); the OPPOSITE metric group is the price — if it rises more than the first fell, revert: ' +
+        'this corpus is at the tension point, not on the wrong side of it.';
+      out.push({
+        id: 'reranker-posture',
+        rows: postureRows,
+        targets: TARGETS[dir],
+        verify: postureVerify,
+        ...(isWhatif
           ? {
-              id: 'reranker-posture',
               component: 'okf-server (replay cut) + reranker service (scores)',
               changes: WHATIF_CHANGES[dir],
-              rows: [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))],
-              targets: TARGETS[dir],
               why:
                 WHY[dir]() +
                 ' (The whatif replay has no strategy gate — the cut is a plain slice to TOP_N, so the whole lever is that one number.)',
@@ -4456,18 +4465,11 @@ function createRagasSuite({
                 'those completeness costs. The replay has no strategy gate — the cut is a plain slice, so ' +
                 'the whole lever is TOP_N. When this entry carries both directions, pick ONE, re-run, and ' +
                 'read both metric groups before turning it further.',
-              apply: WHATIF_APPLY,
-              verify:
-                'Re-run the suite. The turned direction should show fewer of the rows it serves (gate-cut or ' +
-                'noise); the OPPOSITE metric group is the price — if it rises more than the first fell, revert: ' +
-                'this corpus is at the tension point, not on the wrong side of it.'
+              apply: WHATIF_APPLY
             }
           : {
-              id: 'reranker-posture',
               component: 'retrieval-service (rerank stage) + reranker service',
               changes,
-              rows: [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))],
-              targets: TARGETS[dir],
               why:
                 (declaredStrategy
                   ? `This run declared RERANKING_STRATEGY=${declaredStrategy} — under it ` +
@@ -4501,13 +4503,9 @@ function createRagasSuite({
                   'container FIRST (which knob bites depends on the strategy: slice obeys TOP_N literally, ' +
                   'threshold/adaptive obey the threshold), turn it in the chosen direction, recreate the ' +
                   'retrieval-service, and note the old value so the re-run can be compared against a known ' +
-                  'starting point.',
-              verify:
-                'Re-run the suite. The turned direction should show fewer of the rows it serves (gate-cut or ' +
-                'noise); the OPPOSITE metric group is the price — if it rises more than the first fell, revert: ' +
-                'this corpus is at the tension point, not on the wrong side of it.'
-            }
-      );
+                  'starting point.'
+            })
+      });
     }
 
     // ---- R3: the grounding contract of the answer leg ------------------------

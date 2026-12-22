@@ -2445,6 +2445,7 @@ class TestServedModelDiscovery:
         assert w2._model_tag == "env:http://vllm:8000/v1:pinned-model"
         assert w2._judge_model == "pinned-model"
 
+
 def test_the_testset_build_runs_in_a_worker_thread_and_the_loop_keeps_ticking(monkeypatch, engine_env):
     """#3132: the transforms BUILD rode the uvicorn event loop — its
     token-count listcomp calls tiktoken, whose first vocabulary load issues
@@ -2475,9 +2476,9 @@ def test_the_testset_build_runs_in_a_worker_thread_and_the_loop_keeps_ticking(mo
     def slow_build(*args, **kwargs):
         seen["is_main"] = threading.current_thread() is threading.main_thread()
         # Long enough that a loop-riding call would starve every tick.
-        deadline = time.monotonic() + 0.6
-        while time.monotonic() < deadline:
-            pass
+        # time.sleep blocks a loop-riding call exactly as hard, without
+        # burning a core for the duration.
+        time.sleep(0.6)
         return []
 
     monkeypatch.setattr(ragas_engine, "_build_testset_transforms", slow_build)
@@ -2489,9 +2490,7 @@ def test_the_testset_build_runs_in_a_worker_thread_and_the_loop_keeps_ticking(mo
                 await asyncio.sleep(0.02)
 
         tick = asyncio.ensure_future(ticker())
-        await ragas_engine.generate_testset(
-            [{"page_content": "body", "metadata": {"repo_id": "r"}}], testset_size=1
-        )
+        await ragas_engine.generate_testset([{"page_content": "body", "metadata": {"repo_id": "r"}}], testset_size=1)
         await tick
 
     asyncio.run(driver())

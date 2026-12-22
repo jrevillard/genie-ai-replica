@@ -2332,17 +2332,26 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
       score: 0.4
     }
   ];
-  function answeredSeam({
-    text = 'A grounded answer about cob rot.',
-    citations = SERVE_CITATIONS,
-    grounded = true
-  } = {}) {
+  // ONE seam-run builder; the two shapes below are parameter sets of it.
+  // A wire-shape change is made here once, not per fixture.
+  function seamRun({ text, citations, grounded, toolOutcome, insufficientReasons } = {}) {
+    const abstaining = toolOutcome === 'insufficient_evidence';
     return seamResponse([
       seamFrame('run_started', { question: 'q' }, 0),
-      seamFrame('tool_call_started', { name: 'search_knowledge', arguments: { query: 'cob rot' } }, 1, 'c1'),
+      seamFrame('tool_call_started', { name: 'search_knowledge', arguments: { query: 'q' } }, 1, 'c1'),
       seamFrame(
         'tool_call_finished',
-        { result: { outcome: 'success', hits: [], truncated: false, query_preparation_status: 'passthrough_english' } },
+        {
+          result:
+            toolOutcome === 'success'
+              ? { outcome: 'success', hits: [], truncated: false, query_preparation_status: 'passthrough_english' }
+              : {
+                  outcome: 'insufficient_evidence',
+                  hits: [],
+                  truncated: false,
+                  query_preparation_status: 'passthrough_english'
+                }
+        },
         2,
         'c1'
       ),
@@ -2352,14 +2361,19 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
       seamFrame(
         'verdict',
         {
-          grounding_status: grounded ? 'grounded' : 'ungrounded',
-          is_grounded: grounded,
+          grounding_status: abstaining ? 'unverified' : grounded ? 'grounded' : 'ungrounded',
+          is_grounded: abstaining ? false : grounded,
           translation_mode: 'none',
-          policy: 'citation_sufficient',
-          judge: { ran: true, outcome: 'verdict', verdict: grounded ? 'grounded' : 'ungrounded' },
-          citations,
+          policy: abstaining ? 'citation_required' : 'citation_sufficient',
+          judge: abstaining
+            ? { ran: false, outcome: 'skipped', verdict: null }
+            : { ran: true, outcome: 'verdict', verdict: grounded ? 'grounded' : 'ungrounded' },
+          citations: citations || [],
           invalid_citations: [],
-          insufficient_evidence: { required: false, reasons: [] },
+          insufficient_evidence: {
+            required: abstaining,
+            reasons: abstaining ? [insufficientReasons || 'no_successful_retrieval'] : []
+          },
           findings: [],
           grounding_unsupported: [],
           source_documents: (citations || []).map((c) => ({
@@ -2376,55 +2390,24 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
         },
         6
       ),
-      seamFrame('run_finished', { outcome: 'answered' }, 7)
+      seamFrame('run_finished', { outcome: abstaining ? 'answered' : 'answered' }, 7)
     ]);
+  }
+  function answeredSeam({
+    text = 'A grounded answer about cob rot.',
+    citations = SERVE_CITATIONS,
+    grounded = true
+  } = {}) {
+    return seamRun({ text, citations, grounded, toolOutcome: 'success' });
   }
   function abstainingSeam(reason = 'no_successful_retrieval') {
     // The insufficiency path: the delivered text IS the standard message, the
     // verdict requires the insufficiency, nothing citable was served.
-    return seamResponse([
-      seamFrame('run_started', { question: 'q' }, 0),
-      seamFrame('tool_call_started', { name: 'search_knowledge', arguments: { query: 'q' } }, 1, 'c1'),
-      seamFrame(
-        'tool_call_finished',
-        {
-          result: {
-            outcome: 'insufficient_evidence',
-            hits: [],
-            truncated: false,
-            query_preparation_status: 'passthrough_english'
-          }
-        },
-        2,
-        'c1'
-      ),
-      seamFrame('text_message_started', { role: 'assistant' }, 3),
-      seamFrame(
-        'text_message_content',
-        { text: 'I could not find supporting evidence in the knowledge base to answer this question.' },
-        4
-      ),
-      seamFrame('text_message_finished', {}, 5),
-      seamFrame(
-        'verdict',
-        {
-          grounding_status: 'unverified',
-          is_grounded: false,
-          translation_mode: 'none',
-          policy: 'citation_required',
-          judge: { ran: false, outcome: 'skipped', verdict: null },
-          citations: [],
-          invalid_citations: [],
-          insufficient_evidence: { required: true, reasons: [reason] },
-          findings: [],
-          grounding_unsupported: [],
-          source_documents: [],
-          marking: { required: false, reason: null }
-        },
-        6
-      ),
-      seamFrame('run_finished', { outcome: 'answered' }, 7)
-    ]);
+    return seamRun({
+      text: 'I could not find supporting evidence in the knowledge base to answer this question.',
+      toolOutcome: 'insufficient_evidence',
+      insufficientReasons: reason
+    });
   }
 
   it('answers through POST /v1/runs by the UI path: same body contract, served citations as contexts', async () => {
@@ -3560,72 +3543,16 @@ describe('the advisor’s second-judge verdict is computed, not asserted (2026-1
     expect(sentence).not.toMatch(/reproduces this on most of these rows/i);
   });
 
-  it('a serve row staged by the SERVED verdict: grounded → judge, ungrounded → llm', () => {
-    // f=1 review: the contradicted-judge arm went live on serve rows — the
-    // served verdict (is_grounded + related_documents) is the evidence. Pin
-    // both directions.
+  // The served-verdict arm's three cases, one table: the grounded pair
+  // (is_grounded AND a related-document count) stages judge; either half
+  // missing stages llm.
+  it.each([
+    ['a grounded verdict with related documents stages JUDGE', true, 2, 'judge', /grounded in the retrieved context/],
+    ['an ungrounded verdict stages LLM naming the agent prompt', false, 0, 'llm', /AGENT_RUN_SYSTEM_PROMPT/],
+    ['is_grounded true with ZERO related documents is NOT grounding evidence', true, 0, 'llm', null]
+  ])('%s', (_name, isGrounded, relatedDocs, expectedStage, recMatch) => {
     const suite = { payload: { entries: [{ id: 'r1' }], thresholds: {} } };
-    const base = {
-      metrics: ['faithfulness', 'factual_correctness'],
-      payload: { fidelity: { retrieval: { mode: 'serve' } } }
-    };
-    const grounded = svc.attributeFailures(
-      suite,
-      {
-        ...base,
-        payload: {
-          fidelity: { retrieval: { mode: 'serve' } },
-          results: [
-            {
-              id: 'r1',
-              metrics: { faithfulness: 0.2, factual_correctness: 0.1 },
-              answer: 'a',
-              contexts: ['x'],
-              self_confidence: null,
-              is_grounded: true,
-              related_documents: 2
-            }
-          ]
-        }
-      },
-      null,
-      null
-    );
-    expect(grounded.length).toBe(1);
-    expect(grounded[0].stage).toBe('judge');
-    expect(grounded[0].recommendation).toMatch(/grounded in the retrieved context/);
-
-    const ungrounded = svc.attributeFailures(
-      suite,
-      {
-        ...base,
-        payload: {
-          fidelity: { retrieval: { mode: 'serve' } },
-          results: [
-            {
-              id: 'r1',
-              metrics: { faithfulness: 0.2, factual_correctness: 0.1 },
-              answer: 'a',
-              contexts: ['x'],
-              self_confidence: null,
-              is_grounded: false,
-              related_documents: 0
-            }
-          ]
-        }
-      },
-      null,
-      null
-    );
-    expect(ungrounded.length).toBe(1);
-    expect(ungrounded[0].stage).toBe('llm');
-    expect(ungrounded[0].recommendation).toMatch(/AGENT_RUN_SYSTEM_PROMPT/);
-  });
-
-  it('is_grounded true with ZERO related documents is NOT grounding evidence', () => {
-    // The second conjunct in isolation.
-    const suite = { payload: { entries: [{ id: 'r1' }], thresholds: {} } };
-    const noDocs = svc.attributeFailures(
+    const out = svc.attributeFailures(
       suite,
       {
         metrics: ['faithfulness', 'factual_correctness'],
@@ -3638,8 +3565,8 @@ describe('the advisor’s second-judge verdict is computed, not asserted (2026-1
               answer: 'a',
               contexts: ['x'],
               self_confidence: null,
-              is_grounded: true,
-              related_documents: 0
+              is_grounded: isGrounded,
+              related_documents: relatedDocs
             }
           ]
         }
@@ -3647,8 +3574,9 @@ describe('the advisor’s second-judge verdict is computed, not asserted (2026-1
       null,
       null
     );
-    expect(noDocs.length).toBe(1);
-    expect(noDocs[0].stage).toBe('llm');
+    expect(out.length).toBe(1);
+    expect(out[0].stage).toBe(expectedStage);
+    if (recMatch) expect(out[0].recommendation).toMatch(recMatch);
   });
 
   it('the attribution carries the computed sentence, not a hardcoded one', () => {

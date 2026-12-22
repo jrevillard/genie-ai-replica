@@ -28,15 +28,17 @@ RUN pip install --no-cache-dir -r requirements.txt
 # and — riding the uvicorn loop, before the off-loop fix in ragas_engine.py
 # — starved /health until the liveness probe killed the pod mid-generation
 # (issue #3132). Baking the cache removes the network dependency entirely:
-# tiktoken reads the file from TIKTOKEN_CACHE_DIR (its lookup keys the file
-# by the SHA-1 of the source URL, which is how this RUN names it).
+# tiktoken reads the files from TIKTOKEN_CACHE_DIR.
 ENV TIKTOKEN_CACHE_DIR=/app/tiktoken_cache
 # The library writes its own cache: the filename and the content hash stay
 # in step with the installed tiktoken version (a hand-rolled sha1 copy
 # silently breaks if tiktoken's source URL or verification moves — then the
 # runtime deletes the stale file and re-fetches without a timeout).
-RUN mkdir -p /app/tiktoken_cache && \
-    python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base'); print('cl100k_base + o200k_base cached')"
+# The REGISTRY, not a hand-list: the reachable encoding set floats with the
+# tiktoken version (o200k_base was missed exactly this way once — #3132's
+# second stall). Prewarm every name get_encoding can resolve; the image
+# pays ~10 MB to never download at runtime.
+RUN python -c "import tiktoken; [tiktoken.get_encoding(n) for n in tiktoken.list_encoding_names()]; print('tiktoken registry cached')"
 
 COPY app.py ragas_engine.py xlsx_io.py ./
 

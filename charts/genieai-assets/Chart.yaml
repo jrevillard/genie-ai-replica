@@ -10,9 +10,15 @@ description: |
   single Kubernetes Secret, capped at 1 MiB by the API server — and it
   does NOT persist dependency content (proven on release v11:
   chart.dependencies absent). Carrying the payload files HERE keeps
-  them out of the snapshot while the umbrella still reads them through
-  .Subcharts.genieai-assets.Files and renders them into it exactly as
-  before.
+  the FILES out of the snapshot while the umbrella still reads them
+  through .Subcharts.genieai-assets.Files.
+
+  The files staying out is not the whole story: whatever the umbrella
+  RENDERS still rides the snapshot's manifest. The dashboards are the
+  proof — their ~797 KiB of inline JSON pushed releases over the cap a
+  second time even after this split (#3051), so they are vendored here
+  as .json.gz copies (`make chart-dashboards`) and
+  rendered as spec.gzipJson, ~10x smaller on the manifest.
 
   This is cargo, deliberately: no templates, no values. The bytes in
   files/ are copies of sources owned elsewhere — the drift guards in
@@ -20,6 +26,6 @@ description: |
   and the sync targets (make chart-dashboards, make keycloak-theme)
   point at THIS chart's files/ now.
 type: application
-version: 0.1.1
+version: 0.1.2
 appVersion: "0.2.190"
 keywords: [genie-ai, assets, cargo]

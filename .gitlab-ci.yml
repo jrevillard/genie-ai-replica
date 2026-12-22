@@ -6123,7 +6123,9 @@ chart:lint:
     # it carries a copy of configs/grafana/provisioning. The check also
     # compares the template's dashboard list against the files on disk —
     # a copied file the template does not list is never rendered, and a
-    # listed file that is missing inlines as an empty dashboard.
+    # listed file that is missing fails the RENDER (the template's
+    # `required` guard turns the empty gzipJson into a render-time error
+    # naming `make chart-dashboards`).
     - ./scripts/sync-chart-dashboards.sh --check || { echo "grafana dashboard drift - run 'make chart-dashboards' and commit the result"; exit 1; }
     # helm lint has no --api-versions flag, so it renders NONE of the
     # operator-guarded CR templates (the OpenTelemetryCollector, the

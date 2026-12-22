@@ -44,7 +44,8 @@ deletion of its remains is #3127. Serving the benchmark through it would measure
 pipeline no citizen is served by. The chart's okf-tier network graph no longer carries
 the chatqna serve row (0.2.285); the SERVE_URL default names the agent in compose, the
 chart, `env`, the Ansible template and the docs page (the four-sites config test pins
-all four).
+three of the five: compose, `env`, the Ansible template — the chart row and the docs
+page are pinned by no test).
 
 ### C (a mocked side leg) — rejected
 

@@ -2390,7 +2390,7 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
         },
         6
       ),
-      seamFrame('run_finished', { outcome: abstaining ? 'answered' : 'answered' }, 7)
+      seamFrame('run_finished', { outcome: 'answered' }, 7)
     ]);
   }
   function answeredSeam({

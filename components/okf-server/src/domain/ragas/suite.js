@@ -668,7 +668,11 @@ function createRagasSuite({
       if (!resp.ok) {
         // Release the connection — a thrown error abandons the body unread
         // and Node holds the socket until GC.
-        await resp.body?.cancel();
+        // A body already errored/aborted (reset after headers) makes
+        // cancel() REJECT — swallow it so the HTTP error keeps its
+        // status/retryable classification instead of degrading to a
+        // generic row error.
+        resp.body?.cancel().catch(() => {});
         const err = new Error(`agent run API HTTP ${resp.status}`);
         err.status = resp.status;
         err.retryable = resp.status === 429 || resp.status >= 500;
@@ -4001,8 +4005,7 @@ function createRagasSuite({
         // finding, not a prompt defect. On serve rows the evidence is the
         // verdict (the agent seam carries no confidence number); on whatif
         // rows the replayed leg records neither a self-grade nor a verdict,
-        // so only a passing faithfulness licenses the judge stage there.
-        // The replayed leg records neither a verdict nor a self-grade, so
+        // so only a passing faithfulness licenses the judge stage there —
         // the served-verdict arm exists on serve rows only.
         const groundedOnServe = serveMode && r.is_grounded === true && Number(r.related_documents || 0) > 0;
         if (faithPassed || groundedOnServe) {

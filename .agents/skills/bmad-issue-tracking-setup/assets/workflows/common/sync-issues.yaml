@@ -168,7 +168,8 @@ else:
           #   issue endpoint carries no status, and ?status= is silently
           #   ignored, so a REST read answers "no status" for every item).
           #   The BMAD vocabulary is not the lifecycle's names, so the target
-          #   is mapped too (the mapping lives in common/update-issue-status).
+          #   is mapped too — the SAME mapping as the NAMES table in
+          #   common/update-issue-status.yaml; keep the two in step.
           #   GitHub: no native status there — the `status:<x>` label is it.
           - CHECK: platform eq "gitlab"
             TRUE:
@@ -209,31 +210,18 @@ print(n)
             FALSE:
               # Status differs — update
               - SET: { variable: new_status, value: "{mapped_status}" }
-              - CHECK: mapped_status eq "done"
+              # A CLOSING status closes the work item (on GitLab the status IS
+              # the state): done, closed (Won't do), wont-fix and duplicate
+              # close it; the others leave the state alone.
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
                 TRUE:
                   - SET: { variable: close, value: "true" }
                 FALSE:
-                  - CHECK: mapped_status eq "closed"
+                  - CHECK: mapped_status matches "^(backlog|deferred|optional|awaiting-operator)$"
                     TRUE:
-                      - SET: { variable: close, value: "true" }
+                      - SET: { variable: close, value: "none" }
                     FALSE:
-                      - CHECK: mapped_status eq "backlog"
-                        TRUE:
-                          - SET: { variable: close, value: "none" }
-                        FALSE:
-                          - CHECK: mapped_status eq "deferred"
-                            TRUE:
-                              - SET: { variable: close, value: "none" }
-                            FALSE:
-                              - CHECK: mapped_status eq "optional"
-                                TRUE:
-                                  - SET: { variable: close, value: "none" }
-                                FALSE:
-                                  - CHECK: mapped_status eq "awaiting-operator"
-                                    TRUE:
-                                      - SET: { variable: close, value: "none" }
-                                    FALSE:
-                                      - SET: { variable: close, value: "false" }
+                      - SET: { variable: close, value: "false" }
               - INCLUDE: common/update-issue-status
               - RUN: uv run --no-project python -c "
 import sys
@@ -289,24 +277,24 @@ else:
           - CHECK: platform eq "gitlab"
             TRUE:
               - SET: { variable: new_status, value: "{mapped_status}" }
-              - CHECK: mapped_status eq "done"
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
                 TRUE:
                   - SET: { variable: close, value: "true" }
                 FALSE:
-                  - CHECK: mapped_status eq "closed"
-                    TRUE:
-                      - SET: { variable: close, value: "true" }
-                    FALSE:
-                      - SET: { variable: close, value: "none" }
+                  - SET: { variable: close, value: "none" }
               - INCLUDE: common/update-issue-status
             FALSE:
-              - CHECK: mapped_status eq "done"
+              # GitHub: the `status:<x>` label set at creation is the carrier
+              # there; the close still needs the explicit state call.
+              - SET: { variable: new_status, value: "{mapped_status}" }
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
+                TRUE:
+                  - SET: { variable: close, value: "true" }
+                FALSE:
+                  - SET: { variable: close, value: "none" }
+              - CHECK: mapped_status matches "^(done|closed|wont-fix|duplicate)$"
                 TRUE:
                   - INCLUDE: common/update-issue-status
-                FALSE:
-                  - CHECK: mapped_status eq "closed"
-                    TRUE:
-                      - INCLUDE: common/update-issue-status
           - RUN: rm -f /tmp/issue-desc-{entry}.md
           - RUN: uv run --no-project python -c "
 n = int(sys.argv[1]) + 1

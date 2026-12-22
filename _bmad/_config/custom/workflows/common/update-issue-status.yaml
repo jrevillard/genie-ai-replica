@@ -34,7 +34,11 @@
     	    "wont-fix": "Won't do",
     	    "duplicate": "Duplicate",
     	}
-    	CLOSING = {"Done", "Won't do", "Duplicate"}
+    	
+    	# The CATEGORY decides whether a status CLOSES the work item — and the server
+    	# says which category each status carries, so a lifecycle that gains a status
+    	# (or recategorises one) is followed, not guessed from the name.
+    	CLOSING_CATEGORIES = {"done", "canceled"}
     	
     	HOST = sys.argv[1]
     	PROJECT = sys.argv[2]
@@ -67,9 +71,10 @@
     	    sys.exit("unknown status %r (known: %s)" % (WANTED, ", ".join(sorted(NAMES))))
     	
     	statuses = gql(
-    	    "query($g: ID!) { group(fullPath: $g) { statuses { nodes { id name } } } }",
+    	    "query($g: ID!) { group(fullPath: $g) { statuses { nodes { id name category } } } }",
     	    {"g": PROJECT.rsplit("/", 1)[0]})["group"]["statuses"]["nodes"]
     	gids = {n["name"]: n["id"] for n in statuses}
+    	categories = {n["name"]: n["category"] for n in statuses}
     	if name not in gids:
     	    sys.exit("status %r is not in this project's lifecycle (known: %s)"
     	             % (name, ", ".join(sorted(gids))))
@@ -87,14 +92,25 @@
     	        break
     	
     	was_closed = (item.get("state") or "").lower() == "closed"
-    	closing = name in CLOSING
-    	if was_closed and not closing and CLOSE != "false":
-    	    # A non-closing status REOPENS a closed work item. The state and the
-    	    # status are one thing, so this is not a silent write: the caller must
-    	    # state the reopen as its intent.
-    	    sys.exit("refusing to reopen #%s: %r is not a closing status" % (IID, name))
-    	if not was_closed and closing and CLOSE != "true":
-    	    sys.exit("refusing to close #%s: %r closes the work item" % (IID, name))
+    	closing = categories.get(name) in CLOSING_CATEGORIES
+    	
+    	# The state and the status are ONE thing on GitLab: a closing status closes
+    	# the work item, a non-closing one reopens a closed item. The caller's
+    	# `close` is the INTENT; a contradiction between it and the status is a caller
+    	# bug, and it fails loudly instead of quietly doing half of what was asked.
+    	if closing and CLOSE == "false":
+    	    sys.exit("refusing to write #%s: %r closes the work item, the caller asked to keep it open"
+    	             % (IID, name))
+    	if not closing and CLOSE == "true":
+    	    sys.exit("refusing to write #%s: %r does not close the work item, the caller asked to close it"
+    	             % (IID, name))
+    	if not closing and was_closed and CLOSE != "false":
+    	    # The caller asked to leave the state alone, and a non-closing status
+    	    # cannot live on a closed work item — it would reopen it. The item keeps
+    	    # its closing status and the skip is reported.
+    	    print("skipped #%s: %r would reopen it and the caller asked to leave the state alone"
+    	          % (IID, name))
+    	    sys.exit(0)
     	
     	result = gql(
     	    "mutation($input: WorkItemUpdateInput!) { workItemUpdate(input: $input) { errors "

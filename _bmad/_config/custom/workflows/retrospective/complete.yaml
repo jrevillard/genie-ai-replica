@@ -40,7 +40,13 @@ with open(sys.argv[1], 'r', encoding='utf-8') as f:
     mode: overwrite
 # Create the issue
 - SET: { variable: title, value: "Retrospective: Epic {epic_number}" }
-- SET: { variable: labels, value: "type{sep}retrospective\nstatus{sep}done\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_number}" }
+# GitLab: the state is the NATIVE STATUS (set below by update-issue-status),
+# not a label — the status label is not created there any more.
+- CHECK: platform eq "gitlab"
+  TRUE:
+    - SET: { variable: labels, value: "type{sep}retrospective\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_number}" }
+  FALSE:
+    - SET: { variable: labels, value: "type{sep}retrospective\nstatus{sep}done\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_number}" }
 - SET: { variable: description_file, value: "/tmp/retro-desc.md" }
 - INCLUDE: common/create-issue
 # Commit and push

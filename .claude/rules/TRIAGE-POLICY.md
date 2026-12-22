@@ -73,8 +73,9 @@ normal state, not a sign of obsolescence.
 `Backlog` is the intake queue; `Ready for dev` is what the orchestrator
 dispatches from. An issue leaves `Backlog` only when it has:
 
-1. the native status set to `Ready for dev` (in the same call that would
-   remove any other status, per `ISSUE-LABELS.md` rule 1);
+1. the native status set to `Ready for dev` (the status field is
+   single-valued — setting it replaces the previous one, per
+   `ISSUE-LABELS.md` rule 1);
 2. one `type::*` and one `area::*`;
 3. a **verified premise** — the problem was reproduced against the shipped
    configuration (code, compose, env, ansible) before promotion. An issue

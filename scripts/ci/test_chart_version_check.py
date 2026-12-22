@@ -838,15 +838,7 @@ def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
         "CHART_HISTORY_DEPTH": "200",
         "CHART_HISTORY_MAX_DEPTH": "200",
     }
-    script = Path(__file__).with_name("chart-lint-deepen.sh")
-    proc = subprocess.run(
-        ["bash", str(script)],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, **env},
-    )
+    proc = _run_deepen_script(checkout, env)
     # The pushed range resolves (the deepen brings the pre-push tip in)
     # and judges the batch's unbumped chart commit.
     assert proc.returncode == 1
@@ -1235,6 +1227,34 @@ def _run_env(repo, env_extra):
         env=env,
     )
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+
+
+def _run_deepen_script(checkout, env_extra):
+    """The deepen script's own verdict in a checkout: its CompletedProcess.
+
+    The ambient merge-request variables are SCRUBBED like `_run_env`'s:
+    the script deepens the chains a real pipeline fetches, and a CI
+    merge-request pipeline exports CI_MERGE_REQUEST_DIFF_BASE_SHA (and
+    the target branch name) — inherited here, they would make the gates
+    take the diff-base path and judge this fixture's shallow checkout
+    unresolvable for a reason the fixture is not about."""
+    env = dict(os.environ)
+    for var in (
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
+        "CHART_BASE_REF",
+    ):
+        env.pop(var, None)
+    env.update(env_extra)
+    script = Path(__file__).with_name("chart-lint-deepen.sh")
+    return subprocess.run(
+        ["bash", str(script)],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
 
 
 def test_a_child_remote_branch_does_not_truncate_the_range_when_the_base_is_named(
@@ -2115,24 +2135,14 @@ def test_the_deepen_loop_spends_the_history_budget_to_the_measured_depth(tmp_pat
     depth_before = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
     assert depth_before == 3
 
-    script = Path(__file__).with_name("chart-lint-deepen.sh")
-    env = dict(os.environ)
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
-    env.update({
+    script_env = {
         "CI_COMMIT_BRANCH": "feature",
         "CI_COMMIT_SHA": feature_tip,
         "CHART_BASE_REF": "refs/remotes/origin/base",
         "CHART_HISTORY_DEPTH": "200",
         "CHART_HISTORY_MAX_DEPTH": "60",
-    })
-    proc = subprocess.run(
-        ["bash", str(script)],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
+    }
+    proc = _run_deepen_script(checkout, script_env)
     assert proc.returncode == 1
     assert "could not read this change's commit range within 60 commits" in (
         proc.stdout + proc.stderr

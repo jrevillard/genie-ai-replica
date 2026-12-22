@@ -140,8 +140,13 @@ while :; do
     # gate's pushed-range derivation skips the fork-point scan entirely,
     # so deepening every branch would run the job's biggest download for
     # nothing (#3125) — the checkout's own chain, deepened below, is the
-    # only chain the judged range rides. Every other branch pipeline
-    # keeps the wildcard: its scan still reads the tips.
+    # only chain the judged range rides. The one exception is a
+    # root-commit push (no parent to measure against): the gate then
+    # falls through to the derivations below, whose scan reads the tips
+    # — a shape a protected default branch never carries, and the miss
+    # ends in the loop's loud budget message, never a wrong verdict.
+    # Every other branch pipeline keeps the wildcard: its scan still
+    # reads the tips.
     :
   else
     git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true

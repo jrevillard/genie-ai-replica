@@ -275,9 +275,15 @@ umbrella NO LONGER renders: since #3061 it is the
 `genieai-identity-assets` chart's own release (same ConfigMap name,
 namespace and key; the tarball read from the same `genieai-assets`
 files; measured at PRD scale the umbrella's snapshot drops
-1,010,708 → ≈492 KB stored). Its HelmRelease must install BEFORE the
-umbrella's (the Keycloak CR mounts the ConfigMap by name; the deploy
-overlay's `dependsOn` orders them). Do not move these files back into
+1,010,708 → ≈492 KB stored). Ordering is two DIFFERENT paths (helm
+ownership cannot be moved by `dependsOn`): a FRESH install puts the
+identity release first (`dependsOn`); a MIGRATING venue — where the
+umbrella still owns the ConfigMap — fails the identity install on
+ownership metadata, and the umbrella's own upgrade DELETES the CM it
+no longer renders. The one-time migration (delete the CM → install
+identity → upgrade the umbrella; running Keycloak pods keep their
+mounted theme, only a restart inside the window starts theme-less) is
+the deploy repo's runbook, #3100. Do not move these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.
 

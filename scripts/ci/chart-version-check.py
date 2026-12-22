@@ -79,12 +79,15 @@ WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
 # chart releases render different things:
 #   * genieai-umbrella: itself + the two cargo dependencies it renders
 #     from (genieai-common's helpers, genieai-assets' files).
-#   * genieai-identity-assets (#3061): itself + genieai-assets (its
-#     rendered theme tarball comes from that chart's files/). It does
-#     NOT watch the umbrella or genieai-common: neither changes what
-#     the identity-assets release installs, and an identity-only change
-#     must not demand an umbrella bump (the two releases are independent
-#     HelmReleases in the deploy overlays).
+#   * genieai-identity-assets (#3061): itself + BOTH cargo dependencies
+#     it renders from — genieai-assets (the theme tarball comes from its
+#     files/) and genieai-common (its labels helper renders INTO the
+#     identity ConfigMap). It does NOT watch the umbrella: what the
+#     umbrella installs does not change what the identity release
+#     installs, and an identity-only change must not demand an umbrella
+#     bump (the two releases are independent HelmReleases in the deploy
+#     overlays) — the reverse is not symmetric: a common-only change
+#     changes BOTH releases' output and bumps BOTH versions.
 # A --watch invocation (the chart:lint job runs the gate once per
 # release) replaces the default set; the paths still resolve relative
 # to the repository root.
@@ -93,6 +96,7 @@ WATCH_SETS = {
     "charts/genieai-identity-assets": (
         "charts/genieai-identity-assets",
         "charts/genieai-assets",
+        "charts/genieai-common",
     ),
 }
 
@@ -723,6 +727,11 @@ def main():
         argv = argv[:cut]
         WATCHED = tuple(watched)
     chart = argv[0] if argv else os.environ.get("CHART", DEFAULT_CHART)
+    # A trailing slash (or any path normalization) must not silently fall
+    # back to the default watch set — the lookup keys on the exact string
+    # otherwise, and a hand-run `... genieai-identity-assets/` on an
+    # identity-only change would answer "nothing to check" unchecked.
+    chart = os.path.normpath(chart) if chart else chart
     if "--watch" not in sys.argv and chart in WATCH_SETS:
         WATCHED = WATCH_SETS[chart]
     commits = chart_commits()

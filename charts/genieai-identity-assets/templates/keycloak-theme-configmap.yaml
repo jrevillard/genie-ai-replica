@@ -1,4 +1,13 @@
 {{- $assets := index .Subcharts "genieai-assets" -}}
+{{- /* The same release-namespace guard the umbrella carries: the
+       ConfigMap must land in the namespace the Keycloak CR mounts it
+       from (.Values.namespace), and an install whose release namespace
+       differs (a missing targetNamespace on the HelmRelease, a bare
+       `helm install -n other`) must fail loudly, not write the CM
+       somewhere nothing reads it. */ -}}
+{{- if ne .Values.namespace .Release.Namespace -}}
+{{- fail (printf "values 'namespace' (%q) must equal the release namespace (%q) — set spec.targetNamespace: %s on the HelmRelease, OR install with -n %s" (toString .Values.namespace) .Release.Namespace .Release.Namespace .Release.Namespace) -}}
+{{- end -}}
 {{- /* Theme tarball carrier, moved out of the umbrella release (#3061).
        ConfigMap keys cannot contain "/", so the nested theme tree
        (themes/genie/login/resources/...) travels as a single gzip key;

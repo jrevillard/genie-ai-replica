@@ -36,7 +36,9 @@ readable, and the model only for scales without one.
 Usage
 -----
   # The live release the venue runs, and what removing the theme
-  # ConfigMap does to it (#3061):
+  # ConfigMap does to it (#3061). helm-controller stores release Secrets
+  # in the HelmRelease's storageNamespace — flux-system on the laptop
+  # venue (measured), NOT the target namespace the chart renders into:
   python3 scripts/ci/release-snapshot-size.py \
     --from-secret flux-system/sh.helm.release.v1.genieai.v56 \
     --patch-doc keycloak-theme --patch-template keycloak-theme-configmap.yaml
@@ -49,7 +51,9 @@ Usage
   python3 scripts/ci/release-snapshot-size.py \
     --model charts/genieai-umbrella --values <values-file> --render /tmp/rendered.yaml
 
-Exit 0 always (measurement, not a gate): the verdict is the reader's.
+Every COMPLETED measurement exits 0 (this is a measurement tool, not a
+gate — the verdict is the reader's); an unreadable Secret or a bad
+invocation exits non-zero like any tool that could not run.
 """
 
 import argparse
@@ -98,28 +102,39 @@ def stored_size(release_obj):
 def patch(release, doc_name, template_name):
     """Remove matching rendered docs + chart template sources, in place.
 
-    doc_name matches a manifest document's metadata.name (a document is
-    removed only when its kind is also present near the name, so a
-    label/comment mention never removes a doc); template_name matches a
-    chart template's path suffix (templates/...). Returns (removed_docs,
-    removed_templates).
+    doc_name matches a document whose parsed metadata.name IS the given
+    name AND whose kind is a resource kind — exact identity, not a
+    substring: a Deployment merely mounting a ConfigMap of that name
+    must NOT be removed, or the printed delta overstates the payload's
+    cost. (A head-window or line-regex match is how this broke twice:
+    the huge base64 line pushes metadata past any window, and a Flux
+    post-renderer indents `name:` under `metadata:`, so an
+    anchored-at-line-start regex sees nothing.) template_name matches a
+    chart template's path suffix (templates/...). Returns
+    (removed_docs, removed_templates).
     """
+    import yaml
+
+    resource_kinds = {
+        "ConfigMap", "Secret", "Job", "Deployment", "Service",
+        "NetworkPolicy", "StatefulSet",
+    }
     docs = release["manifest"].split("\n---\n")
     kept = []
     removed_docs = 0
     for d in docs:
-        # Whole-document match: a rendered ConfigMap can carry a ~512 KB
-        # base64 line BEFORE metadata, so a head-window match never
-        # reaches the name (the exact miss this fix closes).
-        if doc_name and doc_name in d and "kind:" in d and any(
-            f"kind: {k}" in d
-            for k in (
-                "ConfigMap", "Secret", "Job", "Deployment", "Service",
-                "NetworkPolicy", "StatefulSet",
-            )
-        ):
-            removed_docs += 1
-            continue
+        if doc_name and d.strip():
+            try:
+                parsed = yaml.safe_load(d)
+            except yaml.YAMLError:
+                parsed = None
+            if (
+                isinstance(parsed, dict)
+                and parsed.get("kind") in resource_kinds
+                and parsed.get("metadata", {}).get("name") == doc_name
+            ):
+                removed_docs += 1
+                continue
         kept.append(d)
     release["manifest"] = "\n---\n".join(kept)
     templates = release["chart"].get("templates", [])
@@ -179,19 +194,27 @@ def model_release(chart, values_path, render_path):
             else {}
         ) or {}
         if any(k.startswith("helm.sh/hook") for k in anns):
+            hook_name = d.get("metadata", {}).get("name", "")
             hooks.append(
                 {
-                    "name": d.get("metadata", {}).get("name", ""),
+                    "name": hook_name,
                     "kind": d.get("kind", ""),
                     "path": "",
+                    # Whole-chunk match, the way patch() matches: a hook's
+                    # metadata.name can sit behind long annotations, and a
+                    # head-window match would rebuild an empty manifest.
                     "manifest": (
                         "---\n"
                         + "\n".join(
-                            l
-                            for l in open(render_path)
+                            chunk
+                            for chunk in open(render_path)
                             .read()
                             .split("\n---\n")
-                            if f"name: {d.get('metadata', {}).get('name', '')}" in l[:400]
+                            if re.search(
+                                r"^name:\s*" + re.escape(hook_name) + r"\s*$",
+                                chunk,
+                                re.MULTILINE,
+                            )
                         )
                     ),
                     "events": [],

@@ -7432,6 +7432,14 @@ chart:install:
     - curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
     - install -m 0755 /tmp/kind /usr/local/bin/kind
     - helm dependency update charts/genieai-umbrella
+    # The Keycloak CR's pod template mounts the keycloak-theme ConfigMap
+    # BY NAME; since #3061 the umbrella no longer renders it — the
+    # genieai-identity-assets release does. Installing the umbrella alone
+    # would leave the Keycloak pod stuck on a missing volume mount, so
+    # this job installs the identity release FIRST (the fresh-install
+    # order the chart documents; the MIGRATING-venue order differs and
+    # lives in the deploy runbook #3100).
+    - helm dependency update charts/genieai-identity-assets
     - helm version --short
     - kubectl version --client
     - kind version
@@ -7552,6 +7560,9 @@ chart:install:
     # validates every rendered object against the installed CRDs without
     # scheduling anything — that is the half of installability a cold
     # kind cluster is not needed for.
+    - >-
+      helm install identity-assets charts/genieai-identity-assets -n genieai --create-namespace
+      --wait --timeout 5m
     - >-
       helm install test charts/genieai-umbrella -n genieai --create-namespace
       $(cat charts/ci/render-base-flags)

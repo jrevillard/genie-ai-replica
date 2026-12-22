@@ -1089,9 +1089,7 @@ describe('Configuration Validation Suite', () => {
       const vars = parseAnsibleEnvVars(
         fs.readFileSync(path.resolve(__dirname, '../../../deploy/ansible/templates/env.j2'), 'utf8')
       );
-      expect(vars.OKF_RAGAS_SERVE_URL && vars.OKF_RAGAS_SERVE_URL.default).toBe(
-        'http://agent-service:8010/v1/runs'
-      );
+      expect(vars.OKF_RAGAS_SERVE_URL && vars.OKF_RAGAS_SERVE_URL.default).toBe('http://agent-service:8010/v1/runs');
     });
 
     test('the judge cache + liveness-horizon vars land in all four sites (2026-10-18 batch)', () => {

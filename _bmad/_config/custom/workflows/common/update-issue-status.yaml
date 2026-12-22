@@ -96,18 +96,23 @@
     	
     	# The state and the status are ONE thing on GitLab: a closing status closes
     	# the work item, a non-closing one reopens a closed item. The caller's
-    	# `close` is the INTENT; a contradiction between it and the status is a caller
-    	# bug, and it fails loudly instead of quietly doing half of what was asked.
+    	# `close` is the INTENT, and it may be left unset (the status then decides).
+    	# A contradiction between the intent and the status is a caller bug, and it
+    	# fails loudly instead of quietly doing half of what was asked.
     	if closing and CLOSE == "false":
     	    sys.exit("refusing to write #%s: %r closes the work item, the caller asked to keep it open"
     	             % (IID, name))
     	if not closing and CLOSE == "true":
     	    sys.exit("refusing to write #%s: %r does not close the work item, the caller asked to close it"
     	             % (IID, name))
+    	if closing and CLOSE == "none":
+    	    sys.exit("refusing to write #%s: %r closes the work item and the caller asked to leave the state alone"
+    	             % (IID, name))
     	if not closing and was_closed and CLOSE != "false":
     	    # The caller asked to leave the state alone, and a non-closing status
     	    # cannot live on a closed work item — it would reopen it. The item keeps
-    	    # its closing status and the skip is reported.
+    	    # its closing status and the skip is REPORTED, so the caller counts it as
+    	    # skipped and not as an update.
     	    print("skipped #%s: %r would reopen it and the caller asked to leave the state alone"
     	          % (IID, name))
     	    sys.exit(0)
@@ -127,6 +132,7 @@
     	PYEOF
     uv run --no-project python /tmp/bmad-set-work-item-status.py \
       "{host}" "{project}" "{issue_id}" "{new_status}" "{close}"
+  STORE: status_write_result
   PLATFORM: gitlab
   EXPECT_EXIT: 0
 # GitHub: fetch old status label, remove it, add new one

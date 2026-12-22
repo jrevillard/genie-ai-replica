@@ -213,12 +213,24 @@ print(n)
                     FALSE:
                       - SET: { variable: close, value: "false" }
               - INCLUDE: common/update-issue-status
-              - RUN: uv run --no-project python -c "
+              # The write reports what it did: a status that could not be
+              # written (a closed item that must keep its state) is SKIPPED,
+              # and it must not be counted as an update.
+              - CHECK: status_write_result contains "skipped"
+                TRUE:
+                  - RUN: uv run --no-project python -c "
+import sys
+n = int(sys.argv[1]) + 1
+print(n)
+" {sync_skipped}
+                    STORE: sync_skipped
+                FALSE:
+                  - RUN: uv run --no-project python -c "
 import sys
 n = int(sys.argv[1]) + 1
 print(n)
 " {sync_updated}
-                STORE: sync_updated
+                    STORE: sync_updated
         TRUE:
           # No issue found — create
           - SET: { variable: issue_id, value: "" }

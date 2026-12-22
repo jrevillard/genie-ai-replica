@@ -292,7 +292,16 @@ losing the ConfigMap permanently (venues run no `driftDetection`, and
 a deleted release resource stays deleted until its owning release
 next upgrades). Between (1) and (2), a Keycloak pod that starts
 sticks in ContainerCreating on the missing mount — loud, never a
-silent theme-less serve. The deploy-side runbook: #3100. Do not move
+silent theme-less serve. The deploy-side runbook: #3100. UPDATES race
+the same way and close the same way: a theme-tarball change moves the
+umbrella's checksum annotation AND the identity release's ConfigMap
+content through two independent reconciles, and a Keycloak pod that
+started on the new annotation but the old tarball would serve the old
+theme until its next restart — the overlay's `dependsOn` (identity
+before umbrella) gates EVERY reconcile, not just the first install,
+so the ConfigMap is always new before the annotation that rolls the
+pods can be. A venue without the dependsOn carries that race until
+#3100 lands. Do not move
 these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.

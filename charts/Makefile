@@ -1,4 +1,4 @@
-.PHONY: lint lint-common lint-umbrella template template-umbrella deps test test-umbrella docs-check
+.PHONY: lint lint-common lint-umbrella lint-identity-assets template template-umbrella deps test test-umbrella docs-check
 
 # Short chart names — target suffixes must match the rules below.
 CHARTS = common umbrella identity-assets

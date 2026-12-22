@@ -734,6 +734,19 @@ def main():
     chart = os.path.normpath(chart) if chart else chart
     if "--watch" not in sys.argv and chart in WATCH_SETS:
         WATCHED = WATCH_SETS[chart]
+    elif "--watch" not in sys.argv and chart != DEFAULT_CHART:
+        # An unknown chart name must not SILENTLY fall back to the
+        # umbrella's watch set: a typo'd path ("...identity-asset") on an
+        # identity-only change would answer "nothing to check" against
+        # umbrella paths and read as a green verdict. Say what is being
+        # watched, loudly, and keep going (the default chart itself is
+        # the only silent case).
+        print(
+            f"warning: {chart} is not a known chart release "
+            f"({', '.join(WATCH_SETS)}); watching the DEFAULT set "
+            f"({', '.join(WATCHED)})",
+            file=sys.stderr,
+        )
     commits = chart_commits()
     if commits is OUT_OF_REACH:
         print(

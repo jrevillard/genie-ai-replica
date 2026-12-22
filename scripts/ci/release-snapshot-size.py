@@ -77,6 +77,12 @@ def kubectl_secret_value(ref):
     )
     if out.returncode != 0:
         sys.exit(f"cannot read release Secret {ref}: {out.stderr.decode().strip()}")
+    if not out.stdout:
+        # kubectl answers exit 0 with EMPTY stdout when the Secret exists
+        # but carries no `release` key (a wrong name/revision, or a
+        # non-helm Secret): decoding would die with a gzip traceback
+        # instead of this tool's own error.
+        sys.exit(f"cannot read release Secret {ref}: the Secret has no .data.release key (wrong name/revision, or not a helm release Secret)")
     api_decoded = base64.b64decode(out.stdout)
     return gzip.decompress(base64.b64decode(api_decoded))
 

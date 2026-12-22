@@ -694,6 +694,108 @@ def test_a_default_branch_push_without_before_sha_falls_back_to_the_first_parent
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
+def test_a_default_branch_push_of_a_merge_main_into_branch_is_not_laundered(tmp_path):
+    """The "merge main INTO my branch, then push" shape: the push's tip
+    is a merge commit whose SECOND parent is the old main tip itself, so
+    a HEAD^2 walk judges an EMPTY range and the batch's first-parent
+    commits — the unbumped chart change here — land on main unjudged.
+    The pushed range is before..HEAD with --no-merges: the old main line
+    is excluded by the range bound itself, and the merge commits drop
+    out — the same pair the HEAD^2 walk names for a merge-the-MR push,
+    and the batch's own commits for every other shape."""
+    source = tmp_path / "merge-main-into-branch-source"
+    source.mkdir()
+    _init_repo(source)
+    version, value = 1, 0
+    for index in range(3):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    _git(source, "checkout", "-q", "-b", "work")
+    version, value = _commit_step(
+        source, CHART_NOBUMP, version, value, "the unbumped chart change",
+        date="2026-12-10T10:00:00 +0000",
+    )
+    _git(source, "checkout", "-q", "main")
+    version, value = _commit_step(
+        source, OTHER, version, value, "main moves ahead",
+        date="2026-12-11T10:00:00 +0000",
+    )
+    _git(source, "checkout", "-q", "work")
+    _git(source, "merge", "-q", "--no-ff", "-m", "merge main into work", "main")
+    merge_tip = _git(source, "rev-parse", "HEAD")
+    before = _git(source, "rev-parse", "HEAD^2")
+    # The push is a fast-forward of main to the merge tip: main must
+    # CARRY the merge, or the checkout's fetch refspec resets
+    # origin/main back to the pre-merge tip and HEAD is not the merge.
+    _git(source, "checkout", "-q", "main")
+    _git(source, "merge", "-q", "--ff-only", "work")
+    assert _git(source, "rev-parse", "HEAD") == merge_tip
+    _git(source, "update-ref", "refs/remotes/origin/main", merge_tip)
+    _git(source, "update-ref", "refs/remotes/origin/work", merge_tip)
+
+    checkout = tmp_path / "merge-main-into-branch-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "3", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "fetch", "-q", "--depth", "4", "origin",
+         "+refs/heads/work:refs/remotes/origin/work")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    code, first, _ = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_default_branch_push_batch_below_the_fetch_depth_asks_for_history(
+    tmp_path,
+):
+    """CI_COMMIT_BEFORE_SHA names a commit the shallow checkout does not
+    carry (a batch pushed from deeper than the fetch reached): silently
+    falling back to HEAD^1 would judge only the newest pushed commit and
+    can answer "no chart commits" while an OLDER commit of the batch
+    carries an unbumped chart change. The named tip absent in a shallow
+    checkout is a fetch bound, not a fact — the gate answers OUT OF
+    REACH, and the job's deepen brings the tip (and the whole batch)
+    in."""
+    source = tmp_path / "deep-batch-source"
+    source.mkdir()
+    _init_repo(source)
+    pre_push_tip = _git(source, "rev-parse", "HEAD")
+    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
+    for index in range(3):
+        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    checkout = tmp_path / "deep-batch-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    env = {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": pre_push_tip,
+    }
+    code, first, _ = _run_env(checkout, env)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+    # The job's answer: deepen, and the batch's own range comes back.
+    _git(checkout, "fetch", "-q", "--deepen", "10", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    code, first, _ = _run_env(checkout, env)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
 def test_a_default_branch_push_judges_the_whole_pushed_batch(tmp_path):
     """A DIRECT push that carries several commits at once: the range is
     the pushed batch (before_sha..HEAD), not only its newest commit —

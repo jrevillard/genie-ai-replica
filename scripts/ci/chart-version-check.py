@@ -34,12 +34,13 @@ moved too. Two derivations matter:
     The diff base (CI_MERGE_REQUEST_DIFF_BASE_SHA, set in every MR
     pipeline) pins the comparison to this change's own commits.
     A push pipeline to the default branch has no diff base; its range is
-    the PUSH itself (CI_COMMIT_BEFORE_SHA..HEAD, HEAD^1 when the
-    variable is absent, and a merge commit's change read through its
-    second parent) — a fork-point scan would read unrelated branches
-    there, since every branch's merge base with main is just an old
-    commit of main (#3125). A feature-branch pipeline keeps the
-    fork-point scan: its parent is not named by CI.
+    the PUSH itself (CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed
+    batch, merge commits dropped by --no-merges; HEAD^1 when the
+    variable is absent or the checkout cannot prove the tip) — a
+    fork-point scan would read unrelated branches there, since every
+    branch's merge base with main is just an old commit of main
+    (#3125). A feature-branch pipeline keeps the fork-point scan: its
+    parent is not named by CI.
   * WHICH paths. The library chart charts/genieai-common renders INTO the
     umbrella's output, so a library-only fix changes what the umbrella
     installs while leaving the umbrella's version where it was — the
@@ -596,12 +597,18 @@ def default_branch_push_base():
 
     CI_COMMIT_BEFORE_SHA is the tip the branch carried before the push —
     a commit on THIS line by definition — so a batch push judges every
-    commit it pushed, not only the newest. The variable is absent on a
-    first push, a re-run, a scheduled pipeline; and a force-push can
-    name a commit the pushed history no longer descends from. All of
-    those fall back to HEAD^1: the first parent is on this line always,
-    and the range then judges the newest pushed commit. A root commit
-    (no parent) returns None and the caller takes the last resort.
+    commit it pushed, not only the newest. Returns OUT_OF_REACH when
+    that tip is named but cannot be PROVEN on this line and the checkout
+    is shallow: the commit is absent from the fetch, or the ancestry
+    proof is cut — a fetch bound, not a fact about the push, and the
+    job's deepen brings the tip in (the same answer the diff-base path
+    gives for an absent base). On a complete checkout, absence is a
+    fact: a force-push rewrote the history, and HEAD^1 stands in — the
+    first parent is on this line always, and the range then judges the
+    newest pushed commit. The variable is absent (zeros) on a first
+    push, a re-run, a scheduled pipeline: HEAD^1 then judges that newest
+    commit directly. A root commit (no parent) returns None and the
+    caller takes the last resort.
 
     A tip that IS HEAD (a re-pushed tip, nothing new) stays: the range
     is empty by construction and the honest answer is that the push
@@ -614,8 +621,11 @@ def default_branch_push_base():
     before = os.environ.get("CI_COMMIT_BEFORE_SHA") or ""
     if before and before.strip("0"):
         rc, resolved_before = git("rev-parse", "--verify", f"{before}^{{commit}}")
-        if rc == 0 and resolved_before and is_ancestor(resolved_before, head):
+        proven = rc == 0 and resolved_before and is_ancestor(resolved_before, head)
+        if proven:
             return resolved_before
+        if is_shallow():
+            return OUT_OF_REACH
     rc, first = git("rev-parse", "--verify", "HEAD^1")
     if rc == 0 and first:
         return first.strip()
@@ -732,18 +742,28 @@ def chart_commits():
     # shaped by whichever branches happen to exist at fetch time (#3125:
     # a main pipeline failed OUT OF REACH on ~1000-commit-deep wave/*
     # branches that had nothing to do with the push). The pushed range
-    # is CI_COMMIT_BEFORE_SHA..HEAD (HEAD^1 when the variable is absent
-    # or points off this line), and a merge commit's own change rides
-    # its SECOND parent — the same walk the merge-request path makes.
-    # An explicit CHART_BASE_REF (the job's own `*/prd` naming, or an
-    # operator's) still wins: the named base is authoritative, and the
-    # scan it replaces would answer the same question worse.
+    # is CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed batch, merge
+    # commits dropped by --no-merges (HEAD^1 when the variable is absent
+    # or the checkout cannot prove the tip). An explicit CHART_BASE_REF
+    # (the job's own `*/prd` naming, or an operator's) still wins: the
+    # named base is authoritative, and the scan it replaces would answer
+    # the same question worse.
     if is_default_branch_push() and not os.environ.get("CHART_BASE_REF"):
         push_base = default_branch_push_base()
+        if push_base is OUT_OF_REACH:
+            return OUT_OF_REACH
         if push_base:
-            rc, second = git("rev-parse", "--verify", "HEAD^2")
-            head = second.strip() if rc == 0 and second else "HEAD"
-            if not range_is_certified(push_base, head):
+            # The range is the whole pushed batch: before..HEAD, with
+            # --no-merges dropping the merge commits. NOT a HEAD^2 walk —
+            # on a push pipeline HEAD can be any merge commit, including
+            # the "merge main INTO my branch, then push" shape whose
+            # second parent is the OLD main tip itself (below the bound):
+            # HEAD^2 would judge an empty range there and launder the
+            # batch's first-parent commits. before..HEAD excludes the old
+            # main line by the range bound's own construction, and for a
+            # merge-the-MR push it names exactly the merged branch's
+            # commits — the same pair the HEAD^2 walk gave.
+            if not range_is_certified(push_base, "HEAD"):
                 # The pushed range's head chain is cut above a cut the
                 # base's chain did not reach: the range's contents are
                 # not certifiable, and a deeper fetch carries the
@@ -751,7 +771,7 @@ def chart_commits():
                 return OUT_OF_REACH
             rc, log = git(
                 "log", "--no-merges", "--format=%H",
-                f"{push_base}..{head}", "--", *WATCHED,
+                f"{push_base}..HEAD", "--", *WATCHED,
             )
             if rc != 0:
                 return UNREADABLE

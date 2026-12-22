@@ -6007,9 +6007,13 @@ chart:lint:
     # limit a ref that has no shallow boundary yet (a freshly fetched
     # branch arrives with its whole history), so a fetch the block did
     # NOT make by name is not what this number describes. The counter
-    # follows the DEEPEST chain the loop deepens — the merge request's
-    # two chains each gain one step per round, the branch pipeline's
-    # two deepens land on the checkout's own chain and it gains two.
+    # is MEASURED fresh every round by the deepen script
+    # (`git rev-list --first-parent --count HEAD` in
+    # scripts/ci/chart-lint-deepen.sh, #3125) — never accumulated per
+    # round: the first cut added both of a round's deepens to the chain
+    # only one of them advances, and the loop quit at roughly half the
+    # budget. The loop spends the budget until measurement + next step
+    # would pass this number, then fails with it named.
     #
     # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd:
     # the PRD-vs-main fork point sits 990 reachable commits (545
@@ -6723,14 +6727,11 @@ chart:lint:
     # scan's candidates) and the checkout's own chain (the range's
     # upper end). The deepening stops at CHART_HISTORY_MAX_DEPTH, and
     # the job then fails with the knob named — a loud failure beats a
-    # verdict about a pair the change never made.
-    #
-    # The loop NEVER exits the shell on success: GitLab runs every
-    # script item in ONE shell, so an `exit` here would skip the
-    # checks that come after this one (the clearable-blocks sweep, the
-    # instance-count check, the cluster-scope check) and turn the job
-    # green without them. Only a FAILURE exits, and then the job is red
-    # anyway.
+    # verdict about a pair the change never made. The loop's exit
+    # discipline lives in the script: a failure exit fails the job
+    # (red), success returns and the remaining steps of this job (the
+    # clearable-blocks sweep, the instance-count check, the
+    # cluster-scope check) all run.
     # The adaptive deepen loop and the two gate invocations live in
     # their own script now: a shell loop embedded in a YAML script
     # item cannot be driven by a test, and the budget arithmetic it

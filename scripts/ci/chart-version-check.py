@@ -36,7 +36,7 @@ moved too. Two derivations matter:
     A push pipeline to the default branch has no diff base; its range is
     the PUSH itself (CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed
     batch, merge commits dropped by --no-merges; HEAD^1 when the
-    variable is absent or the checkout cannot prove the tip) — a
+    variable is absent, or when a complete checkout cannot prove the tip) — a
     fork-point scan would read unrelated branches there, since every
     branch's merge base with main is just an old commit of main
     (#3125). A feature-branch pipeline keeps the fork-point scan: its
@@ -744,7 +744,7 @@ def chart_commits():
     # branches that had nothing to do with the push). The pushed range
     # is CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed batch, merge
     # commits dropped by --no-merges (HEAD^1 when the variable is absent
-    # or the checkout cannot prove the tip). An explicit CHART_BASE_REF
+    # or a complete checkout cannot prove the tip). An explicit CHART_BASE_REF
     # (the job's own `*/prd` naming, or an operator's) still wins: the
     # named base is authoritative, and the scan it replaces would answer
     # the same question worse.

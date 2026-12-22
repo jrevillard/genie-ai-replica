@@ -81,7 +81,18 @@ render_capture() {
   # renders and the gate scripts' renders all target the SAME one; it is
   # the range's low bound (the CI validates against it; the laptop
   # cluster runs the high bound).
-  GUARD_OUTPUT="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" "$@" 2>&1)"
+  #
+  # GUARD_CHART / GUARD_KUBE_VERSION let a caller render a DIFFERENT chart
+  # through the same helpers (env-prefixed on the helper call):
+  # GUARD_CHART=<path> GUARD_KUBE_VERSION=<ver> expect_fail ... — the
+  # identity-assets section (#3061) renders charts/genieai-identity-assets,
+  # which carries no ci/kube-version fixture of its own, through the SAME
+  # matcher discipline (the matcher lessons live in exactly one copy here,
+  # not per-section copies). Unset, both fall back to ${CHART} and the
+  # fixture read — every pre-existing caller is untouched.
+  local chart="${GUARD_CHART:-${CHART}}"
+  local kube="${GUARD_KUBE_VERSION:-$(cat "$(dirname "${CHART}")/ci/kube-version")}"
+  GUARD_OUTPUT="$(helm template "${RELEASE}" "${chart}" -n "${NS}" --kube-version "${kube}" "$@" 2>&1)"
   GUARD_RC=$?
 }
 
@@ -1712,6 +1723,137 @@ expect_fail "the agent tier without the log sink its trace needs" \
 expect_ok "the agent tier with the log sink its trace needs" \
   $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# ------------------------------------------------------------------------
+# The identity-assets chart's guards (#3061) + the frontend branding
+# surface (#3102). The theme tarball's `required` guard moved OUT of the
+# umbrella with the ConfigMap (#3061) — it now lives in
+# charts/genieai-identity-assets/templates/keycloak-theme-configmap.yaml,
+# a separate HelmRelease. These cases render THAT chart through the SAME
+# helpers as every guard above (GUARD_CHART/GUARD_KUBE_VERSION override
+# render_capture's target — the matcher discipline lives in one copy),
+# with the same kube-version fixture. The mutation gate (tarball deleted
+# from a throwaway tree copy) keeps its own plumbing because it judges a
+# PRE-CAPTURED render — the copy's dependency rebuild cannot ride the
+# helpers' single render call.
+identity_chart="$(dirname "${CHART}")/genieai-identity-assets"
+identity_kube="$(cat "$(dirname "${CHART}")/ci/kube-version")"
+# The valid configuration renders the ConfigMap the Keycloak CR mounts.
+GUARD_CHART="${identity_chart}" GUARD_KUBE_VERSION="${identity_kube}" \
+  expect_render_contains_all "the identity-assets chart's valid configuration" \
+  "name: keycloak-theme" "keycloak-themes.tgz:" --
+# The mutation gate: the same chart tree with the genieai-assets tarball
+# DELETED must fail the render with the guard's message. The copy is
+# throwaway; the vendored dependency tarballs are rebuilt inside it by
+# helm dependency update (file:// deps resolve from the copied tree) —
+# copying pre-built tarballs here would defang the mutation (the copied
+# assets subchart would still carry the tarball).
+identity_guard_dir="$(mktemp -d)"
+cp -R "$(dirname "${CHART}")/genieai-common" "$(dirname "${CHART}")/genieai-assets" "$(dirname "${CHART}")/genieai-identity-assets" "${identity_guard_dir}/"
+rm "${identity_guard_dir}/genieai-assets/files/keycloak-themes.tgz"
+identity_guard_out="$(helm dependency update "${identity_guard_dir}/genieai-identity-assets" >/dev/null 2>&1; helm template test "${identity_guard_dir}/genieai-identity-assets" -n "${NS}" --kube-version "${identity_kube}" 2>&1)"
+identity_guard_rc=$?
+rm -rf "${identity_guard_dir}"
+if [ "${identity_guard_rc}" -eq 0 ]; then
+  echo "FAIL: the identity-assets chart without the genieai-assets tarball — the render SUCCEEDED; the guard did not fire"
+  fails=$((fails + 1))
+elif [[ "${identity_guard_out}" != *"missing files/keycloak-themes.tgz in the chart — run \`make keycloak-theme\` and commit the tarball"* ]]; then
+  echo "FAIL: the identity-assets chart without the genieai-assets tarball — the render failed, but not with the expected message:"
+  printf '%s\n' "${identity_guard_out}" | head -6
+  fails=$((fails + 1))
+else
+  echo "PASS: the identity-assets chart without the genieai-assets tarball — guard fired"
+fi
+# The release-namespace guard, mutation-gated like every other one: an
+# install whose release namespace differs from the values namespace (a
+# missing targetNamespace on the HelmRelease, a bare `helm install -n
+# other`) must FAIL the render, not write the ConfigMap where nothing
+# mounts it.
+GUARD_CHART="${identity_chart}" GUARD_KUBE_VERSION="${identity_kube}" \
+  expect_fail "the identity-assets chart with a mismatched release namespace" \
+  "must equal the release namespace" -n otherns
+
+# The frontend branding surface (#3102). services.frontend.branding.image
+# EMPTY (the default) must render NO branding plumbing — the deployment
+# stays byte-identical to the pre-#3102 one and the image's baked
+# /app/dist/config serves; SET, it must render the initContainer, the
+# emptyDir and the /app/dist/config mount (the compose bind mount's
+# analog). Presence rides the shared helper; absence has no helper (the
+# one negative case), so it keeps an inline substring test.
+expect_render_contains_all "frontend branding with an explicit image" \
+  "apply-frontend-branding" "registry.example/genie-branding:v1" "mountPath: /app/dist/config" \
+  -- $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1
+# EXECUTE-class check on the rendered copier, not just a string match: the
+# syntax class (a shell compound group followed by cp) is exactly what a
+# substring check waved through while every branded pod failed at init
+# (the global-3 find on #3102). sh -n parses without running.
+branding_render="$(mktemp)"
+if ! helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 > "${branding_render}" 2> "${branding_render}.err"; then
+  echo "FAIL: the branding copier parse check — the branded RENDER itself failed:"
+  tail -3 "${branding_render}.err"
+  rm -f "${branding_render}" "${branding_render}.err" "${branding_render}.cmd"
+  fails=$((fails + 1))
+fi
+python3 - "${branding_render}" <<'PYX' > "${branding_render}.cmd" 2>/dev/null || true
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d.get('kind') == 'Deployment' and d['metadata']['name'].endswith('-frontend'))
+init = next(c for c in dep['spec']['template']['spec']['initContainers'] if c['name'] == 'apply-frontend-branding')
+print(init['command'][2])
+PYX
+if [ -f "${branding_render}" ]; then
+  if [ -s "${branding_render}.cmd" ] && sh -n "${branding_render}.cmd" 2>/dev/null; then
+    echo "PASS: the branding copier's rendered command parses under sh"
+  else
+    echo "FAIL: the branding copier's rendered command does not parse under sh (a branded pod would die at init):"
+    if [ -s "${branding_render}.cmd" ]; then head -c 200 "${branding_render}.cmd"; else echo "(command not extractable from the render)"; fi
+    echo
+    fails=$((fails + 1))
+  fi
+  rm -f "${branding_render}" "${branding_render}.cmd" "${branding_render}.err" 2>/dev/null || true
+fi
+render_capture $(valid_flags)
+branding_unset="${GUARD_OUTPUT}"
+if [[ "${branding_unset}" == *"apply-frontend-branding"* || "${branding_unset}" == *"frontend-branding"* || "${branding_unset}" == *"/app/dist/config"* ]]; then
+  echo "FAIL: frontend branding with the default (empty) image — branding plumbing (initContainer, volume/mount or a /app/dist/config mount) rendered UNBIDDEN; the default deployment is no longer byte-identical to the pre-#3102 one"
+  fails=$((fails + 1))
+else
+  echo "PASS: frontend branding with the default (empty) image — no branding plumbing renders"
+fi
+
+# The umbrella-side checksum guard (#3061 follow): the deleted theme
+# ConfigMap took its `required` off this chart, and the checksum
+# annotation now carries its own — an umbrella render whose genieai-assets
+# tree lacks the tarball must FAIL (the old failure mode was
+# sha256-of-empty rolling pods on a bogus annotation). Same mutation
+# pattern as the identity chart's: a throwaway tree copy without the
+# tarball, pre-captured verdict.
+checksum_dir="$(mktemp -d)"
+cp -R "$(dirname "${CHART}")/genieai-common" "$(dirname "${CHART}")/genieai-assets" "$(dirname "${CHART}")/genieai-umbrella" "${checksum_dir}/"
+rm "${checksum_dir}/genieai-assets/files/keycloak-themes.tgz"
+# Seed the copy's vendored tarballs from the checkout's own for the
+# gateway dep (helm dependency update here would fetch the OCI gateway
+# chart — network-dependent on an offline runner for a local gate) — and
+# RE-PACKAGE the mutated genieai-assets from its copied SOURCE: seeding
+# the checkout's assets tarball would smuggle the deleted theme back in
+# (the vendored tgz carries the files the template reads) and the guard
+# would not fire. helm package is local-only.
+mkdir -p "${checksum_dir}/genieai-umbrella/charts"
+cp "${CHART}"/charts/genieai-common-*.tgz "${CHART}"/charts/gateway-helm-*.tgz "${checksum_dir}/genieai-umbrella/charts/" || { echo "FAIL: the checksum mutation could not seed its vendored tarballs (a fresh clone has none - run helm dependency update first)"; fails=$((fails + 1)); }
+helm package "${checksum_dir}/genieai-assets" -d "${checksum_dir}/genieai-umbrella/charts/" >/dev/null 2>&1
+checksum_out="$(helm template test "${checksum_dir}/genieai-umbrella" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) 2>&1)"
+checksum_rc=$?
+rm -rf "${checksum_dir}"
+if [ "${checksum_rc}" -eq 0 ]; then
+  echo "FAIL: the umbrella without the genieai-assets tarball — the render SUCCEEDED; the checksum guard did not fire"
+  fails=$((fails + 1))
+elif [[ "${checksum_out}" != *"missing files/keycloak-themes.tgz in the genieai-assets chart"* ]]; then
+  echo "FAIL: the umbrella without the genieai-assets tarball — the render failed, but not with the expected message:"
+  printf '%s\n' "${checksum_out}" | head -6
+  fails=$((fails + 1))
+else
+  echo "PASS: the umbrella without the genieai-assets tarball — checksum guard fired"
+fi
 
 if [ "${fails}" -ne 0 ]; then
   echo

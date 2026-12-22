@@ -3330,6 +3330,26 @@ contractual evidence — a fresh clone does not carry them.)
   on this shared pool turns a green change red and blocks the merge gate on
   a fault that has nothing to do with the change.
 
+- **The identity assets split off the umbrella release (#3061, chart
+  0.2.278+).** The Keycloak theme ConfigMap (~512 KB base64 tarball) was
+  the largest single payload in the umbrella release snapshot — the
+  1 MiB release-Secret cap's residual after the dashboards went gzipJson
+  (#3051), reproduced OVER the cap on main's full-observability render
+  (1,064,240 B modeled). A new chart `charts/genieai-identity-assets/`
+  now renders the same ConfigMap (same name/namespace/key) as its OWN
+  HelmRelease, reading the tarball from the same genieai-assets cargo
+  chart; the umbrella keeps only the 16-char checksum annotation (its
+  snapshot drops 1,010,708 → ≈492 KB stored at PRD scale). Ordering is
+  two paths (fresh: identity first via `dependsOn`; migrating:
+  umbrella-first — helm's prune checks only `resource-policy: keep`,
+  which the identity ConfigMap carries) plus a rollback trap (an
+  umbrella rollback across the boundary needs the identity release
+  uninstalled first — ownership refuses the CREATE). Frontend branding
+  externalized the same way (#3102: `services.frontend.branding.image`,
+  a branding image copied over the baked `/app/dist/config` by an
+  initContainer). Deploy wiring + runbook: #3100; compose-UX follow-up:
+  #3103. Measured with `make snapshot-size` (release-snapshot-size.py).
+
 ## Plan map
 
 The campaign ran as eight written plans plus three design specs. Those were

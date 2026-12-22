@@ -38,6 +38,54 @@ that matches whatever origin the page was served from. */ -}}
 {{- $existing := index $vals.services.frontend "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existing | fromJsonArray -}}
 {{- $_ := set $vals.services.frontend "env" (include "genieai-umbrella.envRowsDedupe" (concat $urls $existingRows | toJson) | fromJsonArray) -}}
+{{- /* Frontend branding, externalized the way the compose deployment's
+   CONFIG_DIR_FRONTEND bind mount externalizes it (#3102). With
+   services.frontend.branding.image SET, the pod gains an initContainer
+   that copies the branding image's /config/ tree into an emptyDir the
+   frontend container mounts OVER the image-baked /app/dist/config —
+   the same shadow the bind mount casts, with a guard that refuses a
+   branding image carrying no theme-variables.css (the compose bind's
+   create_host_path:false analog: fail loudly, never serve an empty
+   brand). EMPTY (the default) renders NOTHING below — the deployment
+   is byte-identical to the pre-#3102 one and the image's baked
+   branding serves. Why an IMAGE and not a ConfigMap: the branding
+   tree measures 5.4 MB today (splash PNG alone 1.6 MB) and a
+   ConfigMap — and the identity-assets release snapshot that would
+   render it — is capped at 1 MiB by the API server; a branding image
+   has no cap and rebranding stays a content push, not a frontend
+   rebuild. */ -}}
+{{- $brandingBlock := index $vals.services.frontend "branding" | default dict -}}
+{{- $brandingImage := index $brandingBlock "image" | default "" -}}
+{{- if $brandingImage -}}
+{{- $brandingVolume := dict "name" "frontend-branding" "emptyDir" (dict "sizeLimit" "16Mi") -}}
+{{- $existingVolumes := index $vals.services.frontend "volumes" | default list -}}
+{{- $_ := set $vals.services.frontend "volumes" (concat $existingVolumes (list $brandingVolume)) -}}
+{{- $brandingMount := dict "name" "frontend-branding" "mountPath" "/app/dist/config" "readOnly" true -}}
+{{- $existingMounts := index $vals.services.frontend "volumeMounts" | default list -}}
+{{- $_ := set $vals.services.frontend "volumeMounts" (concat $existingMounts (list $brandingMount)) -}}
+{{- /* The copier carries an EXPLICIT container-level securityContext: the
+   pod-level block sets ONLY seccompProfile (runAsNonRoot/runAsUser live
+   on the service container), so without it the chart-generated init would
+   run as the branding image's default user — uid 0 on the busybox/alpine
+   bases the docs recommend, breaking the no-root convention (and a
+   PSA-restricted namespace would reject the whole pod). uid 101 = nginx,
+   the frontend image's USER; the emptyDir it fills is world-writable by
+   default and the frontend container reads the result. */ -}}
+{{- $brandingInit := list (dict
+      "name" "apply-frontend-branding"
+      "image" $brandingImage
+      "securityContext" (dict
+        "runAsNonRoot" true
+        "runAsUser" 101
+        "allowPrivilegeEscalation" false
+        "capabilities" (dict "drop" (list "ALL")))
+      "command" (list "/bin/sh" "-ec" (join "; " (list
+          "[ -f /config/theme-variables.css ] || { echo \"the branding image carries no /config/theme-variables.css - it does not mirror the repo's public/config tree\"; exit 1; }"
+          "cp -r /config/. /branding/")))
+      "volumeMounts" (list (dict "name" "frontend-branding" "mountPath" "/branding"))) -}}
+{{- $existingInits := index $vals.services.frontend "initContainers" | default list -}}
+{{- $_ := set $vals.services.frontend "initContainers" (concat $existingInits $brandingInit) -}}
+{{- end -}}
 {{- $ctx := dict "name" "frontend" "component" "frontend" "Values" $vals "Chart" .Chart "Release" .Release -}}
 {{- include "genieai-umbrella.serviceDeployment" $ctx }}
 ---

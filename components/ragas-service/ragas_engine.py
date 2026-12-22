@@ -1893,7 +1893,17 @@ async def generate_testset(
     # The same confinement keeps the uvicorn loop free for health checks.
     if progress:
         progress("building-knowledge-graph")
-    transforms = _build_testset_transforms(documents=docs, llm=llm, embedding_model=embeddings, stats=stats)
+    # The BUILD is loop work too — it must not ride the uvicorn loop. It
+    # token-counts every document through tiktoken (num_tokens_from_string),
+    # whose first call downloads the cl100k_base vocabulary (requests.get,
+    # NO timeout — a blocked connect here starved the event loop and the
+    # liveness probe killed the pod mid-generation, issue #3132; root cause
+    # proven by py-spy: the MainThread sat in urllib3 create_connection under
+    # ragas/utils.py:274 via this call chain). A blocked or slow worker
+    # thread is survivable — a blocked loop is not.
+    transforms = await asyncio.to_thread(
+        _build_testset_transforms, documents=docs, llm=llm, embedding_model=embeddings, stats=stats
+    )
     nodes = [
         Node(
             type=NodeType.DOCUMENT,

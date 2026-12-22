@@ -19,6 +19,27 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The tiktoken cl100k_base vocabulary, downloaded at BUILD time into the
+# image's cache. The runtime has no egress beyond the judge/embedder
+# endpoints (the header comment above) — and tiktoken's first
+# num_tokens_from_string call downloads the vocabulary from
+# openaipublic.blob.core.windows.net with NO timeout on the calling path.
+# On the k8s deployment that connect blocked until the transport gave up
+# and — riding the uvicorn loop, before the off-loop fix in ragas_engine.py
+# — starved /health until the liveness probe killed the pod mid-generation
+# (issue #3132). Baking the cache removes the network dependency entirely:
+# tiktoken reads the file from TIKTOKEN_CACHE_DIR (its lookup keys the file
+# by the SHA-1 of the source URL, which is how this RUN names it).
+ENV TIKTOKEN_CACHE_DIR=/app/tiktoken_cache
+RUN mkdir -p /app/tiktoken_cache && \
+    python -c "
+import hashlib, urllib.request
+url = 'https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken'
+name = hashlib.sha1(url.encode()).hexdigest()
+urllib.request.urlretrieve(url, f'/app/tiktoken_cache/{name}')
+print('cached', name)
+"
+
 COPY app.py ragas_engine.py xlsx_io.py ./
 
 # Run as an unprivileged user (kics Missing User Instruction — the sibling

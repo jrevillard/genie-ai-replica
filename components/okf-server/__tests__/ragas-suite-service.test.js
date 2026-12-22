@@ -3560,6 +3560,68 @@ describe('the advisor’s second-judge verdict is computed, not asserted (2026-1
     expect(sentence).not.toMatch(/reproduces this on most of these rows/i);
   });
 
+  it('a serve row staged by the SERVED verdict: grounded → judge, ungrounded → llm', () => {
+    // f=1 review: the contradicted-judge arm went live on serve rows — the
+    // served verdict (is_grounded + related_documents) is the evidence. Pin
+    // both directions.
+    const suite = { payload: { entries: [{ id: 'r1' }], thresholds: {} } };
+    const base = {
+      metrics: ['faithfulness', 'factual_correctness'],
+      payload: { fidelity: { retrieval: { mode: 'serve' } } }
+    };
+    const grounded = svc.attributeFailures(
+      suite,
+      {
+        ...base,
+        payload: {
+          fidelity: { retrieval: { mode: 'serve' } },
+          results: [
+            {
+              id: 'r1',
+              metrics: { faithfulness: 0.2, factual_correctness: 0.1 },
+              answer: 'a',
+              contexts: ['x'],
+              self_confidence: null,
+              is_grounded: true,
+              related_documents: 2
+            }
+          ]
+        }
+      },
+      null,
+      null
+    );
+    expect(grounded.length).toBe(1);
+    expect(grounded[0].stage).toBe('judge');
+    expect(grounded[0].recommendation).toMatch(/grounded in the retrieved context/);
+
+    const ungrounded = svc.attributeFailures(
+      suite,
+      {
+        ...base,
+        payload: {
+          fidelity: { retrieval: { mode: 'serve' } },
+          results: [
+            {
+              id: 'r1',
+              metrics: { faithfulness: 0.2, factual_correctness: 0.1 },
+              answer: 'a',
+              contexts: ['x'],
+              self_confidence: null,
+              is_grounded: false,
+              related_documents: 0
+            }
+          ]
+        }
+      },
+      null,
+      null
+    );
+    expect(ungrounded.length).toBe(1);
+    expect(ungrounded[0].stage).toBe('llm');
+    expect(ungrounded[0].recommendation).toMatch(/AGENT_RUN_SYSTEM_PROMPT/);
+  });
+
   it('the attribution carries the computed sentence, not a hardcoded one', () => {
     // The judge-stage branch: faithfulness passed while factual_correctness
     // failed — the branch that used to say "a second judge disagrees on

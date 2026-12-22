@@ -77,9 +77,10 @@ const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
 // scattered copies differed on collapse-vs-lowercase order — invisible drift
 // on a helper that feeds comparison keys. The attribution service owns it.
 const norm = (...a) => ragasAttributionService().norm(...a);
-// Serve-mode calls hit chatqna, whose handler 401s ANY unauthenticated
-// request (genieai_chatqna.py handle_request) — the same service-account
-// bearer the doc-repo calls use authenticates the benchmark's serve leg.
+// Serve-mode calls hit the agent run API, whose ingress 401s ANY
+// unauthenticated request (the run body's bearer is validated against the
+// realm JWKS) — the same service-account bearer the doc-repo calls use
+// authenticates the benchmark's serve leg.
 const { getServiceToken } = require('./service-token');
 
 const COLLECTION = 'okf_head_test_runs'; // kinds: ragas_suite | ragas_run | ragas_explain
@@ -872,8 +873,8 @@ async function generateAnswer(query, contexts) {
  *
  * SERVE mode answers through the citizen pipeline (the agent run API
  * since #2460), which serves the DEPLOYMENT chat model. The
- * `ragas_answers` config is consulted ONLY
- * by the WHATIF answer leg (`generateAnswer`); the served call carries no
+ * `ragas_answers` config is consulted ONLY by the WHATIF answer leg
+ * (`generateAnswer`); the served call carries no
  * model at all. Recording the config in serve mode therefore claimed a
  * model that never answered — live 2026-10-25, a serve run recorded
  * "glm-5.3-flash" while the answers came from the deployment chat model.
@@ -2703,8 +2704,9 @@ async function runSuite(repoId, suiteKey, opts = {}) {
               status: statusOfErr(err),
               message: err.message,
               // Carry the throw's retryability verdict (serveAnswer stamps
-              // run_error / run_paused false): the completeness sweep reads
-              // this field to leave governed terminals alone.
+              // run_error / run_paused false; the rerank client stamps its
+              // transport verdicts too): the completeness sweep reads this
+              // field to leave governed terminals alone.
               ...(typeof err.retryable === 'boolean' ? { retryable: err.retryable } : {})
             }
           };
@@ -4032,8 +4034,9 @@ function attributeFailures(suite, runDoc, evidence, judgeComparison) {
       }
     } else if (ladderStage === 'reranker') {
       stage = 'reranker';
-      recommendation =
-        'the expected passage WAS a retrieval candidate but the reranker cut it — raise RERANKER_TOP_N / OKF_RAGAS_TOP_N or change the rerank strategy';
+      recommendation = serveMode
+        ? 'the expected passage WAS a retrieval candidate but the reranker cut it — raise RERANKER_TOP_N on the retrieval-service deployment (the served cut obeys the rerank posture)'
+        : 'the expected passage WAS a retrieval candidate but the replay cut dropped it — raise OKF_RAGAS_TOP_N (the replay cut is a plain slice to TOP_N)';
     } else if (ladderStage === 'retrieved') {
       // The passage reached the answer. Whatever failed is downstream:
       // either the judge scored the coverage harshly, or the passage is
@@ -4232,8 +4235,9 @@ function attributeFailures(suite, runDoc, evidence, judgeComparison) {
  *   the served retriever's own cut (RETRIEVER_ARANGO_K on retrieval-service,
  *   compose default 20, unknowable from okf-server); a whatif run replayed
  *   retrieval inside okf-server (OKF_RAGAS_CANDIDATE_K — the run's OWN value
- *   arrives in p.candidateK, recorded on the run doc at scoring time). Prescribing the
- *   serve knob for a whatif failure sends the operator to a surface that
+ *   arrives in p.candidateK, recorded on the run doc at scoring time).
+ *   Prescribing the serve knob for a whatif failure sends the operator
+ *   to a surface that
  *   never influenced the measured run — the re-run could not improve no
  *   matter what they set.
  * @param {number} [p.candidateK]  the run doc's recorded whatif cut
@@ -4434,6 +4438,33 @@ function buildEnvAdvice({ attributions, runFacts, mode, candidateK }) {
     // own gates and read NEITHER — a knob turn under them is dead (David,
     // live 2026-10-27: the advisor prescribed TOP_N/threshold on an adaptive
     // deployment and the operator burned a benchmark cycle discovering it).
+    // The WHATIF replay has no strategy gate at all: retrieveContexts
+    // reranks through the injected reranker (which supplies the SCORES)
+    // and cuts with a plain order.slice(0, TOP_N), TOP_N =
+    // OKF_RAGAS_TOP_N || RERANKER_TOP_N. Strategy and threshold never
+    // bite there — prescribing them for a whatif run sends the operator
+    // to levers that cannot move the measured number.
+    const WHATIF_CHANGES = {
+      both: [
+        {
+          env: 'OKF_RAGAS_TOP_N',
+          direction: 'either',
+          note: 'raise for the gate-cut rows; lower for the noise rows — pick ONE, then re-measure (fallback: RERANKER_TOP_N, read only when OKF_RAGAS_TOP_N is unset)'
+        }
+      ],
+      loosen: [
+        {
+          env: 'OKF_RAGAS_TOP_N',
+          direction: 'raise',
+          note: 'the replay cut is order.slice(0, TOP_N) — raise it so the cut stops dropping the expected passage (fallback: RERANKER_TOP_N)'
+        }
+      ],
+      tighten: [{ env: 'OKF_RAGAS_TOP_N', direction: 'lower', note: 'fewer chunks reach the replay context' }]
+    };
+    const WHATIF_APPLY =
+      'Set OKF_RAGAS_TOP_N on okf-server (it falls back to RERANKER_TOP_N when unset) and recreate ' +
+      'okf-server — the replay reads the constant at build time. The reranker service only supplies ' +
+      "the scores; the replay's cut is okf-server's slice.";
     const STRATEGY_KNOBS = {
       slice: ['RERANKER_TOP_N'],
       threshold: ['RERANKING_THRESHOLD'],
@@ -4478,53 +4509,76 @@ function buildEnvAdvice({ attributions, runFacts, mode, candidateK }) {
       loosen: ['context_recall', 'factual_correctness'],
       tighten: ['noise_sensitivity', 'context_precision']
     };
-    out.push({
-      id: 'reranker-posture',
-      component: isWhatif
-        ? 'okf-server (benchmark replay rerank)'
-        : 'retrieval-service (rerank stage) + reranker service',
-      changes,
-      rows: [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))],
-      targets: TARGETS[dir],
-      why:
-        (declaredStrategy
-          ? `This run declared RERANKING_STRATEGY=${declaredStrategy} — under it ` +
-            (liveKnobs && liveKnobs.length
-              ? `${liveKnobs.join(' and ')} is the knob that actually bites` +
-                (liveKnobs.length === 1 ? '; the other knob below is inert and is not prescribed' : '')
-              : 'NEITHER RERANKER_TOP_N nor RERANKING_THRESHOLD bites, so the prescription below is the strategy switch, not a knob turn') +
-            '. '
-          : '') + WHY[dir](),
-      trade_off:
-        'THE central completeness-vs-noise trade-off of RAG configuration. Loosening (raise TOP_N / lower ' +
-        'threshold) recovers gate-cut passages — context_recall and the facts they carried — but admits ' +
-        'more noise: noise_sensitivity and context_precision pay. Tightening buys precision at exactly ' +
-        'those completeness costs. Which knob bites depends on RERANKING_STRATEGY: slice obeys ' +
-        'RERANKER_TOP_N literally; threshold and slice_threshold obey RERANKING_THRESHOLD; adaptive and ' +
-        'knee_threshold turn their own gates and may ignore both — read the strategy first, or the ' +
-        'turned knob is dead (a docs defect a previous release fixed; do not reintroduce it by trust). ' +
-        'When this entry carries both directions, pick ONE, re-run, and read both metric groups before ' +
-        'turning it further.',
-      // Deployment-INDEPENDENT on purpose (altitude review, 2026-10-27): this
-      // code cannot read the retrieval-service env, so it states the
-      // read-first rule instead of one deployment's live values, which would
-      // be a false claim everywhere else and would rot even where it was true.
-      apply: declaredStrategy
-        ? `This run declared RERANKING_STRATEGY=${declaredStrategy} — ${
-            liveKnobs && liveKnobs.length
-              ? `turn ${liveKnobs.join(' / ')} in the chosen direction`
-              : 'switch RERANKING_STRATEGY to slice or slice_threshold first (under the current strategy no knob turn lands)'
-          }, recreate the retrieval-service, and note the old value so the re-run can be compared against a known starting point.`
-        : 'Read RERANKING_STRATEGY, RERANKER_TOP_N and RERANKING_THRESHOLD off the retrieval-service ' +
-          'container FIRST (which knob bites depends on the strategy: slice obeys TOP_N literally, ' +
-          'threshold/adaptive obey the threshold), turn it in the chosen direction, recreate the ' +
-          'retrieval-service, and note the old value so the re-run can be compared against a known ' +
-          'starting point.',
-      verify:
-        'Re-run the suite. The turned direction should show fewer of the rows it serves (gate-cut or ' +
-        'noise); the OPPOSITE metric group is the price — if it rises more than the first fell, revert: ' +
-        'this corpus is at the tension point, not on the wrong side of it.'
-    });
+    out.push(
+      isWhatif
+        ? {
+            id: 'reranker-posture',
+            component: 'okf-server (replay cut) + reranker service (scores)',
+            changes: WHATIF_CHANGES[dir],
+            rows: [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))],
+            targets: TARGETS[dir],
+            why:
+              WHY[dir]() +
+              ' (The whatif replay has no strategy gate — the cut is a plain slice to TOP_N, so the whole lever is that one number.)',
+            trade_off:
+              'THE central completeness-vs-noise trade-off of RAG configuration. Loosening (raise TOP_N) ' +
+              'recovers gate-cut passages — context_recall and the facts they carried — but admits more ' +
+              'noise: noise_sensitivity and context_precision pay. Tightening buys precision at exactly ' +
+              'those completeness costs. The replay has no strategy gate — the cut is a plain slice, so ' +
+              'the whole lever is TOP_N. When this entry carries both directions, pick ONE, re-run, and ' +
+              'read both metric groups before turning it further.',
+            apply: WHATIF_APPLY,
+            verify:
+              'Re-run the suite. The turned direction should show fewer of the rows it serves (gate-cut or ' +
+              'noise); the OPPOSITE metric group is the price — if it rises more than the first fell, revert: ' +
+              'this corpus is at the tension point, not on the wrong side of it.'
+          }
+        : {
+            id: 'reranker-posture',
+            component: 'retrieval-service (rerank stage) + reranker service',
+            changes,
+            rows: [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))],
+            targets: TARGETS[dir],
+            why:
+              (declaredStrategy
+                ? `This run declared RERANKING_STRATEGY=${declaredStrategy} — under it ` +
+                  (liveKnobs && liveKnobs.length
+                    ? `${liveKnobs.join(' and ')} is the knob that actually bites` +
+                      (liveKnobs.length === 1 ? '; the other knob below is inert and is not prescribed' : '')
+                    : 'NEITHER RERANKER_TOP_N nor RERANKING_THRESHOLD bites, so the prescription below is the strategy switch, not a knob turn') +
+                  '. '
+                : '') + WHY[dir](),
+            trade_off:
+              'THE central completeness-vs-noise trade-off of RAG configuration. Loosening (raise TOP_N / lower ' +
+              'threshold) recovers gate-cut passages — context_recall and the facts they carried — but admits ' +
+              'more noise: noise_sensitivity and context_precision pay. Tightening buys precision at exactly ' +
+              'those completeness costs. Which knob bites depends on RERANKING_STRATEGY: slice obeys ' +
+              'RERANKER_TOP_N literally; threshold and slice_threshold obey RERANKING_THRESHOLD; adaptive and ' +
+              'knee_threshold turn their own gates and may ignore both — read the strategy first, or the ' +
+              'turned knob is dead (a docs defect a previous release fixed; do not reintroduce it by trust). ' +
+              'When this entry carries both directions, pick ONE, re-run, and read both metric groups before ' +
+              'turning it further.',
+            // Deployment-INDEPENDENT on purpose (altitude review, 2026-10-27): this
+            // code cannot read the retrieval-service env, so it states the
+            // read-first rule instead of one deployment's live values, which would
+            // be a false claim everywhere else and would rot even where it was true.
+            apply: declaredStrategy
+              ? `This run declared RERANKING_STRATEGY=${declaredStrategy} — ${
+                  liveKnobs && liveKnobs.length
+                    ? `turn ${liveKnobs.join(' / ')} in the chosen direction`
+                    : 'switch RERANKING_STRATEGY to slice or slice_threshold first (under the current strategy no knob turn lands)'
+                }, recreate the retrieval-service, and note the old value so the re-run can be compared against a known starting point.`
+              : 'Read RERANKING_STRATEGY, RERANKER_TOP_N and RERANKING_THRESHOLD off the retrieval-service ' +
+                'container FIRST (which knob bites depends on the strategy: slice obeys TOP_N literally, ' +
+                'threshold/adaptive obey the threshold), turn it in the chosen direction, recreate the ' +
+                'retrieval-service, and note the old value so the re-run can be compared against a known ' +
+                'starting point.',
+            verify:
+              'Re-run the suite. The turned direction should show fewer of the rows it serves (gate-cut or ' +
+              'noise); the OPPOSITE metric group is the price — if it rises more than the first fell, revert: ' +
+              'this corpus is at the tension point, not on the wrong side of it.'
+          }
+    );
   }
 
   // ---- R3: the grounding contract of the answer leg ------------------------
@@ -4540,7 +4594,7 @@ function buildEnvAdvice({ attributions, runFacts, mode, candidateK }) {
           ? {
               env: 'CHATQNA_SYSTEM_PROMPT',
               to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
-              note: 'the whatif replay answers IN okf-server (generateAnswer reads this env) — extend it, do not replace it'
+              note: 'the whatif replay answers IN okf-server (generateAnswer reads this env) — it replaces the builtin default wholesale, so start from it, do not append blind'
             }
           : {
               env: 'AGENT_RUN_SYSTEM_PROMPT',
@@ -4564,7 +4618,8 @@ function buildEnvAdvice({ attributions, runFacts, mode, candidateK }) {
         'tighten further (see the abstention entry).',
       apply: isWhatif
         ? 'Set CHATQNA_SYSTEM_PROMPT on okf-server (the whatif replay answers in-process through ' +
-          'ANSWER_SYSTEM_PROMPT, which reads this env) and recreate okf-server. Change ONE clause per ' +
+          'ANSWER_SYSTEM_PROMPT, which reads this env; compose forwards it, the chart pins it empty on ' +
+          'Kubernetes) and recreate okf-server. Change ONE clause per ' +
           'iteration; a prompt is a config surface with a continuum of settings, not a switch.'
         : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment (the config-B-only CHATQNA_SYSTEM_PROMPT ' +
           'never reaches the serving path) and recreate it. Change ONE clause per iteration; a prompt is a ' +
@@ -4591,14 +4646,14 @@ function buildEnvAdvice({ attributions, runFacts, mode, candidateK }) {
         ? [
             {
               env: 'CHATQNA_SYSTEM_PROMPT',
-              to: '<current prompt> + a softened abstention clause — answer when the context supports any part of the question',
+              to: '<current deployment prompt> + a softened abstention clause — answer when the context supports any part of the question',
               note: 'the replay abstention is okf-server code (the sentinel + the model JSON flag) — the answer prompt is the only lever'
             }
           ]
         : [
             {
               env: 'AGENT_RUN_SYSTEM_PROMPT',
-              to: '<current prompt> + a softened abstention clause — answer when the context supports any part of the question',
+              to: '<current deployment prompt> + a softened abstention clause — answer when the context supports any part of the question',
               note: 'the serve abstention verdict is governed code — only the prompt text is tunable'
             }
           ],
@@ -4616,7 +4671,7 @@ function buildEnvAdvice({ attributions, runFacts, mode, candidateK }) {
       apply: isWhatif
         ? 'Set CHATQNA_SYSTEM_PROMPT on okf-server with a softened abstention clause and recreate okf-server — ' +
           'the replay abstention is okf-server code (matchAbstention + the model JSON flag), so the prompt ' +
-          'clause is the only lever.'
+          'clause is the only lever. (Compose forwards the var; the chart pins it empty on Kubernetes.)'
         : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment with a softened abstention clause and ' +
           'recreate it (the config-B-only CHATQNA_* family never reaches the serving path). The verdict ' +
           'governance itself is code, not config — the prompt clause is the only lever.',

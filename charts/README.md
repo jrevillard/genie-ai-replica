@@ -8,11 +8,11 @@ Kubernetes-deployment Helm charts for GENIE.AI.
 |---|---|
 | `genieai-common` | Library chart. Templates + helpers shared by the umbrella. Not installed directly. |
 | `genieai-umbrella` | Single-install chart. Renders the full GENIE.AI service topology (stateless tier, data layer, OPEA AI/ML tier, Gateway API edge, keycloak-config-cli convergence) in one `helm install`. |
-| `genieai-identity-assets` | Own Helm release carrying the Keycloak theme ConfigMap (rendered from the genieai-assets tarball) — out of the umbrella's release snapshot, whose Secret is capped at 1 MiB (#3061). Must install BEFORE the umbrella (the Keycloak CR mounts the ConfigMap by name); the deploy overlays order the two HelmReleases. |
+| `genieai-identity-assets` | Own Helm release carrying the Keycloak theme ConfigMap (rendered from the genieai-assets tarball) — out of the umbrella's release snapshot, whose Secret is capped at 1 MiB (#3061). Ordering is two paths: a FRESH install puts this release first (the deploy overlays' `dependsOn`; the Keycloak CR mounts the ConfigMap by name); a MIGRATING venue upgrades the umbrella FIRST (its prune deletes its own ConfigMap; the identity release then creates it fresh, with `resource-policy: keep` so an out-of-order prune skips it) — the two-path contract lives on the chart and in `.claude/rules/K8s-WORKFLOW.md`. |
 
 ## Status
 
-`genieai-umbrella`: foundation, service tier, data layer, OPEA tier, observability, and the Gateway API edge (Envoy Gateway as an optional chart dependency, nginx removed from the data path) — all live-validated on a minikube laptop cluster via Flux. The chart version lives in `genieai-umbrella/Chart.yaml` and moves with the chart's content — the deploy repo's overlay names it, so a release that changes the chart without bumping the version names a release the cluster is not running (Flux itself ignores the field for a Git-path source: the install decision is the source's artifact digest). Keycloak custom theme ships at runtime (ConfigMap tarball + initContainer — `make keycloak-theme` to regenerate; CI guards drift). The theme ConfigMap itself is rendered by the separate `genieai-identity-assets` release since #3061: the tarball (≈512 KB base64 of raster artwork) was the largest single payload in the umbrella's snapshot, and carrying it in its own release keeps both releases comfortably under the 1 MiB cap.
+`genieai-umbrella`: foundation, service tier, data layer, OPEA tier, observability, and the Gateway API edge (Envoy Gateway as an optional chart dependency, nginx removed from the data path) — all live-validated on a minikube laptop cluster via Flux. The chart version lives in `genieai-umbrella/Chart.yaml` and moves with the chart's content — the deploy repo's overlay names it, so a release that changes the chart without bumping the version names a release the cluster is not running (Flux itself ignores the field for a Git-path source: the install decision is the source's artifact digest). Keycloak custom theme ships at runtime (ConfigMap tarball + initContainer — `make keycloak-theme` to regenerate; CI guards drift). The theme ConfigMap itself is rendered by the separate `genieai-identity-assets` release since #3061: the tarball (≈512 KB base64 of raster artwork) was the largest single payload in the umbrella's snapshot, and carrying it in its own release keeps both releases comfortably under the 1 MiB cap. Frontend branding externalizes the same way (#3102, `services.frontend.branding.image`): a branding image's `/config/` tree is copied over the image-baked `/app/dist/config` by an initContainer — the k8s analog of the compose `CONFIG_DIR_FRONTEND` bind mount, with a UX difference (rebrand = build/push a small asset image, not a file swap; the branding tree measures 5.4 MB, over both the ConfigMap cap and this release's snapshot cap, so a file-swap surface needs the asset-slimming campaign first and is tracked separately).
 
 The live map of what shipped, what was superseded and what remains is [`docs/charts/migration-status.md`](../docs/charts/migration-status.md); the design of record is [`docs/charts/helm-charts-design.md`](../docs/charts/helm-charts-design.md).
 
@@ -26,9 +26,11 @@ release (which tags images and moves `CHANGELOG.md`).
 umbrella's version** — the library renders into the umbrella's output, and
 the assets chart's files (realm, theme tarball, dashboards) ride the
 release, so all three change what the umbrella installs. A commit touching
-`charts/genieai-identity-assets/**` (or the assets files it renders) must
-move THAT chart's version in the same way — it is its own release. The
-gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job), run
+`charts/genieai-identity-assets/**` must move THAT chart's version the
+same way — it is its own release; and the two shared-dependency changes
+(`charts/genieai-assets/**` tarballs, `charts/genieai-common/**` helpers)
+change what BOTH releases install/render, so they bump BOTH versions.
+The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job), run
 once per release against each chart's own watched paths: it fails when
 the content moved without the version moving.
 

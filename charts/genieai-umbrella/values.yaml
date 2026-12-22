@@ -838,6 +838,10 @@ dependencyGraph:
 #   pvc: optional PersistentVolumeClaim spec for stateful services
 #   volumes: optional PodSpec volumes (PVC, ConfigMap, emptyDir, ...)
 #   volumeMounts: optional container volumeMounts (subPath supported)
+#   initContainers: optional PodSpec initContainers entries (rendered
+#     verbatim; #3102's frontend branding copier is the in-chart user —
+#     the pod-level securityContext already covers every container in
+#     the pod)
 #   probes: readiness/liveness/startup probe definitions
 #   progressDeadlineSeconds: OPTIONAL per-service override of
 #     global.progressDeadlineSeconds (the Deployment's progress window).
@@ -1040,14 +1044,31 @@ services:
     # /app/dist/runtime, the nginx temp dirs under /tmp), the nginx pid and
     # logs live in /tmp, and the rendered nginx.conf lands in /tmp — nothing
     # at startup needs root or CAP_CHOWN anymore. The theme assets
-    # themselves are baked into the image; a ConfigMap mounted at
-    # /app/dist/config overrides them at runtime.
+    # themselves are baked into the image; services.frontend.branding.image
+    # (below) shadows them at runtime with operator content, the k8s
+    # analog of the compose CONFIG_DIR_FRONTEND bind mount (#3102).
     securityContext:
       runAsNonRoot: true
       runAsUser: 101
       allowPrivilegeEscalation: false
       capabilities:
         drop: ["ALL"]
+    # Frontend branding, externalized from the image (#3102). Set `image`
+    # to a fully-qualified image reference whose layout mirrors the repo's
+    # `components/gov-chat-frontend/public/config` tree rooted at /config/
+    # — an initContainer copies it into an emptyDir the frontend container
+    # mounts over the image-baked /app/dist/config (the same shadow the
+    # compose deployment's CONFIG_DIR_FRONTEND bind mount casts). An
+    # image without /config/theme-variables.css fails the pod loudly at
+    # init, never serves an empty brand. EMPTY (the default) renders
+    # nothing: the image's baked branding serves, byte-identical to the
+    # pre-#3102 deployment. Why an image and not a ConfigMap: the tree
+    # measures 5.4 MB (splash PNG alone 1.6 MB) and both a ConfigMap and
+    # the identity-assets release snapshot are capped at 1 MiB; the UX
+    # differs from compose (rebrand = build/push a small asset image
+    # instead of a file swap) and is documented in charts/README.md.
+    branding:
+      image: ""
     resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { cpu: 500m, memory: 512Mi } }
     # Extra origins for the SPA's Content-Security-Policy connect-src,
     # beyond the derived set ('self', the public origin, and wss:///ws://

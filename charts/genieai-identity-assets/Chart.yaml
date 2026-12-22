@@ -27,6 +27,21 @@ description: |
   the release IS the switch (its own HelmRelease is the unit of presence,
   the same way genieai-assets' absence is its gate).
 
+  It is also the IDENTITY/BRANDING home (#3102): the frontend branding is
+  externalized from the frontend image through THIS release's charter —
+  `services.frontend.branding.image` in the umbrella values names a
+  branding image (a tree mirroring the repo's public/config rooted at
+  /config/), an initContainer copies it over the image-baked
+  /app/dist/config, and the knob's documentation lives in the umbrella
+  values. Why the ConfigMap pattern the theme uses does NOT fit branding:
+  the branding tree measures 5.4 MB (splash PNG alone 1.6 MB) — over the
+  1 MiB ConfigMap cap per object, and over this release's own 1 MiB
+  snapshot cap if rendered here; a branding image has no cap and a
+  rebrand stays a content push, not a frontend rebuild. The UX differs
+  from compose (file swap via CONFIG_DIR_FRONTEND) by that one step; a
+  compose-parity follow-up (file-swap surface + drift guard + asset
+  slimming) is tracked separately.
+
   Ordering contract: the keycloak-theme ConfigMap must exist in the
   target namespace before the umbrella's Keycloak pods start — the CR's
   pod template mounts it by name and an initContainer unpacks it. Two
@@ -34,23 +49,33 @@ description: |
     * FRESH install (no umbrella release on the cluster): this release
       first, the umbrella after (the deploy overlay's `dependsOn`). A
       bare `helm install genieai-umbrella` on a cluster without this
-      release starts a theme-less Keycloak (the pod template's volume
-      mount fails until this release lands).
-    * MIGRATING venue (the umbrella still OWNS the ConfigMap): this
-      release's install FAILS on helm's ownership metadata while the
-      umbrella owns the object, and the umbrella's upgrade to a
-      CM-less chart DELETES the object its old release rendered —
-      dependsOn alone cannot move helm ownership. The one-time path
-      (runbook on the deploy side): delete the ConfigMap, install this
-      release, then upgrade the umbrella; running Keycloak pods keep
-      their mounted theme across the window, only a pod that restarts
-      inside it starts theme-less.
+      release sticks any Keycloak pod on a missing volume mount
+      (ContainerCreating, loud) until this release lands.
+    * MIGRATING venue (the umbrella still OWNS the ConfigMap): the
+      UMBRELLA's upgrade goes FIRST — its old release rendered the
+      ConfigMap and its new one does not, so helm's prune deletes it
+      (cleanly: the object is the umbrella's own). THEN this release
+      installs and creates the ConfigMap fresh. The template carries
+      `helm.sh/resource-policy: keep`, so even an out-of-order path
+      (identity installed while the umbrella still owns the object,
+      then the umbrella upgrade) skips the prune instead of deleting
+      another release's object — helm's delete path checks ONLY that
+      annotation, never the ownership labels. In the window between
+      the umbrella upgrade and this release's install, a Keycloak pod
+      that STARTS sticks in ContainerCreating on the missing mount —
+      it fails loudly, it never silently serves without its theme.
+      Note the trap this avoids: manually deleting the ConfigMap and
+      installing this release BEFORE the umbrella upgrades does NOT
+      converge on its own — the umbrella upgrade would prune the
+      fresh object (no ownership check on helm's delete path) and,
+      with no driftDetection on the venue, nothing recreates it; the
+      keep annotation is what makes that order survivable too.
 type: application
-version: 0.1.0
+version: 0.1.1
 # `appVersion` snapshots the umbrella chart version this chart was born
 # alongside — the same convention genieai-assets follows. Deployed image
 # tags come from values, never from appVersion.
-appVersion: "0.2.276"
+appVersion: "0.2.277"
 keywords: [genie-ai, identity, keycloak, theme]
 home: https://opensource.unicc.org/un/itu/genie-ai
 sources:

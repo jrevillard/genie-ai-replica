@@ -102,11 +102,13 @@ dependency** whose files (the realm, the Keycloak theme tarball, the
 Grafana dashboards) are rendered by the umbrella through
 `.Subcharts.genieai-assets.Files` and travel with the release. The
 identity-assets chart is a SEPARATE release (its own HelmRelease in the
-deploy overlays): it watches only itself + the assets files it renders, so
-an identity-only change bumps `genieai-identity-assets` — not the
-umbrella. An assets-tarball change (`make keycloak-theme`) bumps BOTH
-(the umbrella's checksum annotation changes, and the identity release
-re-renders the ConfigMap). `charts/README.md` and `charts/Makefile` sit
+deploy overlays): it watches only itself + the two cargo dependencies it
+renders from (genieai-assets' tarball AND genieai-common's labels
+helper), so an identity-only change bumps `genieai-identity-assets` —
+not the umbrella. The shared-dependency changes bump BOTH releases: an
+assets-tarball change (`make keycloak-theme`) and a genieai-common
+labels change each alter what the umbrella installs AND what the
+identity release renders. `charts/README.md` and `charts/Makefile` sit
 OUTSIDE the watched paths and need no bump.
 
 The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job),
@@ -275,15 +277,22 @@ umbrella NO LONGER renders: since #3061 it is the
 `genieai-identity-assets` chart's own release (same ConfigMap name,
 namespace and key; the tarball read from the same `genieai-assets`
 files; measured at PRD scale the umbrella's snapshot drops
-1,010,708 → ≈492 KB stored). Ordering is two DIFFERENT paths (helm
-ownership cannot be moved by `dependsOn`): a FRESH install puts the
-identity release first (`dependsOn`); a MIGRATING venue — where the
-umbrella still owns the ConfigMap — fails the identity install on
-ownership metadata, and the umbrella's own upgrade DELETES the CM it
-no longer renders. The one-time migration (delete the CM → install
-identity → upgrade the umbrella; running Keycloak pods keep their
-mounted theme, only a restart inside the window starts theme-less) is
-the deploy repo's runbook, #3100. Do not move these files back into
+1,010,708 → ≈492 KB stored). Ordering is two DIFFERENT paths, and the
+migrating one runs UMBRELLA FIRST: helm's upgrade prune deletes a
+resource its old manifest carried and its new one does not, checking
+ONLY `helm.sh/resource-policy: keep` — never the ownership labels —
+so the migrating order is (1) the umbrella upgrade (auto on
+branch-tip venues: the chart merge reconciles before any overlay
+change) deletes its own ConfigMap cleanly, (2) the identity
+HelmRelease installs and creates it fresh — with the `keep`
+annotation, so even an out-of-order path (identity installed while
+the umbrella still owns the object) survives the prune instead of
+losing the ConfigMap permanently (venues run no `driftDetection`, and
+a deleted release resource stays deleted until its owning release
+next upgrades). Between (1) and (2), a Keycloak pod that starts
+sticks in ContainerCreating on the missing mount — loud, never a
+silent theme-less serve. The deploy-side runbook: #3100. Do not move
+these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.
 

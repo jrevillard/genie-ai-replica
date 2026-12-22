@@ -1760,6 +1760,47 @@ elif [[ "${identity_guard_out}" != *"missing files/keycloak-themes.tgz in the ch
 else
   echo "PASS: the identity-assets chart without the genieai-assets tarball — guard fired"
 fi
+# The release-namespace guard, mutation-gated like every other one: an
+# install whose release namespace differs from the values namespace (a
+# missing targetNamespace on the HelmRelease, a bare `helm install -n
+# other`) must FAIL the render, not write the ConfigMap where nothing
+# mounts it.
+identity_ns_out="$(helm template test "${identity_chart}" -n otherns --kube-version "${identity_kube}" 2>&1)"
+identity_ns_rc=$?
+if [ "${identity_ns_rc}" -eq 0 ]; then
+  echo "FAIL: the identity-assets chart with a mismatched release namespace — the render SUCCEEDED; the guard did not fire"
+  fails=$((fails + 1))
+elif [[ "${identity_ns_out}" != *"must equal the release namespace"* ]]; then
+  echo "FAIL: the identity-assets chart with a mismatched release namespace — the render failed, but not with the expected message:"
+  printf '%s\n' "${identity_ns_out}" | head -6
+  fails=$((fails + 1))
+else
+  echo "PASS: the identity-assets chart with a mismatched release namespace — guard fired"
+fi
+
+# ------------------------------------------------------------------------
+# The frontend branding surface (#3102). services.frontend.branding.image
+# EMPTY (the default) must render NO branding plumbing — the deployment
+# stays byte-identical to the pre-#3102 one and the image's baked
+# /app/dist/config serves; SET, it must render the initContainer, the
+# emptyDir and the /app/dist/config mount (the compose bind mount's
+# analog). Two renders, one assertion each: a surface that appears
+# unbidden (or fails to appear when summoned) ships broken branding.
+branding_unset="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) 2>&1)"
+if [[ "${branding_unset}" == *"apply-frontend-branding"* ]]; then
+  echo "FAIL: frontend branding with the default (empty) image — the branding initContainer rendered UNBIDDEN; the default deployment is no longer byte-identical to the pre-#3102 one"
+  fails=$((fails + 1))
+else
+  echo "PASS: frontend branding with the default (empty) image — no branding plumbing renders"
+fi
+branding_set="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 2>&1)"
+if [[ "${branding_set}" == *"apply-frontend-branding"* && "${branding_set}" == *"registry.example/genie-branding:v1"* && "${branding_set}" == *"mountPath: /app/dist/config"* ]]; then
+  echo "PASS: frontend branding with an explicit image — initContainer, image ref and the /app/dist/config mount render"
+else
+  echo "FAIL: frontend branding with an explicit image — the initContainer/image/mount did not all render:"
+  printf '%s\n' "${branding_set}" | grep -A3 "apply-frontend-branding" | head -10
+  fails=$((fails + 1))
+fi
 
 if [ "${fails}" -ne 0 ]; then
   echo

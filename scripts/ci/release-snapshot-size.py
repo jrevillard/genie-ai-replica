@@ -131,6 +131,7 @@ def patch(release, doc_name, template_name):
             if (
                 isinstance(parsed, dict)
                 and parsed.get("kind") in resource_kinds
+                and isinstance(parsed.get("metadata"), dict)
                 and parsed.get("metadata", {}).get("name") == doc_name
             ):
                 removed_docs += 1

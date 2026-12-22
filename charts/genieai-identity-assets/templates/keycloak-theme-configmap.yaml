@@ -26,6 +26,21 @@ metadata:
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "identity") | nindent 4 }}
     genieai.io/data-tier: identity
+  annotations:
+    # Helm's upgrade delete-path checks ONLY this annotation before
+    # deleting a resource its old manifest carried and its new one does
+    # not — never the ownership labels (verified against the helm 3.16.3
+    # client chart:install pins: Update() iterates original.Difference(target)
+    # and honors resource-policy, nothing else). It is the defense that
+    # keeps a MIGRATING venue's umbrella upgrade (whose old release
+    # rendered this ConfigMap, whose new one does not) from deleting the
+    # identity release's object, and it makes every ordering converge:
+    # whoever installs last finds the object present. The cost is
+    # deliberate: uninstalling THIS release leaves the ConfigMap behind
+    # (a branding asset outliving its release — the compose bind mount's
+    # semantics too), and the operator removes it by hand if they truly
+    # want it gone.
+    helm.sh/resource-policy: keep
 binaryData:
   # `required` turns a missing tarball into a render-time failure instead
   # of an empty ConfigMap and a theme-less Keycloak.

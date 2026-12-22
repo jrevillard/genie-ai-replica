@@ -13,4 +13,6 @@
 //   removed means the user's directory is gone after the call (best effort).
 //
 // Implemented by the local-fs connector; injected by the host.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['read', 'write', 'removeUserFiles']);
+
+module.exports = { PORT_MEMBERS };

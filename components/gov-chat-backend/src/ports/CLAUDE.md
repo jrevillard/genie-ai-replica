@@ -1,7 +1,19 @@
 # src/ports/ — the contracts
 
 One file per capability the domain names, written from the CONSUMER's point of
-view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
+view. The JSDoc typedef is the prose contract; the module exports exactly ONE
+runtime value, `PORT_MEMBERS` (`Object.freeze([...])`), the member list every
+connector must implement.
+
+Consumers import it and pass it to the shape check:
+
+```js
+const { PORT_MEMBERS } = require('../../ports/<port>');
+assertPort(connector, '<port>', PORT_MEMBERS);
+```
+
+An inline array literal, or a list kept in the consumer, is the drift the
+architecture gate rejects: the port file is the single home of its members.
 
 - **Import nothing concrete** (gate C2). No adapter, no library, no host.
 - A port never mirrors the tool's API: `query`, `aggregate`, `rawRequest`,
@@ -41,6 +53,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 
 ## Adding a port
 
-State the need, list who implements it, and never require an implementation
-here. The host injects the connector; the consumer checks its shape at
-construction and throws a `TypeError` naming the missing method.
+State the need, list who implements it, export its `PORT_MEMBERS`, and never
+require an implementation here. The host injects the connector; the consumer
+imports the port's member list, checks the connector's shape at construction,
+and throws a `TypeError` naming the missing method.

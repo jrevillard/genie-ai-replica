@@ -15,4 +15,6 @@
 // Implemented by the self-probe connector. Today the security-scan service
 // requires that connector directly at module load; injection arrives with the
 // host composition root.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['probe']);
+
+module.exports = { PORT_MEMBERS };

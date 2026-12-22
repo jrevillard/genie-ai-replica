@@ -2,12 +2,14 @@ const fs = require('fs').promises;
 const path = require('path');
 const { logger, dbService, formatSize } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('../../ports/collection-usage');
+const { PORT_MEMBERS: DATABASE_MAINTENANCE_MEMBERS } = require('../../ports/database-maintenance');
 
 // The connector shape list, ONE home: the constructor (deps optional) and
 // setConnectors (the injection point, all required) walk the same pairs.
 const CONNECTOR_ASSERTS = [
-  ['collectionUsage', 'collectionUsage', ['summarizeCollectionUsage']],
-  ['maintenance', 'maintenance', ['probeConnection', 'streamCollectionDocuments']]
+  ['collectionUsage', 'collection-usage', COLLECTION_USAGE_MEMBERS],
+  ['maintenance', 'database-maintenance', DATABASE_MAINTENANCE_MEMBERS]
 ];
 
 class DatabaseOperationsService {

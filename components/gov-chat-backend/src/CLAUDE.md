@@ -20,14 +20,24 @@ adapters know ports and the pure core, the host wires everything.
 
 ## The gate: `__tests__/architecture.test.js`
 
-It runs in the normal Jest job and fails CI. Rules: **C1** domain imports only
-domain/ports; **R1** domain imports no package except the pure builtins listed
-in `PURE_LIBS`; **C2** ports import nothing concrete; **C3** adapters reach
-only ports, domain and their own tool dir; **C4** host reaches legacy dirs only
-through its ratchet. Three ratchets are equality-pinned (`KNOWN_ADAPTER_IMPORTERS`,
-`KNOWN_HOST_LEGACY_IMPORTS`, `KNOWN_DYNAMIC_REQUIRES`): the list must match the
-tree EXACTLY, so a new edge and a stale entry both go red. Shrink a ratchet
-when a migration removes an edge; never add an entry to silence a violation.
+It runs in the normal Jest job and fails CI. It parses each file with espree
+(never a regex over raw text), so every load shape is one edge: static
+`import`/`export from`, dynamic `import()`, aliased or parenthesized `require`.
+Rules: **C1** domain imports only domain/ports; **R1** domain imports no
+package except the pure builtins listed in `PURE_LIBS`; **C2** ports import
+nothing concrete; **C3** adapters reach only ports, domain and their own tool
+dir; **C3-P** each adapter tool dir imports exactly its pinned packages;
+**C4** host reaches anything outside `src/` only through its ratchet; **H1**
+only `main.js` reaches `src/adapters`; **S1** a legacy service reaches the
+composition barrel only through the wired shim; **D-ENV/D-DB/D-NET/D-CLOCK/
+D-CONSOLE** domain purity (no ambient env, database, network, clock/random/
+timers, console); **PORT_MEMBERS** every port exports its member list and
+consumers assert the imported identifier, never an inline list. The ratchets
+are equality-pinned (`KNOWN_ADAPTER_IMPORTERS`, `KNOWN_HOST_LEGACY_IMPORTS`,
+`KNOWN_DYNAMIC_REQUIRES`, `KNOWN_ADAPTER_PACKAGES`, `DOMAIN_PURITY_RATCHET`):
+the list must match the tree EXACTLY, so a new edge and a stale entry both go
+red. Shrink a ratchet when a migration removes an edge; never add an entry to
+silence a violation.
 
 ## Adding a port or an adapter
 

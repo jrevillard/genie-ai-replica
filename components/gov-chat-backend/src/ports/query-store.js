@@ -28,4 +28,14 @@
 //   the metadata.
 //
 // Implemented by adapters/arangodb/query-store; injected by the host.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze([
+  'saveQuery',
+  'updateQuery',
+  'findQuery',
+  'findOwnedQuery',
+  'removeQuery',
+  'searchQueries',
+  'findInspectorQueries'
+]);
+
+module.exports = { PORT_MEMBERS };

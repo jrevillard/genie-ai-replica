@@ -16,4 +16,6 @@
 //
 // An implementation is injected by the host (composition root); the domain
 // never requires one.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['chat']);
+
+module.exports = { PORT_MEMBERS };

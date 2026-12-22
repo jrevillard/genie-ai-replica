@@ -5,6 +5,7 @@ const KDBush = require('kdbush').default;
 const { around: geokdbushAround } = require('geokdbush');
 const { logger, dbService } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS: WEATHER_PROVIDER_MEMBERS } = require('../../ports/weather-provider');
 
 // Max distance (km) for geokdbush nearest-neighbor reverse geocoding. 25 km
 // covers rural users between cities; anything further throws a typed 503
@@ -18,7 +19,7 @@ class WeatherService {
     // injected by the composition root (main.js). Set at construction or
     // through setWeatherProvider; a missing connector is caught at use.
     this.weatherProvider = weatherProvider;
-    if (this.weatherProvider) assertPort(this.weatherProvider, 'weatherProvider', ['fetchForecast']);
+    if (this.weatherProvider) assertPort(this.weatherProvider, 'weather-provider', WEATHER_PROVIDER_MEMBERS);
     this.db = null;
     this.weatherRequests = null;
     this.initialized = false;
@@ -38,7 +39,7 @@ class WeatherService {
    * @param {Object} connector - the open-meteo weather-provider adapter
    */
   setWeatherProvider(connector) {
-    assertPort(connector, 'weatherProvider', ['fetchForecast']);
+    assertPort(connector, 'weather-provider', WEATHER_PROVIDER_MEMBERS);
     this.weatherProvider = connector;
   }
 

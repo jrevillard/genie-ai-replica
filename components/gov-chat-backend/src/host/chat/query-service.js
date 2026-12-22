@@ -16,6 +16,17 @@ const api = require('@opentelemetry/api');
 // steady-state noise that trains operators to ignore the carrier signals.
 let carrierPinLogged = false;
 const retrievalConfigClient = require('./retrieval-config-client');
+const { PORT_MEMBERS: CONVERSATION_STORE_MEMBERS } = require('../../ports/conversation-store');
+const { PORT_MEMBERS: LLM_CHAT_MEMBERS } = require('../../ports/llm-chat');
+const { PORT_MEMBERS: QUERY_DISCOVERY_MEMBERS } = require('../../ports/query-discovery');
+const { PORT_MEMBERS: QUERY_EDGES_MEMBERS } = require('../../ports/query-edges');
+const { PORT_MEMBERS: QUERY_STORE_MEMBERS } = require('../../ports/query-store');
+const { PORT_MEMBERS: SCOPE_CATALOG_MEMBERS } = require('../../ports/scope-catalog');
+const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('../../ports/user-directory');
+
+// The wrapper service's surface (it is not the chat-history port itself: the
+// connector contract lives in src/ports/chat-history.js).
+const CHAT_HISTORY_SERVICE_METHODS = ['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery'];
 
 // The user-visible question stored in queries.text for the Query Inspector is
 // picked by src/domain/chat/pick-user-text (its header states the contract).
@@ -145,17 +156,6 @@ function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
 }
 
-const QUERY_STORE_METHODS = [
-  'saveQuery',
-  'updateQuery',
-  'findQuery',
-  'findOwnedQuery',
-  'removeQuery',
-  'searchQueries',
-  'findInspectorQueries'
-];
-const QUERY_EDGES_METHODS = ['findStickyGraphs', 'upsertCategoryEdge', 'removeQueryEdges'];
-
 // The agentic branch's flag and target come from the shared routing module —
 // the ONLY place in the component that reads AGENT_ENABLED (its own suite
 // pins the single-read invariant). This adapter is the decision shape both
@@ -176,7 +176,6 @@ function resolveQueryRoute() {
 // decision before the legacy leg, so an activated flag is served, never
 // refused. (The streaming entry's agentic branch is served by the frame
 // writer in the route handler; the entry itself stays branch-neutral.)
-
 class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
@@ -201,7 +200,7 @@ class QueryService {
    * @param {Object} connector - the opea llm-chat adapter
    */
   setLlmChat(connector) {
-    assertPort(connector, 'llm-chat', ['chat']);
+    assertPort(connector, 'llm-chat', LLM_CHAT_MEMBERS);
     this.llmChat = connector;
   }
 
@@ -210,38 +209,32 @@ class QueryService {
    * before init). Each is shape-checked here, at the injection point.
    */
   setScopeCatalog(connector) {
-    assertPort(connector, 'scope-catalog', ['resolveCategoryId', 'resolveServiceIds']);
+    assertPort(connector, 'scope-catalog', SCOPE_CATALOG_MEMBERS);
     this.scopeCatalog = connector;
   }
 
   setQueryDiscovery(connector) {
-    assertPort(connector, 'query-discovery', [
-      'findSavedQueries',
-      'findSimilarQueries',
-      'findPopularQueries',
-      'findRecentQueries',
-      'findRecommendedTexts'
-    ]);
+    assertPort(connector, 'query-discovery', QUERY_DISCOVERY_MEMBERS);
     this.queryDiscovery = connector;
   }
 
   setQueryStore(connector) {
-    assertPort(connector, 'query-store', QUERY_STORE_METHODS);
+    assertPort(connector, 'query-store', QUERY_STORE_MEMBERS);
     this.queryStore = connector;
   }
 
   setUserDirectory(connector) {
-    assertPort(connector, 'user-directory', ['findUserIdentity']);
+    assertPort(connector, 'user-directory', USER_DIRECTORY_MEMBERS);
     this.userDirectory = connector;
   }
 
   setQueryEdges(connector) {
-    assertPort(connector, 'query-edges', QUERY_EDGES_METHODS);
+    assertPort(connector, 'query-edges', QUERY_EDGES_MEMBERS);
     this.queryEdges = connector;
   }
 
   setConversationStore(connector) {
-    assertPort(connector, 'conversation-store', ['findMessageConversation']);
+    assertPort(connector, 'conversation-store', CONVERSATION_STORE_MEMBERS);
     this.conversationStore = connector;
   }
 
@@ -412,11 +405,9 @@ class QueryService {
     // The injected connector must satisfy the chat-history port. Synchronous
     // on purpose: the caller in index.js does not await, so a throw here is a
     // startup error, not an unhandled rejection.
-    assertPort(chatHistoryService, 'chat-history', [
-      'createConversationFromQuery',
-      'linkQueryToConversation',
-      'findMessagesForQuery'
-    ]);
+    // The wrapper service, not the connector: its port is the arangodb
+    // chat-history adapter checked in ChatHistoryService itself.
+    assertPort(chatHistoryService, 'chat-history-service', CHAT_HISTORY_SERVICE_METHODS);
     this.chatHistoryService = chatHistoryService;
     logger.info('QueryService.chat_history_service_set');
   }
@@ -2795,4 +2786,3 @@ module.exports.agentRunTurns = agentRunTurns;
 // Pure helper, no instance state — the production branch points are the two
 // request entries, which read it internally.
 module.exports.resolveQueryRoute = resolveQueryRoute;
-module.exports.QUERY_STORE_METHODS = QUERY_STORE_METHODS;

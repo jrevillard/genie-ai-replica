@@ -9,4 +9,6 @@
 //   rejects with the domain 404 when the user does not exist.
 //
 // Implemented by adapters/arangodb/user-profile-store.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['resetProfileKeeping']);
+
+module.exports = { PORT_MEMBERS };

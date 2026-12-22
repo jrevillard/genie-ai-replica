@@ -3,15 +3,13 @@
 const { assertPort } = require('../../../domain/port-check');
 const userProvisioningService = require('../../identity/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
+const { PORT_MEMBERS: TOKEN_VERIFIER_MEMBERS } = require('../../../ports/token-verifier');
+
 // The marker's key is the verifier's OWN export (shared vocabulary): a bare
 // string here left both suites green while a rename silently stopped the
 // expiry probe (#1766). Read LAZILY from the LIGHT markers module inside the
 // expiry branch - requiring the auth SERVICE would pull the ESM-only jose
 // into every suite that loads the middleware.
-
-// The token-verifier port's members. A connector that misses one is a wiring
-// defect and must surface at construction, never at the first request.
-const TOKEN_VERIFIER_METHODS = ['verify', 'acceptedIssuers', 'checkAccountStatus'];
 
 // The verifier is injected: the composition root (main.js) wires the Keycloak
 // connector, tests substitute their own via setTokenVerifier.
@@ -23,7 +21,7 @@ let tokenVerifier = null;
  * @returns {() => void} restores the previous verifier
  */
 function setTokenVerifier(verifier) {
-  assertPort(verifier, 'token-verifier', TOKEN_VERIFIER_METHODS);
+  assertPort(verifier, 'token-verifier', TOKEN_VERIFIER_MEMBERS);
   const previous = tokenVerifier;
   tokenVerifier = verifier;
   return () => {

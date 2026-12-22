@@ -15,7 +15,7 @@ jest.mock('unist-util-visit', () => {
   throw new Error('unist-util-visit imported before the port guard');
 });
 
-const { BACKEND_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
+const { PORT_MEMBERS: BACKEND_PORT_MEMBERS } = require('../../src/ports/translation');
 
 describe('TranslationService backend port', () => {
   beforeEach(() => {

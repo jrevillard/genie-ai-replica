@@ -4,14 +4,14 @@ const { logger, dbService } = require('../../../shared-lib');
 const { NotFoundError, isNotFound } = require('../../domain/errors');
 const { assertPort } = require('../../domain/port-check');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
-
-const FILE_STORE_METHODS = ['read', 'write', 'removeUserFiles'];
+const { PORT_MEMBERS: FILE_STORE_MEMBERS } = require('../../ports/file-store');
+const { PORT_MEMBERS: USER_PROFILE_STORE_MEMBERS } = require('../../ports/user-profile-store');
 
 // The connector shape list, ONE home: the constructor (deps optional) and
 // setConnectors (the injection point, all required) walk the same pairs.
 const CONNECTOR_ASSERTS = [
-  ['fileStore', 'fileStore', FILE_STORE_METHODS],
-  ['profileStore', 'profileStore', ['resetProfileKeeping']]
+  ['fileStore', 'file-store', FILE_STORE_MEMBERS],
+  ['profileStore', 'user-profile-store', USER_PROFILE_STORE_MEMBERS]
 ];
 
 class UserProfileService {

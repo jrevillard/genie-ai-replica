@@ -3,18 +3,21 @@ const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
 const { assertPort } = require('../../domain/port-check');
-
-const USER_DIRECTORY_METHODS = ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers'];
+const { PORT_MEMBERS: ACTIVE_USERS_MEMBERS } = require('../../ports/active-users');
+const { PORT_MEMBERS: ANALYTICS_STORE_MEMBERS } = require('../../ports/analytics-store');
+const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('../../ports/collection-usage');
+const { PORT_MEMBERS: LOG_READER_MEMBERS } = require('../../ports/log-reader');
+const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('../../ports/user-directory');
 
 // The connector shape list, ONE home: the constructor (deps optional) and
 // setConnectors (the injection point, all required) walk the same pairs, so
 // the two paths cannot drift.
 const CONNECTOR_ASSERTS = [
-  ['collectionUsage', 'collection-usage', ['summarizeCollectionUsage']],
-  ['activeUsers', 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']],
-  ['userDirectory', 'user-directory', USER_DIRECTORY_METHODS],
-  ['analyticsStore', 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']],
-  ['logReader', 'log-reader', ['getClient']]
+  ['collectionUsage', 'collection-usage', COLLECTION_USAGE_MEMBERS],
+  ['activeUsers', 'active-users', ACTIVE_USERS_MEMBERS],
+  ['userDirectory', 'user-directory', USER_DIRECTORY_MEMBERS],
+  ['analyticsStore', 'analytics-store', ANALYTICS_STORE_MEMBERS],
+  ['logReader', 'log-reader', LOG_READER_MEMBERS]
 ];
 
 // #1151: ONE fleet list for every VL service.name filter — verified against

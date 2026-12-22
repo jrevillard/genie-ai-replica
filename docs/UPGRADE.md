@@ -73,6 +73,14 @@ then confirm the server picked up the new image:
 kubectl -n genieai get statefulset keycloak -o jsonpath='{.spec.template.spec.containers[0].image}'
 ```
 
+**Expect a Keycloak restart.** The CR's update strategy is
+`RecreateOnImageChange`: the operator REPLACES the Keycloak pod when the
+image changes, so the rollout carries a login/token-mint outage for the
+duration of the recreate. On a dev profile (`instances: 1`) that is one
+pod's boot; on the prod profile the chart takes BOTH replicas down
+together — if the window matters, drain first (scale the `Keycloak` CR
+to one instance, let it settle, then apply the upgrade and re-scale).
+
 **Air-gapped operators:** mirror `quay.io/keycloak/keycloak:26.8.3`
 (and `quay.io/keycloak/keycloak-operator:26.8.3`) instead of the 26.8.2
 tags.

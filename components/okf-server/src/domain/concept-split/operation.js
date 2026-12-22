@@ -4,8 +4,8 @@
 // PER-CONCEPT, LOSSLESS split (the ceiling initiative's deferred half).
 //
 // Spec: _bmad-output/specs/spec-okf-curator-split/SPEC.md (CAP-1, CAP-2, the
-// drain constraint). Grounding: implementation-grounding.md. Story 2 adds
-// previewConceptSplit — the PREFLIGHT both surfaces run.
+// drain constraint). Story 2 adds previewConceptSplit — the PREFLIGHT both
+// surfaces run.
 //
 // What this is NOT (additive-first): it is NOT resplitRepo — that operation
 // deletes every concept + derived graph of a repo and re-ingests from one

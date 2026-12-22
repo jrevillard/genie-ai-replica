@@ -83,7 +83,7 @@ matching `build:` job, or no contract-only MR will be buildable.
 2. **Red on a bare v1.5 bump** — rebuild the module image with
    `--build-arg OPEA_VERSION=v1.5` and NO overlay re-graft. The red is proven at
    the BUILD surface — the v1.5 image cannot build with the v1.3 overlay (see
-   `_bmad-output/implementation-artifacts/red-run-v1.5-bare.md`). The
+   `_bmad-output/archived/opea-1.5-upgrade/implementation-artifacts/red-run-v1.5-bare.md`). The
    assertion-level suite red (a deliberate contract break making the pipeline go
    red via a mutation probe) is delivered by the CI enforcement work, and the
    evidence stage re-checks the red-run logs for freshness.

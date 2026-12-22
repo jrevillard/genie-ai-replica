@@ -7,7 +7,7 @@ route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '0a0d2a9b96487afec6874011033327bd57f69d71'
 context:
-  - '{project-root}/_bmad-output/implementation-artifacts/epic-2-context.md'
+  - '{project-root}/_bmad-output/implementation-artifacts/epic-2-context.md' (deleted with the initiative's working files; the git history keeps it)
   - '{project-root}/docs/agent-budget-deadline-pairs.md'
 ---
 

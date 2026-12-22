@@ -1,7 +1,8 @@
 # The 2026-12-01 re-derivation method — the raw-identity basis
 
-Supersedes `e02-thresholds-draft-2026-11-24/method.md` (its basis proved
-unreproducible — see the raw-identity finding). Same recipe, new artifacts;
+Supersedes the 11-24 draft's method doc (`e02-thresholds-draft-2026-11-24/method.md`
+— deleted with that initiative's working files; the git history keeps it; its basis
+proved unreproducible — see the raw-identity finding). Same recipe, new artifacts;
 every state below is read off a committed file in this directory.
 
 ## Why the 11-24 basis died
@@ -20,8 +21,8 @@ layer now fingerprints the RAW `chunk_text` layer (one identity home,
 |---|---|
 | the re-measured FINAL A reference | `e01-rerun-2026-12-01/` (this directory, 2026-12-01) — corpus `7e452c8df115f57f…`, set `f4a2f60ca87e8f22…` (67 cases), identity layer chunk_text |
 | the corpus | 11 chunks GRAPH_SOURCE (3 venue-demo bodies + 8 campaign) + 18 GRAPH_RESTRICTED_E01_SOURCE, ingested with contextualization ON (production-faithful); the chunk_text layer proven re-ingest-stable (4/4 catalogue hashes byte-identical across two raw ingests) |
-| the re-matched set | `build-set-rerun-2026-12-01.py`: 45 mechanical re-matches + 12 demo cases re-sourced from the fixture bodies (their 11-19 narrated served texts are not identity-layer data) + 1 chunk-boundary fixup; 0 unresolved; `match_run` stamped |
-| the judged pass | `judge-m23-rerun-2026-12-01.py` over the capture's 60 ok rows — judge ibm-granite/granite-4.1-8b, temperature 0, guided JSON; instructions sha256 d629ff99e6273f3f (UNCHANGED) |
+| the re-matched set | `build-set-rerun-2026-12-01.py` (deleted with the initiative's working files; the git history keeps it): 45 mechanical re-matches + 12 demo cases re-sourced from the fixture bodies (their 11-19 narrated served texts are not identity-layer data) + 1 chunk-boundary fixup; 0 unresolved; `match_run` stamped |
+| the judged pass | `judge-m23-rerun-2026-12-01.py` (deleted with the initiative's working files; the git history keeps it) over the capture's 60 ok rows — judge ibm-granite/granite-4.1-8b, temperature 0, guided JSON; instructions sha256 d629ff99e6273f3f (UNCHANGED) |
 | the M-4 distribution | the same capture's per-row wall_ms (n=60) |
 
 ## The anchor aggregates (M-1) — delta-0.0 vs 11-24

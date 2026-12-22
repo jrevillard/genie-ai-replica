@@ -98,7 +98,7 @@ Unchanged in intent and scope:
 
 ## Team considerations — how the recommended path addresses them
 
-The team's `considerations_for_discussion_opea_1_5_for_agentic_enablement.md` raised 4 concerns about OPEA's `comps/agent`. **All 4 are valid and well-cited — and all 4 are moot under the recommended path, because we do NOT adopt OPEA's agent.** They validate the "own the agentic logic" call and surface one refinement (build on LangChain Deep Agents).
+The team's the team's considerations doc raised 4 concerns about OPEA's `comps/agent`. **All 4 are valid and well-cited — and all 4 are moot under the recommended path, because we do NOT adopt OPEA's agent.** They validate the "own the agentic logic" call and surface one refinement (build on LangChain Deep Agents).
 
 | Consideration (from the file) | Addressed by the recommended path |
 |---|---|
@@ -213,7 +213,7 @@ OKF's surface is exercised by realistic **OKF concept bundles** (Markdown + YAML
 - **Clone-at-build persists** — air-gap *build* still needs GitHub/mirror; acceptable now, vendor/mirror later if it becomes a constraint.
 - **K8s (#600) still lagging** — not a build blocker (all deploy on Swarm); a Sprint 25 GovStack/SCS deploy-target question.
 - **OKF GitLab issues** — none yet; cut them before OKF enters a sprint.
-- **Team considerations doc** (`considerations_for_discussion_opea_1_5_for_agentic_enablement.md`) — all 4 points are **addressed by rejecting OPEA's `comps/agent`**: vLLM-workaround staleness, Intel/AMD-only validation, and `react_llama`-only memory are all moot; and we **build on LangChain Deep Agents** (the SOTA context-managed harness OPEA lacks) + **vLLM native tool-calling** + LangGraph multi-turn memory. Point-by-point in the decision doc §7.
+- **Team considerations doc** (the team's considerations doc) — all 4 points are **addressed by rejecting OPEA's `comps/agent`**: vLLM-workaround staleness, Intel/AMD-only validation, and `react_llama`-only memory are all moot; and we **build on LangChain Deep Agents** (the SOTA context-managed harness OPEA lacks) + **vLLM native tool-calling** + LangGraph multi-turn memory. Point-by-point in the decision doc §7.
 
 ---
 

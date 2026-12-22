@@ -287,7 +287,9 @@ change) deletes its own ConfigMap cleanly, (2) the identity
 HelmRelease installs and creates it fresh — with the `keep`
 annotation, so even an out-of-order path (identity installed while
 the umbrella still NAMES the object in its stored release
-manifest) survives the prune instead of
+manifest — a state reachable only by manually deleting the live
+ConfigMap first, since helm refuses the INSTALL itself while the
+umbrella owns the live object) survives the prune instead of
 losing the ConfigMap permanently (venues run no `driftDetection`, and
 a deleted release resource stays deleted until its owning release
 next upgrades). Between (1) and (2), a Keycloak pod that starts

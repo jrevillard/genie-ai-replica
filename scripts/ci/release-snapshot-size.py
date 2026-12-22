@@ -190,7 +190,17 @@ def model_release(chart, values_path, render_path):
     chunks = text.split("\n---\n")
     hooks = []
     plain_chunks = []
-    for chunk, d in zip(chunks, yaml.safe_load_all(text)):
+    # The zip pairs the RAW chunks with the PARSED docs positionally: it
+    # holds because the split terminator ("\n---\n" at column 0) is the
+    # same boundary yaml.safe_load_all splits on. Pin it — a future
+    # render embedding a column-0 "---" inside a block scalar would
+    # mispair silently otherwise.
+    parsed = list(yaml.safe_load_all(text))
+    assert len(parsed) == len(chunks), (
+        "render chunk/doc misalignment: "
+        f"{len(chunks)} chunks vs {len(parsed)} documents"
+    )
+    for chunk, d in zip(chunks, parsed):
         if not d:
             continue
         anns = (

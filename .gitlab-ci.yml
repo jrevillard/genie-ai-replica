@@ -7494,7 +7494,6 @@ chart:install:
     # this job installs the identity release FIRST (the fresh-install
     # order the chart documents; the MIGRATING-venue order differs and
     # lives in the deploy runbook #3100).
-    - helm dependency update charts/genieai-identity-assets
     - helm version --short
     - kubectl version --client
     - kind version

@@ -1791,5 +1791,11 @@ if [[ "${branding_unset}" == *"apply-frontend-branding"* || "${branding_unset}" 
 else
   echo "PASS: frontend branding with the default (empty) image — no branding plumbing renders"
 fi
+
+if [ "${fails}" -ne 0 ]; then
+  echo
+  echo "${fails} render guard(s) did not behave as documented."
+  exit 1
+fi
 echo
 echo "every render guard fired as documented, and the valid configuration rendered"

@@ -2509,6 +2509,10 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
         requested_labels: []
       });
       expect('bearer' in payload).toBe(true);
+      // The agent's gate parses the SCHEME: the body carries the
+      // Authorization header value ("Bearer <jwt>"), never the bare token
+      // (live-verified: a bare token is refused at the ingress).
+      expect(payload.bearer === null || /^Bearer /.test(payload.bearer)).toBe(true);
       expect(payload.turns).toEqual([]);
       expect(payload.user_id).toBeUndefined();
     }

@@ -610,7 +610,10 @@ async function serveAnswer(query, graphs) {
       requested_repos: [],
       requested_labels: []
     },
-    bearer: token || null,
+    // The BFF's transport: the body's `bearer` carries the Authorization
+    // header VALUE (a Bearer-scheme credential — the agent's gate parses
+    // the scheme), never the bare token.
+    bearer: token ? `Bearer ${token}` : null,
     language: null,
     turns: []
   };

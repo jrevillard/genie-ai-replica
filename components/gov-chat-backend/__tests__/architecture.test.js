@@ -815,6 +815,26 @@ describe('architecture: import boundaries', () => {
     expect(gate.adapterPackages()).toEqual(KNOWN_ADAPTER_PACKAGES);
   });
 
+  test('C3-P: planted packages are pinned per tool dir and on a root-level adapter file', () => {
+    // The live-tree pin covers the shapes src/adapters carries today (tool
+    // subdirectories only): the synthetic 'adapters/·root' key has no live
+    // file, so its branch is proven here — a bare spec in a tool dir and on
+    // a root-level adapter file are both reported under their own key.
+    const dir = fixture({
+      'src/adapters/tool-a/client.js': "require('left-pad');\n",
+      'src/adapters/root.js': "require('fs');\n"
+    });
+    try {
+      const g = makeGate(dir);
+      expect(g.adapterPackages()).toEqual({
+        'adapters/tool-a': ['left-pad'],
+        'adapters/·root': ['fs']
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('non-literal requires under src are the known ones only', () => {
     expect(gate.dynamicRequires().sort()).toEqual([...KNOWN_DYNAMIC_REQUIRES].sort());
   });

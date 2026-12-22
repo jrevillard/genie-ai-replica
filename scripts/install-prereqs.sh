@@ -49,7 +49,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # takeover vector for deployments with identity brokering) and keeps the
 # Red Hat OpenJDK 21.0.13.1 that fixes CVE-2026-114938 ("Java4Shell",
 # memory corruption in the accelerated Base64 decoder, pre-authentication
-# RCE; 26.8.2 was the first release carrying it).
+# RCE; the JDK fix first landed in 26.8.2).
 KC_OPERATOR_VERSION="${KC_OPERATOR_VERSION:-26.8.3}"
 # The operator's CPU. Upstream ships requests 300m / limits 700m: on a
 # node close to its CPU quota the operator is throttled for most of its

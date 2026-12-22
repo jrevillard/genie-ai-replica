@@ -4017,7 +4017,7 @@ services:
     # Upstream republishes 26.8.x tags on rebuilds; under compose's
     # default pull policy (missing) a host that cached an older build of
     # the pinned tag keeps it until re-pulled (docker compose pull
-    # keycloak).
+    # keycloak; deployer steps in docs/UPGRADE.md).
     image: quay.io/keycloak/keycloak:26.8.3
     # The upstream image ships an empty CMD (kc.sh prints its usage and exits
     # without a subcommand). The dropped custom image baked `start` via its

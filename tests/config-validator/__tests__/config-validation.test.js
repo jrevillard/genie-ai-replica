@@ -4792,7 +4792,7 @@ describe('the backing-service images are version-aligned across compose, chart a
   test('keycloak', () => {
     const pins = pinsOf(/keycloak\/keycloak:([\w.-]+)/g);
     expect(pins.length).toBeGreaterThanOrEqual(3); // compose, chart value and/or template, CI
-    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=26\.8\.2$/);
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=26\.8\.3$/);
   });
 
   test('arangodb', () => {

@@ -3620,6 +3620,32 @@ describe('the advisor’s second-judge verdict is computed, not asserted (2026-1
     expect(ungrounded.length).toBe(1);
     expect(ungrounded[0].stage).toBe('llm');
     expect(ungrounded[0].recommendation).toMatch(/AGENT_RUN_SYSTEM_PROMPT/);
+    // Isolate the second conjunct: a verdict that names NO related document
+    // is not grounding evidence even when is_grounded is true.
+    const noDocs = svc.attributeFailures(
+      suite,
+      {
+        ...base,
+        payload: {
+          fidelity: { retrieval: { mode: 'serve' } },
+          results: [
+            {
+              id: 'r1',
+              metrics: { faithfulness: 0.2, factual_correctness: 0.1 },
+              answer: 'a',
+              contexts: ['x'],
+              self_confidence: null,
+              is_grounded: true,
+              related_documents: 0
+            }
+          ]
+        }
+      },
+      null,
+      null
+    );
+    expect(noDocs.length).toBe(1);
+    expect(noDocs[0].stage).toBe('llm');
   });
 
   it('the attribution carries the computed sentence, not a hardcoded one', () => {
@@ -4191,6 +4217,30 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     const topN = rerank.changes.find((c) => c.env === 'RERANKER_TOP_N');
     expect(topN.direction).toBe('raise'); // the direction is a FIELD, not prose in the value slot
     expect(rerank.targets).toContain('context_recall');
+  });
+
+  it('a WHATIF reranker row prescribes OKF_RAGAS_TOP_N alone — the replay has no strategy gate', () => {
+    // f=2 review: the f=1 commit claimed this pin but never added it. The
+    // whatif replay's cut is a plain slice to TOP_N (OKF_RAGAS_TOP_N ||
+    // RERANKER_TOP_N); strategy and threshold are retrieval-service
+    // surfaces that cannot move a whatif number.
+    const attributions = [
+      row('new-71', 'reranker', ['context_recall'], {
+        ladder_applied: true,
+        candidate_rank: null,
+        ladder_stage: 'reranker'
+      })
+    ];
+    const out = svc.buildEnvAdvice({ attributions, runFacts: FACTS, mode: 'whatif' });
+    const e = out.find((x) => x.id === 'reranker-posture');
+    expect(e).toBeDefined();
+    expect(e.component).toMatch(/okf-server \(replay cut\)/);
+    expect(e.changes.map((c) => c.env)).toEqual(['OKF_RAGAS_TOP_N']);
+    expect(e.changes[0].direction).toBe('raise');
+    expect(e.apply).toMatch(/recreate okf-server/);
+    const serialized = JSON.stringify(e);
+    expect(serialized).not.toMatch(/RERANKING_STRATEGY/);
+    expect(serialized).not.toMatch(/RERANKING_THRESHOLD/);
   });
 
   it('prescribes the STRATEGY SWITCH, not a dead knob turn, under adaptive (David 2026-10-27)', () => {

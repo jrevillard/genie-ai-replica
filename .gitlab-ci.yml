@@ -6205,7 +6205,7 @@ chart:lint:
       # EXECUTE-class check, not just a string match: a shell compound
       # group followed by cp once passed every substring gate while
       # failing /bin/sh -ec at pod init (the global-3 find on #3102).
-      open('/tmp/branding-cmd.sh', 'w').write(init['command'][2])
+      open('/tmp/branding-cmd.sh', 'w').write(init[0]['command'][2])
       print('frontend branding: the branded render carries copier+guard+mount+volume')
       PY
     - sh -n /tmp/branding-cmd.sh || { echo "the rendered branding command does not parse under sh - a branded pod would die at init"; exit 1; }

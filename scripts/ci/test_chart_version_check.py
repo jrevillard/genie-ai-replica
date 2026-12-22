@@ -796,6 +796,45 @@ def test_a_default_branch_push_batch_below_the_fetch_depth_asks_for_history(
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
 
+def test_a_named_tip_off_the_line_on_a_complete_checkout_judges_the_first_parent(
+    tmp_path,
+):
+    """The named pre-push tip absent from a SHALLOW checkout is a fetch
+    bound (OUT OF REACH); on a COMPLETE checkout absence is a fact — a
+    force-push rewrote the line — and HEAD^1 stands in: the first parent
+    is on the pushed line always. The guard's complement: an
+    unconditional OUT OF REACH there would red every force-push
+    pipeline for good."""
+    source = tmp_path / "force-push-source"
+    source.mkdir()
+    _init_repo(source)
+    # The rewritten line: two commits the pushed history does not
+    # descend from — the pre-push tip names a commit off this line.
+    _git(source, "checkout", "-q", "-b", "stale")
+    _write(source, "README.md", "the rewritten line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "rewritten one")
+    _write(source, "README.md", "the rewritten line 2\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "rewritten two")
+    _git(source, "update-ref", "refs/remotes/origin/stale", "HEAD")
+    _git(source, "checkout", "-q", "main")
+    _commit_step(source, OTHER, 1, 0, "main moves on")
+    _commit_step(source, CHART_BUMP, 1, 0, "the pushed chart change")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    stale_tip = _git(source, "rev-parse", "refs/remotes/origin/stale")
+    code, first, _ = _run_env(source, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": stale_tip,
+    })
+    # The force-push fact is honored: HEAD^1 judges the newest pushed
+    # commit (its bump carries), and the checkout does NOT answer OUT OF
+    # REACH on a line no depth of history would mend.
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
 def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
     """The deepen loop's wildcard deepen (every remote branch tip) served
     the fork-point scan — the derivation a default-branch push no longer
@@ -2137,6 +2176,7 @@ def test_the_deepen_loop_spends_the_history_budget_to_the_measured_depth(tmp_pat
 
     script_env = {
         "CI_COMMIT_BRANCH": "feature",
+        "CI_DEFAULT_BRANCH": "an-unrelated-default",
         "CI_COMMIT_SHA": feature_tip,
         "CHART_BASE_REF": "refs/remotes/origin/base",
         "CHART_HISTORY_DEPTH": "200",

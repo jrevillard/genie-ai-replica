@@ -3620,12 +3620,15 @@ describe('the advisor’s second-judge verdict is computed, not asserted (2026-1
     expect(ungrounded.length).toBe(1);
     expect(ungrounded[0].stage).toBe('llm');
     expect(ungrounded[0].recommendation).toMatch(/AGENT_RUN_SYSTEM_PROMPT/);
-    // Isolate the second conjunct: a verdict that names NO related document
-    // is not grounding evidence even when is_grounded is true.
+  });
+
+  it('is_grounded true with ZERO related documents is NOT grounding evidence', () => {
+    // The second conjunct in isolation.
+    const suite = { payload: { entries: [{ id: 'r1' }], thresholds: {} } };
     const noDocs = svc.attributeFailures(
       suite,
       {
-        ...base,
+        metrics: ['faithfulness', 'factual_correctness'],
         payload: {
           fidelity: { retrieval: { mode: 'serve' } },
           results: [

@@ -113,7 +113,7 @@ const CHAPTER_KEYS = ['generate', 'curate', 'run', 'models', 'read', 'errors'];
 // the result. The order is the order an operator meets them.
 //
 // These are NOT invented: each row is the behaviour the SERVER implements
-// (ragas-suite-service.js summarizeRun + the run's coverage block) and the
+// (the ragas suite service's summarizeRun + the run's coverage block) and the
 // panel renders (the invalid-run banner, the stacked outcome bar, the
 // per-metric coverage note).
 const ERROR_ROWS = [

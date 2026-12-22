@@ -31,14 +31,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 # tiktoken reads the file from TIKTOKEN_CACHE_DIR (its lookup keys the file
 # by the SHA-1 of the source URL, which is how this RUN names it).
 ENV TIKTOKEN_CACHE_DIR=/app/tiktoken_cache
+# The library writes its own cache: the filename and the content hash stay
+# in step with the installed tiktoken version (a hand-rolled sha1 copy
+# silently breaks if tiktoken's source URL or verification moves — then the
+# runtime deletes the stale file and re-fetches without a timeout).
 RUN mkdir -p /app/tiktoken_cache && \
-    python -c "
-import hashlib, urllib.request
-url = 'https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken'
-name = hashlib.sha1(url.encode()).hexdigest()
-urllib.request.urlretrieve(url, f'/app/tiktoken_cache/{name}')
-print('cached', name)
-"
+    python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); print('cl100k_base cached')"
 
 COPY app.py ragas_engine.py xlsx_io.py ./
 

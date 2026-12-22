@@ -2444,3 +2444,56 @@ class TestServedModelDiscovery:
         w2 = ragas_engine.build_llm(temperature=0.0)
         assert w2._model_tag == "env:http://vllm:8000/v1:pinned-model"
         assert w2._judge_model == "pinned-model"
+
+def test_the_testset_build_runs_in_a_worker_thread_and_the_loop_keeps_ticking(monkeypatch, engine_env):
+    """#3132: the transforms BUILD rode the uvicorn event loop — its
+    token-count listcomp calls tiktoken, whose first vocabulary load issues
+    a NO-timeout requests.get; behind the deployment's egress that connect
+    blocked minutes, the loop never yielded, /health starved and the
+    liveness probe killed the pod mid-generation (py-spy-proven on the
+    venue). The build now awaits through asyncio.to_thread: the build runs
+    on a WORKER thread while a concurrently ticking loop task keeps
+    ticking. Both halves fail against the old sync call."""
+    import asyncio
+    import threading
+    import time
+
+    from ragas.testset import TestsetGenerator
+
+    monkeypatch.setattr(ragas_engine, "build_llm", lambda **kwargs: object())
+    monkeypatch.setattr(ragas_engine, "build_embeddings", lambda embed=None: object())
+    monkeypatch.setattr(TestsetGenerator, "generate", lambda self, **kwargs: _testset_with(_StubTS()))
+
+    import ragas.testset.transforms as transforms_module
+
+    monkeypatch.setattr(transforms_module, "apply_transforms", lambda kg, transforms, run_config=None: None)
+    _stub_default_distribution(monkeypatch)
+
+    seen = {}
+    ticks = {"count": 0}
+
+    def slow_build(*args, **kwargs):
+        seen["is_main"] = threading.current_thread() is threading.main_thread()
+        # Long enough that a loop-riding call would starve every tick.
+        deadline = time.monotonic() + 0.6
+        while time.monotonic() < deadline:
+            pass
+        return []
+
+    monkeypatch.setattr(ragas_engine, "_build_testset_transforms", slow_build)
+
+    async def driver():
+        async def ticker():
+            for _ in range(40):
+                ticks["count"] += 1
+                await asyncio.sleep(0.02)
+
+        tick = asyncio.ensure_future(ticker())
+        await ragas_engine.generate_testset(
+            [{"page_content": "body", "metadata": {"repo_id": "r"}}], testset_size=1
+        )
+        await tick
+
+    asyncio.run(driver())
+    assert seen["is_main"] is False, "the transforms build ran ON the event loop thread — #3132 regression"
+    assert ticks["count"] >= 30, f"the loop starved during the build (ticked {ticks['count']} < 30) — #3132 regression"

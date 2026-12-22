@@ -15,7 +15,7 @@
 // carries no metrics and drops out of every mean, and that an abstention
 // is never judged and never a metric failure. Both claims were the
 // opposite of the code (`samples = entries.map(...)` at
-// ragas-suite-service.js:2274 — no filter, so every row reaches the
+// the ragas suite service (pre-dissolution :2274) — no filter, so every row reaches the
 // judge). So this test asserts the CORRECTED claims are present AND the
 // retracted ones are absent — otherwise the guide can drift back into
 // lying.

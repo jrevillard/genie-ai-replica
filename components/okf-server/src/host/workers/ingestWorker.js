@@ -131,7 +131,7 @@ const claimRetryDelayMs = (attempt) => {
   return delay + Math.floor(delay * 0.25 * Math.random());
 };
 let _dataprepBusyUntil = 0;
-/** File-local sleep (same idiom as rerank-client / ragas-suite-service). */
+/** File-local sleep (same idiom as rerank-client / the ragas suite service). */
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ── #2223 D3 — the idle cadence ───────────────────────────────────────────

@@ -147,8 +147,11 @@ while :; do
     # falls through to the derivations below, whose scan reads the tips
     # — a shape a protected default branch never carries, and the miss
     # ends in the loop's loud budget message, never a wrong verdict.
-    # Every other branch pipeline keeps the wildcard: its scan still
-    # reads the tips.
+    # (The skip avoids the wildcard REFSPEC; the transport may still
+    # extend other shallow refs on the checkout's own deepen — git
+    # < 2.42 drags them along, newer git does not. Verdict identical on
+    # every version.) Every other branch pipeline keeps the wildcard:
+    # its scan still reads the tips.
     :
   else
     git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true

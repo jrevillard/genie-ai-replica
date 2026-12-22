@@ -26,6 +26,7 @@ words.
 
 import itertools
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -848,10 +849,11 @@ def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
     """The deepen loop's wildcard deepen (every remote branch tip) served
     the fork-point scan — the derivation a default-branch push no longer
     runs (#3125). The loop must skip it there: deepening every branch is
-    the job's biggest download, and nothing reads it. The fixture holds
-    an unrelated branch fetched shallow; after the loop has resolved the
-    pushed range (the pre-push tip below the fetch window, brought in by
-    the checkout's own deepen), that branch's chain must be untouched."""
+    the job's biggest download, and nothing reads it. The assertion is
+    DECISION-level (no wildcard refspec in any git invocation the script
+    makes): the fetched result would be the transport's answer, and on
+    git < 2.42 the checkout's own deepen drags other shallow refs along
+    even when the skip fired."""
     source = tmp_path / "push-deepen-source"
     source.mkdir()
     _init_repo(source)
@@ -886,7 +888,28 @@ def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
         "CHART_HISTORY_DEPTH": "200",
         "CHART_HISTORY_MAX_DEPTH": "200",
     }
-    proc = _run_deepen_script(checkout, env)
+    # The script's DECISION is what this test pins: no wildcard refspec
+    # in any git invocation it makes. Asserting the fetched RESULT (the
+    # unrelated branch untouched) would be asserting the transport, and
+    # git < 2.42's `fetch --deepen` of one ref drags OTHER shallow refs
+    # along (measured: 2.39.5 fetches ten unrelated wave commits with a
+    # deepen of the checkout's own SHA; 2.55 does not) — the same skip,
+    # a different side effect per git version.
+    real_git = shutil.which("git")
+    shim = tmp_path / "git-shim"
+    shim.mkdir()
+    log = tmp_path / "git-invocations.log"
+    (shim / "git").write_text(
+        '#!/bin/bash\nprintf "%s\\n" "$*" >> "$GIT_SHIM_LOG"\n'
+        f'exec "{real_git}" "$@"\n',
+        encoding="utf-8",
+    )
+    (shim / "git").chmod(0o755)
+    proc = _run_deepen_script(checkout, {
+        **env,
+        "PATH": f"{shim}:{os.environ['PATH']}",
+        "GIT_SHIM_LOG": str(log),
+    })
     # The pushed range resolves (the deepen brings the pre-push tip in)
     # and judges the batch's unbumped chart commit.
     assert proc.returncode == 1
@@ -894,8 +917,11 @@ def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
         proc.stdout + proc.stderr
     )
     assert int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD")) == 5
-    # The wildcard deepen would have fetched all ten wave commits.
-    assert int(_git(checkout, "rev-list", "--count", "refs/remotes/origin/wave")) == 1
+    invocations = log.read_text(encoding="utf-8")
+    assert "+refs/heads/*:refs/remotes/origin/*" not in invocations, (
+        "the deepen loop ran the branch-tips wildcard on a default-branch push"
+    )
+    assert f"--deepen=50 origin {env['CI_COMMIT_SHA']}" in invocations
 
 
 def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(

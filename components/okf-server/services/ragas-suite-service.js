@@ -27,10 +27,12 @@
 //   exportSuiteXlsx / importSuiteXlsx / exportResultsXlsx / exportSuiteTemplate
 //     Byte passthroughs of the sidecar's xlsx endpoints (his formats).
 //
-// The run NEVER calls chatqna over HTTP (the Lab's philosophy — see
+// The WHATIF mode replays (the Lab's original philosophy — see
 // head-test-service): retrieval is replayed against the same Arango _SOURCE
 // collections + TEI + rerank the retriever uses, and the answer follows the
-// chatqna system-prompt contract. fidelity knobs are recorded on the run.
+// chatqna system-prompt contract. The SERVE mode (the default since
+// 2026-10-23, the agent run API since #2460) measures the SERVED pipeline
+// instead. fidelity knobs are recorded on the run.
 //
 // Sidecar absence degrades honestly: RAGAS_UNAVAILABLE (503) per route —
 // the same contract as the Keycloak access-control 503.
@@ -109,8 +111,8 @@ const RUN_CONCURRENCY = Math.max(1, parseInt(process.env.OKF_RAGAS_RUN_CONCURREN
 const CANDIDATE_K = Math.max(1, parseInt(process.env.OKF_RAGAS_CANDIDATE_K || '24', 10));
 
 /**
- * Whether this run was scored through the SERVED pipeline (chatqna) or
- * replayed inside okf-server (whatif). Three consumers read the same fact —
+ * Whether this run was scored through the SERVED pipeline (the agent run
+ * API since #2460) or replayed inside okf-server (whatif). Three consumers read the same fact —
  * the per-row ladder, the rank probe and the env advice, which names a
  * DIFFERENT operative knob per mode — so it lives here, once.
  */
@@ -164,11 +166,11 @@ const MAX_GROUNDING_ROUNDS = 3;
 // with (2026-10-27: a K=54 pool blew the reranker's per-batch token cap and
 // all 50 rows abstained — the run must name its own configuration, not
 // present 50 judge-scored refusals as a 0-score benchmark). Defaults mirror
-// the chatqna compose block's interpolation exactly; docker-compose forwards
-// the same vars to okf-server, so the snapshot is the DECLARED deployment
-// posture. Scope: the retrieval/rerank/abstention variables the advisor
-// reasons about — traversal, blend and translation knobs are NOT snapshotted
-// (record them when advice starts reasoning about them). chatqna remains the
+// the retriever's interpolation exactly; docker-compose forwards the same
+// vars to okf-server, so the snapshot is the DECLARED deployment posture.
+// Scope: the retrieval/rerank/abstention variables the advisor reasons about
+// — traversal, blend and translation knobs are NOT snapshotted (record them
+// when advice starts reasoning about them). retrieval-service remains the
 // authoritative reader — this block only RECORDS what the deployment
 // declared.
 const servePosture = () => ({
@@ -272,41 +274,16 @@ function ANSWER_SYSTEM_PROMPT() {
 // the advisor recommend tightening the prompt. All three were wrong: the
 // served path had answered.
 //
-// What counts as an abstention now:
-//   - chatqna's own flag (the reranker-overflow branch sets abstained:true),
+// What counts as an abstention on the WHATIF leg (the replayed answer):
+//   - the leg's own self-reported flag,
 //   - an EMPTY answer (nothing was said),
-//   - chatqna's own abstention sentinel, which PREFIXES the whole answer.
+//   - the legacy chatqna abstention sentinel, which PREFIXES the whole answer.
 //
 // A sentence about missing information inside an otherwise complete answer is
-// a PARTIAL ANSWER, not an abstention.
+// a PARTIAL ANSWER, not an abstention. The SERVE leg has no prose scan at
+// all: its only abstention authority is the agent's own insufficiency
+// verdict (see serveAnswer).
 const ABSTENT_SENTINEL = '[no relevant documents found]';
-
-/** True when the SERVED chatqna response is an abstention.
- *
- * The authority is chatqna's OWN metadata — the same signals the citizen UI
- * uses (David 2026-10-24: "the chatqna will tell you when an answer is AI
- * generated and also the confidence level of the response"):
- *   - `abstained: true`   → chatqna declined (reranker-overflow branch)
- *   - `is_grounded:false` + no source documents → nothing was retrieved, so
- *     there was nothing to answer from
- *   - an EMPTY answer     → nothing was said
- *   - chatqna's own "[No Relevant Documents Found]" sentinel prefix
- *
- * What is NOT an abstention: a sentence inside a complete answer saying the
- * knowledge base does not cover one part of the question. The citizen path
- * shows such an answer in full (with its confidence badge) and so must the
- * benchmark — mislabelling it made 10 rows "abstentions" that the chat UI
- * answered with 99% confidence. */
-function servedIsAbstention(meta, answer) {
-  const flag = meta && meta.abstained;
-  if (flag === true || flag === 'true') return true;
-  const text = String(answer || '').trim();
-  if (!text) return true;
-  if (text.toLowerCase().startsWith(ABSTENT_SENTINEL)) return true;
-  const docs = meta && meta.source_documents;
-  if (Array.isArray(docs) && docs.length === 0 && meta && meta.is_grounded === false) return true;
-  return false;
-}
 
 /** True when the whatif leg's guided-JSON answer is an abstention. */
 function matchAbstention(answer, selfReported) {
@@ -526,44 +503,18 @@ const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 //
 // 2026-10-23, David: "the RAGAS responses MUST equal the UI responses or they
 // are useless." The default answer leg is no longer a parallel replay: it is
-// the SAME chatqna call a citizen's question takes, with one benchmark
-// opt-in (include_contexts) that makes chatqna echo the served chunk text on
-// each source document. The retrieval replay survives as the explicit
-// "whatif" mode for knob experiments, and every run records which mode
-// served it.
+// the SAME call a citizen's question takes. Since #2460 (ADR agentic-018
+// step 12) that call is the agent run API — POST /v1/runs, the SEAM stream —
+// by the path the UI takes: the BFF proxies every chat turn to this endpoint
+// with the caller's bearer, and the benchmark sends the SAME body shape.
+// The retrieval replay survives as the explicit "whatif" mode for knob
+// experiments, and every run records which mode served it.
 //
-// Equality shape: same endpoint, same payload, chatqna's own sampling
-// (temperature 0.01 — near-greedy), so the benchmark answer is what the UI
-// would show for the same question, not a lookalike from another assembly.
+// Equality shape: same endpoint, same body contract, the agent's own
+// verdict — the benchmark answer is what the UI would show for the same
+// question, not a lookalike from another assembly.
 
-const SERVE_URL = () => process.env.OKF_RAGAS_SERVE_URL || 'http://chatqna-xeon-backend-server:8888/v1/chatqna';
-
-// Decode one Python-repr token chunk (data: b'...') — the same rules the
-// backend's parseChatQnASSELine applies: hex escapes, \n/\t/\r, quote
-// unescaping, control-char strip. Order matters: \\ before \x.
-// The backslash-sentinel regex is hoisted (review !622 wave 2, #78669): it
-// used to be compiled per streamed SSE line — thousands per run row. Safe to
-// share: String.replace with a global regex resets lastIndex per call.
-// eslint-disable-next-line no-control-regex -- the sentinel IS control chars, mirror of the backend
-const BS_RESTORE_RE = new RegExp('\x00BS\x00', 'g');
-function decodePyRepr(content, quote) {
-  const out = content
-    .replace(/\\\\/g, '\x00BS\x00')
-    .replace(/(?:\\x([0-9a-fA-F]{2}))+/g, (m) => {
-      const hex = m.replace(/\\x/g, '');
-      return Buffer.from(hex, 'hex').toString('utf8');
-    })
-    .replace(/\\n/g, '\n')
-    .replace(/\\t/g, '\t')
-    .replace(/\\r/g, '\r')
-    .replace(quote === "'" ? /\\'/g : /\\"/g, quote === '"' ? '"' : "'");
-  // Restore the backslash sentinel BEFORE the control-char strip — the
-  // sentinel's \x00 markers sit INSIDE the strip range, so stripping first
-  // eats them and leaves literal 'BS' in the answer (the exact order the
-  // backend's parseChatQnASSELine applies; drifted in review 2026-10-23).
-  // eslint-disable-next-line no-control-regex -- mirror the backend's strip
-  return out.replace(BS_RESTORE_RE, '\\').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
-}
+const SERVE_URL = () => process.env.OKF_RAGAS_SERVE_URL || 'http://agent-service:8010/v1/runs';
 
 // Bounded like every sibling leg (rerank 30s abort, teiEmbed 30s, vllm 60s+):
 // undici's bodyTimeout only fires on SILENCE between chunks, so without an
@@ -624,9 +575,15 @@ function serveGraphNames(carrier, suiteGraphNames) {
 }
 
 async function serveAnswer(query, graphs) {
-  // chatqna 401s unauthenticated calls before body parse — attach the
-  // okf-server service-account bearer (same token the doc-repo calls use).
-  // Unconfigured deployments still get the 401, loudly (service-token warns).
+  // The run API authenticates the CALLER'S OWN bearer (ADR agentic-017 D1,
+  // #2369): the lab presents its own okf-server service-account token — the
+  // same realm credential the doc-repo calls use, carried in the body's
+  // `bearer` field exactly where the BFF carries the user's (no header, no
+  // exemption). A real, validated caller (#2460, issue note 4430504804):
+  // under the default open scope mode a scopeless caller's reach is the
+  // public base — what a citizen sees; the suite narrows to its graphs via
+  // the request's scope ceiling. Unconfigured deployments still get the
+  // 401, loudly (service-token warns).
   const token = await getServiceToken();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SERVE_TIMEOUT_MS);
@@ -638,49 +595,88 @@ async function serveAnswer(query, graphs) {
     }
     throw e;
   };
-  // The FAN-OUT CARRIER (live 2026-10-23, rr1792774608075-8d3d95): without
-  // it chatqna falls back to the LEGACY retrieval path — the first serve
-  // run measured 96/100 abstentions with zero contexts because the legacy
-  // graph holds nothing for OKF concepts. The UI's backend attaches
-  // authorized_graph_names + exclude_legacy to every citizen call
-  // (query-service _attachFanoutCarrier); the benchmark replicates that
-  // carrier, scoped to the SUITE'S graphs — the corpus the suite tests.
-  // Same keys, same retriever fan-out: the served pipeline, measured over
-  // the corpus it is being benchmarked on.
-  const context =
-    graphs && graphs.length
-      ? { mode: 'okf_only', authorized_graph_names: [...new Set(graphs)], exclude_legacy: true }
-      : undefined;
+  // The run body is the UI's body contract (RunRequestBody,
+  // extra="forbid"): the question, the deadline, the request's scope
+  // ceiling, the bearer in the body — and never an identity field (ADR
+  // agentic-018 T12; a body carrying user_id is refused). The scope
+  // ceiling is the SUITE'S graphs — the corpus the suite tests. The agent
+  // derives the caller's own scope at its ingress and intersects (ADR
+  // agentic-017 D9): the request never grants anything.
+  const body = {
+    question: String(query || ''),
+    deadline_ms: SERVE_TIMEOUT_MS,
+    context: {
+      requested_graph_names: graphs && graphs.length ? [...new Set(graphs)] : [],
+      requested_repos: [],
+      requested_labels: []
+    },
+    bearer: token || null,
+    language: null,
+    turns: []
+  };
   try {
     let resp;
     try {
       resp = await fetch(SERVE_URL(), {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({
-          messages: query,
-          stream: true,
-          include_contexts: true,
-          ...(context ? { context } : {})
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
         signal: controller.signal
       });
     } catch (e) {
       throw markOwnAbortRetryable(e);
     }
     if (!resp.ok) {
-      const err = new Error(`chatqna HTTP ${resp.status}`);
+      const err = new Error(`agent run API HTTP ${resp.status}`);
       err.status = resp.status;
       err.retryable = resp.status === 429 || resp.status >= 500;
       throw err;
     }
+    // The SEAM stream (agent-service app.py): {run_id, call_id, seq, kind,
+    // payload} frames, then the terminal usage-record frame. The answer is
+    // the joined text_message_content payloads; the verdict carries the
+    // delivered citations (the answer's basis) and the insufficiency
+    // decision.
     const decoder = new TextDecoder();
     let answer = '';
-    let meta = null;
+    let verdict = null;
+    let terminal = null;
+    let terminalMessage = '';
+    let usageRecord = null;
     let buffer = '';
+    const readFrame = (data) => {
+      if (data === '[DONE]') return;
+      if (!data.startsWith('{')) return;
+      let obj;
+      try {
+        obj = JSON.parse(data);
+      } catch {
+        return; // not the envelope — ignore
+      }
+      if (obj && obj.usage_record !== undefined) {
+        usageRecord = obj.usage_record;
+        return;
+      }
+      if (!obj || typeof obj.kind !== 'string') return;
+      switch (obj.kind) {
+        case 'text_message_content':
+          answer += String((obj.payload && obj.payload.text) || '');
+          break;
+        case 'verdict':
+          verdict = obj.payload || null;
+          break;
+        case 'run_finished':
+        case 'run_error':
+        case 'run_paused':
+          terminal = obj.kind;
+          terminalMessage = String((obj.payload && (obj.payload.message || obj.payload.outcome)) || '');
+          break;
+        default:
+          // run_started / tool_* / step_* / pause frames — the answer leg
+          // reads none of them.
+          break;
+      }
+    };
     try {
       for await (const chunk of resp.body) {
         buffer += decoder.decode(chunk, { stream: true });
@@ -689,101 +685,82 @@ async function serveAnswer(query, graphs) {
           const line = buffer.slice(0, idx).trim();
           buffer = buffer.slice(idx + 1);
           if (!line.startsWith('data:')) continue;
-          const data = line.slice(5).trim();
-          if (data === '[DONE]') continue;
-          if (data.startsWith('{')) {
-            try {
-              const obj = JSON.parse(data);
-              if (obj && obj.type === 'metadata') meta = obj;
-            } catch {
-              // not the metadata event — ignore
-            }
-            continue;
-          }
-          const m = data.match(/^b(['"])([\s\S]*)\1$/);
-          if (m) {
-            const decoded = decodePyRepr(m[2], m[1]);
-            // vLLM's terminal usage-only frame (choices:[] + usage) is
-            // transport metadata the orchestrator forwards like a token —
-            // the judge would score the raw JSON as answer content. Dropped
-            // here too even though chatqna strips it at the source: the
-            // benchmark must stay safe against an older chatqna image.
-            if (decoded.trim().startsWith('{')) {
-              try {
-                const obj = JSON.parse(decoded);
-                if (obj && typeof obj === 'object' && 'usage' in obj && !(obj.choices && obj.choices.length)) continue;
-              } catch {
-                // not JSON — ordinary answer content
-              }
-            }
-            answer += decoded;
-          }
+          readFrame(line.slice(5).trim());
         }
       }
     } catch (e) {
       throw markOwnAbortRetryable(e);
     }
-    if (!meta) {
-      // The stream ended without the metadata event — the contract broke
-      // (proxy cut the stream, chatqna died post-tokens). Recording this as
-      // a zero-context success would mislabel the row 'routing' and keep the
-      // run "valid" with garbage scores; name the infra error instead.
-      const err = new Error('chatqna SSE stream ended without the metadata event');
+    if (!terminal) {
+      // The stream ended without a terminal event — the contract broke
+      // (proxy cut the stream, the agent died post-text). Recording this
+      // as a zero-context success would mislabel the row 'routing' and
+      // keep the run "valid" with garbage scores; name the infra error.
+      const err = new Error('agent run API SSE stream ended without a terminal event');
       err.retryable = true;
       throw err;
     }
-    const docs = meta.source_documents || [];
-    const contexts = docs.map((d) => String(d.text || '')).filter(Boolean);
-    if (docs.length && !contexts.length) {
-      // Documents came back but none carried text — the deployed chatqna
-      // predates include_contexts (pydantic drops the unknown field and the
-      // metadata event omits 'text'). Loud config error, not a silent
-      // all-zero context-metric run blamed on publishing.
-      throw new Error(
-        'chatqna returned source documents without served chunk texts — include_contexts unsupported (chatqna image older than okf-server?)'
-      );
+    if (terminal === 'run_error') {
+      // A governed terminal: the run itself failed (budget, model,
+      // build). Not transport — the sweep does not retry it.
+      const err = new Error(`agent run failed: ${terminalMessage || 'run_error'}`);
+      err.retryable = false;
+      throw err;
     }
-    // chatqna's metadata is the authority on abstention: the normal path
-    // carries no 'abstained' key (the reranker-overflow branch sets it
-    // true), and a real KB-empty refusal is prefixed with chatqna's own
-    // sentinel. A text scan for phrases like "does not provide" is NOT an
-    // abstention signal — it mislabels partial answers (David 2026-10-24).
-    const abstained = servedIsAbstention(meta, answer.trim());
+    if (terminal === 'run_paused') {
+      const err = new Error('agent run paused awaiting an approval — the benchmark cannot answer an approval gate');
+      err.retryable = false;
+      throw err;
+    }
+    // The abstention authority is the agent's OWN insufficiency verdict —
+    // the same signal the citizen UI records (the BFF normalizes
+    // `abstained` from the verdict). No prose scan: a sentence about
+    // missing information inside a complete answer is an answer (David
+    // 2026-10-24). An EMPTY answer is still an abstention (nothing was
+    // said). The reason prefers the usage record's typed vocabulary (the
+    // capability's recorded reason), else the verdict's mechanical
+    // reasons, else the empty-answer spelling.
+    const text = answer.trim();
+    const insufficiency = verdict && verdict.insufficient_evidence;
+    const abstained = !text || Boolean(insufficiency && insufficiency.required === true);
+    const verdictReasons = insufficiency && Array.isArray(insufficiency.reasons) ? insufficiency.reasons.join(',') : '';
+    const abstentionReason = !text ? '' : (usageRecord && usageRecord.abstention_reason) || verdictReasons;
+    // The delivered citations are the answer's basis (#2366) — what the
+    // citizen's citation panel shows. They carry the served passage TEXT
+    // (the envelope's source_documents do not), so they are the contexts.
+    const citations = verdict && Array.isArray(verdict.citations) ? verdict.citations : [];
+    const contexts = citations.map((c) => String((c && c.text) || '')).filter(Boolean);
+    const provenanceKey = (p) => String((p && (p.concept_id || p.file_id || p.url)) || '');
     return {
-      answer: answer.trim(),
+      answer: text,
       abstained,
-      abstention_reason: meta.abstention_reason || '',
-      confidence: meta.confidence_score !== undefined ? meta.confidence_score : null,
-      // chatqna's own grounding work (David 2026-10-24: "the chatqna will
-      // tell you when an answer is AI generated and also the confidence
-      // level of the response"; the UI renders the same badge from the same
-      // metadata, and lists the related documents). The benchmark records
-      // them so the panel and the advisor reason about the SAME evidence
-      // the citizen saw — not about a text-pattern guess.
-      self_confidence:
-        meta.self_confidence !== undefined && meta.self_confidence !== null ? meta.self_confidence : null,
-      retrieval_confidence: meta.retrieval_confidence_score !== undefined ? meta.retrieval_confidence_score : null,
-      is_grounded: Boolean(meta.is_grounded),
-      related_documents: docs.length,
-      // The SERVED contexts — the exact chunks the model answered from.
+      abstention_reason: abstentionReason,
+      // chatqna's confidence family is not on the agent seam: recorded as
+      // null ("not reported"), never a guessed number. The verdict's
+      // tri-state (is_grounded) is the grounding evidence the UI shows.
+      confidence: null,
+      self_confidence: null,
+      retrieval_confidence: null,
+      is_grounded: Boolean(verdict && verdict.is_grounded),
+      related_documents: citations.length,
+      // The SERVED contexts — the passages the answer was verified against.
       contexts,
-      // chatqna speaks in document ids (file_id == concept_id for OKF chunks),
-      // not graph chunk keys. The ladder's delivered tier is decided by text
-      // containment for serve rows; these ids are recorded for forensics.
-      context_keys: docs.map((d) => String(d.document_id || '')),
-      // #2061 phase 2 (E-4): the per-source PROVENANCE chatqna already
-      // emits (graph_name / repo_id / bundle_version, genieai_chatqna.py
-      // :3728-3742). It used to stop at the text and the document id, so a
-      // benchmark could not say WHICH repository answered — which is the
-      // whole question a scoped benchmark asks. The fields are carried
-      // through unchanged; nothing is inferred here.
-      source_attribution: docs.map((d) => ({
-        graph_name: d.graph_name || null,
-        repo_id: d.repo_id || null,
-        bundle_version: d.bundle_version !== undefined ? d.bundle_version : null,
-        score: typeof d.score === 'number' ? d.score : null
-      })),
-      source_documents: docs
+      // The citation identities, for forensics (the ladder's delivered tier
+      // is decided by text containment for serve rows).
+      context_keys: citations.map((c) => provenanceKey(c && c.provenance)),
+      // #2061 phase 2 (E-4): the per-source PROVENANCE. graph_name is not
+      // on the agent wire (null — the histogram keys by repo_id; the
+      // wrong-source rate honestly reads "nothing to judge"); the other
+      // fields ride the citations' provenance unchanged, nothing inferred.
+      source_attribution: citations.map((c) => {
+        const p = (c && c.provenance) || {};
+        return {
+          graph_name: p.graph_name || null,
+          repo_id: p.repo_id || null,
+          bundle_version: p.bundle_version !== undefined ? p.bundle_version : null,
+          score: typeof (c && c.score) === 'number' ? c.score : null
+        };
+      })
     };
   } finally {
     clearTimeout(timer);
@@ -2956,7 +2933,7 @@ async function runSuite(repoId, suiteKey, opts = {}) {
           fidelity: {
             retrieval: serveMode
               ? {
-                  algorithm: 'SERVED — chatqna /v1/chatqna',
+                  algorithm: 'SERVED — agent run API POST /v1/runs',
                   mode: 'serve',
                   serve_url: SERVE_URL(),
                   graphs: graphNames,
@@ -3195,7 +3172,7 @@ async function runSuite(repoId, suiteKey, opts = {}) {
         fidelity: {
           retrieval: serveMode
             ? {
-                algorithm: 'SERVED — chatqna /v1/chatqna (the citizen pipeline), include_contexts opt-in',
+                algorithm: 'SERVED — agent run API POST /v1/runs (the citizen pipeline, ADR agentic-018 step 12)',
                 mode: 'serve',
                 serve_url: SERVE_URL(),
                 graphs: graphNames,
@@ -3211,7 +3188,7 @@ async function runSuite(repoId, suiteKey, opts = {}) {
           prompt: serveMode
             ? {
                 system_prompt_sha: null,
-                source: 'chatqna serving prompt (CHATQNA_SYSTEM_PROMPT as deployed)'
+                source: 'agent production prompt (the run API answers English; the BFF translates)'
               }
             : {
                 system_prompt_sha: sha256(ANSWER_SYSTEM_PROMPT()),

@@ -144,7 +144,7 @@ it. */ -}}
     (dict "name" "OKF_RAGAS_MAX_ENTRIES" "value" "200")
     (dict "name" "OKF_RAGAS_RUN_CONCURRENCY" "value" "2")
     (dict "name" "OKF_RAGAS_RERANK_CONCURRENCY" "value" "3")
-    (dict "name" "OKF_RAGAS_SERVE_URL" "value" "http://chatqna:8888/v1/chatqna")
+    (dict "name" "OKF_RAGAS_SERVE_URL" "value" "http://agent-service:8010/v1/runs")
     (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoK "default" "20")))
     (dict "name" "RETRIEVER_ARANGO_FETCH_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoFetchK "default" "30")))
     (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoScoreThreshold "default" "0.2")))

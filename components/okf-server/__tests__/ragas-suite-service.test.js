@@ -2294,50 +2294,151 @@ describe('transient infra guards (2026-10-23 live incident)', () => {
   });
 });
 
-describe('serve mode — the benchmark measures the SERVED system (2026-10-23)', () => {
+describe('serve mode — the benchmark answers through the agent run API (#2460, ADR agentic-018 step 12)', () => {
   // David: "the RAGAS responses MUST equal the UI responses or they are
-  // useless." The default run posts the question to chatqna exactly like the
-  // UI's backend does, with the include_contexts opt-in, and measures the
-  // SERVED contexts — no parallel retrieval.
-  function sseResponse(lines) {
+  // useless." The serve leg posts the question to POST /v1/runs — the SAME
+  // endpoint, body shape and bearer transport the UI's backend uses — and
+  // measures the SERVED answer, citations and verdict. No parallel retrieval.
+  //
+  // The SEAM stream: {run_id, call_id, seq, kind, payload} frames, then the
+  // terminal {"usage_record": ...} frame. The answer is the joined
+  // text_message_content payloads; the contexts are the verdict's delivered
+  // citations (the envelope's source_documents carry no text — the citations
+  // are the answer's basis); the abstention authority is the agent's own
+  // insufficiency verdict, never a prose scan.
+  function seamFrame(kind, payload, seq, call_id = null) {
+    return { run_id: 'rr-seam-1', call_id, seq, kind, payload };
+  }
+  function seamResponse(frames) {
+    const lines = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`);
+    // The terminal usage record frame rides after the terminal event.
+    lines.push(
+      'data: {"usage_record":{"run_id":"rr-seam-1","outcome":"answered","tool_calls":1,"abstention_reason":null}}\n\n'
+    );
     async function* body() {
       for (const l of lines) yield Buffer.from(l, 'utf8');
     }
     return { ok: true, status: 200, body: body() };
   }
+  const SERVE_CITATIONS = [
+    {
+      provenance: { concept_id: 'concept-1', repo_id: 'repo-agri', bundle_version: 3 },
+      text: 'Chunk one about cob rot.',
+      score: 0.9
+    },
+    {
+      provenance: { concept_id: 'concept-2', repo_id: 'repo-agri', bundle_version: 3 },
+      text: 'Bean guide noise.',
+      score: 0.4
+    }
+  ];
+  function answeredSeam({
+    text = 'A grounded answer about cob rot.',
+    citations = SERVE_CITATIONS,
+    grounded = true
+  } = {}) {
+    return seamResponse([
+      seamFrame('run_started', { question: 'q' }, 0),
+      seamFrame('tool_call_started', { name: 'search_knowledge', arguments: { query: 'cob rot' } }, 1, 'c1'),
+      seamFrame(
+        'tool_call_finished',
+        { result: { outcome: 'success', hits: [], truncated: false, query_preparation_status: 'passthrough_english' } },
+        2,
+        'c1'
+      ),
+      seamFrame('text_message_started', { role: 'assistant' }, 3),
+      seamFrame('text_message_content', { text }, 4),
+      seamFrame('text_message_finished', {}, 5),
+      seamFrame(
+        'verdict',
+        {
+          grounding_status: grounded ? 'grounded' : 'ungrounded',
+          is_grounded: grounded,
+          translation_mode: 'none',
+          policy: 'citation_sufficient',
+          judge: { ran: true, outcome: 'verdict', verdict: grounded ? 'grounded' : 'ungrounded' },
+          citations,
+          invalid_citations: [],
+          insufficient_evidence: { required: false, reasons: [] },
+          findings: [],
+          grounding_unsupported: [],
+          source_documents: (citations || []).map((c) => ({
+            document_id: c.provenance.concept_id,
+            document_name: 'A concept',
+            url: '',
+            score: c.score,
+            concept_id: c.provenance.concept_id,
+            repo_id: c.provenance.repo_id,
+            bundle_version: c.provenance.bundle_version,
+            source: 'okf_concept'
+          })),
+          marking: { required: false, reason: null }
+        },
+        6
+      ),
+      seamFrame('run_finished', { outcome: 'answered' }, 7)
+    ]);
+  }
+  function abstainingSeam(reason = 'no_successful_retrieval') {
+    // The insufficiency path: the delivered text IS the standard message, the
+    // verdict requires the insufficiency, nothing citable was served.
+    return seamResponse([
+      seamFrame('run_started', { question: 'q' }, 0),
+      seamFrame('tool_call_started', { name: 'search_knowledge', arguments: { query: 'q' } }, 1, 'c1'),
+      seamFrame(
+        'tool_call_finished',
+        {
+          result: {
+            outcome: 'insufficient_evidence',
+            hits: [],
+            truncated: false,
+            query_preparation_status: 'passthrough_english'
+          }
+        },
+        2,
+        'c1'
+      ),
+      seamFrame('text_message_started', { role: 'assistant' }, 3),
+      seamFrame(
+        'text_message_content',
+        { text: 'I could not find supporting evidence in the knowledge base to answer this question.' },
+        4
+      ),
+      seamFrame('text_message_finished', {}, 5),
+      seamFrame(
+        'verdict',
+        {
+          grounding_status: 'unverified',
+          is_grounded: false,
+          translation_mode: 'none',
+          policy: 'citation_required',
+          judge: { ran: false, outcome: 'skipped', verdict: null },
+          citations: [],
+          invalid_citations: [],
+          insufficient_evidence: { required: true, reasons: [reason] },
+          findings: [],
+          grounding_unsupported: [],
+          source_documents: [],
+          marking: { required: false, reason: null }
+        },
+        6
+      ),
+      seamFrame('run_finished', { outcome: 'answered' }, 7)
+    ]);
+  }
 
-  it('parses the chatqna SSE wire and measures the served contexts', async () => {
+  it('answers through POST /v1/runs by the UI path: same body contract, served citations as contexts', async () => {
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
     await begun.done;
     const baseFetch = global.fetch;
-    let servePayload = null;
+    const servePayloads = [];
+    const serveUrls = [];
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
-        // The FAN-OUT CARRIER is the contract (live 2026-10-23: the first
-        // serve run measured 96/100 abstentions with zero contexts because
-        // the bare payload fell back to legacy retrieval — the legacy graph
-        // holds nothing for OKF concepts).
-        servePayload = JSON.parse(opts.body);
-        // The wire the backend parses: Python-repr token chunks + one JSON
-        // metadata event + [DONE]. The escape exercises decodePyRepr.
-        return Promise.resolve(
-          sseResponse([
-            "data: b'High moisture content drives cob rot.\\nSecond line with \\'quotes\\'.'\n\n",
-            // A literal backslash (Python repr emits \\\\): the sentinel must
-            // round-trip — strip-then-restore mangles it to literal 'BS'.
-            "data: b' See C:\\\\temp\\\\x.'\n\n",
-            // vLLM's terminal usage-only frame: transport metadata that must
-            // NEVER land in the benchmark's answer text (live 2026-10-23 —
-            // the judge scored it as answer content).
-            'data: b\'{"id":"chatcmpl-x","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":9,"total_tokens":11}}\'\n\n',
-            'data: {"type":"metadata","source_documents":[' +
-              '{"document_id":"concept-1","score":0.9,"text":"Chunk one about cob rot."},' +
-              '{"document_id":"concept-2","score":0.4,"text":"Bean guide noise."}],' +
-              '"confidence_score":0.88,"abstained":false,"is_grounded":true}\n\n',
-            'data: [DONE]\n\n'
-          ])
-        );
+      if (u.includes('/v1/runs')) {
+        serveUrls.push(u);
+        servePayloads.push(JSON.parse(opts.body));
+        return Promise.resolve(answeredSeam());
       }
       if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j-eval', status: 'queued' }));
       if (u.includes('/jobs/j-eval'))
@@ -2365,28 +2466,52 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
     expect(doc.status).toBe('done');
     const r0 = doc.payload.results[0];
-    // The Python-repr escapes decoded: \n is a newline, \' is a quote,
-    // \\\\ is ONE literal backslash (sentinel round-trip, not 'BS').
-    expect(r0.answer).toBe("High moisture content drives cob rot.\nSecond line with 'quotes'. See C:\\temp\\x.");
-    // The SERVED contexts, not a replay.
+    // The answer is the joined text stream — what the BFF relays to the UI.
+    expect(r0.answer).toBe('A grounded answer about cob rot.');
+    // The SERVED citations are the contexts — the answer's basis, not a replay.
     expect(r0.contexts).toEqual(['Chunk one about cob rot.', 'Bean guide noise.']);
     expect(r0.context_keys).toEqual(['concept-1', 'concept-2']);
-    expect(r0.confidence).toBe(0.88);
     expect(r0.abstained).toBe(false);
+    expect(r0.is_grounded).toBe(true);
+    expect(r0.related_documents).toBe(2);
+    // The chatqna-only fidelity knobs are not on the agent seam: recorded as
+    // null ("not reported"), never a guessed number.
+    expect(r0.confidence).toBeNull();
+    expect(r0.self_confidence).toBeNull();
+    expect(r0.retrieval_confidence).toBeNull();
+    // The per-source provenance rides the citations' provenance; graph_name
+    // is not on the agent wire (null — the histogram keys by repo_id, the
+    // wrong-source rate honestly reads "nothing to judge").
+    expect(r0.source_attribution).toEqual([
+      { graph_name: null, repo_id: 'repo-agri', bundle_version: 3, score: 0.9 },
+      { graph_name: null, repo_id: 'repo-agri', bundle_version: 3, score: 0.4 }
+    ]);
     // Serve rows never touched the rerank replay.
     expect(global.fetch.mock.calls.some((c) => String(c[0]).includes('/rerank'))).toBe(false);
-    // The fidelity block says which mode served.
+    // The fidelity block says which mode served and where.
     expect(doc.payload.fidelity.retrieval.mode).toBe('serve');
     expect(doc.payload.fidelity.retrieval.algorithm).toMatch(/SERVED/);
-    // The fan-out carrier: the same routing keys the citizen backend
-    // attaches, scoped to the suite's graphs — without it chatqna retrieves
-    // legacy-only and every OKF question abstains with zero contexts.
-    expect(servePayload).toBeTruthy();
-    expect(servePayload.context).toEqual({
-      mode: 'okf_only',
-      authorized_graph_names: ['GRAPH_AGRI'],
-      exclude_legacy: true
-    });
+    expect(doc.payload.fidelity.retrieval.serve_url).toContain('/v1/runs');
+    // The default serve URL is the agent run API — never chatqna again.
+    expect(serveUrls.every((u) => u.includes('agent-service'))).toBe(true);
+    expect(serveUrls.every((u) => !u.includes('chatqna'))).toBe(true);
+    // The run body is the UI's body contract (RunRequestBody): the question,
+    // the deadline, the request's scope ceiling, the bearer in the body —
+    // the transport the BFF uses — and no identity field (extra="forbid").
+    expect(servePayloads.length).toBeGreaterThan(0);
+    for (const payload of servePayloads) {
+      expect(payload.question).toBeTruthy();
+      expect(typeof payload.deadline_ms).toBe('number');
+      expect(payload.deadline_ms).toBeGreaterThan(0);
+      expect(payload.context).toEqual({
+        requested_graph_names: ['GRAPH_AGRI'],
+        requested_repos: [],
+        requested_labels: []
+      });
+      expect('bearer' in payload).toBe(true);
+      expect(payload.turns).toEqual([]);
+      expect(payload.user_id).toBeUndefined();
+    }
   });
 
   it('honors mode: whatif for the knob experiments (replay path)', async () => {
@@ -2400,27 +2525,18 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     expect(doc.payload.fidelity.retrieval.candidate_k).toBeGreaterThan(0);
   });
 
-  // 2026-10-27, live: RETRIEVER_ARANGO_K=54 blew the reranker's per-batch
-  // token cap and EVERY row abstained — and the run judged all 50 refusal
-  // texts and filed a 0-score "done" benchmark. An abstention is not an
-  // answer: the refusal carries text, so the old `r.answer` predicate read
-  // 50 refusals as 50 scorable rows. A run whose every row abstained is a
-  // pipeline condition, and the doc must say so.
+  // 2026-10-27, live: an abstention is not an answer — the refusal carries
+  // text, so the old `r.answer` predicate read refusals as scorable rows. A
+  // run whose every row abstained is a pipeline condition, and the doc must
+  // say so. The agent's insufficiency verdict is the abstention authority.
   it('a run whose every row abstains FAILS as MASS_ABSTENTION — refusals are never judged', async () => {
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
     await begun.done;
     const baseFetch = global.fetch;
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
-        return Promise.resolve(
-          sseResponse([
-            "data: b'I cannot reliably answer this query because the retrieved documents exceed the reranker input limit.'\n\n",
-            'data: {"type":"metadata","source_documents":[],"confidence_score":0.1,' +
-              '"abstained":true,"abstention_reason":"the retrieved documents exceed the reranker input limit"}\n\n',
-            'data: [DONE]\n\n'
-          ])
-        );
+      if (u.includes('/v1/runs')) {
+        return Promise.resolve(abstainingSeam('reranker_input_too_long'));
       }
       if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j-eval', status: 'queued' }));
       if (u.includes('/jobs/j-eval'))
@@ -2441,13 +2557,12 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
       expect(doc.status).toBe('failed');
       expect(doc.error.code).toBe('MASS_ABSTENTION');
       expect(doc.error.message).toContain('all 2 of 2 in-scope rows abstained');
-      expect(doc.error.message).toContain('reranker input limit');
+      expect(doc.error.message).toContain('reranker_input_too_long');
       // The refusal texts were never submitted to the judge — scoring a
       // refusal burns the judge and manufactures zeros.
       expect(global.fetch.mock.calls.some((c) => String(c[0]).includes('/evaluate'))).toBe(false);
       // getRunSuite strips a failed doc to the error envelope; read the RAW
-      // doc for the record's own configuration (the single variable that
-      // caused this) and its abstention truth.
+      // doc for the record's own configuration and its abstention truth.
       const raw = __mockDb._stores.okf_head_test_runs[run.run_key];
       expect(raw.payload.abstained).toEqual({ count: 2, rate: 1 });
       expect(raw.payload.fidelity.retrieval.posture).toBeTruthy();
@@ -2464,22 +2579,10 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     const baseFetch = global.fetch;
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
-        const q = JSON.parse(opts.body).messages || '';
+      if (u.includes('/v1/runs')) {
+        const q = JSON.parse(opts.body).question || '';
         const abstain = q === GEN_SAMPLES[0].user_input;
-        return Promise.resolve(
-          sseResponse([
-            abstain
-              ? "data: b'I cannot reliably answer this query because the retrieved documents exceed the reranker input limit.'\n\n"
-              : "data: b'A grounded answer about cob rot.'\n\n",
-            'data: {"type":"metadata","source_documents":[{"document_id":"concept-1","score":0.9,"text":"Chunk one."}],' +
-              '"confidence_score":0.8,"abstained":' +
-              abstain +
-              (abstain ? ',"abstention_reason":"the retrieved documents exceed the reranker input limit"' : '') +
-              ',"is_grounded":false}\n\n',
-            'data: [DONE]\n\n'
-          ])
-        );
+        return Promise.resolve(abstain ? abstainingSeam() : answeredSeam({ text: 'A grounded answer about cob rot.' }));
       }
       if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j-eval', status: 'queued' }));
       if (u.includes('/jobs/j-eval'))
@@ -2525,15 +2628,8 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     const baseFetch = global.fetch;
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
-        return Promise.resolve(
-          sseResponse([
-            "data: b'A grounded answer about cob rot.'\n\n",
-            'data: {"type":"metadata","source_documents":[{"document_id":"concept-1","score":0.9,"text":"Chunk one."}],' +
-              '"confidence_score":0.8,"abstained":false,"is_grounded":true}\n\n',
-            'data: [DONE]\n\n'
-          ])
-        );
+      if (u.includes('/v1/runs')) {
+        return Promise.resolve(answeredSeam());
       }
       if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j-eval', status: 'queued' }));
       if (u.includes('/jobs/j-eval'))
@@ -2583,9 +2679,9 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     }
   });
 
-  it('a stream that ends WITHOUT the metadata event is an honest error row, not a silent zero-context success', async () => {
-    // The contract break must be named (proxy cut the stream / chatqna died
-    // post-tokens) — recording answer + contexts=[] + error:null would
+  it('a stream that ends WITHOUT a terminal event is an honest error row, not a silent success', async () => {
+    // The contract break must be named (proxy cut the stream / the agent
+    // died post-text) — recording answer + contexts=[] + error:null would
     // mislabel the row 'routing' and keep the run "valid" with garbage
     // context metrics. Keyed to row 0's query so the outcome is
     // deterministic under RUN_CONCURRENCY=2; the sweep retries it and fails
@@ -2593,22 +2689,18 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
     await begun.done;
     const baseFetch = global.fetch;
-    const goodStream = () =>
-      sseResponse([
-        "data: b'A grounded answer.'\n\n",
-        'data: {"type":"metadata","source_documents":[' +
-          '{"document_id":"concept-1","score":0.9,"text":"Chunk one about cob rot."}],' +
-          '"confidence_score":0.8,"is_grounded":true}\n\n',
-        'data: [DONE]\n\n'
-      ]);
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
+      if (u.includes('/v1/runs')) {
         const isRow0 = String((opts && opts.body) || '').includes(GEN_SAMPLES[0].user_input);
         return Promise.resolve(
           isRow0
-            ? sseResponse(["data: b'Partial answer, then the stream died.'\n\n", 'data: [DONE]\n\n'])
-            : goodStream()
+            ? seamResponse([
+                seamFrame('run_started', { question: 'q' }, 0),
+                seamFrame('text_message_started', { role: 'assistant' }, 1),
+                seamFrame('text_message_content', { text: 'Partial answer, then the stream died.' }, 2)
+              ])
+            : answeredSeam()
         );
       }
       return baseFetch(url, opts);
@@ -2618,28 +2710,26 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
     expect(doc.status).toBe('done');
     expect(doc.payload.results[0].error).toMatchObject({ sweep_retried: true });
-    expect(doc.payload.results[0].error.message).toMatch(/metadata/);
+    expect(doc.payload.results[0].error.message).toMatch(/terminal/);
     expect(doc.payload.results[1].error).toBeNull();
     expect(doc.payload.summary.n_errors).toBe(1);
   });
 
-  it('detects a served abstention from chatqna metadata (nothing retrieved, not grounded)', async () => {
-    // chatqna's normal streaming metadata never emits 'abstained' (only the
-    // reranker-overflow branch does). The SERVED authority for "there was
-    // nothing to answer from" is is_grounded=false with no source documents
-    // (and no related documents for the citizen).
+  it('a run_error terminal is an honest error row naming the agent outcome', async () => {
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
     await begun.done;
     const baseFetch = global.fetch;
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
+      if (u.includes('/v1/runs')) {
+        const isRow0 = String((opts && opts.body) || '').includes(GEN_SAMPLES[0].user_input);
         return Promise.resolve(
-          sseResponse([
-            "data: b'I cannot find that information in the provided documents.'\n\n",
-            'data: {"type":"metadata","source_documents":[],"confidence_score":0.0,"is_grounded":false}\n\n',
-            'data: [DONE]\n\n'
-          ])
+          isRow0
+            ? seamResponse([
+                seamFrame('run_started', { question: 'q' }, 0),
+                seamFrame('run_error', { code: 'budget_exhausted', message: 'the run exhausted its budget' }, 1)
+              ])
+            : answeredSeam()
         );
       }
       return baseFetch(url, opts);
@@ -2647,9 +2737,29 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     const run = await svc.beginRunSuite('me', begun.suite_key, {}, { actor: { user_id: 'u1' } });
     await run.done;
     const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
-    // EVERY row abstained (both questions got the same nothing-retrieved
-    // stream) — since 2026-10-27 that is a MASS_ABSTENTION failure, not a
-    // scored "done" run with zeros.
+    expect(doc.status).toBe('done');
+    expect(doc.payload.results[0].error.message).toMatch(/run exhausted its budget/);
+    expect(doc.payload.results[1].error).toBeNull();
+    expect(doc.payload.summary.n_errors).toBe(1);
+  });
+
+  it('detects a served abstention from the agent insufficiency verdict (nothing citable served)', async () => {
+    // The SERVED authority for "there was nothing to answer from" is the
+    // verdict's mechanical insufficiency decision — never a prose scan.
+    const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
+    await begun.done;
+    const baseFetch = global.fetch;
+    global.fetch = jest.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/v1/runs')) {
+        return Promise.resolve(abstainingSeam());
+      }
+      return baseFetch(url, opts);
+    });
+    const run = await svc.beginRunSuite('me', begun.suite_key, {}, { actor: { user_id: 'u1' } });
+    await run.done;
+    // EVERY row abstained — a MASS_ABSTENTION failure, not a scored run.
+    const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
     expect(doc.status).toBe('failed');
     expect(doc.error.code).toBe('MASS_ABSTENTION');
     const raw = __mockDb._stores.okf_head_test_runs[run.run_key];
@@ -2657,26 +2767,29 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
   });
 
   // David 2026-10-24 (live): the benchmark recorded 10 abstentions that the
-  // chat UI answered IN FULL with a 99% confidence badge. The old detector
-  // fired on 'does not provide' / 'not contain' ANYWHERE in the answer, so a
-  // complete answer that says one part of the question is not covered was
-  // recorded as an abstention — which zeroed the row's answer metrics, routed
-  // the attribution to the "abstention" stage, and made the advisor
-  // recommend tightening the prompt. The citizen path shows such an answer
-  // in full; the benchmark must agree with the citizen path.
+  // chat UI answered IN FULL. The old detector fired on 'does not provide' /
+  // 'not contain' ANYWHERE in the answer. The agent leg has no prose scan at
+  // all: the only abstention authority is the verdict's insufficiency
+  // decision, so a complete answer that says one part of the question is not
+  // covered is an answer — exactly what the citizen path shows.
   it('a COMPLETE answer that says part of the question is not covered is NOT an abstention', async () => {
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
     await begun.done;
     const baseFetch = global.fetch;
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
+      if (u.includes('/v1/runs')) {
         return Promise.resolve(
-          sseResponse([
-            "data: b'In the field validations conducted in Chalatenango, the CENTA-CS variety performed significantly better than local varieties: 70 qq/mz versus 45 qq/mz. The knowledge base does not provide specific performance data for CENTA-ASG beyond these points, but it clearly indicates that both varieties outperformed local controls in the region.'\n\n",
-            'data: {"type":"metadata","source_documents":[{"id":"d1","text":"CENTA-CS yielded 70 qq/mz versus 45 qq/mz at Los Naranjos."}],"confidence_score":0.99,"self_confidence":0.99,"is_grounded":true}\n\n',
-            'data: [DONE]\n\n'
-          ])
+          answeredSeam({
+            text: 'In the field validations conducted in Chalatenango, the CENTA-CS variety performed significantly better than local varieties: 70 qq/mz versus 45 qq/mz. The knowledge base does not provide specific performance data for CENTA-ASG beyond these points, but it clearly indicates that both varieties outperformed local controls in the region.',
+            citations: [
+              {
+                provenance: { concept_id: 'concept-1', repo_id: 'repo-agri', bundle_version: 3 },
+                text: 'CENTA-CS yielded 70 qq/mz versus 45 qq/mz at Los Naranjos.',
+                score: 0.99
+              }
+            ]
+          })
         );
       }
       return baseFetch(url, opts);
@@ -2686,37 +2799,37 @@ describe('serve mode — the benchmark measures the SERVED system (2026-10-23)',
     const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
     expect(doc.status).toBe('done');
     const row = doc.payload.results[0];
-    expect(row.abstained).toBe(false); // ← the bug: this was true
+    expect(row.abstained).toBe(false);
     expect(row.answer).toContain('70 qq/mz');
-    // The grounding evidence the citizen saw is recorded on the row.
-    expect(row.confidence).toBe(0.99);
-    expect(row.self_confidence).toBe(0.99);
+    // The grounding evidence the citizen saw is recorded on the row — the
+    // chatqna-only confidence numbers are not on the seam (null), the
+    // verdict's tri-state is.
+    expect(row.confidence).toBeNull();
+    expect(row.self_confidence).toBeNull();
     expect(row.is_grounded).toBe(true);
     expect(row.related_documents).toBe(1);
     expect(doc.payload.summary.n_abstained).toBe(0);
   });
 
-  it("chatqna's own abstention flag wins over the answer text", async () => {
+  it("the agent's insufficiency verdict wins over the delivered text", async () => {
+    // Whatever the stream carried, `insufficient_evidence.required` is the
+    // abstention authority — a run that delivered prose but whose verdict
+    // requires the insufficiency is a refusal, the same fact the citizen UI
+    // records on the metadata.
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
     await begun.done;
     const baseFetch = global.fetch;
     global.fetch = jest.fn((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/v1/chatqna')) {
-        return Promise.resolve(
-          sseResponse([
-            "data: b'Retrying with a shorter context.'\n\n",
-            'data: {"type":"metadata","source_documents":[],"confidence_score":0.0,"is_grounded":false,"abstained":true,"abstention_reason":"reranker_input_too_long"}\n\n',
-            'data: [DONE]\n\n'
-          ])
-        );
+      if (u.includes('/v1/runs')) {
+        return Promise.resolve(abstainingSeam('reranker_input_too_long'));
       }
       return baseFetch(url, opts);
     });
     const run = await svc.beginRunSuite('me', begun.suite_key, {}, { actor: { user_id: 'u1' } });
     await run.done;
     // All rows abstain → the run fails as MASS_ABSTENTION (never a scored
-    // "done"); the flag-wins contract is asserted on the raw row.
+    // "done"); the verdict-wins contract is asserted on the raw row.
     const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
     expect(doc.status).toBe('failed');
     expect(doc.error.code).toBe('MASS_ABSTENTION');

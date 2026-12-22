@@ -1,0 +1,50 @@
+{{- $assets := index .Subcharts "genieai-assets" -}}
+{{- /* The same release-namespace guard the umbrella carries
+       (deliberately duplicated, not hoisted into genieai-common: one
+       predicate, two consumers, and a shared helper would couple the
+       library to a values shape it does not otherwise know): the
+       ConfigMap must land in the namespace the Keycloak CR mounts it
+       from (.Values.namespace), and an install whose release namespace
+       differs (a missing targetNamespace on the HelmRelease, a bare
+       `helm install -n other`) must fail loudly, not write the CM
+       somewhere nothing reads it. */ -}}
+{{- if ne .Values.namespace .Release.Namespace -}}
+{{- fail (printf "values 'namespace' (%q) must equal the release namespace (%q) — set spec.targetNamespace: %s on the HelmRelease, OR install with -n %s" (toString .Values.namespace) .Release.Namespace .Release.Namespace .Release.Namespace) -}}
+{{- end -}}
+{{- /* Theme tarball carrier, moved out of the umbrella release (#3061).
+       ConfigMap keys cannot contain "/", so the nested theme tree
+       (themes/genie/login/resources/...) travels as a single gzip key;
+       the Keycloak pod's initContainer unpacks it into an emptyDir
+       mounted at /opt/keycloak/themes/<theme>. Rebuilt with
+       `make keycloak-theme` — CI compares it byte-for-byte against
+       configs/keycloak/themes. The tarball itself lives in the
+       genieai-assets cargo chart (single source of truth); only this
+       rendered ConfigMap carries it, on THIS release's snapshot. */ -}}
+{{- $tgz := "files/keycloak-themes.tgz" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-theme
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "identity") | nindent 4 }}
+    genieai.io/data-tier: identity
+  annotations:
+    # Helm's upgrade delete-path checks ONLY this annotation before
+    # deleting a resource its old manifest carried and its new one does
+    # not — never the ownership labels (verified against the helm 3.16.3
+    # client chart:install pins: Update() iterates original.Difference(target)
+    # and honors resource-policy, nothing else). It is the defense that
+    # keeps a MIGRATING venue's umbrella upgrade (whose old release
+    # rendered this ConfigMap, whose new one does not) from deleting the
+    # identity release's object, and it makes every ordering converge:
+    # whoever installs last finds the object present. The cost is
+    # deliberate: uninstalling THIS release leaves the ConfigMap behind
+    # (a branding asset outliving its release — the compose bind mount's
+    # semantics too), and the operator removes it by hand if they truly
+    # want it gone.
+    helm.sh/resource-policy: keep
+binaryData:
+  # `required` turns a missing tarball into a render-time failure instead
+  # of an empty ConfigMap and a theme-less Keycloak.
+  keycloak-themes.tgz: {{ $assets.Files.Get $tgz | b64enc | required (printf "missing %s in the chart — run `make keycloak-theme` and commit the tarball" $tgz) }}

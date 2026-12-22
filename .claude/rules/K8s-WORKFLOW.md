@@ -94,19 +94,29 @@ verification step, and a rollback path. The full picture:
 ### When the bump is mandatory
 
 **Any commit that touches `charts/genieai-umbrella/**`,
-`charts/genieai-common/**` or `charts/genieai-assets/**`.** All three
-change what the umbrella installs: the library renders INTO the
-umbrella's output, and the assets chart is a **cargo dependency** whose
-files (the realm, the Keycloak theme tarball, the Grafana dashboards)
-are rendered by the umbrella through `.Subcharts.genieai-assets.Files`
-and travel with the release. `charts/README.md` and `charts/Makefile`
-sit OUTSIDE the watched paths and need no bump.
+`charts/genieai-common/**` or `charts/genieai-assets/**`** (the umbrella's
+release) **or `charts/genieai-identity-assets/**`** (its own release,
+#3061). The first three change what the umbrella installs: the library
+renders INTO the umbrella's output, and the assets chart is a **cargo
+dependency** whose files (the realm, the Keycloak theme tarball, the
+Grafana dashboards) are rendered by the umbrella through
+`.Subcharts.genieai-assets.Files` and travel with the release. The
+identity-assets chart is a SEPARATE release (its own HelmRelease in the
+deploy overlays): it watches only itself + the two cargo dependencies it
+renders from (genieai-assets' tarball AND genieai-common's labels
+helper), so an identity-only change bumps `genieai-identity-assets` —
+not the umbrella. The shared-dependency changes bump BOTH releases: an
+assets-tarball change (`make keycloak-theme`) and a genieai-common
+labels change each alter what the umbrella installs AND what the
+identity release renders. `charts/README.md` and `charts/Makefile` sit
+OUTSIDE the watched paths and need no bump.
 
-The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job):
-it reads the change's OWN commit range — the merge request's diff base,
-or the branch's fork point — and fails when the content moved without
-the version moving. It runs in CI, so a missed bump is caught by the
-pipeline — but it is cheaper not to trip it.
+The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job),
+run once per release against each chart's own watched paths: it reads the
+change's OWN commit range — the merge request's diff base, or the branch's
+fork point — and fails when the content moved without the version moving.
+It runs in CI, so a missed bump is caught by the pipeline — but it is
+cheaper not to trip it.
 
 Three answers, and the third one is not a failure:
 
@@ -218,7 +228,22 @@ source tip disagreeing.
 ### Rollback
 
 Revert the chart commit and push, then reconcile: the install follows the
-source branch tip, so the reverted chart is what installs. The overlay's
+source branch tip, so the reverted chart is what installs. ONE
+migration-specific trap (#3061): an umbrella rollback to a chart that
+still renders the keycloak-theme ConfigMap makes the target manifest
+carry an object the identity release now OWNS — helm's upgrade refuses
+the CREATE on ownership metadata (`meta.helm.sh/release-name must be
+set to ...`) and the reconcile freezes until the identity release is
+uninstalled or scaled back; the `resource-policy: keep` annotation
+suppresses only DELETES, not this. The remedy is TWO steps — uninstall
+`genieai-identity-assets` AND delete the kept ConfigMap
+(`kubectl -n genieai delete cm keycloak-theme`: `keep` makes the
+uninstall LEAVE the object, still carrying the identity release's
+`meta.helm.sh/*` ownership annotations, and the rolled-back umbrella's
+CREATE refuses on them until it is gone) — and identity stays uninstalled until the
+umbrella moves FORWARD past the boundary again (the rolled-back chart
+renders the theme itself; reinstalling identity against it re-collides
+in the reverse direction). The overlay's
 label is bookkeeping and cannot break the rollback even when it still
 names the newer number — update it in the deploy repo for tidiness, but a
 chart rollback with a stale label is cosmetic, not broken.
@@ -262,9 +287,59 @@ snapshot while the umbrella renders them through
 rides the snapshot's manifest though — the dashboards pushed releases
 over the cap a second time (#3051), which is why they are vendored as
 `.json.gz` copies and rendered as `spec.gzipJson` (~10x smaller on the
-manifest). Do not move these files back into
+manifest), and the theme ConfigMap is the one assets payload the
+umbrella NO LONGER renders: since #3061 it is the
+`genieai-identity-assets` chart's own release (same ConfigMap name,
+namespace and key; the tarball read from the same `genieai-assets`
+files; measured at PRD scale the umbrella's snapshot drops
+1,010,708 → ≈492 KB stored). Ordering is two DIFFERENT paths, and the
+migrating one runs UMBRELLA FIRST: helm's upgrade prune deletes a
+resource its old manifest carried and its new one does not, checking
+ONLY `helm.sh/resource-policy: keep` — never the ownership labels —
+so the migrating order is (1) the umbrella upgrade (auto on
+branch-tip venues: the chart merge reconciles before any overlay
+change) deletes its own ConfigMap cleanly, (2) the identity
+HelmRelease installs and creates it fresh — with the `keep`
+annotation, so even an out-of-order path (identity installed while
+the umbrella still NAMES the object in its stored release
+manifest — a state reachable only by manually deleting the live
+ConfigMap first, since helm refuses the INSTALL itself while the
+umbrella owns the live object) survives the prune instead of
+losing the ConfigMap permanently (venues run no `driftDetection`, and
+a deleted release resource stays deleted until its owning release
+next upgrades). Between (1) and (2), a Keycloak pod that starts
+sticks in ContainerCreating on the missing mount — loud, never a
+silent theme-less serve. The deploy-side runbook: #3100. UPDATES race
+the same way and close the same way: a theme-tarball change moves the
+umbrella's checksum annotation AND the identity release's ConfigMap
+content through two independent reconciles, and a Keycloak pod that
+started on the new annotation but the old tarball would serve the old
+theme until its next restart. The overlay's `dependsOn` (identity
+before umbrella) gates EVERY reconcile — but its check reads the
+dependency HelmRelease's generation and `Ready` condition, and on a
+PURE ARTIFACT update (a chart push: no spec field moves, the branch
+tip just moves) neither generation changes, so the umbrella's gate
+can pass on identity's STALE `Ready=True` from the previous revision
+while identity's new-artifact reconcile is still in flight
+(helm-controller v1.1.0 source: `checkDependencies` tests
+`Generation != ObservedGeneration || !Ready`). The gate therefore
+orders the SPEC-driven reconciles deterministically (a fresh install,
+the #3100 overlay apply); on an artifact-driven tarball push the two
+reconciles race, the window is usually absorbed by the Keycloak
+pod-roll latency before the new pod's init reads the CM — usually,
+not always: after a `make keycloak-theme` push, VERIFY the served
+theme (or restart the Keycloak pods) instead of assuming the order
+held. A venue without the dependsOn carries the race until #3100
+lands. Do not move
+these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.
+
+The instrument for this constraint is `scripts/ci/release-snapshot-size.py`
+(`make snapshot-size` from `charts/`): it decodes a live release Secret
+and reports the exact stored size plus what removing a rendered document
+or template source would free — the measured numbers in the #3061 MR come
+from it.
 
 A copy without a guard drifts silently: the compose deployment serves the
 source and the Kubernetes deployment serves the copy, and the two answer

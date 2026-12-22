@@ -94,6 +94,18 @@ spec:
       volumes:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- /* Per-service initContainers (the same pass-through shape as
+      `volumes` above — e.g. #3102's frontend branding copier): the
+      caller's entries render verbatim; the factory adds no policy of
+      its own here. NOTE the pod-level securityContext above carries
+      ONLY seccompProfile — runAsNonRoot/runAsUser live on the service
+      container and do NOT reach an init container, so a caller whose
+      init must not run as root sets the container-level
+      securityContext itself (the branding copier does). */}}
+      {{- with $svc.initContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- /* The pod spread constraint (a per-service knob): a tier that
       runs several replicas declares it so the replicas land on DIFFERENT
       nodes — without it, a second replica buys nothing against a node

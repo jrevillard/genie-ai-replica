@@ -48,6 +48,10 @@ moved too. Two derivations matter:
 Usage: scripts/ci/chart-version-check.py [chart-path]
        CHART=charts/genieai-umbrella scripts/ci/chart-version-check.py
 
+Each chart release names its own watched paths (WATCH_SETS); the
+chart:lint job runs the gate once per release that ships its own
+HelmRelease.
+
 Exit codes:
   0  the verdict (a bump is there, or the change carries no chart commit)
   1  the verdict is a FAILURE (a missing bump, or a history the gate
@@ -69,6 +73,31 @@ DEFAULT_CHART = "charts/genieai-umbrella"
 # a change to what the umbrella installs. The assets chart rides with the
 # release (its files/ are rendered by the umbrella), so it counts too.
 WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
+
+# Each chart release is gated against the paths whose content changes
+# what THAT release installs — the watched sets differ because the two
+# chart releases render different things:
+#   * genieai-umbrella: itself + the two cargo dependencies it renders
+#     from (genieai-common's helpers, genieai-assets' files).
+#   * genieai-identity-assets (#3061): itself + BOTH cargo dependencies
+#     it renders from — genieai-assets (the theme tarball comes from its
+#     files/) and genieai-common (its labels helper renders INTO the
+#     identity ConfigMap). It does NOT watch the umbrella: what the
+#     umbrella installs does not change what the identity release
+#     installs, and an identity-only change must not demand an umbrella
+#     bump (the two releases are independent HelmReleases in the deploy
+#     overlays) — the reverse is not symmetric: a common-only change
+#     changes BOTH releases' output and bumps BOTH versions.
+# The chart:lint job runs the gate once per release; the chart path
+# picks the set.
+WATCH_SETS = {
+    "charts/genieai-umbrella": WATCHED,
+    "charts/genieai-identity-assets": (
+        "charts/genieai-identity-assets",
+        "charts/genieai-assets",
+        "charts/genieai-common",
+    ),
+}
 
 # The gate's own "I could not read the history" answer. It is NOT the
 # definitive "this change carries no chart commit" (None): a gate that
@@ -685,11 +714,28 @@ def chart_commits():
 
 
 def main():
-    chart = (
-        sys.argv[1]
-        if len(sys.argv) > 1
-        else os.environ.get("CHART", DEFAULT_CHART)
-    )
+    global WATCHED
+    chart = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("CHART", DEFAULT_CHART)
+    # A trailing slash (or any path normalization) must not silently fall
+    # back to the default watch set — the lookup keys on the exact string
+    # otherwise, and a hand-run `... genieai-identity-assets/` on an
+    # identity-only change would answer "nothing to check" unchecked.
+    chart = os.path.normpath(chart) if chart else chart
+    if chart in WATCH_SETS:
+        WATCHED = WATCH_SETS[chart]
+    elif chart != DEFAULT_CHART:
+        # An unknown chart name must not SILENTLY fall back to the
+        # umbrella's watch set: a typo'd path ("...identity-asset") on an
+        # identity-only change would answer "nothing to check" against
+        # umbrella paths and read as a green verdict. Say what is being
+        # watched, loudly, and keep going (the default chart itself is
+        # the only silent case).
+        print(
+            f"warning: {chart} is not a known chart release "
+            f"({', '.join(WATCH_SETS)}); watching the DEFAULT set "
+            f"({', '.join(WATCHED)})",
+            file=sys.stderr,
+        )
     commits = chart_commits()
     if commits is OUT_OF_REACH:
         print(

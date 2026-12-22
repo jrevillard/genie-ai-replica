@@ -1739,3 +1739,41 @@ def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):
     code, first = _run_gate(checkout, base)
     assert code == 3
     assert first.startswith("OUT OF REACH:")
+
+
+def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
+    """A typo'd chart path ("...identity-asset") used to fall back to the
+    umbrella's watch set SILENTLY: an identity-only change then answered
+    green against umbrella paths ("nothing to check") and read as a
+    verdict. It must keep the default set's verdict but name the unknown
+    path and the set actually watched on stderr — and the known-name
+    path must stay silent."""
+    repo = tmp_path / "history-unknown-name"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP, OTHER], main_count=1)
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.pop("CHART_BASE_REF", None)
+    typo = subprocess.run(
+        [sys.executable, str(SCRIPT), "charts/genieai-identity-asset"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert typo.returncode == 0, "the verdict itself must not change"
+    assert "not a known chart release" in typo.stderr, "the unknown name must be named"
+    assert "charts/genieai-identity-asset" in typo.stderr, "the typo'd path must appear in the warning"
+    assert "charts/genieai-umbrella" in typo.stderr, "the set actually watched must be named"
+    assert typo.stdout.strip(), "the default watch set's verdict still prints on stdout"
+    known = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert known.returncode == 0
+    assert "not a known chart release" not in known.stderr, "the known name stays silent"

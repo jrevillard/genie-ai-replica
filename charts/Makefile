@@ -1,11 +1,12 @@
-.PHONY: lint lint-common lint-umbrella template template-umbrella deps test test-umbrella docs-check
+.PHONY: lint lint-common lint-umbrella lint-identity-assets template template-umbrella deps test test-umbrella docs-check snapshot-size
 
 # Short chart names — target suffixes must match the rules below.
-CHARTS = common umbrella
+CHARTS = common umbrella identity-assets
 CT_FLAGS = --config ci/ct.yaml --chart-yaml-schema ci/chart_schema.yaml --lint-conf ci/lintconf.yaml
 
 deps:
 	helm dependency update genieai-umbrella
+	helm dependency update genieai-identity-assets
 
 lint: $(addprefix lint-,$(CHARTS))
 
@@ -14,6 +15,9 @@ lint-common:
 
 lint-umbrella: lint-common deps
 	helm lint genieai-umbrella --strict --kube-version $(shell cat ci/kube-version)
+
+lint-identity-assets: lint-common deps
+	helm lint genieai-identity-assets --strict --kube-version $(shell cat ci/kube-version)
 
 template: template-umbrella
 
@@ -80,3 +84,12 @@ test-umbrella: deps
 # change and never writes to the working tree.
 docs-check:
 	helm-docs --chart-search-root=. --dry-run
+
+# What a release's stored snapshot weighs (the 1 MiB Secret cap's
+# budget) and what a manifest/template change frees — the measurement
+# behind the #3051/#3061 numbers. A measurement, not a gate: run it
+# against a live release Secret (--from-secret) or a render (--model).
+# The script's docstring carries the recipes.
+SNAPSHOT_ARGS ?= -h
+snapshot-size:
+	python3 ../scripts/ci/release-snapshot-size.py $(SNAPSHOT_ARGS)

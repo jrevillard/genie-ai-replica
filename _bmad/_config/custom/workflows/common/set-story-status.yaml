@@ -6,7 +6,11 @@
 #   - story_key: the story key (e.g. "1-3-login-form")
 #   - prd_key: the PRD key (from scope, set by find-prd)
 #   - new_status: the target status (e.g. "in-progress", "review", "done")
-#   - close: "true" to close the issue, "false" to keep it open
+#   - close: "true" to close the issue, "false" to keep it open, "none" to
+#            leave the state alone, or UNSET to let the status decide (on
+#            GitLab the status IS the state: a closing status closes the work
+#            item, a non-closing one leaves it open). A close that
+#            CONTRADICTS the status fails loudly.
 # Output variables:
 #   - issue_id: the issue ID on the tracker (empty if not found)
 # Side effects: updates issue status labels on the tracker

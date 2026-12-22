@@ -18,16 +18,20 @@
 - INCLUDE: common/create-label
 - SET: { variable: label_name, value: "type{sep}retrospective" }
 - INCLUDE: common/create-label
-# Status labels
-- SET: { variable: label_name, value: "status{sep}backlog" }
-- INCLUDE: common/create-label
-- SET: { variable: label_name, value: "status{sep}ready-for-dev" }
-- INCLUDE: common/create-label
-- SET: { variable: label_name, value: "status{sep}in-progress" }
-- INCLUDE: common/create-label
-- SET: { variable: label_name, value: "status{sep}review" }
-- INCLUDE: common/create-label
-- SET: { variable: label_name, value: "status{sep}awaiting-operator" }
-- INCLUDE: common/create-label
-- SET: { variable: label_name, value: "status{sep}done" }
-- INCLUDE: common/create-label
+# Status labels — GitHub only. GitLab has no status label any more: the state
+# of a work item is its NATIVE STATUS (a work-item status field, read and
+# written through GraphQL), so the `status::*` labels are retired there.
+- CHECK: platform eq "github"
+  TRUE:
+    - SET: { variable: label_name, value: "status{sep}backlog" }
+    - INCLUDE: common/create-label
+    - SET: { variable: label_name, value: "status{sep}ready-for-dev" }
+    - INCLUDE: common/create-label
+    - SET: { variable: label_name, value: "status{sep}in-progress" }
+    - INCLUDE: common/create-label
+    - SET: { variable: label_name, value: "status{sep}review" }
+    - INCLUDE: common/create-label
+    - SET: { variable: label_name, value: "status{sep}awaiting-operator" }
+    - INCLUDE: common/create-label
+    - SET: { variable: label_name, value: "status{sep}done" }
+    - INCLUDE: common/create-label

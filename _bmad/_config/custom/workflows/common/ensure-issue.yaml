@@ -38,11 +38,23 @@ with open(sys.argv[1], 'r', encoding='utf-8') as f:
         content: "**Sprint Key:** `{story_key}`\n**Epic:** {epic_num}\n**PRD:** {prd_key}\n\n---\n\n{story_body}"
         mode: overwrite
     - SET: { variable: title, value: "Story {epic_num}.{story_num}: {story_title}" }
-    - SET: { variable: labels, value: "type{sep}story\nstatus{sep}ready-for-dev\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_num}" }
+    # GitLab: the state is the NATIVE STATUS, not a label — the status label
+    # is not created there any more, and the new issue gets its status below.
+    - CHECK: platform eq "gitlab"
+      TRUE:
+        - SET: { variable: labels, value: "type{sep}story\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_num}" }
+      FALSE:
+        - SET: { variable: labels, value: "type{sep}story\nstatus{sep}ready-for-dev\nprd{sep}{prd_key}\n{prd_key}{sep}epic-{epic_num}" }
     - SET: { variable: description_file, value: "/tmp/issue-desc.md" }
     - SET: { variable: search_text, value: "{story_key}" }
     - INCLUDE: common/find-issue
     - CHECK: empty issue_id
       TRUE:
         - INCLUDE: common/create-issue
+        # The new issue starts at Backlog; its status is the state.
+        - CHECK: platform eq "gitlab"
+          TRUE:
+            - SET: { variable: new_status, value: "ready-for-dev" }
+            - SET: { variable: close, value: "none" }
+            - INCLUDE: common/update-issue-status
     - RUN: rm -f /tmp/issue-desc.md

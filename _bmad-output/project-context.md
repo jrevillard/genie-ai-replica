@@ -330,9 +330,11 @@ When enabled, BMAD workflows execute `glab` CLI commands directly to create/upda
 Labels follow a 3-level hierarchy for multi-PRD support:
 
 ```
-# Global labels (shared across all PRDs)
-status::backlog | ready-for-dev | in-progress | review | done | deferred | closed
-status::awaiting-operator | wont-fix   # human decision needed before work can proceed
+# The STATE of a work item is its NATIVE STATUS (the GitLab work-item status
+# field of the GENIE lifecycle), not a label:
+Backlog | Ready for dev | In progress | In review | Done | Deferred
+Awaiting operator | Won't do | Duplicate   # human decision before work can proceed
+# Labels (classification only)
 type::prd | story | qa | retrospective
 
 # Per-PRD labels (created dynamically)
@@ -355,5 +357,5 @@ prd::<prd-key>                    # e.g., prd::keycloak-idp
 
 - GitLab is primary source of truth when available; sprint-status.yaml serves as fallback authority during outages and is auto-synced when connectivity is restored
 - When creating Merge Requests, include `Closes #IID` in the MR description to link it to the corresponding GitLab issue (the dev-story workflow provides the IID)
-- When creating issues, always include `type::story`, `status::backlog`, `prd::<key>`, and `<key>::epic-N` labels
+- When creating issues, always include the `type::story`, `prd::<key>` and `<key>::epic-N` labels, and set the work item's STATUS to `Backlog` — the state is the native status, not a label
 - Epic labels are scoped per PRD (e.g., `keycloak-idp::epic-1`) to support multiple concurrent PRDs

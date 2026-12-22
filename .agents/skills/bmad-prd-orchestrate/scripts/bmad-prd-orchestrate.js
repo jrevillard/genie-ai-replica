@@ -1558,9 +1558,10 @@ STEPS:
    PRD label, so "2" would match story issues and the first hit would be closed
    by mistake. The epic issue body carries the sprint key "Sprint Key: epic-<N>".
    advancedEpics already contains only epics whose EVERY story is 'done' (step 4).
-   CLOSE=true closes the epic issue; the Skill's update-issue-status atomic drops
-   any existing status label first (platform separator: status:: on GitLab,
-   status: on GitHub). Capture { issue_id }. Soft-fail any individual issue not
+   CLOSE=true closes the epic issue; the Skill's update-issue-status sets the
+   work item's STATE: on GitLab that is the native status (the status field IS
+   the open/closed state, so a closing status closes the issue), on GitHub the
+   status:<x> label plus an explicit close. Capture { issue_id }. Soft-fail any individual issue not
    found (don't block the rest). labelsSynced = number of epics for which the
    Skill returned a non-null issue_id (NOT-found do NOT count). If Skill global is
    unavailable (ReferenceError) OR setup.prdKey is empty, skip all invocations and

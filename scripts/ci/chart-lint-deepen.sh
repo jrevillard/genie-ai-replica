@@ -8,9 +8,11 @@
 # fail) once it can. This script deepens the chains the job's fetch
 # block fetched and asks again, until BOTH chart releases' gates answer,
 # or the history budget is spent — then it fails loudly naming the knob
-# (CHART_HISTORY_MAX_DEPTH, an ABSOLUTE ceiling on the commits of
-# history the checkout holds), together with the cause a raised knob
-# cannot fix: a bound that does not lie on this change's line at all.
+# (CHART_HISTORY_MAX_DEPTH, an ABSOLUTE ceiling on the depth of the
+# JUDGED chain — the one measured_depth() reads, HEAD's first-parent
+# chain; the other chains a round deepens are not part of the
+# measurement), together with the cause a raised knob cannot fix: a
+# bound that does not lie on this change's line at all.
 #
 # The depth counter is MEASURED fresh every round — never accumulated.
 # The first cut added BOTH of a round's deepens to the count, but on a

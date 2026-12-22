@@ -1249,6 +1249,13 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     env = dict(os.environ)
     env.pop("CHART_BASE_REF", None)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    # The default-branch push variables are popped too: inherited from a
+    # real main-push pipeline they flip this fixture to the pushed-range
+    # path — the verdict coincides there, but the test would silently
+    # stop exercising the fork-point-scan branch it pins.
+    env.pop("CI_COMMIT_BRANCH", None)
+    env.pop("CI_DEFAULT_BRANCH", None)
+    env.pop("CI_COMMIT_BEFORE_SHA", None)
     env["CHART_HISTORY_MAX_DEPTH"] = "777"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],

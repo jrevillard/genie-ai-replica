@@ -130,9 +130,10 @@ Three answers, and the third one is not a failure:
 
 The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
 absolute ceiling on the depth of the JUDGED chain (the counter measures
-HEAD's first-parent chain; a merge-request's target branch deepens in
-lockstep and is not part of the measurement), not a number of commits
-to add. When the bound is out of reach past it, the
+HEAD's first-parent chain; the other chains a round deepens — a
+merge-request's source branch below the merge result — are not part of
+the measurement), not a number of commits to add. When the bound is out
+of reach past it, the
 job fails naming the knob — and says plainly that a bound which does
 not lie on this change's line is not a depth problem at all.
 

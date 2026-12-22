@@ -54,9 +54,8 @@ that matches whatever origin the page was served from. */ -}}
    render it — is capped at 1 MiB by the API server; a branding image
    has no cap and rebranding stays a content push, not a frontend
    rebuild. */ -}}
-{{- $brandingImage := "" -}}
 {{- $brandingBlock := index $vals.services.frontend "branding" | default dict -}}
-{{- $brandingImage = index $brandingBlock "image" | default "" -}}
+{{- $brandingImage := index $brandingBlock "image" | default "" -}}
 {{- if $brandingImage -}}
 {{- $brandingVolume := dict "name" "frontend-branding" "emptyDir" (dict "sizeLimit" "16Mi") -}}
 {{- $existingVolumes := index $vals.services.frontend "volumes" | default list -}}

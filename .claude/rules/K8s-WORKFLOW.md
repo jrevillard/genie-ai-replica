@@ -318,6 +318,12 @@ these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.
 
+The instrument for this constraint is `scripts/ci/release-snapshot-size.py`
+(`make snapshot-size` from `charts/`): it decodes a live release Secret
+and reports the exact stored size plus what removing a rendered document
+or template source would free — the measured numbers in the #3061 MR come
+from it.
+
 A copy without a guard drifts silently: the compose deployment serves the
 source and the Kubernetes deployment serves the copy, and the two answer
 the same question differently. The dashboards check also compares the

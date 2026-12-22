@@ -45,12 +45,12 @@ moved too. Two derivations matter:
     installs. All three chart directories are watched; only the
     umbrella's Chart.yaml is exempt (it is the version itself).
 
-Usage: scripts/ci/chart-version-check.py [chart-path] [--watch PATH...]
+Usage: scripts/ci/chart-version-check.py [chart-path]
        CHART=charts/genieai-umbrella scripts/ci/chart-version-check.py
 
 Each chart release names its own watched paths (WATCH_SETS); the
 chart:lint job runs the gate once per release that ships its own
-HelmRelease. --watch overrides the derived set.
+HelmRelease.
 
 Exit codes:
   0  the verdict (a bump is there, or the change carries no chart commit)
@@ -88,9 +88,8 @@ WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
 #     bump (the two releases are independent HelmReleases in the deploy
 #     overlays) — the reverse is not symmetric: a common-only change
 #     changes BOTH releases' output and bumps BOTH versions.
-# A --watch invocation (the chart:lint job runs the gate once per
-# release) replaces the default set; the paths still resolve relative
-# to the repository root.
+# The chart:lint job runs the gate once per release; the chart path
+# picks the set.
 WATCH_SETS = {
     "charts/genieai-umbrella": WATCHED,
     "charts/genieai-identity-assets": (
@@ -716,25 +715,15 @@ def chart_commits():
 
 def main():
     global WATCHED
-    argv = sys.argv[1:]
-    if "--watch" in argv:
-        # chart --watch PATH... : the watched-path set for THIS release.
-        cut = argv.index("--watch")
-        watched = argv[cut + 1 :]
-        if not watched:
-            print("usage: chart-version-check.py [chart-path] [--watch PATH...]")
-            return 2
-        argv = argv[:cut]
-        WATCHED = tuple(watched)
-    chart = argv[0] if argv else os.environ.get("CHART", DEFAULT_CHART)
+    chart = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("CHART", DEFAULT_CHART)
     # A trailing slash (or any path normalization) must not silently fall
     # back to the default watch set — the lookup keys on the exact string
     # otherwise, and a hand-run `... genieai-identity-assets/` on an
     # identity-only change would answer "nothing to check" unchecked.
     chart = os.path.normpath(chart) if chart else chart
-    if "--watch" not in sys.argv and chart in WATCH_SETS:
+    if chart in WATCH_SETS:
         WATCHED = WATCH_SETS[chart]
-    elif "--watch" not in sys.argv and chart != DEFAULT_CHART:
+    elif chart != DEFAULT_CHART:
         # An unknown chart name must not SILENTLY fall back to the
         # umbrella's watch set: a typo'd path ("...identity-asset") on an
         # identity-only change would answer "nothing to check" against

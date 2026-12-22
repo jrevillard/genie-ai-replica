@@ -81,7 +81,18 @@ render_capture() {
   # renders and the gate scripts' renders all target the SAME one; it is
   # the range's low bound (the CI validates against it; the laptop
   # cluster runs the high bound).
-  GUARD_OUTPUT="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" "$@" 2>&1)"
+  #
+  # GUARD_CHART / GUARD_KUBE_VERSION let a caller render a DIFFERENT chart
+  # through the same helpers (env-prefixed on the helper call):
+  # GUARD_CHART=<path> GUARD_KUBE_VERSION=<ver> expect_fail ... — the
+  # identity-assets section (#3061) renders charts/genieai-identity-assets,
+  # which carries no ci/kube-version fixture of its own, through the SAME
+  # matcher discipline (the matcher lessons live in exactly one copy here,
+  # not per-section copies). Unset, both fall back to ${CHART} and the
+  # fixture read — every pre-existing caller is untouched.
+  local chart="${GUARD_CHART:-${CHART}}"
+  local kube="${GUARD_KUBE_VERSION:-$(cat "$(dirname "${CHART}")/ci/kube-version")}"
+  GUARD_OUTPUT="$(helm template "${RELEASE}" "${chart}" -n "${NS}" --kube-version "${kube}" "$@" 2>&1)"
   GUARD_RC=$?
 }
 
@@ -1714,36 +1725,29 @@ expect_ok "the agent tier with the log sink its trace needs" \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 
 # ------------------------------------------------------------------------
-# The identity-assets chart's guard (#3061). The theme tarball's `required`
-# guard moved OUT of the umbrella with the ConfigMap (#3061) — it now lives
-# in charts/genieai-identity-assets/templates/keycloak-theme-configmap.yaml,
-# a separate HelmRelease. These cases render THAT chart directly (the
-# harness above renders the umbrella; render_capture is bound to it), with
-# the same kube-version fixture. Two cases, like every guard here: the
-# valid configuration renders the ConfigMap the Keycloak CR mounts, and a
-# chart tree WITHOUT the genieai-assets tarball fails the render naming
-# `make keycloak-theme` — the mutation gate for the moved guard (a guard
-# that stopped firing ships an empty ConfigMap and a theme-less Keycloak,
-# green everywhere).
+# The identity-assets chart's guards (#3061) + the frontend branding
+# surface (#3102). The theme tarball's `required` guard moved OUT of the
+# umbrella with the ConfigMap (#3061) — it now lives in
+# charts/genieai-identity-assets/templates/keycloak-theme-configmap.yaml,
+# a separate HelmRelease. These cases render THAT chart through the SAME
+# helpers as every guard above (GUARD_CHART/GUARD_KUBE_VERSION override
+# render_capture's target — the matcher discipline lives in one copy),
+# with the same kube-version fixture. The mutation gate (tarball deleted
+# from a throwaway tree copy) keeps its own plumbing because it judges a
+# PRE-CAPTURED render — the copy's dependency rebuild cannot ride the
+# helpers' single render call.
 identity_chart="$(dirname "${CHART}")/genieai-identity-assets"
 identity_kube="$(cat "$(dirname "${CHART}")/ci/kube-version")"
-identity_render="$(helm template test "${identity_chart}" -n "${NS}" --kube-version "${identity_kube}" 2>&1)"
-identity_rc=$?
-if [ "${identity_rc}" -ne 0 ]; then
-  echo "FAIL: the identity-assets chart's valid configuration — the render FAILED:"
-  printf '%s\n' "${identity_render}" | head -6
-  fails=$((fails + 1))
-elif [[ "${identity_render}" != *"name: keycloak-theme"* || "${identity_render}" != *"keycloak-themes.tgz:"* ]]; then
-  echo "FAIL: the identity-assets chart's valid configuration — rendered, but not the keycloak-theme ConfigMap with its tarball key:"
-  printf '%s\n' "${identity_render}" | head -20
-  fails=$((fails + 1))
-else
-  echo "PASS: the identity-assets chart's valid configuration — the keycloak-theme ConfigMap renders"
-fi
+# The valid configuration renders the ConfigMap the Keycloak CR mounts.
+GUARD_CHART="${identity_chart}" GUARD_KUBE_VERSION="${identity_kube}" \
+  expect_render_contains_all "the identity-assets chart's valid configuration" \
+  "name: keycloak-theme" "keycloak-themes.tgz:" --
 # The mutation gate: the same chart tree with the genieai-assets tarball
 # DELETED must fail the render with the guard's message. The copy is
 # throwaway; the vendored dependency tarballs are rebuilt inside it by
-# helm dependency update (file:// deps resolve from the copied tree).
+# helm dependency update (file:// deps resolve from the copied tree) —
+# copying pre-built tarballs here would defang the mutation (the copied
+# assets subchart would still carry the tarball).
 identity_guard_dir="$(mktemp -d)"
 cp -R "$(dirname "${CHART}")/genieai-common" "$(dirname "${CHART}")/genieai-assets" "$(dirname "${CHART}")/genieai-identity-assets" "${identity_guard_dir}/"
 rm "${identity_guard_dir}/genieai-assets/files/keycloak-themes.tgz"
@@ -1765,47 +1769,27 @@ fi
 # missing targetNamespace on the HelmRelease, a bare `helm install -n
 # other`) must FAIL the render, not write the ConfigMap where nothing
 # mounts it.
-identity_ns_out="$(helm template test "${identity_chart}" -n otherns --kube-version "${identity_kube}" 2>&1)"
-identity_ns_rc=$?
-if [ "${identity_ns_rc}" -eq 0 ]; then
-  echo "FAIL: the identity-assets chart with a mismatched release namespace — the render SUCCEEDED; the guard did not fire"
-  fails=$((fails + 1))
-elif [[ "${identity_ns_out}" != *"must equal the release namespace"* ]]; then
-  echo "FAIL: the identity-assets chart with a mismatched release namespace — the render failed, but not with the expected message:"
-  printf '%s\n' "${identity_ns_out}" | head -6
-  fails=$((fails + 1))
-else
-  echo "PASS: the identity-assets chart with a mismatched release namespace — guard fired"
-fi
+GUARD_CHART="${identity_chart}" GUARD_KUBE_VERSION="${identity_kube}" \
+  expect_fail "the identity-assets chart with a mismatched release namespace" \
+  "must equal the release namespace" -n otherns
 
-# ------------------------------------------------------------------------
 # The frontend branding surface (#3102). services.frontend.branding.image
 # EMPTY (the default) must render NO branding plumbing — the deployment
 # stays byte-identical to the pre-#3102 one and the image's baked
 # /app/dist/config serves; SET, it must render the initContainer, the
 # emptyDir and the /app/dist/config mount (the compose bind mount's
-# analog). Two renders, one assertion each: a surface that appears
-# unbidden (or fails to appear when summoned) ships broken branding.
-branding_unset="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) 2>&1)"
+# analog). Presence rides the shared helper; absence has no helper (the
+# one negative case), so it keeps an inline substring test.
+expect_render_contains_all "frontend branding with an explicit image" \
+  "apply-frontend-branding" "registry.example/genie-branding:v1" "mountPath: /app/dist/config" \
+  -- $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1
+render_capture $(valid_flags)
+branding_unset="${GUARD_OUTPUT}"
 if [[ "${branding_unset}" == *"apply-frontend-branding"* || "${branding_unset}" == *"frontend-branding"* || "${branding_unset}" == *"/app/dist/config"* ]]; then
   echo "FAIL: frontend branding with the default (empty) image — branding plumbing (initContainer, volume/mount or a /app/dist/config mount) rendered UNBIDDEN; the default deployment is no longer byte-identical to the pre-#3102 one"
   fails=$((fails + 1))
 else
   echo "PASS: frontend branding with the default (empty) image — no branding plumbing renders"
-fi
-branding_set="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 2>&1)"
-if [[ "${branding_set}" == *"apply-frontend-branding"* && "${branding_set}" == *"registry.example/genie-branding:v1"* && "${branding_set}" == *"mountPath: /app/dist/config"* ]]; then
-  echo "PASS: frontend branding with an explicit image — initContainer, image ref and the /app/dist/config mount render"
-else
-  echo "FAIL: frontend branding with an explicit image — the initContainer/image/mount did not all render:"
-  printf '%s\n' "${branding_set}" | grep -A3 "apply-frontend-branding" | head -10
-  fails=$((fails + 1))
-fi
-
-if [ "${fails}" -ne 0 ]; then
-  echo
-  echo "${fails} render guard(s) did not behave as documented."
-  exit 1
 fi
 echo
 echo "every render guard fired as documented, and the valid configuration rendered"

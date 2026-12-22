@@ -1,4 +1,4 @@
-.PHONY: lint lint-common lint-umbrella lint-identity-assets template template-umbrella deps test test-umbrella docs-check
+.PHONY: lint lint-common lint-umbrella lint-identity-assets template template-umbrella deps test test-umbrella docs-check snapshot-size
 
 # Short chart names — target suffixes must match the rules below.
 CHARTS = common umbrella identity-assets
@@ -84,3 +84,11 @@ test-umbrella: deps
 # change and never writes to the working tree.
 docs-check:
 	helm-docs --chart-search-root=. --dry-run
+
+# What a release's stored snapshot weighs (the 1 MiB Secret cap's
+# budget) and what a manifest/template change frees — the measurement
+# behind the #3051/#3061 numbers. A measurement, not a gate: run it
+# against a live release Secret (--from-secret) or a render (--model).
+# The script's docstring carries the recipes.
+snapshot-size:
+	python3 ../scripts/ci/release-snapshot-size.py

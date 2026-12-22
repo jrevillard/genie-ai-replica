@@ -170,60 +170,41 @@ def model_release(chart, values_path, render_path):
     schema = os.path.join(chart, "values.schema.json")
     if os.path.exists(schema):
         chart_obj["schema"] = b64(schema)
-    files = []
-    for root, _dirs, names in os.walk(os.path.join(chart, "files")):
-        for n in names:
-            p = os.path.join(root, n)
-            files.append(
-                {"name": os.path.relpath(p, chart), "data": b64(p)}
-            )
-    if files:
-        chart_obj["files"] = files
-    templates = []
-    troot = os.path.join(chart, "templates")
-    for root, _dirs, names in os.walk(troot):
-        for n in names:
-            p = os.path.join(root, n)
-            templates.append(
-                {"name": os.path.relpath(p, chart), "data": b64(p)}
-            )
-    chart_obj["templates"] = templates
+    def entries(sub):
+        out = []
+        for root, _dirs, names in os.walk(os.path.join(chart, sub)):
+            for n in names:
+                p = os.path.join(root, n)
+                out.append({"name": os.path.relpath(p, chart), "data": b64(p)})
+        return out
 
-    docs = [d for d in yaml.safe_load_all(open(render_path)) if d]
+    chart_obj["files"] = entries("files")
+    chart_obj["templates"] = entries("templates")
+
+    # One read, one split, paired with the parsed docs: classifying a
+    # document from the PARSED object and taking its raw chunk as the hook
+    # manifest replaces the regex-over-chunks matcher (the matcher class
+    # patch()'s docstring records as having broken twice) and the
+    # per-hook re-read of the render.
+    text = open(render_path).read()
+    chunks = text.split("\n---\n")
     hooks = []
-    plain = []
-    import re
-
-    for d in docs:
+    plain_chunks = []
+    for chunk, d in zip(chunks, yaml.safe_load_all(text)):
+        if not d:
+            continue
         anns = (
             d.get("metadata", {}).get("annotations", {})
             if isinstance(d, dict)
             else {}
         ) or {}
         if any(k.startswith("helm.sh/hook") for k in anns):
-            hook_name = d.get("metadata", {}).get("name", "")
             hooks.append(
                 {
-                    "name": hook_name,
+                    "name": d.get("metadata", {}).get("name", ""),
                     "kind": d.get("kind", ""),
                     "path": "",
-                    # Whole-chunk match, the way patch() matches: a hook's
-                    # metadata.name can sit behind long annotations, and a
-                    # head-window match would rebuild an empty manifest.
-                    "manifest": (
-                        "---\n"
-                        + "\n".join(
-                            chunk
-                            for chunk in open(render_path)
-                            .read()
-                            .split("\n---\n")
-                            if re.search(
-                                r"^name:\s*" + re.escape(hook_name) + r"\s*$",
-                                chunk,
-                                re.MULTILINE,
-                            )
-                        )
-                    ),
+                    "manifest": "---\n" + chunk,
                     "events": [],
                     "last_run": {},
                     "delete_policies": [],
@@ -231,8 +212,8 @@ def model_release(chart, values_path, render_path):
                 }
             )
         else:
-            plain.append(d)
-    manifest = yaml.safe_dump_all(plain, sort_keys=False)
+            plain_chunks.append(chunk)
+    manifest = "\n---\n".join(plain_chunks)
     config = yaml.safe_load(open(values_path)) if values_path else {}
     return {
         "name": "test",

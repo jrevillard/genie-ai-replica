@@ -6093,9 +6093,13 @@ chart:lint:
     - helm dependency update charts/genieai-umbrella
     # The identity-assets chart (#3061) carries its own vendored copies of
     # the same file:// dependencies (genieai-common, genieai-assets);
-    # charts/.gitignore excludes */charts/, so the lint and render below
-    # need this chart's tarballs built too.
-    - helm dependency update charts/genieai-identity-assets
+    # charts/.gitignore excludes */charts/. Seed them from the umbrella's
+    # just-built tarballs instead of re-running helm dependency update
+    # (which re-packages the same two local charts for ~8-11 s every run):
+    # same sources, same pinned versions (both lockfiles move in the same
+    # commits), and lint/template consume vendored tarballs verbatim.
+    - mkdir -p charts/genieai-identity-assets/charts
+    - cp charts/genieai-umbrella/charts/genieai-common-*.tgz charts/genieai-umbrella/charts/genieai-assets-*.tgz charts/genieai-identity-assets/charts/
   script:
     # The realm file is duplicated: this copy is for the chart's
     # convergence Job, configs/keycloak/genie-realm.yaml is COPYed into
@@ -7479,6 +7483,10 @@ chart:install:
     - curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
     - install -m 0755 /tmp/kind /usr/local/bin/kind
     - helm dependency update charts/genieai-umbrella
+    # Same seeding as chart:lint (see there): the identity chart's
+    # file:// deps are the umbrella's just-built tarballs.
+    - mkdir -p charts/genieai-identity-assets/charts
+    - cp charts/genieai-umbrella/charts/genieai-common-*.tgz charts/genieai-umbrella/charts/genieai-assets-*.tgz charts/genieai-identity-assets/charts/
     # The Keycloak CR's pod template mounts the keycloak-theme ConfigMap
     # BY NAME; since #3061 the umbrella no longer renders it — the
     # genieai-identity-assets release does. Installing the umbrella alone

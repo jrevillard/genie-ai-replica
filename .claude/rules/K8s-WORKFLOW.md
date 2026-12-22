@@ -297,11 +297,23 @@ the same way and close the same way: a theme-tarball change moves the
 umbrella's checksum annotation AND the identity release's ConfigMap
 content through two independent reconciles, and a Keycloak pod that
 started on the new annotation but the old tarball would serve the old
-theme until its next restart — the overlay's `dependsOn` (identity
-before umbrella) gates EVERY reconcile, not just the first install,
-so the ConfigMap is always new before the annotation that rolls the
-pods can be. A venue without the dependsOn carries that race until
-#3100 lands. Do not move
+theme until its next restart. The overlay's `dependsOn` (identity
+before umbrella) gates EVERY reconcile — but its check reads the
+dependency HelmRelease's generation and `Ready` condition, and on a
+PURE ARTIFACT update (a chart push: no spec field moves, the branch
+tip just moves) neither generation changes, so the umbrella's gate
+can pass on identity's STALE `Ready=True` from the previous revision
+while identity's new-artifact reconcile is still in flight
+(helm-controller v1.1.0 source: `checkDependencies` tests
+`Generation != ObservedGeneration || !Ready`). The gate therefore
+orders the SPEC-driven reconciles deterministically (a fresh install,
+the #3100 overlay apply); on an artifact-driven tarball push the two
+reconciles race, the window is usually absorbed by the Keycloak
+pod-roll latency before the new pod's init reads the CM — usually,
+not always: after a `make keycloak-theme` push, VERIFY the served
+theme (or restart the Keycloak pods) instead of assuming the order
+held. A venue without the dependsOn carries the race until #3100
+lands. Do not move
 these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.

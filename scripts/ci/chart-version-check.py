@@ -39,8 +39,11 @@ moved too. Two derivations matter:
     variable is absent, or when a complete checkout cannot prove the tip) — a
     fork-point scan would read unrelated branches there, since every
     branch's merge base with main is just an old commit of main
-    (#3125). A feature-branch pipeline keeps the fork-point scan: its
-    parent is not named by CI.
+    (#3125). A feature-branch pipeline keeps the fork-point scan — by
+    contract, not as a fallback for a missing variable: a branch's
+    parent is not named by CI, and the branch's whole outstanding range
+    is what the branch path judges; the pushed batch (the last push
+    only) would be strictly weaker there.
   * WHICH paths. The library chart charts/genieai-common renders INTO the
     umbrella's output, so a library-only fix changes what the umbrella
     installs while leaving the umbrella's version where it was — the
@@ -776,8 +779,9 @@ def chart_commits():
             if rc != 0:
                 return UNREADABLE
             return log.split("\n") if log else None
-        # A root-commit push has no parent to measure against: the last
-        # resort below is the only derivation left.
+        # A root-commit push has no parent to measure against: the
+        # derivations below (the fork-point scan, then the last resort)
+        # decide.
     # A feature-branch pipeline. The comparison must still stay
     # inside THIS branch's commits. HEAD's history on a DIVERGED branch
     # carries the shared base's commits too, and "the last two

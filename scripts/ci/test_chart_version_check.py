@@ -796,42 +796,66 @@ def test_a_default_branch_push_batch_below_the_fetch_depth_asks_for_history(
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
 
-def test_a_default_branch_push_judges_the_whole_pushed_batch(tmp_path):
-    """A DIRECT push that carries several commits at once: the range is
-    the pushed batch (before_sha..HEAD), not only its newest commit —
-    the batch's chart pair is judged as a pair. Pins the before_sha
-    derivation; the verdict happens to coincide with the last resort's
-    on this shape (the pushed batch ends at HEAD), so this test guards
-    the derivation, not a verdict change."""
-    repo = tmp_path / "push-batch"
-    repo.mkdir()
-    _history(repo, [OTHER, CHART_NOBUMP, CHART_BUMP], main_count=0,
-             origin_at_head=True)
-    before = _git(repo, "rev-parse", "HEAD~3")
-    code, first, _ = _run_env(repo, {
+def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
+    """The deepen loop's wildcard deepen (every remote branch tip) served
+    the fork-point scan — the derivation a default-branch push no longer
+    runs (#3125). The loop must skip it there: deepening every branch is
+    the job's biggest download, and nothing reads it. The fixture holds
+    an unrelated branch fetched shallow; after the loop has resolved the
+    pushed range (the pre-push tip below the fetch window, brought in by
+    the checkout's own deepen), that branch's chain must be untouched."""
+    source = tmp_path / "push-deepen-source"
+    source.mkdir()
+    _init_repo(source)
+    pre_push_tip = _git(source, "rev-parse", "HEAD")
+    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
+    for index in range(3):
+        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
+    # The unrelated line: ten commits the push path never reads.
+    _git(source, "checkout", "-q", "-b", "wave", pre_push_tip)
+    for index in range(10):
+        _write(source, "README.md", f"wave {index}\n")
+        _git(source, "add", "-A")
+        _git(source, "commit", "-qm", f"wave moves on {index}")
+    _git(source, "checkout", "-q", "main")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/wave", "HEAD")
+
+    checkout = tmp_path / "push-deepen-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         "+refs/heads/wave:refs/remotes/origin/wave")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    env = {
         "CI_COMMIT_BRANCH": "main",
         "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
-    assert code == 0
-    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
-
-
-def test_a_default_branch_push_batch_without_a_bump_fails(tmp_path):
-    """The pushed-batch fail branch: two unbumped chart commits pushed
-    together still FAIL — the push path does not neuter the gate."""
-    repo = tmp_path / "push-batch-nobump"
-    repo.mkdir()
-    _history(repo, [OTHER, CHART_NOBUMP, CHART_NOBUMP], main_count=0,
-             origin_at_head=True)
-    before = _git(repo, "rev-parse", "HEAD~3")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
-    assert code == 1
-    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+        "CI_COMMIT_BEFORE_SHA": pre_push_tip,
+        "CI_COMMIT_SHA": _git(checkout, "rev-parse", "HEAD"),
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "200",
+    }
+    script = Path(__file__).with_name("chart-lint-deepen.sh")
+    proc = subprocess.run(
+        ["bash", str(script)],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, **env},
+    )
+    # The pushed range resolves (the deepen brings the pre-push tip in)
+    # and judges the batch's unbumped chart commit.
+    assert proc.returncode == 1
+    assert "FAIL: the chart's content changed without a version bump" in (
+        proc.stdout + proc.stderr
+    )
+    assert int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD")) == 5
+    # The wildcard deepen would have fetched all ten wave commits.
+    assert int(_git(checkout, "rev-list", "--count", "refs/remotes/origin/wave")) == 1
 
 
 def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
@@ -2061,13 +2085,7 @@ def test_the_deepen_loop_spends_the_history_budget_to_the_measured_depth(tmp_pat
     3 + 2*50 > 60 on the first check)."""
     source = tmp_path / "deepen-source"
     source.mkdir()
-    _git(source, "init", "-q", "-b", "main")
-    _git(source, "config", "user.email", "gate@example.org")
-    _git(source, "config", "user.name", "Gate")
-    _write(source, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
-    _write(source, f"{CHART}/values.yaml", "a: 0\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "base")
+    _init_repo(source)
     # A deep main: long enough that a budget of 60 can never complete
     # HEAD's chain (the loop's one round of deepening reaches ~103) nor
     # the base ref fetched below (it sits 151 first-parent commits back).

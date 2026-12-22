@@ -113,8 +113,10 @@ OUTSIDE the watched paths and need no bump.
 
 The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job),
 run once per release against each chart's own watched paths: it reads the
-change's OWN commit range — the merge request's diff base, or the branch's
-fork point — and fails when the content moved without the version moving.
+change's OWN commit range — the pushed range on a default-branch
+pipeline (`CI_COMMIT_BEFORE_SHA`..HEAD), the merge request's diff base,
+or the branch's fork point — and fails when the content moved without
+the version moving.
 It runs in CI, so a missed bump is caught by the pipeline — but it is
 cheaper not to trip it.
 

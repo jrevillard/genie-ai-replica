@@ -79,9 +79,9 @@ case "$max" in
     exit 1
     ;;
 esac
-case "$(measured_depth)" in
+case "${CHART_HISTORY_DEPTH:-200}" in
   '' | *[!0-9]*)
-    echo "CHART_HISTORY_DEPTH must be a number of commits (got '$(measured_depth)')" >&2
+    echo "CHART_HISTORY_DEPTH must be a number of commits (got '${CHART_HISTORY_DEPTH:-200}')" >&2
     exit 1
     ;;
 esac
@@ -134,6 +134,15 @@ while :; do
     else
       git fetch --quiet --deepen="$step" origin "$refspec" || true
     fi
+  elif [ -z "${CHART_BASE_REF:-}" ] && [ -n "${CI_COMMIT_BRANCH:-}" ] \
+      && [ "${CI_COMMIT_BRANCH}" = "${CI_DEFAULT_BRANCH:-}" ]; then
+    # A push to the DEFAULT branch reads no remote branch tips: the
+    # gate's pushed-range derivation skips the fork-point scan entirely,
+    # so deepening every branch would run the job's biggest download for
+    # nothing (#3125) — the checkout's own chain, deepened below, is the
+    # only chain the judged range rides. Every other branch pipeline
+    # keeps the wildcard: its scan still reads the tips.
+    :
   else
     git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
   fi

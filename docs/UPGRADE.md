@@ -8,6 +8,34 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### A Kubernetes deployment upgrading the umbrella chart must add the `genieai-identity-assets` release
+
+The Keycloak login theme is no longer rendered by the `genieai-umbrella`
+release: the ~512 KB theme ConfigMap moved to its own
+`genieai-identity-assets` chart/release (#3061) — it was the payload that
+pushed the umbrella's helm-controller release Secret over the 1 MiB API
+server cap at full-observability scale. The new release reads the theme
+tarball from the same `genieai-assets` cargo chart the umbrella already
+carries, so theme content, `make keycloak-theme` and the
+checksum-driven pod restarts are unchanged — only the INSTALLING release
+moved.
+
+**Manual step required** on Kubernetes, per cluster: add the
+`genieai-identity-assets` HelmRelease alongside the umbrella upgrade
+(the deploy overlays carry it — #3100 has the wiring and the
+migrating-venue runbook). Ordering on an existing venue: upgrade the
+umbrella FIRST (its upgrade deletes its own copy of the ConfigMap
+cleanly), then let the identity release create it — a Keycloak pod that
+starts between the two sits in `ContainerCreating` on the missing mount:
+loud, never a silent theme-less serve. The identity ConfigMap carries
+`helm.sh/resource-policy: keep`. Rollback trap: rolling the umbrella back
+across this boundary refuses to re-create the ConfigMap (it still carries
+the identity release's ownership metadata) — the remedy is TWO steps:
+uninstall `genieai-identity-assets` AND delete the kept ConfigMap
+(`kubectl -n genieai delete cm keycloak-theme`), then re-run the rollback;
+identity stays uninstalled until the umbrella moves forward past the
+boundary again. Compose and Ansible deployments are unaffected.
+
 ### A deployment upgraded onto the per-service ArangoDB users must add the *_ARANGO_PASSWORD keys
 
 `provision-service-users` (#2457, ADR-018 T15) creates one ArangoDB user per

@@ -841,7 +841,9 @@ dependencyGraph:
 #   initContainers: optional PodSpec initContainers entries (rendered
 #     verbatim; #3102's frontend branding copier is the in-chart user —
 #     set the container-level securityContext yourself: the pod-level
-#     block is seccomp-only and does NOT reach init containers)
+#     block carries only seccompProfile (which DOES reach init
+#     containers) — the container-level fields (runAsUser, capabilities)
+#     do not)
 #   probes: readiness/liveness/startup probe definitions
 #   progressDeadlineSeconds: OPTIONAL per-service override of
 #     global.progressDeadlineSeconds (the Deployment's progress window).
@@ -1060,11 +1062,7 @@ services:
     # mounts over the image-baked /app/dist/config (the same shadow the
     # compose deployment's CONFIG_DIR_FRONTEND bind mount casts). An
     # image without /config/theme-variables.css fails the pod loudly at
-    # init, never serves an empty brand. IMAGE REQUIREMENTS: a POSIX
-    # shell at /bin/sh (the copier runs inside the branding image) — a
-    # FROM-scratch image with only assets has no shell and fails init
-    # with an exec error naming /bin/sh; build FROM busybox or alpine,
-    # or any base carrying a shell. EMPTY (the default) renders
+    # init, never serves an empty brand. EMPTY (the default) renders
     # nothing: the image's baked branding serves, byte-identical to the
     # pre-#3102 deployment. IMAGE REQUIREMENTS: a POSIX shell at /bin/sh
     # (the copier runs inside the branding image) — a FROM-scratch image

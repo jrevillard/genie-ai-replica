@@ -239,8 +239,8 @@ suppresses only DELETES, not this. The remedy is TWO steps — uninstall
 `genieai-identity-assets` AND delete the kept ConfigMap
 (`kubectl -n genieai delete cm keycloak-theme`: `keep` makes the
 uninstall LEAVE the object, still carrying the identity release's
-ownership labels, and the rolled-back umbrella's CREATE refuses on
-them until it is gone) — and identity stays uninstalled until the
+`meta.helm.sh/*` ownership annotations, and the rolled-back umbrella's
+CREATE refuses on them until it is gone) — and identity stays uninstalled until the
 umbrella moves FORWARD past the boundary again (the rolled-back chart
 renders the theme itself; reinstalling identity against it re-collides
 in the reverse direction). The overlay's

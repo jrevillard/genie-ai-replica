@@ -1788,10 +1788,10 @@ expect_render_contains_all "frontend branding with an explicit image" \
 # substring check waved through while every branded pod failed at init
 # (the global-3 find on #3102). sh -n parses without running.
 branding_render="$(mktemp)"
-if ! helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 > "${branding_render}" 2>/dev/null; then
+if ! helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) --set services.frontend.branding.image=registry.example/genie-branding:v1 > "${branding_render}" 2> "${branding_render}.err"; then
   echo "FAIL: the branding copier parse check — the branded RENDER itself failed:"
-  tail -3 "${branding_render}"
-  rm -f "${branding_render}" "${branding_render}.cmd"
+  tail -3 "${branding_render}.err"
+  rm -f "${branding_render}" "${branding_render}.err" "${branding_render}.cmd"
   fails=$((fails + 1))
 fi
 python3 - "${branding_render}" <<'PYX' > "${branding_render}.cmd" 2>/dev/null || true
@@ -1810,7 +1810,7 @@ if [ -f "${branding_render}" ]; then
     echo
     fails=$((fails + 1))
   fi
-  rm -f "${branding_render}" "${branding_render}.cmd"
+  rm -f "${branding_render}" "${branding_render}.cmd" "${branding_render}.err" 2>/dev/null || true
 fi
 render_capture $(valid_flags)
 branding_unset="${GUARD_OUTPUT}"
@@ -1839,7 +1839,7 @@ rm "${checksum_dir}/genieai-assets/files/keycloak-themes.tgz"
 # (the vendored tgz carries the files the template reads) and the guard
 # would not fire. helm package is local-only.
 mkdir -p "${checksum_dir}/genieai-umbrella/charts"
-cp "${CHART}"/charts/genieai-common-*.tgz "${CHART}"/charts/gateway-helm-*.tgz "${checksum_dir}/genieai-umbrella/charts/" 2>/dev/null || true
+cp "${CHART}"/charts/genieai-common-*.tgz "${CHART}"/charts/gateway-helm-*.tgz "${checksum_dir}/genieai-umbrella/charts/" || { echo "FAIL: the checksum mutation could not seed its vendored tarballs (a fresh clone has none - run helm dependency update first)"; fails=$((fails + 1)); }
 helm package "${checksum_dir}/genieai-assets" -d "${checksum_dir}/genieai-umbrella/charts/" >/dev/null 2>&1
 checksum_out="$(helm template test "${checksum_dir}/genieai-umbrella" -n "${NS}" --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" $(valid_flags) 2>&1)"
 checksum_rc=$?

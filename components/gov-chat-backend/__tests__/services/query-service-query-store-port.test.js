@@ -19,6 +19,7 @@ function fakeStore(overrides = {}) {
     saveQuery: ok(),
     updateQuery: ok(),
     findQuery: ok(),
+    findOwnedQuery: ok(),
     removeQuery: ok(),
     searchQueries: ok(),
     findInspectorQueries: ok(),

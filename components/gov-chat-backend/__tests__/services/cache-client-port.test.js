@@ -4,7 +4,7 @@
 jest.mock('dotenv', () => ({ config: jest.fn() }));
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-const { CACHE_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
+const { PORT_MEMBERS: CACHE_PORT_MEMBERS } = require('../../src/ports/cache-client');
 
 describe('TranslationService cache-client port', () => {
   test('the needed members are exactly these', () => {

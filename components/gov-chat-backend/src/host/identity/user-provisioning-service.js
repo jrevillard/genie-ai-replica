@@ -34,6 +34,8 @@ function adapterFactories() {
   return _adapterFactories;
 }
 const keycloakAuthService = require('../../../shared-lib/keycloak-auth-service');
+const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('../../ports/user-deletion-store');
+const { PORT_MEMBERS: USER_PROVISIONING_STORE_MEMBERS } = require('../../ports/user-provisioning-store');
 
 /**
  * User Provisioning Service — JIT user provisioning via ArangoDB UPSERT
@@ -122,7 +124,6 @@ function storeFor(db, cache, factory, portName, methods) {
 }
 
 /** The user-deletion-store port's connector, one per resolved Arango handle. */
-const USER_DELETION_STORE_METHODS = ['findErasedTombstone', 'isSoftDeleted', 'removeUser', 'markDeleted'];
 let _deletionStores = new WeakMap();
 
 function deletionStoreFor(db) {
@@ -131,17 +132,11 @@ function deletionStoreFor(db) {
     _deletionStores,
     (deps) => adapterFactories().createUserDeletionStore(deps),
     'user-deletion-store',
-    USER_DELETION_STORE_METHODS
+    USER_DELETION_STORE_MEMBERS
   );
 }
 
 /** The user-provisioning-store port's connector, one per resolved Arango handle. */
-const USER_PROVISIONING_STORE_METHODS = [
-  'findByIdentity',
-  'findLegacyUserByEmail',
-  'adoptLegacyUser',
-  'saveProvisionedUser'
-];
 let _provisioningStores = new WeakMap();
 
 function provisioningStoreFor(db) {
@@ -150,7 +145,7 @@ function provisioningStoreFor(db) {
     _provisioningStores,
     (deps) => adapterFactories().createUserProvisioningStore(deps),
     'user-provisioning-store',
-    USER_PROVISIONING_STORE_METHODS
+    USER_PROVISIONING_STORE_MEMBERS
   );
 }
 
@@ -382,12 +377,12 @@ const userProvisioningService = {
     assertPort(
       adapterFactories().createUserDeletionStore({ getDb: () => null }),
       'user-deletion-store',
-      USER_DELETION_STORE_METHODS
+      USER_DELETION_STORE_MEMBERS
     );
     assertPort(
       adapterFactories().createUserProvisioningStore({ getDb: () => null }),
       'user-provisioning-store',
-      USER_PROVISIONING_STORE_METHODS
+      USER_PROVISIONING_STORE_MEMBERS
     );
     // Set only after initialization completed — a failed initialize must be
     // retryable, not permanently skipped by the flag.

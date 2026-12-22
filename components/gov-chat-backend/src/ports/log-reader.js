@@ -12,4 +12,6 @@
 //
 // Implemented by the victorialogs connector; injected by the host (the logs
 // service's setVictoriaLogsClient seam today).
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['getClient', 'setClient']);
+
+module.exports = { PORT_MEMBERS };

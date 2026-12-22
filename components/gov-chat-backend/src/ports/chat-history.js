@@ -13,4 +13,15 @@
 //
 // The implementation is injected by the host (index.js composition);
 // the domain never requires one.
-module.exports = {};
+const { PORT_MEMBERS: CONVERSATION_STORE_MEMBERS } = require('./conversation-store');
+
+// The conversation store is the base contract; chat-history adds the
+// three reads/writes its consumers name.
+const PORT_MEMBERS = Object.freeze([
+  ...CONVERSATION_STORE_MEMBERS,
+  'findConversation',
+  'findMessage',
+  'appendQueryToConversation'
+]);
+
+module.exports = { PORT_MEMBERS };

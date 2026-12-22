@@ -15,5 +15,11 @@
 // @property {(key: string, value: string) => Promise<void>} set
 //   Stores the value.
 //
+// `on` is part of the contract, not a connector extra: the consumer attaches
+// an 'error' listener, and a driver 'error' event with no listener kills the
+// process.
+//
 // Implemented by adapters/redis/cache-client.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['get', 'set', 'on']);
+
+module.exports = { PORT_MEMBERS };

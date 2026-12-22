@@ -1,18 +1,6 @@
 const { logger, dbService } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
-
-// The members of the session-store port this consumer uses (src/ports/session-store.js
-// is the prose contract). A connector missing one is a code defect, not a runtime case.
-const SESSION_STORE_METHODS = [
-  'findActiveSession',
-  'findUserSessions',
-  'findExpiredSessions',
-  'findSession',
-  'endSession',
-  'removeUserSessionLinks',
-  'removeSessionQueryLinks',
-  'sessionStatistics'
-];
+const { PORT_MEMBERS: SESSION_STORE_MEMBERS } = require('../../ports/session-store');
 
 class SessionService {
   constructor() {
@@ -33,7 +21,7 @@ class SessionService {
    * @param {Object} connector - the arangodb session-store adapter
    */
   setSessionStore(connector) {
-    assertPort(connector, 'session-store', SESSION_STORE_METHODS);
+    assertPort(connector, 'session-store', SESSION_STORE_MEMBERS);
     this.sessionStore = connector;
   }
 

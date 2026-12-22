@@ -4,17 +4,9 @@ const { traceQuery } = require('../../observability/db-tracing');
 const { pickAllowedFields } = require('../../../domain/chat/history/conversation-fields');
 const { paginationOf } = require('../../../domain/pagination');
 const { assertPort } = require('../../../domain/port-check');
-const { CONVERSATION_STORE_METHODS } = require('../../../ports/conversation-store');
-
-// What this service consumes from the chat-history port: the conversation-store
-// surface (its member names come from that connector, never a second list) plus
-// its own three persistence needs (src/ports/chat-history.js).
-const CHAT_HISTORY_METHODS = [
-  ...CONVERSATION_STORE_METHODS,
-  'findConversation',
-  'findMessage',
-  'appendQueryToConversation'
-];
+// The chat-history contract lives in its port (it composes the
+// conversation-store surface plus its own three persistence needs).
+const { PORT_MEMBERS } = require('../../../ports/chat-history');
 
 /**
  * The service's public API for turning a finished query into a conversation.
@@ -81,7 +73,7 @@ class ChatHistoryService {
    * @param {Object} connector
    */
   setConnector(connector) {
-    assertPort(connector, 'chat-history', CHAT_HISTORY_METHODS);
+    assertPort(connector, 'chat-history', PORT_MEMBERS);
     this.conversationStore = connector;
   }
 

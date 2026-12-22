@@ -30,4 +30,6 @@
 //
 // Implemented by the keycloak connector; injected by its consumer (today the
 // auth middleware wires it, later the host composition root).
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['verify', 'acceptedIssuers', 'checkAccountStatus']);
+
+module.exports = { PORT_MEMBERS };

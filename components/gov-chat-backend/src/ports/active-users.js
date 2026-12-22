@@ -20,4 +20,6 @@
 // @property {() => Promise<number>} countActiveUsersInLastDay
 //   The admin dashboard's other definition: a distinct user with a session
 //   STARTED in the last day.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
+
+module.exports = { PORT_MEMBERS };

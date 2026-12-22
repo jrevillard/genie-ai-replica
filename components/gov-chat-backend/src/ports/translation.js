@@ -31,4 +31,6 @@
 // Two connectors exist (adapters/vllm and adapters/cpu-translation); the
 // translation service selects one at startup. Host injection is the
 // migration's remaining step.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['init', 'translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo']);
+
+module.exports = { PORT_MEMBERS };

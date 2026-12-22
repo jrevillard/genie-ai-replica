@@ -7,4 +7,6 @@
 //   and resolves the parsed JSON body. Rejects on transport or status errors.
 //
 // Implemented by the okf connector; injected by the caller.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['fetchJson']);
+
+module.exports = { PORT_MEMBERS };

@@ -35,4 +35,13 @@
 //   never bound it, or was already erased.
 //
 // Implemented by the arangodb connector; injected by the host.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze([
+  'countUsers',
+  'countNewUsersInLastMonth',
+  'listRecentlyUpdatedUsers',
+  'searchUsers',
+  'findIdentity',
+  'findUserIdentity'
+]);
+
+module.exports = { PORT_MEMBERS };

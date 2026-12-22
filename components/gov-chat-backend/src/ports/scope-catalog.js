@@ -16,4 +16,6 @@
 //   service once.
 //
 // Implemented by adapters/arangodb/scope-catalog.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['resolveCategoryId', 'resolveServiceIds']);
+
+module.exports = { PORT_MEMBERS };

@@ -7,4 +7,6 @@
 //
 // Implemented by the open-meteo connector; injected by its caller (today the
 // weather service's constructor, later the host composition root).
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['fetchForecast']);
+
+module.exports = { PORT_MEMBERS };

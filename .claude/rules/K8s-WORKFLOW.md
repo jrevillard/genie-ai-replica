@@ -256,9 +256,13 @@ chart's files + templates + the rendered manifest) into one Secret
 capped at 1 MiB by the API server, and the theme tarball riding twice
 (source in `files/` + rendered ConfigMap) breached that cap at
 0.2.126. Dependency content is NOT persisted (proven on release v11),
-so carrying the bytes in a dependency keeps them out of the snapshot
-while the umbrella renders them through
-`.Subcharts.genieai-assets.Files`. Do not move these files back into
+so carrying the bytes in a dependency keeps the FILES out of the
+snapshot while the umbrella renders them through
+`.Subcharts.genieai-assets.Files`. What the templates RENDER still
+rides the snapshot's manifest though — the dashboards pushed releases
+over the cap a second time (#3051), which is why they are vendored as
+`.json.gz` copies and rendered as `spec.gzipJson` (~10x smaller on the
+manifest). Do not move these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.
 
@@ -267,8 +271,9 @@ source and the Kubernetes deployment serves the copy, and the two answer
 the same question differently. The dashboards check also compares the
 chart's dashboard list in `templates/observability/grafana-dashboards.yaml`
 against the files on disk — a copied file the list does not mention is
-never rendered, and a listed file that is missing inlines as an empty
-dashboard.
+never rendered, and a listed file that is missing fails the RENDER
+(the template's `required` guard turns the empty gzipJson into a
+render-time error naming `make chart-dashboards`).
 
 ## Render gates
 

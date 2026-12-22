@@ -20,8 +20,8 @@ enabled alongside it. */ -}}
 {{- end }}
 {{- /*
   Grafana instance + datasources, rendered as grafana-operator CRs.
-  Operator (grafana-operator / bitnami) is a cluster bootstrap
-  prerequisite — see charts/README.md.
+  Operator (the official grafana/grafana-operator chart) is a cluster
+  bootstrap prerequisite — see charts/README.md.
 
   Reached through the edge at /grafana: gateway/httproute.yaml renders a
   PathPrefix rule for it (before the SPA catch-all) pointing at
@@ -33,8 +33,8 @@ enabled alongside it. */ -}}
   would be pruned); what the chart DOES pin is the Service port (80 →
   targetPort 3000), which the route's backendRef depends on. Same path
   the compose deployment serves through Kong. CRD group: grafana.integreatly.org/v1beta1
-  (the bitnami v4.9.x chart ships this group; the upstream
-  grafana-operator project also uses it).
+  (the official grafana/grafana-operator chart pinned at 5.25.0 in
+  scripts/install-prereqs.sh ships this group).
 
   Datasource definitions (type, url, uid, editable, jsonData) keep
   the contract the shipped dashboard JSON bakes in via uid

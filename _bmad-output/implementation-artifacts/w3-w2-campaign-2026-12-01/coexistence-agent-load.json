@@ -1,0 +1,14 @@
+{
+ "requests": 409,
+ "outcomes": {
+  "answered": 397,
+  "cancelled": 6,
+  "invalid_request": 6
+ },
+ "workers": 2,
+ "duration_s": 1500,
+ "window": {
+  "start_utc": "2026-12-02T03:33:26.369886+00:00",
+  "end_utc": "2026-12-02T03:58:30.310238+00:00"
+ }
+}

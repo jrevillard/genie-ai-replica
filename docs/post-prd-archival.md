@@ -37,6 +37,17 @@ A permanent surface is: an ADR, a `docs/baselines/` checklist, a CI `changes:`
 entry, a LIVE test that reads the artifact as input data, a committed deck or
 its source links, a code comment carrying a `See <path>` pointer.
 
+A reference counts whether it names the full path or only the **bare
+filename**: a code comment saying "the capability minimums live in the spec's
+`model-requirements.md`" names that file even without the `_bmad-output/`
+prefix. A scan that matches only full paths misses those and deletes a file
+the code points at.
+
+The keep-set is also **closed under reference**: a kept artifact's own links
+and front-matter `sources:` keep their targets. If the ARCHITECTURE-SPINE
+survives (an ADR cites it), the PRD it declares as a source survives with it —
+otherwise the surviving spine points at nothing.
+
 Plus these explicit keepers:
 
 | Keeper                         | Why                                                                   |
@@ -57,10 +68,14 @@ And these explicit non-keepers — an index is state, not evidence:
 1. **Commit all work** on the completed initiative.
 2. **On `main`** (not in a worktree):
    - List the BMAD working files: tracked files under `_bmad-output/` and
-     `docs/superpowers/`.
+     `docs/superpowers/`. For a LANDED initiative every one of them is a
+     candidate — the keep-set decides.
    - Compute the keep-set (above) and delete the rest.
    - Repoint every permanent surface whose target was deleted, in the same
-     commit.
+     commit. A repoint must never aim a **write** target at a locked
+     artifact: a documented `--out` path that lands on a committed
+     reference baseline would overwrite the thing it compares against —
+     point it at a versioned path instead.
    - Prune any CI `changes:` entry naming a deleted directory.
 3. **In the new initiative worktree**: name files with standard BMAD names
    (`prd.md`, `architecture.md`, `epics.md`) since the active directories are

@@ -94,19 +94,27 @@ verification step, and a rollback path. The full picture:
 ### When the bump is mandatory
 
 **Any commit that touches `charts/genieai-umbrella/**`,
-`charts/genieai-common/**` or `charts/genieai-assets/**`.** All three
-change what the umbrella installs: the library renders INTO the
-umbrella's output, and the assets chart is a **cargo dependency** whose
-files (the realm, the Keycloak theme tarball, the Grafana dashboards)
-are rendered by the umbrella through `.Subcharts.genieai-assets.Files`
-and travel with the release. `charts/README.md` and `charts/Makefile`
-sit OUTSIDE the watched paths and need no bump.
+`charts/genieai-common/**` or `charts/genieai-assets/**`** (the umbrella's
+release) **or `charts/genieai-identity-assets/**`** (its own release,
+#3061). The first three change what the umbrella installs: the library
+renders INTO the umbrella's output, and the assets chart is a **cargo
+dependency** whose files (the realm, the Keycloak theme tarball, the
+Grafana dashboards) are rendered by the umbrella through
+`.Subcharts.genieai-assets.Files` and travel with the release. The
+identity-assets chart is a SEPARATE release (its own HelmRelease in the
+deploy overlays): it watches only itself + the assets files it renders, so
+an identity-only change bumps `genieai-identity-assets` — not the
+umbrella. An assets-tarball change (`make keycloak-theme`) bumps BOTH
+(the umbrella's checksum annotation changes, and the identity release
+re-renders the ConfigMap). `charts/README.md` and `charts/Makefile` sit
+OUTSIDE the watched paths and need no bump.
 
-The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job):
-it reads the change's OWN commit range — the merge request's diff base,
-or the branch's fork point — and fails when the content moved without
-the version moving. It runs in CI, so a missed bump is caught by the
-pipeline — but it is cheaper not to trip it.
+The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job),
+run once per release against each chart's own watched paths: it reads the
+change's OWN commit range — the merge request's diff base, or the branch's
+fork point — and fails when the content moved without the version moving.
+It runs in CI, so a missed bump is caught by the pipeline — but it is
+cheaper not to trip it.
 
 Three answers, and the third one is not a failure:
 
@@ -262,7 +270,14 @@ snapshot while the umbrella renders them through
 rides the snapshot's manifest though — the dashboards pushed releases
 over the cap a second time (#3051), which is why they are vendored as
 `.json.gz` copies and rendered as `spec.gzipJson` (~10x smaller on the
-manifest). Do not move these files back into
+manifest), and the theme ConfigMap is the one assets payload the
+umbrella NO LONGER renders: since #3061 it is the
+`genieai-identity-assets` chart's own release (same ConfigMap name,
+namespace and key; the tarball read from the same `genieai-assets`
+files; measured at PRD scale the umbrella's snapshot drops
+1,010,708 → ≈492 KB stored). Its HelmRelease must install BEFORE the
+umbrella's (the Keycloak CR mounts the ConfigMap by name; the deploy
+overlay's `dependsOn` orders them). Do not move these files back into
 `charts/genieai-umbrella/files/` — the next upgrade would fail with
 `sh.helm.release.v1.*: data: Too long`.
 

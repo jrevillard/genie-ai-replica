@@ -1713,6 +1713,54 @@ expect_ok "the agent tier with the log sink its trace needs" \
   $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 
+# ------------------------------------------------------------------------
+# The identity-assets chart's guard (#3061). The theme tarball's `required`
+# guard moved OUT of the umbrella with the ConfigMap (#3061) — it now lives
+# in charts/genieai-identity-assets/templates/keycloak-theme-configmap.yaml,
+# a separate HelmRelease. These cases render THAT chart directly (the
+# harness above renders the umbrella; render_capture is bound to it), with
+# the same kube-version fixture. Two cases, like every guard here: the
+# valid configuration renders the ConfigMap the Keycloak CR mounts, and a
+# chart tree WITHOUT the genieai-assets tarball fails the render naming
+# `make keycloak-theme` — the mutation gate for the moved guard (a guard
+# that stopped firing ships an empty ConfigMap and a theme-less Keycloak,
+# green everywhere).
+identity_chart="$(dirname "${CHART}")/genieai-identity-assets"
+identity_kube="$(cat "$(dirname "${CHART}")/ci/kube-version")"
+identity_render="$(helm template test "${identity_chart}" -n "${NS}" --kube-version "${identity_kube}" 2>&1)"
+identity_rc=$?
+if [ "${identity_rc}" -ne 0 ]; then
+  echo "FAIL: the identity-assets chart's valid configuration — the render FAILED:"
+  printf '%s\n' "${identity_render}" | head -6
+  fails=$((fails + 1))
+elif [[ "${identity_render}" != *"name: keycloak-theme"* || "${identity_render}" != *"keycloak-themes.tgz:"* ]]; then
+  echo "FAIL: the identity-assets chart's valid configuration — rendered, but not the keycloak-theme ConfigMap with its tarball key:"
+  printf '%s\n' "${identity_render}" | head -20
+  fails=$((fails + 1))
+else
+  echo "PASS: the identity-assets chart's valid configuration — the keycloak-theme ConfigMap renders"
+fi
+# The mutation gate: the same chart tree with the genieai-assets tarball
+# DELETED must fail the render with the guard's message. The copy is
+# throwaway; the vendored dependency tarballs are rebuilt inside it by
+# helm dependency update (file:// deps resolve from the copied tree).
+identity_guard_dir="$(mktemp -d)"
+cp -R "$(dirname "${CHART}")/genieai-common" "$(dirname "${CHART}")/genieai-assets" "$(dirname "${CHART}")/genieai-identity-assets" "${identity_guard_dir}/"
+rm "${identity_guard_dir}/genieai-assets/files/keycloak-themes.tgz"
+identity_guard_out="$(helm dependency update "${identity_guard_dir}/genieai-identity-assets" >/dev/null 2>&1; helm template test "${identity_guard_dir}/genieai-identity-assets" -n "${NS}" --kube-version "${identity_kube}" 2>&1)"
+identity_guard_rc=$?
+rm -rf "${identity_guard_dir}"
+if [ "${identity_guard_rc}" -eq 0 ]; then
+  echo "FAIL: the identity-assets chart without the genieai-assets tarball — the render SUCCEEDED; the guard did not fire"
+  fails=$((fails + 1))
+elif [[ "${identity_guard_out}" != *"missing files/keycloak-themes.tgz in the chart — run \`make keycloak-theme\` and commit the tarball"* ]]; then
+  echo "FAIL: the identity-assets chart without the genieai-assets tarball — the render failed, but not with the expected message:"
+  printf '%s\n' "${identity_guard_out}" | head -6
+  fails=$((fails + 1))
+else
+  echo "PASS: the identity-assets chart without the genieai-assets tarball — guard fired"
+fi
+
 if [ "${fails}" -ne 0 ]; then
   echo
   echo "${fails} render guard(s) did not behave as documented."

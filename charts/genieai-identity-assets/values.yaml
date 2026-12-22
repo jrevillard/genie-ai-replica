@@ -1,0 +1,6 @@
+# Namespace the keycloak-theme ConfigMap is rendered into. The umbrella
+# mounts it BY NAME from this namespace, so the two releases must agree:
+# the umbrella's `namespace` value and this one name the same namespace
+# (both default to genieai, and every current venue installs both
+# releases into genieai).
+namespace: genieai

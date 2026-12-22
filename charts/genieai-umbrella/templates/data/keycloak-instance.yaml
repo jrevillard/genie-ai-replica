@@ -114,9 +114,15 @@ spec:
     theme tree travels in the keycloak-theme ConfigMap (single tgz key)
     and an initContainer unpacks it into an emptyDir mounted at
     /opt/keycloak/themes/<theme>, leaving the image's stock themes in
-    place. The checksum annotation makes a tarball change roll the pods:
-    Keycloak caches themes at startup, a mounted-file change alone would
-    never be picked up.
+    place. That ConfigMap is rendered by the SEPARATE genieai-identity-assets
+    release (#3061) — this chart mounts it by name, and that release's
+    install must land first (the deploy overlay orders the two
+    HelmReleases; without it the pod template's volume mount fails on a
+    missing ConfigMap). The checksum annotation below makes a tarball
+    change roll the pods: Keycloak caches themes at startup, a
+    mounted-file change alone would never be picked up. It reads the
+    tarball from the genieai-assets files for the hash only — dependency
+    files do not ride this release's snapshot, the 16-char digest does.
   */}}
   unsupported:
     podTemplate:

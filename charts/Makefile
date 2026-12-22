@@ -1,11 +1,12 @@
 .PHONY: lint lint-common lint-umbrella template template-umbrella deps test test-umbrella docs-check
 
 # Short chart names — target suffixes must match the rules below.
-CHARTS = common umbrella
+CHARTS = common umbrella identity-assets
 CT_FLAGS = --config ci/ct.yaml --chart-yaml-schema ci/chart_schema.yaml --lint-conf ci/lintconf.yaml
 
 deps:
 	helm dependency update genieai-umbrella
+	helm dependency update genieai-identity-assets
 
 lint: $(addprefix lint-,$(CHARTS))
 
@@ -14,6 +15,9 @@ lint-common:
 
 lint-umbrella: lint-common deps
 	helm lint genieai-umbrella --strict --kube-version $(shell cat ci/kube-version)
+
+lint-identity-assets: lint-common deps
+	helm lint genieai-identity-assets --strict --kube-version $(shell cat ci/kube-version)
 
 template: template-umbrella
 

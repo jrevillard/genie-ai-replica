@@ -45,8 +45,12 @@ moved too. Two derivations matter:
     installs. All three chart directories are watched; only the
     umbrella's Chart.yaml is exempt (it is the version itself).
 
-Usage: scripts/ci/chart-version-check.py [chart-path]
+Usage: scripts/ci/chart-version-check.py [chart-path] [--watch PATH...]
        CHART=charts/genieai-umbrella scripts/ci/chart-version-check.py
+
+Each chart release names its own watched paths (WATCH_SETS); the
+chart:lint job runs the gate once per release that ships its own
+HelmRelease. --watch overrides the derived set.
 
 Exit codes:
   0  the verdict (a bump is there, or the change carries no chart commit)
@@ -69,6 +73,28 @@ DEFAULT_CHART = "charts/genieai-umbrella"
 # a change to what the umbrella installs. The assets chart rides with the
 # release (its files/ are rendered by the umbrella), so it counts too.
 WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
+
+# Each chart release is gated against the paths whose content changes
+# what THAT release installs — the watched sets differ because the two
+# chart releases render different things:
+#   * genieai-umbrella: itself + the two cargo dependencies it renders
+#     from (genieai-common's helpers, genieai-assets' files).
+#   * genieai-identity-assets (#3061): itself + genieai-assets (its
+#     rendered theme tarball comes from that chart's files/). It does
+#     NOT watch the umbrella or genieai-common: neither changes what
+#     the identity-assets release installs, and an identity-only change
+#     must not demand an umbrella bump (the two releases are independent
+#     HelmReleases in the deploy overlays).
+# A --watch invocation (the chart:lint job runs the gate once per
+# release) replaces the default set; the paths still resolve relative
+# to the repository root.
+WATCH_SETS = {
+    "charts/genieai-umbrella": WATCHED,
+    "charts/genieai-identity-assets": (
+        "charts/genieai-identity-assets",
+        "charts/genieai-assets",
+    ),
+}
 
 # The gate's own "I could not read the history" answer. It is NOT the
 # definitive "this change carries no chart commit" (None): a gate that
@@ -685,11 +711,20 @@ def chart_commits():
 
 
 def main():
-    chart = (
-        sys.argv[1]
-        if len(sys.argv) > 1
-        else os.environ.get("CHART", DEFAULT_CHART)
-    )
+    global WATCHED
+    argv = sys.argv[1:]
+    if "--watch" in argv:
+        # chart --watch PATH... : the watched-path set for THIS release.
+        cut = argv.index("--watch")
+        watched = argv[cut + 1 :]
+        if not watched:
+            print("usage: chart-version-check.py [chart-path] [--watch PATH...]")
+            return 2
+        argv = argv[:cut]
+        WATCHED = tuple(watched)
+    chart = argv[0] if argv else os.environ.get("CHART", DEFAULT_CHART)
+    if "--watch" not in sys.argv and chart in WATCH_SETS:
+        WATCHED = WATCH_SETS[chart]
     commits = chart_commits()
     if commits is OUT_OF_REACH:
         print(

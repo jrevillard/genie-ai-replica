@@ -6091,6 +6091,11 @@ chart:lint:
                   % (doc["kind"], name, release, namespace))
       PY
     - helm dependency update charts/genieai-umbrella
+    # The identity-assets chart (#3061) carries its own vendored copies of
+    # the same file:// dependencies (genieai-common, genieai-assets);
+    # charts/.gitignore excludes */charts/, so the lint and render below
+    # need this chart's tarballs built too.
+    - helm dependency update charts/genieai-identity-assets
   script:
     # The realm file is duplicated: this copy is for the chart's
     # convergence Job, configs/keycloak/genie-realm.yaml is COPYed into
@@ -6135,6 +6140,36 @@ chart:lint:
     # through charts/ci/render-base-flags; a refactor that removed those
     # renders would silently drop this coverage with it.
     - helm lint charts/genieai-umbrella --strict --kube-version $(cat charts/ci/kube-version)
+    # The identity-assets chart (#3061) lints under the same helm and the
+    # same Kubernetes pin as the umbrella.
+    - helm lint charts/genieai-identity-assets --strict --kube-version $(cat charts/ci/kube-version)
+    # The identity-assets release's own surface (#3061): exactly ONE
+    # document — the keycloak-theme ConfigMap the Keycloak CR mounts by
+    # name — with the tarball key decoding byte-identically to the
+    # genieai-assets copy (the acceptance contract: same name, same
+    # namespace, same key, decoded sha256 unchanged). The version gate
+    # below runs this chart against its OWN watched paths.
+    - >-
+      helm template test charts/genieai-identity-assets -n genieai
+      --kube-version $(cat charts/ci/kube-version)
+      > /tmp/rendered-identity-assets.yaml
+    - |
+      python3 - <<'PY'
+      import base64, hashlib, sys, yaml
+
+      docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-identity-assets.yaml')) if d]
+      assert len(docs) == 1, f'identity-assets renders {len(docs)} documents, expected exactly the keycloak-theme ConfigMap'
+      cm = docs[0]
+      assert cm['kind'] == 'ConfigMap', f"identity-assets rendered {cm['kind']}, expected ConfigMap"
+      assert cm['metadata']['name'] == 'keycloak-theme', 'the ConfigMap the Keycloak CR mounts by name must stay keycloak-theme'
+      assert cm['metadata']['namespace'] == 'genieai', 'the ConfigMap must land in the namespace the umbrella mounts it from'
+      payload = cm['binaryData']['keycloak-themes.tgz']
+      rendered = base64.b64decode(payload)
+      source = open('charts/genieai-assets/files/keycloak-themes.tgz', 'rb').read()
+      if hashlib.sha256(rendered).hexdigest() != hashlib.sha256(source).hexdigest():
+          sys.exit('the rendered keycloak-themes.tgz differs from charts/genieai-assets/files/keycloak-themes.tgz')
+      print('identity-assets: keycloak-theme ConfigMap carries the assets tarball byte-identically')
+      PY
     # The render-time guards, EXERCISED. `helm lint --strict` downgrades
     # every `fail()` to an INFO line and still exits 0 (helm 3.16.3
     # prints `level=INFO msg="funcMap fail"` for each guard it hits), and
@@ -6464,13 +6499,13 @@ chart:lint:
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml /tmp/rendered-identity-assets.yaml
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml /tmp/rendered-identity-assets.yaml
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -6692,12 +6727,21 @@ chart:lint:
           ;;
       esac
       while :; do
-        status=0
-        python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status=$?
-        if [ "$status" -ne 3 ]; then
-          if [ "$status" -ne 0 ]; then
-            exit "$status"
+        # Two chart releases ship their own HelmRelease now: the umbrella
+        # and the identity-assets chart (#3061). Each is gated against its
+        # OWN watched paths (the identity release does not install what
+        # the umbrella installs, so its changes demand no umbrella bump),
+        # and the loop deepens while EITHER range is out of reach.
+        status_u=0
+        python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status_u=$?
+        status_i=0
+        python3 scripts/ci/chart-version-check.py charts/genieai-identity-assets || status_i=$?
+        for st in "$status_u" "$status_i"; do
+          if [ "$st" -ne 3 ] && [ "$st" -ne 0 ]; then
+            exit "$st"
           fi
+        done
+        if [ "$status_u" -ne 3 ] && [ "$status_i" -ne 3 ]; then
           break
         fi
         # The counter follows what the fetches apply: a counter that

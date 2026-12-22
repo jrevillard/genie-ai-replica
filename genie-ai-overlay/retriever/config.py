@@ -117,7 +117,7 @@ ARANGO_TRAVERSAL_MAX_EDGES_PER_NODE = int(os.getenv("RETRIEVER_ARANGO_TRAVERSAL_
 # Hybrid BM25 + RRF Retrieval (Contextual Retrieval Part B)
 # Opt-in lexical (BM25) channel over <GRAPH>_SOURCE.text, fused with the dense
 # results via weighted Reciprocal Rank Fusion. OFF = true no-op (dense-only).
-# See _bmad-output/implementation-artifacts/spec-hybrid-retrieval-bm25-rrf.md
+# See _bmad-output/archived/opea-1.5-upgrade/implementation-artifacts/spec-hybrid-retrieval-bm25-rrf.md
 HYBRID_RETRIEVAL_ENABLED = os.getenv("RETRIEVER_HYBRID_RETRIEVAL_ENABLED", "true").lower() == "true"
 HYBRID_RRF_K = int(os.getenv("RETRIEVER_HYBRID_RRF_K", "60"))
 HYBRID_BM25_CANDIDATES = int(os.getenv("RETRIEVER_HYBRID_BM25_CANDIDATES", "50"))

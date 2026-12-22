@@ -225,8 +225,8 @@ file.
   `:1851-1854`.
 * **Provenance** — this leg is specified by a **SPEC**, not by an ADR:
   `_bmad-output/archived/opea-1.5-upgrade/implementation-artifacts/spec-hybrid-retrieval-bm25-rrf.md`
-  (archived; the retriever's own comment at `genie-ai-overlay/retriever/config.py:110` still points at its
-  pre-archive path). (`okf-024`'s BM25 is a different mechanism — repo-metadata
+  (archived; the retriever's own comment at `genie-ai-overlay/retriever/config.py:120` points at the
+  archived path). (`okf-024`'s BM25 is a different mechanism — repo-metadata
   ranking over `okf_concepts_meta` for graph *selection* — and does not cover this
   leg.)
 

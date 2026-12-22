@@ -25,8 +25,7 @@
 // resolved through the SINGLE authority workingGraphName(repo) — versioned
 // serving names OKF_<slug>_v<N> — never from a static per-repo constant and
 // never from the manifest's stamped version (which can skew during a
-// re-publish drain window; see okf-fanout-course-correction-2026-09-20.md
-// §1.3 Trap 2). NOTE: workingGraphName reads repo.ingested_at /
+// re-publish drain window). NOTE: workingGraphName reads repo.ingested_at /
 // repo.lifecycle_state — the serving query's projection MUST carry both
 // fields (code-review fix 2026-09-20: the KEEP once stripped them and
 // production resolved every repo to the not-yet-built v{N+1} draft name).

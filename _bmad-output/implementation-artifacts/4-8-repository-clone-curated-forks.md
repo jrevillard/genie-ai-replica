@@ -8,7 +8,7 @@ Status: done
 Story key: `4-8-repository-clone-curated-forks` | GitLab: #971
 Epic: 4 (In-App Concept Authoring & Curation) | Branch: `feat/okf-server`
 FRs: **FR-25** (in-app curation), FR-11 (versioning lineage) | Gap: clone backend (design addendum **D-V5**) | ADRs: okf-005 (versioning), okf-021 (write path), okf-030 (lifecycle — 4.3), okf-031 (versioning strategy)
-Directives: [design addendum D-V5 §"Backend semantics"](../planning-artifacts/prds/prd-okf-server-2026-07-15/design-addendum-versioning-integrity-clone-2026-08-16.md) + [epics Story 4.8](epics.md)
+Directives: design addendum D-V5 §"Backend semantics" (the addendum was deleted with the initiative's working files; its mandates are restated under **The gap** below) + Epic 4 Story 4.8
 
 > **The gap:** a steward can create, ingest, index, mint, and retract OKF repositories — but there is **no way to fork one**. D-V5 mandates an application-level clone: a NEW repository (new `repo_id`, new `OKF_{repo_id}` graph, unique registry entry, `lifecycle_state='draft'`) that copies the source's concepts + meta (the `(title, bundle_version, content_hash)` identity triple preserved) and records lineage `cloned_from: { repo_id, version }` — ready for in-app curation via Epic 4 without ever touching the original. This story ships the backend `POST /api/okf/repos/:source_id/clone` + the meta-copy service and the D-V5 §8.4 smoke obligation. The Admin-Dashboard authoring UI is Story 3.9 (consumes this API) — **NOT here**.
 
@@ -84,8 +84,8 @@ Admin-Dashboard clone UI (Story 3.9 — consumes this API; details-dialog lineag
 
 ### References
 
-- Design addendum D-V5 §"Backend semantics" + §"Smoke obligation" ([design-addendum-versioning-integrity-clone-2026-08-16.md](../planning-artifacts/prds/prd-okf-server-2026-07-15/design-addendum-versioning-integrity-clone-2026-08-16.md):57-79)
-- Epics Story 4.8 ([epics.md](../planning-artifacts/prds/prd-okf-server-2026-07-15/epics.md):543-552) + Story 3.9 (the UI consumer, :450-464)
+- Design addendum D-V5 §"Backend semantics" + §"Smoke obligation" (the addendum was deleted with the initiative's working files — the git history keeps it; its mandates are restated under **The gap** above)
+- Epic 4 Story 4.8 + Story 3.9 (the UI consumer)
 - PRD FR-9 (lifecycle), FR-11 (versioning lineage), FR-25 (in-app curation)
 - ADR-okf-030 (lifecycle state machine — 4.3), okf-031 (versioning), okf-021 (write path)
 - Live baseline: 2.9.1 orchestrator, 2.9.6 graph wiring (lazy `_ensure_graph_collections`), 2.9.7 mint/versioning, 2.9.3 edges — all smoke-asserted on `feat/okf-server`
@@ -177,7 +177,7 @@ deepseek-v4-flash[1m] (code-review patch pass)
 
 ### Agent Model Used
 
-MiniMax-M3[1m] (WP-C implementation + smoke rework + compose env, 2026-08-19). User context-continued from the prior session's handoff (`HANDOFF-okf-bundle-graph-contentonly-2026-08-19.md`).
+MiniMax-M3[1m] (WP-C implementation + smoke rework + compose env, 2026-08-19). User context-continued from the prior session's handoff (the handoff doc was deleted with the initiative's working files; the git history keeps it).
 
 ### Context
 
@@ -245,7 +245,7 @@ Story 4.8 ships the clone API (done 2026-08-18, #971 closed). The bundle-graph +
 ### References
 
 - Plan: [`C:\Users\David Forden\.claude\plans\encapsulated-tinkering-quiche.md`](file:///C:/Users/David%20Forden/.claude/plans/encapsulated-tinkering-quiche.md) (the 3-WP approved plan)
-- Handoff (session-continuation): [`HANDOFF-okf-bundle-graph-contentonly-2026-08-19.md`](HANDOFF-okf-bundle-graph-contentonly-2026-08-19.md)
+- Handoff (session-continuation): the bundle-graph handoff doc (deleted with the initiative's working files; the git history keeps it)
 - Memory: [[project_291-fix-handoff]] (the OKF write-side done through 4.8; WP-C closes the bundle-graph refactor)
 - Memory: [[feedback_additive-first-core-changes]] (additive-first for pre-OKF code)
 - Memory: [[feedback_smoke-per-story]] (extend smoke + re-run live + fix bugs until exit 0)

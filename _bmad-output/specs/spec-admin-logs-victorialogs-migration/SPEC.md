@@ -2,18 +2,13 @@
 id: SPEC-admin-logs-victorialogs-migration
 status: in-progress
 baseline_revision: 81c270b6a89121332be760fb0c5deab77fe696b6
-companions:
-  - phases.md
-  - env-vars.md
-  - vuln-patterns.md
-  - rollback-matrix.md
-  - verification.md
+companions: []
 sources:
   - /home/jerome/.claude/plans/snuggly-mapping-aho.md
   - 'https://opensource.unicc.org/un/itu/genie-ai/-/raw/feat/okf-server/_bmad-output/planning-artifacts/admin-logs-victorialogs-migration-assessment-2026-08-15.md?ref_type=heads'
 ---
 
-> Canonical contract. Read SPEC.md plus the files in `companions:` for the complete, preservation-validated contract.
+> Canonical contract. This SPEC carries the complete, preservation-validated contract on its own; the working companions it was drafted with were deleted with the initiative's files (the git history keeps them).
 
 # Admin Logs + Security-Scan → VictoriaLogs Migration
 
@@ -77,7 +72,8 @@ Migration runs producer-first across 7 phases (P0–P4 with sub-phases). D1 lift
 
 ## Success signal
 
-See [`verification.md` §Final success signal](verification.md#final-success-signal).
+The capability list above is the contract; its verification companion was
+deleted with the initiative's working files (the git history keeps it).
 
 ## Assumptions
 

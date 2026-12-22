@@ -13,6 +13,7 @@ collection) current file_id, asserted against the corpus dump. The builder
 refuses loudly on any unresolved piece: a v2 set carrying one stale id or
 one unresolved preview would be an agreement on sand.
 """
+
 from __future__ import annotations
 
 import json
@@ -22,16 +23,33 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / "tests/rag-benchmarks/eval"))
-from chunk_identity import content_hash, normalize  # noqa: E402
+from chunk_identity import content_hash, normalize
 
-RERUN_SET = REPO / "_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/assessment-set-raw-2026-12-01.json"
-V1_CANDIDATE = REPO / "_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/assessment-set.json"
+RERUN_SET = (
+    REPO
+    / "_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/assessment-set-raw-2026-12-01.json"
+)
+# The raw-identity re-matched base above was deleted with the initiative's
+# working files (the post-initiative cleanup's delete-not-archive rule; the
+# git history keeps it). The set this builder wrote is committed and
+# digest-pinned, so the builder is a record of the derivation, not a
+# re-runnable step: it refuses loudly rather than silently rebuilding
+# something else.
+V1_CANDIDATE = (
+    REPO
+    / "_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/assessment-set.json"
+)
 CORPUS_DUMP = HERE / "corpus-dump-2026-12-01.json"
 FILES_MAP = HERE / "files-map-2026-12-01.json"
 LEDGER = HERE / "ledger-11-24.json"
 OUT = HERE / "assessment-set-v2.json"
 
-NEW_CLASS_IDS = {"e01-mh-desk", "e01-mh-permit", "e01-amb-permit-time", "e01-amb-request-status"}
+NEW_CLASS_IDS = {
+    "e01-mh-desk",
+    "e01-mh-permit",
+    "e01-amb-permit-time",
+    "e01-amb-request-status",
+}
 
 
 def _doc_name(doc_key: str) -> str:
@@ -39,6 +57,15 @@ def _doc_name(doc_key: str) -> str:
 
 
 def main() -> int:
+    if not RERUN_SET.exists():
+        print(
+            f"REFUSED: the raw-identity base is gone from the tree: {RERUN_SET}\n"
+            "It was deleted with the initiative's working files; the git history "
+            "keeps it. Restore it from the history to re-run this derivation — "
+            "the committed set it wrote is the artifact of record.",
+            file=sys.stderr,
+        )
+        return 2
     rerun = json.loads(RERUN_SET.read_text(encoding="utf-8"))
     v1 = json.loads(V1_CANDIDATE.read_text(encoding="utf-8"))
     corpus = json.loads(CORPUS_DUMP.read_text(encoding="utf-8"))
@@ -129,8 +156,12 @@ def main() -> int:
         },
         "entries": sorted(entries, key=lambda e: e["id"]),
     }
-    OUT.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {OUT}: {len(data['entries'])} entries, {matched} new-case chunks matched, {remapped} security ids remapped")
+    OUT.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    print(
+        f"wrote {OUT}: {len(data['entries'])} entries, {matched} new-case chunks matched, {remapped} security ids remapped"
+    )
     return 0
 
 

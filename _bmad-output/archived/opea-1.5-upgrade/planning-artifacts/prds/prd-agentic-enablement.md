@@ -79,7 +79,7 @@ Critical-path note: the OPEA 1.5 bump, OKF Phase 1, and #604 all touch `genieai_
 - **Agentic layer (Deep Agents on the OPEA harness)** → decision doc [Part B](../OPEA-1.5-upgrade-analysis.md)
 - **OPEA 1.5 bump (file-by-file)** → decision doc [Part A](../OPEA-1.5-upgrade-analysis.md)
 - **Strategy / team briefing** → [`../team-briefing-agentic-enablement.md`](../team-briefing-agentic-enablement.md)
-- **Team considerations (evaluated)** → [`../considerations_for_discussion_opea_1_5_for_agentic_enablement.md`](../considerations_for_discussion_opea_1_5_for_agentic_enablement.md) (all 4 addressed — decision doc §7)
+- **Team considerations (evaluated)** → the team's considerations doc (deleted with the initiative's working files; the git history keeps it) (all 4 addressed — decision doc §7)
 
 ## 7. Open decisions
 

@@ -7,7 +7,7 @@ route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '017e9f2a02ab03eed660e4f1f09c46fc883c0529'
 context:
-  - '{project-root}/_bmad-output/implementation-artifacts/epic-1-context.md'
+  - '{project-root}/_bmad-output/implementation-artifacts/epic-1-context.md' (deleted with the initiative's working files; the git history keeps it)
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
@@ -59,7 +59,7 @@ context:
 - `tests/config-validator/__tests__/compose-non-root.test.js` — the always-on service set is EXACT (24 names, l. 44-67). `agent-service` carries no Compose profile → it joins that set (a deliberate, loud contract checkpoint) and must pin a non-root `user:`.
 - `scripts/ci/config-parity-allowlist.json` — `unpaired` (l. 375) declares Compose services with no chart counterpart.
 - `THIRD_PARTY.md` — the per-component third-party disclosure; add the new dependencies.
-- `_bmad-output/implementation-artifacts/epic-1-context.md` — Epic 1 decisions (one flag, no `comps`, dependency checklist).
+- Epic 1 decisions (one flag, no `comps`, dependency checklist) — the epic context doc was deleted with the initiative's working files; the git history keeps it.
 
 ## Tasks & Acceptance
 

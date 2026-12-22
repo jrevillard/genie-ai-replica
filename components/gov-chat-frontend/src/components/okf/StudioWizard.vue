@@ -1,7 +1,7 @@
 <!--
   OkfStudioWizard.vue — 10-step wizard shell (Story 3-4).
 
-  Steps (per okf-studio-ux-design-2026-08-13.md):
+  Steps:
     0  Entry/metadata
     1  Choose workflow   (Crawl | Documents | Manual | Clone 4th card)
     2  Input (variant)

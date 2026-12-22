@@ -7,9 +7,9 @@ baseline_commit: '569a4f8ee9d6b86db18a18fbc2506444cef93f6b'
 route: 'dispatch'
 review_loop_iteration: 0
 context:
-  - '_bmad-output/planning-artifacts/prds/prd-okf-chat-source-resolution-2026-11-04/epics.md'
-  - '_bmad-output/specs/spec-okf-chat-source-resolution/remediation-plan.md'
-  - '_bmad-output/implementation-artifacts/csr-w1-w3-chat-sources-devlog.md'
+  - '_bmad-output/planning-artifacts/prds/prd-okf-chat-source-resolution-2026-11-04/epics.md' (deleted with the initiative's working files; the git history keeps it)
+  - '_bmad-output/specs/spec-okf-chat-source-resolution/remediation-plan.md' (deleted with the initiative's working files; the git history keeps it)
+  - '_bmad-output/implementation-artifacts/csr-w1-w3-chat-sources-devlog.md' (deleted with the initiative's working files; the git history keeps it)
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">

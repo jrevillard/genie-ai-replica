@@ -2,7 +2,8 @@
 
 **Status:** DONE 2026-09-21 (implementation + design decisions + behavioral
 correction to `fanout_should_engage`).
-**Sources:** epics.md 1.0 (G18); [fan-out course-correction](../planning-artifacts/okf-fanout-course-correction-2026-09-20.md)
+**Sources:** epics.md 1.0 (G18); fan-out course-correction (the course-correction
+doc was deleted with the initiative's working files; the git history keeps it)
 amendment C (provenance = fusion-time attribution; chunk `file_id == concept_id`
 from content-only chunking); David, 2026-09-20: the graph existence must
 maintain parity AND RELATIONSHIP with the ingested OKF repo — the retriever's

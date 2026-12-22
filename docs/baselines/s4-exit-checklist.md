@@ -32,7 +32,7 @@ The superseded 11-24 draft (`e02-thresholds-draft-2026-11-24/`) and the first ga
 |---|---|---|
 | The comparison layer (the A answer capture, the digest-pinned A-vs-B report, the typed refusals) | `tests/rag-benchmarks/protocol/e01.py` + `run_protocol.py capture-a` / `run_protocol.py e01` | Green (story 4.3) |
 | The A-only reference measurement — RE-MEASURED on the raw-identity basis | `_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/reference.manifest.json` + `config-a.captured.json` (corpus `7e452c8d…` re-ingest-stable, set `f4a2f60c…`, 67 cases; anchor delta-0.0 vs the 11-24 reference on every scored M-1 metric) | Recorded (W1, MRs fdbe262b5 + bb52394df) |
-| The gated config-B leg | `_bmad-output/implementation-artifacts/e02-gated-2026-12-01/config-b.manifest.json` + `config-b.rows.json` (68 rows `status: ok`; lineage pins the reference `90ba4665…` and the signed thresholds `edaa4597…`) | **Recorded (2026-12-01, gate passed)** |
+| The gated config-B leg | `_bmad-output/implementation-artifacts/e02-gated-2026-12-01/config-b.manifest.json` + its `config-b.rows.json` (68 rows `status: ok`; the rows file was deleted with the initiative's working files — the git history keeps it; lineage pins the reference `90ba4665…` and the signed thresholds `edaa4597…`) | **Recorded (2026-12-01, gate passed)** |
 | The E01 join + report | `_bmad-output/implementation-artifacts/e02-gated-2026-12-01/e01.report.json` (digest `539fbe5a…`) | **Recorded (2026-12-01)** — the doc-level B surface vs the A reference, every dimension's surface values published |
 
 ## Check 2 — E02: the agent's case (B vs C) — **CLOSED (2026-12-02, the W3 campaign)**

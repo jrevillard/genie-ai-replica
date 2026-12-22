@@ -5,7 +5,7 @@ owns state transitions; this file owns **classification** (the label axes),
 the **backlog→ready-for-dev bridge**, the **staleness/closing rules**, and the
 **cluster sweep protocol** used to process legacy mass.
 
-**Measure before each sweep** (see Measurement): open counts, unlabeled
+**Measure before each sweep** (see Measurement): open counts, unclassified
 share, per-label census, inactivity percentiles. The label axes below exist
 because generations of conventions currently coexist (`bug`/`BUG`/`bugfix`
 are three labels for one concept; `area::*` competes with unprefixed
@@ -26,7 +26,7 @@ canonical sets below is legacy: the sweep maps it or removes it.
 | `priority::` | `priority::high` — that is the whole set | Ordering signal for the ready-for-dev queue. Absence = normal. **Never applied by automation** — the highest-consequence axis stays human: at low confidence, apply no priority and let the state speak. |
 | `prd::*`, `okf-server::epic-*`, `agentic-foundations::epic-*`, `type::story`, `type::epic` | managed by the BMAD issue-tracking flows | Initiative/story bookkeeping — `type::story` and `type::epic` are BMAD artifacts, not triage types. Out of sweep scope — never hand-edited. An issue carrying any BMAD-namespace label is a managed artifact: the sweep skips it entirely — no re-classification, no label moves. (`agentic-foundations::epic-*` carries the agentic-foundations initiative's epic grouping — the orchestrator handoff reads it; a sweep that treated it as legacy would strip the grouping the handoff depends on.) |
 | `report::*` | `report::triage` — triage-run report artifacts | The durable sink for an unattended sweep's report: the full report lives in an issue **created closed** (a report is not a work item), and every issue the run touched is linked to it with `relates_to` (bidirectional — the treated issue shows the run that touched it; an `#iid` mention in a description is NOT a link). The coordination board carries the one-line index **only for a run that moved something** — a no-op run's trace stays in its report issue, because the board is the operator's attention budget. Out of sweep scope like the BMAD namespaces — never classified, never labelled. The local `.claude/state/triage/*.md` copy is scratch, not the source of truth. |
-| `board::*` | `board::coordination` — coordination surfaces (the board, the work plan) | A coordination surface is **not a work item**: it is never a sweep target, never classified, never closed (the board is titled *do not close*). Its native status is `Backlog` (triage — open, out of every dispatch queue), which is what keeps it out of the census the orchestrator scans to detect a worker's active claim. The skip is what protects it: a default sweep selects the open issues that are NOT in a dispatch status, and a coordination surface would otherwise be selected. |
+| `board::*` | `board::coordination` — coordination surfaces (the board, the work plan) | A coordination surface is **not a work item**: it is never a sweep target, never classified, never closed (the board is titled *do not close*). Its native status is `Backlog` (triage — open, out of every dispatch queue), which is what keeps it out of the census the orchestrator scans to detect a worker's active claim. The skip is what protects it: **the sweep's target set is the open items at the `Backlog` status** (see *Cluster sweep protocol*), and a coordination surface sits in that status — the `board::coordination` label is what keeps it out. |
 | `1.*`–`4.*` numbered | legacy phase-plan labels | Not part of the taxonomy. The sweep strips them from open issues. |
 
 ### Legacy mapping (applied by the sweep)
@@ -109,8 +109,17 @@ queue.
 
 ## Cluster sweep protocol
 
-Used to process legacy mass (issues with no native status set) and to
-refresh the queue periodically. Run by the orchestrator. **The budget is
+**The target set** (ONE definition, used everywhere below): the open work
+items whose native status is `Backlog` — the triage category. Every item that
+was never promoted sits there, so the queue IS the legacy mass plus the items
+whose premise has to be re-verified. Excluded from it: the coordination
+surfaces (`board::*`) and the managed namespaces (`prd::*`, `okf-server::*`,
+`type::story`, `type::epic`). A sweep reads the status through GraphQL — the
+REST issue endpoint carries no status and `?status=` is silently ignored, so a
+REST-only selector filters by nothing.
+
+Used to process that queue and to refresh it periodically. Run by the
+orchestrator. **The budget is
 fixed before the sweep starts** — batches of 25–40 issues, batch count set up
 front; leftover issues stay for the next sweep. Triage schedules work; it is
 not the work. Canonical labels that do not exist on the tracker yet (e.g.
@@ -130,8 +139,9 @@ until swept; nothing is renamed ahead of the sweep.
    a classification pass; judgment closes stay with the operator.
 3. **Promote** — issues meeting the bridge criteria move to the native
    status `Ready for dev`.
-4. **Report** — before/after metrics: unlabeled share, ready-for-dev depth,
-   p90 age. Target: unlabeled below 10 % of open issues.
+4. **Report** — before/after metrics: unclassified share (open items with
+   neither `type::*` nor `area::*`), ready-for-dev depth, p90 age. Target:
+   unclassified below 10 % of open issues.
 
 Collision discipline, claim notes and label mechanics remain those of
 `ISSUE-LABELS.md`.

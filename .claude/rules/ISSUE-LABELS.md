@@ -34,22 +34,39 @@ they are not "in progress in disguise".
 
 ## How to READ and WRITE the status
 
-**Read** — GraphQL. The REST API cannot filter by status (`GET /issues?status=X`
-is silently ignored; `?labels=…&status=…` returns 400) and `PUT /issues/:iid`
-rejects a `status` parameter:
+**Read** — GraphQL. The REST API **cannot filter by status**: `GET
+/issues?status=X` and `GET /issues?labels=…&status=…` both return HTTP 200 and
+**silently ignore** the `status` parameter (a 400 would at least be loud — a
+200 that filters by nothing is a wrong list with no error anywhere), and
+`PUT /issues/:iid` rejects a `status` parameter outright.
 
 ```graphql
-{ project(fullPath: "international-telecommunications-union/genie-ai") {
-    workItems(first: 100, after: $cursor) {
-      nodes { iid state workItemType { name }
+query($p: ID!, $cursor: String) {
+  project(fullPath: $p) {
+    workItems(first: 100, after: $cursor, types: [ISSUE, TASK]) {
+      pageInfo { endCursor hasNextPage }
+      nodes { id iid state workItemType { name }
               widgets { ... on WorkItemWidgetStatus { status { id name category } }
                         ... on WorkItemWidgetLabels { labels { nodes { title } } } } } } } }
 ```
 
+Three things the query must carry, because a copy that omits them fails
+quietly:
+
+- **`id`** — the work item's GLOBAL id (`gid://gitlab/WorkItem/<id>`). The
+  mutation takes this id, **not the iid**: sending the iid answers "the
+  resource that you are attempting to access does not exist".
+- **`$cursor` + `pageInfo`** — the project holds 3,078 work items over ~31
+  pages. Page until `hasNextPage` is false; a single page returns the newest
+  100 and truncates the census that feeds the dispatch queue.
+- **`types: [ISSUE, TASK]`** — the project carries seven work-item types
+  (Issue, Task, Epic, Incident, Requirement, Test Case, Ticket). The census
+  covers Issue + Task; a type you did not name enters the queue unannounced.
+
 Filter with `issues(status: {name: "Ready for dev"})` (issues only) or
 `workItems` (issues + tasks).
 
-**Write** — GraphQL `workItemUpdate`, one call, both widgets at once:
+**Write** — GraphQL `workItemUpdate`:
 
 ```graphql
 mutation($input: WorkItemUpdateInput!) {
@@ -64,6 +81,11 @@ mutation($input: WorkItemUpdateInput!) {
 {"input": {"id": "gid://gitlab/WorkItem/<id>",
            "statusWidget": {"status": "gid://gitlab/WorkItems::Statuses::Custom::Status/<id>"}}}
 ```
+
+The input carries ONE widget per concern: `statusWidget` moves the status, and
+`labelsWidget` (`{"addLabelIds": [...], "removeLabelIds": [...]}`) edits the
+LEGACY labels — the pair is what the retirement used to strip a label and set
+the status in a single call. Setting the status alone is the normal case.
 
 The payload's `errors` is a list of **strings** (`NON_NULL LIST of String`) —
 `errors { code message }` is a schema error, not a selection.
@@ -82,16 +104,19 @@ reopened it, and the payload says so.
   review (sweep, gates green), In progress→Done (the merge's auto-close is
   completed by the status check), In progress→Awaiting operator reverts when a
   parking is stale.
-- **Operator**: the human decisions — Won't do, Duplicate, scope changes,
-  judgment closes, resolving parked issues. Mechanical closes (duplicate,
-  shipped-with-evidence) are sweep-executable after adversarial verification
-  — carve-out defined in [TRIAGE-POLICY.md](TRIAGE-POLICY.md).
+- **Operator**: the human decisions — `Won't do`, scope changes, judgment
+  closes, resolving parked issues.
+- **Sweep**: `Duplicate` (a confirmed duplicate) and the mechanical closes
+  (shipped-with-evidence) are sweep-executable after adversarial verification
+  — carve-out defined in [TRIAGE-POLICY.md](TRIAGE-POLICY.md). `Duplicate` is
+  the only status the sweep writes.
 
 ## Agent application rules
 
-1. **One status per work item at a time.** Set the new one in the SAME call
-   that removes the old one — a work item must never carry two statuses, and
-   a call that sets one without removing the other leaves the item ambiguous.
+1. **One status per work item at a time.** The status field is SINGLE-VALUED:
+   setting it replaces the previous one, atomically — there is no removal step
+   and no "remove the old one" call to make, so a work item can never carry two
+   statuses.
 2. **Claiming**: a queued issue sits at `Ready for dev`; the moment work
    starts it flips to `In progress` — and only one issue at a time is
    in-progress per worker.
@@ -120,18 +145,48 @@ The labels `status::backlog`, `status::ready-for-dev`, `status::in-progress`,
 `status::optional` were the carrier before the native status existed. They
 were migrated to native statuses on 2026-12-22 and are being removed.
 
-**Until the retirement completes, both exist and the native status wins.**
-An agent that finds a `status::*` label on an item reads the NATIVE status,
-not the label — the label may be stale. The label is removed from an item by
-the migration, never by hand.
+**The mapping that was applied** (label → status):
+
+| Label | Status | Label | Status |
+|---|---|---|---|
+| `status::backlog` | `Backlog` | `status::done` | `Done` |
+| `status::ready-for-dev` | `Ready for dev` | `status::closed` | `Won't do` |
+| `status::in-progress` | `In progress` | `status::wont-fix` | `Won't do` |
+| `status::review` | `In review` | `status::deferred` | `Deferred` |
+| `status::awaiting-operator` | `Awaiting operator` | `status::optional` | `Optional` |
+
+Two forks the label alone cannot resolve, and how they were settled:
+
+- a CLOSED item that carried a stale non-closing label (287 of them: closed
+  while still labelled `status::review` or `status::in-progress`) → `Done`.
+  The work landed; the label was older than the outcome.
+- a CLOSED item labelled `status::closed` / `status::wont-fix` → `Won't do`,
+  unless the issue was closed AS A DUPLICATE (35 of them) → `Duplicate`.
+
+**Until the retirement completes, both carriers exist and the native status
+wins.** An agent that finds a `status::*` label on an item reads the NATIVE
+status, not the label — the label may be stale, and on 310 of the 2,342
+labelled items it was. The label is removed from an item by the migration,
+never by hand.
+
+**The one deliberate disagreement**: #3081 was filed with `status::done` but is
+OPEN. Giving it `Done` would CLOSE it — a state change, not a label
+migration — so it keeps `Ready for dev` and its label is left in place for the
+operator to decide. Every other disagreement is on a CLOSED item, where the
+native status is the record of the outcome.
 
 Out-of-canon spellings — `status:done`, `status:new`, `status::ready-for-review`
-and the bare `in-progress` — are NOT statuses at all and are deleted outright.
+and the bare `in-progress` — are NOT statuses of this GitLab project and are
+deleted outright. (Scope that to the `status::` namespace on GitLab: the
+SINGLE-colon spelling `status:done` is the **GitHub** carrier, and a GitHub
+project has no native status to fall back on — stripping it there would leave
+its issues with no state at all.)
 
 **Coordination surfaces** (the board #1216, the work plan #1367) are NOT work
-items: they carry no status, they are never closed, and a sweep skips them.
-Their native status is `Backlog` — triage, open, and out of every dispatch
-queue.
+items: they are never closed, and a sweep skips them. They carry the
+`Backlog` status — triage, open, and out of every dispatch queue — and no
+agent writes a status to them (a `Done` status would close the board titled
+"do not close").
 
 Reference: the coordination board is #1216; the post-train work plan is
 #1367. Triage policy — label axes, the backlog→ready-for-dev bridge, closing

@@ -1,27 +1,116 @@
 # common/update-issue-status.yaml
 #
-# Purpose: Updates an issue's status label and optionally closes/reopens it.
+# Purpose: Moves a work item's STATE and, with it, its open/closed state.
 # Input variables:
 #   - issue_id: the numeric ID of the issue (IID for GitLab, number for GitHub)
 #   - new_status: the target status (e.g. "review", "done", "in-progress")
 #   - close: "true" to close the issue, "false" to reopen it, "none" to skip state change
 # Output variables: (none)
-# Side effects: updates issue labels and state on the issue tracker
+# Side effects: updates the work item's status (and state) on the issue tracker
+#
+# GitLab: the state lives in the NATIVE STATUS (the work-item status field),
+# not in a label — and the status IS the open/closed state: a closing status
+# (done | canceled) closes the work item, every other category opens it. The
+# REST issue endpoint carries no status at all (and `?status=` is silently
+# ignored), so the read and the write both go through GraphQL.
+# GitHub: no native status exists there, so the `status:<x>` label is the
+# carrier, and the close/reopen stays an explicit state call.
 
-# GitLab: fetch current labels, filter out old status::*, append new, send full set
-- RUN: glab api "projects/{project_enc}/issues/{issue_id}" --hostname {host} --paginate
-  STORE: issue_detail
-  PLATFORM: gitlab
-- RUN: uv run --no-project python -c "
-import json, sys
-data = json.load(sys.stdin)
-labels = [l for l in data.get('labels', []) if not l.startswith('status::')]
-labels.append('status::' + sys.argv[1])
-print(','.join(labels))
-" {new_status}
-  STORE: gitlab_labels
-  PLATFORM: gitlab
-- RUN: glab api --method PUT "projects/{project_enc}/issues/{issue_id}" --hostname {host} -F "labels={gitlab_labels}"
+- RUN: |
+    cat > /tmp/bmad-set-work-item-status.py <<-'PYEOF'
+    	import json, os, subprocess, sys, tempfile
+    	
+    	# The BMAD status vocabulary -> the native status names of the lifecycle.
+    	NAMES = {
+    	    "backlog": "Backlog",
+    	    "ready-for-dev": "Ready for dev",
+    	    "awaiting-operator": "Awaiting operator",
+    	    "deferred": "Deferred",
+    	    "optional": "Optional",
+    	    "in-progress": "In progress",
+    	    "review": "In review",
+    	    "done": "Done",
+    	    "closed": "Won't do",
+    	    "wont-fix": "Won't do",
+    	    "duplicate": "Duplicate",
+    	}
+    	CLOSING = {"Done", "Won't do", "Duplicate"}
+    	
+    	HOST = sys.argv[1]
+    	PROJECT = sys.argv[2]
+    	IID = sys.argv[3]
+    	WANTED = sys.argv[4]
+    	CLOSE = sys.argv[5] if len(sys.argv) > 5 else "none"
+    	
+    	
+    	def gql(query, variables=None):
+    	    """A GraphQL call. `glab api graphql` only speaks GraphQL with a JSON BODY,
+    	    so the payload goes through a temporary file."""
+    	    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+    	        json.dump({"query": query, "variables": variables or {}}, fh)
+    	        path = fh.name
+    	    try:
+    	        out = subprocess.run(
+    	            ["glab", "api", "graphql", "--method", "POST", "--input", path,
+    	             "-H", "Content-Type: application/json", "--hostname", HOST],
+    	            capture_output=True, text=True, check=True).stdout
+    	    finally:
+    	        os.unlink(path)
+    	    body = json.loads(out)
+    	    if body.get("errors"):
+    	        sys.exit("graphql: " + json.dumps(body["errors"])[:300])
+    	    return body["data"]
+    	
+    	
+    	name = NAMES.get(WANTED.strip().lower())
+    	if name is None:
+    	    sys.exit("unknown status %r (known: %s)" % (WANTED, ", ".join(sorted(NAMES))))
+    	
+    	statuses = gql(
+    	    "query($g: ID!) { group(fullPath: $g) { statuses { nodes { id name } } } }",
+    	    {"g": PROJECT.rsplit("/", 1)[0]})["group"]["statuses"]["nodes"]
+    	gids = {n["name"]: n["id"] for n in statuses}
+    	if name not in gids:
+    	    sys.exit("status %r is not in this project's lifecycle (known: %s)"
+    	             % (name, ", ".join(sorted(gids))))
+    	
+    	nodes = gql(
+    	    "query($p: ID!, $iid: String!) { project(fullPath: $p) { workItems(iids: [$iid]) "
+    	    "{ nodes { id iid state workItemType { name } } } } }",
+    	    {"p": PROJECT, "iid": IID})["project"]["workItems"]["nodes"]
+    	if not nodes:
+    	    sys.exit("no work item with iid %s in %s" % (IID, PROJECT))
+    	item = nodes[0]
+    	for node in nodes:
+    	    if (node.get("workItemType") or {}).get("name") == "Issue":
+    	        item = node
+    	        break
+    	
+    	was_closed = (item.get("state") or "").lower() == "closed"
+    	closing = name in CLOSING
+    	if was_closed and not closing and CLOSE != "false":
+    	    # A non-closing status REOPENS a closed work item. The state and the
+    	    # status are one thing, so this is not a silent write: the caller must
+    	    # state the reopen as its intent.
+    	    sys.exit("refusing to reopen #%s: %r is not a closing status" % (IID, name))
+    	if not was_closed and closing and CLOSE != "true":
+    	    sys.exit("refusing to close #%s: %r closes the work item" % (IID, name))
+    	
+    	result = gql(
+    	    "mutation($input: WorkItemUpdateInput!) { workItemUpdate(input: $input) { errors "
+    	    "workItem { iid state widgets { ... on WorkItemWidgetStatus { status { name category } } } } } }",
+    	    {"input": {"id": item["id"], "statusWidget": {"status": gids[name]}}})["workItemUpdate"]
+    	if result.get("errors"):
+    	    sys.exit("workItemUpdate: " + "; ".join(str(e) for e in result["errors"]))
+    	work = result.get("workItem") or {}
+    	got = None
+    	for w in work.get("widgets") or []:
+    	    if "status" in w:
+    	        got = w["status"]
+    	print("issue %s -> %s (%s)" % (work.get("iid", IID), (got or {}).get("name"), work.get("state")))
+    	PYEOF
+    uv run --no-project python /tmp/bmad-set-work-item-status.py \
+      "{host}" "{project}" "{issue_id}" "{new_status}" "{close}"
   PLATFORM: gitlab
   EXPECT_EXIT: 0
 # GitHub: fetch old status label, remove it, add new one
@@ -36,20 +125,14 @@ print(','.join(labels))
 - RUN: gh issue edit {issue_id} --add-label "status:{new_status}" -R "{host}/{project}"
   PLATFORM: github
   EXPECT_EXIT: 0
-# State change: close, reopen, or skip
+# State change (GitHub only — on GitLab the status carries it): close or reopen
 - CHECK: close eq "true"
   TRUE:
-    - RUN: glab api --method PUT "projects/{project_enc}/issues/{issue_id}" --hostname {host} -F "state_event=close"
-      PLATFORM: gitlab
-      EXPECT_EXIT: 0
     - RUN: gh issue close {issue_id} -R "{host}/{project}"
       PLATFORM: github
       EXPECT_EXIT: 0
 - CHECK: close eq "false"
   TRUE:
-    - RUN: glab api --method PUT "projects/{project_enc}/issues/{issue_id}" --hostname {host} -F "state_event=reopen"
-      PLATFORM: gitlab
-      EXPECT_EXIT: 0
     - RUN: gh issue reopen {issue_id} -R "{host}/{project}"
       PLATFORM: github
       EXPECT_EXIT: 0

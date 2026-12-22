@@ -24,23 +24,70 @@ print(next((b['id'] for b in boards if b['name'] == 'BMAD Sprint Board'), ''))
       STORE: board_id
       PLATFORM: gitlab
 
-# Add columns for active status labels (omit done/closed/deferred/optional)
-- RUN: glab api "projects/{project_enc}/labels" --hostname {host} --paginate | uv run --no-project python -c "
-import json, sys, re
-pages = sys.stdin.read().strip().split('\n')
-labels = []
-for page in pages:
-    if page:
-        labels.extend(json.loads(page))
-for l in labels:
-    if re.match(r'status{sep}(backlog|ready-for-dev|in-progress|review)$', l['name']):
-        print(l['id'])
-"
-  STORE: status_label_ids
+# Add columns for the active statuses (omit done/closed/deferred/optional).
+# The columns are bound to the NATIVE STATUS, not to a label: a
+# label-bound column empties the moment the label is removed, and the
+# state of a work item IS its status.
+- RUN: |
+    cat > /tmp/bmad-board-status-ids.py <<-'PYEOF'
+    	import json, os, subprocess, sys, tempfile
+    	
+    	PROJECT = sys.argv[1]
+    	PROJECT_ENC = sys.argv[2]
+    	HOST = sys.argv[3]
+    	BOARD_ID = sys.argv[4]
+    	COLUMNS = ("Backlog", "Ready for dev", "In progress", "In review")
+    	
+    	
+    	def gql(query):
+    	    """A GraphQL call. `glab api graphql` only speaks GraphQL with a JSON BODY,
+    	    so the payload goes through a temporary file."""
+    	    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+    	        json.dump({"query": query}, fh)
+    	        path = fh.name
+    	    try:
+    	        out = subprocess.run(
+    	            ["glab", "api", "graphql", "--method", "POST", "--input", path,
+    	             "-H", "Content-Type: application/json", "--hostname", HOST],
+    	            capture_output=True, text=True, check=True).stdout
+    	    finally:
+    	        os.unlink(path)
+    	    body = json.loads(out)
+    	    if body.get("errors"):
+    	        sys.exit("graphql: " + json.dumps(body["errors"])[:300])
+    	    return body["data"]
+    	
+    	
+    	def rest(path):
+    	    out = subprocess.run(
+    	        ["glab", "api", "projects/" + PROJECT_ENC + path, "--hostname", HOST],
+    	        capture_output=True, text=True, check=True).stdout
+    	    return json.loads(out) if out.strip() else None
+    	
+    	
+    	# The board lists that already exist, so a column is not created twice.
+    	bound = set()
+    	for lst in rest("/boards/" + BOARD_ID + "/lists") or []:
+    	    status = lst.get("status") or {}
+    	    if status.get("name"):
+    	        bound.add(status["name"])
+    	
+    	nodes = gql('query { group(fullPath: "' + PROJECT.rsplit("/", 1)[0] + '") '
+    	            '{ statuses { nodes { id name } } } }')["group"]["statuses"]["nodes"]
+    	gids = {node["name"]: node["id"] for node in nodes}
+    	for column in COLUMNS:
+    	    if column in bound or column not in gids:
+    	        continue
+    	    # the board list endpoint takes the NUMERIC status id, not the gid
+    	    print(gids[column].rsplit("/", 1)[-1])
+    	PYEOF
+    uv run --no-project python /tmp/bmad-board-status-ids.py \
+      "{project}" "{project_enc}" "{host}" "{board_id}"
+  STORE: status_ids
   PLATFORM: gitlab
 - LOOP:
-    items: status_label_ids
-    as: label_id
+    items: status_ids
+    as: status_id
     do:
-      - RUN: glab api --method POST "projects/{project_enc}/boards/{board_id}/lists" --hostname {host} -f "label_id={label_id}" 2>/dev/null || true
+      - RUN: glab api --method POST "projects/{project_enc}/boards/{board_id}/lists" --hostname {host} -f "status_id={status_id}" 2>/dev/null || true
         PLATFORM: gitlab

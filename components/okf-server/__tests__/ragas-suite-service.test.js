@@ -4173,10 +4173,25 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     });
     const g = out.find((e) => e.id === 'grounding-prompt');
     expect(g).toBeDefined();
-    expect(g.changes[0].env).toBe('CHATQNA_SYSTEM_PROMPT');
+    // Serve mode advises the SERVING tier's prompt knob — the agent run API
+    // reads AGENT_RUN_SYSTEM_PROMPT (agent-service config-B carries the
+    // CHATQNA_* family, which never reaches the production path).
+    expect(g.changes[0].env).toBe('AGENT_RUN_SYSTEM_PROMPT');
+    expect(g.changes[0].note).toMatch(/governed production prompt/);
+    expect(g.apply).toMatch(/agent-service/);
     expect(g.why).toMatch(/0 abstention/);
     expect(g.why).toMatch(/1,283/); // toLocaleString('en-US') — deterministic grouping
     expect(g.trade_off).toMatch(/abstention|brevity|coverage/i);
+    // The whatif replay still answers through the config-B pipeline, so ITS
+    // advice names the chatqna prompt family.
+    const whatif = svc.buildEnvAdvice({
+      attributions,
+      runFacts: { rows: 50, abstentions: 0, mean_answer_chars: 1283 },
+      mode: 'whatif'
+    });
+    const wg = whatif.find((e) => e.id === 'grounding-prompt');
+    expect(wg.changes[0].env).toBe('CHATQNA_SYSTEM_PROMPT');
+    expect(wg.apply).toMatch(/recreate chatqna/);
   });
 
   it('fires the abstention rule only when the run actually abstained', () => {
@@ -4193,8 +4208,20 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     });
     const a = some.find((e) => e.id === 'abstention-contract');
     expect(a).toBeDefined();
-    expect(a.changes.map((c) => c.env)).toContain('CHATQNA_ABSTENTION_INSTRUCTIONS');
+    // Serve mode: the verdict governance is code — the only lever is the
+    // agent's prompt override (CHATQNA_ABSTENTION_INSTRUCTIONS is config-B).
+    expect(a.changes.map((c) => c.env)).toContain('AGENT_RUN_SYSTEM_PROMPT');
+    expect(a.apply).toMatch(/governance itself is code/);
     expect(a.trade_off).toMatch(/hallucination|faithfulness/i);
+    // The whatif branch keeps the enforce-knob prescription.
+    const wsome = svc.buildEnvAdvice({
+      attributions: [row('new-9', 'abstention', ['answer_relevancy'])],
+      runFacts: { rows: 50, abstentions: 4, mean_answer_chars: 400 },
+      mode: 'whatif'
+    });
+    const wa = wsome.find((e) => e.id === 'abstention-contract');
+    expect(wa.changes.map((c) => c.env)).toContain('CHATQNA_ABSTENTION_INSTRUCTIONS');
+    expect(wa.changes.map((c) => c.env)).toContain('CHATQNA_ENFORCE_ABSTENTION');
   });
 
   it('escalates to the embedding-model note when the K the evidence demands crosses ~100', () => {
@@ -4225,6 +4252,7 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
       'CHATQNA_SYSTEM_PROMPT',
       'CHATQNA_ABSTENTION_INSTRUCTIONS',
       'CHATQNA_ENFORCE_ABSTENTION',
+      'AGENT_RUN_SYSTEM_PROMPT',
       'EMBEDDING_MODEL_ID'
     ]);
     // The canonical list, not a parallel literal (reuse review #4): a metric

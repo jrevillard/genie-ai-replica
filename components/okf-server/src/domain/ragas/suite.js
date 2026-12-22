@@ -561,10 +561,11 @@ function createRagasSuite({
 
   /**
    * #2061 phase 2 (E-4): WHICH repository answered — the histogram over the
-   * per-source provenance chatqna emits. Keyed by the repository id when it
-   * emitted one, by the graph name otherwise, and by '(unattributed)' for a
-   * source that carried neither: an unattributed source is COUNTED, never
-   * invisible.
+   * per-source provenance the served pipeline emits (chatqna on the legacy
+   * arm, the agent citations' provenance on the run-API serve leg). Keyed by
+   * the repository id when it emitted one, by the graph name otherwise, and
+   * by '(unattributed)' for a source that carried neither: an unattributed
+   * source is COUNTED, never invisible.
    */
   function sourceRepoHistogram(attribution) {
     const out = {};
@@ -895,8 +896,8 @@ function createRagasSuite({
 
   /** What the run's fidelity block records about the ANSWER leg.
    *
-   * SERVE mode answers through the citizen pipeline (chatqna), which serves
-   * the DEPLOYMENT chat model. The `ragas_answers` config is consulted ONLY
+   * SERVE mode answers through the citizen pipeline (the agent run API
+   * since #2460), which serves the DEPLOYMENT chat model. The `ragas_answers` config is consulted ONLY
    * by the WHATIF answer leg (`generateAnswer`); the served call carries no
    * model at all. Recording the config in serve mode therefore claimed a
    * model that never answered — live 2026-10-25, a serve run recorded
@@ -2352,7 +2353,8 @@ function createRagasSuite({
       judge_config_key: payload.judge_config_key || null,
       judge_model: payload.judge_model || null,
       // 2026-10-23: 'whatif' opts into the Lab's retrieval replay; the default
-      // (undefined/'serve') measures the served system through chatqna.
+      // (undefined/'serve') measures the served system — the agent run API
+      // since #2460 (ADR agentic-018 step 12).
       mode: payload.mode || null
     })
       .then((runDoc) => runDoc)
@@ -2473,8 +2475,9 @@ function createRagasSuite({
       // a context, the served retrieval set is the CONTEXT's resolved set — the
       // group the benchmark asks about — not the suite's own repositories. The
       // array rides the EXISTING `context.authorized_graph_names` field, so
-      // chatqna and the retriever are UNCHANGED: the served pipeline is the
-      // production one, measured over the carrier the context names.
+      // the retriever is UNCHANGED: the served pipeline (the agent run API
+      // since #2460) is the production one, measured over the carrier the
+      // context names.
       // #2061 phase 3 (E-7): the PAIRING — the suite was minted for a context
       // (or not); this run serves the carrier (or not). The same tiers as the
       // routing suite: a cross-context run is refused unless a superadmin
@@ -2537,6 +2540,41 @@ function createRagasSuite({
           serve_url: SERVE_URL()
         });
       }
+      // ONE builder for a SERVE row — the worker phase and the completeness
+      // sweep share it, so a sweep-recovered row carries exactly the fields a
+      // worker row carries (the reduced sweep copy used to drop the grounding
+      // evidence and the provenance, and the advisor then read undefined).
+      function buildServeRow(e, served) {
+        return {
+          id: e.id,
+          query: e.query,
+          contexts: served.contexts,
+          context_keys: served.context_keys,
+          candidate_keys: served.context_keys,
+          candidates: [],
+          answer: served.answer,
+          abstained: served.abstained,
+          abstention_reason: served.abstained ? served.abstention_reason || 'answer contract' : '',
+          confidence: served.confidence,
+          // The grounding evidence the citizen UI showed for this answer
+          // (its confidence badge + related documents). The advisor and
+          // the panel read these instead of guessing from the prose.
+          self_confidence: served.self_confidence,
+          retrieval_confidence: served.retrieval_confidence,
+          is_grounded: served.is_grounded,
+          related_documents: served.related_documents,
+          // #2061 phase 2 (E-4): the per-source provenance, and the two
+          // metrics it makes possible — WHICH repository answered (the
+          // histogram) and how often an answer was grounded OUTSIDE the
+          // carrier (the wrong-source rate). Without a carrier there is
+          // nothing to be wrong against, so the rate is null, not zero.
+          source_attribution: served.source_attribution || [],
+          source_repo_histogram: sourceRepoHistogram(served.source_attribution || []),
+          wrong_source_rate: wrongSourceRate(served.source_attribution || [], carrierGraphNames),
+          error: null
+        };
+      }
+
       async function worker() {
         for (;;) {
           if (abortErr) return;
@@ -2605,34 +2643,7 @@ function createRagasSuite({
               // SERVE: the question goes through the citizen's own pipeline.
               // No parallel retrieval — the served contexts ARE the contexts.
               const served = await serveAnswer(e.query, graphNames);
-              results[i] = {
-                id: e.id,
-                query: e.query,
-                contexts: served.contexts,
-                context_keys: served.context_keys,
-                candidate_keys: served.context_keys,
-                candidates: [],
-                answer: served.answer,
-                abstained: served.abstained,
-                abstention_reason: served.abstained ? served.abstention_reason || 'answer contract' : '',
-                confidence: served.confidence,
-                // The grounding evidence the citizen UI showed for this answer
-                // (its confidence badge + related documents). The advisor and
-                // the panel read these instead of guessing from the prose.
-                self_confidence: served.self_confidence,
-                retrieval_confidence: served.retrieval_confidence,
-                is_grounded: served.is_grounded,
-                related_documents: served.related_documents,
-                // #2061 phase 2 (E-4): the per-source provenance, and the two
-                // metrics it makes possible — WHICH repository answered (the
-                // histogram) and how often an answer was grounded OUTSIDE the
-                // carrier (the wrong-source rate). Without a carrier there is
-                // nothing to be wrong against, so the rate is null, not zero.
-                source_attribution: served.source_attribution || [],
-                source_repo_histogram: sourceRepoHistogram(served.source_attribution || []),
-                wrong_source_rate: wrongSourceRate(served.source_attribution || [], carrierGraphNames),
-                error: null
-              };
+              results[i] = buildServeRow(e, served);
             } else {
               const embeddings = await frontmatterService.teiEmbed([e.query]);
               const emb = Array.isArray(embeddings) && embeddings[0];
@@ -2703,7 +2714,7 @@ function createRagasSuite({
       // the row's "not attempted" record with an answer, so the run doc would
       // claim a row was skipped while showing it answered.
       const erroredIdx = results.reduce(
-        (acc, r, i) => (r && r.error && !isSkipCode(r.error.code) ? [...acc, i] : acc),
+        (acc, r, i) => (r && r.error && !isSkipCode(r.error.code) && r.error.retryable !== false ? [...acc, i] : acc),
         []
       );
       if (erroredIdx.length && !abortErr && !userCancelledRun.has(opts.runKey)) {
@@ -2722,16 +2733,7 @@ function createRagasSuite({
           try {
             let row;
             if (serveMode) {
-              const served = await serveAnswer(e.query, graphNames);
-              row = {
-                contexts: served.contexts,
-                context_keys: served.context_keys,
-                candidate_keys: served.context_keys,
-                answer: served.answer,
-                abstained: served.abstained,
-                abstention_reason: served.abstained ? served.abstention_reason || 'answer contract' : '',
-                confidence: served.confidence
-              };
+              row = buildServeRow(e, await serveAnswer(e.query, graphNames));
             } else {
               const embeddings = await frontmatterService.teiEmbed([e.query]);
               const emb = Array.isArray(embeddings) && embeddings[0];
@@ -3939,15 +3941,15 @@ function createRagasSuite({
           'the expected passage is not in the indexed corpus — this row asks about content the system was never given, so it measures the benchmark, not the assistant. Regenerate this entry against the current corpus; only curate the concept if that content was deliberately removed.';
       } else if (ladderStage === 'vector-recall') {
         stage = 'vector-recall';
-        // Serve rows were answered by chatqna's OWN retriever — OKF_RAGAS_CANDIDATE_K
+        // Serve rows were answered by the served pipeline's OWN retriever — OKF_RAGAS_CANDIDATE_K
         // only governs the whatif replay, so recommending it for a serve row
         // prescribes a no-op. The rank probe still runs (it says where the
         // passage sat in the OKF replay index — a hint, not the served
         // pipeline's own ranking), but the advice must name the real surface.
         if (serveMode) {
           recommendation = ladder.rank
-            ? `the expected passage IS in the corpus but chatqna's served retriever did not deliver it — in the OKF replay index it ranks #${ladder.rank} of ${ladder.searched} (${ladder.caveat}; a hint, not the served pipeline's own ranking). Raise the retriever's candidate count in the chatqna deployment (or rerun this suite in whatif mode to experiment with OKF_RAGAS_CANDIDATE_K), or improve the retrieval query.`
-            : `the expected passage IS in the corpus but chatqna's served retriever did not deliver it — raise the retriever's candidate count in the chatqna deployment, or improve the retrieval query.`;
+            ? `the expected passage IS in the corpus but the served retriever did not deliver it — in the OKF replay index it ranks #${ladder.rank} of ${ladder.searched} (${ladder.caveat}; a hint, not the served pipeline's own ranking). Raise the retriever's candidate count in the retrieval-service deployment (or rerun this suite in whatif mode to experiment with OKF_RAGAS_CANDIDATE_K), or improve the retrieval query.`
+            : `the expected passage IS in the corpus but the served retriever did not deliver it — the serve leg answers through the agent run API's retrieval (retrieval-service); raise the retriever's candidate count in the deployment's retriever configuration, or re-run the row in whatif mode to compare against the replay.`;
         } else {
           recommendation = ladder.rank
             ? `the expected passage IS in the corpus but the dense top-${CANDIDATE_K} never surfaced it — it ranks #${ladder.rank} of ${ladder.searched}. Raise OKF_RAGAS_CANDIDATE_K to at least ${ladder.rank} (${ladder.caveat}), or improve the retrieval query.`
@@ -3982,11 +3984,14 @@ function createRagasSuite({
           typeof m.faithfulness === 'number' &&
           m.faithfulness === m.faithfulness &&
           m.faithfulness >= (thresholds.faithfulness || 0.6);
-        // The SERVED evidence can also contradict the judge: chatqna's LLM
-        // self-grade says the documents support the answer (the confidence
-        // badge the citizen saw) and the related documents came back — while
-        // the judge says the claims drift. That disagreement is a JUDGE
-        // finding, not a prompt defect.
+        // The SERVED evidence can also contradict the judge: the served
+        // pipeline's grounding verdict says the documents support the answer
+        // (the badge the citizen saw) and the related documents came back —
+        // while the judge says the claims drift. That disagreement is a JUDGE
+        // finding, not a prompt defect. (On serve rows self_confidence is
+        // null — the agent seam carries no such number — so this arm reads
+        // only the verdict's is_grounded/related_documents; on whatif rows
+        // the replayed self-grade still feeds it.)
         const selfHigh =
           typeof r.self_confidence === 'number' && r.self_confidence === r.self_confidence && r.self_confidence >= 0.8;
         const servedGrounded = r.is_grounded === true && Number(r.related_documents || 0) > 0;
@@ -3995,7 +4000,7 @@ function createRagasSuite({
           recommendation =
             'the answer IS grounded in the retrieved context (faithfulness ' +
             `${typeof m.faithfulness === 'number' ? m.faithfulness.toFixed(2) : 'n/a'}` +
-            (selfHigh ? `, chatqna self-grade ${r.self_confidence.toFixed(2)}` : '') +
+            (selfHigh ? `, served self-grade ${r.self_confidence.toFixed(2)}` : '') +
             ') — the gap is judge claim-matching, not a prompt defect. ' +
             // The second-judge verdict is COMPUTED from the sibling re-score
             // (same answers, different judge), never asserted. It used to be
@@ -4074,7 +4079,7 @@ function createRagasSuite({
               in_corpus: ladder.inCorpus,
               in_candidates: ladder.inCandidates,
               in_contexts: ladder.inContexts,
-              // The SERVED grounding evidence (chatqna's own work): the
+              // The SERVED grounding evidence (the served pipeline's own work): the
               // confidence badge the citizen saw, the LLM self-grade, and the
               // number of related documents that came back with the answer.
               // A row with a high self-grade and related documents is NOT a
@@ -4146,8 +4151,9 @@ function createRagasSuite({
    *   mean_answer_chars) — the guard against over-constraining prescriptions
    * @param {string} p.mode  'serve' | 'whatif' — WHICH candidate cut the
    *   measured failure actually passed through. A serve run was answered by
-   *   chatqna's own retriever (RETRIEVER_ARANGO_K on chatqna, compose default
-   *   20, unknowable from okf-server); a whatif run replayed retrieval inside
+   *   the served retriever's own cut (RETRIEVER_ARANGO_K on retrieval-service,
+   *   compose default 20, unknowable from okf-server); a whatif run replayed
+   *   retrieval inside
    *   okf-server (OKF_RAGAS_CANDIDATE_K — the run's OWN value arrives in
    *   p.candidateK, recorded on the run doc at scoring time). Prescribing the
    *   serve knob for a whatif failure sends the operator to a surface that
@@ -4197,7 +4203,7 @@ function createRagasSuite({
           // posture record existed carry no posture block).
           def: (facts.declared_posture && facts.declared_posture.k) || 20,
           surface:
-            "chatqna (the served pipeline — chatqna forwards it in every retriever request; the retriever service's own copy is inert)",
+            "retrieval-service (the served retriever — the agent passes no k, so the service's own deployment value is the operative cut)",
           // No recorded posture → state the assumption in the text instead of
           // asserting it as fact (altitude review, 2026-10-27).
           assumed: !(facts.declared_posture && facts.declared_posture.k)
@@ -4219,14 +4225,14 @@ function createRagasSuite({
       }
       out.push({
         id: 'retriever-candidate-pool',
-        component: isWhatif ? 'okf-server (benchmark replay)' : 'chatqna (retriever request) + retriever-arango',
+        component: isWhatif ? 'okf-server (benchmark replay)' : 'retrieval-service (the served retriever)',
         changes: poolChanges,
         rows: deepRows.map((r) => r.id),
         targets: ['context_recall', 'context_entities_recall', 'factual_correctness', 'answer_correctness'],
         why:
           `The expected passage of ${deepRows.length} row(s) IS in the vector index but its replay rank ` +
           `(deepest #${maxRank}) exceeds the operative candidate cut (${CUT.assumed ? 'assumed default ' : ''}${CUT.def}` +
-          `${CUT.assumed ? ' — read the live value off the chatqna container' : ''}) — the reranker ` +
+          `${CUT.assumed ? ' — read the live value off the retrieval-service container' : ''}) — the reranker ` +
           `never saw it, so no downstream tuning can recover it. The cut lives on ${CUT.surface}.`,
         trade_off:
           'A larger pool costs retrieval latency (more vectors fetched and scored) and reranker load ' +
@@ -4242,9 +4248,10 @@ function createRagasSuite({
             'recreate okf-server. The replay rank is exact for this mode — the knob you are setting is the ' +
             'knob the measured run used.'
           : 'Set RETRIEVER_ARANGO_K (and the fetch floor) in .env (or the deployment env template), then ' +
-            'recreate chatqna (docker compose up -d --force-recreate <chatqna service>; under Ansible, set ' +
-            'the vars in group_vars and re-run the deploy tag). The replay rank is a HINT from the OKF ' +
-            'replay index, not the served pipeline — treat the change as a hypothesis the re-run confirms.',
+            'recreate the retrieval-service (docker compose up -d --force-recreate retrieval-service; under ' +
+            'Ansible, set the vars in group_vars and re-run the deploy tag). The replay rank is a HINT from ' +
+            'the OKF replay index, not the served pipeline — treat the change as a hypothesis the re-run ' +
+            'confirms.',
         verify:
           'Re-run this suite and compare stage_counts: the vector-recall count should fall. Watch ' +
           'context_precision and noise_sensitivity in the same run — a rise means the extra candidates ' +
@@ -4396,7 +4403,7 @@ function createRagasSuite({
       };
       out.push({
         id: 'reranker-posture',
-        component: 'chatqna (rerank stage) + reranker service',
+        component: 'retrieval-service (rerank stage) + reranker service',
         changes,
         rows: [...new Set([...tightenRows, ...loosenRows].map((r) => r.id))],
         targets: TARGETS[dir],
@@ -4420,19 +4427,20 @@ function createRagasSuite({
           'When this entry carries both directions, pick ONE, re-run, and read both metric groups before ' +
           'turning it further.',
         // Deployment-INDEPENDENT on purpose (altitude review, 2026-10-27): this
-        // code cannot read chatqna's env, so it states the read-first rule
-        // instead of one deployment's live values, which would be a false
-        // claim everywhere else and would rot even where it was true.
+        // code cannot read the retrieval-service env, so it states the
+        // read-first rule instead of one deployment's live values, which would
+        // be a false claim everywhere else and would rot even where it was true.
         apply: declaredStrategy
           ? `This run declared RERANKING_STRATEGY=${declaredStrategy} — ${
               liveKnobs && liveKnobs.length
                 ? `turn ${liveKnobs.join(' / ')} in the chosen direction`
                 : 'switch RERANKING_STRATEGY to slice or slice_threshold first (under the current strategy no knob turn lands)'
-            }, recreate chatqna, and note the old value so the re-run can be compared against a known starting point.`
-          : 'Read RERANKING_STRATEGY, RERANKER_TOP_N and RERANKING_THRESHOLD off the chatqna container FIRST ' +
-            '(which knob bites depends on the strategy: slice obeys TOP_N literally, threshold/adaptive obey ' +
-            'the threshold), turn it in the chosen direction, recreate chatqna, and note the old value so the ' +
-            're-run can be compared against a known starting point.',
+            }, recreate the retrieval-service, and note the old value so the re-run can be compared against a known starting point.`
+          : 'Read RERANKING_STRATEGY, RERANKER_TOP_N and RERANKING_THRESHOLD off the retrieval-service ' +
+            'container FIRST (which knob bites depends on the strategy: slice obeys TOP_N literally, ' +
+            'threshold/adaptive obey the threshold), turn it in the chosen direction, recreate the ' +
+            'retrieval-service, and note the old value so the re-run can be compared against a known ' +
+            'starting point.',
         verify:
           'Re-run the suite. The turned direction should show fewer of the rows it serves (gate-cut or ' +
           'noise); the OPPOSITE metric group is the price — if it rises more than the first fell, revert: ' +
@@ -4447,13 +4455,19 @@ function createRagasSuite({
       const chars = facts.mean_answer_chars;
       out.push({
         id: 'grounding-prompt',
-        component: 'chatqna (answer leg)',
+        component: isWhatif ? 'chatqna (answer leg)' : 'agent-service (answer leg)',
         changes: [
-          {
-            env: 'CHATQNA_SYSTEM_PROMPT',
-            to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
-            note: 'the deployment pins its own prompt — extend it, do not replace it'
-          }
+          isWhatif
+            ? {
+                env: 'CHATQNA_SYSTEM_PROMPT',
+                to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
+                note: 'the deployment pins its own prompt — extend it, do not replace it'
+              }
+            : {
+                env: 'AGENT_RUN_SYSTEM_PROMPT',
+                to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
+                note: 'unset, the agent serves its governed production prompt — an override env extends it'
+              }
         ],
         rows: llmRows.map((r) => r.id),
         targets: ['faithfulness', 'factual_correctness'],
@@ -4469,10 +4483,13 @@ function createRagasSuite({
           'questions — answer_relevancy and coverage pay for faithfulness. This is why the entry is gated ' +
           'on run_facts: with 0 abstentions the run can afford it; a run already abstaining should NOT ' +
           'tighten further (see the abstention entry).',
-        apply:
-          'Extend CHATQNA_SYSTEM_PROMPT on chatqna (the deployment already pins one — the compose forwards it) ' +
-          'and recreate chatqna. Change ONE clause per iteration; a prompt is a config surface with a ' +
-          'continuum of settings, not a switch.',
+        apply: isWhatif
+          ? 'Extend CHATQNA_SYSTEM_PROMPT on chatqna (the deployment already pins one — the compose forwards ' +
+            'it) and recreate chatqna. Change ONE clause per iteration; a prompt is a config surface with a ' +
+            'continuum of settings, not a switch.'
+          : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment (the config-B-only CHATQNA_SYSTEM_PROMPT ' +
+            'never reaches the serving path) and recreate it. Change ONE clause per iteration; a prompt is a ' +
+            'config surface with a continuum of settings, not a switch.',
         verify:
           'Re-run the suite: the llm-stage faithfulness failures should fall. Watch the abstention count and ' +
           'mean answer length in run_facts of the NEW run — if abstentions appear or answers shrink ' +
@@ -4490,19 +4507,27 @@ function createRagasSuite({
     if (abstentionRows.length && (facts.abstentions || 0) > 0) {
       out.push({
         id: 'abstention-contract',
-        component: 'chatqna (answer leg)',
-        changes: [
-          {
-            env: 'CHATQNA_ABSTENTION_INSTRUCTIONS',
-            to: '<soften the decline criteria — answer when the context supports any part of the question>',
-            note: 'override of the built-in abstention prompt'
-          },
-          {
-            env: 'CHATQNA_ENFORCE_ABSTENTION',
-            to: 'keep true',
-            note: 'disable the enforcement only as a diagnostic, never as the fix'
-          }
-        ],
+        component: isWhatif ? 'chatqna (answer leg)' : 'agent-service (answer leg)',
+        changes: isWhatif
+          ? [
+              {
+                env: 'CHATQNA_ABSTENTION_INSTRUCTIONS',
+                to: '<soften the decline criteria — answer when the context supports any part of the question>',
+                note: 'override of the built-in abstention prompt'
+              },
+              {
+                env: 'CHATQNA_ENFORCE_ABSTENTION',
+                to: 'keep true',
+                note: 'disable the enforcement only as a diagnostic, never as the fix'
+              }
+            ]
+          : [
+              {
+                env: 'AGENT_RUN_SYSTEM_PROMPT',
+                to: '<current prompt> + a softened abstention clause — answer when the context supports any part of the question',
+                note: 'the serve abstention verdict is governed code — only the prompt text is tunable'
+              }
+            ],
         rows: abstentionRows.map((r) => r.id),
         targets: ['answer_relevancy', 'context_utilization'],
         why:
@@ -4514,9 +4539,12 @@ function createRagasSuite({
           'questions the context genuinely cannot support — faithfulness and factual_correctness pay, and ' +
           'in a public-sector deployment an unsupported answer costs more than a decline. Loosen toward ' +
           '"answer the supported parts", never toward "always answer".',
-        apply:
-          'Set CHATQNA_ABSTENTION_INSTRUCTIONS on chatqna with softened decline criteria and recreate it. ' +
-          "Keep CHATQNA_ENFORCE_ABSTENTION=true — the enforcement flag is the contract's backbone.",
+        apply: isWhatif
+          ? 'Set CHATQNA_ABSTENTION_INSTRUCTIONS on chatqna with softened decline criteria and recreate it. ' +
+            "Keep CHATQNA_ENFORCE_ABSTENTION=true — the enforcement flag is the contract's backbone."
+          : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment with a softened abstention clause and ' +
+            'recreate it (the config-B-only CHATQNA_* family never reaches the serving path). The verdict ' +
+            'governance itself is code, not config — the prompt clause is the only lever.',
         verify:
           'Re-run the suite: the abstention stage count should fall while faithfulness holds. If faithfulness ' +
           'failures appear on newly-answered rows, the loosening went too far.'
@@ -4580,7 +4608,7 @@ function createRagasSuite({
     const candidateKeys = new Set(r.candidate_keys || []);
     const contextKeys = new Set(r.context_keys || []);
     // Serve rows: the delivered tier is decided by text containment, because
-    // chatqna speaks in document ids, not chunk keys.
+    // the served pipeline speaks in document ids, not chunk keys.
     const ctxNorms = serveMode ? (r.contexts || []).map(norm) : null;
     let inCorpus = 0;
     let inCandidates = 0;
@@ -4599,7 +4627,7 @@ function createRagasSuite({
         // passage that arrived was past every earlier tier of that pipeline;
         // one that did not is a serving-retrieval miss (the rank probe says
         // where it sat). The reranker tier is not observable from outside
-        // chatqna and never fires in serve mode.
+        // the served pipeline and never fires in serve mode.
         if (passageInContexts(passages ? passages[idx] : null, ctxNorms)) {
           inCandidates += 1;
           inContexts += 1;
@@ -4645,7 +4673,8 @@ function createRagasSuite({
   /**
    * Verbatim containment of a passage inside the SERVED contexts.
    *
-   * Serve rows record chatqna's document ids, not graph chunk keys, so the
+   * Serve rows record the served pipeline's document ids, not graph chunk
+   * keys, so the
    * delivered tier cannot be decided by key membership. Containment is decided
    * by two 8-word needles per passage (start and middle): if either appears
    * verbatim in a served context, the model saw content carrying the passage.
@@ -4737,7 +4766,8 @@ function createRagasSuite({
       let lost;
       if (serveMode) {
         // Serve rows: probe when the SERVED set did not deliver the passage
-        // (text containment — the doc ids chatqna returns are not chunk keys).
+        // (text containment — the doc ids the served pipeline returns are not
+        // chunk keys).
         const ctxNorms = (runRow.contexts || []).map(norm);
         const delivered = (row.passages || []).some((p) => passageInContexts(p, ctxNorms));
         if (delivered) continue;
@@ -4857,7 +4887,7 @@ function createRagasSuite({
       // cites them ("run_facts show 0 abstentions and mean_answer_chars of
       // 717"), so the reader has to be able to check them.
       // The retrieval mode decides WHICH candidate cut the env advice names
-      // (serve → chatqna's RETRIEVER_ARANGO_K, whatif → OKF_RAGAS_CANDIDATE_K).
+      // (serve → retrieval-service's RETRIEVER_ARANGO_K, whatif → OKF_RAGAS_CANDIDATE_K).
       const serveMode = isServeRun(runDoc);
       // The run's OWN whatif cut, recorded at scoring time — the env advice
       // prescribes headroom over the cut that ACTUALLY gated this run, not

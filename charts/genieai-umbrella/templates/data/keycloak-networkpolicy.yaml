@@ -26,7 +26,8 @@ metadata:
 spec:
   podSelector:
     # The keycloak-operator's own stamp on the pods it renders, verified at
-    # the installed version (26.8.2, the Quarkus/Java operator): the
+    # the operator's 26.8.2 (the stamp is version-independent — the same
+    # Quarkus/Java operator ships it across 26.8.x): the
     # operator's Constants.java carries
     # DEFAULT_LABELS_AS_STRING = "app=keycloak,app.kubernetes.io/managed-by=keycloak-operator"
     # and Utils.allInstanceLabels adds app.kubernetes.io/instance: <CR name>.

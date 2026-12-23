@@ -787,11 +787,11 @@
     "agent": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The agentic tier \u2014 the governed document-QA agent (the agent-service). Dark by default \u2014 mirrors Compose's AGENT_ENABLED=0.",
+      "description": "The agentic tier \u2014 the governed document-QA agent (the agent-service). The DEFAULT answering path (#3127 Phase 1, ADR agentic-018 R3): the legacy family is being retired, and the chart refuses a deployment with no answering path at all (templates/services/backend.yaml). Mirrors Compose's AGENT_ENABLED=1.",
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9)."
+          "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9). ON by default; the chart refuses the render when it is off and the legacy family is retired, because that deployment would carry no answering path."
         },
         "store": {
           "type": "object",
@@ -827,7 +827,7 @@
           "properties": {
             "id": {
               "type": "string",
-              "description": "The runtime id the service serves (AGENT_RUNTIME_ID) \u2014 the code's registry names them (components/agent-service/agent/runtimes/__init__.py). Empty = the deployment names no runtime: the render refuses it when the tier is served."
+              "description": "The runtime the service serves (AGENT_RUNTIME_ID) \u2014 the code's registry names them (components/agent-service/agent/runtimes/__init__.py). The default names the BASE image's runtime (custom-minimal-loop); Empty = the deployment names no runtime: the render refuses it when the tier is served."
             },
             "imageTagSuffix": {
               "type": "string",
@@ -870,7 +870,8 @@
               "type": "object"
             },
             "env": {
-              "type": "object"
+              "type": "object",
+              "description": "The tier's operator rows \u2014 they win over the template's derived rows of the same name. The chart ships the run-budget SIZING here (the deployment configuration carries the size; the code never invents a number): a deployment that sizes its own runs overrides them one knob at a time, and an EMPTY value is a refusal, not a budget."
             }
           }
         },

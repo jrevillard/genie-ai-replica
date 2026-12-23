@@ -92,15 +92,17 @@ describe('agent service (story 1.3)', () => {
     expect(block).toMatch(/GENIE_AI_AGENT_SERVER_IMAGE_TAG:-/);
   });
 
-  test('the activation flag gates the service and defaults to parked', () => {
+  test('the activation flag gates the service and defaults to ON', () => {
     const contracts = parseComposeServiceContracts(COMPOSE_PATH);
     const contract = contracts.find((entry) => entry.service === 'agent-service');
 
     expect(contract).toBeDefined();
     // Profile + replicas pair — the okf-server/certbot shape; the
-    // rationale lives on the compose block itself.
+    // rationale lives on the compose block itself. The flag defaults to 1
+    // (#3127 Phase 1): the agentic path is the default answering path, so
+    // the PROFILE is the remaining gate (the operator's footprint choice).
     expect(contract.profiles).toEqual(['agent']);
-    expect(contract.replicas).toBe('${AGENT_ENABLED:-0}');
+    expect(contract.replicas).toBe('${AGENT_ENABLED:-1}');
     expect(contract.envVars).toContain('AGENT_ENABLED');
   });
 });
@@ -379,10 +381,10 @@ describe('agentic activation wiring on the BFF container', () => {
     // absent from the service's environment block is unreachable by the
     // container, so an unwired flag leaves the BFF serving legacy while the
     // agent service runs. The exact defaults are pinned below — the flag
-    // default must park the agentic branch ('0') and the URL default must
-    // name the documented topology.
+    // default must route to the agentic branch ('1', #3127 Phase 1) and the
+    // URL default must name the documented topology.
     expect(backendEnvVars).toEqual(expect.arrayContaining(['AGENT_ENABLED', 'AGENT_SERVICE_URL']));
-    expect(backendBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-0\}/);
+    expect(backendBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-1\}/);
     expect(backendBlock).toMatch(/- AGENT_SERVICE_URL=\$\{AGENT_SERVICE_URL:-http:\/\/agent-service:8010\}/);
   });
 
@@ -643,7 +645,7 @@ describe('the mock-scheduler sidecar and the agent MCP knob', () => {
     // replica count (Swarm ignores profiles). Consumption is the URL knob's
     // decision, not the service's presence.
     expect(mockContract.profiles).toEqual(['agent']);
-    expect(mockContract.replicas).toBe('${AGENT_ENABLED:-0}');
+    expect(mockContract.replicas).toBe('${AGENT_ENABLED:-1}');
     // Internal only: no host port, no gateway route.
     expect(mockBlock).not.toMatch(/^\s*ports:/m);
     // Least privilege, the file's convention for every Python sidecar.

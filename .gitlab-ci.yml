@@ -7195,7 +7195,16 @@ chart:parity:
     # knob the parity sweep was not judging) under the same default on
     # both surfaces (+1), and the base tree measured 439 — the floor was
     # three below its own count. Re-measured on the render, not derived.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=440
+    # 440 → 446 (#3127 Phase 1): the agent tier's sizing moved into the
+    # DEPLOYMENT configuration on BOTH surfaces (the chart's
+    # agent.server.env / services.backend.env and the compose block's
+    # env rows), so the rows that used to be one-sided (the chart
+    # rendered them EMPTY and the compose left them unset) now carry the
+    # SAME value on both and compare EQUAL: the run-budget knobs, the
+    # backend's translation allowances and the runtime id (+6). The
+    # measurement moved with the change: the render measures 446.
+    # Re-measured on the render, not derived.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=446
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

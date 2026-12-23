@@ -1015,6 +1015,16 @@ services:
       # these two rows with the Compose backend's entries.
       AGENT_TURNS_MAX_MESSAGES: ""
       AGENT_TURNS_MAX_CHARS: ""
+      # The agentic translation leg's allowances (#2353): the two knobs
+      # the backend leg reads fail-closed — a deployment missing one
+      # skips answer translation and the answer stays English, with an
+      # ERROR line in the log as the only signal. The render refuses a
+      # tier-on deployment that has not set them, so the chart ships a
+      # REFERENCE allowance (the values the live venue runs with, sized
+      # from the leg's own reference values). Re-size from a measured
+      # long answer per docs/agent-budget-deadline-pairs.md.
+      AGENT_TRANSLATION_MAX_TOKENS: "10000"
+      AGENT_TRANSLATION_MAX_CALLS: "10"
     secrets:
       # KEYCLOAK_PROXY_CLIENT_SECRET for the genie-proxy-client service
       # account (the realm's admin-API proxy). The value reaches the
@@ -1529,7 +1539,17 @@ retrieval:
     env: {}
 
 agent:
-  enabled: false
+  # The agentic tier is the DEFAULT answering path (#3127 Phase 1, ADR
+  # agentic-018 R3): the legacy family is being retired, and a deployment
+  # whose agent tier is off renders with NO answering path at all. The
+  # chart refuses that posture ("agent off, legacy retired" —
+  # templates/services/backend.yaml), so the default has to be the posture
+  # the refusal accepts: the agent ON.
+  #
+  # It was dark (false) while the legacy family was still the default
+  # answering path; the flip lands with the retirement, and the legacy
+  # code stays in the tree, DARK, until the deletion (#3127 Phase 2).
+  enabled: true
   # The agent's OWN run store (ADR-017 D2): database, least-privilege user
   # and the Secret carrying the user's password. The migrate-tier hook Job
   # (templates/migrate/run-store-migrations-job.yaml) provisions them; the
@@ -1588,7 +1608,19 @@ agent:
   # dependency). The suffix composes onto the version tag; a per-service
   # pin (agent.server.image.tag) names the EXACT tag and never receives it.
   runtime:
-    id: ""
+    # The runtime the BASE agent image serves (`custom-minimal-loop`) —
+    # the reference loop the default build ships. It is the default
+    # because the tier is the default answering path (#3127 Phase 1):
+    # a deployment that pulls a VARIANT image (the CI's per-harness
+    # builds) overrides BOTH halves of the pair — the id and the
+    # suffix — as one edit, exactly as the venues do
+    # (`deep-agents` + `-deep-agents`).
+    #
+    # The template renders the AGENT_RUNTIME_ID row from this value, so
+    # this map carries NO AGENT_RUNTIME_ID row: an operator row would
+    # win the merge and the render refuses it when it contradicts the
+    # value.
+    id: "custom-minimal-loop"
     imageTagSuffix: ""
   server:
     # The image this service runs. The tag is the chart's global
@@ -1613,7 +1645,58 @@ agent:
     resources: { requests: { cpu: 200m, memory: 512Mi }, limits: { cpu: 2, memory: 2Gi } }
     # opea-style env override map — rows here win over the template's
     # derived rows of the same name.
-    env: {}
+    #
+    # The run-budget SIZING (#3127 Phase 1). These eleven knobs are the
+    # ones the run surface reads FAIL-CLOSED: the CODE never invents a
+    # number (a run against a deployment missing one is answered 503
+    # naming every missing knob), but the DEPLOYMENT configuration
+    # carries the size — sizing is configuration, never service source
+    # (the same rule the OKF sizing knobs follow). The chart therefore
+    # ships a REFERENCE budget, so a deployment that does not size its
+    # own runs still renders and still answers.
+    #
+    # The values are the ones the live venues run with (the laptop
+    # overlay's agent tier, the values the V08 rollout record rehearsed):
+    # a deployment that sizes its runs differently overrides them here,
+    # one knob at a time — the map merges key by key, so an overlay that
+    # sets one budget keeps every default beside it.
+    #
+    # The render guard still bites on a BLANKED knob (an empty value is
+    # a refusal, not a budget): set a knob to a number, never to "".
+    #
+    # Sizing: docs/agent-budget-deadline-pairs.md — the pair rule
+    # (AGENT_UPSTREAM_TIMEOUT_MS on the BFF leg >=
+    # AGENT_RUN_MAX_WALL_CLOCK_SECONDS + the translation and finalization
+    # reserves) holds with the values below against the default
+    # AGENT_UPSTREAM_TIMEOUT_MS of 3600000 ms.
+    env:
+      # Loop iterations (one iteration = one model call plus its tool
+      # dispatches).
+      AGENT_RUN_MAX_STEPS: "8"
+      # Model dispatches — the fleet budget: loop calls AND auxiliary
+      # calls (grounding judge, classification, preparation translation)
+      # spend it.
+      AGENT_RUN_MAX_MODEL_CALLS: "12"
+      # Tool dispatches, bounded independently of the step cap.
+      AGENT_RUN_MAX_TOOL_CALLS: "12"
+      # Served token usage per run (prompt + completion as the endpoint
+      # reports).
+      AGENT_RUN_MAX_TOTAL_TOKENS: "30000"
+      # Executed tool-result bytes per run (each result is truncated to
+      # AGENT_TOOL_MAX_RESULT_BYTES before it counts).
+      AGENT_RUN_MAX_EVIDENCE_BYTES: "200000"
+      # The deployment ceiling on every run's wall clock (seconds); a
+      # request may communicate a shorter deadline_ms, never a longer one.
+      AGENT_RUN_MAX_WALL_CLOCK_SECONDS: "240"
+      # Per-tool-operation bounds.
+      AGENT_TOOL_TIMEOUT_MS: "30000"
+      AGENT_TOOL_MAX_RESULTS: "10"
+      AGENT_TOOL_MAX_RESULT_BYTES: "50000"
+      # The citation judge's timeout.
+      AGENT_VERDICT_JUDGE_TIMEOUT_MS: "30000"
+      # The graph(s) the probe leg may read — the caller's authorized set
+      # is carried per request, this names the deployment's graphs.
+      AGENT_AUTHORIZED_GRAPHS: "GRAPH"
   # The MCP upstreams this deployment declares. ONE entry carries BOTH
   # halves of an upstream — the agent's AGENT_MCP_SERVER_<NAME>_URL row
   # and the agent-service NetworkPolicy's egress rule to the peer that

@@ -38,22 +38,25 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     env = parseEnvTemplate(ENV_PATH);
   });
 
-  test('both REQUIRED knobs reach the backend container with empty defaults', () => {
+  test('both REQUIRED knobs reach the backend container with the deployment budget', () => {
     expect(backendBlock).not.toBeNull();
     const backend = contracts.find((entry) => entry.service === 'backend');
     for (const knob of KNOBS) {
-      // The 2.3 knob pattern: pass-through with an empty default — unset
-      // there, so the fail-closed reader sees a missing knob and skips.
-      expect(backendBlock).toMatch(new RegExp(`- ${knob}=\\$\\{${knob}:-\\}`));
+      // The knob pattern: pass-through with the DEPLOYMENT's budget as its
+      // default (#3127 Phase 1). The reader is still fail-closed — the CODE
+      // invents no number — but the deployment carries the size, so a
+      // deployment that does not size its own translation leg still
+      // answers. An EMPTY value is unset there (the reader skips).
+      expect(backendBlock).toMatch(new RegExp(`- ${knob}=\\$\\{${knob}:-[0-9]+\\}`));
       expect(backend.envVars).toContain(knob);
     }
   });
 
-  test('the env template documents both knobs as unset-by-default', () => {
+  test('the env template documents both knobs with the deployment budget', () => {
     for (const knob of KNOBS) {
       const documented = env.documented.find((entry) => entry.name === knob);
       expect(documented).toBeDefined();
-      expect(documented.value).toBe('');
+      expect(documented.value).not.toBe('');
     }
   });
 

@@ -8,6 +8,62 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The agentic path is the default answering path
+
+The legacy chatqna relay is retired from the default posture: `AGENT_ENABLED`
+(Compose) and `agent.enabled` (the umbrella chart) now default to **1**, and
+the chart **refuses** a render whose agent tier is off with the legacy family
+retired — "agent off, legacy retired". A deployment with no answering path
+used to render green and fail at the first question; it now fails at the
+render, naming the remedy.
+
+**What changes for a Compose deployment**
+
+- The flag needs no setting: it is 1 by default. The agent stack still sits
+  behind the `agent` compose profile, so pair it as before —
+  `docker compose --profile agent up -d`, or `COMPOSE_PROFILES=agent` in the
+  env file.
+- The agent's credentials still come from the operator: `AGENT_ARANGO_PASSWORD`
+  (the run store) and `AGENT_AUDIT_KEY` (the audit digest). No default can
+  supply them, and the migration one-shot refuses an empty password.
+- The agent's SIZING now ships with the deployment: the run-budget knobs
+  (`AGENT_RUN_MAX_*`, `AGENT_TOOL_*`, `AGENT_VERDICT_JUDGE_TIMEOUT_MS`),
+  the backend's translation allowances (`AGENT_TRANSLATION_MAX_TOKENS`,
+  `AGENT_TRANSLATION_MAX_CALLS`), the runtime id (`AGENT_RUNTIME_ID`) and the
+  graph set (`AGENT_AUTHORIZED_GRAPHS`) carry reference values. A deployment
+  that sizes its own runs overrides them one knob at a time; an EMPTY value
+  is a refusal, not a budget (the reader is still fail-closed).
+
+**Manual step required** on Compose and Ansible: a deployment that runs the
+agent tier must set `AGENT_ARANGO_PASSWORD` and `AGENT_AUDIT_KEY`. On Ansible
+the agent tier is still parked by default (`agent_enabled: "0"` in
+`group_vars/all.yml` — the ansible flag also gates the compose profile, so a
+venue that wants the agentic path sets it to "1" and provides the two values).
+
+**What changes for a Kubernetes deployment**
+
+- The umbrella chart now installs the agent tier by default, together with the
+  retrieval service it reads. The render therefore needs the GPU block
+  configured — `opea.gpu.nodeHost` in external mode, or `opea.gpu.mode=in-cluster`
+  for an in-cluster model. The chart refuses to render without it, by name.
+- The agent's run store needs its Secret (`agent.store.secretName`, default
+  `agent-arango-secret`), the same way the other per-service ArangoDB
+  credentials are provisioned — the chart's migration hook reads it, and the
+  agent refuses to start without the store.
+- `agent.enabled=false` is REFUSED unless `opea.legacyQuery.enabled=true`:
+  the release would otherwise render a backend with no way to answer. The
+  legacy family is the temporary alternative, until the retirement's later
+  phase deletes it.
+- The tier's SIZING ships with the chart (`agent.server.env`,
+  `services.backend.env`, `agent.runtime.id`), the way the admission lane's
+  size already did. A deployment that sizes its own runs overrides them one
+  knob at a time.
+
+**Manual step required** on Kubernetes: an upgraded release needs the GPU
+node host configured (if it does not already serve one) and the agent-store
+Secret present. Both were already required by a deployment that switched the
+agent tier on; they are now required by the DEFAULT posture.
+
 ### A Kubernetes deployment upgrading the umbrella chart must add the `genieai-identity-assets` release
 
 The Keycloak login theme is no longer rendered by the `genieai-umbrella`

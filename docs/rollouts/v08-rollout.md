@@ -205,3 +205,46 @@ rationale in §1).
   is declined by the server's pre-receive hook (protected tag patterns) —
   recorded here as the one artifact that could not be removed; their
   registry-side `pending-*` tags age out under the registry cleanup policy.
+
+## 9. Re-read of the §6 rollback triggers against the no-legacy posture (2026-12-23)
+
+**Why this section exists.** ADR agentic-018 (R3) conditions the legacy
+retirement on "a written answer to each 'roll back per §4' trigger"
+(`docs/adr/agentic-018-agentic-platform-target.md:134-135`), and issue #3127
+lists that re-read as a Phase 0 precondition — it must happen BEFORE the
+legacy family is deleted. This section is that capture. It is APPENDED: the
+record is append-only evidence history and no earlier section is edited
+(`docs/rollouts/README.md:9-13`).
+
+**The premise.** Under the no-legacy posture the legacy family (chatqna,
+retriever, reranker, embedding, textgen) is gone, so §4's rollback target —
+`AGENT_ENABLED=0` landing on "the legacy path serves the very next request"
+(§1:12, §4:44-48) — no longer exists. The retirement slice therefore lands
+the render refusal "agent off, legacy retired" (ADR R3, :136-137): a
+deployment whose agent tier is OFF carries no answering path, and the chart
+refuses to render that posture.
+
+**What changes for each trigger.** The OBSERVABLE contract of three of the
+four triggers does not change; what changes is the REMEDY. §4's flag flip was
+a switch between two serving legs. With one leg there is nothing to switch
+TO, so the rollback lever becomes the RELEASE.
+
+| Trigger                                                                                     | Response under the no-legacy posture                                                                                                                                                              | Who            |
+| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| The agentic path answers unacceptably in production (wrong, ungrounded, degraded vs legacy) | **Remedy changed.** §4 is withdrawn as the remedy: the flag-off state is no longer a serving posture (the chart refuses it). The operator ROLLS BACK THE RELEASE that carries the regression, or restores the agent-service's configuration; until then the deployment keeps serving the agentic path and the on-call operator accepts a degraded answer over an outage. | the on-call operator |
+| The pair invariant (§7 pair validation) stops holding after a configuration change          | **Remedy changed, observable contract unchanged.** Restore the timeout/deadline pair (a configuration change); if the pair cannot be restored by configuration, roll back the RELEASE whose pair is broken. A flag flip is not a remedy — it is a refused posture. | the on-call operator |
+| Agent-service outage (5xx / unreachable)                                                    | **Observable contract unchanged, remedy changed.** The agentic branch still surfaces an honest error to the client and no silent legacy fallback exists by contract. What is withdrawn is "roll back per §4 until the service recovers": there is no second leg to roll back to. The response is to RESTORE THE AGENT-SERVICE (or roll back the release). | the on-call operator |
+| Any incident where attribution of a long run matters (CM-3)                                 | **Observable contract unchanged, remedy changed.** The pair rule still keeps long runs surfacing as the agent's own honest `budget_exhausted`/`run_error`, never a BFF timeout — a BFF timeout is still a broken pair. The remedy is the same as row 2: restore the pair, or roll back the release. | the on-call operator |
+
+**What is withdrawn.** §3 (activation) and §4 (rollback procedure) as
+OPERATIONAL levers for a deployment under the no-legacy posture. §4's
+`kubectl set env deploy/<backend> AGENT_ENABLED=0` now produces a deployment
+with NO answering path — and, on the chart, a posture the render refuses. The
+rollback lever becomes the RELEASE.
+
+**Status of this capture.** This is the forward-looking answer, written
+BEFORE the deletion, exactly as the Phase 0 precondition requires. ADR R3
+:137 requires the verdict to be "re-rendered on the code that stays": the
+retirement's own sweep re-reads this table against the post-deletion tree and
+either confirms it or amends it. Until that happens, this section is a PLAN,
+not a verified posture.

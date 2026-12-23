@@ -21,16 +21,21 @@ still says "0" (the BFF answers with the legacy leg while the agent sits
 idle) — or the reverse, a backend that routes to an agent service nobody
 renders — would pass every other check in the pipeline.
 
-This script asserts the contract on the two renders that carry it:
+This script asserts the contract on the renders that carry it:
 
-  base render (the tier off)  -> no agent workload, and the backend's
-                                  AGENT_ENABLED row reads "0"
-  agent render (the tier on)   -> the Deployment, the Service, the
-                                  tool-catalog ConfigMap and its mount,
-                                  and the backend's AGENT_ENABLED row
-                                  reads "1" with the agent's address
+  every render it is given  -> the Deployment, the Service, the
+                               tool-catalog ConfigMap and its mount, the
+                               run-store migration Job, and the backend's
+                               AGENT_ENABLED row reads "1" with the
+                               agent's address
 
-Usage: scripts/ci/chart-agent-tier-check.py <tier-off-render.yaml> <tier-on-render.yaml>
+The tier is the DEFAULT answering path (#3127 Phase 1), so every render
+carries it. The opposite posture - the agent tier OFF - is no longer a
+render at all: the chart refuses it ("agent off, legacy retired",
+templates/services/backend.yaml), and that refusal is asserted by the
+render-guard suite (scripts/ci/render-guards-check.sh), not here.
+
+Usage: scripts/ci/chart-agent-tier-check.py <render.yaml> [<render.yaml> ...]
 """
 
 import sys
@@ -141,33 +146,6 @@ def service_ports(service):
     return out
 
 
-def check_tier_off(docs, failures):
-    """The tier is off: the chart renders no agent workload at all."""
-    if AGENT_COMPONENT in workloads(docs):
-        failures.append(
-            f"the agent tier is off, but the chart still renders an {AGENT_COMPONENT} Deployment"
-        )
-    if AGENT_SERVICE in services(docs):
-        failures.append(
-            f"the agent tier is off, but the chart still renders the {AGENT_SERVICE} Service"
-        )
-    if AGENT_CATALOG in configmaps(docs):
-        failures.append(
-            f"the agent tier is off, but the chart still renders the {AGENT_CATALOG} ConfigMap"
-        )
-    if any(name.endswith(AGENT_RUN_STORE_JOB) for name in jobs(docs)):
-        failures.append(
-            "the agent tier is off, but the chart still renders the agent-run-store-migrations Job"
-        )
-    flag = backend_env(docs, "AGENT_ENABLED")
-    if flag != "0":
-        failures.append(
-            f"the agent tier is off, but the backend's AGENT_ENABLED row reads {flag!r} "
-            "(it must read '0' — a backend that routes to an agent nobody renders is the "
-            "half-activated deployment the flag exists to prevent)"
-        )
-
-
 def check_tier_on(docs, failures):
     """The tier is on: the whole agentic deployment is rendered."""
     agent = workloads(docs).get(AGENT_COMPONENT)
@@ -274,15 +252,13 @@ def check_tier_on(docs, failures):
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
-    off_docs = load(argv[1])
-    on_docs = load(argv[2])
 
     failures = []
-    check_tier_off(off_docs, failures)
-    check_tier_on(on_docs, failures)
+    for path in argv[1:]:
+        check_tier_on(load(path), failures)
     if failures:
         for failure in failures:
             print(f"  {failure}")

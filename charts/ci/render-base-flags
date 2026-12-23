@@ -34,3 +34,5 @@
 --set data.keycloak.clientSecrets.proxyClient=lint-dummy
 --set data.keycloak.clientSecrets.dataprep=lint-dummy
 --set data.keycloak.clientSecrets.grafana=lint-dummy
+--set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+--set opea.gpu.allowedCIDRs={203.0.113.0/24}

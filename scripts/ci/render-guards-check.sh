@@ -620,7 +620,7 @@ expect_fail "an environment variable with no value" \
 #     regression that inverted or deleted the condition shipped green.
 expect_fail "the external GPU mode without a node host" \
   "opea.gpu.mode=external requires opea.gpu.nodeHost" \
-  $(valid_flags) --set opea.enabled=true
+  $(valid_flags_except 'gpu.nodeHost') --set opea.enabled=true
 
 # 12. The GPU mode is a two-value switch.
 expect_fail "an unknown opea.gpu.mode" \
@@ -748,7 +748,8 @@ expect_fail "the OPEA tier with no dependency-graph entry" \
 expect_fail "Grafana with no storage component" \
   "observability.grafana.enabled=true requires at least one storage component" \
   $(valid_flags) --set observability.grafana.enabled=true \
-  --set observability.logs.enabled=false
+  --set observability.logs.enabled=false --set agent.enabled=false \
+  --set opea.legacyQuery.enabled=true
 
 # 27. A convergence row with an EMPTY value: the row is the operator's
 #     own, and an empty envVar renders an env entry the API server
@@ -878,7 +879,8 @@ expect_render_contains \
 expect_render_lacks \
   "no vllm assertion without a consumer (backend off)" \
   "vllm-api-key" \
-  $(valid_flags) --set services.backend.enabled=false --set services.backend.translation.endpoint=https://gpu.guard.example.org:444/v1
+  $(valid_flags) --set services.backend.enabled=false --set services.backend.translation.endpoint=https://gpu.guard.example.org:444/v1 \
+  --set agent.enabled=false
 
 # 33d. The legacy-only posture (#2385): the family gate ON with the tier
 #      OFF — the family's chatqna/embedding/retriever/reranker render and
@@ -1201,7 +1203,7 @@ expect_render_contains "the agent tier's PDB reads the replica arithmetic" \
 #      agent's guard.
 expect_fail "the agent's GPU peer that cannot be named" \
   "cannot be named as a CIDR" \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.guard.example.org:444 \
+  $(valid_flags_except 'allowedCIDRs') --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.guard.example.org:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v allowedCIDRs)
 
 expect_fail "the agent tier pinned below the two-replica floor" \
@@ -1222,13 +1224,11 @@ expect_fail "the agent tier pinned below the two-replica floor" \
 #      guard reads the operator's rows and names ONLY the missing one.
 expect_fail "the agent tier without its mandatory knobs" \
   "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -E 'backend.env.AGENT_TRANSLATION|agent.runtime.id')
+  $(valid_flags) --set agent.server.env=null
 
 expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
   "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'env\.AGENT_AUTHORIZED_GRAPHS=')
+  $(valid_flags) --set agent.server.env.AGENT_AUTHORIZED_GRAPHS=""
 
 #     The same render carries the test-pod half (#2393): agent.enabled
 #     mounts vllm-api-key through NON-optional secretKeyRefs while the
@@ -1251,8 +1251,7 @@ expect_render_contains_all "the agent tier with its complete knob set renders an
 #      silently replace the row the value renders).
 expect_fail "the agent tier without a runtime" \
   "agent.runtime.id is required when the agent tier is served" \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id')
+  $(valid_flags) --set agent.runtime.id=""
 
 expect_fail "the agent tier with a dissonant runtime pair" \
   "agent.runtime names a dissonant pair" \
@@ -1308,14 +1307,12 @@ expect_ok "the agent tier with a variant runtime pair renders" \
 #      of eleven would name only the missing one — here, one of two.
 expect_fail "the agent tier without the backend translation knobs" \
   "agentic translation knobs are not set (services.backend.env): AGENT_TRANSLATION_MAX_TOKENS, AGENT_TRANSLATION_MAX_CALLS." \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'backend.env.AGENT_TRANSLATION')
+  $(valid_flags) --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS="" \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=""
 
 expect_fail "the agent tier with one backend translation knob names only the missing one" \
   "agentic translation knobs are not set (services.backend.env): AGENT_TRANSLATION_MAX_CALLS." \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'backend.env.AGENT_TRANSLATION') \
-  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000
+  $(valid_flags) --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=""
 
 # 34c. The web-search sub-tier (issue #2349) is the AGENT tier's: the
 #      adapter is fail-closed (the query passes the pii-service, only the
@@ -1327,7 +1324,18 @@ expect_fail "the agent tier with one backend translation knob names only the mis
 #      the tier's own guards exist to prevent. The render refuses BY NAME.
 expect_fail "the web-search tier without the agent tier" \
   "agent.webSearch.enabled is true but agent.enabled is not" \
-  $(valid_flags) --set agent.webSearch.enabled=true
+  $(valid_flags) --set agent.webSearch.enabled=true --set agent.enabled=false \
+  --set opea.legacyQuery.enabled=true
+
+# 34c-bis. The ANSWERING-PATH refusal (#3127 Phase 1, ADR agentic-018 R3):
+#      the legacy family is retired, so a deployment that switches the
+#      agent tier off has NO answering path at all - the chart would ship
+#      that posture GREEN (the defect the ADR names: "today an agent off
+#      with no legacy renders green with no chat path"). The render
+#      refuses it instead.
+expect_fail "the agent tier off with the legacy family retired" \
+  "agent off, legacy retired" \
+  $(valid_flags) --set agent.enabled=false
 
 # 34d. The sub-tier ON renders the whole delivery TOGETHER (the issue's
 #      "never a half-wired declaration"): the searxng workload, the
@@ -1562,7 +1570,8 @@ expect_doc_contains_all "the OKF pillar without the agent admits no agent-to-pii
   "NetworkPolicy:pii-service" \
   "0:genieai.io/component: agent-service" \
   -- \
-  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  $(valid_flags) --set okf.enabled=true --set agent.enabled=false \
+  --set opea.legacyQuery.enabled=true
 
 # 38c. The ragas sidecar's credential-scoping anchor (#2771): VLLM_ENDPOINT
 #      is what the #1209 rule compares the judge base against. A deleted row

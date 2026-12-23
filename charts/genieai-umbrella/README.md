@@ -356,7 +356,7 @@ the current source of truth.
 | Data | `data.postgres`, `data.arangodb`, `data.keycloak` | Data-layer CRs + Keycloak convergence |
 | Services | `services.<backend\|frontend\|documentRepository\|clamav\|redisCache>` | Stateless-tier per-service config |
 | OPEA | `opea.enabled`, `opea.gpu`, `opea.<orchestrator>`, `opea.models.<llm\|reranker>.modelId`, `opea.models.cache` | AI/ML tier |
-| Agent | `agent.enabled`, `agent.laneSlots`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Dark by default; ONE switch (`agent.enabled`) decides both the workload and the backend's routing row. `laneSlots` sizes the admission lane (default 1) |
+| Agent | `agent.enabled`, `agent.laneSlots`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). ON by default (it is the default answering path); ONE switch (`agent.enabled`) decides both the workload and the backend's routing row. `laneSlots` sizes the admission lane (default 1) |
 | Dependency graph | `dependencyGraph.services`, `dependencyGraph.data` | Read by the dep-check hook |
 
 Top-level `namespace` must equal the release namespace (`-n`) — the chart
@@ -491,9 +491,12 @@ half-activated deployment the decision exists to prevent, and
 `scripts/ci/chart-agent-tier-check.py` fails the pipeline when the two
 halves disagree.
 
-Dark by default, the same posture the OKF tier ships and the same posture
-the Compose file ships (`AGENT_ENABLED=0`). With the tier on, the chart
-renders:
+ON by default: the agentic path is the default answering path (#3127
+Phase 1, ADR agentic-018 R3) and the legacy family is being retired, so a
+deployment whose agent tier is off carries NO answering path - the chart
+REFUSES that posture ("agent off, legacy retired",
+`templates/services/backend.yaml`). The Compose file ships the same posture
+(`AGENT_ENABLED=1`). With the tier on, the chart renders:
 
 - the agent-service Deployment (single replica - its admission lane is a
   flock slot pool inside the container, so a second replica would double
@@ -512,7 +515,16 @@ The tier needs the GPU block configured: the model endpoints are derived
 from `opea.gpu`, and the render fails BY NAME when the block is not
 (`opea.gpu.nodeHost` in external mode, `opea.gpu.mode=in-cluster` for an
 in-cluster model). An agent tier with no reachable model is exactly the
-deployment that must not come up half-configured.
+deployment that must not come up half-configured. Since the tier is the
+default, EVERY install now needs the GPU block configured.
+
+The tier's SIZING is shipped with the chart: the run-budget knobs
+(`agent.server.env`), the backend's translation allowances
+(`services.backend.env`) and the runtime id (`agent.runtime.id`) carry
+reference values, because the deployment configuration is where the size
+lives and the code never invents a number. A deployment that sizes its own
+runs overrides them one knob at a time; an EMPTY value is a refusal, not a
+budget.
 
 **The tool catalog names an MCP upstream the chart does not ship.**
 `configs/agent/tool-catalog.json` carries five tools; three of them are

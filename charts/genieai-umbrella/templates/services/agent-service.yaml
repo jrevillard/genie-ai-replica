@@ -195,8 +195,10 @@
   comma-separated graph set the probe leg reads) is NOT one of them: it
   is DERIVED from the retriever's corpus graph - the same source as
   ARANGO_GRAPH_NAME - so the declared corpus cannot name a graph the
-  deployment does not serve, and the operator's own row still wins (a
-  deployment that serves several graphs names them itself). Compose
+  deployment does not serve (the corpus the legacy lane reads), and the
+  operator's own row still wins (a deployment that serves several graphs
+  names them itself; the OKF repositories are named per caller by the
+  pillar's own authority and never belong in this row). Compose
   derives it from ARANGO_GRAPH_NAME and the Ansible path from
   arango_graph_name: the three surfaces agree on where the declared
   corpus comes from, and none of them can drift from its own corpus. */ -}}

@@ -7219,7 +7219,16 @@ chart:parity:
     # "GAP agent-service.AGENT_RUN_MAX_STEPS"), which it did not before.
     # The measurement moved with the change: the render measures 459.
     # Re-measured on the render, not derived.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=459
+    # 459 → 460 (#3127 Phase 1, the fix round): the deployment's DECLARED
+    # CORPUS (AGENT_AUTHORIZED_GRAPHS) left the mayDiffer allowlist. The
+    # waiver claimed the parity resolver cannot model Compose's nested
+    # default (${AGENT_AUTHORIZED_GRAPHS:-${ARANGO_GRAPH_NAME:-GRAPH}}) — it
+    # can, and resolves it to 'GRAPH' — and the chart derives the same
+    # value from the retriever's corpus graph, so the two compare EQUAL and
+    # the comparison is worth making: a drift between the two surfaces'
+    # corpus names is now caught instead of waived. Re-measured on the
+    # render (460 compared, 0 gaps), not derived.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=460
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

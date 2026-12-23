@@ -1650,7 +1650,7 @@ agent:
     # opea-style env override map — rows here win over the template's
     # derived rows of the same name.
     #
-    # The run-budget SIZING (#3127 Phase 1). These eleven knobs are the
+    # The run-budget SIZING (#3127 Phase 1). These ten knobs are the
     # ones the run surface reads FAIL-CLOSED: the CODE never invents a
     # number (a run against a deployment missing one is answered 503
     # naming every missing knob), but the DEPLOYMENT configuration

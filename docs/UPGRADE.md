@@ -59,7 +59,8 @@ the agent tier is still parked by default (`agent_enabled: "0"` in
 venue that wants the agentic path sets it to "1" and provides the two
 credentials). The SIZING ships on the Ansible surface too (the same reference
 budget the Compose block and the chart carry), so a venue that switches the
-tier on needs the two credentials, not eleven knobs.
+tier on needs the two credentials and no sizing knobs — the reference
+budget ships with the deployment.
 
 **Ansible has no refusal.** The chart's "agent off, legacy retired" guard is
 a RENDER guard, and Ansible renders nothing: an Ansible venue that parks the

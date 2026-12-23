@@ -2297,7 +2297,7 @@ services:
       - genieai_network
     deploy:
       # The activation gate: the agentic stack's own flag (the
-      # agent-service pair) — 0 (the default) parks the mock, 1 runs it.
+      # agent-service pair) — 1 (the default) runs the mock, 0 parks it.
       # Consumption stays the URL knob's decision (above).
       replicas: ${AGENT_ENABLED:-1}
       placement:

@@ -796,6 +796,11 @@ services:
       # agent-disabled host renders, and paint a red task on every install.
       # The gate defaults to 1 (the agentic tier is the default answering
       # path, #3127 Phase 1); AGENT_ENABLED=0 parks the whole tier.
+      # So the one-shot runs WITH the tier, and it needs the operator's
+      # AGENT_ARANGO_PASSWORD (the credential the agent service itself
+      # authenticates with): an empty one fails the task and names the
+      # knob - the same loud refusal the agent service carries, not a
+      # silent green over an unprovisioned store.
       replicas: ${AGENT_ENABLED:-1}
       placement:
         constraints:
@@ -998,8 +1003,16 @@ services:
       # budget that works without an edit): the values the live venue runs
       # with, sized from the leg's own reference values. Re-size from a
       # measured long answer per docs/agent-budget-deadline-pairs.md.
-      - AGENT_TRANSLATION_MAX_TOKENS=${AGENT_TRANSLATION_MAX_TOKENS:-10000}
-      - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-10}
+      # The allowance is the TURN's budget, not the translation's alone:
+      # the run's own usage is spent from it (the residual contract
+      # subtracts the run's terminal usage record), so it covers the run's
+      # cap AND the translation's pass - the reference is that sum (the
+      # run cap 30000 tokens / 12 calls, plus the translation pass 10000
+      # tokens over 10 calls). An allowance below the run's own usage
+      # leaves the translation nothing to spend (the answer silently stays
+      # English).
+      - AGENT_TRANSLATION_MAX_TOKENS=${AGENT_TRANSLATION_MAX_TOKENS:-40000}
+      - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-22}
       # OPEA runtime patches for remote GPU node (SSL bypass)
       - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
       # GPU node API key for Authorization: Bearer (translation, vLLM calls)

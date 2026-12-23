@@ -4,17 +4,17 @@
   "variables": [
     {
       "name": "AGENT_TRANSLATION_MAX_CALLS",
-      "default": "",
+      "default": "22",
       "consumers": ["backend"],
       "waived": true,
-      "waiver": "BFF-owned: the translation relay's call budget on the agent path; the agent service does not read it."
+      "waiver": "BFF-owned: the translation relay's call budget on the agent path; the agent service does not read it. The default is the deployed reference (the turn's budget: the run cap plus the translation pass)."
     },
     {
       "name": "AGENT_TRANSLATION_MAX_TOKENS",
-      "default": "",
+      "default": "40000",
       "consumers": ["backend"],
       "waived": true,
-      "waiver": "BFF-owned: the translation relay's answer budget on the agent path; the agent service does not read it."
+      "waiver": "BFF-owned: the translation relay's answer budget on the agent path; the agent service does not read it. The default is the deployed reference (the turn's budget: the run cap plus the translation pass)."
     },
     {
       "name": "CHATQNA_TYPE",

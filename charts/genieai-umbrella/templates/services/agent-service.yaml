@@ -177,7 +177,7 @@
 {{- if not $pairAgrees -}}
 {{- fail (printf "agent.runtime names a dissonant pair: the id %q and the image suffix %q are two different runtimes (the suffix is the id, prefixed; the empty suffix pulls the BASE image, which serves %q). One deployment serves one runtime — set both to the pair that matches the image it pulls." $runtimeId $runtimeSuffix $baseRuntimeId) -}}
 {{- end -}}
-{{- if and (hasKey $operatorRows "AGENT_RUNTIME_ID") (ne (trim (index $operatorRows "AGENT_RUNTIME_ID" | default "")) $runtimeId) -}}
+{{- if and (hasKey $operatorRows "AGENT_RUNTIME_ID") (ne (trim (index $operatorRows "AGENT_RUNTIME_ID" | default "" | toString)) $runtimeId) -}}
 {{- fail (printf "agent.server.env sets AGENT_RUNTIME_ID=%q while agent.runtime.id names %q: the operator's row wins the merge, so the pod would serve a runtime the value does not name. Drop the row — the chart renders it from the value." (index $operatorRows "AGENT_RUNTIME_ID" | toString) $runtimeId) -}}
 {{- end -}}
 {{- /* The tier's mandatory knobs, enforced at render (issue #2348):
@@ -216,19 +216,29 @@
 -}}
 {{- $missingKnobs := list -}}
 {{- range $_ := $mandatoryKnobs -}}
-{{- if eq (trim (index $operatorRows . | default "")) "" -}}
+{{- if eq (trim (index $operatorRows . | default "" | toString)) "" -}}
 {{- $missingKnobs = append $missingKnobs . -}}
 {{- end -}}
 {{- end -}}
 {{- if $missingKnobs -}}
 {{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $missingKnobs)) -}}
 {{- end -}}
+{{- /* The in-cluster GPU mode needs the OPEA tier's own model workloads:
+  the endpoints it renders point at in-cluster Services (vllm, tei,
+  tei-reranker, vllm-translation) that the OPEA tier creates - and with
+  opea.enabled=false it creates none, so the agent would be served an
+  endpoint nothing answers, with no render-time error. The EXTERNAL mode
+  needs no such thing (the node host is the deployment's own remote
+  endpoint), so the refusal is the in-cluster combination only. */ -}}
+{{- if and (eq true (index $agent "enabled")) (eq "in-cluster" (index (index $opea "gpu" | default dict) "mode" | default "" | toString)) (not (eq true (index $opea "enabled"))) -}}
+{{- fail "agent.enabled is true with opea.gpu.mode=in-cluster and opea.enabled=false: the agent's model endpoints point at in-cluster Services (vllm, tei, tei-reranker, vllm-translation) that the OPEA tier renders - and it is off. Turn the OPEA tier on (opea.enabled=true), or use the external mode and name the node host (opea.gpu.nodeHost), which serves the same models from outside the cluster." -}}
+{{- end -}}
 {{- /* The declared corpus may not be EMPTIED. The chart derives it (the
   retriever's corpus graph), but an operator's row wins the merge — so an
   empty operator row would blank the declared corpus and push the refusal
   to run time (every run answers 503 naming it). The other knobs refuse
   at render; this one does too. */ -}}
-{{- if and (hasKey $operatorRows "AGENT_AUTHORIZED_GRAPHS") (eq (trim (index $operatorRows "AGENT_AUTHORIZED_GRAPHS" | default "")) "") -}}
+{{- if and (hasKey $operatorRows "AGENT_AUTHORIZED_GRAPHS") (eq (trim (index $operatorRows "AGENT_AUTHORIZED_GRAPHS" | default "" | toString)) "") -}}
 {{- fail "agent.server.env sets AGENT_AUTHORIZED_GRAPHS to an empty value: the deployment's DECLARED corpus cannot be empty (an empty corpus declares no graph, and every run is refused naming it). Take the chart's derived corpus (the retriever's corpus graph) by REMOVING the row from agent.server.env - helm 4 refuses a null on the command line with its own message, so remove the key from the values file or the overlay - or name the graph(s) this deployment serves." -}}
 {{- end -}}
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:

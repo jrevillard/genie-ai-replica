@@ -1,2 +1,1 @@
 --set agent.runtime.id=custom-minimal-loop
---set opea.gpu.allowedCIDRs={203.0.113.0/24}

@@ -50,7 +50,12 @@ temporary.
   `AGENT_TRANSLATION_MAX_CALLS`) and the runtime id (`AGENT_RUNTIME_ID`)
   carry reference values. A deployment that sizes its own runs overrides
   them one knob at a time; an EMPTY value is a refusal, not a budget (the
-  reader is still fail-closed).
+  reader is still fail-closed). The translation allowances are the TURN's
+  budget — the run's own usage is spent from them — so the shipped
+  reference (40000 tokens / 22 calls) covers the run cap plus the
+  translation's pass; an allowance below the run's own usage would leave
+  the translation nothing to spend (the answer would silently stay
+  English).
 - The deployment's DECLARED CORPUS (`AGENT_AUTHORIZED_GRAPHS`) is not a
   sizing value and ships no one. Compose derives it from
   `ARANGO_GRAPH_NAME` (an empty value falls back to that default); the

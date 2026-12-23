@@ -75,8 +75,8 @@ spend; the residual translation plan's bound accounts recorded spend only.
 |---|---|
 | `AGENT_UPSTREAM_TIMEOUT_MS` | the BFF's upstream timeout on the agent leg. **Pair rule: `AGENT_UPSTREAM_TIMEOUT_MS >= deadline_ms + translation reserve + finalization reserve` (see the derivation).** |
 | `AGENT_VERDICT_JUDGE_TIMEOUT_MS` (story 2.6) | the grounding judge's hard bound — the one finalize-time call that can extend the agent phase past its wall clock, by at most its own timeout |
-| `AGENT_TRANSLATION_MAX_TOKENS` | the translation leg's token allowance: `{maxTokens}` the translation plans against after the run's usage record (story 2.10; REQUIRED, fail-closed — no numeric default) |
-| `AGENT_TRANSLATION_MAX_CALLS` | the translation leg's call allowance: `{maxCalls}` — the number of vLLM calls the leg may spend after the run (story 2.10; REQUIRED, fail-closed) |
+| `AGENT_TRANSLATION_MAX_TOKENS` | the translation leg's token allowance: `{maxTokens}` the translation plans against after the run's usage record (story 2.10; REQUIRED, fail-closed — the CODE guesses no number). The allowance is the TURN's budget: the run's own usage is spent from it, so it covers the run's cap AND the translation's pass |
+| `AGENT_TRANSLATION_MAX_CALLS` | the translation leg's call allowance: `{maxCalls}` — the number of vLLM calls the leg may spend after the run (story 2.10; REQUIRED, fail-closed — the CODE guesses no number). Same shape: the run's calls are spent from it |
 
 **Landed (story 2.4).** `AGENT_UPSTREAM_TIMEOUT_MS` ships with a `3600000`
 default (1 h; the legacy chatqna stream timeout `CHATQNA_STREAM_TIMEOUT`
@@ -228,7 +228,11 @@ consumes the residual contract on the agentic path:
 - **Fail-closed knobs.** `AGENT_TRANSLATION_MAX_TOKENS` and
   `AGENT_TRANSLATION_MAX_CALLS` are REQUIRED. A missing or unusable knob
   means translation cannot be bounded: skip, the knob named in an ERROR log
-  and in the accounting (`configError`). No numeric default anywhere.
+  and in the accounting (`configError`). No numeric default in the CODE —
+  the reader guesses nothing. The DEPLOYMENT surfaces (Compose, the chart,
+  Ansible) ship a reference allowance since #3127 Phase 1, because the
+  agentic path is the default answering path and a deployment that sizes
+  nothing must still answer.
 - **Residual discipline.** No call starts beyond the remaining deadline
   (per-call `timeoutMs` = the time left at call start); `max_tokens` rides
   the request at the remaining allowance; the caller's `AbortSignal`
@@ -244,12 +248,20 @@ consumes the residual contract on the agentic path:
   the allowance (`usage_unavailable` skips). `estimated: true` means at
   least one call of the pass was estimated: mixed served/estimated totals
   are flagged, not broken down.
-- **Sizing the two knobs.** `AGENT_TRANSLATION_MAX_TOKENS` ≈ one
-  full-answer translation of the longest expected answer (prompt +
-  translated text per core call, summed over the pass's cores, plus
-  margin); `AGENT_TRANSLATION_MAX_CALLS` ≈ that pass's core count (one
-  model call per text-leaf core, one pass per unit in streaming mode) —
-  sized from a measured long answer, never defaulted.
+- **Sizing the two knobs.** The allowance is the TURN's budget: the
+  residual contract subtracts the run's terminal usage record from it, so
+  it must cover the run's own spend AND the translation's pass.
+  `AGENT_TRANSLATION_MAX_TOKENS` ≈ the run's token cap + one full-answer
+  translation of the longest expected answer (prompt + translated text
+  per core call, summed over the pass's cores, plus margin);
+  `AGENT_TRANSLATION_MAX_CALLS` ≈ the run's call cap + that pass's core
+  count (one model call per text-leaf core, one pass per unit in
+  streaming mode) — sized from a measured long answer, never guessed by
+  the code. An allowance below the run's own spend leaves the
+  translation nothing to spend: the leg skips (`token_allowance_spent`
+  / `call_allowance_spent`) and the answer silently stays English. The
+  shipped reference is exactly that sum (the run cap 30000 tokens /
+  12 calls, plus the translation pass 10000 tokens over 10 calls).
 - **Skip is not failure.** The four frozen `SKIP_STATUSES` are the recorded
   skip reasons; `done.translationFailed` stays false on a skip and true
   only for attempted-and-failed translations. The V05

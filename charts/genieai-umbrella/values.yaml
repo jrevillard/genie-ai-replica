@@ -1019,11 +1019,19 @@ services:
       # skips answer translation and the answer stays English, with an
       # ERROR line in the log as the only signal. The render refuses a
       # tier-on deployment that has not set them, so the chart ships a
-      # REFERENCE allowance (the values the live venue runs with, sized
-      # from the leg's own reference values). Re-size from a measured
-      # long answer per docs/agent-budget-deadline-pairs.md.
-      AGENT_TRANSLATION_MAX_TOKENS: "10000"
-      AGENT_TRANSLATION_MAX_CALLS: "10"
+      # REFERENCE allowance.
+      # The allowance is the TURN's budget, not the translation's alone:
+      # the run's own usage is spent from it (the residual contract
+      # subtracts the run's terminal usage record), so it covers the
+      # run's cap AND the translation's pass. The shipped reference is
+      # that sum — the run cap (30000 tokens / 12 calls) plus the
+      # translation pass (the leg's own reference values: 10000 tokens
+      # over 10 calls). An allowance below the run's own usage leaves
+      # the translation nothing to spend (the answer silently stays
+      # English). Re-size from a measured long answer per
+      # docs/agent-budget-deadline-pairs.md.
+      AGENT_TRANSLATION_MAX_TOKENS: "40000"
+      AGENT_TRANSLATION_MAX_CALLS: "22"
     secrets:
       # KEYCLOAK_PROXY_CLIENT_SECRET for the genie-proxy-client service
       # account (the realm's admin-API proxy). The value reaches the

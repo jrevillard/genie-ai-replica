@@ -1,8 +1,8 @@
-// One sidecar client, two consumers (ragas-suite-service +, since #2322,
+// One sidecar client, two consumers (the ragas suite domain service +, since #2322,
 // head-suite-service's suite xlsx legs): the relative-path egress guard, the
 // typed RAGAS_UNAVAILABLE mapping, and the deployment-config base live HERE
 // so a second xlsx consumer cannot fork the contract. Extracted verbatim
-// from ragas-suite-service.js — behavior-preserving (the SSRF-guard pin in
+// from the pre-dissolution suite service — behavior-preserving (the SSRF-guard pin in
 // ragas-suite-service.test.js and the surrounding comment history stay true).
 
 // ---------- config ---------------------------------------------------------

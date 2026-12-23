@@ -144,20 +144,6 @@ spec:
       ports:
         - protocol: TCP
           port: 8888
-  {{- if eq true (index (.Values.okf | default dict) "enabled") }}
-  # The OKF server's RAGAS answer path (OKF_RAGAS_SERVE_URL defaults to
-  # http://chatqna:8888/v1/chatqna): the eval pipeline asks chatqna the
-  # same questions a user would. Peer half of the tier's own egress
-  # rule — one without the other passes every render gate and silently
-  # drops the traffic.
-    - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: okf-server
-      ports:
-        - protocol: TCP
-          port: 8888
-  {{- end }}
   {{- if $obsMetrics.enabled }}
   # vm-operator scrape peer — PRE-WIRED, INERT TODAY: the chart's
   # VMServiceScrape CRs match nothing on purpose (VMSingle carries no
@@ -436,6 +422,20 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    {{- if eq true (index (.Values.okf | default dict) "enabled") }}
+    # The drain's status callbacks: the dataprep worker PATCHes each
+    # concept's ingest status back to the okf-server (OKF_SERVER_URL).
+    # Peer half of the okf-server policy's ingress row - one without the
+    # other passes every render gate and silently drops the traffic, and
+    # the drain then stalls reporting (every status PATCH times out).
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: okf-server
+      ports:
+        - protocol: TCP
+          port: 3002
+    {{- end }}
     # ArangoDB (ARANGO_URL). Port-scoped ipBlock.
     - to:
         - ipBlock:
@@ -1020,10 +1020,11 @@ spec:
         - protocol: TCP
           port: 53
     # ArangoDB (concept store), the dataprep ingest endpoint, the RAGAS
-    # sidecar, the chatqna serve path, the Keycloak token call (the
-    # operator-managed pod labels are outside the genieai.io/component
-    # convention — same port-scoped ipBlock the orchestrators carry),
-    # and the OTLP exporter.
+    # sidecar, the Keycloak token call (the operator-managed pod labels are
+    # outside the genieai.io/component convention — same port-scoped ipBlock
+    # the orchestrators carry), and the OTLP exporter. The agent run API's
+    # serve path carries its own row below (the peer pair with the agent
+    # tier's policy).
     - to:
         - podSelector:
             matchLabels:
@@ -1051,13 +1052,20 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    # The agent run API (OKF_RAGAS_SERVE_URL, ADR agentic-018 step 12):
+    # the Lab's serve leg POSTs each question to POST /v1/runs — the same
+    # endpoint the citizen's question takes. Peer half of the agent
+    # policy's okf-server ingress row; one without the other passes every
+    # render gate and silently drops the traffic.
+    {{- if eq true (index (.Values.agent | default dict) "enabled") }}
     - to:
         - podSelector:
             matchLabels:
-              genieai.io/component: chatqna
+              genieai.io/component: agent-service
       ports:
         - protocol: TCP
-          port: 8888
+          port: 8010
+    {{- end }}
     # The document repository (DOCUMENT_REPOSITORY_URL, app default
     # http://document-repository:3001): the ingest worker POSTs bundles
     # to its /api/files/ingest-bundle endpoint and the backing-file

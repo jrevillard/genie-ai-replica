@@ -55,7 +55,7 @@
 // not in the corpus cannot be answered by the system it is measuring.
 //
 // Pure data, no judgement: this service returns FACTS. Turning facts into
-// a stage and a recommendation is ragas-suite-service's matrix, which
+// a stage and a recommendation is the ragas suite service's matrix, which
 // stays synchronous and side-effect free.
 // Leaf wave L11 (#2711): the ladder leaves services/ as a pure domain
 // factory. The tei-embed wire and the logger inject at first touch

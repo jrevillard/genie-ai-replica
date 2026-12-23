@@ -697,6 +697,19 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $port }}
+    {{- if eq true (index (.Values.okf | default dict) "enabled") }}
+    # The Testing Lab's serve leg (OKF_RAGAS_SERVE_URL, ADR agentic-018
+    # step 12): okf-server POSTs each benchmark question to the run API.
+    # Peer half of the okf-server policy's egress row - one without the
+    # other passes every render gate and silently drops the traffic.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: okf-server
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+    {{- end }}
   egress:
     # DNS resolution to kube-system.
     - to:

@@ -3035,7 +3035,7 @@ function createRepositoryController({
     })
   );
   // ---------- Story 8-6 — RAGAS benchmark suites (ADR-okf-043) --------------
-  // Thin wrappers over ragas-suite-service, mirroring the head-suite shapes:
+  // Thin wrappers over the ragas suite domain service (src/domain/ragas/suite),
   // 202+poll for the three async jobs (generate / run / explain), 200 JSON
   // for reads, xlsx bytes for the interchange routes. Sidecar absence maps
   // to 503 RAGAS_UNAVAILABLE (the service owns that mapping).

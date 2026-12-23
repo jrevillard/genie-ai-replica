@@ -118,7 +118,10 @@ The agent tier is the **default answering path** (the legacy chatqna relay is
 retired from the default posture). Its knobs ship as deployment
 configuration: the code invents no number, and a run against a deployment
 that has not sized its own runs is answered 503 naming the missing knob. An
-EMPTY value stays empty — it is a refusal, not a budget.
+EMPTY value is not a budget: the reader refuses it, and the CHART refuses an
+emptied row at render — but the Compose and Ansible surfaces SUBSTITUTE the
+reference for an unset or emptied value (`${VAR:-reference}`), so a knob
+emptied there runs the reference instead of being refused.
 
 ### The tier's posture and credentials
 
@@ -128,7 +131,7 @@ EMPTY value stays empty — it is a refusal, not a budget.
 | `AGENT_SERVICE_URL` | `http://agent-service:8010` | backend | The BFF's routing target on the agentic branch. |
 | `AGENT_ARANGO_PASSWORD` | _(no default — must be set)_ | agent-service, the run-store one-shot | The agent run store's own ArangoDB credential (least privilege: the store write, no foreign grants). The provisioning one-shot creates the `agent-service` user with it; an empty value fails the one-shot by name. |
 | `AGENT_AUDIT_KEY` | _(no default — must be set)_ | agent-service | The run store's integrity key (ADR-018 R9): the audit rows' digest, the row MAC, the MAC'd call count and the approval rows' at-rest encryption key from it. A run whose evidence cannot be keyed is refused (503 naming the knob). |
-| `AGENT_RUNTIME_ID` | `custom-minimal-loop` | agent-service | The runtime the service serves — it must match the IMAGE the deployment pulls (the base image serves the reference loop; a variant build serves its harness). An EMPTY value still refuses: the service resolves the runtime at startup and its readiness answer is a 503 naming the refusal until it resolves. |
+| `AGENT_RUNTIME_ID` | `custom-minimal-loop` | agent-service | The runtime the service serves — it must match the IMAGE the deployment pulls (the base image serves the reference loop; a variant build serves its harness). The service resolves the runtime at startup and its readiness answer is a 503 naming the refusal until it resolves — but only the CHART can deliver an empty value to it (it refuses an emptied row at render): Compose and Ansible substitute the reference for an unset or emptied value. |
 | `AGENT_RETRIEVAL_SERVICE_URL` | _(empty — the run surface refuses)_ | agent-service | The retrieval service the corpus reads go behind (the service holds the corpus credential; the agent holds only its own store's). Unset = the run surface refuses (503 naming the knob). |
 | `AGENT_RETRIEVAL_TIMEOUT_SECONDS` | `120` | agent-service | The retrieval client's per-call HTTP bound (the operation budget still bounds the whole run). |
 | `AGENT_AUTHORIZED_GRAPHS` | the deployment's corpus graph (`ARANGO_GRAPH_NAME` on Compose, the retriever's corpus graph — else the dataprep's — on the chart) | agent-service | The DECLARED corpus (ADR agentic-017 P5): the graphs that carry no per-user rights. The operator's own row wins; an emptied row is refused at render. |

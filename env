@@ -1590,9 +1590,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #
 # The runtime the agent service serves (AGENT_RUNTIME_ID) — the deployment
 # MUST name it, but a default now ships: the BASE image's runtime, below.
-# An empty value still refuses the deployment (the service resolves the
-# runtime at startup and its readiness answer is a 503 naming the refusal
-# until it resolves) instead of serving the base loop in silence. The
+# This surface substitutes the reference for an unset OR an emptied value
+# (the compose block's `${VAR:-reference}`), so the service never sees an
+# empty runtime here; the refusal it answers with (the service resolves
+# the runtime at startup and its readiness answer is a 503 naming the
+# refusal until it resolves) belongs to the CHART, which refuses an
+# emptied row at render. The
 # values are the code's registry:
 #   custom-minimal-loop — the reference loop (the base image's runtime)
 #   pydantic-ai        — the pydantic-ai harness (the pydantic-ai build)

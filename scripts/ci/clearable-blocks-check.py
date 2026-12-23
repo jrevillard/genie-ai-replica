@@ -235,8 +235,10 @@ def off_posture_flag(values, block):
     switch = node.get("enabled")
     if isinstance(switch, bool):
         return f"--set={block}.enabled=false"
-    if isinstance(switch, str) and switch.strip().lower() in ("true", "false"):
-        return f"--set-string={block}.enabled=false"
+    # A STRING switch has no spelling to pass: the schema types every
+    # `enabled` leaf as boolean, and helm refuses the quoted spelling
+    # outright ("got string, want boolean") — so the flag would ask for a
+    # render that never happens.
     return None
 
 

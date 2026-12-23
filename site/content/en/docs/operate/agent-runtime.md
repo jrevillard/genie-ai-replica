@@ -27,6 +27,9 @@ resolves the runtime at startup and its readiness answer is a 503 naming
 the refusal until it resolves). A deployment that pulls a VARIANT image
 names the runtime that image serves, and the two halves of the pair move
 together (the chart's `agent.runtime.id` and `agent.runtime.imageTagSuffix`).
+An **explicitly empty** value reaches the service only where a surface
+DELIVERS it: the chart refuses an emptied row at render, while Compose and
+Ansible substitute the reference for an unset or emptied value.
 
 | Runtime id | What it is | Ships in |
 |---|---|---|

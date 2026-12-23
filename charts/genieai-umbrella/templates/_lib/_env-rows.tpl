@@ -203,6 +203,38 @@ Usage: {{ include "genieai-umbrella.convergenceEnvSecretRows" .Values.data.keycl
 {{- join "\n" $out -}}
 {{- end -}}
 
+{{/*
+genieai-umbrella.envKnobProblems — the REQUIRED knobs an operator's map does
+not carry a usable value for.
+
+Signature:
+  {{ include "genieai-umbrella.envKnobProblems" (dict "map" <map> "knobs" (list "<name>")) }}
+
+Returns {"missing": [<name>...], "invalid": ["<name>=<value>"...]}: the
+names with NO value (empty or absent) and the names whose value is not a
+positive number. ONE home for the check: the agent tier's ten budget knobs
+and the backend's two translation allowances are the same class (a
+fail-closed reader that needs a positive number), and two copies of the
+loop had already drifted - one checked the shape, the other only the
+emptiness.
+*/}}
+{{- define "genieai-umbrella.envKnobProblems" -}}
+{{- $map := .map | default dict -}}
+{{- $missing := list -}}
+{{- $invalid := list -}}
+{{- range $_ := (.knobs | default list) -}}
+{{- $value := trim (index $map . | default "" | toString) -}}
+{{- if eq $value "" -}}
+{{- $missing = append $missing . -}}
+{{- else if not (regexMatch "^[0-9]+(\\.[0-9]+)?$" $value) -}}
+{{- $invalid = append $invalid (printf "%s=%s" . $value) -}}
+{{- else if le (float64 $value) (float64 0) -}}
+{{- $invalid = append $invalid (printf "%s=%s" . $value) -}}
+{{- end -}}
+{{- end -}}
+{{- dict "missing" $missing "invalid" $invalid | toJson -}}
+{{- end -}}
+
 {{- define "genieai-umbrella.envRowsDedupe" -}}
 {{- /* Input: a JSON ARRAY of env rows. Output: the same rows with ONE
 entry per `name` — the LAST row for a name wins, emitted at the first

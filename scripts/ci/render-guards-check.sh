@@ -1203,8 +1203,7 @@ expect_route_match "the OpenAPI document is routed to the backend" \
 #     every document tool call at runtime with a connection error.
 expect_fail "the agent tier without its document repository" \
   "the agent's port assembly requires the document repository" \
-  $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
+  $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false
 
 # 34. The tier's HA posture (ADR-018 R1): the admission lane is a
 #     store-backed GLOBAL bound (ADR-017 D7 - one slot pool in the
@@ -1214,12 +1213,10 @@ expect_fail "the agent tier without its document repository" \
 #     whose minAvailable is the resolved count minus one, and a
 #     single-replica value is what the schema refuses by name now.
 expect_ok "the agent tier with its two-replica posture" \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 expect_render_contains "the agent tier's PDB reads the replica arithmetic" \
   "minAvailable: 1" \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 # 34b. The agent's GPU peer must be NAMEABLE (issue #2454): a
 #      NetworkPolicy cannot express a hostname, so a DNS node host with
 #      no allowed CIDRs would render a rule admitting EVERY destination
@@ -1229,13 +1226,11 @@ expect_render_contains "the agent tier's PDB reads the replica arithmetic" \
 #      agent's guard.
 expect_fail "the agent's GPU peer that cannot be named" \
   "cannot be named as a CIDR" \
-  $(valid_flags_except 'allowedCIDRs') --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.guard.example.org:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v allowedCIDRs)
+  $(valid_flags_except 'allowedCIDRs') --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.guard.example.org:444
 
 expect_fail "the agent tier pinned below the two-replica floor" \
   "minimum: got 1, want 2" \
-  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=1 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
+  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=1
 
 # 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the
 #      run surface reads fail-closed (a run against a deployment missing
@@ -1275,8 +1270,7 @@ expect_fail "the agent tier with an emptied declared corpus" \
 expect_render_contains_all "the agent tier with its complete knob set renders and asserts its GPU Secret" \
   'required_secrets="$required_secrets vllm-api-key"' \
   -- \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
 # 34d. The runtime the deployment serves (ADR agentic-018 R5): ONE value
 #      carries the runtime id AND the image suffix, and there is NO default
@@ -1293,13 +1287,11 @@ expect_fail "the agent tier without a runtime" \
 expect_fail "the agent tier with a dissonant runtime pair" \
   "agent.runtime names a dissonant pair" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-pydantic-ai
 
 expect_fail "the agent tier with a harness id on the base image" \
   "agent.runtime names a dissonant pair" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=pydantic-ai
 
 # 34d-2. The probe split and the runtime row, pinned on ONE render of the
@@ -1321,18 +1313,15 @@ expect_doc_contains_all "the agent tier's probes split and the runtime row rende
   "1:name: AGENT_RUNTIME_ID" \
   "1:value: custom-minimal-loop" \
   -- $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=custom-minimal-loop
 
 expect_fail "the agent tier with a contradicting operator runtime row" \
   "agent.server.env sets AGENT_RUNTIME_ID" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=custom-minimal-loop --set agent.server.env.AGENT_RUNTIME_ID=deep-agents
 
 expect_ok "the agent tier with a variant runtime pair renders" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
 
 # 34e. The backend translation leg's knobs (issue #2353 — the #2348 class,
@@ -1388,8 +1377,7 @@ expect_render_contains_all "the web-search tier renders the whole delivery" \
   "value: http://searxng:8080" \
   '"name":"web_search"' \
   -- \
-  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
 # 35. The Victoria extraArgs guards (genieai-common.victoriaExtraArgs,
 #     shared by the VLSingle / VMSingle / VTSingle templates): the range
@@ -1508,13 +1496,13 @@ expect_env_values() {
 #     ride the legacy-query components list (the default membership is
 #     [chatqna, embedding, retriever, reranker, translation], so their
 #     gate answers to opea.legacyQuery.enabled — opea.enabled alone
-#     leaves them unrendered), and the agent tier needs its budget rows
-#     (render-agent-flags).
+#     leaves them unrendered), and the agent tier's budget rows come from
+#     the chart's own values (the CI fixture that used to carry them is
+#     gone — it had nothing left to override).
 tier_flags() {
   valid_flags
   printf '%s\n' --set opea.enabled=true --set opea.legacyQuery.enabled=true \
     --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
-  cat "$(dirname "${CHART}")/ci/render-agent-flags"
 }
 #     a) the retrieval tier's key is the single home: one override moves
 #        chatqna, the retriever and the retrieval service that serves the
@@ -1580,7 +1568,6 @@ okf_agent_flags() {
   valid_flags
   printf '%s\n' --set agent.enabled=true --set okf.enabled=true \
     --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
-  cat "$(dirname "${CHART}")/ci/render-agent-flags"
 }
 expect_env_values "the OKF pillar alone wires the agent to the pii-service" \
   test-genieai-umbrella-agentservice PII_SERVICE_URL http://pii-service:8000 \
@@ -1764,11 +1751,9 @@ expect_env_values "the OKF derivation budget carries its default" \
 #     observability.logs.enabled=false fails, the logs tier on renders.
 expect_fail "the agent tier without the log sink its trace needs" \
   "the agent serves runs whose run-event trace needs the log sink" \
-  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=false \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=false
 expect_ok "the agent tier with the log sink its trace needs" \
-  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
 # 41. The HALF-ACTIVATION posture (the rollback path): the agent tier off
 #     with the legacy family on is a legitimate deployment — the backend

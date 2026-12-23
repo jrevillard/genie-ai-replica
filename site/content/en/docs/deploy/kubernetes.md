@@ -345,10 +345,11 @@ carrying both facts of the agent-server image: `id` (the runtime the
 service runs — `custom-minimal-loop`, `pydantic-ai`, `deep-agents`) and
 `imageTagSuffix` (the runtime variant of the image: `""` is the base
 build, `-pydantic-ai` and `-deep-agents` are the runtime variants the CI
-publishes per harness). **The tier refuses to render without it**: a
-deployment that names no runtime would serve the base loop in silence on
-any image, and a pair whose two halves name different runtimes is refused
-by name. The set of images the suffix applies to is a build fact (the
+publishes per harness). **The chart names the base runtime by default**, so
+a default install serves the reference loop without a decision; what it
+refuses is an EMPTY value (a deployment that cleared it would serve the
+base loop in silence on any image) and a pair whose two halves name
+different runtimes — refused by name. The set of images the suffix applies to is a build fact (the
 publishing tier's variant lanes exist for exactly one image), a
 per-service pin (`agent.server.image.tag`) names the exact tag and never
 receives the suffix, and the pull policy judges the base tag like every

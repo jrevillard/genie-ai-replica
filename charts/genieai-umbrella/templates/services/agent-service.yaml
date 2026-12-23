@@ -223,23 +223,12 @@
     "AGENT_TOOL_MAX_RESULT_BYTES"
     "AGENT_VERDICT_JUDGE_TIMEOUT_MS"
 -}}
-{{- $missingKnobs := list -}}
-{{- $invalidKnobs := list -}}
-{{- range $_ := $mandatoryKnobs -}}
-{{- $value := trim (index $operatorRows . | default "" | toString) -}}
-{{- if eq $value "" -}}
-{{- $missingKnobs = append $missingKnobs . -}}
-{{- else if not (regexMatch "^[0-9]+(\\.[0-9]+)?$" $value) -}}
-{{- $invalidKnobs = append $invalidKnobs (printf "%s=%s" . $value) -}}
-{{- else if le (float64 $value) (float64 0) -}}
-{{- $invalidKnobs = append $invalidKnobs (printf "%s=%s" . $value) -}}
+{{- $knobProblems := include "genieai-umbrella.envKnobProblems" (dict "map" $operatorRows "knobs" $mandatoryKnobs) | fromJson -}}
+{{- if $knobProblems.missing -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $knobProblems.missing)) -}}
 {{- end -}}
-{{- end -}}
-{{- if $missingKnobs -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $missingKnobs)) -}}
-{{- end -}}
-{{- if $invalidKnobs -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not positive numbers (agent.server.env): %s. The ten budget knobs are read fail-closed at run time and a knob that is not a positive number is refused THERE - on a pod that is already rolled out, so the deployment answers 503 instead of installing. The chart's default map carries a reference sizing: set every knob to a positive number." (join ", " $invalidKnobs)) -}}
+{{- if $knobProblems.invalid -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not positive numbers (agent.server.env): %s. The ten budget knobs are read fail-closed at run time and a knob that is not a positive number is refused THERE - on a pod that is already rolled out, so the deployment answers 503 instead of installing. The chart's default map carries a reference sizing: set every knob to a positive number." (join ", " $knobProblems.invalid)) -}}
 {{- end -}}
 {{- /* The in-cluster GPU mode needs the OPEA tier's own model workloads:
   the endpoints it renders point at in-cluster Services (vllm, tei,
@@ -443,21 +432,13 @@
 {{- /* The run-budget knobs — REQUIRED by the run surface and read
   fail-closed: a run request against a deployment that has not set one is
   answered 503 naming every missing knob (no numeric default exists in
-  the enforcement path). EMPTY in the template's own rows, exactly as in
-  Compose: the enforcement path invents no number. The chart's DEFAULT
-  map carries the reference sizing (agent.server.env), and the
-  operator's row wins it. */ -}}
+  the enforcement path). The chart's DEFAULT map (agent.server.env)
+  carries the reference sizing and the operator's row wins it — so the
+  ten knobs are stated ONCE, there, and the rows below are the ones the
+  map does NOT carry: the policy, the prompt and the turn bounds, the
+  declared corpus (derived, above), the repositories and the probe
+  bearer. */ -}}
 {{- $budgetEnv := list
-    (dict "name" "AGENT_RUN_MAX_STEPS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_MODEL_CALLS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_TOOL_CALLS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_TOTAL_TOKENS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_EVIDENCE_BYTES" "value" "")
-    (dict "name" "AGENT_RUN_MAX_WALL_CLOCK_SECONDS" "value" "")
-    (dict "name" "AGENT_TOOL_TIMEOUT_MS" "value" "")
-    (dict "name" "AGENT_TOOL_MAX_RESULTS" "value" "")
-    (dict "name" "AGENT_TOOL_MAX_RESULT_BYTES" "value" "")
-    (dict "name" "AGENT_VERDICT_JUDGE_TIMEOUT_MS" "value" "")
     (dict "name" "AGENT_VERDICT_POLICY" "value" "")
     (dict "name" "AGENT_RUN_SYSTEM_PROMPT" "value" "")
     (dict "name" "AGENT_TURNS_MAX_MESSAGES" "value" "")

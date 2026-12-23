@@ -383,7 +383,8 @@ run there as static reads**: any legacy-consumer variable forwarded in compose m
 appear in the agent-service block; every default `env_config.py` parses equals the
 manifest default. **Gate (c) is a chart-CI check** (the config-validator is
 static-file-only and renders nothing) reading the same manifest against the agent
-render that `charts/ci/render-agent-flags` already produces: **every non-waived name
+render the chart's CI already produces (the `chart:parity` job's render, with
+the agent tier on): **every non-waived name
 the agent's env surface reads, rendered from the same values keys** — never "every
 name the OPEA templates render", which would force dead knobs. The deployment wiring
 lands with it: the compose agent block and the chart agent template forward the knob

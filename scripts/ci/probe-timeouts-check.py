@@ -95,7 +95,6 @@ def surfaces(chart_path):
     """
     base = fixture_flags(chart_path, "render-base-flags")
     full = base + fixture_flags(chart_path, "render-full-flags")
-    agent = fixture_flags(chart_path, "render-agent-flags")
     return [
         ("base", base),
         # The in-cluster mode IS the OPEA tier's own model tier: the model
@@ -119,18 +118,8 @@ def surfaces(chart_path):
             full + [f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}", "--set=okf.enabled=true"],
         ),
         (
-            "agent tier",
-            base
-            + agent
-            + [
-                "--set=agent.enabled=true",
-                f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}",
-            ],
-        ),
-        (
             "agent tier with web search",
             base
-            + agent
             + [
                 "--set=agent.enabled=true",
                 "--set=agent.webSearch.enabled=true",

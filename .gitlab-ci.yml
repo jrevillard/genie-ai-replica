@@ -6289,9 +6289,7 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
       --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
       --set agent.webSearch.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-full.yaml
     # The DEFAULT-render half of the branding contract (#3102), placed
     # here because it reads THIS render: no branding plumbing at all may
@@ -6336,7 +6334,6 @@ chart:lint:
       --set ingress.tls.issuerName=selfsigned
       --set observability.metrics.enabled=true
       --set observability.traces.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-prod.yaml
     # Same render with the in-cluster GPU tier: every orchestrator's
     # endpoint, model Deployment, NetworkPolicy port and model-cache PVC
@@ -6350,7 +6347,6 @@ chart:lint:
       $(cat charts/ci/render-full-flags)
       --set opea.gpu.mode=in-cluster
       --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
       > /tmp/rendered-incluster.yaml
     # The tool-calling pin on the in-cluster vLLM: asserted
     # STRUCTURALLY on the parsed Deployment args, mirroring the
@@ -6396,7 +6392,6 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
       --set observability.metrics.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-legacy-query-off.yaml
     # The standalone family posture (#2376): the legacy-query gate ON with
     # the tier OFF — the documented external-GPU rollback path
@@ -6408,7 +6403,6 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.legacyQuery.enabled=true
       --set observability.metrics.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-legacy-query-standalone.yaml
     - |
       python3 - <<'PY'
@@ -6535,23 +6529,17 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0
       > /tmp/rendered-tag-global.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set services.backend.image.tag=v1.9.8
       --set opea.chatqna.image.tag=v1.9.9
@@ -6566,8 +6554,6 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=pydantic-ai --set agent.runtime.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
@@ -6877,8 +6863,6 @@ chart:contract:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # Same strict parse the lint job runs: this render is this job's own
     # surface (agent on, OPEA and observability tiers off), and the steps
@@ -7095,8 +7079,6 @@ chart:parity:
       --set okf.enabled=true
       --set agent.enabled=true
       --set agent.webSearch.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # --min-compared is the floor on variables actually compared (the
     # number the gate compares at each re-measure, with the OPEA, OKF and agent
@@ -7221,10 +7203,11 @@ chart:parity:
     # The waiver said "the budget is the deployment's own choice" — that
     # is no longer why those rows are unpoliced: both surfaces ship the
     # SAME reference budget, so their DEFAULTS are comparable and the gate
-    # judges them. The CI fixture stopped masking them too
-    # (charts/ci/render-agent-flags no longer overrides the chart's own
-    # values — a fixture-set budget is exactly what the waiver used to
-    # hide). The gate now CATCHES a drift between the two surfaces'
+    # judges them. The CI fixture that masked them is GONE
+    # (charts/ci/render-agent-flags carried the sizing rows; the chart's
+    # own values carry them now, so the fixture had nothing left to
+    # override and was deleted — a fixture-set budget is exactly what the
+    # waiver used to hide). The gate now CATCHES a drift between the two surfaces'
     # shipped budgets (mutation-tested: one compose-side value changed →
     # "GAP agent-service.AGENT_RUN_MAX_STEPS"), which it did not before.
     # The measurement moved with the change: the render measures 459.
@@ -7378,7 +7361,6 @@ chart:crd-validate:
         --set clusterProfile=prod \
         --set ingress.tls.enabled=true \
         --set ingress.tls.issuerName=selfsigned \
-        --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
         --set pluggable.storageClassName=ci-render \
         > /tmp/crd-validate-prod.yaml
       ./scripts/ci/validate-crds.sh /tmp/crd-validate.yaml /tmp/crd-validate-prod.yaml
@@ -7528,7 +7510,7 @@ chart:install:
     # a pod rather than the missing Secret. Throwaway values — this
     # cluster is deleted at the end of the job.
     - |
-      set -e
+      set -eo pipefail
       kubectl create namespace genieai --dry-run=client -o yaml | kubectl apply -f -
       kubectl create secret generic arango-root-secret -n genieai \
         --from-literal=username=root --from-literal=password=ci-arango-password

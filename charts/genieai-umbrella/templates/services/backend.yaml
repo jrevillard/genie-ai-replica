@@ -73,22 +73,22 @@ the guard would call that a legacy path). */ -}}
 fail-closed at construction: a deployment missing one skips answer
 translation with an ERROR log and the agent answer stays English — the
 only signal is a log line, and the trap is exactly #2348's class
-(mandatory knobs, discoverable only from runtime behavior). The rows
-below render them EMPTY by design (the enforcement path invents no
-number); the chart's DEFAULT map carries a reference allowance
-(services.backend.env) and the operator's row wins it, so the render
-refuses a tier-on deployment that CLEARED them, naming the values path
-the operator rows go through. */ -}}
+(mandatory knobs, discoverable only from runtime behavior). The chart's
+DEFAULT map carries a reference allowance (services.backend.env) and the
+operator's row wins it, so the render refuses a tier-on deployment that
+CLEARED them, naming the values path the operator rows go through — and
+one whose value is not a positive number, which the leg's reader refuses
+too (on a pod that is already rolled out). The check itself lives in ONE
+helper (genieai-umbrella.envKnobProblems), shared with the agent tier's
+ten budget knobs. */ -}}
 {{- if eq true (index $agent "enabled") -}}
 {{- $backendEnv := $svcBackend.env | default dict -}}
-{{- $missingTranslationKnobs := list -}}
-{{- range $_ := list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS" -}}
-{{- if eq (trim (index $backendEnv . | default "" | toString)) "" -}}
-{{- $missingTranslationKnobs = append $missingTranslationKnobs . -}}
+{{- $translationProblems := include "genieai-umbrella.envKnobProblems" (dict "map" $backendEnv "knobs" (list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS")) | fromJson -}}
+{{- if $translationProblems.missing -}}
+{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $translationProblems.missing)) -}}
 {{- end -}}
-{{- end -}}
-{{- if $missingTranslationKnobs -}}
-{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $missingTranslationKnobs)) -}}
+{{- if $translationProblems.invalid -}}
+{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not positive numbers (services.backend.env): %s. The translation leg reads both fail-closed and refuses a value that is not a positive number — on a pod that is already rolled out, so the deployment answers with an English answer instead of installing. The chart's default map carries a reference allowance: set both to a positive number." (join ", " $translationProblems.invalid)) -}}
 {{- end -}}
 {{- end -}}
 {{- /* Remote translation API (OpenAI-compatible vLLM). An explicit
@@ -228,8 +228,6 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
     (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))
     (dict "name" "AGENT_UPSTREAM_TIMEOUT_MS" "value" "3600000")
-    (dict "name" "AGENT_TRANSLATION_MAX_TOKENS" "value" "")
-    (dict "name" "AGENT_TRANSLATION_MAX_CALLS" "value" "")
 -}}
 {{- /* The public origin: the browser's origin is the deployment's ingress,
 not a localhost list. Compose derives the same two rows from

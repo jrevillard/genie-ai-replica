@@ -823,7 +823,7 @@
         "runtime": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The runtime this deployment serves \u2014 the ONE value that carries both facts of the agent's image: the runtime id (AGENT_RUNTIME_ID) and the VARIANT suffix the CI publishes per harness. NO default when the tier is served: the render refuses an absent runtime and a dissonant pair, because a deployment that names no runtime serves the base loop in silence. The runtime ids are the CODE's registry, so this schema names none of them; the suffix vocabulary is a BUILD FACT (the CI publishes exactly those variants), so it is enums.",
+          "description": "The runtime this deployment serves \u2014 the ONE value that carries both facts of the agent's image: the runtime id (AGENT_RUNTIME_ID) and the VARIANT suffix the CI publishes per harness. The BASE runtime is the default (custom-minimal-loop, the loop the base image serves): the tier is the default answering path, so the chart names the runtime the base image serves rather than refusing an install over it. The render still refuses an absent runtime and a dissonant pair, and the default pair agrees by construction \u2014 the base image's build serves exactly the base loop, so the silence (the image says one thing, the service another) cannot occur. The runtime ids are the CODE's registry, so this schema names none of them; the suffix vocabulary is a BUILD FACT (the CI publishes exactly those variants), so it is enums.",
           "properties": {
             "id": {
               "type": "string",

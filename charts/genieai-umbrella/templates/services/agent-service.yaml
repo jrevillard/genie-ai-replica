@@ -1,13 +1,13 @@
 {{- /*
   The agent service — the governed document-QA agent (the agentic tier).
 
-  Gated on agent.enabled, the same dark default the Compose file ships
-  (AGENT_ENABLED=0, replicas 0): the workload renders only when the tier
-  is switched on, and the backend's routing seam stays on the legacy leg
-  while it is off. ONE knob decides both (AD-9): the backend's
-  AGENT_ENABLED row is derived from the same flag, so the tier can never
-  be half-activated — the deployment where the agent runs and the BFF
-  still answers with the legacy leg, or the reverse.
+  Gated on agent.enabled — ON by default, the same default the Compose
+  file ships (AGENT_ENABLED=1): the workload renders whenever the tier
+  is switched on, and the backend's routing seam follows the same knob.
+  ONE knob decides both (AD-9): the backend's AGENT_ENABLED row is
+  derived from the same flag, so the tier can never be half-activated —
+  the deployment where the agent runs and the BFF still answers with the
+  legacy leg, or the reverse.
 
   Environment: transcribed from the Compose service block, with the same
   effective defaults — the parity gate pairs this service and compares
@@ -219,7 +219,15 @@
 {{- end -}}
 {{- end -}}
 {{- if $missingKnobs -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. Set them before the install." (join ", " $missingKnobs)) -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $missingKnobs)) -}}
+{{- end -}}
+{{- /* The declared corpus may not be EMPTIED. The chart derives it (the
+  retriever's corpus graph), but an operator's row wins the merge — so an
+  empty operator row would blank the declared corpus and push the refusal
+  to run time (every run answers 503 naming it). The other knobs refuse
+  at render; this one does too. */ -}}
+{{- if and (hasKey $operatorRows "AGENT_AUTHORIZED_GRAPHS") (eq (trim (index $operatorRows "AGENT_AUTHORIZED_GRAPHS" | default "")) "") -}}
+{{- fail "agent.server.env sets AGENT_AUTHORIZED_GRAPHS to an empty value: the deployment's DECLARED corpus cannot be empty (an empty corpus declares no graph, and every run is refused naming it). Drop the row to take the chart's derived corpus (the retriever's corpus graph), or name the graph(s) this deployment serves." -}}
 {{- end -}}
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
   the adapter is fail-closed (the query passes the pii-service, only the

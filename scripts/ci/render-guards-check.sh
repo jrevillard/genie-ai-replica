@@ -1245,6 +1245,15 @@ expect_fail "the agent tier with nine of its ten mandatory knobs names only the 
   "mandatory agent knobs are not set (agent.server.env): AGENT_VERDICT_JUDGE_TIMEOUT_MS." \
   $(valid_flags) --set agent.server.env.AGENT_VERDICT_JUDGE_TIMEOUT_MS=""
 
+#      The declared corpus (AGENT_AUTHORIZED_GRAPHS) is DERIVED from the
+#      retriever's corpus graph, but an operator's row wins the merge — so
+#      an emptied row must refuse at RENDER, like the ten budget knobs
+#      do: an empty corpus declares no graph and every run is refused at
+#      runtime instead, which is the later and weaker refusal.
+expect_fail "the agent tier with an emptied declared corpus" \
+  "AGENT_AUTHORIZED_GRAPHS to an empty value" \
+  $(valid_flags) --set agent.server.env.AGENT_AUTHORIZED_GRAPHS=""
+
 #     The same render carries the test-pod half (#2393): agent.enabled
 #     mounts vllm-api-key through NON-optional secretKeyRefs while the
 #     OPEA tier is off and no translation endpoint is named, so the

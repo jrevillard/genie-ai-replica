@@ -7546,6 +7546,19 @@ chart:install:
       # own credential above).
       kubectl create secret generic vllm-api-key -n genieai \
         --from-literal=VLLM_API_KEY=ci-gpu-key
+      # The per-service ArangoDB credentials the workloads mount (each
+      # one is an operator-provided Secret, read through a NON-optional
+      # secretKeyRef): the backend's, the document repository's, the
+      # dataprep's and the okf-server's. Throwaway values — this cluster
+      # is deleted at the end of the job.
+      kubectl create secret generic arango-backend-secret -n genieai \
+        --from-literal=BACKEND_ARANGO_PASSWORD=ci-backend-password
+      kubectl create secret generic arango-document-repository-secret -n genieai \
+        --from-literal=DOCUMENT_REPOSITORY_ARANGO_PASSWORD=ci-docrepo-password
+      kubectl create secret generic arango-dataprep-secret -n genieai \
+        --from-literal=DATAPREP_ARANGO_PASSWORD=ci-dataprep-password
+      kubectl create secret generic arango-okf-server-secret -n genieai \
+        --from-literal=OKF_SERVER_ARANGO_PASSWORD=ci-okf-password
     # The convergence Job reads the realm's client secrets and the admin
     # password from those Secrets — without these rows it exports empty
     # values and the realm is imported with clients whose secret nobody

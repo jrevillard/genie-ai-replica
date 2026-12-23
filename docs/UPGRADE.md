@@ -167,7 +167,11 @@ knob until it is set, exactly the missing-budget-knob posture.
   (`AGENT_RUN_RETENTION_DAYS`, default 90).
 
 A deployment that must not serve agent runs keeps `agent.enabled=false`
-(or `AGENT_ENABLED=0` on Compose) and provisions nothing.
+(or `AGENT_ENABLED=0` on Compose) and provisions nothing — a
+TRANSITIONAL posture that goes with the legacy deletion (the switch
+itself is removed in the retirement's Phase 2). Note that the chart now
+REFUSES `agent.enabled=false` unless the legacy family is switched on: a
+release with no answering path is refused by name.
 
 Also on this slice: the chart refuses a render that serves the agent
 without the logs tier (`observability.logs.enabled`) — the run-event
@@ -193,12 +197,13 @@ reports unhealthy.
 - **Compose and Ansible**: set `AGENT_RUNTIME_ID` to the runtime the
   image carries — `custom-minimal-loop` for the base image,
   `pydantic-ai` for the `pydantic-ai` build, `deep-agents` for the
-  `deep-agents` build. No default ships on these surfaces: the `.env`
-  template documents the base image's pair as a commented example
-  (`AGENT_RUNTIME_ID=custom-minimal-loop`) — uncomment it or set the
-  runtime your image serves — and the Ansible deployment takes
-  `agent_runtime_id` from `group_vars` (empty by default, the same
-  fail-closed posture the run-budget knobs ship).
+  `deep-agents` build. A default now ships on these surfaces: Compose
+  carries `AGENT_RUNTIME_ID=custom-minimal-loop` (the loop the base
+  image serves) and the Ansible deployment carries
+  `agent_runtime_id: "custom-minimal-loop"` in `group_vars` — the
+  runtime the BASE image serves. A deployment that pulls a VARIANT
+  image sets the runtime its image carries (and the chart's pair
+  together, as below).
 
 - **Kubernetes**: the chart carries the runtime in ONE value,
   `agent.runtime`, which holds the runtime id and the image variant
@@ -459,9 +464,11 @@ okf-server outage has no knob for it — the refusal lasts as long as the
 posture stays unreadable.
 
 The chat path is unchanged: the legacy retriever still answers from the
-legacy corpus, as it always did. The agentic branch is dark by default
-(`AGENT_ENABLED=0`), so a deployment that does not serve the agent sees no
-change at all.
+legacy corpus, as it always did. The agentic branch is ON by default
+(`AGENT_ENABLED=1`), so a deployment that does not serve the agent now
+starts the agent tier beside the legacy one — park it with
+`AGENT_ENABLED=0` (a transitional posture that goes with the legacy
+deletion).
 
 ### The backend's custom metrics carry the backend's service name
 

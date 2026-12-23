@@ -1497,9 +1497,9 @@ okf:
   ragasCacheStorageClassName: ""  # "" = inherit pluggable.storageClassName ("" itself = cluster default)
 
 # The agentic tier — the governed document-QA agent (the agent-service).
-# Dark by default, the same posture the OKF tier ships: the workload
-# renders only when the tier is switched on, and the BFF's routing seam
-# stays on the legacy leg while it is off.
+# ON by default (the retirement's Phase 1 made the agentic path the
+# default answering path): the workload renders whenever the tier is
+# switched on, and the BFF's routing seam follows the same knob.
 #
 # ONE knob activates the tier on this surface (`agent.enabled`), the same
 # rule the Compose surface follows with AGENT_ENABLED: the flag decides

@@ -635,6 +635,19 @@ expect_fail "the agent tier without a GPU node host" \
   "opea.gpu.mode=external requires opea.gpu.nodeHost" \
   $(valid_flags_except 'gpu.nodeHost') --set agent.enabled=true
 
+# 11c. The agent tier's IN-CLUSTER model endpoints are the OPEA tier's own
+#      Services (vllm, tei, tei-reranker, vllm-translation): with the OPEA
+#      tier off, the agent is wired to endpoints nothing creates and the
+#      render said so nowhere. The refusal names both remedies. The valid
+#      counterpart (the same flags with the OPEA tier on) must render: a
+#      guard that rejects a good deployment is a defect too.
+expect_fail "the agent tier with the in-cluster GPU mode and the OPEA tier off" \
+  "agent.enabled is true with opea.gpu.mode=in-cluster and opea.enabled=false" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.mode=in-cluster
+
+expect_ok "the agent tier with the in-cluster GPU mode and the OPEA tier on" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.mode=in-cluster --set opea.enabled=true
+
 # 12. The GPU mode is a two-value switch.
 expect_fail "an unknown opea.gpu.mode" \
   "unknown opea.gpu.mode" \

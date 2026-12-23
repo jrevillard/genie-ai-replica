@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured 0.18.32 AND pins through 0.27.36 (upstream issue #4358; re-verified live 2026-12-23 on 0.24.0 + lock-pinned lxml 5.4.0 with the constructor reverted). Slim pin is 0.27.37 since #3154: remove_pis native there, the patcher's exact-line case-2 verdict no-ops gracefully (verified live on the installed 0.27.37); the patch stays needed for the FAT lock's 0.18.32 | test: tests/test_unstructured_pi_patch.py  # noqa: E501
+# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured 0.18.32 - 0.27.6 (remove_pis native from 0.27.8; re-verified live 2026-12-23 on 0.24.0 + lock-pinned lxml 5.4.0 with the constructor reverted). Slim pin is 0.27.37 since #3154 (first release with filelock >= 4.2.1 AND the recognized constructor line — the line survives through 0.27.39, 0.27.40 renames it): remove_pis native there, the patcher's exact-line case-2 verdict no-ops gracefully (verified live); the patch stays needed for the FAT lock's 0.18.32 | test: tests/test_unstructured_pi_patch.py  # noqa: E501
 
 """unstructured_html_pi_patch.py — stop XML processing instructions from
 crashing ``unstructured.partition.html`` on the markdown ingestion path.
@@ -50,22 +50,24 @@ parser.py:946 carries the same bare constructor, verified on the upstream
 tag), so we apply the single constructor argument instead.
 
 STATUS BY PIN (all measured 2026-12-23, live, on the lock-pinned lxml
-5.4.0): the crash IS present on 0.18.32 AND on every pin through 0.27.36
-— with this patch's single constructor argument reverted in memory on
+5.4.0): the crash IS present on 0.18.32 and on every pin below 0.27.8
+(remove_pis lands upstream in 0.27.8, ending the crash there) — argument reverted in memory on
 0.24.0, ``partition_html`` on a PI-bearing document fails with the
 identical ``'lxml.etree._ProcessingInstruction' object has no attribute
 'is_phrasing'``. The 0.19-0.24 span reworked ``partition/html`` into a
 package, but the vulnerable traversal sites survived it (10
 ``is_phrasing`` sites remain in 0.24.0's parser.py). The slim pin is
-**0.27.37** since #3154 — the first release relaxing filelock to
->= 4.2.1 (its filelock<4 cap through 0.27.36 forced the slim lock into
-CVE-2026-112940's vulnerable range and re-gated the MR under the
-security policy) — and 0.27.8+ carries ``remove_pis`` natively, so on
-the slim side this patch's exact-line verdict no-ops gracefully (case 2,
-verified live on the installed 0.27.37). The patch stays REQUIRED for
-the FAT lock's 0.18.32, which builds from this same Dockerfile. 0.27.37
-is also the LAST release whose parser keeps the constructor line this
-patcher recognizes: 0.27.40 renames it (``parser =
+**0.27.37** since #3154 — the FIRST release satisfying both criteria:
+it relaxes filelock to >= 4.2.1 (every release that DECLARES the
+filelock constraint caps it <4 — verified 0.23.0-0.27.36; 0.18.32
+declares none — and that cap forced the slim lock into CVE-2026-112940's
+vulnerable range and re-gated the MR under the security policy), and it
+still keeps the exact constructor line this patcher recognizes. 0.27.8+
+carries ``remove_pis`` natively, so on the slim side this patch's
+exact-line verdict no-ops gracefully (case 2, verified live on the
+installed 0.27.37). The patch stays REQUIRED for the FAT lock's
+0.18.32, which builds from this same Dockerfile. The recognized line
+survives through 0.27.39; 0.27.40 renames the constructor (``parser =
 etree.HTMLParser(..., huge_tree=...)``), which lands in case 3 (loud
 build failure) — re-derive the patch before any pin move past 0.27.39.
 (Measurement trap, recorded so it is not repeated: on a floating

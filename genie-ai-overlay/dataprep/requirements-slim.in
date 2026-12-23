@@ -113,16 +113,19 @@ python-docx==1.2.0
 python-multipart==0.0.32
 python-pptx==1.0.2
 # unstructured (the BASE package): CVE pin above the fat lock (see the
-# POLICY note above; #3154). 0.27.37 is the FIRST release relaxing
-# filelock to >= 4.2.1 — every pin from 0.18.32 through 0.27.36 caps
-# filelock<4, which forced this lock's filelock into the CVE-2026-112940
-# HIGH range (fixed only in 4.2.1+) and re-gated the MR under the
-# security policy. 0.27.8+ carries remove_pis natively (upstream #4358's
-# own fix), so the PI build patch is a graceful no-op at THIS pin and
-# stays needed only for the FAT lock's 0.18.32 (same Dockerfile; full
-# status in OVERRIDES.yaml — 0.27.37 is also the last release whose
-# parser keeps the exact constructor line the patcher recognizes before
-# the 0.27.40 rename). The base package pulls no torch —
+# POLICY note above; #3154). 0.27.37 is the FIRST release satisfying both
+# criteria: it relaxes filelock to >= 4.2.1 — every release that DECLARES
+# the filelock constraint caps it <4 (verified 0.23.0-0.27.36; 0.18.32
+# declares none, which is why the fat lock's filelock floats from other
+# dependencies) — and it still keeps the exact constructor line the PI
+# patcher recognizes. The <4 cap is what forced this lock's filelock into
+# the CVE-2026-112940 HIGH range (fixed only in 4.2.1+) and re-gated the
+# MR under the security policy. 0.27.8+ carries remove_pis natively
+# (upstream #4358's own fix), so the PI build patch is a graceful no-op
+# at THIS pin and stays needed only for the FAT lock's 0.18.32 (same
+# Dockerfile; full status in OVERRIDES.yaml — the recognized line
+# survives through 0.27.39; 0.27.40 renames the constructor, which lands
+# in the patcher's loud-failure case). The base package pulls no torch —
 # `unstructured-inference` does, and that one is NOT here (it is the
 # hi_res table-extraction strategy, not the default "fast" one).
 unstructured==0.27.37

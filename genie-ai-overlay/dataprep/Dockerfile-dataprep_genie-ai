@@ -47,11 +47,12 @@ FROM python:3.11-slim AS deps_builder
 ARG REQUIREMENTS_FILE="requirements-cpu.txt"
 ARG EXTRA_PIP_ARGS=""
 
-# The smoke test imports the packages THIS variant installs — the fat lock's
-# heavy four (pyspark, unstructured, graspologic, whisper) are not in the
-# slim lock, and the slim lock's smoke set is the comps runtime imports plus
-# the unstructured partition chain (the historical slim torch stack is gone
-# from every slim lock today).
+# The smoke test imports the packages THIS variant installs — the fat smoke
+# set's pyspark/graspologic/whisper are not in the slim lock (unstructured
+# IS, at the CVE pin — see the partition chain below), and the slim lock's
+# smoke set is the comps runtime imports plus the unstructured partition
+# chain (the historical slim torch stack is gone from every slim lock
+# today).
 ARG SMOKE_IMPORTS="import pyspark; import unstructured; import graspologic; import whisper"
 
 WORKDIR /app

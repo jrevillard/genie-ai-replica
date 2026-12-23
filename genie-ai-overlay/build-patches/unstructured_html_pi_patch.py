@@ -45,13 +45,16 @@ THE FIX
 This is upstream's own repair. ``unstructured`` added ``remove_pis=True`` to
 that same constructor in **0.27.8** (absent in 0.18.32 - 0.27.6, present from
 0.27.8), with a commit note naming this exact AttributeError as upstream issue
-**#4358**. The pin is 0.24.0 since #3154 (the CVE-2026-71428 fix release; its
-parser.py:946 carries the same bare constructor, verified on the upstream
-tag), so we apply the single constructor argument instead.
+**#4358**. The slim pin moved to 0.27.37 with #3154 (see STATUS BY PIN
+below — remove_pis is native there, so the slim build no longer applies
+this argument); the single constructor argument is applied for the FAT
+lock's 0.18.32, whose parser.py:929 carries the bare constructor, and
+for any pin in 0.18.32 - 0.27.6 the two variants could share.
 
 STATUS BY PIN (all measured 2026-12-23, live, on the lock-pinned lxml
 5.4.0): the crash IS present on 0.18.32 and on every pin below 0.27.8
-(remove_pis lands upstream in 0.27.8, ending the crash there) — argument reverted in memory on
+(remove_pis lands upstream in 0.27.8, ending the crash there) — with
+the argument reverted in memory on
 0.24.0, ``partition_html`` on a PI-bearing document fails with the
 identical ``'lxml.etree._ProcessingInstruction' object has no attribute
 'is_phrasing'``. The 0.19-0.24 span reworked ``partition/html`` into a

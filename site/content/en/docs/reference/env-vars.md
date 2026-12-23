@@ -131,7 +131,7 @@ EMPTY value stays empty — it is a refusal, not a budget.
 | `AGENT_RUNTIME_ID` | `custom-minimal-loop` | agent-service | The runtime the service serves — it must match the IMAGE the deployment pulls (the base image serves the reference loop; a variant build serves its harness). An EMPTY value still refuses: the service resolves the runtime at startup and its readiness answer is a 503 naming the refusal until it resolves. |
 | `AGENT_RETRIEVAL_SERVICE_URL` | _(empty — the run surface refuses)_ | agent-service | The retrieval service the corpus reads go behind (the service holds the corpus credential; the agent holds only its own store's). Unset = the run surface refuses (503 naming the knob). |
 | `AGENT_RETRIEVAL_TIMEOUT_SECONDS` | `120` | agent-service | The retrieval client's per-call HTTP bound (the operation budget still bounds the whole run). |
-| `AGENT_AUTHORIZED_GRAPHS` | the deployment's corpus graph (`ARANGO_GRAPH_NAME` on Compose, the retriever's corpus graph on the chart) | agent-service | The DECLARED corpus (ADR agentic-017 P5): the graphs that carry no per-user rights. The operator's own row wins; an emptied row is refused at render. |
+| `AGENT_AUTHORIZED_GRAPHS` | the deployment's corpus graph (`ARANGO_GRAPH_NAME` on Compose, the retriever's corpus graph — else the dataprep's — on the chart) | agent-service | The DECLARED corpus (ADR agentic-017 P5): the graphs that carry no per-user rights. The operator's own row wins; an emptied row is refused at render. |
 | `AGENT_AUTHORIZED_REPOS` | _(empty)_ | agent-service | The per-user repositories the declared corpus covers. |
 | `AGENT_PROBE_BEARER` | _(empty)_ | agent-service | The bearer the corpus probes present. |
 

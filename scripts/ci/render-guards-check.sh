@@ -1787,6 +1787,37 @@ expect_render_lacks "the tier-off posture renders no agent workload" \
   "test-genieai-umbrella-agentservice" \
   $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
 
+# 42. The tier's budget knobs are read fail-closed at RUN time, so a knob
+#     that is not a positive number is discovered on a pod that is already
+#     rolled out (a 503, on an installed deployment). The render refuses it
+#     by name instead. Two spellings: garbage text, and a zero (the runtime
+#     refuses both).
+expect_fail "the agent tier with a non-numeric budget knob" \
+  "the mandatory agent knobs are not positive numbers" \
+  $(valid_flags) --set agent.enabled=true --set 'agent.server.env.AGENT_RUN_MAX_STEPS=abc'
+
+expect_fail "the agent tier with a zero budget knob" \
+  "the mandatory agent knobs are not positive numbers" \
+  $(valid_flags) --set agent.enabled=true --set 'agent.server.env.AGENT_RUN_MAX_STEPS=0'
+
+# 43. The corpus graph has ONE home: the retriever's corpus graph, else the
+#     dataprep's, else "GRAPH" (genieai-umbrella.corpusGraphName). Every
+#     consumer reads it - the retriever, the dataprep, the backend and the
+#     agent's declared corpus. A consumer with its own precedence names a
+#     graph the others do not serve: the dataprep wrote to MYGRAPH while
+#     the retriever, the backend and the agent's declared corpus read
+#     GRAPH, so the corpus the deployment WRITES is not the corpus it
+#     READS. The case renders the divergence (the retriever's graph
+#     cleared, the dataprep's named) and asserts every consumer agrees.
+expect_env_values "the corpus graph has one home across the consumers" \
+  test-genieai-umbrella-dataprep ARANGO_GRAPH_NAME MYGRAPH \
+  test-genieai-umbrella-retriever ARANGO_GRAPH_NAME MYGRAPH \
+  test-genieai-umbrella-agentservice ARANGO_GRAPH_NAME MYGRAPH \
+  test-genieai-umbrella-agentservice AGENT_AUTHORIZED_GRAPHS MYGRAPH \
+  test-genieai-umbrella-backend ARANGO_GRAPH_NAME MYGRAPH \
+  -- $(tier_flags) --set 'opea.retriever.arangoGraphName=' \
+  --set 'opea.dataprep.arangoGraphName=MYGRAPH'
+
 # ------------------------------------------------------------------------
 # The identity-assets chart's guards (#3061) + the frontend branding
 # surface (#3102). The theme tarball's `required` guard moved OUT of the

@@ -36,7 +36,7 @@ tier's own modelId and EMBEDDING_QUERY_INSTRUCTIONS from its
 queryInstructions key — the same reads the agent template renders — so
 one opea.embedding.* key moves every consumer. */ -}}
 {{- $tuningEnv := list
-    (dict "name" "ARANGO_GRAPH_NAME" "value" ($opeaRetriever.arangoGraphName | default "GRAPH" | toString))
+    (dict "name" "ARANGO_GRAPH_NAME" "value" (include "genieai-umbrella.corpusGraphName" .))
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
     (dict "name" "RETRIEVER_COMPONENT_NAME" "value" ($opeaRetriever.retrieverComponentName | default "GENIE_RETRIEVER_ARANGODB" | toString))

@@ -3,7 +3,6 @@
 {{- /* The legacy-query family's flag (#2359): the BFF legacy relay dials the
 chatqna Service, whose tier moved off opea.enabled to its own switch. */ -}}
 {{- $okf := .Values.okf | default dict -}}
-{{- $opeaRetriever := $opea.retriever | default dict -}}
 {{- $data := .Values.data | default dict -}}
 {{- $dataKeycloak := $data.keycloak | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
@@ -212,7 +211,7 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "KEYCLOAK_CLIENT_ID" "value" ($dataKeycloak.webClientId | default "genie-app" | toString))
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
+    (dict "name" "ARANGO_GRAPH_NAME" "value" (include "genieai-umbrella.corpusGraphName" .))
     (dict "name" "KEYCLOAK_PUBLIC_URL" "value" (index ($dataKeycloak | default dict) "publicUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_JWKS_URL" "value" (index ($dataKeycloak | default dict) "jwksUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_BROWSER_ISSUER" "value" (index ($dataKeycloak | default dict) "browserIssuer" | default "" | toString))

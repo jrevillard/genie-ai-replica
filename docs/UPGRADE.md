@@ -65,10 +65,13 @@ temporary.
 - The deployment's DECLARED CORPUS (`AGENT_AUTHORIZED_GRAPHS`) is not a
   sizing value and ships no one. Compose derives it from
   `ARANGO_GRAPH_NAME` (an empty value falls back to that default); the
-  umbrella chart derives it from the retriever's corpus graph
-  (`opea.retriever.arangoGraphName`) — the operator's own row still wins,
-  and an emptied row is refused at render. A deployment that serves
-  several graphs names them explicitly.
+  umbrella chart derives it from the deployment's corpus graph — the
+  retriever's (`opea.retriever.arangoGraphName`), else the dataprep's
+  (`opea.dataprep.arangoGraphName`) — through the same helper the
+  retriever, the dataprep and the backend read, so every consumer names
+  the SAME graph; the operator's own row still wins, and an emptied row
+  is refused at render. A deployment that serves several graphs names
+  them explicitly.
 
 **Manual step required** on Compose and Ansible: a deployment that runs the
 agent tier must set `AGENT_ARANGO_PASSWORD` and `AGENT_AUDIT_KEY`. On Ansible

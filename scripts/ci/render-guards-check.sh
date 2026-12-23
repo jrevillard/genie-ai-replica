@@ -1770,6 +1770,23 @@ expect_ok "the agent tier with the log sink its trace needs" \
   $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 
+# 41. The HALF-ACTIVATION posture (the rollback path): the agent tier off
+#     with the legacy family on is a legitimate deployment — the backend
+#     answers with the LEGACY leg. The refusals in 11b/11c cover the OTHER
+#     posture (tier off, legacy retired), so nothing pinned this one: a
+#     backend whose AGENT_ENABLED row always read "1" rendered green here
+#     while the agent workload it pointed at was never deployed — a
+#     deployment with the agent switched off answering through the agent.
+#     Two assertions: the row reads "0", and no agent workload renders
+#     beside it.
+expect_env_values "the tier-off backend answers with the legacy leg" \
+  test-genieai-umbrella-backend AGENT_ENABLED 0 \
+  -- $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+
+expect_render_lacks "the tier-off posture renders no agent workload" \
+  "test-genieai-umbrella-agentservice" \
+  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+
 # ------------------------------------------------------------------------
 # The identity-assets chart's guards (#3061) + the frontend branding
 # surface (#3102). The theme tarball's `required` guard moved OUT of the

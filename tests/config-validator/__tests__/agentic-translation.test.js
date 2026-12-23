@@ -80,7 +80,7 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     const ALLOWANCES = [
       ['AGENT_TRANSLATION_MAX_TOKENS', 'agent_translation_max_tokens', '40000'],
-      ['AGENT_TRANSLATION_MAX_CALLS', 'agent_translation_max_calls', '22']
+      ['AGENT_TRANSLATION_MAX_CALLS', 'agent_translation_max_calls', '34']
     ];
     for (const [name, ansibleName, value] of ALLOWANCES) {
       expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${value}'\\) \\}\\}`));

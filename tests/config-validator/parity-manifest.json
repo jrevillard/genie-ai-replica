@@ -4,10 +4,10 @@
   "variables": [
     {
       "name": "AGENT_TRANSLATION_MAX_CALLS",
-      "default": "22",
+      "default": "34",
       "consumers": ["backend"],
       "waived": true,
-      "waiver": "BFF-owned: the translation relay's call budget on the agent path; the agent service does not read it. The default is the deployed reference (the turn's budget: the run cap plus the translation pass)."
+      "waiver": "BFF-owned: the translation relay's call budget on the agent path; the agent service does not read it. The default is the deployed reference (the turn's budget: the run's charged calls - the fleet cap counted twice over, because the residual contract charges the auxiliary calls in both counters - plus the translation pass's own core count)."
     },
     {
       "name": "AGENT_TRANSLATION_MAX_TOKENS",

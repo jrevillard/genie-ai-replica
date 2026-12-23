@@ -922,7 +922,7 @@ describe('the reference budget ships the same sizing on every deployment channel
     expect(documented).toBeDefined();
     expect(documented.value).toBe('custom-minimal-loop');
     expect(envJ2).toMatch(
-      /AGENT_RUNTIME_ID=\{\{ agent_runtime_id \| default\('custom-minimal-loop', true\) \| string \| trim \}\}/
+      /AGENT_RUNTIME_ID=\{\{ agent_runtime_id \| default\('custom-minimal-loop'\) \| string \| trim \}\}/
     );
     expect(groupVars).toMatch(/^agent_runtime_id: "custom-minimal-loop"$/m);
   });

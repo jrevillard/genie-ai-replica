@@ -76,7 +76,7 @@ spend; the residual translation plan's bound accounts recorded spend only.
 | `AGENT_UPSTREAM_TIMEOUT_MS` | the BFF's upstream timeout on the agent leg. **Pair rule: `AGENT_UPSTREAM_TIMEOUT_MS >= deadline_ms + translation reserve + finalization reserve` (see the derivation).** |
 | `AGENT_VERDICT_JUDGE_TIMEOUT_MS` (story 2.6) | the grounding judge's hard bound — the one finalize-time call that can extend the agent phase past its wall clock, by at most its own timeout |
 | `AGENT_TRANSLATION_MAX_TOKENS` | the translation leg's token allowance: `{maxTokens}` the translation plans against after the run's usage record (story 2.10; REQUIRED, fail-closed — the CODE guesses no number). The allowance is the TURN's budget: the run's own usage is spent from it, so it covers the run's cap AND the translation's pass |
-| `AGENT_TRANSLATION_MAX_CALLS` | the translation leg's call allowance: `{maxCalls}` — the number of vLLM calls the leg may spend after the run (story 2.10; REQUIRED, fail-closed — the CODE guesses no number). Same shape: the run's calls are spent from it |
+| `AGENT_TRANSLATION_MAX_CALLS` | the translation leg's call allowance: `{maxCalls}` — the number of vLLM calls the leg may spend after the run (story 2.10; REQUIRED, fail-closed — the CODE guesses no number). Same shape: the run's calls are spent from it — and the run's CHARGED calls are more than its fleet tally (see *Sizing the two knobs*) |
 
 **Landed (story 2.4).** `AGENT_UPSTREAM_TIMEOUT_MS` ships with a `3600000`
 default (1 h; the legacy chatqna stream timeout `CHATQNA_STREAM_TIMEOUT`
@@ -254,14 +254,21 @@ consumes the residual contract on the agentic path:
   `AGENT_TRANSLATION_MAX_TOKENS` ≈ the run's token cap + one full-answer
   translation of the longest expected answer (prompt + translated text
   per core call, summed over the pass's cores, plus margin);
-  `AGENT_TRANSLATION_MAX_CALLS` ≈ the run's call cap + that pass's core
-  count (one model call per text-leaf core, one pass per unit in
+  `AGENT_TRANSLATION_MAX_CALLS` ≈ the run's CHARGED calls + that pass's
+  core count (one model call per text-leaf core, one pass per unit in
   streaming mode) — sized from a measured long answer, never guessed by
-  the code. An allowance below the run's own spend leaves the
+  the code. The run's CHARGED calls are not its fleet tally: the residual
+  contract charges `model_calls + aux_model_calls`, and the run's fleet
+  tally counts its auxiliary calls (the grounding judge, the preparation
+  translation) in BOTH counters — so a run that spends its whole fleet
+  cap is charged for it twice over (12 + 12 = 24 against a 12-call fleet
+  budget). The tokens are counted once, so the token side needs no such
+  term. An allowance below the run's own spend leaves the
   translation nothing to spend: the leg skips (`token_allowance_spent`
   / `call_allowance_spent`) and the answer silently stays English. The
-  shipped reference is exactly that sum (the run cap 30000 tokens /
-  12 calls, plus the translation pass 10000 tokens over 10 calls).
+  shipped reference is exactly that sum: 40000 tokens (the run cap 30000
+  plus the pass 10000) and 34 calls (the run's charged 24 plus the pass's
+  10).
 - **Skip is not failure.** The four frozen `SKIP_STATUSES` are the recorded
   skip reasons; `done.translationFailed` stays false on a skip and true
   only for attempted-and-failed translations. The V05

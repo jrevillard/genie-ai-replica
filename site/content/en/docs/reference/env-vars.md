@@ -159,8 +159,8 @@ EMPTY value stays empty — it is a refusal, not a budget.
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
 | `AGENT_UPSTREAM_TIMEOUT_MS` | `3600000` | backend | The BFF's upstream timeout on the agent leg (`POST /v1/runs`). The run's deadline derives from it minus the named translation and finalization reserves, so it must exceed the run's wall clock plus those reserves. |
-| `AGENT_TRANSLATION_MAX_TOKENS` | `40000` | backend | The translation leg's token allowance — **the TURN's budget**: the run's own usage is spent from it, so it covers the run's cap AND the translation's pass. The reference is that sum (the run cap 30000 tokens plus the translation pass). An allowance below the run's own spend leaves the translation nothing to spend: the leg skips (`token_allowance_spent`) and the answer silently stays English. |
-| `AGENT_TRANSLATION_MAX_CALLS` | `22` | backend | The same shape, in calls (the run's 12-call fleet budget plus the translation pass). |
+| `AGENT_TRANSLATION_MAX_TOKENS` | `40000` | backend | The translation leg's token allowance — **the TURN's budget**: the run's own usage is spent from it, so it covers the run's cap AND the translation's pass. The reference is that sum (the run cap 30000 tokens plus the translation pass 10000; the run's tokens are counted once). An allowance below the run's own spend leaves the translation nothing to spend: the leg skips (`token_allowance_spent`) and the answer silently stays English. |
+| `AGENT_TRANSLATION_MAX_CALLS` | `34` | backend | The same shape, in calls — but the run's CHARGED calls are more than its fleet tally: the residual contract charges `model_calls + aux_model_calls` and the run's tally counts its auxiliary calls (the grounding judge, the preparation translation) in both counters, so a run that spends its whole 12-call fleet budget is charged 12 + 12 = 24. The reference is that plus the pass's 10 core calls. |
 
 ### The optional sub-tier knobs
 

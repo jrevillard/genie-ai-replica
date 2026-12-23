@@ -112,13 +112,20 @@ agent_service_url: "http://agent-service:8010"
 agent_upstream_timeout_ms: "3600000"
 # The translation allowances are the TURN's budget, not the translation's
 # alone: the run's own usage is spent from it (the residual contract
-# subtracts the run's terminal usage record), so it covers the run's cap
-# AND the translation's pass - the reference below is that sum (the run
-# cap 30000 tokens / 12 calls, plus the translation pass 10000 tokens over
-# 10 calls). An allowance below the run's own usage leaves the translation
-# nothing to spend (the answer silently stays English).
+# subtracts the run's terminal usage record), so it covers the run's own
+# spend AND the translation's pass.
+# TOKENS: the run's token cap (30000) plus the pass (the leg's own
+# reference: 10000) = 40000 - the run's tokens are counted once.
+# CALLS: the residual contract charges the run's calls as
+# `model_calls + aux_model_calls`, and the run's fleet tally counts its
+# auxiliary calls (the grounding judge, the preparation translation) in
+# BOTH counters - so the run's charged calls are bounded by the fleet cap
+# TWICE over (12 + 12 = 24), and the pass needs its own core count (10)
+# on top: 24 + 10 = 34.
+# An allowance below the run's own usage leaves the translation nothing to
+# spend (the answer silently stays English).
 agent_translation_max_tokens: "40000"
-agent_translation_max_calls: "22"
+agent_translation_max_calls: "34"
 agent_run_max_steps: "8"
 agent_run_max_model_calls: "12"
 agent_run_max_tool_calls: "12"

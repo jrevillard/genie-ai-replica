@@ -256,3 +256,118 @@ describe('!1072 — a document miss is an expected outcome, not an error', () =>
     expect(hasNotFoundStatus(null)).toBe(false);
   });
 });
+
+describe('#3139 — the ensure step is scoped-user-safe (target probe, capability-gated create)', () => {
+  // The service reads env at construction and arms housekeeping timers —
+  // the same isolateModules + fake-timers harness the rest of this file uses.
+  const CONFIG = {
+    url: 'http://arango-test:8529',
+    auth: { username: 'svc-user', password: 'pw' },
+    databaseName: 'genie-ai'
+  };
+
+  class MockDatabase {
+    constructor(config = {}) {
+      this.dbName = config.databaseName || '_system';
+      MockDatabase.instances.push(this);
+      this.calls = { login: 0, exists: 0, listDatabases: 0, createDatabase: 0, close: 0, query: 0 };
+    }
+    async login() {
+      this.calls.login++;
+    }
+    async exists() {
+      this.calls.exists++;
+      return MockDatabase.behavior.existsByDbName ? !!MockDatabase.behavior.existsByDbName[this.dbName] : true;
+    }
+    async listDatabases() {
+      this.calls.listDatabases++;
+      if (MockDatabase.behavior.listDatabasesThrows) {
+        throw Object.assign(new Error('No read access to database.'), { errorNum: 1230, code: 403 });
+      }
+      return MockDatabase.behavior.databaseList || ['_system'];
+    }
+    async createDatabase(name) {
+      this.calls.createDatabase++;
+      MockDatabase.behavior.created.push(name);
+    }
+    close() {
+      this.calls.close++;
+    }
+    async query() {
+      this.calls.query++;
+      return { next: async () => 1 };
+    }
+    async listCollections() {
+      return [];
+    }
+  }
+
+  let svc = null;
+  const created = [];
+  const realSetInterval = global.setInterval;
+
+  beforeAll(() => {
+    jest.useFakeTimers();
+    global.setInterval = (fn, ms) => {
+      const handle = realSetInterval(fn, ms);
+      created.push(handle);
+      return handle;
+    };
+  });
+
+  afterAll(() => {
+    global.setInterval = realSetInterval;
+    jest.useRealTimers();
+    for (const h of created) clearInterval(h);
+  });
+
+  beforeEach(() => {
+    MockDatabase.instances = [];
+    MockDatabase.behavior = { existsByDbName: null, listDatabasesThrows: false, databaseList: null, created: [] };
+    jest.isolateModules(() => {
+      jest.doMock('arangojs', () => ({ Database: MockDatabase }));
+      jest.doMock('async-retry', () => async (fn) => fn());
+      jest.doMock('../logger', () => ({
+        logger: { error: jest.fn(), warn: jest.fn(), debug: jest.fn(), info: jest.fn() },
+        reconfigureLogger: jest.fn()
+      }));
+      jest.doMock('../tracing-background', () => ({ withBackgroundSpan: () => Promise.resolve() }));
+      svc = require('../db-connection-service');
+    });
+  });
+
+  afterEach(() => {
+    svc._healthCheckIntervals.forEach((h) => clearInterval(h));
+    svc._healthCheckIntervals.clear();
+    svc._connections.clear();
+    svc._connectionConfigs.clear();
+  });
+
+  it('(1) scoped user + existing database: the probe answers, listDatabases is NEVER called', async () => {
+    MockDatabase.behavior.existsByDbName = { 'genie-ai': true };
+    MockDatabase.behavior.listDatabasesThrows = true; // would throw if touched
+    const db = await svc._createNewConnection('default', CONFIG);
+    expect(db).toBeTruthy();
+    const systemDb = MockDatabase.instances.find((d) => d.dbName === '_system');
+    expect(systemDb).toBeUndefined(); // no _system handle at all when the probe answers
+    const target = MockDatabase.instances.filter((d) => d.dbName === 'genie-ai').pop(); // the probe handle is the LAST created
+    expect(target.calls.exists).toBeGreaterThanOrEqual(1);
+  });
+
+  it('(2) scoped user + missing database: FATAL and actionable — provision, not a masked access failure', async () => {
+    MockDatabase.behavior.existsByDbName = { 'genie-ai': false };
+    MockDatabase.behavior.listDatabasesThrows = true;
+    await expect(svc._createNewConnection('default', CONFIG)).rejects.toThrow(
+      /does not exist[\s\S]*provision|_system/i
+    );
+    expect(MockDatabase.behavior.created).toEqual([]); // no create attempted without the capability
+  });
+
+  it('(3) elevated user + missing database: first-deployment auto-create is preserved', async () => {
+    MockDatabase.behavior.existsByDbName = { 'genie-ai': false };
+    MockDatabase.behavior.listDatabasesThrows = false; // root passes the capability probe
+    const db = await svc._createNewConnection('default', CONFIG);
+    expect(db).toBeTruthy();
+    expect(MockDatabase.behavior.created).toEqual(['genie-ai']);
+  });
+});

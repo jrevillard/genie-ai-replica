@@ -194,23 +194,65 @@ class DatabaseService {
 
     const db = new Database(connectionConfig);
 
-    // Ensure database exists before connecting (first deployment)
-    const systemDb = new Database({
+    // Ensure database exists before connecting (first deployment).
+    // #3139: the existence probe rides the TARGET-database endpoint (GET
+    // /_api/database/current), which any user with access to that database
+    // may call. The legacy listDatabases() enumeration needs _system access
+    // and crashlooped every least-privilege scoped user #2457 provisioned.
+    // Database CREATION still needs _system, so it is gated on a dynamic
+    // capability probe: elevated deployments keep first-deployment
+    // auto-create; a scoped user whose database is missing gets a fatal,
+    // actionable error instead of a masked access failure. Fail-closed is
+    // preserved — every probe failure re-throws.
+    const targetDb = new Database({
       url: connectionConfig.url,
-      auth: connectionConfig.auth
+      auth: connectionConfig.auth,
+      databaseName: connectionConfig.databaseName
     });
+    let systemDb = null;
     try {
-      await systemDb.login(connectionConfig.auth.username, connectionConfig.auth.password);
-      const dbExists = (await systemDb.listDatabases()).includes(connectionConfig.databaseName);
+      await targetDb.login(connectionConfig.auth.username, connectionConfig.auth.password);
+      const dbExists = await targetDb.exists();
       if (!dbExists) {
+        systemDb = new Database({
+          url: connectionConfig.url,
+          auth: connectionConfig.auth
+        });
+        await systemDb.login(connectionConfig.auth.username, connectionConfig.auth.password);
+        // The capability probe: listDatabases() only succeeds for callers
+        // with _system access — exactly the credentials createDatabase needs.
+        await systemDb.listDatabases();
         logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' does not exist, creating...`);
         await systemDb.createDatabase(connectionConfig.databaseName);
         logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' created successfully`);
+        systemDb.close();
+        systemDb = null;
       }
-      systemDb.close();
+      targetDb.close();
     } catch (error) {
       logger.error(`[DB_CONNECTION] Failed to ensure database exists: ${error.message}`);
-      systemDb.close();
+      try {
+        targetDb.close();
+      } catch (closeError) {
+        logger.debug(`[DB_CONNECTION] target handle close during ensure failure: ${closeError.message}`);
+      }
+      if (systemDb) {
+        try {
+          systemDb.close();
+        } catch (closeError) {
+          logger.debug(`[DB_CONNECTION] system handle close during ensure failure: ${closeError.message}`);
+        }
+      }
+      // The actionable wrap: the ONLY failure shape that reaches here with
+      // the database still missing AND a capability refusal is the unprovisioned
+      // scoped-user case — name the remedy instead of surfacing a bare 403.
+      if (systemDb !== null && error && /No read access to database/i.test(error.message)) {
+        const actionable = new Error(
+          `Database '${connectionConfig.databaseName}' does not exist and user '${connectionConfig.auth.username}' has no _system access to create it. Run the per-service provisioner (scripts/provision, #2457) or grant the user temporary _system access.`
+        );
+        actionable.code = 'ENSURE_DB_UNPROVISIONED';
+        throw actionable;
+      }
       throw error;
     }
 

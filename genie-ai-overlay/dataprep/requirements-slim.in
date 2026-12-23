@@ -20,8 +20,10 @@
 # POLICY — slim vs fat versions: every version below tracks the version the
 # FAT lock pins, except the CVE pins named in their own comments below
 # (Pillow, unstructured — #3154, deliberately above the fat lock because the
-# fat lock has no requirements.in and cannot follow). The TRANSITIVE
-# dependencies still float, and are hash-pinned in the compiled lock.
+# fat lock has no requirements.in and cannot follow) and the otel
+# instrumentation tier near the bottom (its own block explains the
+# wrapt-driven move to 1.41.0/0.62b0). The TRANSITIVE dependencies still
+# float, and are hash-pinned in the compiled lock.
 #
 # RUNTIME IMPORT SET (what the service actually imports at boot):
 #   comps/dataprep/src/utils.py (module level): aiofiles, aiohttp, cairosvg,
@@ -48,10 +50,12 @@
 # package today; the command keeps it (CPU index FIRST +
 # `unsafe-best-match`, inherited from the era when this lock pinned
 # torch==2.13.0+cpu) because changing the resolution inputs would float
-# the transitives: a plain-PyPI regen of the SAME pins moves lxml to 6.x
-# and other transitives to newer minors (measured 2026-12-23), and lxml
-# >= 6 no longer constructs HTML PI nodes — the PI patch's behavioral
-# test premise breaks. Keep the inputs stable; bump them deliberately.
+# the transitives to newer minors (measured 2026-12-23 on the pre-cap
+# pins: lxml floated to 6.x — the `lxml<6` cap below now enforces exactly
+# that ceiling, and the OTHER transitives still float, which is why the
+# inputs stay stable; lxml >= 6 no longer constructs HTML PI nodes — the
+# PI patch's behavioral test premise breaks). Keep the inputs stable;
+# bump them deliberately.
 #   uv pip compile --generate-hashes --python-version 3.11 \
 #     --python-platform x86_64-manylinux_2_31 \
 #     --index-url https://download.pytorch.org/whl/cpu \
@@ -120,7 +124,7 @@ unstructured==0.24.0
 # longer constructs HTML PI nodes, which dissolves the crash the patch
 # guards against AND breaks the patch's behavioral test premise (measured
 # 2026-12-23 on a floating 6.2.1 venv). The lock pins 5.4.0 today; this
-# floor states the constraint where the resolver enforces it. Delete this
+# cap states the constraint where the resolver enforces it. Delete this
 # line together with the patch when the pin crosses 0.27.8 or lxml 6
 # compat is validated across the tree.
 lxml<6

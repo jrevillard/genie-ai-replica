@@ -25,7 +25,13 @@ render, naming the remedy.
   env file.
 - The agent's credentials still come from the operator: `AGENT_ARANGO_PASSWORD`
   (the run store) and `AGENT_AUDIT_KEY` (the audit digest). No default can
-  supply them, and the migration one-shot refuses an empty password.
+  supply them, and the migration one-shot fails on an empty password — the
+  agent service then never starts (it waits for the store).
+- The documented LEGACY rollback needs the flag too: `--profile legacy-query`
+  AND `DEPLOY_LEGACY_QUERY=1` AND `AGENT_ENABLED=0`. The backend routes to the
+  agentic branch FIRST and only falls to the legacy relay when the flag is
+  off, so the legacy stack alone would leave the deployment with no answering
+  path.
 - The agent's SIZING now ships with the deployment: the run-budget knobs
   (`AGENT_RUN_MAX_*`, `AGENT_TOOL_*`, `AGENT_VERDICT_JUDGE_TIMEOUT_MS`),
   the backend's translation allowances (`AGENT_TRANSLATION_MAX_TOKENS`,

@@ -5429,7 +5429,7 @@ test:integration:
     # if-not-present cache can never serve a different content than resolved.
     - name: library/arangodb:3.12.14
       alias: arangodb
-    - name: quay.io/keycloak/keycloak:26.8.2
+    - name: quay.io/keycloak/keycloak:26.8.3
       alias: keycloak
       command: ["start-dev", "--http-port=8080"]
     - name: redis:7.2-alpine

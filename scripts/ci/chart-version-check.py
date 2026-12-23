@@ -23,16 +23,25 @@ pairs, measured 2026-10-28).
 
 What is checked
 ---------------
-The last two commits of THIS CHANGE that touched the charts. If the
-content changed between them, the umbrella's Chart.yaml version must have
-moved too. Two derivations matter:
+THIS CHANGE as a whole: the span from the state its range starts from
+to the state at its range's head. If the chart's content changed
+across the span, the umbrella's Chart.yaml version must have moved
+across it too (#3150 — judging only the newest two chart commits read
+a bump landed in an earlier commit of the same merge request as
+missing). One window the span judgment accepts on purpose: a range
+that crosses a merge INTO the branch — main bumped after the fork and
+the branch merged it in — passes on the merged-in bump, because the
+version is read at the range's head and demanding the change's OWN
+bump there would re-open #3150's false positive. The pushed path
+refuses the same landing (its bound already carries the bump);
+reconciling the two verdicts is #3151. Two derivations matter:
 
   * WHICH commits. An MR pipeline checks out the merge result, whose
     history interleaves the target branch's commits with this change's:
     "the two most recent by date" can then be one from each side, and an
     unrelated bump on the other side launders an unbumped change here.
     The diff base (CI_MERGE_REQUEST_DIFF_BASE_SHA, set in every MR
-    pipeline) pins the comparison to this change's own commits.
+    pipeline) pins the comparison to this change's own branch line.
     A push pipeline to the default branch has no diff base; its range is
     the PUSH itself (CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed
     batch, merge commits dropped by --no-merges; HEAD^1 when the
@@ -650,18 +659,27 @@ def default_branch_push_base():
 
 
 def chart_commits():
-    """The chart-touching commits of THIS change, newest first.
+    """The chart-touching commits the judged range holds, newest first —
+    this change's own commits, plus any the range picked up through a
+    merge INTO the branch (main's bump rides along once the branch
+    merged main in).
 
     No merge commits: an MR pipeline checks out a merge result whose tree
     IS the branch's, so the merge commit would always look like an
     unbumped change. The log is bounded where it can be, so the gate does
-    not materialize the branch's whole chart history to read two SHAs.
+    not materialize the branch's whole chart history to name the span's
+    endpoints.
 
-    Returns None when a range that IS this change (the pushed range on a
-    default-branch pipeline, the diff-base range, or the merge-base
-    range) was consulted and holds zero chart commits — a definitive
-    answer the caller must report as such, not a reason to look at
-    older history. Returns UNREADABLE when not even the last
+    Returns, on success, the triple (bound, head, commits): `bound` is
+    the START of the range the answer came from — the diff base, the
+    pushed range's bound or the branch's fork point — and `head` the
+    range's END, both as full SHAs (both None for the last resort,
+    which has no range). `commits` is the chart-touching commits the
+    range holds, newest first. `commits` is None when a range that IS
+    this change (the pushed range on a default-branch pipeline, the
+    diff-base range, or the merge-base range) was consulted and holds
+    zero chart commits — a definitive answer the caller must report as
+    such, not a reason to look at older history. Returns UNREADABLE when not even the last
     resort could be read: the gate knows it checked nothing. Returns
     OUT_OF_REACH when the range's bound lies beyond the fetched history:
     a deeper fetch resolves it, and the gate must not answer on a pair
@@ -750,7 +768,7 @@ def chart_commits():
         # compare OLDER chart commits the change never touched and
         # print a branch-scoped verdict as if it validated this
         # change.
-        return out.split("\n") if out else None
+        return base, resolved(head), out.split("\n") if out else None
     # No MR base: a branch pipeline. On a push to the DEFAULT branch the
     # branch pipeline's question answers itself — the push names the
     # range, and the fork-point scan would read UNRELATED branches: on
@@ -792,7 +810,7 @@ def chart_commits():
             )
             if rc != 0:
                 return UNREADABLE
-            return log.split("\n") if log else None
+            return push_base, resolved("HEAD"), log.split("\n") if log else None
         # A root-commit push has no parent to measure against: the
         # derivations below (the fork-point scan, then the last resort)
         # decide.
@@ -826,7 +844,7 @@ def chart_commits():
             # branch's older chart commits are already in its parent, so
             # comparing them would judge a pair this change never
             # touched.
-            return log.split("\n") if log else None
+            return base, resolved("HEAD"), log.split("\n") if log else None
     # No fork point either (a shallow checkout without remote refs) —
     # or HEAD is already the tip of every remote branch it descends
     # from (the push to the default branch itself, or a fully-merged
@@ -840,7 +858,7 @@ def chart_commits():
         # Not even the last resort could be read: the gate knows it
         # checked nothing, and that is a FAILURE, not an answer.
         return UNREADABLE
-    return out.split("\n") if out else []
+    return None, None, out.split("\n") if out else []
 
 
 def main():
@@ -866,8 +884,8 @@ def main():
             f"({', '.join(WATCHED)})",
             file=sys.stderr,
         )
-    commits = chart_commits()
-    if commits is OUT_OF_REACH:
+    change = chart_commits()
+    if change is OUT_OF_REACH:
         print(
             "OUT OF REACH: this change's commit range starts beyond the "
             "fetched history — the gate checked nothing.\n"
@@ -889,7 +907,7 @@ def main():
             "of history puts it there."
         )
         return 3
-    if commits is UNREADABLE:
+    if change is UNREADABLE:
         print(
             "FAIL: the chart history this change lives in could not be read — "
             "the gate checked nothing.\n"
@@ -906,6 +924,7 @@ def main():
             "point it at the branch this change was actually made against."
         )
         return 1
+    bound, head, commits = change
     if commits is None:
         print("no chart commits in this change — nothing to check")
         return 0
@@ -913,19 +932,42 @@ def main():
         print("no chart history to compare — nothing to check")
         return 0
     newest = commits[0]
-    # With a single chart commit in this change, the state before it is
-    # its parent — which may predate the diff base, and is exactly the
-    # state the change starts from.
-    single = len(commits) == 1
-    previous = newest + "^" if single else commits[1]
-    previous_label = f"the parent of {newest[:8]}" if single else commits[1][:8]
+    # The change is judged as a WHOLE: the state its range STARTS from
+    # against the state at the range's HEAD (#3150). The bump may sit in
+    # any of the change's commits — a judgment on the newest two only
+    # read a bump landed in an earlier commit of the same merge request
+    # as missing. The head — not the date-newest chart commit — is the
+    # change's end state: a range whose branches merged (main bumped
+    # post-fork and the branch merged it in) carries the bump in its
+    # head's tree while its date-newest chart commit predates the merge,
+    # and a pushed range's bound can sit on main's line while its
+    # date-newest commit sits on the merged branch's — judging across
+    # those two trees reads main's bump as reverted. No commit between
+    # the bound and the first chart commit can hide a watched-path
+    # change (such a commit would BE in the range's list), and the
+    # listing that produced the commits read the bound, so both reads
+    # below are certified.
+    if bound is not None:
+        previous = bound
+        previous_label = f"{bound[:8]} (the change's bound)"
+        endpoint = endpoint_label = head
+    else:
+        # The last resort has no range and no bound: it judges the newest
+        # pair of THIS history — the second-newest chart commit itself as
+        # the starting state, since its parent may sit beyond a shallow
+        # cut the pair's own listing never proved reachable.
+        previous = commits[-1] if len(commits) > 1 else newest + "^"
+        endpoint = endpoint_label = newest
+        previous_label = (
+            commits[-1][:8] if len(commits) > 1 else f"the parent of {newest[:8]}"
+        )
 
-    rc, changed = git("diff", "--name-only", f"{previous}..{newest}", "--", *WATCHED)
+    rc, changed = git("diff", "--name-only", f"{previous}..{endpoint}", "--", *WATCHED)
     if rc != 0:
         print(
             "FAIL: the chart history could not be diffed — the gate checked "
             "nothing.\n"
-            f"  {previous_label} -> {newest[:8]} is not a readable range.\n"
+            f"  {previous_label} -> {endpoint_label[:8]} is not a readable range.\n"
             "  A checkout without the history (a shallow clone, a grafted "
             f"commit, a range longer than {history_bound()}) turns this "
             "check into a no-op, and a green pipeline would launder a "
@@ -940,18 +982,23 @@ def main():
         if name and name != f"{chart}/Chart.yaml"
     ]
     if not content:
-        print(
-            f"the last chart change ({newest[:8]}) touched no content — "
-            "the version need not move"
+        lead = (
+            "this change's chart span" if bound is not None
+            else "the last chart change"
         )
+        span = (
+            f"{bound[:8]} -> {endpoint_label[:8]}" if bound is not None
+            else newest[:8]
+        )
+        print(f"{lead} ({span}) touched no content — the version need not move")
         return 0
 
     old = chart_version(previous, chart)
-    new = chart_version(newest, chart)
+    new = chart_version(endpoint, chart)
     if old == new:
         print(
             f"FAIL: the chart's content changed without a version bump.\n"
-            f"  {previous_label} -> {newest[:8]} changed:\n"
+            f"  {previous_label} -> {endpoint_label[:8]} changed:\n"
             + "".join(f"    {name}\n" for name in content)
             + f"  but the version is {new!r} on both sides.\n"
             "  The deploy repo names the chart it installs: without a bump, "

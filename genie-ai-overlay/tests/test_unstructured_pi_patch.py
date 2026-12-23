@@ -150,6 +150,19 @@ def test_is_idempotent(unpatched_file):
     assert has_patched_constructor(unpatched_file.read_text(encoding="utf-8"))
 
 
+# A restructured parser.py whose constructor the patcher cannot recognise:
+# the shared body for both guard tests below (the prose variant inserts one
+# comment line).
+RESTRUCTURED_BODY = (
+    "from lxml import etree\n"
+    "\n"
+    "{prose}"
+    "def build():\n"
+    "    html_parser = etree.HTMLParser(remove_comments=True, huge_tree=True)\n"
+    "    return html_parser\n"
+)
+
+
 def test_guard_fails_when_upstream_restructures(tmp_path):
     """THE LOAD-BEARING TEST.
 
@@ -157,12 +170,23 @@ def test_guard_fails_when_upstream_restructures(tmp_path):
     Without this, the patcher would no-op and ship an image that still crashes.
     """
     p = tmp_path / "parser.py"
+    p.write_text(RESTRUCTURED_BODY.format(prose=""), encoding="utf-8")
+    with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
+        mod.apply_patch(p)
+
+
+def test_prose_remove_pis_mention_is_not_already_patched(tmp_path):
+    """A remove_pis MENTION is not a patch.
+
+    A restructured parser.py that cites remove_pis in prose (upstream's own
+    #4358 commit-note style) while keeping a differently-shaped constructor
+    must abort the BUILD — the graceful verdict requires the EXACT patched
+    constructor line. Regression for the review finding on 4c6faadd0: the
+    verdict used to fire on the bare substring, a silent no-op.
+    """
+    p = tmp_path / "parser.py"
     p.write_text(
-        "from lxml import etree\n"
-        "\n"
-        "def build():\n"
-        "    html_parser = etree.HTMLParser(remove_comments=True, huge_tree=True)\n"
-        "    return html_parser\n",
+        RESTRUCTURED_BODY.format(prose="# remove_pis drops processing-instruction nodes (see upstream #4358).\n"),
         encoding="utf-8",
     )
     with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
@@ -191,9 +215,20 @@ def test_patched_output_is_valid_python(unpatched_file):
 #
 # Requires the real libraries, so it is skipped where they are absent (e.g. a
 # CI job that only lints). In the dataprep image it runs and is the real proof.
+#
+# lxml PREMISE: the test asserts the unpatched parser CONSTRUCTS a PI node.
+# On lxml >= 6 the HTML parser no longer constructs PI nodes at all, so the
+# premise is false and the test cannot say anything (measured 2026-12-23 on
+# a floating lxml 6.2.1 venv vs the lock-pinned 5.4.0 the image installs).
+# Skip loudly on lxml >= 6 rather than fail with no explanation — and never
+# conclude "the crash looks absent" from a >= 6 environment.
 @pytest.mark.skipif(
     importlib.util.find_spec("lxml") is None or importlib.util.find_spec("unstructured") is None,
     reason="lxml/unstructured not installed in this environment",
+)
+@pytest.mark.skipif(
+    importlib.util.find_spec("lxml") is not None and importlib.import_module("lxml.etree").LXML_VERSION >= (6, 0, 0, 0),
+    reason="lxml >= 6 no longer constructs HTML PI nodes — the test's premise is false there",
 )
 def test_processing_instruction_is_dropped_rather_than_crashing():
     """The mechanism the patch relies on, asserted directly.

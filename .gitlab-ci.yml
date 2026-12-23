@@ -3397,6 +3397,18 @@ build:document-repository:
 
 scan:document-repository:
   <<: *scan_template
+  # canary(policy) — THROWAWAY, genie-ai#3156, NEVER MERGE: restore the
+  # container-scanning report upload on MR pipelines. The shared
+  # .scan_template suppresses the natif reports.container_scanning upload
+  # (promote:IMAGE re-uploads the rewritten report), so MR pipelines never
+  # carry a container_scanning report; the scan-result policy then sees a
+  # source/target scanner mismatch and, with fallback_behavior fail:open,
+  # SKIPS the whole scan_finding policy on every main-targeting MR. This
+  # canary override makes the report present so the policy actually
+  # evaluates the dependency findings under test.
+  artifacts:
+    reports:
+      container_scanning: gl-container-scanning-report.json
   needs:
     - job: build:document-repository
   variables:

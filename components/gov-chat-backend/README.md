@@ -1025,3 +1025,4 @@ graph TB
     CHAT_ROUTES --> AUTH_MW
     ANALYTICS_ROUTES --> AUTH_MW
     ADMIN_
+<!-- canary(policy): inert path trigger for the image-changing policy canaries (genie-ai#3156). Throwaway branch, NEVER MERGE. -->

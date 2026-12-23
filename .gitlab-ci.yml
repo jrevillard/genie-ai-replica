@@ -7545,29 +7545,29 @@ chart:install:
       # way, so without them the pods land in CreateContainerConfigError
       # and the install fails on the hooks with a message that names a
       # pod rather than the missing Secret.
-      kubectl create secret generic agent-arango-secret -n genieai \
-        --from-literal=AGENT_ARANGO_PASSWORD=ci-agent-arango-password
-      kubectl create secret generic arango-retrieval-service-secret -n genieai \
-        --from-literal=RETRIEVAL_SERVICE_ARANGO_PASSWORD=ci-retrieval-password
+      # The operator Secrets the release mounts, named by the chart's OWN
+      # values (data.arangodb.arangoCredentials.* and agent.store): a copy
+      # written out here drifts the moment a secretName or a passwordKey is
+      # renamed, and the install then fails on a non-optional secretKeyRef
+      # with a pod-level message instead of naming the missing Secret.
+      # Throwaway values — this cluster is deleted at the end of the job.
+      python3 - <<'PY' | bash
+      import yaml
+      values = yaml.safe_load(open('charts/genieai-umbrella/values.yaml'))
+      credentials = values['data']['arangodb']['arangoCredentials']
+      for name, credential in credentials.items():
+          print('kubectl create secret generic %s -n genieai --from-literal=%s=ci-%s-password'
+                % (credential['secretName'], credential['passwordKey'], name))
+      store = values['agent']['store']
+      print('kubectl create secret generic %s -n genieai --from-literal=AGENT_ARANGO_PASSWORD=ci-agent-password'
+            % store['secretName'])
+      PY
       # The GPU credential the agent tier's two workloads mount (the
       # agent-service and the retrieval-service read the model endpoints
       # through it — a NON-optional secretKeyRef, like the agent store's
       # own credential above).
       kubectl create secret generic vllm-api-key -n genieai \
         --from-literal=VLLM_API_KEY=ci-gpu-key
-      # The per-service ArangoDB credentials the workloads mount (each
-      # one is an operator-provided Secret, read through a NON-optional
-      # secretKeyRef): the backend's, the document repository's, the
-      # dataprep's and the okf-server's. Throwaway values — this cluster
-      # is deleted at the end of the job.
-      kubectl create secret generic arango-backend-secret -n genieai \
-        --from-literal=BACKEND_ARANGO_PASSWORD=ci-backend-password
-      kubectl create secret generic arango-document-repository-secret -n genieai \
-        --from-literal=DOCUMENT_REPOSITORY_ARANGO_PASSWORD=ci-docrepo-password
-      kubectl create secret generic arango-dataprep-secret -n genieai \
-        --from-literal=DATAPREP_ARANGO_PASSWORD=ci-dataprep-password
-      kubectl create secret generic arango-okf-server-secret -n genieai \
-        --from-literal=OKF_SERVER_ARANGO_PASSWORD=ci-okf-password
     # The convergence Job reads the realm's client secrets and the admin
     # password from those Secrets — without these rows it exports empty
     # values and the realm is imported with clients whose secret nobody

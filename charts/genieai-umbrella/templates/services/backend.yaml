@@ -57,9 +57,16 @@ posture, refused by the same guard.
 The refusal sits INSIDE the backend's own gate on purpose: a deployment
 with NO backend at all has no answering path by an explicit choice (the
 frontend-only posture the render gates exercise), and there is nothing
-for the refusal to protect there. */ -}}
-{{- $legacyQuery := $opea.legacyQuery | default dict -}}
-{{- if and (not (eq true (index $agent "enabled"))) (not (eq true (index $legacyQuery "enabled"))) -}}
+for the refusal to protect there.
+
+"Does the legacy relay render?" is the chart's OWN question, so it is read
+through the chart's own authority — genieai-umbrella.opeaGate, the
+render-side read of opea.legacyQuery.components that the chatqna template
+itself gates on. A raw read of the family's switch would answer per FAMILY
+while the renderer answers per COMPONENT: the two could disagree (a legacy
+switch on with the chatqna component out of the list renders no relay, and
+the guard would call that a legacy path). */ -}}
+{{- if and (not (eq true (index $agent "enabled"))) (ne (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true") -}}
 {{- fail "agent off, legacy retired: agent.enabled is false and the legacy-query family is off, so this deployment renders a backend with NO answering path (the BFF would dial a chatqna Service that nothing renders). The agentic path is the only answering path (ADR agentic-018 R3): set agent.enabled=true (the default) - or, while the legacy family still exists, enable opea.legacyQuery to serve the legacy path." -}}
 {{- end -}}
 {{- /* The two REQUIRED agentic translation knobs (issue #2353 — the

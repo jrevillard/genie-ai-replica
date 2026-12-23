@@ -277,6 +277,7 @@ describe('#3139 — the ensure step is scoped-user-safe (target probe, capabilit
     }
     async exists() {
       this.calls.exists++;
+      if (MockDatabase.behavior.existsThrows) throw MockDatabase.behavior.existsThrows;
       return MockDatabase.behavior.existsByDbName ? !!MockDatabase.behavior.existsByDbName[this.dbName] : true;
     }
     async listDatabases() {
@@ -323,7 +324,13 @@ describe('#3139 — the ensure step is scoped-user-safe (target probe, capabilit
 
   beforeEach(() => {
     MockDatabase.instances = [];
-    MockDatabase.behavior = { existsByDbName: null, listDatabasesThrows: false, databaseList: null, created: [] };
+    MockDatabase.behavior = {
+      existsByDbName: null,
+      existsThrows: null,
+      listDatabasesThrows: false,
+      databaseList: null,
+      created: []
+    };
     jest.isolateModules(() => {
       jest.doMock('arangojs', () => ({ Database: MockDatabase }));
       jest.doMock('async-retry', () => async (fn) => fn());
@@ -357,9 +364,13 @@ describe('#3139 — the ensure step is scoped-user-safe (target probe, capabilit
   it('(2) scoped user + missing database: FATAL and actionable — provision, not a masked access failure', async () => {
     MockDatabase.behavior.existsByDbName = { 'genie-ai': false };
     MockDatabase.behavior.listDatabasesThrows = true;
-    await expect(svc._createNewConnection('default', CONFIG)).rejects.toThrow(
-      /does not exist[\s\S]*provision|_system/i
+    const rejection = await svc._createNewConnection('default', CONFIG).then(
+      () => null,
+      (e) => e
     );
+    expect(rejection.message).toMatch(/does not exist[\s\S]*provision/i); // the remedy, not a masked 403
+    expect(rejection.code).toBe('ENSURE_DB_UNPROVISIONED');
+    expect(rejection.cause).toBeTruthy(); // the original capability error chains
     expect(MockDatabase.behavior.created).toEqual([]); // no create attempted without the capability
   });
 
@@ -369,5 +380,29 @@ describe('#3139 — the ensure step is scoped-user-safe (target probe, capabilit
     const db = await svc._createNewConnection('default', CONFIG);
     expect(db).toBeTruthy();
     expect(MockDatabase.behavior.created).toEqual(['genie-ai']);
+  });
+  it('(2b) probe throws 403 with the database PRESENT: the wrong-DB/missing-grant arm fires', async () => {
+    // Real arangojs 10.1.2 exists() returns false ONLY for errorNum 1228 and
+    // re-throws everything else — a 403/1230 on the probe means the target
+    // database exists but the user has no grant on it (ARANGO_DB pointed at
+    // another service's database, or the provisioner skipped the grant).
+    MockDatabase.behavior.existsThrows = Object.assign(new Error('not authorized'), {
+      errorNum: 1230,
+      code: 403,
+      name: 'ArangoError'
+    });
+    const rejection = await svc._createNewConnection('default', CONFIG).then(
+      () => null,
+      (e) => e
+    );
+    expect(rejection.code).toBe('ENSURE_DB_ACCESS_REFUSED');
+    expect(rejection.message).toMatch(/grant/i);
+    expect(MockDatabase.behavior.created).toEqual([]);
+  });
+
+  it('(2c) probe throws a non-403 server fault: re-thrown UNWRAPPED — fail-closed, no masked guessing', async () => {
+    const serverFault = Object.assign(new Error('i/o interrupted'), { errorNum: 34, code: 500 });
+    MockDatabase.behavior.existsThrows = serverFault;
+    await expect(svc._createNewConnection('default', CONFIG)).rejects.toBe(serverFault);
   });
 });

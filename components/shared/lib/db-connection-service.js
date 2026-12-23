@@ -13,6 +13,7 @@ const DB_SYSTEM = 'arango';
 // the narrowness rationale). The local name is kept so the call sites below
 // stay unchanged.
 const { isExpectedAbsence: _isExpectedAbsence } = require('./arango-absence');
+const { isArangoDuplicateName } = require('./arango-duplicate-name');
 
 /**
  * Enhanced singleton class to manage long-lived database connections with COMPLETE RECOVERY.
@@ -196,23 +197,21 @@ class DatabaseService {
 
     // Ensure database exists before connecting (first deployment).
     // #3139: the existence probe rides the TARGET-database endpoint (GET
-    // /_api/database/current), which any user with access to that database
-    // may call. The legacy listDatabases() enumeration needs _system access
-    // and crashlooped every least-privilege scoped user #2457 provisioned.
-    // Database CREATION still needs _system, so it is gated on a dynamic
-    // capability probe: elevated deployments keep first-deployment
-    // auto-create; a scoped user whose database is missing gets a fatal,
-    // actionable error instead of a masked access failure. Fail-closed is
-    // preserved — every probe failure re-throws.
-    const targetDb = new Database({
-      url: connectionConfig.url,
-      auth: connectionConfig.auth,
-      databaseName: connectionConfig.databaseName
-    });
+    // /_api/database/current via db.exists()), which any user with access
+    // to that database may call. The legacy listDatabases() enumeration
+    // needs _system access and crashlooped every least-privilege scoped
+    // user #2457 provisioned. Database CREATION still needs _system, so it
+    // is gated on a dynamic capability probe: elevated deployments keep
+    // first-deployment auto-create; a scoped user whose database is missing
+    // gets a fatal, actionable error instead of a masked access failure.
+    // Fail-closed is preserved — probe failures re-throw (the two 403/1230
+    // shapes get the actionable wrap; anything else surfaces unwrapped).
+    // The db handle IS the target-database handle (connectionConfig carries
+    // the databaseName) — no second handle to leak.
     let systemDb = null;
     try {
-      await targetDb.login(connectionConfig.auth.username, connectionConfig.auth.password);
-      const dbExists = await targetDb.exists();
+      await db.login(connectionConfig.auth.username, connectionConfig.auth.password);
+      const dbExists = await db.exists();
       if (!dbExists) {
         systemDb = new Database({
           url: connectionConfig.url,
@@ -223,19 +222,24 @@ class DatabaseService {
         // with _system access — exactly the credentials createDatabase needs.
         await systemDb.listDatabases();
         logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' does not exist, creating...`);
-        await systemDb.createDatabase(connectionConfig.databaseName);
-        logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' created successfully`);
+        try {
+          await systemDb.createDatabase(connectionConfig.databaseName);
+        } catch (createError) {
+          // First-boot races: several services booting one shared missing
+          // database — the loser gets 1207/1925 while the database now
+          // exists. That is created-by-another, not a fault (canonical
+          // classifier, arango-duplicate-name.js).
+          if (!isArangoDuplicateName(createError)) throw createError;
+          logger.info(
+            `[DB_CONNECTION] Database '${connectionConfig.databaseName}' was created by a concurrent boot — continuing`
+          );
+        }
+        logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' ready`);
         systemDb.close();
         systemDb = null;
       }
-      targetDb.close();
     } catch (error) {
       logger.error(`[DB_CONNECTION] Failed to ensure database exists: ${error.message}`);
-      try {
-        targetDb.close();
-      } catch (closeError) {
-        logger.debug(`[DB_CONNECTION] target handle close during ensure failure: ${closeError.message}`);
-      }
       if (systemDb) {
         try {
           systemDb.close();
@@ -243,15 +247,31 @@ class DatabaseService {
           logger.debug(`[DB_CONNECTION] system handle close during ensure failure: ${closeError.message}`);
         }
       }
-      // The actionable wrap: the ONLY failure shape that reaches here with
-      // the database still missing AND a capability refusal is the unprovisioned
-      // scoped-user case — name the remedy instead of surfacing a bare 403.
-      if (systemDb !== null && error && /No read access to database/i.test(error.message)) {
-        const actionable = new Error(
-          `Database '${connectionConfig.databaseName}' does not exist and user '${connectionConfig.auth.username}' has no _system access to create it. Run the per-service provisioner (scripts/provision, #2457) or grant the user temporary _system access.`
+      // The actionable wrap — keyed on the MEASURED ArangoError shapes
+      // (errorNum 1230 no-access / HTTP 403), never the message text:
+      //   systemDb !== null → the database is MISSING and the caller lacks
+      //     the _system capability to create it: run the provisioner.
+      //   systemDb === null → the PROBE itself threw 403: the database
+      //     exists or the server refused — ARANGO_DB points at another
+      //     service's database, or the provisioner skipped the grant.
+      // Anything else (auth failure, server fault) re-throws unwrapped:
+      // fail-closed, no masked guessing.
+      const isNoAccess = error && (error.errorNum === 1230 || error.code === 403);
+      if (isNoAccess && systemDb !== null) {
+        const unprovisioned = new Error(
+          `Database '${connectionConfig.databaseName}' does not exist and user '${connectionConfig.auth.username}' has no _system access to create it — run the per-service provisioner (scripts/provision, #2457) or grant temporary _system access.`,
+          { cause: error }
         );
-        actionable.code = 'ENSURE_DB_UNPROVISIONED';
-        throw actionable;
+        unprovisioned.code = 'ENSURE_DB_UNPROVISIONED';
+        throw unprovisioned;
+      }
+      if (isNoAccess) {
+        const accessRefused = new Error(
+          `Database '${connectionConfig.databaseName}' refused access for user '${connectionConfig.auth.username}' (no access grant). Check ARANGO_DB points at this service's own database and that the provisioner granted it (#2457).`,
+          { cause: error }
+        );
+        accessRefused.code = 'ENSURE_DB_ACCESS_REFUSED';
+        throw accessRefused;
       }
       throw error;
     }

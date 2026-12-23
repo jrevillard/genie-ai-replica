@@ -448,11 +448,9 @@ def test_a_multi_commit_merge_request_whose_bump_is_its_last_content_commit_pass
 def test_a_multi_commit_merge_request_that_never_bumps_still_fails(gate):
     """The span judgment does not neuter the gate: a merge request whose
     chart content changes are spread apart by a NON-chart commit still
-    fails when the version never moves. The OTHER commit makes this
-    input-distinct from the sibling test's consecutive pair; both the
-    span judgment and the older pair judgment fail this shape, which is
-    the point — an unbumped change fails regardless of how the range is
-    paired."""
+    fails when the version never moves. Both the span judgment and the
+    older pair judgment fail this shape — an unbumped change fails
+    regardless of how the range is paired."""
     code, first = gate(
         [CHART_NOBUMP, OTHER, CHART_NOBUMP], main_count=0, pipeline="mr"
     )

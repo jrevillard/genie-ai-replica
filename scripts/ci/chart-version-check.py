@@ -23,19 +23,25 @@ pairs, measured 2026-10-28).
 
 What is checked
 ---------------
-THIS CHANGE as a whole: the span from before its first chart-touching
-commit to its last. If the chart's content changed across the span, the
-umbrella's Chart.yaml version must have moved across it too (#3150 —
-judging only the newest two chart commits read a bump landed in an
-earlier commit of the same merge request as missing). Two derivations
-matter:
+THIS CHANGE as a whole: the span from the state its range starts from
+to the state at its range's head. If the chart's content changed
+across the span, the umbrella's Chart.yaml version must have moved
+across it too (#3150 — judging only the newest two chart commits read
+a bump landed in an earlier commit of the same merge request as
+missing). One window the span judgment accepts on purpose: a range
+that crosses a merge INTO the branch — main bumped after the fork and
+the branch merged it in — passes on the merged-in bump, because the
+version is read at the range's head and demanding the change's OWN
+bump there would re-open #3150's false positive. The pushed path
+refuses the same landing (its bound already carries the bump);
+reconciling the two verdicts is #3151. Two derivations matter:
 
   * WHICH commits. An MR pipeline checks out the merge result, whose
     history interleaves the target branch's commits with this change's:
     "the two most recent by date" can then be one from each side, and an
     unrelated bump on the other side launders an unbumped change here.
     The diff base (CI_MERGE_REQUEST_DIFF_BASE_SHA, set in every MR
-    pipeline) pins the comparison to this change's own commits.
+    pipeline) pins the comparison to this change's own branch line.
     A push pipeline to the default branch has no diff base; its range is
     the PUSH itself (CI_COMMIT_BEFORE_SHA..HEAD — the whole pushed
     batch, merge commits dropped by --no-merges; HEAD^1 when the
@@ -653,24 +659,28 @@ def default_branch_push_base():
 
 
 def chart_commits():
-    """The chart-touching commits of THIS change, newest first.
+    """The chart-touching commits the judged range holds, newest first —
+    this change's own commits, plus any the range picked up through a
+    merge INTO the branch (main's bump rides along once the branch
+    merged main in).
 
     No merge commits: an MR pipeline checks out a merge result whose tree
     IS the branch's, so the merge commit would always look like an
     unbumped change. The log is bounded where it can be, so the gate does
-    not materialize the branch's whole chart history to read two SHAs.
+    not materialize the branch's whole chart history to name the span's
+    endpoints.
 
     Returns, on success, the triple (bound, head, commits): `bound` is
     the START of the range the answer came from — the diff base, the
     pushed range's bound or the branch's fork point (None for the last
     resort, which has no range) — `head` the range's END (None for the
-    last resort too): a full SHA — HEAD^2, the merge result's second
-    parent — on a diff-base pipeline whose checkout IS a merge result,
-    or the literal "HEAD" on a pushed or fork-point range (and on a
-    squash/rebase diff-base checkout, whose HEAD is the branch's own
-    tip); main() resolves whichever spelling to a SHA before printing
-    it. `commits` is the chart-touching commits of THIS change, newest
-    first. `commits` is None when a range that IS this change (the
+    last resort too): the rev-parse'd SHA of HEAD^2 (the merge result's
+    second parent) on a diff-base pipeline whose checkout IS a merge
+    result, or the literal "HEAD" on a pushed or fork-point range (and
+    on a squash/rebase diff-base checkout, whose HEAD is the branch's
+    own tip); main() resolves whichever spelling to a SHA before
+    printing it. `commits` is the chart-touching commits the range
+    holds, newest first. `commits` is None when a range that IS this change (the
     pushed range on a default-branch pipeline, the diff-base range, or
     the merge-base range) was consulted and holds zero chart commits — a
     definitive answer the caller must report as such, not a reason to
@@ -983,10 +993,17 @@ def main():
         if name and name != f"{chart}/Chart.yaml"
     ]
     if not content:
-        print(
-            f"the last chart change ({endpoint_label[:8]}) touched no content — "
-            "the version need not move"
-        )
+        if bound is not None:
+            print(
+                f"this change's chart span ({bound[:8]} -> "
+                f"{endpoint_label[:8]}) touched no content — "
+                "the version need not move"
+            )
+        else:
+            print(
+                f"the last chart change ({newest[:8]}) touched no content — "
+                "the version need not move"
+            )
         return 0
 
     old = chart_version(previous, chart)

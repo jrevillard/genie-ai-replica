@@ -17,17 +17,29 @@ retired — "agent off, legacy retired". A deployment with no answering path
 used to render green and fail at the first question; it now fails at the
 render, naming the remedy.
 
+**The switch is TRANSITIONAL.** `AGENT_ENABLED` and `agent.enabled` exist in
+this release only as the bridge to the legacy deletion: the retirement's
+Phase 2 removes the switch and its consumers (#3142, #3144) together with the
+legacy family. They are not a permanent deployment switch — do not build a
+deployment around them, and read every "set the flag to 0" step below as
+temporary.
+
 **What changes for a Compose deployment**
 
 - The flag needs no setting: it is 1 by default. The agent stack still sits
-  behind the `agent` compose profile, so pair it as before —
-  `docker compose --profile agent up -d`, or `COMPOSE_PROFILES=agent` in the
-  env file.
+  behind the `agent` compose profile, and the pairing is now REQUIRED
+  rather than optional — `docker compose --profile agent up -d`, or
+  `COMPOSE_PROFILES=agent` in the env file. A deployment that leaves the
+  profile out has a backend that routes to the agentic leg with no
+  agent-service running: the first question answers with a connection
+  error, not a refusal (Compose renders nothing, so there is no render to
+  refuse at — the chart's refusal has no Compose counterpart).
 - The agent's credentials still come from the operator: `AGENT_ARANGO_PASSWORD`
   (the run store) and `AGENT_AUDIT_KEY` (the audit digest). No default can
   supply them, and the migration one-shot fails on an empty password — the
   agent service then never starts (it waits for the store).
-- The documented LEGACY rollback needs the flag too: `--profile legacy-query`
+- The documented LEGACY rollback needs the flag too — a transitional
+  posture that goes with the legacy deletion: `--profile legacy-query`
   AND `DEPLOY_LEGACY_QUERY=1` AND `AGENT_ENABLED=0`. The backend routes to the
   agentic branch FIRST and only falls to the legacy relay when the flag is
   off, so the legacy stack alone would leave the deployment with no answering

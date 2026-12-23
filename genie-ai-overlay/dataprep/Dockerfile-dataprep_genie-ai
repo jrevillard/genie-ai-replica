@@ -49,8 +49,9 @@ ARG EXTRA_PIP_ARGS=""
 
 # The smoke test imports the packages THIS variant installs — the fat lock's
 # heavy four (pyspark, unstructured, graspologic, whisper) are not in the
-# slim lock, and the slim lock's heavy ones (torch, torchvision, easyocr,
-# docling) are not in the fat lock's smoke set.
+# slim lock, and the slim lock's smoke set is the comps runtime imports plus
+# the unstructured partition chain (the historical slim torch stack is gone
+# from every slim lock today).
 ARG SMOKE_IMPORTS="import pyspark; import unstructured; import graspologic; import whisper"
 
 WORKDIR /app
@@ -95,8 +96,10 @@ RUN pip install --no-cache-dir --no-deps --require-hashes ${EXTRA_PIP_ARGS} -r /
 # unstructured links opencv + tesseract, graspologic pulls networkx + scipy stacks,
 # openai-whisper pulls torch). If any import fails the build stops here —
 # runtime ingest would fail the same way with a far more opaque traceback.
-# The import list is a build arg: the slim variant installs a different set
-# (torch/torchvision/easyocr/docling instead of pyspark/graspologic/whisper).
+# The import list is a build arg: the slim variant installs the comps
+# runtime imports plus the unstructured partition chain (no torch stack —
+# every slim lock dropped it; the fat variant keeps pyspark/graspologic/
+# whisper).
 RUN python -c "${SMOKE_IMPORTS}; print('heavy-deps ok')"
 
 # Pre-download the EasyOCR models (prevents a one-time model download hang on

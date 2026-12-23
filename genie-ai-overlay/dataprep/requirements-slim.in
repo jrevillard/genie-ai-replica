@@ -47,9 +47,10 @@
 #     prometheus-fastapi-instrumentator)
 #
 # Regenerate with `make lock-dataprep-slim` (repository root) — the
-# canonical recipe, verified byte-identical to the committed lock's
-# package set on 2026-12-23 (#3154; only the uv header line differs, in
-# flag spelling). This lock carries NO torch, so the PyTorch CPU index
+# canonical recipe, verified byte-identical to the committed lock on
+# 2026-12-23 (#3154; uv's recorded header omits the pip-compat index
+# aliases, so make's output matches this committed file exactly). This
+# lock carries NO torch, so the PyTorch CPU index
 # contributes no package today; the recipe keeps it (CPU index FIRST +
 # `unsafe-best-match`, inherited from the era when this lock pinned
 # torch==2.13.0+cpu) because changing the resolution inputs would float

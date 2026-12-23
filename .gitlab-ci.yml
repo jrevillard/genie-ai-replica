@@ -1707,8 +1707,9 @@ container_scanning:
         --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
         "$CONTEXT"
       # SLIM VARIANT (issue #2000) — the same Dockerfile, built with the slim
-      # lock (torch at its CPU build instead of the CUDA build PyPI ships).
-      # Pushed as a SECOND tag in the SAME repository
+      # lock (the runtime set, minus the packages the service never imports
+      # and minus the whole local-model stack — no slim lock carries torch
+      # today). Pushed as a SECOND tag in the SAME repository
       # (`tmp/$IMAGE_NAME:slim-<cand>`) and promoted to `:main-slim`, so a
       # deployment without a GPU pins the slim tag and one with a GPU keeps
       # the fat one. The service code is identical — only the installed

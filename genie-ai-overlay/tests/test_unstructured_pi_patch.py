@@ -169,6 +169,29 @@ def test_guard_fails_when_upstream_restructures(tmp_path):
         mod.apply_patch(p)
 
 
+def test_prose_remove_pis_mention_is_not_already_patched(tmp_path):
+    """A remove_pis MENTION is not a patch.
+
+    A restructured parser.py that cites remove_pis in prose (upstream's own
+    #4358 commit-note style) while keeping a differently-shaped constructor
+    must abort the BUILD — the graceful verdict requires the EXACT patched
+    constructor line. Regression for the review finding on 4c6faadd0: the
+    verdict used to fire on the bare substring, a silent no-op.
+    """
+    p = tmp_path / "parser.py"
+    p.write_text(
+        "from lxml import etree\n"
+        "\n"
+        "# remove_pis drops processing-instruction nodes (see upstream #4358).\n"
+        "def build():\n"
+        "    html_parser = etree.HTMLParser(remove_comments=True, huge_tree=True)\n"
+        "    return html_parser\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
+        mod.apply_patch(p)
+
+
 def test_guard_fails_on_missing_file(tmp_path):
     with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
         mod.apply_patch(tmp_path / "nope.py")

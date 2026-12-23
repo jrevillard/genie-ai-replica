@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured below 0.27.8 (upstream issue #4358; pin 0.24.0) | test: tests/test_unstructured_pi_patch.py  # noqa: E501
+# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crashed unstructured 0.18.32 (upstream issue #4358); measured absent on the 0.24.0 pin, where the patch still applies and keeps guarding the fat lock's 0.18.32 | test: tests/test_unstructured_pi_patch.py  # noqa: E501
 
 """unstructured_html_pi_patch.py — stop XML processing instructions from
 crashing ``unstructured.partition.html`` on the markdown ingestion path.
@@ -45,10 +45,19 @@ THE FIX
 This is upstream's own repair. ``unstructured`` added ``remove_pis=True`` to
 that same constructor in **0.27.8** (absent in 0.18.32 - 0.27.6, present from
 0.27.8), with a commit note naming this exact AttributeError as upstream issue
-**#4358**. The pin is 0.24.0 since #3154 (the CVE-2026-71428 fix release —
-still below 0.27.8, so the crash is present and this patch stays needed; its
+**#4358**. The pin is 0.24.0 since #3154 (the CVE-2026-71428 fix release; its
 parser.py:946 carries the same bare constructor, verified on the upstream
 tag), so we apply the single constructor argument instead.
+
+STATUS ON THE 0.24.0 PIN (measured 2026-12-23, live): the 0.18.32 crash does
+NOT reproduce — upstream reworked the ``partition/html`` module into a package
+in the 0.19-0.24 span and the vulnerable traversal sites are gone; PI-bearing
+documents partition cleanly without the patch. The patch still APPLIES on
+0.24.0 (the bare constructor is still there, so ``UNPATCHED_RE`` matches) and
+is harmless: it keeps the PI-crash guard in force for the FAT lock, which
+still pins 0.18.32 and builds from this same Dockerfile, where the crash IS
+present. The patch becomes a graceful no-op only once the constructor carries
+``remove_pis`` verbatim (>= 0.27.8's shape).
 
 Patching the CONSTRUCTION SITE rather than any traversal site makes the module
 correct by construction: ``partition.py:17`` binds the name by import and both
@@ -61,10 +70,12 @@ corpus of previously-parsing input.
 THREE OUTCOMES, NEVER A SILENT NO-OP
 ------------------------------------
 1. unpatched  -> patch, then RE-READ and verify the on-disk post-state
-2. already has ``remove_pis`` -> idempotent no-op, exit 0 (graceful once the
-   pin crosses 0.27.8 and this becomes obsolete-remove)
-3. neither     -> ``SystemExit`` so the IMAGE BUILD FAILS LOUDLY rather than
-   shipping an image with the crash still present
+2. carries the EXACT patched constructor -> idempotent no-op, exit 0 (graceful
+   once the pin crosses 0.27.8 and this becomes obsolete-remove)
+3. anything else -> ``SystemExit`` so the IMAGE BUILD FAILS LOUDLY rather than
+   shipping an image with the crash still present. A file that merely MENTIONS
+   remove_pis (a prose citation) without the constructor line is case 3, not
+   case 2.
 """
 
 import importlib.metadata
@@ -90,9 +101,6 @@ PATCHED_RE = re.compile(
     r"^(?P<indent>[ \t]*)html_parser = etree\.HTMLParser\(remove_comments=True, remove_pis=True\)(?P<eol>[ \t\r]*)$",
     re.MULTILINE,
 )
-
-# Any construction line at all, used to decide between case 2 and case 3.
-ANY_CONSTRUCTION = re.compile(r"^[ \t]*html_parser\s*=\s*etree\.HTMLParser\(", re.MULTILINE)
 
 
 def parser_path() -> Path:
@@ -167,14 +175,22 @@ def apply_patch(path: Path) -> str:
             raise SystemExit(f"ASSERT-ON-PATCH GUARD FAILED: post-write verification failed for {path}")
         return "patched"
 
-    if ANY_CONSTRUCTION.search(original) and "remove_pis" in original:
+    # The graceful verdict keys on the EXACT patched constructor line, not on
+    # any mention of remove_pis anywhere in the file: a restructured parser.py
+    # that cites remove_pis in prose (upstream's own #4358 commit-note style)
+    # while keeping a differently-shaped constructor must FAIL the build, not
+    # sail through as a silent no-op.
+    if PATCHED_RE.search(original):
         return "already-patched"
 
     raise SystemExit(
         f"ASSERT-ON-PATCH GUARD FAILED: upstream restructured partition/html/parser.py in "
         f"unstructured {installed_version()}. Expected either\n"
         f"  html_parser = etree.HTMLParser(remove_comments=True)\n"
-        f"or a constructor already carrying remove_pis. Found neither — re-derive the patch "
+        f"or the exact already-patched constructor\n"
+        f"  html_parser = etree.HTMLParser(remove_comments=True, remove_pis=True)\n"
+        f"(a file that merely mentions remove_pis without that constructor line does NOT "
+        f"count — re-derive the patch "
         f"for {installed_version()} and update genie-ai-overlay/OVERRIDES.yaml."
     )
 

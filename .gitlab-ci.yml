@@ -3685,19 +3685,26 @@ build:dataprep-arango:
     CONTEXT: "."
     DOCKERFILE: "genie-ai-overlay/dataprep/Dockerfile-dataprep_genie-ai"
     # SLIM variant (issue #2000): NO torch, NO torchvision, NO docling, NO
-    # easyocr, NO unstructured. The slim dataprep carries no local model at
-    # all — the document conversion is delegated to a remote docling-serve
-    # (DOCLING_ENDPOINT), the labelling to the remote vLLM and the
-    # embeddings to the remote TEI, exactly like the slim reranker and the
-    # slim retriever. That is why the PyTorch CPU index is not needed here.
+    # easyocr — and NO unstructured-inference. The unstructured BASE package
+    # IS in the slim lock (the PI-crash build patch rewrites its HTML parser
+    # and fails the build when the file is absent). The slim dataprep carries
+    # no local model at all — the document conversion is delegated to a
+    # remote docling-serve (DOCLING_ENDPOINT), the labelling to the remote
+    # vLLM and the embeddings to the remote TEI, exactly like the slim
+    # reranker and the slim retriever. That is why the PyTorch CPU index is
+    # not needed here.
     #
     # The smoke test imports the MODULE-LEVEL imports of the vendored
     # `comps/dataprep/src/utils.py` — the surface the dataprep actually
-    # needs at boot. The fat variant keeps its own list (pyspark,
-    # unstructured, graspologic, whisper — the heavy four of its lock).
+    # needs at boot — plus the unstructured partition_html consumer chain
+    # the markdown path drives at runtime (module-level deps of 0.24.0's
+    # partition/html package must resolve in an image that never imports
+    # unstructured during the pip install). The fat variant keeps its own
+    # list (pyspark, unstructured, graspologic, whisper — the heavy four of
+    # its lock).
     SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
     SLIM_EXTRA_PIP_ARGS: ""
-    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community"
+    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; import unstructured; from unstructured.partition.html import partition_html"
     # The JVM is pyspark's, and pyspark is only in the fat lock — the slim
     # lock has none, so it needs no JVM (194 MB).
     SLIM_INSTALL_JRE: "false"

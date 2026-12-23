@@ -5,7 +5,7 @@ description: "Every supported env-var with default, scope, and the container tha
 mode: reference
 persona: mixed
 owner: docs-stewards
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-23
 ---
 
 ## Purpose
@@ -108,9 +108,83 @@ source first** (the file in the repo), then regenerate.
 | `VUE_APP_API_URL` | `/api` | frontend | Frontend API base |
 | `VUE_APP_AVAILABLE_LOCALES` | _(unset = all)_ | frontend | Comma-separated codes (e.g. `en,es`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `KEYCLOAK_SUPPORTED_LOCALES` | _(curated default)_ | keycloak | JSON array (e.g. `["en","es"]`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
-| `STREAMING_TRANSLATION_ENABLED` | `0` | chatqna | `1`/`0`; stream translated tokens during generation |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | backend, agent-service | `1`/`0`; stream the target-language translation during generation instead of translating the finished answer. The frontend never translates chat answers client-side, so with `0` a non-English UI gets English answers. |
 | `KC_GRAFANA_CLIENT_ID` | `grafana` | keycloak, grafana | OIDC client ID for Grafana SSO |
 | `KC_GRAFANA_CLIENT_SECRET` | _(required when observability enabled)_ | keycloak, grafana | OIDC client secret |
+
+## Agent tier (the agentic path)
+
+The agent tier is the **default answering path** (the legacy chatqna relay is
+retired from the default posture). Its knobs ship as deployment
+configuration: the code invents no number, and a run against a deployment
+that has not sized its own runs is answered 503 naming the missing knob. An
+EMPTY value stays empty — it is a refusal, not a budget.
+
+### The tier's posture and credentials
+
+| Variable | Default | Used by | Notes |
+|---|---|---|---|
+| `AGENT_ENABLED` | `1` | backend, agent-service | The tier's activation flag: `1` = the agentic path answers. **TRANSITIONAL** — the retirement's Phase 2 deletes it with the legacy family (#3142); do not build a deployment around it. On Swarm it also gates the replica counts (profiles are ignored there); in Compose the `agent` profile still gates the services. |
+| `AGENT_SERVICE_URL` | `http://agent-service:8010` | backend | The BFF's routing target on the agentic branch. |
+| `AGENT_ARANGO_PASSWORD` | _(no default — must be set)_ | agent-service, the run-store one-shot | The agent run store's own ArangoDB credential (least privilege: the store write, no foreign grants). The provisioning one-shot creates the `agent-service` user with it; an empty value fails the one-shot by name. |
+| `AGENT_AUDIT_KEY` | _(no default — must be set)_ | agent-service | The run store's integrity key (ADR-018 R9): the audit rows' digest, the row MAC, the MAC'd call count and the approval rows' at-rest encryption key from it. A run whose evidence cannot be keyed is refused (503 naming the knob). |
+| `AGENT_RUNTIME_ID` | `custom-minimal-loop` | agent-service | The runtime the service serves — it must match the IMAGE the deployment pulls (the base image serves the reference loop; a variant build serves its harness). An EMPTY value still refuses: the service resolves the runtime at startup and its readiness answer is a 503 naming the refusal until it resolves. |
+| `AGENT_RETRIEVAL_SERVICE_URL` | _(empty — the run surface refuses)_ | agent-service | The retrieval service the corpus reads go behind (the service holds the corpus credential; the agent holds only its own store's). Unset = the run surface refuses (503 naming the knob). |
+| `AGENT_RETRIEVAL_TIMEOUT_SECONDS` | `120` | agent-service | The retrieval client's per-call HTTP bound (the operation budget still bounds the whole run). |
+| `AGENT_AUTHORIZED_GRAPHS` | the deployment's corpus graph (`ARANGO_GRAPH_NAME` on Compose, the retriever's corpus graph on the chart) | agent-service | The DECLARED corpus (ADR agentic-017 P5): the graphs that carry no per-user rights. The operator's own row wins; an emptied row is refused at render. |
+| `AGENT_AUTHORIZED_REPOS` | _(empty)_ | agent-service | The per-user repositories the declared corpus covers. |
+| `AGENT_PROBE_BEARER` | _(empty)_ | agent-service | The bearer the corpus probes present. |
+
+### The run budget
+
+| Variable | Default | Used by | Notes |
+|---|---|---|---|
+| `AGENT_RUN_MAX_STEPS` | `8` | agent-service | Loop iterations (one iteration = one model call plus its tool dispatches). |
+| `AGENT_RUN_MAX_MODEL_CALLS` | `12` | agent-service | The fleet budget: loop calls AND auxiliary calls (grounding judge, classification, preparation translation) spend it; the auxiliary calls are tallied separately in the usage record. |
+| `AGENT_RUN_MAX_TOOL_CALLS` | `12` | agent-service | Tool dispatches, bounded independently of the step cap. |
+| `AGENT_RUN_MAX_TOTAL_TOKENS` | `30000` | agent-service | Served token usage per run (prompt + completion as the endpoint reports). |
+| `AGENT_RUN_MAX_EVIDENCE_BYTES` | `200000` | agent-service | Executed tool-result bytes per run (each result is truncated to `AGENT_TOOL_MAX_RESULT_BYTES` before it counts). |
+| `AGENT_RUN_MAX_WALL_CLOCK_SECONDS` | `240` | agent-service | The deployment ceiling on every run's wall clock (seconds); a request may communicate a shorter deadline, never a longer one. |
+| `AGENT_TOOL_TIMEOUT_MS` | `30000` | agent-service | The per-tool-operation bound. The frontend's idle timeout must sit above it — see the idle-timeout page. |
+| `AGENT_TOOL_MAX_RESULTS` | `10` | agent-service | The results one tool dispatch returns. |
+| `AGENT_TOOL_MAX_RESULT_BYTES` | `50000` | agent-service | The bytes one tool result may contribute to the run's evidence budget. |
+| `AGENT_VERDICT_JUDGE_TIMEOUT_MS` | `30000` | agent-service | The grounding judge's hard bound — the one finalize-time call that can extend the agent phase past its wall clock. |
+| `AGENT_LANE_SLOTS` | `1` | agent-service | The admission lane: the slot pool in the agent's own store that bounds the runs in flight (a saturated lane answers 429 with Retry-After). Size it with the concurrent workers strictly below the slot count. |
+| `AGENT_LANE_HEARTBEAT_MS` | `10000` | agent-service | How often a run renews its store claim. |
+| `AGENT_LANE_LEASE_FRESH_MS` | `60000` | agent-service | How long a claim without a refresh stays unstealable (must exceed the heartbeat). |
+| `AGENT_RUN_RETENTION_DAYS` | `90` | agent-service | The retention of the audit rows, the run record and the usage ledger (they expire at the same figure). |
+
+### The answer translation leg (the BFF)
+
+| Variable | Default | Used by | Notes |
+|---|---|---|---|
+| `AGENT_UPSTREAM_TIMEOUT_MS` | `3600000` | backend | The BFF's upstream timeout on the agent leg (`POST /v1/runs`). The run's deadline derives from it minus the named translation and finalization reserves, so it must exceed the run's wall clock plus those reserves. |
+| `AGENT_TRANSLATION_MAX_TOKENS` | `40000` | backend | The translation leg's token allowance — **the TURN's budget**: the run's own usage is spent from it, so it covers the run's cap AND the translation's pass. The reference is that sum (the run cap 30000 tokens plus the translation pass). An allowance below the run's own spend leaves the translation nothing to spend: the leg skips (`token_allowance_spent`) and the answer silently stays English. |
+| `AGENT_TRANSLATION_MAX_CALLS` | `22` | backend | The same shape, in calls (the run's 12-call fleet budget plus the translation pass). |
+
+### The optional sub-tier knobs
+
+| Variable | Default | Used by | Notes |
+|---|---|---|---|
+| `AGENT_TURNS_MAX_MESSAGES` | _(empty = the service's own)_ | agent-service, backend | The bounded prior dialogue carried in the run request (the service truncates it, keeping the most recent). |
+| `AGENT_TURNS_MAX_CHARS` | _(empty = the service's own)_ | agent-service, backend | The character bound on the same prior dialogue. |
+| `AGENT_TOOL_CATALOG_PATH` | `/app/config/tool-catalog.json` | agent-service | The tool catalog the run surface reads at assembly (fail-closed: a missing or broken catalog is a 503 naming it). |
+| `AGENT_VERDICT_POLICY` | _(empty = verdict-marked)_ | agent-service | The citation-verification policy. Only `verdict-marked` ships; any other value is refused at the first run request. |
+| `AGENT_RUN_SYSTEM_PROMPT` | _(empty = the governed default)_ | agent-service | An optional two-tier prompt override. |
+| `AGENT_PAUSE_TTL` | `86400` | agent-service | The lifetime the core mints into a pause continuation (seconds). |
+| `AGENT_PAUSE_SECRET` | _(no default — set it to enable the pause path)_ | agent-service | The pause continuation's HMAC key: the mint signs it, the resume verifies the signature. Unset = the pause path stays dark (an honest error naming the knob). |
+| `AGENT_MEMORY_ENABLED` | `0` | agent-service | The agent's memory store (ADR agentic-011): dark until a deployment declares it. |
+| `AGENT_MEMORY_TTL_SECONDS` | `604800` | agent-service | The memory entries' lifetime. |
+| `AGENT_MEMORY_MAX_PER_SCOPE` | `100` | agent-service | The entries one scope holds. |
+| `AGENT_MEMORY_RECALL_LIMIT` | `10` | agent-service | The entries one recall returns. |
+| `AGENT_MEMORY_BLOCK_MAX_BYTES` | `4096` | agent-service | The bytes one memory block holds. |
+| `AGENT_MEMORY_ITEM_MAX_BYTES` | `1024` | agent-service | The bytes one memory item holds. |
+| `AGENT_MEMORY_TIMEOUT_MS` | `2000` | agent-service | The memory leg's own deadline (it fails soft on it). |
+| `AGENT_DOCREPO_URL` | _(empty — the run surface refuses)_ | agent-service | The document repository the run surface reads. Unset = 503 naming the knob (`run_surface_unconfigured`). |
+| `AGENT_OKF_URL` | _(empty)_ | agent-service | The OKF pillar's address; `OKF_ENABLED` is the pillar's own posture flag. |
+| `AGENT_WEB_SEARCH_ENABLED` | _(empty)_ | agent-service | The web-search sub-tier's switch (the searxng sidecar plus the PII sidecar). |
+| `AGENT_SEARXNG_URL` | _(empty)_ | agent-service | The search endpoint the web-search sub-tier dials. |
+| `AGENT_MCP_SERVER_SCHEDULER_URL` | _(empty = the scheduler entries cost themselves)_ | agent-service | The scheduler mock's MCP URL — set it to point the agent at a scheduler the venue runs. |
 
 ## Observability
 

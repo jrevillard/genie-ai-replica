@@ -14,10 +14,19 @@ is ADR agentic-004 (`docs/adr/`).
 
 ## Choosing a runtime
 
-`AGENT_RUNTIME_ID` names the runtime the service serves. It is
-**required**: unset (or blank) refuses — a deployment that serves the
-agent names the runtime it serves, and the choice never changes by
-accident.
+`AGENT_RUNTIME_ID` names the runtime the service serves. The service
+**requires** it: an unset (or blank) value refuses — a deployment that
+serves the agent names the runtime it serves, and the choice never changes
+by accident.
+
+The deployment surfaces ship that name: Compose, the umbrella chart and
+Ansible default it to `custom-minimal-loop`, the runtime the BASE image
+serves, so a default deployment serves the reference loop without a
+decision. An **explicitly empty** value still refuses (the service
+resolves the runtime at startup and its readiness answer is a 503 naming
+the refusal until it resolves). A deployment that pulls a VARIANT image
+names the runtime that image serves, and the two halves of the pair move
+together (the chart's `agent.runtime.id` and `agent.runtime.imageTagSuffix`).
 
 | Runtime id | What it is | Ships in |
 |---|---|---|
@@ -28,8 +37,10 @@ accident.
 The selection is **fail-closed**, in three steps:
 
 - An **unset (or blank) value refuses**, naming the knob and the
-  runtimes this image serves. There is no default runtime to fall back
-  to: the base loop is named like any other.
+  runtimes this image serves. The service falls back to nothing: the base
+  loop is named like any other — only the DEPLOYMENT surfaces ship a name
+  (the base image's runtime), and a deployment that empties it gets the
+  refusal.
 - An **unknown name refuses**, naming what was asked and what is
   served. A typo never serves a runtime the operator did not choose.
 - A runtime whose **dependency the image does not carry refuses too**,

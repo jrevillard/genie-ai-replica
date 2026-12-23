@@ -406,10 +406,12 @@ def test_the_merge_request_range_is_judged_on_its_own_commits(gate):
 
 
 def test_the_merge_request_range_with_a_bumped_pair_passes(gate):
-    """The merge-request path's own bumped pair still passes."""
+    """The merge-request path's own bumped pair still passes. The span
+    the verdict names runs from the diff base — the change's whole
+    content, both bumps included — not from the second-newest commit."""
     code, first = gate([CHART_BUMP, CHART_BUMP], main_count=0, pipeline="mr")
     assert code == 0
-    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+    assert first == "the chart's version moved 0.2.1 -> 0.2.3 with its content"
 
 
 def test_the_merge_request_range_does_not_fall_through_to_older_history(gate):
@@ -420,6 +422,69 @@ def test_the_merge_request_range_does_not_fall_through_to_older_history(gate):
     )
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_multi_commit_merge_request_whose_bump_precedes_its_last_content_commit_passes(gate):
+    """A merge request may carry its bump in any of its commits: the
+    change is judged as a whole — the state before its first chart
+    commit against its last. Before #3150 the gate judged only the
+    newest two chart commits, so a bump landing in an earlier commit of
+    the same merge request, followed by one more content commit, failed
+    a change whose version had moved 0.2.1 -> 0.2.2 across it."""
+    code, first = gate([CHART_BUMP, CHART_NOBUMP], main_count=0, pipeline="mr")
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_multi_commit_merge_request_whose_bump_is_its_last_content_commit_passes(gate):
+    """The reverse order of the bump: content first, then the bump that
+    moves the version with the change's net content. The span judgment
+    keeps this passing — it never demanded a bump per commit."""
+    code, first = gate([CHART_NOBUMP, CHART_BUMP], main_count=0, pipeline="mr")
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_multi_commit_merge_request_that_never_bumps_still_fails(gate):
+    """The span judgment does not neuter the gate: a multi-commit merge
+    request whose chart content moves without the version EVER moving
+    still fails — the span's endpoints carry the same version."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP], main_count=0, pipeline="mr")
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_three_commit_merge_request_span_is_judged_to_its_endpoints(gate):
+    """Two bumps early in the change, content after them: the span runs
+    from before the FIRST chart commit to the LAST, so the version read
+    at the endpoints is 0.2.1 -> 0.2.3 and the change passes — the
+    newest-pair judgment would have read 0.2.3 -> 0.2.3 and failed."""
+    code, first = gate(
+        [CHART_BUMP, CHART_BUMP, CHART_NOBUMP], main_count=0, pipeline="mr"
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.3 with its content"
+
+
+def test_a_multi_commit_squash_checkout_whose_bump_precedes_its_last_content_commit_passes(gate):
+    """GitLab's SQUASH and REBASE merge methods check out the branch's
+    own tip (no merge commit): the diff-base path reads HEAD directly.
+    The span judgment holds there too — bump in an earlier commit of the
+    branch, one more content commit on top, and the change passes."""
+    code, first = gate(
+        [CHART_BUMP, CHART_NOBUMP], main_count=0, pipeline="mr-squash"
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_multi_commit_branch_change_whose_bump_precedes_its_last_content_commit_passes(gate):
+    """The branch path (the fork-point range) judges the same span: a
+    branch carrying a bump and then one more content commit passes —
+    before #3150 its newest pair read as an unbumped change."""
+    code, first = gate([OTHER, CHART_BUMP, CHART_NOBUMP], main_count=1)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
 def test_a_checkout_without_the_default_branch_still_compares_two_chart_commits(gate):

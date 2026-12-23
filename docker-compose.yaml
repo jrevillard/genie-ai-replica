@@ -2251,11 +2251,13 @@ services:
     # an MCPServer over Streamable HTTP serving four in-memory tools — two
     # reads (list_slots, get_appointment — the catalog's scheduler entries)
     # and two writes the catalog does NOT declare yet (no approval path).
-    # INTERNAL only — genieai_network, no host port, no gateway route. DARK
-    # with the agent tier (the agent-service/searxng shape): the `agent`
+    # INTERNAL only — genieai_network, no host port, no gateway route. It
+    # FOLLOWS the agent tier (the agent-service/searxng shape): the `agent`
     # profile keeps it out of a plain `docker compose up -d`; AGENT_ENABLED
     # decides the replica count (Swarm ignores profiles — the replicas gate
-    # is the activation there). Consumed ONLY through the agent-service's
+    # is the activation there), and that flag is 1 by default — so the mock
+    # rides the tier's default posture and stays idle until a deployment
+    # names it. Consumed ONLY through the agent-service's
     # AGENT_MCP_SERVER_SCHEDULER_URL knob: unset, the agent never dials it
     # and the catalog's scheduler entries cost themselves (the loud ERROR
     # names the knob) — running unconsumed is the mock's honest idle.

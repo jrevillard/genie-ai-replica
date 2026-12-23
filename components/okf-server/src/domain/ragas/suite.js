@@ -2508,7 +2508,7 @@ function createRagasSuite({
       // #2061 phase 2 (E-4): the CARRIER the served run is measured over. With
       // a context, the served retrieval set is the CONTEXT's resolved set — the
       // group the benchmark asks about — not the suite's own repositories. The
-      // array rides the EXISTING `context.authorized_graph_names` field, so
+      // array rides the run body's `context.requested_graph_names` field, so
       // the retriever is UNCHANGED: the served pipeline (the agent run API
       // since #2460) is the production one, measured over the carrier the
       // context names.

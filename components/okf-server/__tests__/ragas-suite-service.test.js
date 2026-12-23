@@ -2300,10 +2300,12 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
   // endpoint, body shape and bearer transport the UI's backend uses — and
   // measures the SERVED answer, citations and verdict. No parallel retrieval.
   //
-  // The suite-level fetch guard: every test in this describe either
-  // stubs global.fetch and relies on this restore, or manages its own
-  // try/finally. Without it a leaked stub answers every later fetch in
-  // the file with the same canned seam.
+  // The suite-level fetch guard: the file-level beforeEach already
+  // reinstalls a fresh dispatcher before every test, so this restore is
+  // defense-in-depth — it keeps THIS describe's stubs from surviving into
+  // the next test in the rare window between the stub and that reinstall,
+  // and states the restore convention locally instead of relying on the
+  // file-level reset's accident of ordering.
   const baseFetch = global.fetch;
   afterEach(() => {
     global.fetch = baseFetch;

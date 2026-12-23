@@ -1965,6 +1965,11 @@ opea:
     # RETRIEVER_* — every knob the retriever template reads, declared
     # with its template default (see the chatqna note).
     retrieverComponentName: "GENIE_RETRIEVER_ARANGODB"  # RETRIEVER_COMPONENT_NAME
+    # The corpus graph — the deployment's corpus lives here. ONE home for
+    # the precedence (genieai-umbrella.corpusGraphName): this graph, else
+    # the dataprep's, else "GRAPH". Every consumer (the retriever, the
+    # dataprep, the backend, the agent's declared corpus) reads it, so
+    # the corpus the deployment writes is the corpus it reads.
     arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
     logLevel: "info"                      # LOG_LEVEL
     rerankingStrategy: "slice"            # RERANKING_STRATEGY
@@ -2047,6 +2052,8 @@ opea:
     # template reads, declared with its template default (see the chatqna
     # note).
     dataprepComponentName: "GENIE_DATAPREP_ARANGODB"   # DATAPREP_COMPONENT_NAME
+    # The corpus graph — the FALLBACK for the retriever's cleared graph
+    # (genieai-umbrella.corpusGraphName owns the precedence).
     arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
     dataprepMaxConcurrentBatches: "20"    # DATAPREP_MAX_CONCURRENT_BATCHES
     dataprepIngestConcurrency: "1"        # DATAPREP_INGEST_CONCURRENCY (per-file ingest workers)

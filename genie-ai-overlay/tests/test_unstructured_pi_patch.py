@@ -150,6 +150,19 @@ def test_is_idempotent(unpatched_file):
     assert has_patched_constructor(unpatched_file.read_text(encoding="utf-8"))
 
 
+# A restructured parser.py whose constructor the patcher cannot recognise:
+# the shared body for both guard tests below (the prose variant inserts one
+# comment line).
+RESTRUCTURED_BODY = (
+    "from lxml import etree\n"
+    "\n"
+    "{prose}"
+    "def build():\n"
+    "    html_parser = etree.HTMLParser(remove_comments=True, huge_tree=True)\n"
+    "    return html_parser\n"
+)
+
+
 def test_guard_fails_when_upstream_restructures(tmp_path):
     """THE LOAD-BEARING TEST.
 
@@ -157,14 +170,7 @@ def test_guard_fails_when_upstream_restructures(tmp_path):
     Without this, the patcher would no-op and ship an image that still crashes.
     """
     p = tmp_path / "parser.py"
-    p.write_text(
-        "from lxml import etree\n"
-        "\n"
-        "def build():\n"
-        "    html_parser = etree.HTMLParser(remove_comments=True, huge_tree=True)\n"
-        "    return html_parser\n",
-        encoding="utf-8",
-    )
+    p.write_text(RESTRUCTURED_BODY.format(prose=""), encoding="utf-8")
     with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
         mod.apply_patch(p)
 
@@ -180,12 +186,7 @@ def test_prose_remove_pis_mention_is_not_already_patched(tmp_path):
     """
     p = tmp_path / "parser.py"
     p.write_text(
-        "from lxml import etree\n"
-        "\n"
-        "# remove_pis drops processing-instruction nodes (see upstream #4358).\n"
-        "def build():\n"
-        "    html_parser = etree.HTMLParser(remove_comments=True, huge_tree=True)\n"
-        "    return html_parser\n",
+        RESTRUCTURED_BODY.format(prose="# remove_pis drops processing-instruction nodes (see upstream #4358).\n"),
         encoding="utf-8",
     )
     with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):

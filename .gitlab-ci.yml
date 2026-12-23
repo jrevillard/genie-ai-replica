@@ -3704,7 +3704,7 @@ build:dataprep-arango:
     # its lock).
     SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
     SLIM_EXTRA_PIP_ARGS: ""
-    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; import unstructured; from unstructured.partition.html import partition_html"
+    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; from unstructured.partition.html import partition_html"
     # The JVM is pyspark's, and pyspark is only in the fat lock — the slim
     # lock has none, so it needs no JVM (194 MB).
     SLIM_INSTALL_JRE: "false"

@@ -12,23 +12,16 @@
 #
 # The dataprep DOES have a local-model path in the FAT variant:
 # `genieai_dataprep_utils.py` builds a docling pipeline with `EasyOcrOptions`
-# and picks the accelerator from `DOCLING_DEVICE` (default "cuda", falling
-# back to CPU when no GPU is visible), and easyocr runs its detector through
-# torch/torchvision. That path belongs to the FAT lock — THIS lock (the slim
-# variant) carries NO torch, NO torchvision, NO easyocr, NO docling: the
-# local converter code path exists only when the FAT image runs it. In the
-# slim image, the document conversion is delegated to a remote docling-serve
-# (DOCLING_ENDPOINT); without that endpoint configured there is no local
-# converter (see the "NO torch" block near the bottom of this file).
+# and picks the accelerator from `DOCLING_DEVICE`, with easyocr running its
+# detector through torch/torchvision. That path belongs to the FAT lock —
+# THIS lock carries none of it (see the "NO torch" block near the bottom of
+# this file, which owns the delegation story).
 #
-# Every version below tracks the version the FAT lock pins, with one
-# deliberate exception: Pillow 13.0.0 and unstructured 0.24.0 sit ABOVE the
-# fat lock (11.3.0 / 0.18.32) — CVE-driven bumps (#3154: 5 Pillow CVEs +
-# unstructured CVE-2026-71428). The fat lock has no requirements.in (the
-# OPEA v1.5 compiled lock is inherited verbatim) and no regeneration
-# tooling, so it cannot follow; the divergence is intentional and
-# documented here. The TRANSITIVE dependencies still float, and are
-# hash-pinned in the compiled lock.
+# POLICY — slim vs fat versions: every version below tracks the version the
+# FAT lock pins, except the CVE pins named in their own comments below
+# (Pillow, unstructured — #3154, deliberately above the fat lock because the
+# fat lock has no requirements.in and cannot follow). The TRANSITIVE
+# dependencies still float, and are hash-pinned in the compiled lock.
 #
 # RUNTIME IMPORT SET (what the service actually imports at boot):
 #   comps/dataprep/src/utils.py (module level): aiofiles, aiohttp, cairosvg,
@@ -100,9 +93,10 @@ opentelemetry-api==1.41.0
 opentelemetry-exporter-otlp==1.41.0
 opentelemetry-sdk==1.41.0
 pandas==2.3.3
-# Pillow is a CVE pin ABOVE the fat lock (#3154): 13.0.0 fixes five
-# advisories (CVE-2026-112902, CVE-2026-128067, CVE-2026-54058,
-# CVE-2026-112900, CVE-2026-96639 — all patched by 12.3.0/13.0.0).
+# Pillow: CVE pin above the fat lock (see the POLICY note above; #3154).
+# 13.0.0 fixes five advisories (CVE-2026-112902, CVE-2026-128067,
+# CVE-2026-54058, CVE-2026-112900, CVE-2026-96639 — all patched by
+# 12.3.0/13.0.0).
 Pillow==13.0.0
 prometheus-fastapi-instrumentator==7.1.0
 # pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
@@ -112,18 +106,24 @@ python-arango==8.3.3
 python-docx==1.2.0
 python-multipart==0.0.32
 python-pptx==1.0.2
-# unstructured (the BASE package) stays: the build patch
-# `unstructured_html_pi_patch.py` rewrites its HTML parser (the XML
-# processing-instruction crash, upstream #4358 — present on BOTH pins:
-# 0.18.32 and 0.24.0, re-verified live 2026-12-23 on the lock-pinned lxml
-# with the constructor reverted) and the patcher fails the BUILD when the
-# file it patches is absent. 0.24.0 is the CVE pin ABOVE the fat lock
-# (#3154: CVE-2026-71428 SSRF, patched in 0.24.0); the patch was verified
-# against 0.24.0's parser.py:946, which carries the same bare constructor.
-# The base package pulls no torch — `unstructured-inference` does, and that
-# one is NOT here (it is the hi_res table-extraction strategy, not the
-# default "fast" one).
+# unstructured (the BASE package): CVE pin above the fat lock (see the
+# POLICY note above; #3154 — CVE-2026-71428 SSRF, patched in 0.24.0).
+# The build patch `unstructured_html_pi_patch.py` rewrites its HTML parser
+# (the XML processing-instruction crash, upstream #4358 — present on this
+# pin, re-verified live 2026-12-23; full status in OVERRIDES.yaml) and the
+# patcher fails the BUILD when the file it patches is absent. The base
+# package pulls no torch — `unstructured-inference` does, and that one is
+# NOT here (it is the hi_res table-extraction strategy, not the default
+# "fast" one).
 unstructured==0.24.0
+# lxml stays below 6 as long as the PI patch is in force: lxml >= 6 no
+# longer constructs HTML PI nodes, which dissolves the crash the patch
+# guards against AND breaks the patch's behavioral test premise (measured
+# 2026-12-23 on a floating 6.2.1 venv). The lock pins 5.4.0 today; this
+# floor states the constraint where the resolver enforces it. Delete this
+# line together with the patch when the pin crosses 0.27.8 or lxml 6
+# compat is validated across the tree.
+lxml<6
 pytesseract==0.3.13
 pyyaml==6.0.3
 rank-bm25==0.2.2

@@ -1706,15 +1706,15 @@ services:
         delay: 5s
         max_attempts: 10
 
-  # GENIE.AI agent service — internal-only FastAPI service. Ships
-  # DARK (profile + replicas PAIR, the okf-server/certbot shape): the `agent`
-  # profile keeps it out of a plain `docker compose up -d`, AGENT_ENABLED
-  # decides the replica count (it defaults to 1 — the agentic tier is the
-  # default answering path, #3127 Phase 1 — so the PROFILE is the remaining
-  # gate), and it declares no host port and no gateway route, so nothing
-  # agentic is reachable until both gates are on (Swarm ignores profiles —
-  # there the replicas gate is the activation). The capability tools land in
-  # the following stories.
+  # GENIE.AI agent service — internal-only FastAPI service. The `agent`
+  # profile keeps it out of a plain `docker compose up -d` (the
+  # okf-server/certbot shape) and AGENT_ENABLED decides the replica count —
+  # it defaults to 1 (the agentic tier is the default answering path,
+  # #3127 Phase 1), so the PROFILE is the remaining gate under compose; on
+  # Swarm the profiles are ignored and the tier starts by default. It
+  # declares no host port and no gateway route, so nothing agentic is
+  # reachable until the profile is on. The capability tools land in the
+  # following stories.
   agent-service:
     profiles: [agent]
     logging: *fluent-logging

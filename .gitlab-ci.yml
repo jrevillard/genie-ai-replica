@@ -7203,10 +7203,10 @@ chart:parity:
     # agent.server.env / services.backend.env and the compose block's
     # env rows), so the rows that used to be one-sided (the chart
     # rendered them EMPTY and the compose left them unset) now carry the
-    # SAME value on both and compare EQUAL: the eleven run-budget knobs,
+    # SAME value on both and compare EQUAL: the ten run-budget knobs,
     # the runtime id and the backend's two translation allowances (+19
     # rows leave the mayDiffer allowlist, of which thirteen are
-    # compared here).
+    # compared here — ten + one + two).
     #
     # The waiver said "the budget is the deployment's own choice" — that
     # is no longer why those rows are unpoliced: both surfaces ship the

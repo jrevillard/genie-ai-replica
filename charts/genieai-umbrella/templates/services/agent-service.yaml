@@ -229,7 +229,7 @@
   to run time (every run answers 503 naming it). The other knobs refuse
   at render; this one does too. */ -}}
 {{- if and (hasKey $operatorRows "AGENT_AUTHORIZED_GRAPHS") (eq (trim (index $operatorRows "AGENT_AUTHORIZED_GRAPHS" | default "")) "") -}}
-{{- fail "agent.server.env sets AGENT_AUTHORIZED_GRAPHS to an empty value: the deployment's DECLARED corpus cannot be empty (an empty corpus declares no graph, and every run is refused naming it). Drop the row to take the chart's derived corpus (the retriever's corpus graph), or name the graph(s) this deployment serves." -}}
+{{- fail "agent.server.env sets AGENT_AUTHORIZED_GRAPHS to an empty value: the deployment's DECLARED corpus cannot be empty (an empty corpus declares no graph, and every run is refused naming it). Take the chart's derived corpus (the retriever's corpus graph) by REMOVING the row from agent.server.env - helm 4 refuses a null on the command line with its own message, so remove the key from the values file or the overlay - or name the graph(s) this deployment serves." -}}
 {{- end -}}
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
   the adapter is fail-closed (the query passes the pii-service, only the

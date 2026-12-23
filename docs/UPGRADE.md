@@ -47,10 +47,17 @@ temporary.
 - The agent's SIZING now ships with the deployment: the run-budget knobs
   (`AGENT_RUN_MAX_*`, `AGENT_TOOL_*`, `AGENT_VERDICT_JUDGE_TIMEOUT_MS`),
   the backend's translation allowances (`AGENT_TRANSLATION_MAX_TOKENS`,
-  `AGENT_TRANSLATION_MAX_CALLS`), the runtime id (`AGENT_RUNTIME_ID`) and the
-  graph set (`AGENT_AUTHORIZED_GRAPHS`) carry reference values. A deployment
-  that sizes its own runs overrides them one knob at a time; an EMPTY value
-  is a refusal, not a budget (the reader is still fail-closed).
+  `AGENT_TRANSLATION_MAX_CALLS`) and the runtime id (`AGENT_RUNTIME_ID`)
+  carry reference values. A deployment that sizes its own runs overrides
+  them one knob at a time; an EMPTY value is a refusal, not a budget (the
+  reader is still fail-closed).
+- The deployment's DECLARED CORPUS (`AGENT_AUTHORIZED_GRAPHS`) is not a
+  sizing value and ships no one. Compose derives it from
+  `ARANGO_GRAPH_NAME` (an empty value falls back to that default); the
+  umbrella chart derives it from the retriever's corpus graph
+  (`opea.retriever.arangoGraphName`) — the operator's own row still wins,
+  and an emptied row is refused at render. A deployment that serves
+  several graphs names them explicitly.
 
 **Manual step required** on Compose and Ansible: a deployment that runs the
 agent tier must set `AGENT_ARANGO_PASSWORD` and `AGENT_AUDIT_KEY`. On Ansible

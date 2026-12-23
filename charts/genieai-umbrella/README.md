@@ -530,8 +530,9 @@ budget.
 `configs/agent/tool-catalog.json` carries five tools; three of them are
 MCP entries pointing at a `scheduler` server. The chart renders no MCP
 upstream of its own (the Compose surface's `mock-scheduler` is a demo
-dependency of the errand pipeline, dark behind `AGENT_ENABLED` exactly
-like the agent tier, and the parity gate records it as not-compared). The
+dependency of the errand pipeline, dark behind the `agent` PROFILE while
+the tier itself is on by default, and the parity gate records it as
+not-compared). The
 agent rows carry `AGENT_MCP_SERVER_SCHEDULER_URL` empty - the same unset
 default Compose ships - and the assembly's own rule costs the entries that
 name it: the three scheduler tools are dropped with a LOUD error naming

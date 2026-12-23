@@ -87,37 +87,40 @@ okf_enabled: "0"
 # deployment that wants the service running overrides this to "1".
 agent_enabled: "0"
 # The runtime the agent service serves — REQUIRED once agent_enabled is "1",
-# and like the run-budget knobs beside it it ships NO default (empty =
-# unset): the service resolves the runtime at startup (its readiness answer
-# is a 503 naming the refusal until it resolves), so an unset value refuses
-# the deployment instead of serving the base loop in silence. The value must
+# and like the run-budget knobs beside it it now ships the reference value
+# (the base image's runtime; empty = unset = a refusal): the service resolves
+# the runtime at startup (its readiness answer is a 503 naming the refusal
+# until it resolves), so an unset value refuses the deployment instead of
+# serving the base loop in silence. The value must
 # match the IMAGE the deployment pulls: the compose block builds the BASE
 # image, whose runtime is the reference loop. The values are the code's
 # registry (custom-minimal-loop / pydantic-ai / deep-agents).
-agent_runtime_id: ""
+agent_runtime_id: "custom-minimal-loop"
 # The BFF's agentic routing target (read when agent_enabled is "1"); default
 # matches the compose service name on the documented port.
 agent_service_url: "http://agent-service:8010"
 # Agentic run-surface knobs — REQUIRED once agent_enabled is "1", read
 # fail-closed by the BFF and the agent service: a run against a deployment
-# that has not set one is answered 503 naming the missing knob (no numeric
-# default exists in the enforcement path). Empty = unset = the compose
-# block's own empty default. Sizing guidance (budget/deadline pairs, the
-# translation leg's allowances): docs/agent-budget-deadline-pairs.md.
+# that has set one of them EMPTY is answered 503 naming the missing knob (no
+# numeric default exists in the CODE's enforcement path). The DEPLOYMENT
+# carries the budget, the way the Compose block and the chart now do
+# (#3127 Phase 1): the values below are the same reference budget those two
+# ship. Empty = unset = a refusal. Sizing guidance (budget/deadline pairs,
+# the translation leg's allowances): docs/agent-budget-deadline-pairs.md.
 # Exception to the empty rule: the upstream deadline has a numeric default
 # in the enforcement path, so it carries the compose block's literal value.
 agent_upstream_timeout_ms: "3600000"
-agent_translation_max_tokens: ""
-agent_translation_max_calls: ""
-agent_run_max_steps: ""
-agent_run_max_model_calls: ""
-agent_run_max_tool_calls: ""
-agent_run_max_total_tokens: ""
-agent_run_max_evidence_bytes: ""
-agent_run_max_wall_clock_seconds: ""
-agent_tool_timeout_ms: ""
-agent_tool_max_results: ""
-agent_tool_max_result_bytes: ""
+agent_translation_max_tokens: "10000"
+agent_translation_max_calls: "10"
+agent_run_max_steps: "8"
+agent_run_max_model_calls: "12"
+agent_run_max_tool_calls: "12"
+agent_run_max_total_tokens: "30000"
+agent_run_max_evidence_bytes: "200000"
+agent_run_max_wall_clock_seconds: "240"
+agent_tool_timeout_ms: "30000"
+agent_tool_max_results: "10"
+agent_tool_max_result_bytes: "50000"
 # The admission lane's slot count — the flock slot pool that bounds how many
 # runs may be in flight at once, shared by every request mode. The shipped
 # default admits ONE run at a time; size it with the concurrent workers,
@@ -132,7 +135,7 @@ agent_lane_lease_fresh_ms: "60000"
 # file itself (configs/agent/tool-catalog.json) on the node — the bind
 # mount's source has to exist there.
 agent_tool_catalog_path: "/app/config/tool-catalog.json"
-agent_verdict_judge_timeout_ms: ""
+agent_verdict_judge_timeout_ms: "30000"
 agent_verdict_policy: ""
 agent_run_system_prompt: ""
 agent_docrepo_url: ""

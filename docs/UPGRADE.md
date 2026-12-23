@@ -38,7 +38,10 @@ render, naming the remedy.
 agent tier must set `AGENT_ARANGO_PASSWORD` and `AGENT_AUDIT_KEY`. On Ansible
 the agent tier is still parked by default (`agent_enabled: "0"` in
 `group_vars/all.yml` — the ansible flag also gates the compose profile, so a
-venue that wants the agentic path sets it to "1" and provides the two values).
+venue that wants the agentic path sets it to "1" and provides the two
+credentials). The SIZING ships on the Ansible surface too (the same reference
+budget the Compose block and the chart carry), so a venue that switches the
+tier on needs the two credentials, not eleven knobs.
 
 **What changes for a Kubernetes deployment**
 

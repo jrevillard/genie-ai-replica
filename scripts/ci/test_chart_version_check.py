@@ -714,21 +714,19 @@ def _merged_push_fixture(tmp_path, name, change_kind):
     return before, checkout
 
 
-def _push_after_main_bump_fixture(tmp_path, name, branch_bumps):
-    """A default-branch push whose branch forked BEFORE main's own chart
-    bump: main bumps 0.2.1 -> 0.2.2 (content + version) after the fork,
-    the branch makes ONE chart commit — content only, or content plus
-    its own bump to the same 0.2.2 — and a merge-commit merge brings it
-    to main. Returns (before, checkout): the pre-push main tip (the
-    pushed range's bound, itself carrying main's bump) and the checkout
-    to run the gate in. This is the shape the span judgment must not
-    read across divergent lines: the bound and the range's date-newest
-    chart commit sit on different sides of the fork."""
+def _main_bumped_source(tmp_path, name, main_steps, bump_message):
+    """A source repo where main bumps the chart AFTER the branch's fork
+    point: `main_steps` non-chart commits on main, then the fork is
+    captured and main adds ONE dated commit whose content change rides a
+    NEW template (so a branch values.yaml change merges cleanly over it)
+    and moves the version 0.2.1 -> 0.2.2. Returns (source, fork, value)
+    with the `change` branch checked out at the fork, ready for the
+    fixture's own commits."""
     source = tmp_path / f"{name}-source"
     source.mkdir()
     _init_repo(source)
     version, value = 1, 0
-    for index in range(3):
+    for index in range(main_steps):
         version, value = _commit_step(
             source, OTHER, version, value, f"main moves on {index}",
             date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
@@ -743,36 +741,47 @@ def _push_after_main_bump_fixture(tmp_path, name, branch_bumps):
         f"name: genieai-umbrella\nversion: 0.2.{version}\n",
     )
     _git(source, "add", "-A")
-    _git(
-        source, "commit", "-qm", "main bumps the chart post-fork",
-        date="2026-12-09T10:00:00 +0000",
-    )
+    _git(source, "commit", "-qm", bump_message,
+         date="2026-12-09T10:00:00 +0000")
     _git(source, "checkout", "-q", "-b", "change", fork)
+    return source, fork, value
+
+
+def _push_after_main_bump_fixture(tmp_path, name, branch_bumps):
+    """A default-branch push whose branch forked BEFORE main's own chart
+    bump: main bumps 0.2.1 -> 0.2.2 (content + version) after the fork,
+    the branch makes ONE chart commit — content only, or content plus
+    its own bump to the same 0.2.2 — and a merge-commit merge brings it
+    to main. Returns (before, checkout): the pre-push main tip (the
+    pushed range's bound, itself carrying main's bump) and the checkout
+    to run the gate in. This is the shape the span judgment must not
+    read across divergent lines: the bound and the range's date-newest
+    chart commit sit on different sides of the fork."""
+    source, fork, value = _main_bumped_source(
+        tmp_path, name, main_steps=3, bump_message="main bumps the chart post-fork"
+    )
     value += 1
     _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
     if branch_bumps:
+        # Re-take main's number: the builder's bump is always to 0.2.2.
         _write(
             source,
             f"{CHART}/Chart.yaml",
-            f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+            "name: genieai-umbrella\nversion: 0.2.2\n",
         )
-    _git(
-        source, "add", "-A",
-    )
-    _git(
-        source, "commit", "-qm", "the branch's chart change",
-        date="2026-12-10T10:00:00 +0000",
-    )
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the branch's chart change",
+         date="2026-12-10T10:00:00 +0000")
     _git(source, "checkout", "-q", "main")
     _git(source, "merge", "-q", "--no-ff", "-m", "merge the change", "change")
     before = _git(source, "rev-parse", "HEAD^1")
-    checkout = tmp_path / f"{name}-checkout"
-    checkout.mkdir()
-    _git(checkout, "init", "-q", "-b", "main")
-    _git(checkout, "remote", "add", "origin", f"file://{source}")
-    _git(checkout, "fetch", "-q", "--depth", "6", "origin",
-         "+refs/heads/main:refs/remotes/origin/main")
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    checkout = _shallow_checkout(
+        tmp_path,
+        f"{name}-checkout",
+        source,
+        [("+refs/heads/main:refs/remotes/origin/main", 6)],
+        detach="refs/remotes/origin/main",
+    )
     return before, checkout
 
 
@@ -826,56 +835,32 @@ def test_a_merge_request_span_reads_the_version_at_its_range_head(tmp_path):
     predates the merge). Judged at the head, the merge result's version
     moved 0.2.1 -> 0.2.2 with the span's content — a pass; judged at the
     date-newest commit, the same change false-fails."""
-    source = tmp_path / "mr-merged-main-source"
-    source.mkdir()
-    _init_repo(source)
-    version, value = 1, 0
-    for index in range(2):
-        version, value = _commit_step(
-            source, OTHER, version, value, f"main moves on {index}",
-            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
-        )
-    fork = _git(source, "rev-parse", "HEAD")
-    # main's bump, dated BEFORE the branch's own commit below. Its
-    # content change rides a NEW template, so the branch's own
-    # values.yaml change merges cleanly over it.
-    _write(source, f"{CHART}/templates/extra.yaml", "enabled: true\n")
-    version += 1
-    _write(
-        source,
-        f"{CHART}/Chart.yaml",
-        f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+    source, fork, value = _main_bumped_source(
+        tmp_path, "mr-merged-main", main_steps=2, bump_message="main bumps the chart"
     )
-    _git(source, "add", "-A")
-    _git(
-        source, "commit", "-qm", "main bumps the chart",
-        date="2026-12-09T10:00:00 +0000",
-    )
-    _git(source, "checkout", "-q", "-b", "change", fork)
     value += 1
     _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
     _git(source, "add", "-A")
-    _git(
-        source, "commit", "-qm", "the branch's unbumped chart change",
-        date="2026-12-10T10:00:00 +0000",
-    )
+    _git(source, "commit", "-qm", "the branch's unbumped chart change",
+         date="2026-12-10T10:00:00 +0000")
     _git(source, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
-    checkout = tmp_path / "mr-merged-main-checkout"
-    checkout.mkdir()
-    _git(checkout, "init", "-q", "-b", "main")
+    checkout = _shallow_checkout(
+        tmp_path,
+        "mr-merged-main-checkout",
+        source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", 8),
+            ("+refs/heads/main:refs/remotes/origin/main", 8),
+        ],
+        detach="refs/remotes/origin/main",
+    )
     # The merged-result step below COMMITS, so the checkout needs the
     # identity the runner's environment does not carry.
     _git(checkout, "config", "user.email", "gate@example.org")
     _git(checkout, "config", "user.name", "Gate")
     _git(checkout, "config", "commit.gpgsign", "false")
-    _git(checkout, "remote", "add", "origin", f"file://{source}")
-    _git(checkout, "fetch", "-q", "--depth", "8", "origin",
-         "+refs/heads/change:refs/remotes/origin/change")
-    _git(checkout, "fetch", "-q", "--depth", "8", "origin",
-         "+refs/heads/main:refs/remotes/origin/main")
     # The merged-result checkout: first parent the TARGET's tip, second
     # parent the SOURCE branch — the walk the diff-base path makes.
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
     _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
          "refs/remotes/origin/change")
     code, first, _ = _run_env(checkout, {
@@ -2156,16 +2141,18 @@ def test_a_stale_remote_branch_does_not_block_the_fork_point_scan(tmp_path):
     assert first == "no chart commits in this change — nothing to check"
 
 
-def _shallow_checkout(tmp_path, name, source, fetch_specs):
-    """A shallow checkout detached at origin/feature after fetching the
-    given (refspec, depth) pairs from `source`."""
+def _shallow_checkout(tmp_path, name, source, fetch_specs,
+                      detach="refs/remotes/origin/feature"):
+    """A shallow checkout detached at `detach` after fetching the given
+    (refspec, depth) pairs from `source`. The checkout never commits;
+    a fixture that needs a commit in it configures the identity itself."""
     checkout = tmp_path / name
     checkout.mkdir()
     _git(checkout, "init", "-q", "-b", "main")
     _git(checkout, "remote", "add", "origin", f"file://{source}")
     for refspec, depth in fetch_specs:
         _git(checkout, "fetch", "-q", "--depth", str(depth), "origin", refspec)
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    _git(checkout, "checkout", "-q", "--detach", detach)
     return checkout
 
 

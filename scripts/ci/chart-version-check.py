@@ -672,19 +672,14 @@ def chart_commits():
 
     Returns, on success, the triple (bound, head, commits): `bound` is
     the START of the range the answer came from — the diff base, the
-    pushed range's bound or the branch's fork point (None for the last
-    resort, which has no range) — `head` the range's END (None for the
-    last resort too): the rev-parse'd SHA of HEAD^2 (the merge result's
-    second parent) on a diff-base pipeline whose checkout IS a merge
-    result, or the literal "HEAD" on a pushed or fork-point range (and
-    on a squash/rebase diff-base checkout, whose HEAD is the branch's
-    own tip); main() resolves whichever spelling to a SHA before
-    printing it. `commits` is the chart-touching commits the range
-    holds, newest first. `commits` is None when a range that IS this change (the
-    pushed range on a default-branch pipeline, the diff-base range, or
-    the merge-base range) was consulted and holds zero chart commits — a
-    definitive answer the caller must report as such, not a reason to
-    look at older history. Returns UNREADABLE when not even the last
+    pushed range's bound or the branch's fork point — and `head` the
+    range's END, both as full SHAs (both None for the last resort,
+    which has no range). `commits` is the chart-touching commits the
+    range holds, newest first. `commits` is None when a range that IS
+    this change (the pushed range on a default-branch pipeline, the
+    diff-base range, or the merge-base range) was consulted and holds
+    zero chart commits — a definitive answer the caller must report as
+    such, not a reason to look at older history. Returns UNREADABLE when not even the last
     resort could be read: the gate knows it checked nothing. Returns
     OUT_OF_REACH when the range's bound lies beyond the fetched history:
     a deeper fetch resolves it, and the gate must not answer on a pair
@@ -773,7 +768,7 @@ def chart_commits():
         # compare OLDER chart commits the change never touched and
         # print a branch-scoped verdict as if it validated this
         # change.
-        return base, head, out.split("\n") if out else None
+        return base, resolved(head), out.split("\n") if out else None
     # No MR base: a branch pipeline. On a push to the DEFAULT branch the
     # branch pipeline's question answers itself — the push names the
     # range, and the fork-point scan would read UNRELATED branches: on
@@ -815,7 +810,7 @@ def chart_commits():
             )
             if rc != 0:
                 return UNREADABLE
-            return push_base, "HEAD", log.split("\n") if log else None
+            return push_base, resolved("HEAD"), log.split("\n") if log else None
         # A root-commit push has no parent to measure against: the
         # derivations below (the fork-point scan, then the last resort)
         # decide.
@@ -849,7 +844,7 @@ def chart_commits():
             # branch's older chart commits are already in its parent, so
             # comparing them would judge a pair this change never
             # touched.
-            return base, "HEAD", log.split("\n") if log else None
+            return base, resolved("HEAD"), log.split("\n") if log else None
     # No fork point either (a shallow checkout without remote refs) —
     # or HEAD is already the tip of every remote branch it descends
     # from (the push to the default branch itself, or a fully-merged
@@ -955,23 +950,17 @@ def main():
     if bound is not None:
         previous = bound
         previous_label = f"{bound[:8]} (the change's bound)"
-        endpoint = head
-        rc, resolved_head = git("rev-parse", "--verify", f"{head}^{{commit}}")
-        if rc == 0 and resolved_head:
-            endpoint_label = resolved_head.strip()
-        else:  # pragma: no cover - head is HEAD or HEAD^2 by construction
-            endpoint_label = str(head)
+        endpoint = endpoint_label = head
     else:
         # The last resort has no range and no bound: it judges the newest
         # pair of THIS history — the second-newest chart commit itself as
         # the starting state, since its parent may sit beyond a shallow
         # cut the pair's own listing never proved reachable.
         previous = commits[-1] if len(commits) > 1 else newest + "^"
-        endpoint = newest
+        endpoint = endpoint_label = newest
         previous_label = (
             commits[-1][:8] if len(commits) > 1 else f"the parent of {newest[:8]}"
         )
-        endpoint_label = newest[:8]
 
     rc, changed = git("diff", "--name-only", f"{previous}..{endpoint}", "--", *WATCHED)
     if rc != 0:
@@ -993,17 +982,15 @@ def main():
         if name and name != f"{chart}/Chart.yaml"
     ]
     if not content:
-        if bound is not None:
-            print(
-                f"this change's chart span ({bound[:8]} -> "
-                f"{endpoint_label[:8]}) touched no content — "
-                "the version need not move"
-            )
-        else:
-            print(
-                f"the last chart change ({newest[:8]}) touched no content — "
-                "the version need not move"
-            )
+        lead = (
+            "this change's chart span" if bound is not None
+            else "the last chart change"
+        )
+        span = (
+            f"{bound[:8]} -> {endpoint_label[:8]}" if bound is not None
+            else newest[:8]
+        )
+        print(f"{lead} ({span}) touched no content — the version need not move")
         return 0
 
     old = chart_version(previous, chart)

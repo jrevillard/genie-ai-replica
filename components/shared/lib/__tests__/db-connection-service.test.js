@@ -364,10 +364,7 @@ describe('#3139 — the ensure step is scoped-user-safe (target probe, capabilit
   it('(2) scoped user + missing database: FATAL and actionable — provision, not a masked access failure', async () => {
     MockDatabase.behavior.existsByDbName = { 'genie-ai': false };
     MockDatabase.behavior.listDatabasesThrows = true;
-    const rejection = await svc._createNewConnection('default', CONFIG).then(
-      () => null,
-      (e) => e
-    );
+    const rejection = await svc._createNewConnection('default', CONFIG).catch((e) => e);
     expect(rejection.message).toMatch(/does not exist[\s\S]*provision/i); // the remedy, not a masked 403
     expect(rejection.code).toBe('ENSURE_DB_UNPROVISIONED');
     expect(rejection.cause).toBeTruthy(); // the original capability error chains
@@ -391,10 +388,7 @@ describe('#3139 — the ensure step is scoped-user-safe (target probe, capabilit
       code: 403,
       name: 'ArangoError'
     });
-    const rejection = await svc._createNewConnection('default', CONFIG).then(
-      () => null,
-      (e) => e
-    );
+    const rejection = await svc._createNewConnection('default', CONFIG).catch((e) => e);
     expect(rejection.code).toBe('ENSURE_DB_ACCESS_REFUSED');
     expect(rejection.message).toMatch(/grant/i);
     expect(MockDatabase.behavior.created).toEqual([]);

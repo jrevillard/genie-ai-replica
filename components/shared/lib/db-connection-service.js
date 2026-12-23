@@ -240,6 +240,11 @@ class DatabaseService {
       }
     } catch (error) {
       logger.error(`[DB_CONNECTION] Failed to ensure database exists: ${error.message}`);
+      try {
+        db.close(); // fatal boot path — release the failed handle's sockets
+      } catch (closeError) {
+        logger.debug(`[DB_CONNECTION] db handle close during ensure failure: ${closeError.message}`);
+      }
       if (systemDb) {
         try {
           systemDb.close();
@@ -257,21 +262,18 @@ class DatabaseService {
       // Anything else (auth failure, server fault) re-throws unwrapped:
       // fail-closed, no masked guessing.
       const isNoAccess = error && (error.errorNum === 1230 || error.code === 403);
+      const wrap = (code, message) => Object.assign(new Error(message, { cause: error }), { code });
       if (isNoAccess && systemDb !== null) {
-        const unprovisioned = new Error(
-          `Database '${connectionConfig.databaseName}' does not exist and user '${connectionConfig.auth.username}' has no _system access to create it — run the per-service provisioner (scripts/provision, #2457) or grant temporary _system access.`,
-          { cause: error }
+        throw wrap(
+          'ENSURE_DB_UNPROVISIONED',
+          `Database '${connectionConfig.databaseName}' does not exist and user '${connectionConfig.auth.username}' has no _system access to create it — run the per-service provisioner (scripts/provision, #2457) or grant temporary _system access.`
         );
-        unprovisioned.code = 'ENSURE_DB_UNPROVISIONED';
-        throw unprovisioned;
       }
       if (isNoAccess) {
-        const accessRefused = new Error(
-          `Database '${connectionConfig.databaseName}' refused access for user '${connectionConfig.auth.username}' (no access grant). Check ARANGO_DB points at this service's own database and that the provisioner granted it (#2457).`,
-          { cause: error }
+        throw wrap(
+          'ENSURE_DB_ACCESS_REFUSED',
+          `Database '${connectionConfig.databaseName}' refused access for user '${connectionConfig.auth.username}' (no access grant). Check ARANGO_DB points at this service's own database and that the provisioner granted it (#2457).`
         );
-        accessRefused.code = 'ENSURE_DB_ACCESS_REFUSED';
-        throw accessRefused;
       }
       throw error;
     }

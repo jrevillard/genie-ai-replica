@@ -558,6 +558,15 @@ function createRagasSuite({
   // process restarts. A served answer can stream for a while on a shared GPU,
   // hence the generous 5-minute ceiling.
   const SERVE_TIMEOUT_MS = 300000;
+  // Our abort arms PAST the deadline we send the agent: the governed
+  // budget_exhausted run_error frame is measured from the agent's OWN
+  // start (after body parse), so an abort at the same instant races it
+  // and can win — the row then records the retryable transport lie
+  // ('stream ended without a terminal event') instead of the governed
+  // outcome, and the sweep burns a second full attempt. The slack is
+  // the margin the governed terminal needs to arrive; the abort stays
+  // as the safety net for a dead endpoint.
+  const SERVE_ABORT_SLACK_MS = 5000;
 
   /**
    * #2061 phase 2 (E-4): WHICH repository answered — the histogram over the
@@ -622,7 +631,7 @@ function createRagasSuite({
     // 401, loudly (service-token warns).
     const token = await getServiceToken();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SERVE_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), SERVE_TIMEOUT_MS + SERVE_ABORT_SLACK_MS);
     const markOwnAbortRetryable = (e) => {
       // Our own budget abort is transient by definition (the endpoint was
       // busy, not wrong) — same classification the rerank leg applies.
@@ -771,12 +780,29 @@ function createRagasSuite({
       const abstained = !text || Boolean(insufficiency && insufficiency.required === true);
       const verdictReasons =
         insufficiency && Array.isArray(insufficiency.reasons) ? insufficiency.reasons.join(',') : '';
-      const abstentionReason = !text ? '' : (usageRecord && usageRecord.abstention_reason) || verdictReasons;
+      const abstentionReason = (usageRecord && usageRecord.abstention_reason) || verdictReasons || '';
       // The delivered citations are the answer's basis (#2366) — what the
       // citizen's citation panel shows. They carry the served passage TEXT
       // (the envelope's source_documents do not), so they are the contexts.
       const citations = verdict && Array.isArray(verdict.citations) ? verdict.citations : [];
-      const contexts = citations.map((c) => String((c && c.text) || '')).filter(Boolean);
+      // When the agent's insufficiency verdict REQUIRED the refusal, the
+      // payload projection empties the citizen's citation panel (the
+      // payload keeps the ledger's citations on `citations` but empties
+      // `source_documents`). The row records what the citizen SAW: no
+      // contexts, no related documents — never evidence the panel did
+      // not show. source_attribution below keeps the delivered ledger's
+      // identities as forensics, not panel evidence.
+      const panelCensored = Boolean(insufficiency && insufficiency.required === true);
+      const contexts = panelCensored ? [] : citations.map((c) => String((c && c.text) || '')).filter(Boolean);
+      // Loud contract break, as the chatqna leg had it: delivered
+      // citations whose entries carry no TEXT would measure as a valid
+      // zero-context answer — throw (non-retryable) instead of
+      // recording the silent all-zero run.
+      if (!panelCensored && citations.length && !contexts.length) {
+        const err = new Error('agent citations carry no text — the serving agent predates the citation text contract');
+        err.retryable = false;
+        throw err;
+      }
       const provenanceKey = (p) => String((p && (p.concept_id || p.file_id || p.url)) || '');
       return {
         answer: text,
@@ -789,12 +815,12 @@ function createRagasSuite({
         self_confidence: null,
         retrieval_confidence: null,
         is_grounded: Boolean(verdict && verdict.is_grounded),
-        related_documents: citations.length,
+        related_documents: panelCensored ? 0 : citations.length,
         // The SERVED contexts — the passages the answer was verified against.
         contexts,
         // The citation identities, for forensics (the ladder's delivered tier
         // is decided by text containment for serve rows).
-        context_keys: citations.map((c) => provenanceKey(c && c.provenance)),
+        context_keys: panelCensored ? [] : citations.map((c) => provenanceKey(c && c.provenance)),
         // #2061 phase 2 (E-4): the per-source PROVENANCE. graph_name is not
         // on the agent wire (null — the histogram keys by repo_id; the
         // wrong-source rate honestly reads "nothing to judge"); the other

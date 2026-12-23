@@ -2300,6 +2300,14 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
   // endpoint, body shape and bearer transport the UI's backend uses — and
   // measures the SERVED answer, citations and verdict. No parallel retrieval.
   //
+  // The suite-level fetch guard: every test in this describe either
+  // stubs global.fetch and relies on this restore, or manages its own
+  // try/finally. Without it a leaked stub answers every later fetch in
+  // the file with the same canned seam.
+  const baseFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = baseFetch;
+  });
   // The SEAM stream: {run_id, call_id, seq, kind, payload} frames, then the
   // terminal {"usage_record": ...} frame. The answer is the joined
   // text_message_content payloads; the contexts are the verdict's delivered
@@ -2906,6 +2914,74 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
     const raw = __mockDb._stores.okf_head_test_runs[run.run_key];
     expect(raw.payload.results[0].abstained).toBe(true);
     expect(raw.payload.results[0].abstention_reason).toBe('reranker_input_too_long');
+  });
+
+  it('a required insufficiency censors the panel even when the ledger delivered citations', async () => {
+    // The degraded-retrieval shape: the ledger holds VALID delivered
+    // citations, but the verdict requires the refusal — and the payload
+    // projection empties the citizen's citation panel (source_documents)
+    // while keeping the ledger's citations. The row records what the
+    // citizen SAW: no contexts, no related documents — never panel
+    // evidence the citizen did not get.
+    const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
+    await begun.done;
+    global.fetch = jest.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/v1/runs')) {
+        return Promise.resolve(
+          seamRun({
+            text: 'I could not find supporting evidence in the knowledge base to answer this question.',
+            citations: SERVE_CITATIONS,
+            toolOutcome: 'insufficient_evidence',
+            insufficientReasons: 'reranker_input_too_long'
+          })
+        );
+      }
+      return baseFetch(url, opts);
+    });
+    const run = await svc.beginRunSuite('me', begun.suite_key, {}, { actor: { user_id: 'u1' } });
+    await run.done;
+    const raw = __mockDb._stores.okf_head_test_runs[run.run_key];
+    const row = raw.payload.results[0];
+    expect(row.abstained).toBe(true);
+    expect(row.contexts).toEqual([]);
+    expect(row.related_documents).toBe(0);
+    expect(row.context_keys).toEqual([]);
+    // Forensics keep the delivered ledger's identities — labelled as
+    // forensics, not panel evidence.
+    expect(row.source_attribution).toHaveLength(2);
+  });
+
+  it('delivered citations without TEXT are a loud contract break, not a zero-context answer', async () => {
+    // The chatqna leg threw when served documents came back without chunk
+    // texts; the agent leg keeps the posture: citations whose entries lost
+    // the text contract would otherwise measure as a VALID zero-context
+    // answer — the silent all-zero run the old guard existed to prevent.
+    const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, { actor: { user_id: 'u1' } });
+    await begun.done;
+    global.fetch = jest.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/v1/runs')) {
+        return Promise.resolve(
+          seamRun({
+            text: 'An answer with nowhere to ground it.',
+            citations: [{ provenance: { concept_id: 'c1' }, text: '', score: 0.9 }]
+          })
+        );
+      }
+      return baseFetch(url, opts);
+    });
+    const run = await svc.beginRunSuite('me', begun.suite_key, {}, { actor: { user_id: 'u1' } });
+    await run.done;
+    // The run-level contract: done RESOLVES (the doc is the state), the
+    // rows carry the non-retryable contract break, the run is failed.
+    const doc = await svc.getRunSuite('me', begun.suite_key, run.run_key);
+    expect(doc.status).toBe('failed');
+    const raw = __mockDb._stores.okf_head_test_runs[run.run_key];
+    for (const row of raw.payload.results) {
+      expect(row.error.retryable).toBe(false);
+      expect(row.error.message).toMatch(/citation text contract/);
+    }
   });
 });
 

@@ -2491,8 +2491,16 @@ def test_the_testset_build_runs_in_a_worker_thread_and_the_loop_keeps_ticking(mo
 
         tick = asyncio.ensure_future(ticker())
         await ragas_engine.generate_testset([{"page_content": "body", "metadata": {"repo_id": "r"}}], testset_size=1)
+        # Sample BEFORE draining the ticker: a loop-riding build delays
+        # the ticks (they have not run yet); draining first would let a
+        # starved ticker catch up after the fact and mask the starvation.
+        # 15 keeps margin on both sides (a free loop ticks ~30 by
+        # build-done; a starved one, 0-2).
+        ticks["at_build_done"] = ticks["count"]
         await tick
 
     asyncio.run(driver())
     assert seen["is_main"] is False, "the transforms build ran ON the event loop thread — #3132 regression"
-    assert ticks["count"] >= 30, f"the loop starved during the build (ticked {ticks['count']} < 30) — #3132 regression"
+    assert ticks["at_build_done"] >= 15, (
+        f"the loop starved during the build (ticked {ticks['at_build_done']} < 15) — #3132 regression"
+    )

@@ -662,20 +662,23 @@ def chart_commits():
 
     Returns, on success, the triple (bound, head, commits): `bound` is
     the START of the range the answer came from — the diff base, the
-    pushed range's bound or the branch's fork point — `head` the range's
-    END as a full SHA (None for the last resort, which has no range:
-    HEAD on a pushed or fork-point range; HEAD^2 on a diff-base range,
-    the merge result's second parent), and `commits` the chart-touching
-    commits of THIS change, newest first. `commits` is None when a range
-    that IS this change (the pushed range on a default-branch pipeline,
-    the diff-base range, or the merge-base range) was consulted and
-    holds zero chart commits — a definitive answer the caller must
-    report as such, not a reason to look at older history. Returns
-    UNREADABLE when not even the last resort could be read: the gate
-    knows it checked nothing. Returns OUT_OF_REACH when the range's
-    bound lies beyond the fetched history: a deeper fetch resolves it,
-    and the gate must not answer on a pair the change never made while
-    it waits.
+    pushed range's bound or the branch's fork point (None for the last
+    resort, which has no range) — `head` the range's END (None for the
+    last resort too): a full SHA — HEAD^2, the merge result's second
+    parent — on a diff-base pipeline whose checkout IS a merge result,
+    or the literal "HEAD" on a pushed or fork-point range (and on a
+    squash/rebase diff-base checkout, whose HEAD is the branch's own
+    tip); main() resolves whichever spelling to a SHA before printing
+    it. `commits` is the chart-touching commits of THIS change, newest
+    first. `commits` is None when a range that IS this change (the
+    pushed range on a default-branch pipeline, the diff-base range, or
+    the merge-base range) was consulted and holds zero chart commits — a
+    definitive answer the caller must report as such, not a reason to
+    look at older history. Returns UNREADABLE when not even the last
+    resort could be read: the gate knows it checked nothing. Returns
+    OUT_OF_REACH when the range's bound lies beyond the fetched history:
+    a deeper fetch resolves it, and the gate must not answer on a pair
+    the change never made while it waits.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:

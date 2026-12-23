@@ -447,10 +447,12 @@ def test_a_multi_commit_merge_request_whose_bump_is_its_last_content_commit_pass
 
 def test_a_multi_commit_merge_request_that_never_bumps_still_fails(gate):
     """The span judgment does not neuter the gate: a merge request whose
-    chart content moves across a NON-chart commit (so no adjacent pair
-    ever shows the two changes together) without the version EVER moving
-    still fails — the span's endpoints carry the same version, and only
-    the whole-span judgment sees the spread-out content."""
+    chart content changes are spread apart by a NON-chart commit still
+    fails when the version never moves. The OTHER commit makes this
+    input-distinct from the sibling test's consecutive pair; both the
+    span judgment and the older pair judgment fail this shape, which is
+    the point — an unbumped change fails regardless of how the range is
+    paired."""
     code, first = gate(
         [CHART_NOBUMP, OTHER, CHART_NOBUMP], main_count=0, pipeline="mr"
     )
@@ -863,6 +865,11 @@ def test_a_merge_request_span_reads_the_version_at_its_range_head(tmp_path):
     checkout = tmp_path / "mr-merged-main-checkout"
     checkout.mkdir()
     _git(checkout, "init", "-q", "-b", "main")
+    # The merged-result step below COMMITS, so the checkout needs the
+    # identity the runner's environment does not carry.
+    _git(checkout, "config", "user.email", "gate@example.org")
+    _git(checkout, "config", "user.name", "Gate")
+    _git(checkout, "config", "commit.gpgsign", "false")
     _git(checkout, "remote", "add", "origin", f"file://{source}")
     _git(checkout, "fetch", "-q", "--depth", "8", "origin",
          "+refs/heads/change:refs/remotes/origin/change")

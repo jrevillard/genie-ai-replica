@@ -98,7 +98,17 @@ def surfaces(chart_path):
     agent = fixture_flags(chart_path, "render-agent-flags")
     return [
         ("base", base),
-        ("base, in-cluster GPU", base + ["--set=opea.gpu.mode=in-cluster"]),
+        # The in-cluster mode IS the OPEA tier's own model tier: the model
+        # Deployments it renders (vllm, tei, tei-reranker) live there, and
+        # the chart REFUSES the in-cluster mode with the OPEA tier off (the
+        # agent tier's endpoints would point at Services nothing creates).
+        # The base surface carries the agent tier by default, so this
+        # surface has to switch the OPEA tier on - the same pairing the
+        # CI's own in-cluster renders use.
+        (
+            "base, in-cluster GPU",
+            base + ["--set=opea.enabled=true", "--set=opea.gpu.mode=in-cluster"],
+        ),
         ("full tier", full + [f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}"]),
         (
             "full tier, in-cluster GPU",

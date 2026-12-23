@@ -862,3 +862,96 @@ describe('the run store knobs (#2409)', () => {
     expect(groupVars).toMatch(/^agent_run_retention_days: "90"$/m);
   });
 });
+
+describe('the reference budget ships the same sizing on every deployment channel', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  // The deployment carries the budget (#3127 Phase 1): the agentic path is
+  // the default answering path, so a deployment that sizes nothing must
+  // still answer — and the run surface reads its knobs fail-closed (the
+  // code invents no number). The FOUR channels (the compose block, the env
+  // template, the ansible env template and the ansible group_vars) must
+  // agree on the size: a venue that reads a different budget runs
+  // different runs, with every other gate green.
+  const BUDGET = [
+    ['AGENT_RUN_MAX_STEPS', 'agent_run_max_steps', '8'],
+    ['AGENT_RUN_MAX_MODEL_CALLS', 'agent_run_max_model_calls', '12'],
+    ['AGENT_RUN_MAX_TOOL_CALLS', 'agent_run_max_tool_calls', '12'],
+    ['AGENT_RUN_MAX_TOTAL_TOKENS', 'agent_run_max_total_tokens', '30000'],
+    ['AGENT_RUN_MAX_EVIDENCE_BYTES', 'agent_run_max_evidence_bytes', '200000'],
+    ['AGENT_RUN_MAX_WALL_CLOCK_SECONDS', 'agent_run_max_wall_clock_seconds', '240'],
+    ['AGENT_TOOL_TIMEOUT_MS', 'agent_tool_timeout_ms', '30000'],
+    ['AGENT_TOOL_MAX_RESULTS', 'agent_tool_max_results', '10'],
+    ['AGENT_TOOL_MAX_RESULT_BYTES', 'agent_tool_max_result_bytes', '50000'],
+    ['AGENT_VERDICT_JUDGE_TIMEOUT_MS', 'agent_verdict_judge_timeout_ms', '30000']
+  ];
+
+  test('every budget knob carries the same size on the four deployment channels', () => {
+    for (const [name, ansibleName, value] of BUDGET) {
+      // The compose row's own default: `- NAME=${NAME:-<value>}`.
+      const shipped = agentBlock.match(new RegExp(`${name}:-([0-9]+)\\}`));
+      expect(shipped).not.toBeNull();
+      expect(shipped[1]).toBe(value);
+      const documented = envDocumented.find((entry) => entry.name === name);
+      expect(documented).toBeDefined();
+      expect(documented.value).toBe(value);
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${value}'\\) \\}`));
+      expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
+    }
+  });
+
+  test('the runtime id carries the same name on the four deployment channels', () => {
+    // The runtime the deployment serves must match the IMAGE it pulls:
+    // the base image serves the reference loop, a variant build serves its
+    // harness. A channel that names another runtime serves a runtime the
+    // image does not carry — the service refuses at startup, naming the
+    // dependency it misses.
+    expect(agentBlock).toMatch(/- AGENT_RUNTIME_ID=\$\{AGENT_RUNTIME_ID:-custom-minimal-loop\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_RUNTIME_ID');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('custom-minimal-loop');
+    expect(envJ2).toMatch(
+      /AGENT_RUNTIME_ID=\{\{ agent_runtime_id \| default\('custom-minimal-loop', false\) \| string \| trim \}\}/
+    );
+    expect(groupVars).toMatch(/^agent_runtime_id: "custom-minimal-loop"$/m);
+  });
+});
+
+describe('one flag decides the whole agentic stack', () => {
+  let composeText;
+  let contracts;
+
+  beforeAll(() => {
+    composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    contracts = parseComposeServiceContracts(COMPOSE_PATH);
+  });
+
+  test('the flag decides the service row, the store provisioning and the corpus service', () => {
+    // One flag for the whole tier. The service's OWN readiness row
+    // reports the value it sees (a row left at 0 makes a RUNNING agent
+    // report "not enabled"), the run-store one-shot's replicas decide
+    // whether the store is ever provisioned (at 0 the agent never starts),
+    // and the retrieval service's replicas decide whether the corpus
+    // exists. A row left behind at 0 parks one leg of a tier the
+    // deployment believes is on.
+    const agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    expect(agentBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-1\}/);
+    const runStore = contracts.find((entry) => entry.service === 'agent-run-store-migrations');
+    expect(runStore).toBeDefined();
+    expect(runStore.replicas).toBe('${AGENT_ENABLED:-1}');
+    const retrieval = contracts.find((entry) => entry.service === 'retrieval-service');
+    expect(retrieval).toBeDefined();
+    expect(retrieval.replicas).toBe('${AGENT_ENABLED:-1}');
+  });
+});

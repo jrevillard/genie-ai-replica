@@ -57,6 +57,7 @@ const AGENT_CALIBRATION_FILE = 'components/agent-service/capabilities/score_cali
 const AGENT_ADAPTERS_ENV_FILE = 'components/agent-service/capabilities/adapters/env/env_config.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
+const BACKEND_COMPOSE_SERVICE = 'backend';
 const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
 const RETRIEVAL_COMPOSE_SERVICE = 'retrieval-service';
 
@@ -462,6 +463,35 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   };
   forwardHalf(RETRIEVER_COMPOSE_SERVICE, true);
   forwardHalf(RETRIEVAL_COMPOSE_SERVICE, false);
+
+  // Gate (a), the backend-consumer half. A row whose consumers include
+  // "backend" is read by the BFF, so the compose backend block must
+  // forward it with the manifest's default. The waiver's meaning is "the
+  // agent service does not read it" - it does NOT exempt the backend
+  // surface, and the manifest's contract is that its defaults are the
+  // DEPLOYED values. Without this half a backend-consumer row's default
+  // was a claim no gate compared: the manifest could disagree with the
+  // deployment it documents, silently.
+  const backendBlock = parseComposeServiceBlock(composeText, BACKEND_COMPOSE_SERVICE);
+  if (backendBlock === null) {
+    errors.push(`gate(a): the compose file has no ${BACKEND_COMPOSE_SERVICE} service block`);
+  } else {
+    for (const row of variables) {
+      if (!row || row.class || typeof row.name !== 'string') continue;
+      if (!Array.isArray(row.consumers) || !row.consumers.includes('backend')) continue;
+      const match = backendBlock.match(composeForwardRow(row.name, false));
+      if (!match) {
+        errors.push(
+          `gate(a): ${row.name} (the backend reads it) but the compose backend block does not forward it as ` +
+            `- ${row.name}=\${${row.name}:-<default>}`
+        );
+      } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
+        errors.push(
+          `gate(a): ${row.name} - the compose backend default ${match[1]} != the manifest default ${row.default}`
+        );
+      }
+    }
+  }
 
   return { errors };
 }

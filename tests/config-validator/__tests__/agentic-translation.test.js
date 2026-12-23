@@ -19,6 +19,8 @@ const { parseEnvTemplate } = require('../validators/parse-env');
 const ROOT = path.join(__dirname, '..', '..', '..');
 const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yaml');
 const ENV_PATH = path.join(ROOT, 'env');
+const ENV_J2_PATH = path.join(ROOT, 'deploy/ansible/templates/env.j2');
+const GROUP_VARS_PATH = path.join(ROOT, 'deploy/ansible/group_vars/all.yml');
 
 // The two REQUIRED knobs: the BFF reads them fail-closed, so a
 // deployment without them skips answer translation — the wiring must at
@@ -56,7 +58,33 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     for (const knob of KNOBS) {
       const documented = env.documented.find((entry) => entry.name === knob);
       expect(documented).toBeDefined();
-      expect(documented.value).not.toBe('');
+      // The EXACT value, not merely a non-empty one: the documented row is
+      // the deployment's own budget and the compose row is the one the
+      // deployment ships. A name that promises the budget while the
+      // assertion only proves non-emptiness is the repo's own junk
+      // pattern — and the COMMENTED env rows sit outside the compose↔env
+      // conflict gate, so nothing else owns this value.
+      const shipped = backendBlock.match(new RegExp(`${knob}:-([0-9]+)\\}`));
+      expect(shipped).not.toBeNull();
+      expect(documented.value).toBe(shipped[1]);
+    }
+  });
+
+  test('the ansible surface carries the same translation allowances', () => {
+    // The four deployment channels move TOGETHER: the compose block, the
+    // env template, the ansible env template and the ansible group_vars.
+    // A venue that reads a smaller allowance than the run's own budget
+    // answers in English (the leg skips with token_allowance_spent) while
+    // every other gate is green.
+    const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+    const ALLOWANCES = [
+      ['AGENT_TRANSLATION_MAX_TOKENS', 'agent_translation_max_tokens', '40000'],
+      ['AGENT_TRANSLATION_MAX_CALLS', 'agent_translation_max_calls', '22']
+    ];
+    for (const [name, ansibleName, value] of ALLOWANCES) {
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${value}'\\) \\}\\}`));
+      expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
     }
   });
 

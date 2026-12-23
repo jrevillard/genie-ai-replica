@@ -3697,11 +3697,13 @@ build:dataprep-arango:
     # The smoke test imports the MODULE-LEVEL imports of the vendored
     # `comps/dataprep/src/utils.py` — the surface the dataprep actually
     # needs at boot — plus the unstructured partition_html consumer chain
-    # the markdown path drives at runtime (module-level deps of 0.24.0's
-    # partition/html package must resolve in an image that never imports
-    # unstructured during the pip install). The fat variant keeps its own
-    # list (pyspark, unstructured, graspologic, whisper — the heavy four of
-    # its lock).
+    # (the vendored comps markdown path resolves through it, and the
+    # module-level deps of the partition/html package must resolve in an
+    # image that never imports unstructured during the pip install; NOTE
+    # the markdown RENDERING package is not in the slim lock, so
+    # partition_md itself is not smoke-covered here). The fat variant
+    # keeps its own list (pyspark, unstructured, graspologic, whisper —
+    # the heavy four of its lock).
     SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
     SLIM_EXTRA_PIP_ARGS: ""
     SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; from unstructured.partition.html import partition_html"
@@ -7968,11 +7970,12 @@ verify:overlay-locks-slim:
       set -e
       for MOD in reranker retriever dataprep; do
         cd "${CI_PROJECT_DIR}/genie-ai-overlay/${MOD}"
-        # The slim lock installs torch's CPU build (`torch==2.13.0+cpu`),
-        # which is published only on the PyTorch CPU index — hence the index
-        # arguments. `unsafe-best-match` is REQUIRED: uv's default
-        # `first-index` stops at PyPI, where torch==2.13.0 IS the CUDA build,
-        # and never reaches the CPU index's 2.13.0+cpu.
+        # No slim lock carries torch today, but the index arguments stay:
+        # the locks were resolved with the CPU index first + unsafe-best-match
+        # (inherited from the torch era), and a dry-run with different index
+        # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
+        # uv's default `first-index` stops at the first index that has a
+        # package.
         uv pip sync requirements-slim.txt --dry-run --system \
           --index-url https://download.pytorch.org/whl/cpu \
           --extra-index-url https://pypi.org/simple \

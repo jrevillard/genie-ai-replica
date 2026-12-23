@@ -29,19 +29,21 @@ FROM python:3.11-slim AS deps_builder
 #       family — none of which this service imports. For a deployment that
 #       gives this pod a GPU and runs the OCR pipeline on it
 #       (`DOCLING_DEVICE=cuda`, the default).
-#   requirements-slim.txt → the SLIM lock: the same versions, minus the
-#       never-imported packages, with torch/torchvision at their CPU build
-#       (`+cpu`, from the PyTorch CPU index — PyPI's 2.13.0 IS the CUDA
-#       build). For the external-GPU mode, where no pod has a GPU: the OCR
-#       pipeline keeps working, on CPU.
+#   requirements-slim.txt → the SLIM lock: the same runtime versions,
+#       minus the never-imported packages AND the whole local-model stack
+#       (NO torch, NO torchvision, NO easyocr, NO docling — the document
+#       conversion is delegated to a remote docling-serve via
+#       DOCLING_ENDPOINT).
 #
 # The build args are DEFAULTED, so the published `:main` image installs the
 # fat lock exactly as before.
 #
-# EXTRA_PIP_ARGS carries the PyTorch CPU index for the slim variant. It is
-# safe to widen pip's index set here: the lock is installed with
-# --require-hashes, so every artifact is verified against the SHA256 pinned
-# in the committed lock — a mirror cannot substitute a different build.
+# EXTRA_PIP_ARGS carries extra pip flags for the fat variant; the slim
+# variant passes none (SLIM_EXTRA_PIP_ARGS is empty since the slim lock
+# dropped torch). Widening pip's index set is safe either way: the lock is
+# installed with --require-hashes, so every artifact is verified against
+# the SHA256 pinned in the committed lock — a mirror cannot substitute a
+# different build.
 ARG REQUIREMENTS_FILE="requirements-cpu.txt"
 ARG EXTRA_PIP_ARGS=""
 
@@ -191,9 +193,11 @@ COPY --from=deps_builder /usr/local/bin /usr/local/bin
 # through to lxml's bare class with no `is_phrasing`. Measured on the local
 # stack 2026-10-13: two concepts (438 and 231,890 chars) from a PDF that teaches
 # XML prologs silently never reached RAG. Upstream added remove_pis=True to that
-# same constructor in 0.27.8; we are pinned to 0.18.32 and the upgrade spans 9
-# minor releases across a 374-package --require-hashes lock, so we apply the one
-# constructor argument instead.
+# same constructor in 0.27.8. The two VARIANTS differ since #3154: the FAT lock
+# pins unstructured 0.18.32 (bare constructor, crash present — the patch
+# applies the one constructor argument), while the SLIM lock pins 0.27.37
+# (remove_pis native — the patcher's exact-line verdict no-ops gracefully
+# there). Full status: genie-ai-overlay/OVERRIDES.yaml.
 #
 # NOT A SITE GUARD. Patching the three traversal sites that assume a mapped node
 # (:423/:628/:750) is incomplete — guarding :423 alone leaves 5 of 13

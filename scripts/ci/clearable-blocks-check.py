@@ -39,7 +39,11 @@ Three assertions, one per failure mode:
    render that EMPTIES a value the pods dial (the GPU endpoint, the
    collector address) is a broken release that installs cleanly. Every
    environment row present in BOTH the baseline and the cleared render
-   must keep a non-empty value.
+   must keep a non-empty value - UNLESS the block's own switch-off
+   posture empties it too: a cleared block degrades to the same
+   posture its `enabled: false` renders, and a row that empties in
+   BOTH is the tier's documented "not deployed" signal, not a silent
+   empty.
 3. NO LOST BLOCK. A block the sweep cannot assert on would be listed in
    EXEMPT, with the reason. The default is swept, so a NEW block is
    covered the day it is added.
@@ -202,6 +206,40 @@ def dict_blocks(values):
     return blocks
 
 
+def off_posture_flag(values, block):
+    """The block's own switch-off, as a --set flag. None when it has none.
+
+    The chart's contract: a CLEARED block degrades to the derived
+    behaviour - "a block whose switch lives inside it turns that tier
+    off, the same meaning as `enabled: false`". So the switch-off
+    posture is the REFERENCE a cleared block is compared against, and a
+    row that empties when the block is cleared is the tier's own signal
+    (the pillar is off, the pod does not dial it) exactly when that
+    posture empties it too.
+
+    The switch is read from the VALUES TREE, never from a hand-listed
+    set of row names: a list cannot see a tier added later, and the
+    tiers are exactly what changes. The flag carries the spelling the
+    tree uses - a boolean switch stays a boolean, a quoted "false"
+    stays a string - because the schema refuses the other spelling.
+    """
+    node = values
+    for part in block.split("."):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part)
+        if node is None:
+            return None
+    if not isinstance(node, dict):
+        return None
+    switch = node.get("enabled")
+    if isinstance(switch, bool):
+        return f"--set={block}.enabled=false"
+    if isinstance(switch, str) and switch.strip().lower() in ("true", "false"):
+        return f"--set-string={block}.enabled=false"
+    return None
+
+
 def render(chart_path, flags):
     """(rc, stderr, documents, text) for one render."""
     proc = subprocess.run(
@@ -353,11 +391,39 @@ def main():
                     )
                 cleared_rows = env_rows(docs)
                 dropped = []
+                silent = []
                 for key, value in base_rows.items():
                     if key not in cleared_rows:
                         dropped.append((key, value))
                         continue
                     if value and not cleared_rows[key]:
+                        silent.append((key, value))
+                # A row that empties is a defect ONLY when the block's
+                # own switch-off posture keeps it filled. The chart's
+                # contract: a CLEARED block degrades to the derived
+                # behaviour - "a block whose switch lives inside it turns
+                # that tier off, the same meaning as `enabled: false`".
+                # A row that empties when the block is cleared is then
+                # the tier's OWN signal (the pillar is off, the pod does
+                # not dial it) - and the reference that says so is the
+                # block's switch-off posture, rendered here. Two
+                # renderings of one posture, spelled differently.
+                if silent:
+                    off_flag = off_posture_flag(values, block)
+                    off_rows = None
+                    if off_flag:
+                        off_rc, _off_err, off_docs, _off_text = render(
+                            chart_path, flags + [off_flag]
+                        )
+                        if off_rc == 0:
+                            off_rows = env_rows(off_docs)
+                    for key, value in silent:
+                        if off_rows is not None and not off_rows.get(key):
+                            # The switch-off posture empties it too (or
+                            # drops the row with its workload): the
+                            # emptied value IS the tier's documented
+                            # "not deployed" signal.
+                            continue
                         emptied.append(
                             "  [%s] %s: %s / %s / %s went from %r to an empty value"
                             % (label, block, key[0], key[1], key[2], value)

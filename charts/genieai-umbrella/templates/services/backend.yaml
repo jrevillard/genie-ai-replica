@@ -52,7 +52,12 @@ documented external-GPU rollback path, #2376): the refusal fires on the
 NO-path posture, not on the legacy posture. When the legacy family is
 deleted (#3127 Phase 2), the second condition has nothing left to read
 and the refusal degenerates to "the agent tier is off" — the same
-posture, refused by the same guard. */ -}}
+posture, refused by the same guard.
+
+The refusal sits INSIDE the backend's own gate on purpose: a deployment
+with NO backend at all has no answering path by an explicit choice (the
+frontend-only posture the render gates exercise), and there is nothing
+for the refusal to protect there. */ -}}
 {{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- if and (not (eq true (index $agent "enabled"))) (not (eq true (index $legacyQuery "enabled"))) -}}
 {{- fail "agent off, legacy retired: agent.enabled is false and the legacy-query family is off, so this deployment renders a backend with NO answering path (the BFF would dial a chatqna Service that nothing renders). The agentic path is the only answering path (ADR agentic-018 R3): set agent.enabled=true (the default) - or, while the legacy family still exists, enable opea.legacyQuery to serve the legacy path." -}}

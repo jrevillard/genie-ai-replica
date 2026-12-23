@@ -44,13 +44,15 @@ spec:
   instances: {{ $instances }}
   # The server image (data.keycloak.image). Stated here rather than left
   # to the operator's default (RELATED_IMAGE_KEYCLOAK): the CR is what
-  # the cluster runs, and 26.8.2 is the release whose Red Hat OpenJDK
-  # 21.0.13.1 fixes CVE-2026-114938 — the accelerated Base64 decoder's
-  # memory corruption, demonstrated as a pre-auth RCE against Keycloak.
-  # The tag moves upstream (always towards a newer, more patched build);
-  # a node that pulled it inside the 2026-11-05 → 2026-11-19 window
-  # holds the vulnerable build until it re-pulls.
-  image: {{ $kc.image | default "quay.io/keycloak/keycloak:26.8.2" }}
+  # the cluster runs, and 26.8.3 fixes CVE-2026-127227 (a broker login's
+  # completion state was not bound to the user who completed it — an
+  # account-takeover vector for deployments with identity brokering) and
+  # carries the Red Hat OpenJDK 21.0.13.1 that fixes CVE-2026-114938 —
+  # the accelerated Base64 decoder's memory corruption, demonstrated as
+  # a pre-auth RCE against Keycloak. The tag moves upstream (always
+  # towards a newer, more patched build); a node that cached an older
+  # build of the pinned tag holds it until it re-pulls.
+  image: {{ $kc.image | default "quay.io/keycloak/keycloak:26.8.3" }}
   # The pull credentials for the Keycloak StatefulSet. The OPERATOR owns
   # that StatefulSet, so the chart cannot write its pod spec directly —
   # and the podTemplate is NOT the way either: the operator overwrites

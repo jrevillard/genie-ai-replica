@@ -4791,7 +4791,19 @@ describe('the backing-service images are version-aligned across compose, chart a
   test('keycloak', () => {
     const pins = pinsOf(/keycloak\/keycloak:([\w.-]+)/g);
     expect(pins.length).toBeGreaterThanOrEqual(3); // compose, chart value and/or template, CI
-    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=26\.8\.2$/);
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=26\.8\.3$/);
+    // The Keycloak OPERATOR version is the sibling pin of the server image
+    // (RELATED_IMAGE_KEYCLOAK for a CR without an explicit spec.image), and
+    // it lives in a shell variable the image scan above structurally cannot
+    // see — the exact edit a grep-driven sweep misses (UPGRADE.md says the
+    // operator must stay matched with the server version it manages).
+    const operator = read('scripts/install-prereqs.sh').match(
+      /KC_OPERATOR_VERSION="\$\{KC_OPERATOR_VERSION:-([\w.-]+)\}"/
+    );
+    expect(operator).not.toBeNull();
+    const composePin = pins.find(([rel]) => rel === 'docker-compose.yaml');
+    expect(composePin).toBeDefined(); // a clean failure, not a TypeError, if compose's pin shape ever changes
+    expect(operator[1]).toBe(composePin[1]);
   });
 
   test('arangodb', () => {

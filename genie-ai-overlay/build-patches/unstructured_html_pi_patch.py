@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured 0.18.32 (upstream issue #4358) | test: tests/test_unstructured_pi_patch.py  # noqa: E501
+# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured 0.18.32 - 0.27.6 (remove_pis native from 0.27.8; re-verified live 2026-12-23 on 0.24.0 + lock-pinned lxml 5.4.0 with the constructor reverted). Slim pin is 0.27.37 since #3154 (first release with filelock >= 4.2.1 AND the recognized constructor line — the line survives through 0.27.39, 0.27.40 renames it): remove_pis native there, the patcher's exact-line case-2 verdict no-ops gracefully (verified live); the patch stays needed for the FAT lock's 0.18.32 | test: tests/test_unstructured_pi_patch.py  # noqa: E501
 
 """unstructured_html_pi_patch.py — stop XML processing instructions from
 crashing ``unstructured.partition.html`` on the markdown ingestion path.
@@ -45,9 +45,38 @@ THE FIX
 This is upstream's own repair. ``unstructured`` added ``remove_pis=True`` to
 that same constructor in **0.27.8** (absent in 0.18.32 - 0.27.6, present from
 0.27.8), with a commit note naming this exact AttributeError as upstream issue
-**#4358**. We are pinned to 0.18.32, and upgrading spans 9 minor releases across
-a 374-package ``--require-hashes --no-deps`` lock, so we apply the single
-constructor argument instead.
+**#4358**. The slim pin moved to 0.27.37 with #3154 (see STATUS BY PIN
+below — remove_pis is native there, so the slim build no longer applies
+this argument); the single constructor argument is applied for the FAT
+lock's 0.18.32, whose parser.py:929 carries the bare constructor, and
+for any pin in 0.18.32 - 0.27.6 the two variants could share.
+
+STATUS BY PIN (all measured 2026-12-23, live, on the lock-pinned lxml
+5.4.0): the crash IS present on 0.18.32 and on every pin below 0.27.8
+(remove_pis lands upstream in 0.27.8, ending the crash there) — with
+the argument reverted in memory on
+0.24.0, ``partition_html`` on a PI-bearing document fails with the
+identical ``'lxml.etree._ProcessingInstruction' object has no attribute
+'is_phrasing'``. The 0.19-0.24 span reworked ``partition/html`` into a
+package, but the vulnerable traversal sites survived it (10
+``is_phrasing`` sites remain in 0.24.0's parser.py). The slim pin is
+**0.27.37** since #3154 — the FIRST release satisfying both criteria:
+it relaxes filelock to >= 4.2.1 (every release that DECLARES the
+filelock constraint caps it <4 — verified 0.23.0-0.27.36; 0.18.32
+declares none — and that cap forced the slim lock into CVE-2026-112940's
+vulnerable range and re-gated the MR under the security policy), and it
+still keeps the exact constructor line this patcher recognizes. 0.27.8+
+carries ``remove_pis`` natively, so on the slim side this patch's
+exact-line verdict no-ops gracefully (case 2, verified live on the
+installed 0.27.37). The patch stays REQUIRED for the FAT lock's
+0.18.32, which builds from this same Dockerfile. The recognized line
+survives through 0.27.39; 0.27.40 renames the constructor (``parser =
+etree.HTMLParser(..., huge_tree=...)``), which lands in case 3 (loud
+build failure) — re-derive the patch before any pin move past 0.27.39.
+(Measurement trap, recorded so it is not repeated: on a floating
+lxml >= 6 the HTML parser no longer constructs PI nodes at all, so an
+unpatched parser partitions "cleanly" and the crash looks absent —
+validate on the lock-pinned lxml, which is what the image installs.)
 
 Patching the CONSTRUCTION SITE rather than any traversal site makes the module
 correct by construction: ``partition.py:17`` binds the name by import and both
@@ -60,10 +89,12 @@ corpus of previously-parsing input.
 THREE OUTCOMES, NEVER A SILENT NO-OP
 ------------------------------------
 1. unpatched  -> patch, then RE-READ and verify the on-disk post-state
-2. already has ``remove_pis`` -> idempotent no-op, exit 0 (graceful once the
-   pin crosses 0.27.8 and this becomes obsolete-remove)
-3. neither     -> ``SystemExit`` so the IMAGE BUILD FAILS LOUDLY rather than
-   shipping an image with the crash still present
+2. carries the EXACT patched constructor -> idempotent no-op, exit 0 (graceful
+   once the pin crosses 0.27.8 and this becomes obsolete-remove)
+3. anything else -> ``SystemExit`` so the IMAGE BUILD FAILS LOUDLY rather than
+   shipping an image with the crash still present. A file that merely MENTIONS
+   remove_pis (a prose citation) without the constructor line is case 3, not
+   case 2.
 """
 
 import importlib.metadata
@@ -89,9 +120,6 @@ PATCHED_RE = re.compile(
     r"^(?P<indent>[ \t]*)html_parser = etree\.HTMLParser\(remove_comments=True, remove_pis=True\)(?P<eol>[ \t\r]*)$",
     re.MULTILINE,
 )
-
-# Any construction line at all, used to decide between case 2 and case 3.
-ANY_CONSTRUCTION = re.compile(r"^[ \t]*html_parser\s*=\s*etree\.HTMLParser\(", re.MULTILINE)
 
 
 def parser_path() -> Path:
@@ -166,14 +194,22 @@ def apply_patch(path: Path) -> str:
             raise SystemExit(f"ASSERT-ON-PATCH GUARD FAILED: post-write verification failed for {path}")
         return "patched"
 
-    if ANY_CONSTRUCTION.search(original) and "remove_pis" in original:
+    # The graceful verdict keys on the EXACT patched constructor line, not on
+    # any mention of remove_pis anywhere in the file: a restructured parser.py
+    # that cites remove_pis in prose (upstream's own #4358 commit-note style)
+    # while keeping a differently-shaped constructor must FAIL the build, not
+    # sail through as a silent no-op.
+    if PATCHED_RE.search(original):
         return "already-patched"
 
     raise SystemExit(
         f"ASSERT-ON-PATCH GUARD FAILED: upstream restructured partition/html/parser.py in "
         f"unstructured {installed_version()}. Expected either\n"
         f"  html_parser = etree.HTMLParser(remove_comments=True)\n"
-        f"or a constructor already carrying remove_pis. Found neither — re-derive the patch "
+        f"or the exact already-patched constructor\n"
+        f"  html_parser = etree.HTMLParser(remove_comments=True, remove_pis=True)\n"
+        f"(a file that merely mentions remove_pis without that constructor line does NOT "
+        f"count) — re-derive the patch "
         f"for {installed_version()} and update genie-ai-overlay/OVERRIDES.yaml."
     )
 

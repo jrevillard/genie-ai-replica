@@ -10,12 +10,12 @@
 # that the dataprep Dockerfile consumes directly).
 #
 # SLIM locks (issue #2000): each model-serving module ALSO ships a
-# requirements-slim.txt — the same versions, minus the packages the service
-# never imports, and with torch at its CPU build instead of the CUDA build
-# PyPI ships (torch==2.13.0 IS the CUDA build; the CPU one is
-# torch==2.13.0+cpu, published only on the PyTorch CPU index). The slim
-# images are the ones a deployment without a GPU runs; the fat ones keep the
-# GPU path alive for the deployments that attach a GPU.
+# requirements-slim.txt — the runtime versions, minus the packages the
+# service never imports. The local-model stacks (torch and friends) are
+# GONE from every slim lock today (dataprep/reranker/retriever all carry
+# zero torch pins since the remote-endpoint delegation); the slim images
+# are the ones a deployment without a GPU runs; the fat ones keep the GPU
+# path alive for the deployments that attach a GPU.
 
 # uv pinned to CI's version (verify:overlay-locks uses uv==0.10.6) so a local
 # regen produces a lock CI's pinned uv accepts. Override with `make UV=uv ...`.
@@ -26,7 +26,12 @@ UV ?= uvx --from uv==0.10.6 uv
 # first index that has the package, and PyPI has torch — so it would never
 # reach the CPU index's 2.13.0+cpu and the resolution would fail. The lock is
 # hash-pinned, so a mirror cannot substitute a different build.
-TORCH_CPU_INDEX="--index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match"
+# UNQUOTED on purpose: make does not word-split, but the shell does when the
+# recipe expands $(TORCH_CPU_INDEX) unquoted — the three flags must reach uv as
+# three arguments. Quoting this value made `make lock-*` fail with "unexpected
+# argument '--index-url ... unsafe-best-match'" (one giant flag), caught on
+# 2026-12-23 when the first real regeneration through this target ran (#3154).
+TORCH_CPU_INDEX=--index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match
 
 .PHONY: lock-retriever lock-reranker lock-retriever-slim lock-reranker-slim \
         lock-dataprep-slim keycloak-theme chart-dashboards

@@ -406,10 +406,12 @@ def test_the_merge_request_range_is_judged_on_its_own_commits(gate):
 
 
 def test_the_merge_request_range_with_a_bumped_pair_passes(gate):
-    """The merge-request path's own bumped pair still passes."""
+    """The merge-request path's own bumped pair still passes. The span
+    the verdict names runs from the diff base — the change's whole
+    content, both bumps included — not from the second-newest commit."""
     code, first = gate([CHART_BUMP, CHART_BUMP], main_count=0, pipeline="mr")
     assert code == 0
-    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+    assert first == "the chart's version moved 0.2.1 -> 0.2.3 with its content"
 
 
 def test_the_merge_request_range_does_not_fall_through_to_older_history(gate):
@@ -420,6 +422,73 @@ def test_the_merge_request_range_does_not_fall_through_to_older_history(gate):
     )
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_multi_commit_merge_request_whose_bump_precedes_its_last_content_commit_passes(gate):
+    """A merge request may carry its bump in any of its commits: the
+    change is judged as a whole — the state before its first chart
+    commit against its last. Before #3150 the gate judged only the
+    newest two chart commits, so a bump landing in an earlier commit of
+    the same merge request, followed by one more content commit, failed
+    a change whose version had moved 0.2.1 -> 0.2.2 across it."""
+    code, first = gate([CHART_BUMP, CHART_NOBUMP], main_count=0, pipeline="mr")
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_multi_commit_merge_request_whose_bump_is_its_last_content_commit_passes(gate):
+    """The reverse order of the bump: content first, then the bump that
+    moves the version with the change's net content. The span judgment
+    keeps this passing — it never demanded a bump per commit."""
+    code, first = gate([CHART_NOBUMP, CHART_BUMP], main_count=0, pipeline="mr")
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_multi_commit_merge_request_that_never_bumps_still_fails(gate):
+    """The span judgment does not neuter the gate: a merge request whose
+    chart content changes are spread apart by a NON-chart commit still
+    fails when the version never moves. Both the span judgment and the
+    older pair judgment fail this shape — an unbumped change fails
+    regardless of how the range is paired."""
+    code, first = gate(
+        [CHART_NOBUMP, OTHER, CHART_NOBUMP], main_count=0, pipeline="mr"
+    )
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_three_commit_merge_request_span_is_judged_to_its_endpoints(gate):
+    """Two bumps early in the change, content after them: the span runs
+    from before the FIRST chart commit to the LAST, so the version read
+    at the endpoints is 0.2.1 -> 0.2.3 and the change passes — the
+    newest-pair judgment would have read 0.2.3 -> 0.2.3 and failed."""
+    code, first = gate(
+        [CHART_BUMP, CHART_BUMP, CHART_NOBUMP], main_count=0, pipeline="mr"
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.3 with its content"
+
+
+def test_a_multi_commit_squash_checkout_whose_bump_precedes_its_last_content_commit_passes(gate):
+    """GitLab's SQUASH and REBASE merge methods check out the branch's
+    own tip (no merge commit): the diff-base path reads HEAD directly.
+    The span judgment holds there too — bump in an earlier commit of the
+    branch, one more content commit on top, and the change passes."""
+    code, first = gate(
+        [CHART_BUMP, CHART_NOBUMP], main_count=0, pipeline="mr-squash"
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_multi_commit_branch_change_whose_bump_precedes_its_last_content_commit_passes(gate):
+    """The branch path (the fork-point range) judges the same span: a
+    branch carrying a bump and then one more content commit passes —
+    before #3150 its newest pair read as an unbumped change."""
+    code, first = gate([OTHER, CHART_BUMP, CHART_NOBUMP], main_count=1)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
 def test_a_checkout_without_the_default_branch_still_compares_two_chart_commits(gate):
@@ -643,6 +712,162 @@ def _merged_push_fixture(tmp_path, name, change_kind):
          "+refs/heads/wave:refs/remotes/origin/wave")
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
     return before, checkout
+
+
+def _main_bumped_source(tmp_path, name, main_steps, bump_message):
+    """A source repo where main bumps the chart AFTER the branch's fork
+    point: `main_steps` non-chart commits on main, then the fork is
+    captured and main adds ONE dated commit whose content change rides a
+    NEW template (so a branch values.yaml change merges cleanly over it)
+    and moves the version 0.2.1 -> 0.2.2. Returns (source, fork, value)
+    with the `change` branch checked out at the fork, ready for the
+    fixture's own commits."""
+    source = tmp_path / f"{name}-source"
+    source.mkdir()
+    _init_repo(source)
+    version, value = 1, 0
+    for index in range(main_steps):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    fork = _git(source, "rev-parse", "HEAD")
+    # main's own post-fork bump: content (a new template) + version.
+    _write(source, f"{CHART}/templates/extra.yaml", "enabled: true\n")
+    version += 1
+    _write(
+        source,
+        f"{CHART}/Chart.yaml",
+        f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+    )
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", bump_message,
+         date="2026-12-09T10:00:00 +0000")
+    _git(source, "checkout", "-q", "-b", "change", fork)
+    return source, fork, value
+
+
+def _push_after_main_bump_fixture(tmp_path, name, branch_bumps):
+    """A default-branch push whose branch forked BEFORE main's own chart
+    bump: main bumps 0.2.1 -> 0.2.2 (content + version) after the fork,
+    the branch makes ONE chart commit — content only, or content plus
+    its own bump to the same 0.2.2 — and a merge-commit merge brings it
+    to main. Returns (before, checkout): the pre-push main tip (the
+    pushed range's bound, itself carrying main's bump) and the checkout
+    to run the gate in. This is the shape the span judgment must not
+    read across divergent lines: the bound and the range's date-newest
+    chart commit sit on different sides of the fork."""
+    source, fork, value = _main_bumped_source(
+        tmp_path, name, main_steps=3, bump_message="main bumps the chart post-fork"
+    )
+    value += 1
+    _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
+    if branch_bumps:
+        # Re-take main's number: the builder's bump is always to 0.2.2.
+        _write(
+            source,
+            f"{CHART}/Chart.yaml",
+            "name: genieai-umbrella\nversion: 0.2.2\n",
+        )
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the branch's chart change",
+         date="2026-12-10T10:00:00 +0000")
+    _git(source, "checkout", "-q", "main")
+    _git(source, "merge", "-q", "--no-ff", "-m", "merge the change", "change")
+    before = _git(source, "rev-parse", "HEAD^1")
+    checkout = _shallow_checkout(
+        tmp_path,
+        f"{name}-checkout",
+        source,
+        [("+refs/heads/main:refs/remotes/origin/main", 6)],
+        detach="refs/remotes/origin/main",
+    )
+    return before, checkout
+
+
+def test_a_push_after_main_bumped_still_fails_the_branchs_unbumped_change(tmp_path):
+    """The pushed range's bound (main's pre-push tip) already carries
+    main's own post-fork bump, while the range's date-newest chart
+    commit sits on the merged branch's line at the FORK's version: the
+    span judged between those two endpoints reads main's bump as
+    reverted and launders the branch's unbumped change. The push's end
+    state is the RANGE'S HEAD (the merge commit), not a date-ordered
+    chart commit — judged there, the branch's own content change with no
+    version move still FAILS."""
+    before, checkout = _push_after_main_bump_fixture(
+        tmp_path, "push-after-bump", branch_bumps=False
+    )
+    code, first, _ = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_push_after_main_bumped_does_not_credit_mains_bump_to_the_branch(tmp_path):
+    """The branch's own bump to the SAME number main already took does
+    not move the label across the push: the pushed range's bound and its
+    head both read 0.2.2, and the branch's content change under it would
+    make one version number name two different trees. The pre-#3150 pair
+    judgment passed this shape by accident (its pair read main's bump as
+    the branch's own); the span judgment refuses it — bump again to move
+    the label with the pushed content."""
+    before, checkout = _push_after_main_bump_fixture(
+        tmp_path, "push-after-bump-same", branch_bumps=True
+    )
+    code, first, _ = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_merge_request_span_reads_the_version_at_its_range_head(tmp_path):
+    """The branch merged main mid-development, so main's own bump sits
+    INSIDE the diff-base range, and the branch's own unbumped chart
+    commit carries the NEWEST committer date: the span's end state is
+    the range's head (the branch tip, whose tree carries main's bump
+    through the merge), not the date-newest chart commit (whose tree
+    predates the merge). Judged at the head, the merge result's version
+    moved 0.2.1 -> 0.2.2 with the span's content — a pass; judged at the
+    date-newest commit, the same change false-fails."""
+    source, fork, value = _main_bumped_source(
+        tmp_path, "mr-merged-main", main_steps=2, bump_message="main bumps the chart"
+    )
+    value += 1
+    _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the branch's unbumped chart change",
+         date="2026-12-10T10:00:00 +0000")
+    _git(source, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
+    checkout = _shallow_checkout(
+        tmp_path,
+        "mr-merged-main-checkout",
+        source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", 8),
+            ("+refs/heads/main:refs/remotes/origin/main", 8),
+        ],
+        detach="refs/remotes/origin/main",
+    )
+    # The merged-result step below COMMITS, so the checkout needs the
+    # identity the runner's environment does not carry.
+    _git(checkout, "config", "user.email", "gate@example.org")
+    _git(checkout, "config", "user.name", "Gate")
+    _git(checkout, "config", "commit.gpgsign", "false")
+    # The merged-result checkout: first parent the TARGET's tip, second
+    # parent the SOURCE branch — the walk the diff-base path makes.
+    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
+         "refs/remotes/origin/change")
+    code, first, _ = _run_env(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
 def test_a_default_branch_push_of_a_merge_judges_the_merged_change(tmp_path):
@@ -1916,16 +2141,18 @@ def test_a_stale_remote_branch_does_not_block_the_fork_point_scan(tmp_path):
     assert first == "no chart commits in this change — nothing to check"
 
 
-def _shallow_checkout(tmp_path, name, source, fetch_specs):
-    """A shallow checkout detached at origin/feature after fetching the
-    given (refspec, depth) pairs from `source`."""
+def _shallow_checkout(tmp_path, name, source, fetch_specs,
+                      detach="refs/remotes/origin/feature"):
+    """A shallow checkout detached at `detach` after fetching the given
+    (refspec, depth) pairs from `source`. The checkout never commits;
+    a fixture that needs a commit in it configures the identity itself."""
     checkout = tmp_path / name
     checkout.mkdir()
     _git(checkout, "init", "-q", "-b", "main")
     _git(checkout, "remote", "add", "origin", f"file://{source}")
     for refspec, depth in fetch_specs:
         _git(checkout, "fetch", "-q", "--depth", str(depth), "origin", refspec)
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    _git(checkout, "checkout", "-q", "--detach", detach)
     return checkout
 
 

@@ -214,9 +214,20 @@ def test_patched_output_is_valid_python(unpatched_file):
 #
 # Requires the real libraries, so it is skipped where they are absent (e.g. a
 # CI job that only lints). In the dataprep image it runs and is the real proof.
+#
+# lxml PREMISE: the test asserts the unpatched parser CONSTRUCTS a PI node.
+# On lxml >= 6 the HTML parser no longer constructs PI nodes at all, so the
+# premise is false and the test cannot say anything (measured 2026-12-23 on
+# a floating lxml 6.2.1 venv vs the lock-pinned 5.4.0 the image installs).
+# Skip loudly on lxml >= 6 rather than fail with no explanation — and never
+# conclude "the crash looks absent" from a >= 6 environment.
 @pytest.mark.skipif(
     importlib.util.find_spec("lxml") is None or importlib.util.find_spec("unstructured") is None,
     reason="lxml/unstructured not installed in this environment",
+)
+@pytest.mark.skipif(
+    importlib.util.find_spec("lxml") is not None and importlib.import_module("lxml.etree").LXML_VERSION >= (6, 0, 0, 0),
+    reason="lxml >= 6 no longer constructs HTML PI nodes — the test's premise is false there",
 )
 def test_processing_instruction_is_dropped_rather_than_crashing():
     """The mechanism the patch relies on, asserted directly.

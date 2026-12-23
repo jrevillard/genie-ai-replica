@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crashed unstructured 0.18.32 (upstream issue #4358); measured absent on the 0.24.0 pin, where the patch still applies and keeps guarding the fat lock's 0.18.32 | test: tests/test_unstructured_pi_patch.py  # noqa: E501
+# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured 0.18.32 AND the 0.24.0 pin (upstream issue #4358; re-verified live 2026-12-23 on 0.24.0 + lock-pinned lxml 5.4.0 with the constructor reverted — patch required on both variants until 0.27.8) | test: tests/test_unstructured_pi_patch.py  # noqa: E501
 
 """unstructured_html_pi_patch.py — stop XML processing instructions from
 crashing ``unstructured.partition.html`` on the markdown ingestion path.
@@ -49,15 +49,21 @@ that same constructor in **0.27.8** (absent in 0.18.32 - 0.27.6, present from
 parser.py:946 carries the same bare constructor, verified on the upstream
 tag), so we apply the single constructor argument instead.
 
-STATUS ON THE 0.24.0 PIN (measured 2026-12-23, live): the 0.18.32 crash does
-NOT reproduce — upstream reworked the ``partition/html`` module into a package
-in the 0.19-0.24 span and the vulnerable traversal sites are gone; PI-bearing
-documents partition cleanly without the patch. The patch still APPLIES on
-0.24.0 (the bare constructor is still there, so ``UNPATCHED_RE`` matches) and
-is harmless: it keeps the PI-crash guard in force for the FAT lock, which
-still pins 0.18.32 and builds from this same Dockerfile, where the crash IS
-present. The patch becomes a graceful no-op only once the constructor carries
-``remove_pis`` verbatim (>= 0.27.8's shape).
+STATUS ON THE 0.24.0 PIN (measured 2026-12-23, live, on the lock-pinned
+lxml 5.4.0): the crash IS present — with this patch's single constructor
+argument reverted in memory, ``partition_html`` on a PI-bearing document
+fails with the identical ``'lxml.etree._ProcessingInstruction' object has
+no attribute 'is_phrasing'``. The 0.19-0.24 span reworked
+``partition/html`` into a package, but the vulnerable traversal sites
+survived it (10 ``is_phrasing`` sites remain in 0.24.0's parser.py). The
+patch is REQUIRED on both variants — the slim pin 0.24.0 AND the FAT
+lock's 0.18.32, which build from this same Dockerfile — until the pin
+crosses 0.27.8, where the constructor carries ``remove_pis`` verbatim and
+this becomes a graceful no-op. (Measurement trap, recorded so it is not
+repeated: on a floating lxml >= 6 the HTML parser no longer constructs PI
+nodes at all, so an unpatched parser partitions "cleanly" and the crash
+looks absent — validate on the lock-pinned lxml, which is what the image
+installs.)
 
 Patching the CONSTRUCTION SITE rather than any traversal site makes the module
 correct by construction: ``partition.py:17`` binds the name by import and both
@@ -190,7 +196,7 @@ def apply_patch(path: Path) -> str:
         f"or the exact already-patched constructor\n"
         f"  html_parser = etree.HTMLParser(remove_comments=True, remove_pis=True)\n"
         f"(a file that merely mentions remove_pis without that constructor line does NOT "
-        f"count — re-derive the patch "
+        f"count) — re-derive the patch "
         f"for {installed_version()} and update genie-ai-overlay/OVERRIDES.yaml."
     )
 

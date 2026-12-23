@@ -49,9 +49,16 @@
 #     openai, comps core (docarray, shortuuid, Pillow, pyyaml, otel,
 #     prometheus-fastapi-instrumentator)
 #
-# Regenerate with (the CPU index FIRST, and `unsafe-best-match` because uv's
-# default `first-index` stops at PyPI, where torch==2.13.0 IS the CUDA
-# build, and never reaches the CPU index's 2.13.0+cpu):
+# Regenerate with EXACTLY the command below — it is what produced the
+# committed lock, and the committed lock is the reproducibility anchor.
+# This lock carries NO torch, so the PyTorch CPU index contributes no
+# package today; the command keeps it (CPU index FIRST +
+# `unsafe-best-match`, inherited from the era when this lock pinned
+# torch==2.13.0+cpu) because changing the resolution inputs would float
+# the transitives: a plain-PyPI regen of the SAME pins moves lxml to 6.x
+# and other transitives to newer minors (measured 2026-12-23), and lxml
+# >= 6 no longer constructs HTML PI nodes — the PI patch's behavioral
+# test premise breaks. Keep the inputs stable; bump them deliberately.
 #   uv pip compile --generate-hashes --python-version 3.11 \
 #     --python-platform x86_64-manylinux_2_31 \
 #     --index-url https://download.pytorch.org/whl/cpu \
@@ -107,15 +114,15 @@ python-multipart==0.0.32
 python-pptx==1.0.2
 # unstructured (the BASE package) stays: the build patch
 # `unstructured_html_pi_patch.py` rewrites its HTML parser (the XML
-# processing-instruction crash, upstream #4358 — present on the FAT lock's
-# 0.18.32; measured FIXED on 0.24.0, where the patch still applies and keeps
-# the guard in force for both variants sharing the Dockerfile) and the
-# patcher fails the BUILD when the file it patches is absent. 0.24.0 is the
-# CVE pin ABOVE the fat lock (#3154: CVE-2026-71428 SSRF, patched in 0.24.0);
-# the patch was verified against 0.24.0's parser.py:946, which carries the
-# same bare constructor. The base package pulls no torch —
-# `unstructured-inference` does, and that one is NOT here (it is the hi_res
-# table-extraction strategy, not the default "fast" one).
+# processing-instruction crash, upstream #4358 — present on BOTH pins:
+# 0.18.32 and 0.24.0, re-verified live 2026-12-23 on the lock-pinned lxml
+# with the constructor reverted) and the patcher fails the BUILD when the
+# file it patches is absent. 0.24.0 is the CVE pin ABOVE the fat lock
+# (#3154: CVE-2026-71428 SSRF, patched in 0.24.0); the patch was verified
+# against 0.24.0's parser.py:946, which carries the same bare constructor.
+# The base package pulls no torch — `unstructured-inference` does, and that
+# one is NOT here (it is the hi_res table-extraction strategy, not the
+# default "fast" one).
 unstructured==0.24.0
 pytesseract==0.3.13
 pyyaml==6.0.3

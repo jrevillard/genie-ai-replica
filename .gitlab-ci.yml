@@ -6600,11 +6600,14 @@ chart:lint:
     # credentials is a silently weaker audit, so its branches run here too.
     - python3 -m pytest scripts/ci/test_arango_credential_check.py -q
     # The agent tier's own contract (scripts/ci/chart-agent-tier-check.py):
-    # the tier renders whole when it is on, renders nothing when it is off,
-    # and ONE switch drives both the workload and the backend's routing
-    # row. The half-activated deployment — the agent running while the
-    # BFF still answers with the legacy leg, or the reverse — is what the
-    # activation flag exists to prevent, and no other gate reads it.
+    # the tier renders whole when it is on, and ONE switch drives both the
+    # workload and the backend's routing row. The half-activated
+    # deployment — the agent running while the BFF still answers with the
+    # legacy leg, or the reverse — is what the activation flag exists to
+    # prevent, and no other gate reads it. The tier is ON by default, so
+    # its off posture is no longer a RENDER: it is the refusal "agent off,
+    # legacy retired" (the render guards cover that case) — the check
+    # reads every render it is given.
     - python3 scripts/ci/chart-agent-tier-check.py /tmp/rendered.yaml /tmp/rendered-full.yaml
     # The schema types every boolean leaf of values.yaml so a wrongly-typed
     # knob fails with the operator's path instead of "wrong type for value;
@@ -7524,6 +7527,25 @@ chart:install:
       kubectl create secret generic keycloak-convergence-credentials -n genieai \
         --from-literal=GENIE_ADMIN_PASSWORD=ci-admin-password \
         --from-literal=EMAIL_PASSWORD=ci-email-password
+      # The agent tier's two operator-provided credentials (the tier is
+      # ON in this render): the agent store's credential
+      # (AGENT_ARANGO_PASSWORD — the provisioning Job and the agent
+      # workload read it through a NON-optional secretKeyRef) and the
+      # retrieval-service's least-privilege corpus credential
+      # (RETRIEVAL_SERVICE_ARANGO_PASSWORD). Both are mounted the same
+      # way, so without them the pods land in CreateContainerConfigError
+      # and the install fails on the hooks with a message that names a
+      # pod rather than the missing Secret.
+      kubectl create secret generic agent-arango-secret -n genieai \
+        --from-literal=AGENT_ARANGO_PASSWORD=ci-agent-arango-password
+      kubectl create secret generic arango-retrieval-service-secret -n genieai \
+        --from-literal=RETRIEVAL_SERVICE_ARANGO_PASSWORD=ci-retrieval-password
+      # The GPU credential the agent tier's two workloads mount (the
+      # agent-service and the retrieval-service read the model endpoints
+      # through it — a NON-optional secretKeyRef, like the agent store's
+      # own credential above).
+      kubectl create secret generic vllm-api-key -n genieai \
+        --from-literal=VLLM_API_KEY=ci-gpu-key
     # The convergence Job reads the realm's client secrets and the admin
     # password from those Secrets — without these rows it exports empty
     # values and the realm is imported with clients whose secret nobody

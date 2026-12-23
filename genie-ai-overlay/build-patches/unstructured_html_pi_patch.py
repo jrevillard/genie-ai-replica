@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured 0.18.32 (upstream issue #4358) | test: tests/test_unstructured_pi_patch.py  # noqa: E501
+# OVERRIDE build-patches.unstructured_html_pi_patch | disposition: still-needed | reason: XML processing instructions crash unstructured below 0.27.8 (upstream issue #4358; pin 0.24.0) | test: tests/test_unstructured_pi_patch.py  # noqa: E501
 
 """unstructured_html_pi_patch.py — stop XML processing instructions from
 crashing ``unstructured.partition.html`` on the markdown ingestion path.
@@ -45,9 +45,10 @@ THE FIX
 This is upstream's own repair. ``unstructured`` added ``remove_pis=True`` to
 that same constructor in **0.27.8** (absent in 0.18.32 - 0.27.6, present from
 0.27.8), with a commit note naming this exact AttributeError as upstream issue
-**#4358**. We are pinned to 0.18.32, and upgrading spans 9 minor releases across
-a 374-package ``--require-hashes --no-deps`` lock, so we apply the single
-constructor argument instead.
+**#4358**. The pin is 0.24.0 since #3154 (the CVE-2026-71428 fix release —
+still below 0.27.8, so the crash is present and this patch stays needed; its
+parser.py:946 carries the same bare constructor, verified on the upstream
+tag), so we apply the single constructor argument instead.
 
 Patching the CONSTRUCTION SITE rather than any traversal site makes the module
 correct by construction: ``partition.py:17`` binds the name by import and both

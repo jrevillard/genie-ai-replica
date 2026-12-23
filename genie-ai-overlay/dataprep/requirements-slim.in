@@ -17,9 +17,14 @@
 # stays — but CPU-only: the `+cpu` local build from the PyTorch CPU index, at
 # the SAME version (2.13.0). OCR keeps working; only the device changes.
 #
-# EVERY version below is the version the FAT lock pins — the slim image must
-# not drift from the fat one on anything but torch. The TRANSITIVE
-# dependencies still float, and are hash-pinned in the compiled lock.
+# Every version below tracks the version the FAT lock pins, with one
+# deliberate exception: Pillow 13.0.0 and unstructured 0.24.0 sit ABOVE the
+# fat lock (11.3.0 / 0.18.32) — CVE-driven bumps (#3154: 5 Pillow CVEs +
+# unstructured CVE-2026-71428). The fat lock has no requirements.in (the
+# OPEA v1.5 compiled lock is inherited verbatim) and no regeneration
+# tooling, so it cannot follow; the divergence is intentional and
+# documented here. The TRANSITIVE dependencies still float, and are
+# hash-pinned in the compiled lock.
 #
 # RUNTIME IMPORT SET (what the service actually imports at boot):
 #   comps/dataprep/src/utils.py (module level): aiofiles, aiohttp, cairosvg,
@@ -80,11 +85,14 @@ openai==1.81.0
 # package that used to bring opencv-python (unstructured-inference) is gone
 # from this lock. opencv-python itself needs no torch.
 opencv-python==4.11.0.86
-opentelemetry-api==1.27.0
-opentelemetry-exporter-otlp==1.27.0
-opentelemetry-sdk==1.27.0
+opentelemetry-api==1.41.0
+opentelemetry-exporter-otlp==1.41.0
+opentelemetry-sdk==1.41.0
 pandas==2.3.3
-Pillow==11.3.0
+# Pillow is a CVE pin ABOVE the fat lock (#3154): 13.0.0 fixes five
+# advisories (CVE-2026-112902, CVE-2026-128067, CVE-2026-54058,
+# CVE-2026-112900, CVE-2026-96639 — all patched by 12.3.0/13.0.0).
+Pillow==13.0.0
 prometheus-fastapi-instrumentator==7.1.0
 # pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
 # directly (PyMuPDF/AGPL removed). Same version the fat lock pins.
@@ -95,11 +103,15 @@ python-multipart==0.0.32
 python-pptx==1.0.2
 # unstructured (the BASE package) stays: the build patch
 # `unstructured_html_pi_patch.py` rewrites its HTML parser (the XML
-# processing-instruction crash, upstream #4358) and the patcher fails the
-# BUILD when the file it patches is absent. The base package pulls no torch
-# — `unstructured-inference` does, and that one is NOT here (it is the
-# hi_res table-extraction strategy, not the default "fast" one).
-unstructured==0.18.32
+# processing-instruction crash, upstream #4358 — still present below 0.27.8,
+# where upstream added remove_pis) and the patcher fails the BUILD when the
+# file it patches is absent. 0.24.0 is the CVE pin ABOVE the fat lock
+# (#3154: CVE-2026-71428 SSRF, patched in 0.24.0); the patch was verified
+# against 0.24.0's parser.py:946, which carries the same bare constructor.
+# The base package pulls no torch — `unstructured-inference` does, and that
+# one is NOT here (it is the hi_res table-extraction strategy, not the
+# default "fast" one).
+unstructured==0.24.0
 pytesseract==0.3.13
 pyyaml==6.0.3
 rank-bm25==0.2.2
@@ -123,7 +135,15 @@ uvicorn==0.52.1
 # works without torch (tokenizers and configuration only).
 
 # === OpenTelemetry instrumentation (distributed tracing) ===
-opentelemetry-instrumentation-fastapi>=0.48b0
-opentelemetry-instrumentation-aiohttp-client>=0.48b0
-opentelemetry-instrumentation-requests>=0.48b0
-opentelemetry-exporter-otlp-proto-http>=1.22
+# The whole otel tier moved 1.27.0/0.48b0 → 1.41.0/0.62b0 for unstructured
+# 0.24.0 (#3154): it requires wrapt>=2.1.1, and every otel-instrumentation
+# below 0.62b0 caps wrapt<2.0.0, so the old tier was unsatisfiable. The
+# tier is version-locked on BOTH axes — semantic-conventions pins
+# opentelemetry-api EXACTLY (0.62b0 → ==1.41.0) and each instrumentation
+# pins its semantic-conventions exactly — so the api/sdk/exporter trio and
+# the instrumentation floor move as one unit; a float below 0.62b0 would
+# pull wrapt<2 and break against unstructured again.
+opentelemetry-instrumentation-fastapi>=0.62b0
+opentelemetry-instrumentation-aiohttp-client>=0.62b0
+opentelemetry-instrumentation-requests>=0.62b0
+opentelemetry-exporter-otlp-proto-http==1.41.0

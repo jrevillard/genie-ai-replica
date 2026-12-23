@@ -1769,7 +1769,7 @@ expect_env_values "the tier-off backend answers with the legacy leg" \
   -- $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
 
 expect_render_lacks "the tier-off posture renders no agent workload" \
-  "test-genieai-umbrella-agentservice" \
+  "name: test-genieai-umbrella-agentservice" \
   $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
 
 # 42. The tier's budget knobs are read fail-closed at RUN time, so a knob

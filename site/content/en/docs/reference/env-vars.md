@@ -5,7 +5,7 @@ description: "Every supported env-var with default, scope, and the container tha
 mode: reference
 persona: mixed
 owner: docs-stewards
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-24
 ---
 
 ## Purpose

@@ -49,6 +49,14 @@ credentials). The SIZING ships on the Ansible surface too (the same reference
 budget the Compose block and the chart carry), so a venue that switches the
 tier on needs the two credentials, not eleven knobs.
 
+**Ansible has no refusal.** The chart's "agent off, legacy retired" guard is
+a RENDER guard, and Ansible renders nothing: an Ansible venue that parks the
+agent tier and does not deploy the legacy family has no answering path and
+no error anywhere — the same hole the chart now closes at render time. The
+Ansible surface keeps its own flag (a venue's credentials and its profile
+gating are per-venue facts), so that gap is closed in the Ansible slice, not
+here.
+
 **What changes for a Kubernetes deployment**
 
 - The umbrella chart now installs the agent tier by default, together with the
@@ -71,7 +79,11 @@ tier on needs the two credentials, not eleven knobs.
 **Manual step required** on Kubernetes: an upgraded release needs the GPU
 node host configured (if it does not already serve one) and the agent-store
 Secret present. Both were already required by a deployment that switched the
-agent tier on; they are now required by the DEFAULT posture.
+agent tier on; they are now required by the DEFAULT posture. An overlay that
+names NO GPU block at all cannot upgrade the chart until it names one: the
+render refuses it, naming `opea.gpu.nodeHost` (external mode) — point it at
+the deployment's model endpoint, or set `opea.gpu.mode=in-cluster` for an
+in-cluster model.
 
 ### A Kubernetes deployment upgrading the umbrella chart must add the `genieai-identity-assets` release
 

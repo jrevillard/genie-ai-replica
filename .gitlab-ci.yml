@@ -1707,8 +1707,9 @@ container_scanning:
         --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
         "$CONTEXT"
       # SLIM VARIANT (issue #2000) — the same Dockerfile, built with the slim
-      # lock (torch at its CPU build instead of the CUDA build PyPI ships).
-      # Pushed as a SECOND tag in the SAME repository
+      # lock (the runtime set, minus the packages the service never imports
+      # and minus the whole local-model stack — no slim lock carries torch
+      # today). Pushed as a SECOND tag in the SAME repository
       # (`tmp/$IMAGE_NAME:slim-<cand>`) and promoted to `:main-slim`, so a
       # deployment without a GPU pins the slim tag and one with a GPU keeps
       # the fat one. The service code is identical — only the installed
@@ -3685,19 +3686,28 @@ build:dataprep-arango:
     CONTEXT: "."
     DOCKERFILE: "genie-ai-overlay/dataprep/Dockerfile-dataprep_genie-ai"
     # SLIM variant (issue #2000): NO torch, NO torchvision, NO docling, NO
-    # easyocr, NO unstructured. The slim dataprep carries no local model at
-    # all — the document conversion is delegated to a remote docling-serve
-    # (DOCLING_ENDPOINT), the labelling to the remote vLLM and the
-    # embeddings to the remote TEI, exactly like the slim reranker and the
-    # slim retriever. That is why the PyTorch CPU index is not needed here.
+    # easyocr — and NO unstructured-inference. The unstructured BASE package
+    # IS in the slim lock (the PI-crash build patch rewrites its HTML parser
+    # and fails the build when the file is absent). The slim dataprep carries
+    # no local model at all — the document conversion is delegated to a
+    # remote docling-serve (DOCLING_ENDPOINT), the labelling to the remote
+    # vLLM and the embeddings to the remote TEI, exactly like the slim
+    # reranker and the slim retriever. That is why the PyTorch CPU index is
+    # not needed here.
     #
     # The smoke test imports the MODULE-LEVEL imports of the vendored
     # `comps/dataprep/src/utils.py` — the surface the dataprep actually
-    # needs at boot. The fat variant keeps its own list (pyspark,
-    # unstructured, graspologic, whisper — the heavy four of its lock).
+    # needs at boot — plus the unstructured partition_html consumer chain
+    # (the vendored comps markdown path resolves through it, and the
+    # module-level deps of the partition/html package must resolve in an
+    # image that never imports unstructured during the pip install; NOTE
+    # the markdown RENDERING package is not in the slim lock, so
+    # partition_md itself is not smoke-covered here). The fat variant
+    # keeps its own list (pyspark, unstructured, graspologic, whisper —
+    # the heavy four of its lock).
     SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
     SLIM_EXTRA_PIP_ARGS: ""
-    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community"
+    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; from unstructured.partition.html import partition_html"
     # The JVM is pyspark's, and pyspark is only in the fat lock — the slim
     # lock has none, so it needs no JVM (194 MB).
     SLIM_INSTALL_JRE: "false"
@@ -8030,11 +8040,12 @@ verify:overlay-locks-slim:
       set -e
       for MOD in reranker retriever dataprep; do
         cd "${CI_PROJECT_DIR}/genie-ai-overlay/${MOD}"
-        # The slim lock installs torch's CPU build (`torch==2.13.0+cpu`),
-        # which is published only on the PyTorch CPU index — hence the index
-        # arguments. `unsafe-best-match` is REQUIRED: uv's default
-        # `first-index` stops at PyPI, where torch==2.13.0 IS the CUDA build,
-        # and never reaches the CPU index's 2.13.0+cpu.
+        # No slim lock carries torch today, but the index arguments stay:
+        # the locks were resolved with the CPU index first + unsafe-best-match
+        # (inherited from the torch era), and a dry-run with different index
+        # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
+        # uv's default `first-index` stops at the first index that has a
+        # package.
         uv pip sync requirements-slim.txt --dry-run --system \
           --index-url https://download.pytorch.org/whl/cpu \
           --extra-index-url https://pypi.org/simple \

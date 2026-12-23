@@ -10,16 +10,22 @@
 # opengauss,pinecone}` family — none of which the dataprep's runtime chain
 # imports.
 #
-# The dataprep DOES have a local-model path: `genieai_dataprep_utils.py`
-# builds a docling pipeline with `EasyOcrOptions` and picks the accelerator
-# from `DOCLING_DEVICE` (default "cuda", falling back to CPU when no GPU is
-# visible), and easyocr runs its detector through torch/torchvision. So torch
-# stays — but CPU-only: the `+cpu` local build from the PyTorch CPU index, at
-# the SAME version (2.13.0). OCR keeps working; only the device changes.
+# The dataprep DOES have a local-model path in the FAT variant:
+# `genieai_dataprep_utils.py` builds a docling pipeline with `EasyOcrOptions`
+# and picks the accelerator from `DOCLING_DEVICE`, with easyocr running its
+# detector through torch/torchvision. That path belongs to the FAT lock —
+# THIS lock carries none of it (see the "NO torch" block near the bottom of
+# this file, which owns the delegation story).
 #
-# EVERY version below is the version the FAT lock pins — the slim image must
-# not drift from the fat one on anything but torch. The TRANSITIVE
-# dependencies still float, and are hash-pinned in the compiled lock.
+# POLICY — slim vs fat versions: every version below tracks the version the
+# FAT lock pins, except the CVE pins named in their own comments below
+# (Pillow, unstructured — #3154, deliberately above the fat lock because the
+# fat lock has no requirements.in and cannot follow), the otel
+# instrumentation tier near the bottom (its own block explains the
+# wrapt-driven move to 1.41.0/0.62b0), and the `lxml<6` cap (resolved
+# 5.4.0 = the fat lock's pin today; its own comment carries the rationale).
+# The TRANSITIVE dependencies still float, and are hash-pinned in the
+# compiled lock.
 #
 # RUNTIME IMPORT SET (what the service actually imports at boot):
 #   comps/dataprep/src/utils.py (module level): aiofiles, aiohttp, cairosvg,
@@ -40,15 +46,20 @@
 #     openai, comps core (docarray, shortuuid, Pillow, pyyaml, otel,
 #     prometheus-fastapi-instrumentator)
 #
-# Regenerate with (the CPU index FIRST, and `unsafe-best-match` because uv's
-# default `first-index` stops at PyPI, where torch==2.13.0 IS the CUDA
-# build, and never reaches the CPU index's 2.13.0+cpu):
-#   uv pip compile --generate-hashes --python-version 3.11 \
-#     --python-platform x86_64-manylinux_2_31 \
-#     --index-url https://download.pytorch.org/whl/cpu \
-#     --extra-index-url https://pypi.org/simple \
-#     --index-strategy unsafe-best-match \
-#     requirements-slim.in -o requirements-slim.txt
+# Regenerate with `make lock-dataprep-slim` (repository root) — the
+# canonical recipe, verified byte-identical to the committed lock on
+# 2026-12-23 (#3154; uv's recorded header omits the pip-compat index
+# aliases, so make's output matches this committed file exactly). This
+# lock carries NO torch, so the PyTorch CPU index
+# contributes no package today; the recipe keeps it (CPU index FIRST +
+# `unsafe-best-match`, inherited from the era when this lock pinned
+# torch==2.13.0+cpu) because changing the resolution inputs would float
+# the transitives to newer minors (measured 2026-12-23 on the pre-cap
+# pins: lxml floated to 6.x — the `lxml<6` cap below now enforces exactly
+# that ceiling, and the OTHER transitives still float, which is why the
+# inputs stay stable; lxml >= 6 no longer constructs HTML PI nodes — the
+# PI patch's behavioral test premise breaks). Keep the inputs stable;
+# bump them deliberately.
 
 aiofiles==25.1.0
 aiohttp==3.14.3
@@ -80,11 +91,15 @@ openai==1.81.0
 # package that used to bring opencv-python (unstructured-inference) is gone
 # from this lock. opencv-python itself needs no torch.
 opencv-python==4.11.0.86
-opentelemetry-api==1.27.0
-opentelemetry-exporter-otlp==1.27.0
-opentelemetry-sdk==1.27.0
+opentelemetry-api==1.41.0
+opentelemetry-exporter-otlp==1.41.0
+opentelemetry-sdk==1.41.0
 pandas==2.3.3
-Pillow==11.3.0
+# Pillow: CVE pin above the fat lock (see the POLICY note above; #3154).
+# 13.0.0 fixes five advisories (CVE-2026-112902, CVE-2026-128067,
+# CVE-2026-54058, CVE-2026-112900, CVE-2026-96639 — all patched by
+# 12.3.0/13.0.0).
+Pillow==13.0.0
 prometheus-fastapi-instrumentator==7.1.0
 # pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
 # directly (PyMuPDF/AGPL removed). Same version the fat lock pins.
@@ -93,13 +108,33 @@ python-arango==8.3.3
 python-docx==1.2.0
 python-multipart==0.0.32
 python-pptx==1.0.2
-# unstructured (the BASE package) stays: the build patch
-# `unstructured_html_pi_patch.py` rewrites its HTML parser (the XML
-# processing-instruction crash, upstream #4358) and the patcher fails the
-# BUILD when the file it patches is absent. The base package pulls no torch
-# — `unstructured-inference` does, and that one is NOT here (it is the
+# unstructured (the BASE package): CVE pin above the fat lock (see the
+# POLICY note above; #3154). 0.27.37 is the FIRST release satisfying both
+# criteria: it relaxes filelock to >= 4.2.1 — every release that DECLARES
+# the filelock constraint caps it <4 (verified 0.23.0-0.27.36; 0.18.32
+# declares none, which is why the fat lock's filelock floats from other
+# dependencies) — and it still keeps the exact constructor line the PI
+# patcher recognizes. The <4 cap is what forced this lock's filelock into
+# the CVE-2026-112940 HIGH range (fixed only in 4.2.1+) and re-gated the
+# MR under the security policy. 0.27.8+ carries remove_pis natively
+# (upstream #4358's own fix), so the PI build patch is a graceful no-op
+# at THIS pin and stays needed only for the FAT lock's 0.18.32 (same
+# Dockerfile; full status in OVERRIDES.yaml — the recognized line
+# survives through 0.27.39; 0.27.40 renames the constructor, which lands
+# in the patcher's loud-failure case). The base package pulls no torch —
+# `unstructured-inference` does, and that one is NOT here (it is the
 # hi_res table-extraction strategy, not the default "fast" one).
-unstructured==0.18.32
+unstructured==0.27.37
+# lxml stays below 6: lxml >= 6 no longer constructs HTML PI nodes, which
+# breaks the PI patch's behavioral test premise (measured 2026-12-23 on a
+# floating 6.2.1 venv — the test would skip in-image and the lock would
+# drift from the fat variant's parsing surface). The crash-guard
+# rationale is gone on THIS pin (remove_pis native); the cap now exists
+# for test determinism only. The lock pins 5.4.0 today; this cap states
+# the constraint where the resolver enforces it. Delete this line when
+# lxml 6 is validated for the test premise (the FAT lock's patch story is
+# tracked in OVERRIDES.yaml / #3155).
+lxml<6
 pytesseract==0.3.13
 pyyaml==6.0.3
 rank-bm25==0.2.2
@@ -123,7 +158,15 @@ uvicorn==0.52.1
 # works without torch (tokenizers and configuration only).
 
 # === OpenTelemetry instrumentation (distributed tracing) ===
-opentelemetry-instrumentation-fastapi>=0.48b0
-opentelemetry-instrumentation-aiohttp-client>=0.48b0
-opentelemetry-instrumentation-requests>=0.48b0
-opentelemetry-exporter-otlp-proto-http>=1.22
+# The whole otel tier moved 1.27.0/0.48b0 → 1.41.0/0.62b0 for unstructured
+# 0.24.0 (#3154): it requires wrapt>=2.1.1, and every otel-instrumentation
+# below 0.62b0 caps wrapt<2.0.0, so the old tier was unsatisfiable. The
+# tier is version-locked on BOTH axes — semantic-conventions pins
+# opentelemetry-api EXACTLY (0.62b0 → ==1.41.0) and each instrumentation
+# pins its semantic-conventions exactly — so the api/sdk/exporter trio and
+# the instrumentation floor move as one unit; a float below 0.62b0 would
+# pull wrapt<2 and break against unstructured again.
+opentelemetry-instrumentation-fastapi>=0.62b0
+opentelemetry-instrumentation-aiohttp-client>=0.62b0
+opentelemetry-instrumentation-requests>=0.62b0
+opentelemetry-exporter-otlp-proto-http==1.41.0

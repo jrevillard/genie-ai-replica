@@ -559,6 +559,12 @@ data:
     # makes the derived answer wrong.
     publicUrl: ""
     jwksUrl: ""
+    # Container-reachable OIDC DISCOVERY override (KEYCLOAK_DISCOVERY_URL):
+    # pins the HOST the discovery document is fetched from when the realm's
+    # pinned public origin is unreachable from inside the cluster (the
+    # shared verifier falls back to KEYCLOAK_URL). The document itself still
+    # publishes the realm's public issuer, so verification agrees.
+    discoveryUrl: ""
     browserIssuer: ""
     internalUrl: ""
     # Login/account/admin/email theme name, exported as KEYCLOAK_THEME.
@@ -1368,6 +1374,15 @@ okf:
   #     to the deployment endpoint, so its calls to a protected judge base
   #     need that explicit key in okf.server.env.
   server:
+
+    # The GPU LLM endpoint the okf-server tier's OPT-IN legs call (the
+    # frontmatter auto-suggest at publish, the LLM-Assisted import, the
+    # concept-ceiling derivation). Empty by default = the legs stay off —
+    # the compose parity (the compose block forwards VLLM_ENDPOINT only
+    # where the deployment opts in). A deployment that turns the tier on
+    # for a venue whose publish needs the model names the GPU endpoint
+    # here (the same opea.gpu paths helper the other tiers read).
+    vllmEndpoint: ""
     # The address the other services call the OKF server at. The
     # default is the tier's own in-cluster Service name; when the tier
     # is dark (enabled: false) the address is still exported — the

@@ -18,7 +18,7 @@ const { PORT_MEMBERS } = require('../../ports/evaluation-context-store');
 
 const SUPERADMIN_REALM_ROLE = 'tools-admin';
 // The suite KINDS that can carry a context binding — minted by
-// head-suite-service ('suite') and ragas-suite-service ('ragas_suite'). The
+// head-suite-service ('suite') and the ragas suite service ('ragas_suite'). The
 // delete guard asks THIS list (bind param), so a new suite family must be
 // added here or its contexts lose their delete protection.
 const SUITE_KINDS = ['suite', 'ragas_suite'];

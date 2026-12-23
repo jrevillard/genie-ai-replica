@@ -107,7 +107,9 @@
         "KEYCLOAK_URL": "the chart pins the PUBLIC issuer (ingress.host + the Keycloak context path) — the issuer the browser's session token carries, the one the #2369 run ingress validates against; Compose reaches Keycloak through the public origin (NGINX_PUBLIC_DOMAIN + the /auth context). Two spellings of the same deployment's public address, one deployment per surface",
         "KEYCLOAK_INTERNAL_URL": "the chart ALWAYS fills the in-cluster Keycloak Service address (the /auth context included) because the #2369 run ingress fetches the realm JWKS from it on a cold cache; Compose passes the deployment's own KEYCLOAK_INTERNAL_URL empty by default and the fetch host falls back to the Compose service DNS http://keycloak:8080 (auth.py _internal_base). The #1636 issuer set accepts both hosts of the same deployment, so the mint side and the fetch side stay consistent either way"
       },
-      "composeOnly": {},
+      "composeOnly": {
+        "PII_SERVICE_ENABLED": "the chart's agent carries no such row: the sidecar's deployment gate is expressed on the chart by its own values (the pii-service deploys when the OKF pillar or the agent's web search is on), and the agent's env already carries OKF_ENABLED and AGENT_WEB_SEARCH_ENABLED, so the pack's gate fallback reads the chart's facts directly. Compose adds the row so an EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the pack with it - a divergence that REMAINS for the WORKLOAD only: on the chart no explicit 0 can park the pii-service, while the agent still reads an operator-set row in agent.server.env and parks the pack with it (#2772 fixed the union wiring, not this row's absence)"
+      },
       "notRead": {},
       "codeDefault": {},
       "secretProvided": {
@@ -131,9 +133,6 @@
           "secret": "vllm-api-key",
           "via": "secretKeyRef"
         }
-      },
-      "composeOnly": {
-        "PII_SERVICE_ENABLED": "the chart's agent carries no such row: the sidecar's deployment gate is expressed on the chart by its own values (the pii-service deploys when the OKF pillar or the agent's web search is on), and the agent's env already carries OKF_ENABLED and AGENT_WEB_SEARCH_ENABLED, so the pack's gate fallback reads the chart's facts directly. Compose adds the row so an EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the pack with it - a divergence that REMAINS for the WORKLOAD only: on the chart no explicit 0 can park the pii-service, while the agent still reads an operator-set row in agent.server.env and parks the pack with it (#2772 fixed the union wiring, not this row's absence)"
       }
     },
     "documentRepository": {
@@ -455,7 +454,6 @@
         "ENABLE_OBSERVABILITY": "the chart derives the flag from the observability tier's values; Compose resolves the root OKF_ENABLED-independent default 0 — the k8s deployment always ships the collector, so the tier follows the observability gate",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the chart's collector is the OpenTelemetry operator's service; Compose points at its own container name",
         "KEYCLOAK_URL": "the chart derives the public edge address from ingress.scheme + ingress.host (the same derivation the convergence Job's KC_PUBLIC_ORIGIN uses); Compose assembles it from the NGINX host/port variables",
-        "OKF_RAGAS_SERVE_URL": "the chart's chatqna Service is named chatqna; Compose's container is chatqna-xeon-backend-server — same application, either surface's own DNS",
         "RAGAS_JUDGE_BASE_URL": "the chart derives the LLM endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose points at its own vllm container",
         "TEI_EMBED_HOST": "the chart derives the embedding endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose names its own TEI container — a name that exists on neither Kubernetes surface, so the derived address is the only live one here",
         "EMBEDDING_MODEL_ID": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly"

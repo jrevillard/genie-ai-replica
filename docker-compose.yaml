@@ -1345,15 +1345,16 @@ services:
       # (~3x faster retrieval leg). Global in-flight ceiling is
       # OKF_RAGAS_RUN_CONCURRENCY x this value.
       - OKF_RAGAS_RERANK_CONCURRENCY=${OKF_RAGAS_RERANK_CONCURRENCY:-3}
-      # SERVE mode (the default): the benchmark answers via the SAME chatqna
-      # pipeline citizens use. 'whatif' runs ignore this and replay retrieval
-      # in-process.
-      - OKF_RAGAS_SERVE_URL=${OKF_RAGAS_SERVE_URL:-http://chatqna-xeon-backend-server:8888/v1/chatqna}
+      # SERVE mode (the default): the benchmark answers via the SAME agent
+      # run API a citizen question takes through the BFF (#2460). 'whatif'
+      # runs ignore this and replay retrieval in-process.
+      - OKF_RAGAS_SERVE_URL=${OKF_RAGAS_SERVE_URL:-http://agent-service:8010/v1/runs}
       # Declared serve posture, forwarded so every run doc can RECORD the
       # retrieval configuration it measured (fidelity.retrieval.posture).
-      # chatqna remains the AUTHORITATIVE reader — okf-server only snapshots
-      # these for the record. Keep the interpolation defaults identical to
-      # the chatqna block to avoid silent drift (same convention as the
+      # retrieval-service remains the AUTHORITATIVE reader — okf-server only
+      # snapshots these for the record. Keep the interpolation defaults
+      # identical to the retriever block to avoid silent drift (same
+      # convention as the
       # retriever block's inert copies). The record exists because a
       # configuration change (RETRIEVER_ARANGO_K=54, 2026-10-27) can silence
       # the whole pipeline (reranker per-batch token cap) — a run that

@@ -60,7 +60,7 @@ const dbService = require('../shared-lib/db-connection-service');
 const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
 const runLease = require('../src/host/http/lib/run-lease');
 // ONE query-normalization helper (review !622 round 9, #78698): see
-// ragas-suite-service — the attribution service owns the canonical form.
+// the ragas suite domain service — the attribution service owns the canonical form.
 // INSTANCE-valued seams resolve LAZILY through the composition barrel
 // (review round #3072): the domain modules export factories, the composed
 // instance is the one the live consumers share.

@@ -1587,11 +1587,15 @@ agent:
   #   "-pydantic-ai" = the pydantic-ai runtime build
   #   "-deep-agents" = the deep-agents runtime build
   #
-  # There is NO default when the tier is served: the render refuses an
-  # absent runtime and a dissonant pair. A deployment that names no
-  # runtime serves the base loop in silence — the image says one thing,
-  # the service another — and that silence is the defect this value
-  # exists to remove.
+  # The base runtime IS the default (see `runtime.id` below): the tier is
+  # the default answering path, so the chart names the runtime the base
+  # image serves instead of refusing an install over it. The render still
+  # refuses an absent runtime and a dissonant pair — a deployment that
+  # CLEARS the value, or names an id the image it pulls does not serve,
+  # is refused by name. A deployment that names no runtime would serve
+  # the base loop in silence — the image says one thing, the service
+  # another — and that silence is the defect this value exists to
+  # remove.
   #
   # The pair must agree with the image it pulls:
   #   id "custom-minimal-loop" + suffix ""            = the base image
@@ -1656,10 +1660,11 @@ agent:
     # own runs still renders and still answers.
     #
     # The values are the ones the live venues run with (the laptop
-    # overlay's agent tier, the values the V08 rollout record rehearsed):
-    # a deployment that sizes its runs differently overrides them here,
-    # one knob at a time — the map merges key by key, so an overlay that
-    # sets one budget keeps every default beside it.
+    # overlay's agent tier): a deployment that sizes its runs differently
+    # overrides them here, one knob at a time — the map merges key by
+    # key, so an overlay that sets one budget keeps every default beside
+    # it. (The V08 rollout record rehearsed the same set with a wider
+    # token budget — AGENT_RUN_MAX_TOTAL_TOKENS=50000.)
     #
     # The render guard still bites on a BLANKED knob (an empty value is
     # a refusal, not a budget): set a knob to a number, never to "".
@@ -1694,9 +1699,14 @@ agent:
       AGENT_TOOL_MAX_RESULT_BYTES: "50000"
       # The citation judge's timeout.
       AGENT_VERDICT_JUDGE_TIMEOUT_MS: "30000"
-      # The graph(s) the probe leg may read — the caller's authorized set
-      # is carried per request, this names the deployment's graphs.
-      AGENT_AUTHORIZED_GRAPHS: "GRAPH"
+    # The graph(s) the probe leg may read — the deployment's DECLARED
+    # CORPUS — are NOT set here: the chart renders them from the
+    # retriever's corpus graph (opea.retriever.arangoGraphName, the same
+    # source as ARANGO_GRAPH_NAME), so the declared corpus cannot name a
+    # graph this deployment does not serve. Compose derives the same row
+    # from ARANGO_GRAPH_NAME and the Ansible path from arango_graph_name.
+    # A deployment that serves several graphs names them here (the
+    # operator's row wins the merge).
   # The MCP upstreams this deployment declares. ONE entry carries BOTH
   # halves of an upstream — the agent's AGENT_MCP_SERVER_<NAME>_URL row
   # and the agent-service NetworkPolicy's egress rule to the peer that

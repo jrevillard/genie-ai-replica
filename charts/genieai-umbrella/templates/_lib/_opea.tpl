@@ -52,7 +52,7 @@ an empty env var produces). */ -}}
 {{- else if eq $mode "external" -}}
   {{- $host := $gpu.nodeHost -}}
   {{- if not $host -}}
-{{- fail "opea.gpu.mode=external requires opea.gpu.nodeHost (e.g. https://gpu-node:444); without it every orchestrator would render an empty GPU endpoint" -}}
+{{- fail "opea.gpu.mode=external requires opea.gpu.nodeHost (e.g. https://gpu-node:444); without it every orchestrator would render an empty GPU endpoint, and the agent tier (on by default) dials the same endpoints — its runs would have no model to call" -}}
   {{- else if not (regexMatch "^https?://" $host) -}}
 {{- fail (printf "opea.gpu.nodeHost %q carries no http:// or https:// scheme — the orchestrator endpoints are nodeHost + path, and a scheme-less endpoint is a URL no client can dial" $host) -}}
   {{- else -}}

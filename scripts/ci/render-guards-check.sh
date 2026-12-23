@@ -618,9 +618,22 @@ expect_fail "an environment variable with no value" \
 #     FIRST error an operator following the OPEA quickstart hits, and
 #     every CI render that enables the tier passes a nodeHost — so a
 #     regression that inverted or deleted the condition shipped green.
+#     The case pins the OPEA surface (the agent tier off, the legacy
+#     family on so the backend renders): the AGENT tier needs the same
+#     endpoints and is covered by its own case below, and a case that
+#     rode the agent's path would stop covering the OPEA one.
 expect_fail "the external GPU mode without a node host" \
   "opea.gpu.mode=external requires opea.gpu.nodeHost" \
-  $(valid_flags_except 'gpu.nodeHost') --set opea.enabled=true
+  $(valid_flags_except 'gpu.nodeHost') --set opea.enabled=true \
+  --set agent.enabled=false --set opea.legacyQuery.enabled=true
+
+# 11b. The AGENT tier needs the same model endpoints (the LLM, the
+#      embedding, the reranking and the translation endpoints): with the
+#      tier on by default, a deployment that never configured the GPU
+#      block hits the refusal. The message names the missing knob.
+expect_fail "the agent tier without a GPU node host" \
+  "opea.gpu.mode=external requires opea.gpu.nodeHost" \
+  $(valid_flags_except 'gpu.nodeHost') --set agent.enabled=true
 
 # 12. The GPU mode is a two-value switch.
 expect_fail "an unknown opea.gpu.mode" \
@@ -1213,22 +1226,24 @@ expect_fail "the agent tier pinned below the two-replica floor" \
 
 # 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the
 #      run surface reads fail-closed (a run against a deployment missing
-#      one answers 503 naming it) plus AGENT_AUTHORIZED_GRAPHS (the probe
-#      leg's graph set) are REQUIRED once the tier is on - and the tier
-#      renders without them, so an operator discovers them from the 503
-#      instead of from the install. The render must refuse BY NAME before
-#      anything installs.
+#      one answers 503 naming it) are REQUIRED once the tier is on - and
+#      the tier renders without them, so an operator discovers them from
+#      the 503 instead of from the install. The render must refuse BY
+#      NAME before anything installs. The deployment's DECLARED CORPUS
+#      (AGENT_AUTHORIZED_GRAPHS) is not one of them: the chart derives
+#      it from the retriever's corpus graph, the way Compose derives it
+#      from ARANGO_GRAPH_NAME.
 #
 #      The knobs the operator sets under agent.server.env are the rows
-#      the guard must see: the case with TEN of eleven set proves the
+#      the guard must see: the case with NINE of ten set proves the
 #      guard reads the operator's rows and names ONLY the missing one.
 expect_fail "the agent tier without its mandatory knobs" \
-  "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
+  "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS." \
   $(valid_flags) --set agent.server.env=null
 
-expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
-  "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
-  $(valid_flags) --set agent.server.env.AGENT_AUTHORIZED_GRAPHS=""
+expect_fail "the agent tier with nine of its ten mandatory knobs names only the missing one" \
+  "mandatory agent knobs are not set (agent.server.env): AGENT_VERDICT_JUDGE_TIMEOUT_MS." \
+  $(valid_flags) --set agent.server.env.AGENT_VERDICT_JUDGE_TIMEOUT_MS=""
 
 #     The same render carries the test-pod half (#2393): agent.enabled
 #     mounts vllm-api-key through NON-optional secretKeyRefs while the

@@ -182,13 +182,24 @@
 {{- end -}}
 {{- /* The tier's mandatory knobs, enforced at render (issue #2348):
   the ten budget knobs the run surface reads fail-closed (a run against
-  a deployment missing one is answered 503 naming every missing knob) and
-  AGENT_AUTHORIZED_GRAPHS, the graph set the probe leg reads (the run
-  path carries the caller's authorized set per request). The template's
-  own rows render them EMPTY by design - the fail-closed contract leaves
-  the number to the operator - so an unset knob installs cleanly and the
-  operator discovers it from the 503. The render refuses instead, naming
-  every knob still missing after the operator's rows are applied. */ -}}
+  a deployment missing one is answered 503 naming every missing knob).
+  The template's own rows render them EMPTY - the enforcement path
+  invents no number - so the budget stays the deployment's own. The
+  chart's DEFAULT map ships a REFERENCE sizing (agent.server.env), the
+  way Compose ships one, so a deployment that installs the tier answers
+  without sizing its runs; the operator's map wins that row, and a
+  deployment that CLEARS the map is refused HERE, by name, instead of
+  discovering the missing knob from the 503.
+
+  The deployment's DECLARED CORPUS (AGENT_AUTHORIZED_GRAPHS, the
+  comma-separated graph set the probe leg reads) is NOT one of them: it
+  is DERIVED from the retriever's corpus graph - the same source as
+  ARANGO_GRAPH_NAME - so the declared corpus cannot name a graph the
+  deployment does not serve, and the operator's own row still wins (a
+  deployment that serves several graphs names them itself). Compose
+  derives it from ARANGO_GRAPH_NAME and the Ansible path from
+  arango_graph_name: the three surfaces agree on where the declared
+  corpus comes from, and none of them can drift from its own corpus. */ -}}
 {{- $mandatoryKnobs := list
     "AGENT_RUN_MAX_STEPS"
     "AGENT_RUN_MAX_MODEL_CALLS"
@@ -200,7 +211,6 @@
     "AGENT_TOOL_MAX_RESULTS"
     "AGENT_TOOL_MAX_RESULT_BYTES"
     "AGENT_VERDICT_JUDGE_TIMEOUT_MS"
-    "AGENT_AUTHORIZED_GRAPHS"
 -}}
 {{- $missingKnobs := list -}}
 {{- range $_ := $mandatoryKnobs -}}
@@ -209,7 +219,7 @@
 {{- end -}}
 {{- end -}}
 {{- if $missingKnobs -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it - and AGENT_AUTHORIZED_GRAPHS names the comma-separated graph(s) the probe leg may read. Set them before the install." (join ", " $missingKnobs)) -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. Set them before the install." (join ", " $missingKnobs)) -}}
 {{- end -}}
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
   the adapter is fail-closed (the query passes the pii-service, only the
@@ -395,9 +405,10 @@
 {{- /* The run-budget knobs — REQUIRED by the run surface and read
   fail-closed: a run request against a deployment that has not set one is
   answered 503 naming every missing knob (no numeric default exists in
-  the enforcement path). EMPTY by default, exactly as in Compose: an
-  unset budget must stop the run, and a numeric default here would pin
-  every deployment to a budget the operator never chose. */ -}}
+  the enforcement path). EMPTY in the template's own rows, exactly as in
+  Compose: the enforcement path invents no number. The chart's DEFAULT
+  map carries the reference sizing (agent.server.env), and the
+  operator's row wins it. */ -}}
 {{- $budgetEnv := list
     (dict "name" "AGENT_RUN_MAX_STEPS" "value" "")
     (dict "name" "AGENT_RUN_MAX_MODEL_CALLS" "value" "")
@@ -413,7 +424,7 @@
     (dict "name" "AGENT_RUN_SYSTEM_PROMPT" "value" "")
     (dict "name" "AGENT_TURNS_MAX_MESSAGES" "value" "")
     (dict "name" "AGENT_TURNS_MAX_CHARS" "value" "")
-    (dict "name" "AGENT_AUTHORIZED_GRAPHS" "value" "")
+    (dict "name" "AGENT_AUTHORIZED_GRAPHS" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
     (dict "name" "AGENT_AUTHORIZED_REPOS" "value" "")
     (dict "name" "AGENT_PROBE_BEARER" "value" "")
 -}}

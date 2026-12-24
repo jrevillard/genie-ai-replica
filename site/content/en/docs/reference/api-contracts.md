@@ -5,7 +5,7 @@ description: 'Every public endpoint with request/response shape, auth requiremen
 mode: reference
 persona: developer
 owner: docs-stewards
-last_reviewed: 2026-11-17
+last_reviewed: 2026-12-24
 aliases:
   - /docs/backend/api-contracts-backend/
 ---
@@ -913,8 +913,8 @@ the end. When enabled:
   event type is NOT emitted on this path.
 - If translation fails for a unit, the unit is sent in English (degraded
   path) and a warning is logged. The stream continues.
-- Default `STREAMING_TRANSLATION_ENABLED=0` (English-then-flip) for
-  back-compat.
+- Default `STREAMING_TRANSLATION_ENABLED=1` — the per-unit streaming path.
+  Set it to `0` for the English-then-flip path.
 
 The flag is checked in `routes/query-routes.js:208-213` and is a **string
 comparison** — only `'1'` or `'true'` enable it.

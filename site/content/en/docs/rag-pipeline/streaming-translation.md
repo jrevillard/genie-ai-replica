@@ -4,7 +4,7 @@ description: Translate the answer in the target language WHILE the English strea
 weight: 11
 mode: explanation
 audience: developer, deployer
-last_reviewed: 2026-10-22
+last_reviewed: 2026-12-24
 persona: developer
 owner: "docs-stewards"
 aliases:
@@ -14,9 +14,10 @@ aliases:
 > **For backend developers and deployers.** This page explains the
 > `STREAMING_TRANSLATION_ENABLED` toggle that fixes [issue #829](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/829):
 > when a user asks in Spanish, the chat must show Spanish text **as it
-> streams**, not an English stream that flips at the end. The flag is
-> off by default — turning it on requires the GPU translation service and
-> a recent enough deployment to support unit boundaries.
+> streams**, not an English stream that flips at the end. The flag is ON
+> by default — turning it OFF returns the English-then-flip path. (The
+> streaming path needs the GPU translation service and a recent enough
+> deployment to support unit boundaries.)
 
 ## The problem (issue #829)
 
@@ -120,7 +121,7 @@ the source) is passed through verbatim, so structure **between** units
 
 | Env var | Default | Effect |
 |---------|---------|--------|
-| `STREAMING_TRANSLATION_ENABLED` | `0` | Off by default. Set to `1` or `true` (case-insensitive) to enable unit-by-unit streaming translation. |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default: the answer is translated unit by unit as the English stream arrives. Set to `0` or `false` (case-insensitive) for the English-then-flip path. |
 | `TRANSLATION_BACKEND` | `auto` | Backend used for the translation calls (`cpu` workers or `gpu`). Ignored when a GPU API is configured — see below. |
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | The model that produces the translations. Must be in the GPU node's `model_store`. |
 

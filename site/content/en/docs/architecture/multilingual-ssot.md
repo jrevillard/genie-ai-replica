@@ -6,7 +6,7 @@ section: "architecture"
 mode: explanation
 audience: developer, deployer
 persona: developer
-last_reviewed: 2026-10-31
+last_reviewed: 2026-12-24
 owner: "docs-stewards"
 aliases:
   - /docs/architecture/translation-pipeline/
@@ -249,8 +249,9 @@ in one of two places, outside the RAG graph:
 - **Streaming (backend BFF).** With `STREAMING_TRANSLATION_ENABLED=1`, the
   backend buffers the English stream and translates complete units
   (sentence/paragraph boundaries) while the answer is being generated, with
-  markdown structure preserved by an AST-based translator. With the flag at
-  its default (`0`) the user still gets a translated answer: the backend
+  markdown structure preserved by an AST-based translator. The flag ships ON,
+  so the answer is translated unit by unit as the English stream arrives. Set
+  it to `0` and the user still gets a translated answer: the backend
   translates the complete English answer after the stream and emits it in a
   single `translation` frame — the English-then-flip behaviour, not an
   untranslated stream. Full behaviour, failure handling and

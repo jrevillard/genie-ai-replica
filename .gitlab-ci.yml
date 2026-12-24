@@ -7550,12 +7550,9 @@ chart:install:
       # `bash -e`, not a bare `bash`: a piped shell's exit status is that
       # of its LAST command, so a failed secret creation in the middle
       # (a name collision, an API error) would be swallowed and the step
-      # would stay green — while `helm install --wait` then lands the
-      # pods in CreateContainerConfigError on the non-optional
-      # secretKeyRef, failing with a message that names a pod rather than
-      # the missing Secret. The secrets created directly above this block
-      # fail the step the same way (the block's own `set -eo pipefail`);
-      # the piped ones must not be the softer path.
+      # would stay green. The secrets created directly above this block
+      # fail the step the same way (the enclosing block's `set -eo
+      # pipefail`); the piped ones must not be the softer path.
       python3 - <<'PY' | bash -e
       import yaml
       values = yaml.safe_load(open('charts/genieai-umbrella/values.yaml'))

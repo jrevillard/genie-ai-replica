@@ -219,10 +219,14 @@ model:
 Remote-GPU deployments set `VLLM_TRANSLATION_ENDPOINT` on both chatqna and
 the backend; both then reach the same model through one address.
 
-Without a configured GPU API, the **backend BFF** falls back to local CPU
-translation with an in-process `Xenova/nllb-200-distilled-600M` (forced by
-`TRANSLATION_BACKEND=cpu`, attempted by the `auto` default): a different
-model family, no vLLM involved. When a GPU API **is** configured
+Without a NAMED GPU API (`GPU_NODE_HOST` or an explicit translation
+endpoint), the **backend BFF** follows the `auto` default: it probes the
+in-cluster translation worker, and when that answers inside the readiness
+window the resolved backend is the GPU one pointed at that worker — vLLM
+involved. The in-process `Xenova/nllb-200-distilled-600M` is the outcome when
+`TRANSLATION_BACKEND=cpu` (which is what the chart derives when no translation
+endpoint is configured, and then no probe runs at all) or when the probe finds
+no answer: a different model family. When a GPU API **is** configured
 (`GPU_NODE_HOST` or a `VLLM_TRANSLATION_ENDPOINT` of its own), the backend
 always uses it — `TRANSLATION_BACKEND` is not consulted, so `cpu` does not
 downgrade a GPU deployment. ChatQnA has no CPU fallback: its translation

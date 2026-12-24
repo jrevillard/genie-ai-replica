@@ -19,7 +19,8 @@
  *    this branch and none of its values gets special treatment there.
  * 2. With no GPU API named, the CPU backend is a legitimate outcome and
  *    TRANSLATION_BACKEND decides between the two. `auto` (also what unset or
- *    empty means) is the one-shot probe: try the GPU, fall back to the CPU.
+ *    empty means) is the bounded probe: retry the GPU with backoff inside the
+ *    readiness window, then fall back to the CPU.
  * 3. Any other value is refused. The refusal is silent about which values
  *    are legal here; the caller owns the message it shows.
  */

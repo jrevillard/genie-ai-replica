@@ -606,7 +606,7 @@ dispatches to a pluggable backend chosen by `TRANSLATION_BACKEND`:
 |---|---|---|
 | `cpu` | Offline, sovereign — NLLB-200 (`Xenova/nllb-200-distilled-600M`) in-process | `services/translation/cpu-translate-backend.js` |
 | `gpu` | vLLM with the translation model (`VLLM_TRANSLATION_MODEL_ID`, default `google/gemma-3-4b-it`) | `services/translation/gpu-translate-backend.js` |
-| `auto` (default) | Try GPU, fall back to CPU on error | dispatcher |
+| `auto` (default) | Probe the GPU, retrying with backoff inside a bounded readiness window, then fall back to the CPU | dispatcher |
 
 The actual translation model is `VLLM_TRANSLATION_MODEL_ID` (e.g.
 `google/gemma-3-4b-it`, `google/translategemma-4b-it`, or

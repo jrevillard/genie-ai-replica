@@ -18,8 +18,7 @@ aliases:
 > by default — turning it OFF returns the English-then-flip path. On the
 > agentic path the per-unit relay needs a GPU-backed translator; the legacy
 > path is not gated on one — it uses whichever backend the deployment
-> resolved (the CPU model only when no GPU API is named AND the in-cluster
-> worker does not answer inside the readiness window).
+> resolved (" + CPU_RULE + ").
 
 ## The problem (issue #829)
 
@@ -206,8 +205,7 @@ English and the finished answer is translated at the end instead — by the
 GPU-only agentic leg, which skips with its recorded reason
 (`gpu_not_configured`) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The
 legacy path is not gated on a GPU-backed translator: it uses the
-request-resolved backend (the CPU model only when no GPU API is named AND
-the in-cluster worker does not answer inside the readiness window).
+request-resolved backend (" + CPU_RULE + ").
 
 The third condition is the safety net for English users — even if an
 operator accidentally turns the flag on, English responses are not

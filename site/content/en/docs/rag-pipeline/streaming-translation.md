@@ -121,7 +121,7 @@ the source) is passed through verbatim, so structure **between** units
 
 | Env var | Default | Effect |
 |---------|---------|--------|
-| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default: the answer is translated unit by unit as the English stream arrives. Set to `0` or `false` (case-insensitive) for the English-then-flip path. |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default (unset counts as `1`): the answer is translated unit by unit as the English stream arrives — on the agentic path the per-unit relay needs a GPU-backed translator. Set to `0` or `false` (case-insensitive) for the English-then-flip path: the finished answer is translated once the stream completes. |
 | `TRANSLATION_BACKEND` | `auto` | Backend used for the translation calls (`cpu` workers or `gpu`). Ignored when a GPU API is configured — see below. |
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | The model that produces the translations. Must be in the GPU node's `model_store`. |
 
@@ -162,28 +162,38 @@ readiness window is wall-clock: a probe that hangs for its full timeout
 consumes the window in one attempt and lands on CPU after a single probe —
 the one-shot behavior, never worse.
 
-The flag is **read on every request** at
-[`query-routes.js:208`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)
+The flag is **read on every request** by the shipped parse
+(`src/domain/translation/language-request.js`, `streamingTranslationEnabled()`)
 — no service restart needed. Restart only if you also change the
 underlying model or backend.
 
 ## When the feature activates
 
 The feature is **request-scoped**, not deployment-wide. It activates only
-when **all three** conditions are met
-([`query-routes.js:208-213`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)):
+when **all three** conditions are met (the flag and the language in
+`src/domain/translation/language-request.js`, the relay in
+`services/agent-frame-writer.js`):
 
 ```javascript
+// src/domain/translation/language-request.js — the shipped parse: UNSET = ENABLED
 const streamingTranslationEnabled = ['1', 'true'].includes(
-  (process.env.STREAMING_TRANSLATION_ENABLED || '').toLowerCase()
+  (process.env.STREAMING_TRANSLATION_ENABLED || '1').toLowerCase()
 );
 const targetLanguage = requestedTargetLanguage(queryData); // trimmed, lower-cased
-const useStreamingTranslation = streamingTranslationEnabled && targetLanguage && targetLanguage !== 'en';
 ```
 
-1. `STREAMING_TRANSLATION_ENABLED` is truthy (`1` or `true`).
+1. `STREAMING_TRANSLATION_ENABLED` is truthy (`1` or `true`) — **unset counts
+   as enabled**, and only an explicit `0`/`false` turns the per-unit path off.
 2. The request carries a non-empty `context.language`.
 3. `context.language` is not `en` (English).
+
+On the **agentic** path (the default answering path since #3127 Phase 1)
+the per-unit relay adds a fourth condition: the translator must be
+GPU-backed (`services/agent-frame-writer.js`). Without one the units stay
+English and the whole answer is translated at the end instead — by the
+GPU-only agentic leg, which skips with its recorded reason
+(`gpu_not_configured`) when no translation endpoint is configured. The
+legacy path keeps the CPU model.
 
 The third condition is the safety net for English users — even if an
 operator accidentally turns the flag on, English responses are not

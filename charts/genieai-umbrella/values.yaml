@@ -1683,8 +1683,11 @@ agent:
     # the allowance is the TURN's budget, so the run's own spend comes out
     # of it FIRST (services.backend.env.AGENT_TRANSLATION_MAX_TOKENS and
     # _MAX_CALLS — the allowance's own comment there states the rule).
-    # Raise a run cap and you must raise the allowance with it: an
-    # allowance below the run's own spend leaves the translation nothing
+    # Raise the run's TOKEN cap (AGENT_RUN_MAX_TOTAL_TOKENS) or its
+    # MODEL-call cap (AGENT_RUN_MAX_MODEL_CALLS) and you must raise the
+    # allowance with it: those two are what the allowance is charged for (the
+    # run's tokens and its charged calls — the tool and step caps are not).
+    # An allowance below the run's own spend leaves the translation nothing
     # to spend and the answer stays English. The rule and its arithmetic
     # (the run's charged calls are counted twice — #3158):
     # docs/agent-budget-deadline-pairs.md.

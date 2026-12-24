@@ -189,10 +189,10 @@ Everything else requires a valid Keycloak JWT.
 | `TOKEN_EXPIRED`        | 401    | `keycloak-auth-middleware.js:150`                                                                                                                                          |
 | `PROVISIONING_FAILED`  | 500    | `keycloak-auth-middleware.js:106`                                                                                                                                          |
 | `INTERNAL_ERROR`       | 500    | `keycloak-auth-middleware.js:165`                                                                                                                                          |
-| `STREAMING_DISABLED`   | 501    | `query-routes.js:412`                                                                                                                                                      |
-| `STREAM_ERROR`         | varies | `query-routes.js:814` (generic upstream stream failure)                                                                                                                    |
+| `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:423`                                                                                                                                                      |
+| `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:847` (generic upstream stream failure)                                                                                                                    |
 | `CITY_NOT_FOUND`       | 503    | `services/weather-service.js:199` (no city within lookup radius)                                                                                                           |
-| `CHATQNA_UNAVAILABLE`  | 504    | `query-routes.js:807` (ChatQnA timeout / aborted)                                                                                                                          |
+| `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:840` (ChatQnA timeout / aborted)                                                                                                                          |
 | `Not Found`            | 404    | Sensitive-path blocker (`index.js:566`), 404 fallback (`index.js:822`)                                                                                                     |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
@@ -318,7 +318,7 @@ code change.
 
 ### 3. Query routes (`/api/queries`, `/api/query`)
 
-**Route file**: `routes/query-routes.js` **Mount**: `/api/queries` (Kong
+**Route file**: `src/host/http/routers/query-routes.js` **Mount**: `/api/queries` (Kong
 `query-route`), `/api/queries/stream` (Kong `query-stream-route`).
 **`/api/query` is a legacy alias** — both mount points load the same
 router; clients should use `/api/queries`. **Auth required**: **Yes** on
@@ -913,11 +913,16 @@ the end. When enabled:
   event type is NOT emitted on this path.
 - If translation fails for a unit, the unit is sent in English (degraded
   path) and a warning is logged. The stream continues.
-- Default `STREAMING_TRANSLATION_ENABLED=1` — the per-unit streaming path.
-  Set it to `0` for the English-then-flip path.
+- Default `STREAMING_TRANSLATION_ENABLED=1` — the per-unit streaming path
+  (on the agentic path the per-unit relay needs a GPU-backed translator;
+  without one the finished answer is translated once the stream completes).
+  Set it to `0` for the English-then-flip path — the finished answer is
+  translated once the stream completes.
 
-The flag is checked in `routes/query-routes.js:208-213` and is a **string
-comparison** — only `'1'` or `'true'` enable it.
+The flag is read by `src/domain/translation/language-request.js`
+(`streamingTranslationEnabled()`) and is a **string comparison**: unset
+counts as **enabled** (the parse falls back to `'1'`), and only an explicit
+`'0'` or `'false'` turns the per-unit path off.
 
 ### Environment control
 

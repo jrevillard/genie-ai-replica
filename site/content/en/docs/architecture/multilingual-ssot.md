@@ -250,8 +250,12 @@ in one of two places, outside the RAG graph:
   backend buffers the English stream and translates complete units
   (sentence/paragraph boundaries) while the answer is being generated, with
   markdown structure preserved by an AST-based translator. The flag ships ON,
-  so the answer is translated unit by unit as the English stream arrives. Set
-  it to `0` and the user still gets a translated answer: the backend
+  so on a deployment with a GPU-backed translator the answer is translated
+  unit by unit as the English stream arrives. Without one (the agentic
+  path's per-unit relay needs one) the units stay English and the finished
+  answer is translated at the end by the GPU-only agentic leg — which skips
+  with `gpu_not_configured` when no translation endpoint is configured. Set
+  the flag to `0` and the user still gets a translated answer: the backend
   translates the complete English answer after the stream and emits it in a
   single `translation` frame — the English-then-flip behaviour, not an
   untranslated stream. Full behaviour, failure handling and

@@ -984,9 +984,11 @@ services:
       # it bounds both the service-level race and the CPU backend's per-call wait.
       - TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS:-3600000}
       # Stream the target-language translation during chat (#829): stream the UI
-      # language while generating instead of English-only (the frontend never
-      # translates chat answers client-side, so with this off non-English UIs
-      # get English answers). Set 0 to disable.
+      # language while generating instead of translating the finished answer
+      # (the frontend never translates chat answers client-side, so 0 is
+      # English-then-flip, not an English answer). On the agentic path the
+      # per-unit translation needs a GPU-backed translator and the
+      # post-stream leg is GPU-only. Set 0 to disable the per-unit path.
       - STREAMING_TRANSLATION_ENABLED=${STREAMING_TRANSLATION_ENABLED:-1}
       # Agentic translation-leg allowances — REQUIRED on the
       # agentic path, read fail-closed by the BFF: a missing or unusable knob

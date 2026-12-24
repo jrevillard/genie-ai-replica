@@ -1327,18 +1327,48 @@ gemnasium-python-dependency_scanning:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+# PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
+# "PIP_REQUIREMENTS_FILE should not have a directory component. Only the
+# filename is considered." and then resolves that filename against the
+# project tree, taking the FIRST match. With three locks named
+# requirements-slim.txt, that match was always the dataprep's -- so the
+# retriever and reranker locks were NEVER scanned (verified in the job
+# traces of pipeline 3240941095: all three jobs reported "Detected
+# supported dependency files in 'genie-ai-overlay/dataprep'", and the
+# census holds 173 dependency entities on the dataprep lock and 0 on the
+# other two). Each job therefore runs the analyzer FROM its own lock's
+# directory, so the filename resolves there.
+.gemnasium-per-lock-base:
+  extends: gemnasium-python-dependency_scanning
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+  variables:
+    # The lock's directory, relative to the project root.
+    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/dataprep"
+  before_script:
+    - cd "$CI_PROJECT_DIR/$GEMNASIUM_LOCK_DIR"
+  after_script:
+    # The analyzer writes its report where it runs, but the security-report
+    # upload looks for gl-dependency-scanning-report.json at the PROJECT
+    # ROOT. Put it back there (a no-op when the analyzer already wrote it
+    # there). The SBOM upload globs **/gl-sbom-*.cdx.json, so the SBOM
+    # itself needs no move.
+    - cd "$CI_PROJECT_DIR" && mv -f "$GEMNASIUM_LOCK_DIR/gl-dependency-scanning-report.json" ./ 2>/dev/null || true
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
+    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/dataprep"
 gemnasium-python-retriever-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
+    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/retriever"
 gemnasium-python-reranker-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
+    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/reranker"
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
@@ -2128,7 +2158,10 @@ contract:dataprep-arango-slim:
     # the fat image's contract lane runs them. What runs here is everything
     # else the dataprep's runtime chain is made of: the HTTP budgets, the
     # wire latency and the budget table.
-    CONTRACT_TEST_PATTERN: "test_contract_http_budget.py test_contract_nfrp_budgets.py::test_wire_latency_within_budget test_contract_nfrp_budgets.py::test_budget_table_present"
+    # The bs4 + soupsieve pairing test rides here: the slim image is the one
+    # that installs the CVE-fixed soupsieve, and the fat lane's image carries
+    # the older pair (the ingest smoke itself cannot run here -- no docling).
+    CONTRACT_TEST_PATTERN: "test_contract_http_budget.py test_contract_nfrp_budgets.py::test_wire_latency_within_budget test_contract_nfrp_budgets.py::test_budget_table_present test_contract_ingest.py::test_html_selector_stack_extracts_text"
     # The dataprep module builds its local docling converter only when
     # DOCLING_ENDPOINT is empty — and the slim image has no docling to build
     # it with, so the container needs the variable set (it is never dialled

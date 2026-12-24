@@ -1344,19 +1344,14 @@ export default {
   align-items: center;
   gap: var(--space-xs);
 }
-/* #3162 — the META row wraps, the name row does not. The lifecycle chip is
-   nowrap (ds-pill) and each lane is a fifth of the board, so in a narrow
-   lane the chip was pushed PAST the card's content box: measured, it
-   overflowed the card by 32px at a 1024px viewport while 1280/1440 stayed
-   clean, and the document itself never overflowed (the lanes container
-   scrolls horizontally). The chip now wraps to the next line — the name row
-   keeps its single truncating line, so a card's height does not change for
-   the cards the defect never touched. */
+/* #3162 — the META row wraps, the name row does not: the chip is nowrap
+   (ds-pill) and would otherwise be pushed past the card's content box. */
 .okf-dashboard__card-row--meta {
   flex-wrap: wrap;
 }
 .okf-dashboard__redrain-text {
-  min-width: 0;
+  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
+     and restated here because the truncation depends on it */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -71,7 +71,8 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
   it('the chip label truncates with an ellipsis instead of a mid-glyph clip', () => {
     const label = rule('.okf-dashboard__redrain-text');
     expect(label).not.toBeNull();
-    expect(label).toMatch(/min-width:\s*0\s*;/);
+    // min-width: 0 is implied — the label is a flex item with
+    // overflow: hidden, so its automatic minimum size is already zero.
     expect(label).toMatch(/overflow:\s*hidden\s*;/);
     expect(label).toMatch(/text-overflow:\s*ellipsis\s*;/);
     expect(label).toMatch(/white-space:\s*nowrap\s*;/);

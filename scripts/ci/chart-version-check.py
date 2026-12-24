@@ -71,12 +71,19 @@ more shapes escaped it, and both are judged here:
     number the RELEASE LINE already spent — a branch that merged main
     in after main bumped takes main's number with it, and the change's
     own content rides on that number (#3151). The states that LAND in
-    the release line are therefore compared with the change's end
-    state: a number both carry, over different chart content, is a
-    FAILURE — the change needs its own bump. A merge request lands as
-    ONE tree (squashed), so its own intermediate trees never reach the
-    line and do not spend a number; a push to the release branch lands
-    every commit it carries, and two of them sharing a number fail.
+    the release line are therefore compared with the states the line
+    already holds: a number both carry, over different chart content,
+    is a FAILURE — the change needs its own bump. A merge request lands
+    as ONE tree (squashed), so its own intermediate trees never reach
+    the line and do not spend a number; a push to the release branch
+    lands every commit it carries, and two of them sharing a number
+    fail. The release line is the one the change is RELEASED on: the
+    target branch for a merge request, the pushed branch for a push. A
+    feature branch is released on its PARENT, and no ref names that
+    parent (a branch's parent may be any branch — the PRD line, a
+    release line — and the default branch is not it), so that path
+    judges the span alone and the merge-request path judges the
+    landing.
   * THE TREES, NOT THE COMMITS. The span's chart-commit listing is an
     index, not the judgment: a merge commit carries no chart commit of
     its own, so a chart edit riding only inside a merge's conflict
@@ -154,6 +161,14 @@ UNREADABLE = object()
 # never made, and the pair can be bumped on the other side of the
 # history, which launders an unbumped change here into a green pipeline.
 OUT_OF_REACH = object()
+
+# The feature-branch path's answer to "which line is this change released
+# on": NONE of the ones this checkout names. A feature branch lands on its
+# PARENT, and the pipeline names no parent — the fork-point scan finds the
+# parent's FORK POINT but not the parent itself (a branch's parent may be
+# any branch, not the default one). The merge-request path judges that
+# landing, against the target branch it names.
+NO_RELEASE_LINE = object()
 
 
 def git(*args):
@@ -724,11 +739,14 @@ def release_states(line, chart):
     if rc != 0:
         return None
     chain = [sha for sha in out.split("\n") if sha]
-    # --full-history: history simplification prunes a merge commit whose
-    # tree matches one parent's for the path, and such a merge can still
-    # carry a version the chain never saw move.
+    # --first-parent: the path filter's history simplification follows
+    # ONE parent of a merge, and a merge that carries the version the
+    # other side brought (the merge's own resolution) is pruned with it
+    # — the version then never moves in the walk, and the state reads
+    # the version it inherited. The line's own chain is the first-parent
+    # chain, so the log is walked the same way.
     rc, out = git(
-        "log", "--full-history", "--first-parent", "--format=%H", line,
+        "log", "--first-parent", "--format=%H", line,
         "--", f"{chart}/Chart.yaml",
     )
     if rc != 0:
@@ -737,9 +755,9 @@ def release_states(line, chart):
     for sha in out.split("\n"):
         if not sha:
             continue
-        version = chart_version(sha, chart)
-        if version is not None:
-            setters[sha] = version
+        # A state whose chart is GONE carries no version: it spends no
+        # number, and the states after it start from nothing.
+        setters[sha] = chart_version(sha, chart)
     states = []
     version = None
     for sha in reversed(chain):
@@ -769,8 +787,14 @@ def spent_number(states, new_states, chart):
     trees names neither. `new_states` are the states this change lands
     (the states the release line will hold once it does); the line's
     other states are the ones a landed state must not collide with.
-    Returns (first, second, version, changed paths) for the first
+    A state that carries NO version (the chart does not exist there)
+    spends no number and is never compared.
+
+    Returns (first, second, version, changed paths, case) for the first
     collision, or None when the landed states spend every number once.
+    The case is "landed" when the collision is between two states this
+    change lands (two commits of one push) and "existing" when it is
+    between a landed state and one the line already held.
     """
     if states is None:
         return None
@@ -778,21 +802,25 @@ def spent_number(states, new_states, chart):
     existing = [(sha, version) for sha, version in states if sha not in landed]
     # A landed state against the states the line already holds.
     for sha, version in new_states:
+        if version is None:
+            continue
         for other, other_version in existing:
-            if other_version != version:
+            if other_version is None or other_version != version:
                 continue
             changed = content_differs(other, sha, chart)
             if changed:
-                return other, sha, version, changed
+                return other, sha, version, changed, "existing"
     # Two landed states against each other: a push lands every commit it
     # carries, and two of them sharing a number spend it twice.
     for index, (sha, version) in enumerate(new_states):
+        if version is None:
+            continue
         for other, other_version in new_states[index + 1:]:
-            if other_version != version:
+            if other_version is None or other_version != version:
                 continue
             changed = content_differs(sha, other, chart)
             if changed:
-                return sha, other, version, changed
+                return sha, other, version, changed, "landed"
     return None
 
 
@@ -1010,14 +1038,14 @@ def chart_commits():
             # comparing them would judge a pair this change never
             # touched. The TREES still decide (#3152).
             commits = log.split("\n") if log else None
-            # A feature branch lands as ONE tree (the squash): only its
-            # end state spends a version number, and the states it
-            # compares against are the DEFAULT branch's — the line the
-            # branch is released on.
-            return (
-                base, resolved("HEAD"), commits,
-                default_branch_tip(), [resolved("HEAD")],
-            )
+            # A feature branch lands on its PARENT, and no ref here names
+            # that parent: the default branch is not it (a branch off the
+            # PRD line or a release line is released on ITS own line, and
+            # comparing against main would fail legitimate bumps on
+            # those lines — the same number, a different line). The
+            # merge-request path judges that landing, against the target
+            # branch it names.
+            return base, resolved("HEAD"), commits, NO_RELEASE_LINE, []
     # No fork point either (a shallow checkout without remote refs) —
     # or HEAD is already the tip of every remote branch it descends
     # from (the push to the default branch itself, or a fully-merged
@@ -1190,8 +1218,22 @@ def main():
     # compared with the states this change lands: a number both carry,
     # over a different chart content, is a failure — the change needs its
     # own bump, not the one the line spent.
-    states = release_states(release_line, chart) if release_line else None
-    if states is None and release_line:
+    if release_line is NO_RELEASE_LINE:
+        # The feature-branch path: the change lands on a parent no ref
+        # here names. The merge-request path judges that landing.
+        print(f"the chart's version moved {old} -> {new} with its content")
+        return 0
+    if release_line is None:
+        print(
+            "warning: the release line is not carried by this checkout — the "
+            "chart's version was NOT compared with the versions the release "
+            "line already spends.",
+            file=sys.stderr,
+        )
+        print(f"the chart's version moved {old} -> {new} with its content")
+        return 0
+    states = release_states(release_line, chart)
+    if states is None:
         print(
             "FAIL: the release line's chart history could not be read — the "
             "gate checked nothing.\n"
@@ -1203,6 +1245,16 @@ def main():
             "number that names two trees of the chart."
         )
         return 1
+    if states and is_shallow_root(states[0][0]):
+        # The line's history is cut: the states below the cut were not
+        # read, so the comparison covers the states the fetch reached and
+        # no more. Say so — the verdict is a verdict on what was read.
+        print(
+            "warning: the release line's history is cut at "
+            f"{states[0][0][:8]} — the version comparison covers the states "
+            "the fetch reached, and no state below that cut was read.",
+            file=sys.stderr,
+        )
     landed = []
     for sha in landed_shas:
         version = next(
@@ -1213,7 +1265,20 @@ def main():
         landed.append((sha, version))
     reuse = spent_number(states, landed, chart)
     if reuse:
-        first, second, spent, changed = reuse
+        first, second, spent, changed, case = reuse
+        if case == "landed":
+            print(
+                f"FAIL: two states of this change carry the chart's version "
+                f"{spent!r} with a different chart content.\n"
+                f"  {first[:8]} and {second[:8]} both carry it:\n"
+                + "".join(f"    {name}\n" for name in changed)
+                + "  One version number must name one tree of the chart: the "
+                "deploy repo names the release it installs, and a number "
+                "that names two trees names neither.\n"
+                "  The commit that moved the content must move the version "
+                "with it."
+            )
+            return 1
         print(
             f"FAIL: the chart's version {spent!r} already names another chart "
             f"state.\n"

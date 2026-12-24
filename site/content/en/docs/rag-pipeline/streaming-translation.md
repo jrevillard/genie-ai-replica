@@ -15,9 +15,9 @@ aliases:
 > `STREAMING_TRANSLATION_ENABLED` toggle that fixes [issue #829](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/829):
 > when a user asks in Spanish, the chat must show Spanish text **as it
 > streams**, not an English stream that flips at the end. The flag is ON
-> by default — turning it OFF returns the English-then-flip path. (The
-> streaming path needs the GPU translation service and a recent enough
-> deployment to support unit boundaries.)
+> by default — turning it OFF returns the English-then-flip path. On the
+> agentic path the per-unit relay needs a GPU-backed translator; the legacy
+> path runs the CPU model.
 
 ## The problem (issue #829)
 
@@ -114,14 +114,14 @@ the source) is passed through verbatim, so structure **between** units
 > If you want to debug the structural fidelity on a live deployment, set
 > `LOG_LEVEL=debug` on the backend — every unit emits
 > `[STREAM-TRANSLATE] IN=… sep=… OUT_head=… OUT_tail=…` at debug level
-> (see `query-routes.js:243`). Production logs at `LOG_LEVEL=info` are
+> (see `services/translation/stream-unit-relay.js:117`). Production logs at `LOG_LEVEL=info` are
 > silent.
 
 ## Configuration
 
 | Env var | Default | Effect |
 |---------|---------|--------|
-| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default (unset counts as `1`): the answer is translated unit by unit as the English stream arrives — on the agentic path the per-unit relay needs a GPU-backed translator. Set to `0` or `false` (case-insensitive) for the English-then-flip path: the finished answer is translated once the stream completes. |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default (unset counts as `1`): the answer is translated unit by unit as the English stream arrives — on the agentic path the per-unit relay needs a GPU-backed translator. Set to `0` or `false` (case-insensitive) for the English-then-flip path: the per-unit relay is off and the finished answer is translated at the end of the stream instead — on the legacy path by the CPU-capable core, on the agentic path by the GPU-only leg, which is skipped (and the answer stays in English) when no translation endpoint is configured. |
 | `TRANSLATION_BACKEND` | `auto` | Backend used for the translation calls (`cpu` workers or `gpu`). Ignored when a GPU API is configured — see below. |
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | The model that produces the translations. Must be in the GPU node's `model_store`. |
 
@@ -180,24 +180,27 @@ const streamingTranslationEnabled = ['1', 'true'].includes(
   (process.env.STREAMING_TRANSLATION_ENABLED || '1').toLowerCase()
 );
 const targetLanguage = requestedTargetLanguage(queryData); // trimmed, lower-cased
+// wantsTranslation(language): a non-empty language that is neither 'en' nor 'auto'
+const translationWanted = wantsTranslation(targetLanguage);
 ```
 
 1. `STREAMING_TRANSLATION_ENABLED` is truthy (`1` or `true`) — **unset counts
    as enabled**, and only an explicit `0`/`false` turns the per-unit path off.
 2. The request carries a non-empty `context.language`.
-3. `context.language` is not `en` (English).
+3. That language is neither `en` (English) nor `auto` (the placeholder an
+   unset client language arrives as).
 
 On the **agentic** path (the default answering path since #3127 Phase 1)
 the per-unit relay adds a fourth condition: the translator must be
 GPU-backed (`services/agent-frame-writer.js`). Without one the units stay
-English and the whole answer is translated at the end instead — by the
+English and the finished answer is translated at the end instead — by the
 GPU-only agentic leg, which skips with its recorded reason
 (`gpu_not_configured`) when no translation endpoint is configured. The
 legacy path keeps the CPU model.
 
 The third condition is the safety net for English users — even if an
 operator accidentally turns the flag on, English responses are not
-double-processed.
+double-processed, and an `auto` language is not translated at all.
 
 The requested language is normalized in one place
 (`src/domain/translation/language-request.js`) and then checked against

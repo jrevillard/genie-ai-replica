@@ -108,7 +108,7 @@ source first** (the file in the repo), then regenerate.
 | `VUE_APP_API_URL` | `/api` | frontend | Frontend API base |
 | `VUE_APP_AVAILABLE_LOCALES` | _(unset = all)_ | frontend | Comma-separated codes (e.g. `en,es`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `KEYCLOAK_SUPPORTED_LOCALES` | _(curated default)_ | keycloak | JSON array (e.g. `["en","es"]`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
-| `STREAMING_TRANSLATION_ENABLED` | `1` | backend, agent-service | `1`/`0` (unset counts as `1`); stream the target-language translation during generation instead of translating the finished answer. The frontend never translates chat answers client-side, so with `0` the finished answer is translated once the stream completes (English-then-flip) — not left in English. On the agentic path the per-unit relay needs a GPU-backed translator, and the post-stream leg is GPU-only (it skips with `gpu_not_configured` when no translation endpoint is configured). |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | backend, agent-service | `1`/`0` (unset counts as `1`); stream the target-language translation during generation instead of translating the finished answer at the end of the stream. The frontend never translates chat answers client-side. On the agentic path the per-unit relay needs a GPU-backed translator, and the end-of-stream translation is GPU-only: with no translation endpoint configured it is skipped and the answer stays in English. |
 | `KC_GRAFANA_CLIENT_ID` | `grafana` | keycloak, grafana | OIDC client ID for Grafana SSO |
 | `KC_GRAFANA_CLIENT_SECRET` | _(required when observability enabled)_ | keycloak, grafana | OIDC client secret |
 

@@ -23,7 +23,7 @@ The chat surface is the GENIE.AI mobile app's main user-facing feature. This doc
 
 ## 1. Endpoints
 
-The chat uses two endpoints on the backend. Both are mounted in `components/gov-chat-backend/routes/query-routes.js`:
+The chat uses two endpoints on the backend. Both are mounted in `components/gov-chat-backend/src/host/http/routers/query-routes.js`:
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|

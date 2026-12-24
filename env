@@ -850,10 +850,11 @@ HUGGING_FACE_HUB_TOKEN=
 
 # Stream the target-language translation during chat streaming (issue #829).
 # 1 (default) = stream-translate complete sentence/paragraph units as they
-# arrive; 0 = translate the finished answer instead (the frontend never
-# translates chat answers client-side, so 0 is English-then-flip, not an
-# English answer). On the agentic path the per-unit translation needs a
-# GPU-backed translator and the post-stream leg is GPU-only.
+# arrive; 0 = translate the finished answer at the end of the stream instead
+# (the frontend never translates chat answers client-side). On the agentic
+# path the per-unit translation needs a GPU-backed translator, and the
+# end-of-stream translation is GPU-only: with no translation endpoint
+# configured it is skipped and the answer stays in English.
 # STREAMING_TRANSLATION_ENABLED=1
 
 # Multi-turn vector-space blending (issue #833). Blends the query embedding

@@ -916,11 +916,14 @@ services:
       endpoint: ""
       modelId: ""
       # Stream the target-language chat translation during generation
-      # (issue #829) instead of an English-only stream. The frontend
-      # translates only the right-sidebar content client-side; chat
-      # answers are translated exclusively by this backend flag, so
-      # with it off the streamed answer stays English for non-English
-      # UI languages. Defaults ON.
+      # (issue #829) instead of translating the finished answer at the end
+      # of the stream. The frontend translates only the right-sidebar
+      # content client-side; chat answers are translated exclusively by
+      # this backend flag. With it off the per-unit relay is off and the
+      # finished answer is translated at the end instead — on the legacy
+      # path by the CPU-capable core, on the agentic path by the GPU-only
+      # leg, which is skipped (and the answer stays in English) when no
+      # translation endpoint is configured. Defaults ON.
       streamingEnabled: true
       # Which backend translates the answer.
       #

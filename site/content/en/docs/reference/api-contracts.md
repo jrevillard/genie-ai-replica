@@ -236,7 +236,7 @@ catch-all if the cluster must not answer dotfile paths at all.
 
 ### 1. Authentication routes (`/api/auth`)
 
-**Route file**: `routes/auth-routes.js` **Mount**: `/api/auth` (Kong named
+**Route file**: `src/host/http/routers/auth-routes.js` **Mount**: `/api/auth` (Kong named
 route, `auth-route`) **Auth required**: **Yes** — every endpoint under
 `/api/auth` requires a valid Keycloak JWT. The `/api/auth/callback` paths
 bypass this check.
@@ -264,7 +264,7 @@ only exposes the application-level logout.
 
 ### 2. User profile routes (`/api/me`)
 
-**Route file**: `routes/user-routes.js` **Mount**: `/api/me` (Kong
+**Route file**: `src/host/http/routers/user-routes.js` **Mount**: `/api/me` (Kong
 `user-route`) **Auth required**: **Yes** on every endpoint.
 
 | Method | Path          | Auth | Description                                                   |
@@ -464,7 +464,7 @@ The optional body may carry `responseType` and `confidenceScore` overrides.
 
 ### 4. Chat history routes (`/api/chat`)
 
-**Route file**: `routes/chat-history-routes.js` **Mount**: `/api/chat`
+**Route file**: `src/host/http/routers/chat-history-routes.js` **Mount**: `/api/chat`
 (Kong `chat-history-route`) — note that the router is also mounted at
 `/api/chat-history` in `index.js:476` but **Kong only exposes `/api/chat`**
 (`kong_config.json:376`). `/api/chat-history` is reachable only via the
@@ -536,7 +536,7 @@ survive a folder-recreate). See [Deletion semantics](#deletion-semantics).
 
 ### 5. Analytics routes (`/api/analytics`)
 
-**Route file**: `routes/analytics-routes.js` **Mount**: `/api/analytics`
+**Route file**: `src/host/http/routers/analytics-routes.js` **Mount**: `/api/analytics`
 (Kong `analytics-route`) **Auth required**: **Yes** on every endpoint.
 
 | Method | Path                      | Auth | Description                     |
@@ -564,7 +564,7 @@ pagination as `/api/queries` (default `limit=20`, max 100).
 
 ### 6. Admin routes (`/api/admin`)
 
-**Route file**: `routes/admin-routes.js` **Mount**: `/api/admin` (Kong
+**Route file**: `src/host/http/routers/admin-routes.js` **Mount**: `/api/admin` (Kong
 `admin-route`) **Auth required**: **Yes + realm role `admin`**
 (lowercase). The router-level `requireAdmin` is applied at
 `admin-routes.js:44-45`.
@@ -611,7 +611,7 @@ backward-compat with older scripts.
 
 ### 7. Service category routes (`/api/service-categories`)
 
-**Route file**: `routes/service-category-routes.js` **Mount**:
+**Route file**: `src/host/http/routers/service-category-routes.js` **Mount**:
 `/api/service-categories` (Kong `service-category-route`) **Auth
 required**: **Yes** on every endpoint.
 
@@ -638,7 +638,7 @@ and in [ArangoDB collections](/docs/reference/arangodb-collections/).
 
 ### 8. Service routes (`/api/services`) — DEPRECATED, redirects
 
-**Route file**: `routes/service-routes.js` **Mount**: `/api/services`
+**Route file**: `src/host/http/routers/service-routes.js` **Mount**: `/api/services`
 (Kong `service-route`) **Auth required**: **Yes**.
 
 Deprecated since the duplicate-prefix consolidation (#442): these three
@@ -656,7 +656,7 @@ clients MUST call the canonical `/api/service-categories` paths.
 
 ### 9. Translation routes (`/api/translate`)
 
-**Route file**: `routes/translation-routes.js` **Mount**: `/api/translate`
+**Route file**: `src/host/http/routers/translation-routes.js` **Mount**: `/api/translate`
 (catch-all `/api` route only — no dedicated Kong route). **Auth
 required**: **Yes**.
 
@@ -718,7 +718,7 @@ arrive (issue #829). See [SSE Streaming Protocol](#sse-streaming-protocol).
 
 ### 10. Weather routes (`/api/weather`)
 
-**Route file**: `routes/weather-routes.js` **Mount**: `/api/weather`
+**Route file**: `src/host/http/routers/weather-routes.js` **Mount**: `/api/weather`
 (catch-all `/api` route). **Auth required**: **Yes**.
 
 | Method | Path | Auth | Description        |
@@ -739,7 +739,7 @@ city within the lookup radius.
 
 ### 11. Database operations routes (`/api/database`)
 
-**Route file**: `routes/database-operations-routes.js` **Mount**:
+**Route file**: `src/host/http/routers/database-operations-routes.js` **Mount**:
 `/api/database` (Kong `database-operations-route`) **Auth required**:
 **Yes — authenticated users only, not admin-restricted** (verified at
 `database-operations-routes.js:8`: only `authenticate`, no
@@ -914,10 +914,12 @@ the end. When enabled:
 - If translation fails for a unit, the unit is sent in English (degraded
   path) and a warning is logged. The stream continues.
 - Default `STREAMING_TRANSLATION_ENABLED=1` — the per-unit streaming path
-  (on the agentic path the per-unit relay needs a GPU-backed translator;
-  without one the finished answer is translated once the stream completes).
-  Set it to `0` for the English-then-flip path — the finished answer is
-  translated once the stream completes.
+  (on the agentic path the per-unit relay needs a GPU-backed translator).
+  Set it to `0` for the English-then-flip path: the per-unit relay is off
+  and the finished answer is translated at the end of the stream instead —
+  on the legacy path by the CPU-capable core, on the agentic path by the
+  GPU-only leg, which is skipped (and the answer stays in English) when no
+  translation endpoint is configured.
 
 The flag is read by `src/domain/translation/language-request.js`
 (`streamingTranslationEnabled()`) and is a **string comparison**: unset

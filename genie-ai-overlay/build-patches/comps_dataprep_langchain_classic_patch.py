@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.comps_dataprep_langchain_classic_patch | disposition: still-needed | reason: the dataprep lock moved to the langchain 1.x line (#3170, wave W-A222), which split the legacy chain/splitter modules out of the `langchain` package into langchain-classic / langchain-text-splitters — upstream comps v1.5 still imports them from the pre-split paths (`from langchain import LLMChain, PromptTemplate` at utils.py:39, `from langchain.text_splitter import RecursiveCharacterTextSplitter` at utils.py and integrations/arangodb.py), and the repo imports both modules at boot (`from comps.dataprep.src.utils import document_loader`, `from comps.dataprep.src.integrations.arangodb import OpeaArangoDataprep`), so the vendored imports would ImportError at service start; the patcher rewrites the three sites onto the 1.x import paths at image build time | test: tests/test_comps_dataprep_langchain_classic_patch.py  # noqa: E501
+# OVERRIDE build-patches.comps_dataprep_langchain_classic_patch | disposition: still-needed | reason: the dataprep SLIM lock moved to the langchain 1.x line (#3170, wave W-A222), which split the legacy chain/splitter modules out of the `langchain` package into langchain-classic / langchain-text-splitters — upstream comps v1.5 still imports them from the pre-split paths (`from langchain import LLMChain, PromptTemplate` at utils.py:39, `from langchain.text_splitter import RecursiveCharacterTextSplitter` at utils.py and integrations/arangodb.py), and the repo imports both modules at boot (`from comps.dataprep.src.utils import document_loader`, `from comps.dataprep.src.integrations.arangodb import OpeaArangoDataprep`), so the vendored imports would ImportError at service start on the 1.x locks; the patcher rewrites the three sites onto the 1.x import paths at image build time, gated on langchain 1.x presence (probed via langchain_classic) so it skips itself on the fat lock, which keeps 0.3.x until #3155 | test: tests/test_comps_dataprep_langchain_classic_patch.py  # noqa: E501
 
 """comps_dataprep_langchain_classic_patch.py — rewrite the vendored comps
 langchain legacy imports onto the langchain 1.x paths.
@@ -59,10 +59,21 @@ THREE OUTCOMES, NEVER A SILENT NO-OP
 3. anything else   -> ``SystemExit`` so the IMAGE BUILD FAILS LOUDLY
    rather than shipping an image that ImportErrors at boot (same
    contract as the sibling comps patchers). The post-patch sweep also
-   aborts if ANY other ``from langchain ...`` legacy import survives —
-   one the table does not know about would crash the boot the same way.
+   aborts if ANY other ``from langchain ...`` / ``import langchain.x``
+   legacy import survives in the two patched files — one the table does
+   not know about would crash the boot the same way.
+
+VARIANT GATE. The patch runs ONLY where the langchain 1.x line is
+actually installed — probed via ``langchain_classic`` (the distribution
+the rewrite targets, present in the slim lock, absent from the fat lock
+until #3155). Where it is absent AND the bare ``langchain`` package is
+present, the vendored legacy imports are still valid on the installed
+0.3.x line and the patcher skips itself with a printed reason (never
+silently). Where NEITHER is importable, nothing can satisfy the vendored
+imports and the build fails loudly.
 """
 
+import importlib.util
 import re
 from pathlib import Path
 
@@ -93,9 +104,14 @@ SITES: dict[Path, list[tuple[str, str]]] = {
 }
 
 # A `from langchain import x` / `from langchain.<sub> import x` line — the
-# legacy import shapes. `from langchain_core...`, `from langchain_community...`
-# etc. carry an underscore right after `langchain` and do NOT match.
-LEGACY_IMPORT = re.compile(r"^(\s*)from\s+langchain(?:\.[A-Za-z_][A-Za-z0-9_.]*)?\s+import\s", re.MULTILINE)
+# legacy import shapes — plus the dotted `import langchain.<sub>` shape.
+# `from langchain_core...`, `from langchain_community...` etc. carry an
+# underscore right after `langchain` and do NOT match; a bare
+# `import langchain` stays legal on the 1.x line and does NOT match.
+LEGACY_IMPORT = re.compile(
+    r"^(\s*)(?:from\s+langchain(?:\.[A-Za-z_][A-Za-z0-9_.]*)?\s+import\s|import\s+langchain\.[A-Za-z_][A-Za-z0-9_.]*)",
+    re.MULTILINE,
+)
 
 
 def _read(path: Path) -> str:
@@ -180,7 +196,30 @@ def apply_patch(path: Path, sites: list[tuple[str, str]]) -> str:
     return "already-patched" if text == original else "patched"
 
 
+def _langchain_1x_installed() -> bool:
+    """True when the langchain 1.x line (the classic distribution the
+    rewrite targets) is importable in THIS build stage's environment."""
+    return importlib.util.find_spec("langchain_classic") is not None
+
+
 def main() -> int:
+    if not _langchain_1x_installed():
+        # VARIANT GATE (see docstring): the slim lock carries langchain 1.x,
+        # the fat lock keeps 0.3.x until #3155 — where classic is absent and
+        # bare langchain is present, the vendored legacy imports stay valid
+        # and patching them onto langchain_classic would ModuleNotFoundError
+        # the boot. Skip with a printed reason, never silently. Neither
+        # package importable = no line can satisfy the vendored imports.
+        if importlib.util.find_spec("langchain") is None:
+            raise SystemExit(
+                "ASSERT-ON-PATCH GUARD FAILED: neither langchain_classic nor langchain is importable in the "
+                "build environment — no langchain line can satisfy the vendored comps imports."
+            )
+        print(
+            "comps_dataprep_langchain_classic_patch: skipped (langchain 1.x not installed on this lock — "
+            "the vendored legacy imports stay valid on the installed 0.3.x line)"
+        )
+        return 0
     outcomes = [f"{path.name}: {apply_patch(path, sites)}" for path, sites in SITES.items()]
     print(f"comps_dataprep_langchain_classic_patch: {', '.join(outcomes)}")
     return 0

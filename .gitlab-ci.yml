@@ -3702,12 +3702,17 @@ build:dataprep-arango:
     # module-level deps of the partition/html package must resolve in an
     # image that never imports unstructured during the pip install; NOTE
     # the markdown RENDERING package is not in the slim lock, so
-    # partition_md itself is not smoke-covered here). The fat variant
+    # partition_md itself is not smoke-covered here). `langchain_classic`
+    # (the distribution the comps patcher's rewrite targets, #3170) is
+    # imported directly, so a slim build whose lock lacks the 1.x family
+    # fails here; the two patched comps modules are smoke-covered by the
+    # Dockerfile's post-site-startup boot-surface smoke (they need the
+    # docarray shim in sys.modules first). The fat variant
     # keeps its own list (pyspark, unstructured, graspologic, whisper —
     # the heavy four of its lock).
     SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
     SLIM_EXTRA_PIP_ARGS: ""
-    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; from unstructured.partition.html import partition_html"
+    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_classic; from unstructured.partition.html import partition_html"
     # The JVM is pyspark's, and pyspark is only in the fat lock — the slim
     # lock has none, so it needs no JVM (194 MB).
     SLIM_INSTALL_JRE: "false"

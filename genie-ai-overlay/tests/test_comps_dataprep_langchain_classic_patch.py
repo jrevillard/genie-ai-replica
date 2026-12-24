@@ -188,3 +188,52 @@ def test_sweep_ignores_underscore_packages(tmp_path):
 def test_guard_fails_on_missing_file(tmp_path):
     with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
         mod.apply_patch(tmp_path / "nope.py", mod.SITES[mod.UTILS_TARGET])
+
+
+def test_sweep_catches_dotted_import_langchain_shape(tmp_path):
+    """The sweep also covers the dotted `import langchain.<sub>` legacy
+    shape — a bare `import langchain` stays legal on the 1.x line."""
+    p = _write(
+        tmp_path / "arangodb.py",
+        ARANGODB_PATCHED.replace(
+            "def build():",
+            "import langchain.text_splitter\n\n\ndef build():",
+        ),
+    )
+    with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
+        mod.apply_patch(p, mod.SITES[mod.ARANGODB_TARGET])
+    bare = _write(
+        tmp_path / "arangodb2.py",
+        ARANGODB_PATCHED.replace(
+            "def build():",
+            "import langchain\n\n\ndef build():",
+        ),
+    )
+    assert mod.apply_patch(bare, mod.SITES[mod.ARANGODB_TARGET]) == "already-patched"
+
+
+def test_variant_gate_skips_without_langchain_classic(monkeypatch, capsys):
+    """VARIANT GATE: on a lock without langchain 1.x (the fat lock keeps
+    0.3.x until #3155) the patcher skips itself with a printed reason
+    instead of handing the venv langchain_classic imports it cannot
+    resolve — the failure the global review caught."""
+    import types
+
+    # The fat shape: langchain_classic absent, bare langchain present (any
+    # non-None spec stands in for the installed 0.3.x package).
+    def _fat_env_find_spec(name):
+        return None if name == "langchain_classic" else types.SimpleNamespace(name=name)
+
+    monkeypatch.setattr(mod.importlib.util, "find_spec", _fat_env_find_spec)
+    assert mod.main() == 0
+    out = capsys.readouterr().out
+    assert "skipped" in out
+    assert "langchain 1.x not installed" in out
+
+
+def test_variant_gate_fails_loud_without_any_langchain(monkeypatch):
+    """Neither classic nor bare langchain importable = no line can satisfy
+    the vendored imports — the build must fail loudly, never skip."""
+    monkeypatch.setattr(mod.importlib.util, "find_spec", lambda name: None)
+    with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
+        mod.main()

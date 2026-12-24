@@ -1331,6 +1331,13 @@ export default {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
+  /* #3162 — the row WRAPS. The lifecycle pills are nowrap (ds-pill), so in
+     a narrow lane (each lane is a fifth of the board) the pill was pushed
+     PAST the card's content box: measured, the pill overflowed the card by
+     32px at a 1024px viewport while 1280/1440 stayed clean, and the
+     document itself never overflowed (the lane clips). The pill now wraps
+     to the next line instead of out of the card. */
+  flex-wrap: wrap;
 }
 .okf-dashboard__card-name {
   font-weight: 600;

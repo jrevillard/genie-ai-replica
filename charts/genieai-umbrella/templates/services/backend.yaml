@@ -77,10 +77,10 @@ only signal is a log line, and the trap is exactly #2348's class
 DEFAULT map carries a reference allowance (services.backend.env) and the
 operator's row wins it, so the render refuses a tier-on deployment that
 CLEARED them, naming the values path the operator rows go through — and
-one whose value is not a positive number, which the leg's reader refuses
-too (on a pod that is already rolled out). The check itself lives in ONE
-helper (genieai-umbrella.envKnobProblems), shared with the agent tier's
-ten budget knobs. */ -}}
+one whose value is not a number of at least 1, which the leg's reader
+refuses too (on a pod that is already rolled out). The check itself
+lives in ONE helper (genieai-umbrella.envKnobProblems), shared with the
+agent tier's ten budget knobs. */ -}}
 {{- if eq true (index $agent "enabled") -}}
 {{- $backendEnv := $svcBackend.env | default dict -}}
 {{- $translationProblems := include "genieai-umbrella.envKnobProblems" (dict "map" $backendEnv "knobs" (list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS")) | fromJson -}}

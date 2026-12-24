@@ -17,7 +17,8 @@ aliases:
 > streams**, not an English stream that flips at the end. The flag is ON
 > by default — turning it OFF returns the English-then-flip path. On the
 > agentic path the per-unit relay needs a GPU-backed translator; the legacy
-> path runs the CPU model.
+> path is not gated on one — it uses whichever backend the deployment
+> resolved (the CPU model when no GPU API is named).
 
 ## The problem (issue #829)
 
@@ -121,7 +122,7 @@ the source) is passed through verbatim, so structure **between** units
 
 | Env var | Default | Effect |
 |---------|---------|--------|
-| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default (unset counts as `1`): the answer is translated unit by unit as the English stream arrives — on the agentic path the per-unit relay needs a GPU-backed translator. Set to `0` or `false` (case-insensitive) for the English-then-flip path: the per-unit relay is off and the finished answer is translated at the end of the stream instead — on the legacy path by the CPU-capable core, on the agentic path by the GPU-only leg, which is skipped (and the answer stays in English) when no translation endpoint is configured. |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default (unset counts as `1`): the answer is translated unit by unit as the English stream arrives — on the agentic path the per-unit relay needs a GPU-backed translator. Set to `0` or `false` (case-insensitive) for the English-then-flip path: the per-unit relay is off and the finished answer is translated at the end of the stream instead — on the legacy path by the CPU-capable core, on the agentic path by the GPU-only leg, which is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). |
 | `TRANSLATION_BACKEND` | `auto` | Backend used for the translation calls (`cpu` workers or `gpu`). Ignored when a GPU API is configured — see below. |
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | The model that produces the translations. Must be in the GPU node's `model_store`. |
 
@@ -162,9 +163,11 @@ readiness window is wall-clock: a probe that hangs for its full timeout
 consumes the window in one attempt and lands on CPU after a single probe —
 the one-shot behavior, never worse.
 
-The flag is **read on every request** by the shipped parse
+The flag is **read on every request** by the BFF's shipped parse
 (`src/domain/translation/language-request.js`, `streamingTranslationEnabled()`)
-— no service restart needed. Restart only if you also change the
+— no service restart needed for that half. The agent-service reads the SAME
+var as its delta-stream switch, and it reads it at CONFIG LOAD, so its half
+takes the change on a restart. Restart the BFF too if you also change the
 underlying model or backend.
 
 ## When the feature activates
@@ -184,8 +187,12 @@ const targetLanguage = requestedTargetLanguage(queryData); // trimmed, lower-cas
 const translationWanted = wantsTranslation(targetLanguage);
 ```
 
-1. `STREAMING_TRANSLATION_ENABLED` is truthy (`1` or `true`) — **unset counts
-   as enabled**, and only an explicit `0`/`false` turns the per-unit path off.
+1. `STREAMING_TRANSLATION_ENABLED` is `1` or `true` — **unset counts as
+   enabled**, and the BFF's parse is a WHITELIST: any other value (`yes`,
+   `on`, `2`) turns the per-unit path OFF. The agent-service reads the same
+   var with the tolerant vocabulary (`1`/`true` on, `0`/`false` off, anything
+   else malformed → the default, on, with a warning), so a malformed value
+   turns the two halves opposite ways.
 2. The request carries a non-empty `context.language`.
 3. That language is neither `en` (English) nor `auto` (the placeholder an
    unset client language arrives as).
@@ -195,8 +202,9 @@ the per-unit relay adds a fourth condition: the translator must be
 GPU-backed (`services/agent-frame-writer.js`). Without one the units stay
 English and the finished answer is translated at the end instead — by the
 GPU-only agentic leg, which skips with its recorded reason
-(`gpu_not_configured`) when no translation endpoint is configured. The
-legacy path keeps the CPU model.
+(`gpu_not_configured`) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The
+legacy path is not gated on a GPU-backed translator: it uses the
+request-resolved backend (the CPU model when no GPU API is named).
 
 The third condition is the safety net for English users — even if an
 operator accidentally turns the flag on, English responses are not
@@ -223,7 +231,7 @@ caller did not ask for — that is the whole point of the boundary.
 
 Any other failure is not a refusal — with one exception that happens
 before any request is served. The translation service is a **mandatory
-boot dependency** of the backend (`components/gov-chat-backend/index.js`):
+boot dependency** of the backend (`components/gov-chat-backend/src/host/main.js`):
 when a GPU API is configured and cannot be reached at startup, the
 backend does not start at all. There is no request to answer, and no
 English answer either — the deployment is down until the GPU API answers

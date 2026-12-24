@@ -922,8 +922,8 @@ services:
       # this backend flag. With it off the per-unit relay is off and the
       # finished answer is translated at the end instead — on the legacy
       # path by the CPU-capable core, on the agentic path by the GPU-only
-      # leg, which is skipped (and the answer stays in English) when no
-      # translation endpoint is configured. Defaults ON.
+      # leg, which is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
+      # Defaults ON.
       streamingEnabled: true
       # Which backend translates the answer.
       #

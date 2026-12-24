@@ -988,8 +988,8 @@ services:
       # at the end of the stream (the frontend never translates chat answers
       # client-side). On the agentic path the per-unit translation needs a
       # GPU-backed translator, and the end-of-stream translation is GPU-only:
-      # with no translation endpoint configured it is skipped and the answer
-      # stays in English. Set 0 to disable the per-unit path.
+      # it is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
+      # Set 0 to disable the per-unit path.
       - STREAMING_TRANSLATION_ENABLED=${STREAMING_TRANSLATION_ENABLED:-1}
       # Agentic translation-leg allowances — REQUIRED on the
       # agentic path, read fail-closed by the BFF: a missing or unusable knob

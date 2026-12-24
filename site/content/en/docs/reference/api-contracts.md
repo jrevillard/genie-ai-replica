@@ -193,7 +193,7 @@ Everything else requires a valid Keycloak JWT.
 | `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:847` (generic upstream stream failure)                                                                                                                    |
 | `CITY_NOT_FOUND`       | 503    | `services/weather-service.js:199` (no city within lookup radius)                                                                                                           |
 | `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:840` (ChatQnA timeout / aborted)                                                                                                                          |
-| `Not Found`            | 404    | Sensitive-path blocker (`index.js:566`), 404 fallback (`index.js:822`)                                                                                                     |
+| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275`), 404 fallback (`src/host/main.js:578`)                                                                                                     |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
 > matching on it will silently break — match `UNAUTHENTICATED`.
@@ -212,7 +212,7 @@ Everything else requires a valid Keycloak JWT.
 ### Defense in depth (sensitive-path blocker)
 
 The BFF returns 404 for any path matching `/.<segment>` (e.g. `/.env`,
-`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`index.js:553-578`). The
+`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`src/host/main.js:275-289`). The
 matcher logs a `SECURITY: Blocked access to sensitive path` warning with the
 caller IP, method, and User-Agent, then returns:
 
@@ -466,7 +466,7 @@ The optional body may carry `responseType` and `confidenceScore` overrides.
 
 **Route file**: `src/host/http/routers/chat-history-routes.js` **Mount**: `/api/chat`
 (Kong `chat-history-route`) — note that the router is also mounted at
-`/api/chat-history` in `index.js:476` but **Kong only exposes `/api/chat`**
+`/api/chat-history` in `src/host/main.js:199` but **Kong only exposes `/api/chat`**
 (`kong_config.json:376`). `/api/chat-history` is reachable only via the
 catch-all `/api` route. **Auth required**: **Yes** on every endpoint.
 
@@ -712,9 +712,10 @@ back into the response or into the logs. The `code` tells the client the
 request was _refused_ — not that it failed — without it having to read
 the message.
 
-**Streaming translation** is a separate, optional path: set
-`STREAMING_TRANSLATION_ENABLED=1` to translate chat-stream units as they
-arrive (issue #829). See [SSE Streaming Protocol](#sse-streaming-protocol).
+**Streaming translation** is ON by default
+(`STREAMING_TRANSLATION_ENABLED=1`): chat-stream units are translated as
+they arrive (issue #829). Set it to `0` for the English-then-flip path. See
+[SSE Streaming Protocol](#sse-streaming-protocol).
 
 ### 10. Weather routes (`/api/weather`)
 
@@ -899,9 +900,9 @@ evaluation — a chat client should render `confidence_score` only.
 
 ### Streaming translation (issue #829)
 
-Set `STREAMING_TRANSLATION_ENABLED=1` to translate chat-stream units as
-they arrive instead of buffering the full English response and flipping at
-the end. When enabled:
+With `STREAMING_TRANSLATION_ENABLED=1` (the default) chat-stream units are
+translated as they arrive, instead of buffering the full English response and
+flipping at the end. When enabled:
 
 - The backend buffers English chunks unit-by-unit (sentence / paragraph
   boundaries — see `src/domain/translation/stream-boundary.js`).
@@ -918,13 +919,16 @@ the end. When enabled:
   Set it to `0` for the English-then-flip path: the per-unit relay is off
   and the finished answer is translated at the end of the stream instead —
   on the legacy path by the CPU-capable core, on the agentic path by the
-  GPU-only leg, which is skipped (and the answer stays in English) when no
-  translation endpoint is configured.
+  GPU-only leg, which is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
 
 The flag is read by `src/domain/translation/language-request.js`
 (`streamingTranslationEnabled()`) and is a **string comparison**: unset
-counts as **enabled** (the parse falls back to `'1'`), and only an explicit
-`'0'` or `'false'` turns the per-unit path off.
+counts as **enabled** (the parse falls back to `'1'`), and the parse is a
+**whitelist** — only `'1'` or `'true'` turn the per-unit path on, so any
+other value turns it off. The agent-service reads the same var with the
+tolerant vocabulary (`1`/`true` on, `0`/`false` off, anything else malformed
+→ the default, on, with a warning) at CONFIG LOAD, so its delta stream needs
+a restart to take the change.
 
 ### Environment control
 
@@ -960,7 +964,7 @@ The 501 response body:
 
 ## Static & operational endpoints
 
-These endpoints live in `components/gov-chat-backend/index.js`. They are
+These endpoints live in `components/gov-chat-backend/src/host/main.js`. They are
 public (on the auth allowlist) and have no business logic.
 
 ### `GET /api/health`
@@ -1071,7 +1075,7 @@ the spelling in route definitions differs. No runtime mismatch.
 
 ### Request body limits
 
-The BFF body parser (`index.js:640-641`) accepts up to **50 MB** JSON /
+The BFF body parser (`src/host/main.js:363`) accepts up to **50 MB** JSON /
 urlencoded bodies. Multipart on `/api/me` is capped at **10 MB**
 (`user-routes.js:38`). Multipart on `/api/files/*` is capped at **50 MB**
 per file by default (`MAX_FILE_SIZE`).
@@ -1132,7 +1136,7 @@ GDPR right-to-erasure is satisfied by `POST /api/me/delete`.
 
 A few older handlers return `{ "message": "..." }` without an `error`
 code (e.g. `user-routes.js:76`, `chat-history-routes.js` fall-throughs,
-the sensitive-path blocker, the 404 fallback at `index.js:822`). Clients
+the sensitive-path blocker, the 404 fallback at `src/host/main.js:578`). Clients
 should treat HTTP status as the primary signal and parse either field.
 
 The full error-code table is in [Error codes](#error-codes) above.
@@ -1192,7 +1196,7 @@ definition; no separate spec file to edit.
 ## CORS configuration
 
 CORS is configured in the **backend**
-(`components/gov-chat-backend/index.js:444-446`), not Kong — the Kong
+(`components/gov-chat-backend/src/host/main.js:124-129`), not Kong — the Kong
 `cors` plugin entries (`kong_config.json:394, 779`) are both
 `enabled: false`.
 

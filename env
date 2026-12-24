@@ -853,8 +853,9 @@ HUGGING_FACE_HUB_TOKEN=
 # arrive; 0 = translate the finished answer at the end of the stream instead
 # (the frontend never translates chat answers client-side). On the agentic
 # path the per-unit translation needs a GPU-backed translator, and the
-# end-of-stream translation is GPU-only: with no translation endpoint
-# configured it is skipped and the answer stays in English.
+# end-of-stream translation is GPU-only: it is skipped (and the answer stays
+# in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The agent-service reads the same var as
+# its delta-stream switch, at config load (a restart takes the change there).
 # STREAMING_TRANSLATION_ENABLED=1
 
 # Multi-turn vector-space blending (issue #833). Blends the query embedding

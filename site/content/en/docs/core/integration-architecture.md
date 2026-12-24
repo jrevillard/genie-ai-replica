@@ -7,7 +7,7 @@ audience: "integrator, developer"
 mode: explanation
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-24
 ---
 
 This document describes how the GENIE.AI components fit together — service
@@ -655,7 +655,7 @@ When `STREAMING_TRANSLATION_ENABLED=1`, the translation is streamed
 | `TRANSLATION_CACHE_HOST` | Redis host for cache | `localhost` |
 | `TRANSLATION_CACHE_PORT` | Redis port | `6379` |
 | `TRANSLATION_CACHE_PASSWORD` | Redis password | (none) |
-| `STREAMING_TRANSLATION_ENABLED` | Stream translation during generation | `0` |
+| `STREAMING_TRANSLATION_ENABLED` | Stream translation during generation | `1` |
 | `TRANSLATION_THREADS` | CPU thread pool size | `4` |
 | `TRANSLATION_BATCHES` | Parallel batches | `5` |
 

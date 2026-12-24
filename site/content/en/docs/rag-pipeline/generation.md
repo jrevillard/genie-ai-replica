@@ -7,7 +7,7 @@ aliases:
 mode: how-to
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-09-18
+last_reviewed: 2026-12-24
 ---
 
 Generation is the final RAG stage: the kept chunks are assembled into a
@@ -142,10 +142,7 @@ guessed; see
 
 Two modes:
 
-- **Default (`STREAMING_TRANSLATION_ENABLED=0`)** — generate the full
-  English answer, then translate. The user waits for generation to
-  finish before seeing any non-English content.
-- **Streaming (`STREAMING_TRANSLATION_ENABLED=1`)** — translate
+- **Default (`STREAMING_TRANSLATION_ENABLED=1`)** — translate
   incrementally as the English tokens arrive, so the user reads the
   target language live instead of waiting for a final flip. Uses an
   AST-based `translateMarkdown`-per-unit approach so markdown structure
@@ -153,6 +150,9 @@ Two modes:
   boundaries, and re-appends the verbatim separator so the original
   English fallback is still available if the translation stream is
   interrupted.
+- **Post-generation (`STREAMING_TRANSLATION_ENABLED=0`)** — generate the
+  full English answer, then translate. The user waits for generation
+  to finish before seeing any non-English content.
 
 For model trade-offs see
 [Choosing models → Role 4: Translation & Guardrails]({{< relref "choosing-models" >}}).
@@ -209,7 +209,7 @@ stripping pass that removes internal conversation markers
 | `CHATQNA_ABSTENTION_INSTRUCTIONS` | built-in | Appended when abstention triggers. |
 | `CHATQNA_ENFORCE_ABSTENTION` | `true` | Force abstention when context is insufficient. |
 | `LLM_SELF_CONFIDENCE_ENABLED` | `0` (off) | Emit and parse `[[CONF:n]]` from the LLM. |
-| `STREAMING_TRANSLATION_ENABLED` | `0` | Stream the target language during generation. |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | Stream the target language during generation. |
 
 > **Model requirement.** The generation model must support OpenAI-
 > compatible guided JSON (`response_format={"type":"json_object"}`) where

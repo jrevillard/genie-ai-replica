@@ -1679,6 +1679,16 @@ agent:
     # it. (The V08 rollout record rehearsed the same set with a wider
     # token budget — AGENT_RUN_MAX_TOTAL_TOKENS=50000.)
     #
+    # The run's caps and the BFF's translation allowance are ONE budget:
+    # the allowance is the TURN's budget, so the run's own spend comes out
+    # of it FIRST (services.backend.env.AGENT_TRANSLATION_MAX_TOKENS and
+    # _MAX_CALLS — the allowance's own comment there states the rule).
+    # Raise a run cap and you must raise the allowance with it: an
+    # allowance below the run's own spend leaves the translation nothing
+    # to spend and the answer stays English. The rule and its arithmetic
+    # (the run's charged calls are counted twice — #3158):
+    # docs/agent-budget-deadline-pairs.md.
+    #
     # The render guard still bites on a BLANKED knob (an empty value is
     # a refusal, not a budget): set a knob to a WHOLE number of at least
     # 1, never to "" and never to a decimal ("8.0" — the runtime's

@@ -233,6 +233,18 @@ Two rules make the answer the same on every map shape:
     nonsense budget, so the stricter floor errs in the safe direction.
     The chart refuses at render instead of letting a pod refuse it at
     run time.
+  - the SHAPE is a WHOLE number: nine of the ten agent knobs are read by
+    required_positive_int, and int("8.0") RAISES - the runtime refuses a
+    decimal spelling of an integer knob outright. The backend's two
+    allowances go through parsePositiveInt, whose parseInt TRUNCATES one
+    ("8.0" becomes 8) - a budget that changes silently is exactly what
+    this render guard exists to catch, so the decimal is refused here and
+    NAMED. The ONE float reader (the wall-clock ceiling) would take a
+    fraction, but a whole number of seconds is the unit every shipped
+    value uses. The rule is therefore the STRICTEST of the three
+    readers, and the invariant it holds is the one that matters:
+    whatever the chart accepts, every reader accepts - a value the chart
+    admits is a value no pod refuses at run time.
 */}}
 {{- define "genieai-umbrella.envKnobProblems" -}}
 {{- $map := .map | default dict -}}
@@ -246,7 +258,7 @@ Two rules make the answer the same on every map shape:
 {{- $value := trim $raw -}}
 {{- if eq $value "" -}}
 {{- $missing = append $missing . -}}
-{{- else if not (regexMatch "^[0-9]+(\\.[0-9]+)?$" $value) -}}
+{{- else if not (regexMatch "^[0-9]+$" $value) -}}
 {{- $invalid = append $invalid (printf "%s=%s" . $value) -}}
 {{- else if lt (float64 $value) (float64 1) -}}
 {{- $invalid = append $invalid (printf "%s=%s" . $value) -}}

@@ -1680,7 +1680,9 @@ agent:
     # token budget — AGENT_RUN_MAX_TOTAL_TOKENS=50000.)
     #
     # The render guard still bites on a BLANKED knob (an empty value is
-    # a refusal, not a budget): set a knob to a number, never to "".
+    # a refusal, not a budget): set a knob to a WHOLE number of at least
+    # 1, never to "" and never to a decimal ("8.0" — the runtime's
+    # integer reader refuses a decimal spelling outright).
     #
     # Sizing: docs/agent-budget-deadline-pairs.md — the pair rule
     # (AGENT_UPSTREAM_TIMEOUT_MS on the BFF leg >=

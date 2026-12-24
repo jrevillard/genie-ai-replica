@@ -140,6 +140,12 @@ emptied there runs the reference instead of being refused.
 
 ### The run budget
 
+Every knob in this section is a **whole number of at least 1**: the run surface's
+readers reject a decimal spelling of an integer knob outright, and the translation
+leg's reader truncates one — so the chart refuses a decimal at render, by name,
+rather than letting a budget change silently. An empty value is a refusal too (the
+reader is fail-closed), not a budget.
+
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
 | `AGENT_RUN_MAX_STEPS` | `8` | agent-service | Loop iterations (one iteration = one model call plus its tool dispatches). |

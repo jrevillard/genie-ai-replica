@@ -37,7 +37,11 @@ the pair below formalizes.
 All agent-side budget knobs are REQUIRED configuration, read fail-closed
 at the run surface: a missing, empty or non-positive knob is answered
 `503` naming every knob that failed — no run starts unbounded, and no
-numeric default exists anywhere in the enforcement path.
+numeric default exists anywhere in the enforcement path. The knobs are
+WHOLE numbers: the run surface's readers parse them as integers (a
+decimal spelling is refused outright, and the backend's translation
+allowances would be truncated by their reader), so the chart refuses one
+at render, by name, rather than letting a budget change silently.
 
 ### Agent-side (the run surface, `components/agent-service`)
 

@@ -105,7 +105,9 @@ agent_service_url: "http://agent-service:8010"
 # numeric default exists in the CODE's enforcement path). The DEPLOYMENT
 # carries the budget, the way the Compose block and the chart now do
 # (#3127 Phase 1): the values below are the same reference budget those two
-# ship. Empty = unset = a refusal. Sizing guidance (budget/deadline pairs,
+# ship. Empty = unset = a refusal, and a knob is a WHOLE number of at
+# least 1 (the readers parse them as integers; the chart refuses a decimal
+# spelling at render, by name). Sizing guidance (budget/deadline pairs,
 # the translation leg's allowances): docs/agent-budget-deadline-pairs.md.
 # Exception to the empty rule: the upstream deadline has a numeric default
 # in the enforcement path, so it carries the compose block's literal value.

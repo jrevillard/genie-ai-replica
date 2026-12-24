@@ -229,7 +229,7 @@
 {{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $knobProblems.missing)) -}}
 {{- end -}}
 {{- if $knobProblems.invalid -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not numbers of at least 1 (agent.server.env): %s. The ten budget knobs are read fail-closed at run time and a knob that is not a number of at least 1 is refused THERE - on a pod that is already rolled out, so the deployment answers 503 instead of installing. The chart's default map carries a reference sizing: set every knob to a number of at least 1." (join ", " $knobProblems.invalid)) -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not whole numbers of at least 1 (agent.server.env): %s. The ten budget knobs are read fail-closed at run time and a knob that is not a whole number of at least 1 is refused THERE - on a pod that is already rolled out, so the deployment answers 503 instead of installing (the run surface's integer readers reject a decimal spelling outright). The chart's default map carries a reference sizing: set every knob to a whole number of at least 1." (join ", " $knobProblems.invalid)) -}}
 {{- end -}}
 {{- /* The in-cluster GPU mode needs the OPEA tier's own model workloads:
   the endpoints it renders point at in-cluster Services (vllm, tei,

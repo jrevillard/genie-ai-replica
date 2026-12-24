@@ -52,7 +52,11 @@ temporary.
   them one knob at a time; an EMPTY value is a refusal, not a budget (the
   reader is still fail-closed, and the chart refuses an emptied row at
   render — the compose block's `${VAR:-reference}` form fills an emptied
-  value back in with the reference). The translation allowances are the
+  value back in with the reference). On the chart the value must also be a
+  WHOLE number of at least 1: the run surface's readers reject a decimal
+  spelling of an integer knob outright, and the backend's reader truncates
+  one, so the render refuses it and names it rather than letting a budget
+  change silently. The translation allowances are the
   TURN's budget — the run's own usage is spent from them — so the shipped
   reference (40000 tokens / 34 calls) covers the run's own spend plus the
   translation's pass: the run's CHARGED calls are more than its fleet

@@ -190,6 +190,15 @@ def _merge_result(repo):
     _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
 
 
+def _merge_result_checkout(checkout, ref):
+    """Turn a checkout into the merge-result shape an MR pipeline tests
+    against: the identity configured, the branch merged in."""
+    _git(checkout, "config", "user.email", "gate@example.org")
+    _git(checkout, "config", "user.name", "Gate")
+    _git(checkout, "config", "commit.gpgsign", "false")
+    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result", ref)
+
+
 def _run_full(repo, pipeline="branch", diff_base=None):
     """The gate's own verdict: (exit code, its whole output)."""
     env = dict(os.environ)
@@ -667,7 +676,7 @@ def _merged_push_fixture(tmp_path, name, change_kind, complete=False):
     The checkout is shallow the way the runner makes it: main at depth 3
     (HEAD is not grafted, HEAD^1 is present), the change's branch deep
     enough that its shallow cut lands BELOW the fork point, the unrelated
-    branch at depth 1 (cut at its tip). `complete=True` fetches main
+    branch at depth 1 (cut at its tip). `complete=True` fetches every ref
     WHOLE — the gate defers on a release line whose history is cut, so a
     test that judges a verdict wants the whole line in hand.
 
@@ -708,22 +717,17 @@ def _merged_push_fixture(tmp_path, name, change_kind, complete=False):
     _git(source, "update-ref", "refs/remotes/origin/wave",
          _git(source, "rev-parse", "wave"))
 
-    checkout = tmp_path / f"{name}-checkout"
-    checkout.mkdir()
-    _git(checkout, "init", "-q", "-b", "main")
-    _git(checkout, "remote", "add", "origin", f"file://{source}")
-    _git(checkout, "fetch", "-q", "--depth", "3", "origin",
-         "+refs/heads/main:refs/remotes/origin/main")
-    _git(checkout, "fetch", "-q", "--depth", "4", "origin",
-         "+refs/heads/change:refs/remotes/origin/change")
-    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
-         "+refs/heads/wave:refs/remotes/origin/wave")
-    if complete:
-        # The whole line in hand: the gate defers on a release line whose
-        # history is cut, so a test that judges a verdict wants it whole.
-        _git(checkout, "fetch", "-q", "--unshallow", "origin",
-             "+refs/heads/main:refs/remotes/origin/main")
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    checkout = _shallow_checkout(
+        tmp_path,
+        f"{name}-checkout",
+        source,
+        [
+            ("+refs/heads/main:refs/remotes/origin/main", None if complete else 3),
+            ("+refs/heads/change:refs/remotes/origin/change", None if complete else 4),
+            ("+refs/heads/wave:refs/remotes/origin/wave", None if complete else 1),
+        ],
+        detach="refs/remotes/origin/main",
+    )
     return before, checkout
 
 
@@ -810,11 +814,7 @@ def test_a_push_after_main_bumped_still_fails_the_branchs_unbumped_change(tmp_pa
     before, checkout = _push_after_main_bump_fixture(
         tmp_path, "push-after-bump", branch_bumps=False
     )
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(checkout, _push_env(before))
     assert code == 1
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
@@ -830,11 +830,7 @@ def test_a_push_after_main_bumped_does_not_credit_mains_bump_to_the_branch(tmp_p
     before, checkout = _push_after_main_bump_fixture(
         tmp_path, "push-after-bump-same", branch_bumps=True
     )
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(checkout, _push_env(before))
     assert code == 1
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
@@ -873,13 +869,9 @@ def test_a_merge_request_whose_branch_merged_main_in_does_not_credit_mains_bump(
     )
     # The merged-result step below COMMITS, so the checkout needs the
     # identity the runner's environment does not carry.
-    _git(checkout, "config", "user.email", "gate@example.org")
-    _git(checkout, "config", "user.name", "Gate")
-    _git(checkout, "config", "commit.gpgsign", "false")
     # The merged-result checkout: first parent the TARGET's tip, second
     # parent the SOURCE branch — the walk the diff-base path makes.
-    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
-         "refs/remotes/origin/change")
+    _merge_result_checkout(checkout, "refs/remotes/origin/change")
     code, first, _ = _run_env(checkout, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
     })
@@ -913,11 +905,7 @@ def test_a_merge_request_that_bumped_after_merging_main_in_passes(tmp_path):
         ],
         detach="refs/remotes/origin/main",
     )
-    _git(checkout, "config", "user.email", "gate@example.org")
-    _git(checkout, "config", "user.name", "Gate")
-    _git(checkout, "config", "commit.gpgsign", "false")
-    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
-         "refs/remotes/origin/change")
+    _merge_result_checkout(checkout, "refs/remotes/origin/change")
     code, first, _ = _run_env(checkout, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
     })
@@ -938,11 +926,7 @@ def test_a_pushed_batch_whose_later_commit_changes_the_chart_without_a_bump_fail
     before = _git(repo, "rev-parse", "HEAD")
     _commit_step(repo, CHART_BUMP, 1, 0, "the bump")
     _commit_step(repo, CHART_NOBUMP, 2, 1, "the content change without a bump")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(repo, _push_env(before))
     assert code == 1
     assert first.startswith(
         "FAIL: two states of this change carry the chart's version '0.2.2'"
@@ -959,11 +943,7 @@ def test_a_pushed_batch_whose_later_commit_only_touches_other_files_passes(tmp_p
     before = _git(repo, "rev-parse", "HEAD")
     _commit_step(repo, CHART_BUMP, 1, 0, "the bump")
     _commit_step(repo, OTHER, 2, 1, "an unrelated change")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(repo, _push_env(before))
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
@@ -982,11 +962,7 @@ def test_a_pushed_batch_that_spends_one_number_twice_fails(tmp_path):
     _commit_step(repo, CHART_BUMP, 1, 0, "the bump")
     _commit_step(repo, CHART_NOBUMP, 2, 1, "the content change without a bump")
     _commit_step(repo, CHART_BUMP, 2, 2, "the second bump")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(repo, _push_env(before))
     assert code == 1
     assert first.startswith(
         "FAIL: two states of this change carry the chart's version '0.2.2'"
@@ -1000,19 +976,8 @@ def test_a_push_that_sets_the_version_back_to_a_spent_number_fails(tmp_path):
     second tree under a number the line already named."""
     repo = tmp_path / "push-downgrade"
     repo.mkdir()
-    _init_repo(repo)
-    _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
-    _commit_step(repo, CHART_BUMP, 2, 1, "the second release")
-    before = _git(repo, "rev-parse", "HEAD")
-    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
-    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.2\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "a push that re-takes the old number")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    before = _release_line_push_repo(repo, "main")
+    code, first, _ = _run_env(repo, _push_env(before))
     assert code == 1
     assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
 
@@ -1043,11 +1008,7 @@ def test_a_merge_request_whose_sibling_branch_bumped_is_not_a_collision(tmp_path
         ],
         detach="refs/remotes/origin/main",
     )
-    _git(checkout, "config", "user.email", "gate@example.org")
-    _git(checkout, "config", "user.name", "Gate")
-    _git(checkout, "config", "commit.gpgsign", "false")
-    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
-         "refs/remotes/origin/outer")
+    _merge_result_checkout(checkout, "refs/remotes/origin/outer")
     code, first, _ = _run_env(checkout, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
     })
@@ -1095,12 +1056,34 @@ def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tm
          date="2026-12-10T10:00:00 +0000")
     _git(source, "update-ref", "refs/remotes/origin/main", "main")
     _git(source, "update-ref", "refs/remotes/origin/change", "change")
-    code, first, _ = _run_env(source, {
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-    })
+    code, first, _ = _run_env(source, _push_env(branch="change"))
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def _release_line_push_repo(repo, branch, landed_version="0.2.2"):
+    """A release line's own line with a push that re-takes a number the
+    line already spent: two releases (0.2.2 then 0.2.3) and a push that
+    lands `landed_version` over its own chart content. The checkout
+    carries the remote tips a branch pipeline fetches — the default
+    branch (the fork-point scan's fallback) and the line's own tip (the
+    scan skips it: its merge base is HEAD). Returns the pre-push tip,
+    the pushed range's bound."""
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
+    _commit_step(repo, CHART_BUMP, 2, 1, "the second release")
+    before = _git(repo, "rev-parse", "HEAD")
+    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        f"name: genieai-umbrella\nversion: {landed_version}\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a push that re-takes the old number")
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    _git(repo, "update-ref", f"refs/remotes/origin/{branch.rsplit('/', 1)[-1]}", "HEAD")
+    return before
 
 
 def test_a_push_to_a_release_line_that_re_takes_a_spent_number_fails(tmp_path):
@@ -1112,25 +1095,8 @@ def test_a_push_to_a_release_line_that_re_takes_a_spent_number_fails(tmp_path):
     branch's push is not judged this way (it lands nothing yet)."""
     repo = tmp_path / "prd-push-downgrade"
     repo.mkdir()
-    _init_repo(repo)
-    base = _git(repo, "rev-parse", "HEAD")
-    _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
-    _commit_step(repo, CHART_BUMP, 2, 1, "the second release")
-    before = _git(repo, "rev-parse", "HEAD")
-    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
-    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.2\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "a push that re-takes the old number")
-    # The checkout carries the remote tips a branch pipeline fetches: the
-    # default branch (the fork-point scan's fallback) and the line's own
-    # tip (skipped by the scan — its merge base is HEAD).
-    _git(repo, "update-ref", "refs/remotes/origin/main", base)
-    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    before = _release_line_push_repo(repo, PRD_LINE)
+    code, first, _ = _run_env(repo, _push_env(before, PRD_LINE))
     assert code == 1
     assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
 
@@ -1152,11 +1118,7 @@ def test_a_release_lines_push_is_judged_as_the_push_it_is(tmp_path):
     _commit_step(repo, CHART_NOBUMP, 2, 1, "the push that changes the content")
     _git(repo, "update-ref", "refs/remotes/origin/main", base)
     _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(repo, _push_env(before, PRD_LINE))
     assert code == 1
     assert first.startswith(
         "FAIL: the chart's content changed without a version bump."
@@ -1172,11 +1134,7 @@ def test_a_push_to_a_release_line_with_its_own_bump_passes(tmp_path):
     _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
     before = _git(repo, "rev-parse", "HEAD")
     _commit_step(repo, CHART_BUMP, 2, 1, "the release line's own bump")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(repo, _push_env(before, PRD_LINE))
     assert code == 0
     assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
 
@@ -1214,11 +1172,7 @@ def test_a_push_to_a_feature_branch_is_not_judged_against_its_own_line(tmp_path)
     )
     _git(source, "update-ref", "refs/remotes/origin/main", "main")
     _git(source, "update-ref", "refs/remotes/origin/change", "change")
-    code, first, _ = _run_env(source, {
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(source, _push_env(before, "change"))
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
@@ -1266,11 +1220,7 @@ def test_a_cut_release_line_asks_for_more_history_when_the_version_may_be_below(
     before, checkout = _shallow_release_line_push(
         tmp_path, "cut-release-line", "0.2.2"
     )
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(checkout, _push_env(before, PRD_LINE))
     assert code == 3
     assert first.startswith(
         "OUT OF REACH: the release line's history is cut"
@@ -1291,11 +1241,7 @@ def test_a_cut_release_line_asks_for_more_history_whatever_the_change_lands(
     before, checkout = _shallow_release_line_push(
         tmp_path, "cut-release-line-fresh", "0.2.4"
     )
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(checkout, _push_env(before, PRD_LINE))
     assert code == 3
     assert first.startswith(
         "OUT OF REACH: the release line's history is cut"
@@ -1316,9 +1262,8 @@ def test_the_deepen_loop_lands_on_the_history_budget_instead_of_overshooting_it(
     source.mkdir()
     _init_repo(source)
     for index in range(60):
-        _write(source, "README.md", f"filler {index}\n")
-        _git(source, "add", "-A")
-        _git(source, "commit", "-qm", f"filler {index}")
+        _git(source, "commit", "-q", "--allow-empty", "-m",
+             f"filler {index}")
     before = _git(source, "rev-parse", "HEAD")
     _commit_step(source, CHART_BUMP, 1, 0, "the line's release")
     tip = _git(source, "rev-parse", "HEAD")
@@ -1378,11 +1323,7 @@ def test_a_deleted_chart_spends_no_version_number(tmp_path):
     _commit_step(repo, CHART_BUMP, 1, 0, "the release")
     _git(repo, "rm", "-q", "-r", CHART)
     _git(repo, "commit", "-qm", "the chart is removed")
-    code, first, _ = _run_env(repo, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(repo, _push_env(before))
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> None with its content"
 
@@ -1429,11 +1370,7 @@ def test_a_chart_change_riding_only_in_a_merge_resolution_is_judged(tmp_path):
         ],
         detach="refs/remotes/origin/main",
     )
-    _git(checkout, "config", "user.email", "gate@example.org")
-    _git(checkout, "config", "user.name", "Gate")
-    _git(checkout, "config", "commit.gpgsign", "false")
-    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
-         "refs/remotes/origin/change")
+    _merge_result_checkout(checkout, "refs/remotes/origin/change")
     code, first, _ = _run_env(checkout, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
     })
@@ -1459,11 +1396,7 @@ def test_a_default_branch_push_of_a_merge_judges_the_merged_change(tmp_path):
     before, checkout = _merged_push_fixture(
         tmp_path, "main-push", CHART_BUMP, complete=True
     )
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(checkout, _push_env(before))
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
@@ -1474,11 +1407,7 @@ def test_a_default_branch_push_of_a_merge_still_fails_an_unbumped_change(tmp_pat
     merge's second parent, and a missing bump there still FAILS."""
     before, checkout = _merged_push_fixture(tmp_path, "main-push-nobump",
                                             CHART_NOBUMP)
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(checkout, _push_env(before))
     assert code == 1
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
@@ -1491,10 +1420,7 @@ def test_a_default_branch_push_without_before_sha_falls_back_to_the_first_parent
     line by construction. The verdict is the same pair."""
     _, checkout = _merged_push_fixture(tmp_path, "main-push-nobefore",
                                        CHART_BUMP, complete=True)
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-    })
+    code, first, _ = _run_env(checkout, _push_env())
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
@@ -1549,11 +1475,7 @@ def test_a_default_branch_push_of_a_merge_main_into_branch_is_not_laundered(tmp_
     _git(checkout, "fetch", "-q", "--depth", "4", "origin",
          "+refs/heads/work:refs/remotes/origin/work")
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
-    code, first, _ = _run_env(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": before,
-    })
+    code, first, _ = _run_env(checkout, _push_env(before))
     assert code == 1
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
@@ -1585,11 +1507,7 @@ def test_a_default_branch_push_batch_below_the_fetch_depth_asks_for_history(
     _git(checkout, "fetch", "-q", "--depth", "2", "origin",
          "+refs/heads/main:refs/remotes/origin/main")
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
-    env = {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": pre_push_tip,
-    }
+    env = _push_env(pre_push_tip)
     code, first, _ = _run_env(checkout, env)
     assert code == 3
     assert first.startswith("OUT OF REACH:")
@@ -1628,11 +1546,7 @@ def test_a_named_tip_off_the_line_on_a_complete_checkout_judges_the_first_parent
     _commit_step(source, CHART_BUMP, 1, 0, "the pushed chart change")
     _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
     stale_tip = _git(source, "rev-parse", "refs/remotes/origin/stale")
-    code, first, err = _run_env(source, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": stale_tip,
-    })
+    code, first, err = _run_env(source, _push_env(stale_tip))
     # The force-push fact is honored: HEAD^1 judges the newest pushed
     # commit (its bump carries), and the checkout does NOT answer OUT OF
     # REACH on a line no depth of history would mend. The narrowed
@@ -2093,6 +2007,23 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     assert proc.returncode == 3
     assert "CHART_HISTORY_MAX_DEPTH=777" in output
     assert "no depth of history puts it there" in output
+
+
+# The branches releases are published from, as CI names them.
+PRD_LINE = "feat/agentic-foundations/prd"
+
+
+def _push_env(before=None, branch="main"):
+    """The environment a push pipeline carries: the branch it pushed and
+    the tip that branch carried before the push (absent on a first push,
+    a re-run, a scheduled pipeline)."""
+    env = {
+        "CI_COMMIT_BRANCH": branch,
+        "CI_DEFAULT_BRANCH": "main",
+    }
+    if before is not None:
+        env["CI_COMMIT_BEFORE_SHA"] = before
+    return env
 
 
 def _run_env(repo, env_extra):

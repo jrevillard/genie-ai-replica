@@ -48,17 +48,11 @@ set -u
 
 GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chart-version-check.py"
 
-# The PRD umbrella branch needs no named base any more: it is a RELEASE
-# LINE (a branch releases are published from — the deploy repo's forge
-# overlay tracks it), so a push to it is judged as the push it is, and
-# the pushed range needs no base of its own. The fork-point scan is
-# kept for the branches that still need it: the scan cannot tell a CHILD
-# branch forked from this one from this one's own PARENT (the local
-# graph is the same shape seen from either side), so a child truncates
-# the judged range (#3028) — a feature branch's pipeline has no merge
-# request naming its base, and its merge request's own pipeline judges
-# the authoritative diff-base range (#2396). An operator-set
-# CHART_BASE_REF (a project CI variable) still wins on any of them: the
+# The gate names the release lines (the branches releases are published
+# from — the default branch, the PRD campaign line, the product release
+# lines) and judges a push to one as the push it is; the PRD umbrella
+# branch therefore needs no named base any more. An operator-set
+# CHART_BASE_REF (a project CI variable) still wins on any branch: the
 # named base is authoritative.
 
 measured_depth() {
@@ -68,6 +62,19 @@ measured_depth() {
   # history as far deeper than any deepen can explain (on this
   # repository: 205 first-parent at depth 200, 552 reachable) and spend
   # the bound before the loop starts.
+  #
+  # The chain the gate must have WHOLE is the one it judges: on a
+  # merge-request pipeline that is the RELEASE LINE — the target branch
+  # the job fetched as refs/remotes/origin/chart-target. With the
+  # repository's rebase merge method the checkout's HEAD is the rebased
+  # SOURCE branch, and measuring that would let the budget run out while
+  # the target's chain is still cut.
+  if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] \
+      && git rev-parse --verify --quiet refs/remotes/origin/chart-target >/dev/null 2>&1; then
+    git rev-list --first-parent --count refs/remotes/origin/chart-target 2>/dev/null \
+      || echo "${CHART_HISTORY_DEPTH:-200}"
+    return
+  fi
   git rev-list --first-parent --count HEAD 2>/dev/null \
     || echo "${CHART_HISTORY_DEPTH:-200}"
 }
@@ -110,15 +117,17 @@ while :; do
   # fetched would let the bound pass while the history grew past it; one
   # that read more quits while the budget is unspent.
   fetched_depth="$(measured_depth)"
-  if [ $((fetched_depth + step)) -gt "$max" ]; then
-    # The budget's CEILING, not a multiple of the step: land ON it. The
-    # step sequence doubles (50, 100, 200, ...), so the last step before
-    # the ceiling can overshoot it by far more than the remaining
-    # budget — and a step refused for overshooting would leave the
-    # budget UNSPENT at the depth the gate needs (the PRD line sits at
-    # ~1825 first-parent commits, the ceiling at 2000).
-    step=$((max - fetched_depth))
-    if [ "$step" -le 0 ]; then
+  # The step SEQUENCE doubles (50, 100, 200, ...); the amount asked for
+  # is that step, clipped to the budget left. The budget's CEILING is
+  # not a multiple of the step: the last step before the ceiling can
+  # overshoot it by far more than the remaining budget — and a step
+  # refused for overshooting would leave the budget UNSPENT at the depth
+  # the gate needs (the PRD line sits at ~1825 first-parent commits, the
+  # ceiling at 2000).
+  deepen="$step"
+  if [ $((fetched_depth + deepen)) -gt "$max" ]; then
+    deepen=$((max - fetched_depth))
+    if [ "$deepen" -le 0 ]; then
       echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history." >&2
       echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
       echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
@@ -138,12 +147,12 @@ while :; do
     # the pipeline runs in a fork (origin is the fork there, and its
     # branch of the same name is a different branch), origin otherwise.
     if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
-      git fetch --quiet --deepen="$step" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        || git fetch --quiet --deepen="$step" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        || git fetch --quiet --deepen="$step" origin "$refspec" \
+      git fetch --quiet --deepen="$deepen" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+        || git fetch --quiet --deepen="$deepen" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+        || git fetch --quiet --deepen="$deepen" origin "$refspec" \
         || true
     else
-      git fetch --quiet --deepen="$step" origin "$refspec" || true
+      git fetch --quiet --deepen="$deepen" origin "$refspec" || true
     fi
   elif [ -z "${CHART_BASE_REF:-}" ] && [ -n "${CI_COMMIT_BRANCH:-}" ] \
       && [ "${CI_COMMIT_BRANCH}" = "${CI_DEFAULT_BRANCH:-}" ]; then
@@ -164,8 +173,8 @@ while :; do
     # fork-point scan reads them.
     :
   else
-    git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
+    git fetch --quiet --deepen="$deepen" origin "+refs/heads/*:refs/remotes/origin/*" || true
   fi
-  git fetch --quiet --deepen="$step" origin "$CI_COMMIT_SHA" || true
+  git fetch --quiet --deepen="$deepen" origin "$CI_COMMIT_SHA" || true
   step=$((step * 2))
 done

@@ -177,6 +177,14 @@ WATCH_SETS = {
 # merge request lands — and that path judges the landing.
 RELEASE_LINE_PATTERNS = ("*/prd", "release/*")
 
+# The rule a version-number collision breaks, told the same way wherever
+# it fires.
+ONE_NUMBER_ONE_TREE = (
+    "  One version number must name one tree of the chart: the deploy repo "
+    "names the release it installs, and a number that names two trees "
+    "names neither.\n"
+)
+
 # The gate's own "I could not read the history" answer. It is NOT the
 # definitive "this change carries no chart commit" (None): a gate that
 # knows it checked nothing must not answer PASS, because the job that
@@ -237,6 +245,7 @@ def max_history_depth():
     return depth if depth else "unset"
 
 
+@functools.lru_cache(maxsize=None)
 def chart_version(ref, chart):
     """The version declared in <ref>:<chart>/Chart.yaml, or None."""
     rc, out = git("show", f"{ref}:{chart}/Chart.yaml")
@@ -795,16 +804,26 @@ def release_states(line, chart):
     return states
 
 
-def content_differs(first, second, chart):
-    """The watched paths whose content differs between two states."""
+def watched_diff(first, second, chart):
+    """(returncode, the watched paths whose content differs between two states).
+
+    The chart's own manifest is NOT content: it is the version itself, and
+    the rule "the watched paths, minus that one" lives here so the span's
+    judgment and the collision check cannot drift apart.
+    """
     rc, changed = git("diff", "--name-only", f"{first}..{second}", "--", *WATCHED)
     if rc != 0:
-        return []
-    return [
+        return rc, []
+    return rc, [
         name
         for name in changed.split("\n")
         if name and name != f"{chart}/Chart.yaml"
     ]
+
+
+def content_differs(first, second, chart):
+    """The watched paths whose content differs between two states."""
+    return watched_diff(first, second, chart)[1]
 
 
 def spent_number(states, new_states, chart):
@@ -824,8 +843,6 @@ def spent_number(states, new_states, chart):
     change lands (two commits of one push) and "existing" when it is
     between a landed state and one the line already held.
     """
-    if states is None:
-        return None
     landed = {sha for sha, _ in new_states}
     existing = [(sha, version) for sha, version in states if sha not in landed]
     # Two landed states against each other: a push lands every commit it
@@ -1093,9 +1110,10 @@ def chart_commits():
         return UNREADABLE
     # The last resort has no range: the pair it judges is the one the
     # gate always judged, and only its newer state lands.
+    commits = out.split("\n") if out else []
     return (
-        None, None, out.split("\n") if out else [], "HEAD",
-        [out.split("\n")[0]] if out else [],
+        None, None, commits, "HEAD",
+        [commits[0]] if commits else [],
     )
 
 
@@ -1197,7 +1215,7 @@ def main():
             commits[-1][:8] if len(commits) > 1 else f"the parent of {newest[:8]}"
         )
 
-    rc, changed = git("diff", "--name-only", f"{previous}..{endpoint}", "--", *WATCHED)
+    rc, content = watched_diff(previous, endpoint, chart)
     if rc != 0:
         print(
             "FAIL: the chart history could not be diffed — the gate checked "
@@ -1211,11 +1229,6 @@ def main():
             "see the real verdict."
         )
         return 1
-    content = [
-        name
-        for name in changed.split("\n")
-        if name and name != f"{chart}/Chart.yaml"
-    ]
     if not content:
         if commits is None:
             # The range's listing is empty AND its trees agree: the change
@@ -1235,6 +1248,7 @@ def main():
 
     old = chart_version(previous, chart)
     new = chart_version(endpoint, chart)
+    moved = f"the chart's version moved {old} -> {new} with its content"
     if old == new:
         print(
             f"FAIL: the chart's content changed without a version bump.\n"
@@ -1253,7 +1267,7 @@ def main():
     if release_line is NO_RELEASE_LINE:
         # The feature-branch path: the change lands on a parent no ref
         # here names. The merge-request path judges that landing.
-        print(f"the chart's version moved {old} -> {new} with its content")
+        print(moved)
         return 0
     if release_line is None:
         print(
@@ -1262,7 +1276,7 @@ def main():
             "line already spends.",
             file=sys.stderr,
         )
-        print(f"the chart's version moved {old} -> {new} with its content")
+        print(moved)
         return 0
     states = release_states(release_line, chart)
     if states is None:
@@ -1279,12 +1293,10 @@ def main():
         return 1
     landed = []
     for sha in landed_shas:
-        version = next(
-            (v for s, v in states if s == sha), None
-        ) if states else None
-        if version is None:
-            version = chart_version(sha, chart)
-        landed.append((sha, version))
+        # The version the state's OWN tree carries — the same fact the
+        # line's states carry for it (the version moves only where the
+        # chart's manifest moves), read once.
+        landed.append((sha, chart_version(sha, chart)))
     if states and is_shallow_root(states[0][0]):
         # The line's history is cut: the states below the cut were not
         # read, so a version number they spent — over a different chart
@@ -1321,10 +1333,8 @@ def main():
                 f"{spent!r} with a different chart content.\n"
                 f"  {first[:8]} and {second[:8]} both carry it:\n"
                 + "".join(f"    {name}\n" for name in changed)
-                + "  One version number must name one tree of the chart: the "
-                "deploy repo names the release it installs, and a number "
-                "that names two trees names neither.\n"
-                "  The commit that moved the content must move the version "
+                + ONE_NUMBER_ONE_TREE
+                + "  The commit that moved the content must move the version "
                 "with it."
             )
             return 1
@@ -1334,14 +1344,12 @@ def main():
             f"  {first[:8]} carries that version with a different chart "
             f"content, and {second[:8]} carries it too:\n"
             + "".join(f"    {name}\n" for name in changed)
-            + "  One version number must name one tree of the chart: the "
-            "deploy repo names the release it installs, and a number that "
-            "names two trees names neither.\n"
-            "  The change needs its own bump — the one it inherited is "
+            + ONE_NUMBER_ONE_TREE
+            + "  The change needs its own bump — the one it inherited is "
             "spoken for."
         )
         return 1
-    print(f"the chart's version moved {old} -> {new} with its content")
+    print(moved)
     return 0
 
 

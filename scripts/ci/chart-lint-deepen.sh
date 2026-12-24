@@ -2,10 +2,12 @@
 # The chart:lint adaptive deepen loop (#3125 moved it out of
 # .gitlab-ci.yml so a test can drive it).
 #
-# The gate (chart-version-check.py) answers exit 3 — "this change's
-# commit range starts beyond the fetched history" — while the checkout
-# is too shallow to read the range, and 0 (verdict: pass) or 1 (verdict:
-# fail) once it can. This script owns the chart:lint job's WHOLE fetch
+# The gate (chart-version-check.py) answers exit 3 — "the gate read too
+# little to judge" — while the checkout is too shallow: either this
+# change's commit range starts beyond the fetched history, or the
+# release line's history is cut where the change's version may already
+# have been spent. It answers 0 (verdict: pass) or 1 (verdict: fail)
+# once it can. This script owns the chart:lint job's WHOLE fetch
 # plan (#3198): the initial fetches the job's script used to carry
 # live at the top of this script, and the loop below reuses the same
 # helpers — one refspec, one URL chain, one fork-vs-origin rule, one
@@ -43,31 +45,18 @@ set -u
 
 GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chart-version-check.py"
 
-# Name the base when the pipeline knows it: the fork-point scan cannot
-# tell a CHILD branch forked from this one from this one's own PARENT
-# (the local graph is the same shape seen from either side), so a child
-# truncates the judged range (#3028). The PRD umbrella branch's own
-# pipeline has no merge request naming its base (it is what merge
-# requests target) and is cut from the default branch. Every other
-# branch pipeline keeps the scan: its merge request's pipeline judges
-# the authoritative diff-base range, and a stacked branch without one
-# still needs the scan (#2396). (A push to the DEFAULT branch needs
-# neither: the gate derives the pushed range itself — #3125.)
-if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
-  case "${CI_COMMIT_BRANCH:-}" in
-    */prd)
-      # An operator-set CHART_BASE_REF (a project CI variable) wins: a
-      # PRD branch cut from something other than the default branch
-      # declares it there. Naming the default branch is an ASSUMPTION
-      # (a PRD stacked on another PRD is over-included: its parent's
-      # stack enters the range and the verdict can be about an older
-      # pair) — a declared base (a project CI variable, or a
-      # pipeline-level one) is the way to correct it.
-      CHART_BASE_REF="${CHART_BASE_REF:-refs/remotes/origin/${CI_DEFAULT_BRANCH:-main}}"
-      export CHART_BASE_REF
-      ;;
-  esac
-fi
+# The PRD umbrella branch needs no named base any more: it is a RELEASE
+# LINE (a branch releases are published from — the deploy repo's forge
+# overlay tracks it), so a push to it is judged as the push it is, and
+# the pushed range needs no base of its own. The fork-point scan is
+# kept for the branches that still need it: the scan cannot tell a CHILD
+# branch forked from this one from this one's own PARENT (the local
+# graph is the same shape seen from either side), so a child truncates
+# the judged range (#3028) — a feature branch's pipeline has no merge
+# request naming its base, and its merge request's own pipeline judges
+# the authoritative diff-base range (#2396). An operator-set
+# CHART_BASE_REF (a project CI variable) still wins on any of them: the
+# named base is authoritative.
 
 step=50
 max="${CHART_HISTORY_MAX_DEPTH:-}"
@@ -341,8 +330,8 @@ while :; do
   # that read more quits while the budget is unspent.
   fetched_depth="$(measured_depth)"
   if [ $((fetched_depth + step)) -gt "$max" ]; then
-    echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
-    echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a default-branch pipeline) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
+    echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history." >&2
+    echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
     if fetch_failures_present; then
       echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
       report_fetch_failures

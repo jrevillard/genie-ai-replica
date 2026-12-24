@@ -212,6 +212,21 @@ def test_sweep_catches_dotted_import_langchain_shape(tmp_path):
     assert mod.apply_patch(bare, mod.SITES[mod.ARANGODB_TARGET]) == "already-patched"
 
 
+def test_sweep_catches_indented_unknown_legacy_import(tmp_path):
+    """An unknown legacy import INDENTED inside a function — the realistic
+    upstream-drift shape, since one of the three known sites is itself the
+    lazy indented import — must abort the build like a module-level one."""
+    p = _write(
+        tmp_path / "arangodb.py",
+        ARANGODB_PATCHED.replace(
+            "def build():\n    return None",
+            "def build():\n    from langchain.chains import ConversationChain\n    return None",
+        ),
+    )
+    with pytest.raises(SystemExit, match="ASSERT-ON-PATCH GUARD FAILED"):
+        mod.apply_patch(p, mod.SITES[mod.ARANGODB_TARGET])
+
+
 def test_variant_gate_skips_without_langchain_classic(monkeypatch, capsys):
     """VARIANT GATE: on a lock without langchain 1.x (the fat lock keeps
     0.3.x until #3155) the patcher skips itself with a printed reason

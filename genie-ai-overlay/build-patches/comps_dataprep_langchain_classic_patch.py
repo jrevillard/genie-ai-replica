@@ -104,12 +104,13 @@ SITES: dict[Path, list[tuple[str, str]]] = {
 }
 
 # A `from langchain import x` / `from langchain.<sub> import x` line — the
-# legacy import shapes — plus the dotted `import langchain.<sub>` shape.
+# legacy import shapes, at ANY indent (the known lazy site sits inside a
+# function) — plus the dotted `import langchain.<sub>` shape.
 # `from langchain_core...`, `from langchain_community...` etc. carry an
 # underscore right after `langchain` and do NOT match; a bare
 # `import langchain` stays legal on the 1.x line and does NOT match.
 LEGACY_IMPORT = re.compile(
-    r"^(?:from\s+langchain(?:\.[A-Za-z_][A-Za-z0-9_.]*)?\s+import\s|import\s+langchain\.[A-Za-z_][A-Za-z0-9_.]*)",
+    r"^[ \t]*(?:from\s+langchain(?:\.[A-Za-z_][A-Za-z0-9_.]*)?\s+import\s|import\s+langchain\.[A-Za-z_][A-Za-z0-9_.]*)",
     re.MULTILINE,
 )
 

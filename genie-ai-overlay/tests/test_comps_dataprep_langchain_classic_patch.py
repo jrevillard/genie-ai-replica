@@ -3,7 +3,7 @@
 """
 Tests for build-patches/comps_dataprep_langchain_classic_patch.py.
 
-The patch exists because the dataprep locks moved to the langchain 1.x line
+The patch exists because the dataprep SLIM lock moved to the langchain 1.x line
 (#3170, wave W-A222) while upstream comps v1.5 still imports the legacy
 chain/splitter modules from the pre-split `langchain` package paths — and
 the repo imports both vendored modules at boot, so the vendored lines would

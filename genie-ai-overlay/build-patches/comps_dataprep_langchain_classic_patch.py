@@ -8,7 +8,7 @@ langchain legacy imports onto the langchain 1.x paths.
 
 THE DEFECT (#3170)
 ------------------
-The dataprep dependency locks moved to the langchain 1.x line (issue
+The dataprep SLIM lock moved to the langchain 1.x line (issue
 #3170, wave W-A222) because four CVE advisories are fixed only there
 (langchain-core >= 1.2.22, langchain-openai >= 1.1.14,
 langchain-text-splitters >= 1.1.2) and the 0.3.x line caps
@@ -109,7 +109,7 @@ SITES: dict[Path, list[tuple[str, str]]] = {
 # underscore right after `langchain` and do NOT match; a bare
 # `import langchain` stays legal on the 1.x line and does NOT match.
 LEGACY_IMPORT = re.compile(
-    r"^(\s*)(?:from\s+langchain(?:\.[A-Za-z_][A-Za-z0-9_.]*)?\s+import\s|import\s+langchain\.[A-Za-z_][A-Za-z0-9_.]*)",
+    r"^(?:from\s+langchain(?:\.[A-Za-z_][A-Za-z0-9_.]*)?\s+import\s|import\s+langchain\.[A-Za-z_][A-Za-z0-9_.]*)",
     re.MULTILINE,
 )
 
@@ -135,29 +135,30 @@ def _rewrite(text: str, path: Path, sites: list[tuple[str, str]]) -> str:
         if legacy not in text and replacement in text:
             # already-patched shape for this site.
             continue
-        found = len(re.findall(r"^[ \t]*" + re.escape(legacy) + r"[ \t\r]*$", text, re.MULTILINE))
+        # The site is matched with its own leading indent and trailing EOL so
+        # a re-indent (upstream moving the import into a function) or a CRLF
+        # line ending survives the rewrite unchanged. The replacement lines
+        # are joined with a newline so the multi-site replacement emits
+        # two separate physical lines; the file's own EOL convention rides
+        # the captured `eol` group on every emitted line. One compiled
+        # pattern serves the count AND the rewrite (the sibling patchers'
+        # subn idiom) — two independently-built patterns could drift.
+        pattern = re.compile(
+            r"^(?P<indent>[ \t]*)" + re.escape(legacy) + r"(?P<eol>[ \t\r]*)$",
+            re.MULTILINE,
+        )
+        text, found = pattern.subn(
+            lambda m, rep=replacement: "\n".join(
+                f"{m.group('indent')}{line}{m.group('eol')}" for line in rep.split("\n")
+            ),
+            text,
+        )
         if found != 1:
             raise SystemExit(
                 f"ASSERT-ON-PATCH GUARD FAILED: expected exactly one `{legacy}` in {path}, found {found}. "
                 f"Upstream restructured the langchain imports — re-derive the site table for the new comps "
                 f"version and update genie-ai-overlay/OVERRIDES.yaml."
             )
-        # The site is matched with its own leading indent and trailing EOL so
-        # a re-indent (upstream moving the import into a function) or a CRLF
-        # line ending survives the rewrite unchanged. The replacement lines
-        # are joined with a newline so the multi-site replacement emits
-        # two separate physical lines; the file's own EOL convention rides
-        # the captured `eol` group on every emitted line.
-        pattern = re.compile(
-            r"^(?P<indent>[ \t]*)" + re.escape(legacy) + r"(?P<eol>[ \t\r]*)$",
-            re.MULTILINE,
-        )
-        text = pattern.sub(
-            lambda m, rep=replacement: "\n".join(
-                f"{m.group('indent')}{line}{m.group('eol')}" for line in rep.split("\n")
-            ),
-            text,
-        )
     return text
 
 
@@ -185,11 +186,14 @@ def apply_patch(path: Path, sites: list[tuple[str, str]]) -> str:
                 )
     # The post-patch sweep: NO legacy-shape langchain import may survive —
     # one the table does not know crashes the boot the same way the known
-    # ones would.
-    leftover = LEGACY_IMPORT.search(_read(path))
+    # ones would. Content check on `text`, not a write verification: after
+    # the write, `text` IS the disk content (newline="" on both sides), and
+    # in the already-patched branch nothing was written.
+    leftover = LEGACY_IMPORT.search(text)
     if leftover:
         raise SystemExit(
-            f"ASSERT-ON-PATCH GUARD FAILED: a `from langchain ...` legacy import survives in {path} "
+            f"ASSERT-ON-PATCH GUARD FAILED: a legacy langchain import (`from langchain ...` or dotted "
+            f"`import langchain.x`) survives in {path} "
             f"after patching — upstream grew one the site table does not know; add it to the site table "
             f"and update genie-ai-overlay/OVERRIDES.yaml."
         )

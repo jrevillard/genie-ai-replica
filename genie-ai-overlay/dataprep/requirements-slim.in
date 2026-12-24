@@ -58,23 +58,15 @@
 # hash-pinned in the compiled lock, never in this file). Keep the inputs
 # stable; bump them deliberately.
 #
-# W-A222 migration (#3169 / #3170 / #3171, 2026-12-24): the FastAPI line
-# moved 0.116 -> 0.168 (starlette 0.47 -> 1.x, six starlette advisories),
-# the langchain family moved 0.3.x -> 1.x as one unit (four advisories,
-# fixed only on the 1.x line), openai moved 1.x -> 2.x (forced by
-# langchain-openai 1.1.14), the otel trio moved 1.41.0 -> 1.44.0 with the
-# instrumentation floors at >= 0.65b0 (fastapi 0.168 requires
-# opentelemetry-api >= 1.44.0; the exact trio pin makes the resolver
-# converge on the instrumentation release whose semantic-conventions
-# pins that exact api), prometheus-fastapi-instrumentator moved 7 -> 8
-# (7.x caps starlette < 1.0.0), and the `lxml < 6` cap was DELETED
-# (#3171: the cap existed for the PI patch test's determinism only —
-# remove_pis is native upstream at the unstructured 0.27.37 pin, and on
-# lxml >= 6 the HTML parser constructs no PI nodes at all, so the crash
-# the patch guards cannot happen; the behavioral test skips there by
-# design). The FAT lock moved fastapi/starlette/otel/instrumentator in
-# the same wave; its langchain family and lxml stay 0.3.x / 5.4.0 until
-# #3155 regenerates it.
+# W-A222 migration (#3169 / #3170 / #3171, 2026-12-24): the FastAPI line,
+# the langchain family (as one unit), openai, the otel tier,
+# prometheus-fastapi-instrumentator and lxml all moved — each pin comment
+# below carries that pin's own WHY (advisory ids, floors, forced moves),
+# so only the summary lives here: fastapi 0.116 -> 0.168, langchain
+# 0.3.x -> 1.x, openai 1.x -> 2.x, otel 1.41.0/0.62b0 -> 1.44.0/0.65b0,
+# instrumentator 7 -> 8, and the `lxml < 6` cap deleted. The FAT lock
+# moved fastapi/starlette/otel/instrumentator in the same wave; its
+# langchain family and lxml stay 0.3.x / 5.4.0 until #3155 regenerates it.
 
 aiofiles==25.1.0
 aiohttp==3.14.3

@@ -18,7 +18,8 @@ aliases:
 > by default — turning it OFF returns the English-then-flip path. On the
 > agentic path the per-unit relay needs a GPU-backed translator; the legacy
 > path is not gated on one — it uses whichever backend the deployment
-> resolved (the CPU model when no GPU API is named).
+> resolved (the CPU model only when no GPU API is named AND the in-cluster
+> worker does not answer inside the readiness window).
 
 ## The problem (issue #829)
 
@@ -194,8 +195,9 @@ const translationWanted = wantsTranslation(targetLanguage);
    else malformed → the default, on, with a warning), so a malformed value
    turns the two halves opposite ways.
 2. The request carries a non-empty `context.language`.
-3. That language is neither `en` (English) nor `auto` (the placeholder an
-   unset client language arrives as).
+3. That language is neither `en` (English) nor `auto` (which asks for
+   detection, not for a target). A request that names no language at all
+   normalizes to the empty string and is treated the same way.
 
 On the **agentic** path (the default answering path since #3127 Phase 1)
 the per-unit relay adds a fourth condition: the translator must be
@@ -204,7 +206,8 @@ English and the finished answer is translated at the end instead — by the
 GPU-only agentic leg, which skips with its recorded reason
 (`gpu_not_configured`) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The
 legacy path is not gated on a GPU-backed translator: it uses the
-request-resolved backend (the CPU model when no GPU API is named).
+request-resolved backend (the CPU model only when no GPU API is named AND
+the in-cluster worker does not answer inside the readiness window).
 
 The third condition is the safety net for English users — even if an
 operator accidentally turns the flag on, English responses are not

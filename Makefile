@@ -95,7 +95,7 @@ lock-retriever-slim:
 lock-dataprep-slim:
 	cd genie-ai-overlay/dataprep && $(UV) pip compile requirements-slim.in \
 	  --generate-hashes \
-	  --python-version 3.11 \
+	  --python-version 3.11.5 \
 	  --python-platform x86_64-manylinux_2_31 \
 	  $(TORCH_CPU_INDEX) \
 	  --output-file requirements-slim.txt

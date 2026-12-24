@@ -14,6 +14,21 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The OS packages are refreshed by a separate, bustable layer: the monthly
+# rebuild passes --build-arg CACHE_BUST=<timestamp>, and a layer that takes
+# that argument is the only one whose cache key changes. Without this layer
+# the image carries the Debian package build the base tag shipped, FOREVER:
+# the monthly rebuild only busts a layer that exists, so an image without one
+# never moves (the 2026-12-24 census counted this image among the OS
+# findings that no rebuild could reach). Position: BELOW the dependency
+# install (the pip install is the expensive layer and stays cached across a
+# monthly bust), still root (the USER drop comes after), and above nothing
+# that writes to a package-owned path.
+ARG CACHE_BUST=0
+RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
+    CACHE_BUST=$CACHE_BUST apt-get upgrade -y --with-new-pkgs --fix-missing -o Acquire::Retries=5 && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
 COPY server.py .
 
 USER mockuser

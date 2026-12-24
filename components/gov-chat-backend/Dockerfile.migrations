@@ -1,4 +1,18 @@
 FROM node:22-alpine
+
+# The OS packages are refreshed by a separate, bustable layer: the monthly
+# rebuild passes --build-arg CACHE_BUST=<timestamp>, and a layer that takes
+# that argument is the only one whose cache key changes. Without this layer
+# the image carries the busybox/libcrypto build the base tag shipped, FOREVER:
+# the monthly rebuild only busts a layer that exists, so an image without one
+# never moves (the CVE-2025-60876 / CVE-2026-38753 / CVE-2026-38755 busybox
+# findings of the 2026-12-24 census are exactly that — alpine 3.25 carries
+# busybox 1.38.0-r13 with the fixes, this image carried 1.38.0-r9). Position:
+# ABOVE nothing that writes to a package-owned path, still root (the USER
+# drop comes at the end of the file).
+ARG CACHE_BUST=0
+RUN CACHE_BUST=$CACHE_BUST apk upgrade --no-cache
+
 WORKDIR /app
 COPY components/gov-chat-backend/scripts/migrations ./scripts/migrations
 COPY components/gov-chat-backend/scripts/migrations/run-migrations.js .

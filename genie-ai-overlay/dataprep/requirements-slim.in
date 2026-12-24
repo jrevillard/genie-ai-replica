@@ -20,9 +20,11 @@
 # POLICY — slim vs fat versions: every version below tracks the version the
 # FAT lock pins, except the CVE pins named in their own comments below
 # (Pillow, unstructured — #3154, deliberately above the fat lock because the
-# fat lock has no requirements.in and cannot follow), the otel
+# fat lock has no requirements.in and cannot follow; aiohttp, cairosvg,
+# langchain, pypdf, soupsieve — #3166, the same rule), the otel
 # instrumentation tier near the bottom (its own block explains the
-# wrapt-driven move to 1.41.0/0.62b0), and the `lxml<6` cap (resolved
+# wrapt-driven move to 1.41.0/0.62b0 and the CVE-driven move to
+# 1.45.2/0.66b2), and the `lxml<6` cap (resolved
 # 5.4.0 = the fat lock's pin today; its own comment carries the rationale).
 # The TRANSITIVE dependencies still float, and are hash-pinned in the
 # compiled lock.
@@ -49,7 +51,10 @@
 # Regenerate with `make lock-dataprep-slim` (repository root) — the
 # canonical recipe, verified byte-identical to the committed lock on
 # 2026-12-23 (#3154; uv's recorded header omits the pip-compat index
-# aliases, so make's output matches this committed file exactly). This
+# aliases, so make's output matches this committed file exactly). The
+# recipe resolves against Python 3.11.5, not 3.11: the soupsieve CVE pin
+# below needs >= 3.11.5 (the runtime image is python:3.11-slim, i.e. the
+# current 3.11.x, so the floor is honest). This
 # lock carries NO torch, so the PyTorch CPU index
 # contributes no package today; the recipe keeps it (CPU index FIRST +
 # `unsafe-best-match`, inherited from the era when this lock pinned
@@ -62,9 +67,15 @@
 # bump them deliberately.
 
 aiofiles==25.1.0
-aiohttp==3.14.3
+# aiohttp: CVE pin above the fat lock (see the POLICY note above; #3166).
+# 3.14.3 carried 17 HIGH advisories (the client parser's request replay,
+# the websocket size limits, the multipart file-descriptor exhaustion);
+# 3.14.4 closed them and 3.14.5 is the current release of the line.
+aiohttp==3.14.5
 beautifulsoup4==4.15.0
-cairosvg==2.9.0
+# cairosvg: CVE pin above the fat lock (see the POLICY note above; #3166).
+# 2.9.0 carried the two cairocffi/cffi parsing advisories; 2.9.1 closes them.
+cairosvg==2.9.1
 docarray==0.41.0
 docx2txt==0.9
 fastapi==0.116.1
@@ -76,7 +87,13 @@ huggingface-hub==0.36.2
 # raised ImportError and failed the whole ingestion with HTTP 500
 # instead of degrading (#2121). Same version the fat lock pins.
 json-repair==0.63.0
-langchain==0.3.27
+# langchain: CVE pin above the fat lock (see the POLICY note above; #3166).
+# 0.3.27 carried the LangSmith public-prompt-pull deserialization advisory
+# (HIGH) and the file-search path-traversal advisory; 0.3.30 closes both.
+# The 1.x line is NOT reachable here: langchain-community (pinned below)
+# caps langchain-core<1.0, and the langchain-core / -openai /
+# -text-splitters advisories are only closed on the 1.x line.
+langchain==0.3.30
 langchain-arangodb==0.0.6
 langchain-community==0.3.31
 langchain-core==0.3.86
@@ -91,9 +108,9 @@ openai==1.81.0
 # package that used to bring opencv-python (unstructured-inference) is gone
 # from this lock. opencv-python itself needs no torch.
 opencv-python==4.11.0.86
-opentelemetry-api==1.41.0
-opentelemetry-exporter-otlp==1.41.0
-opentelemetry-sdk==1.41.0
+opentelemetry-api==1.45.2
+opentelemetry-exporter-otlp==1.45.2
+opentelemetry-sdk==1.45.2
 pandas==2.3.3
 # Pillow: CVE pin above the fat lock (see the POLICY note above; #3154).
 # 13.0.0 fixes five advisories (CVE-2026-112902, CVE-2026-128067,
@@ -102,8 +119,13 @@ pandas==2.3.3
 Pillow==13.0.0
 prometheus-fastapi-instrumentator==7.1.0
 # pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
-# directly (PyMuPDF/AGPL removed). Same version the fat lock pins.
-pypdf==6.15.0
+# directly (PyMuPDF/AGPL removed). CVE pin above the fat lock (see the
+# POLICY note above; #3166): 6.15.0 carried 30 parsing advisories (the
+# malformed-xref infinite loops, the page-tree / font / ToUnicode memory
+# blow-ups — a crafted PDF reaches them through the ingestion path);
+# 6.21.4 closes every one of them except GHSA-vxwm-8m4v-3m2w (crafted
+# CMap entries), which is only closed on the 7.x line.
+pypdf==6.21.4
 python-arango==8.3.3
 python-docx==1.2.0
 python-multipart==0.0.32
@@ -140,6 +162,13 @@ pyyaml==6.0.3
 rank-bm25==0.2.2
 requests==2.34.2
 shortuuid==1.0.13
+# soupsieve: CVE pin above the fat lock (see the POLICY note above; #3166).
+# It rides beautifulsoup4 (whose own requirement is only ">1.2") and
+# 2.10 carried three selector-parsing advisories (the CSS_ESCAPES ReDoS,
+# the uncontrolled recursion, the polynomial descendant combinator).
+# 4.1.6 closes all three and is API-compatible with the bs4 4.15.0 pin
+# above (verified: select() and get_text() on the same tree).
+soupsieve==4.1.6
 transformers==4.57.6
 uvicorn==0.52.1
 
@@ -166,7 +195,16 @@ uvicorn==0.52.1
 # pins its semantic-conventions exactly — so the api/sdk/exporter trio and
 # the instrumentation floor move as one unit; a float below 0.62b0 would
 # pull wrapt<2 and break against unstructured again.
-opentelemetry-instrumentation-fastapi>=0.62b0
-opentelemetry-instrumentation-aiohttp-client>=0.62b0
-opentelemetry-instrumentation-requests>=0.62b0
-opentelemetry-exporter-otlp-proto-http==1.41.0
+#
+# The tier then moved 1.41.0/0.62b0 → 1.45.2/0.66b2 (#3166): opentelemetry-api
+# 1.41.0 carried the quadratic-time traceparent parsing advisory
+# (GHSA-mf5v-w3w3-f6cg) and the unbounded tracestate parsing advisory
+# (GHSA-xcq7-p3pf-p88h) — both on the W3C propagation headers every
+# instrumented service parses on the request path. 0.66b2 is the
+# instrumentation floor whose semantic-conventions pins api==1.45.2, and it
+# keeps the wrapt>=2.1.1 satisfiability unstructured needs (its own pin
+# wrapt<3.0.0,>=1.0.0).
+opentelemetry-instrumentation-fastapi>=0.66b2
+opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-requests>=0.66b2
+opentelemetry-exporter-otlp-proto-http==1.45.2

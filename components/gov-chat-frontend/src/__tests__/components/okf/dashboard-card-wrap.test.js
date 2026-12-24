@@ -119,6 +119,19 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(chip).toMatch(/max-width:\s*calc\(\s*100%\s*-\s*var\(--space-xs\)\s*\)\s*;/);
   });
 
+  it('the chip rule is the only rule on that selector', () => {
+    // A later duplicate that un-caps the chip (max-width: none; overflow:
+    // visible) would put it back out of the card while the gate stayed
+    // green — the gate reads the first matching rule.
+    const chipRules = allRules().filter((r) =>
+      r.selector
+        .split(',')
+        .map((s) => s.trim().split(':')[0].trim())
+        .includes('.okf-dashboard__redrain')
+    );
+    expect(chipRules.length).toBe(1);
+  });
+
   it('the chip label truncates with an ellipsis instead of a mid-glyph clip', () => {
     const label = rule('.okf-dashboard__redrain-text');
     expect(label).not.toBeNull();
@@ -164,12 +177,14 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // card row (in a media query or anywhere else) would put the chip back
     // out of the card while this gate stayed green. The only flex-wrap on a
     // card-row selector is the chip-scoped one.
+    const wraps = /flex-wrap\s*:\s*wrap|flex-flow\s*:[^;]*\bwrap\b/;
     const wrappers = allRules().filter(
       (r) =>
         r.selector
           .split(',')
           .map((s) => s.trim().split(':')[0].trim())
-          .some((s) => s.startsWith('.okf-dashboard__card-row')) && /flex-wrap/.test(r.body)
+          // the class may sit anywhere in the selector chain
+          .some((s) => /\.okf-dashboard__card-row\b/.test(s)) && wraps.test(r.body)
     );
     expect(wrappers.length).toBe(1);
     expect(wrappers[0].selector).toMatch(/\.okf-dashboard__card-row--meta:has\(\.okf-dashboard__redrain\)/);

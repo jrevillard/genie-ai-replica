@@ -43,7 +43,11 @@ const source = fs.readFileSync(COMPONENT, 'utf8');
 
 /** The component's style block, comments stripped (a comment may hold a
  *  brace, which would cut a rule's body short). */
-const style = ((source.match(/<style[^>]*>([\s\S]*?)<\/style>/) || ['', ''])[1] || '').replace(/\/\*[\s\S]*?\*\//g, '');
+const style = ((source.match(/<style[^>]*>([\s\S]*?)<\/style>/) || ['', ''])[1] || '')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  // collapse the whitespace that follows a '}' so the rule that comes next
+  // is still reachable by the lookbehind below
+  .replace(/}\s+/g, '}');
 
 /** The template (the style block is not part of it). */
 const template = source.slice(0, source.indexOf('<style'));
@@ -52,12 +56,15 @@ const template = source.slice(0, source.indexOf('<style'));
  *  a modifier class (`.okf-dashboard__card-row--meta`) never answers for
  *  its base, and a grouped selector list (`.a, .b {`) answers for both. */
 function rule(selector) {
-  // The lookbehind (not a consumed '}') keeps every rule reachable: the
-  // closing brace of one rule is the opening context of the next.
-  const re = /(?<=^|\})([^{};]*?)\s*\{([^{}]*)\}/g;
+  const re = /(?<=^|\})\s*([^{};]*?)\s*\{([^{}]*)\}/g;
   let m;
   while ((m = re.exec(style)) !== null) {
-    const selectors = m[1].split(',').map((s) => s.trim());
+    const selectors = m[1]
+      .split(',')
+      .map((s) => s.trim())
+      // a pseudo-class suffix is not part of the selector's identity:
+      // `.a:has(.b)` answers for `.a`
+      .map((s) => s.split(':')[0].trim());
     if (selectors.includes(selector)) return m[2];
   }
   return null;
@@ -102,14 +109,28 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(label).toMatch(/white-space:\s*nowrap\s*;/);
   });
 
-  it('every lifecycle chip carries the capped class AND its label element', () => {
+  it('every chip carries the capped class AND its label element', () => {
     // A chip that loses the cap class, or whose label falls out of it, is
-    // the defect returning — the count of chips is not the contract, their
-    // structure is.
-    const chips = template.match(/class="okf-dashboard__redrain"[\s\S]*?<\/DsPill>/g) || [];
+    // the defect returning. The chips are matched as chips (not as
+    // "elements that still carry the class") — a chip that dropped the
+    // class would otherwise slip past this very check.
+    const chips = template.match(/<DsPill[\s\S]*?<\/DsPill>/g) || [];
     expect(chips.length).toBeGreaterThan(0);
     for (const chip of chips) {
+      expect(chip).toMatch(/class="okf-dashboard__redrain"/);
       expect(chip).toMatch(/okf-dashboard__redrain-text/);
     }
+  });
+
+  it('the wrap reaches only the rows that carry a chip', () => {
+    // A chip-LESS row must keep its height: an unconditional wrap on the
+    // meta row changed every card on the board.
+    expect(style).toMatch(/\.okf-dashboard__card-row--meta:has\(\.okf-dashboard__redrain\)/);
+  });
+
+  it('the meta row carries the modifier the wrap rule is bound to', () => {
+    // Without the modifier on the row, the wrap never reaches the chip: the
+    // chip is then crushed to a sliver and pokes past the card.
+    expect(template).toMatch(/class="okf-dashboard__card-row okf-dashboard__card-row--meta"/);
   });
 });

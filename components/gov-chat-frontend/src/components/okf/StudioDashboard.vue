@@ -1267,7 +1267,10 @@ export default {
   /* #3162 — the chip is capped to the card: its own label can be wider than
      the card (the queue chip is templated), so without the cap the chip
      left the card. The cap leaves room for the chip's own margin, so the
-     chip's outer edge stays inside the card's content box. */
+     chip's outer edge stays inside the card's content box. Either
+     declaration alone keeps the chip inside (the overflow gives the flex
+     item a zero minimum size); both are kept deliberately — the cap is the
+     hard limit, the overflow is the clip. */
   max-width: calc(100% - var(--space-xs));
   overflow: hidden;
 }
@@ -1344,9 +1347,13 @@ export default {
   align-items: center;
   gap: var(--space-xs);
 }
-/* #3162 — the META row wraps, the name row does not: the chip is nowrap
-   (ds-pill) and would otherwise be pushed past the card's content box. */
-.okf-dashboard__card-row--meta {
+/* #3162 — a meta row that carries a lifecycle chip WRAPS, so the chip drops
+   to its own line; the chip is nowrap (ds-pill) and would otherwise be
+   pushed past the card's content box. A chip-LESS row is left alone: the
+   card's height must not change for the cards the defect never touched.
+   The name row shares the row class and never wraps (its single truncating
+   line is the card). */
+.okf-dashboard__card-row--meta:has(.okf-dashboard__redrain) {
   flex-wrap: wrap;
 }
 .okf-dashboard__redrain-text {

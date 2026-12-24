@@ -132,12 +132,16 @@ def test_html_selector_stack_extracts_text():
 
     The slim dataprep lock pins ``soupsieve 4.1.6`` (the CVE fix for the
     CSS_ESCAPES ReDoS, the uncontrolled recursion in the CSS parser and the
-    polynomial descendant combinator) against ``beautifulsoup4 4.15.0``,
-    whose own requirement is only ``soupsieve>1.2`` — the resolver therefore
-    does not guarantee the pairing. It is exercised HERE, in the image that
-    installs the pinned versions, because unstructured's HTML partitioner
-    SWALLOWS a parse error: a broken pairing would ingest documents with no
-    text at all instead of failing loudly.
+    polynomial descendant combinator). ``beautifulsoup4 4.15.0`` declares
+    only ``soupsieve>=1.6.1``, so without the pin the resolver would accept
+    a vulnerable 2.x/3.x — and a soupsieve major that breaks bs4's selector
+    API would NOT raise: unstructured's HTML partitioner SWALLOWS the parse
+    error, so the document would be ingested with no text at all instead of
+    failing loudly.
+
+    It runs in BOTH dataprep contract lanes (the fat image carries the older
+    pair, the slim image the CVE-fixed one) — the point is the PAIRING, not
+    the version.
     """
     bs4 = pytest.importorskip("bs4")
     pytest.importorskip("soupsieve")

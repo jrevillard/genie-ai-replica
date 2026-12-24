@@ -21,6 +21,13 @@
 # freedom on purpose; the TRANSITIVE dependencies still float, and are
 # hash-pinned in the compiled lock.)
 #
+# POLICY -- slim vs fat versions: every version below tracks the version the
+# FAT lock pins, EXCEPT the CVE pins named in their own comments (aiohttp,
+# the otel instrumentation tier -- the 2026-12-24 wave, #3166). Those pins sit
+# ABOVE the fat lock's versions on purpose: the fat locks were moved with the
+# same pins (the retriever and the reranker have a requirements.in and follow
+# freely), and the slim lock must not drift below the fix.
+#
 # DELTAS vs requirements-cpu.txt:
 #   - torch: CUDA/cu13 build -> CPU build (+cpu). Drops the 15 `nvidia-*`
 #     wheels and triton (~3 GB compressed).

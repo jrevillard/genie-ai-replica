@@ -10,6 +10,14 @@
 # `TEI_RERANKING_ENDPOINT`), and the sibling `ovms.py` is remote too. So the
 # CUDA stack is dead weight in EVERY deployment of this image.
 #
+#
+# POLICY -- slim vs fat versions: every version below tracks the version the
+# FAT lock pins, EXCEPT the CVE pins named in their own comments (aiohttp,
+# the otel instrumentation tier -- the 2026-12-24 wave, #3166). Those pins sit
+# ABOVE the fat lock's versions on purpose: the fat locks were moved with the
+# same pins (the retriever and the reranker have a requirements.in and follow
+# freely), and the slim lock must not drift below the fix.
+
 # This lock is the runtime import set of the service, with torch dropped
 # entirely (no sentence-transformers, no transformers, no torch):
 #
@@ -36,6 +44,10 @@
 #     --python-platform x86_64-manylinux_2_31 \
 #     requirements-slim.in -o requirements-slim.txt
 
+# aiohttp: CVE pin above the fat lock (the 2026-12-24 wave, #3166). 3.14.3
+# carried the client parser's request replay, the websocket size limits and
+# the multipart file-descriptor advisories; 3.14.5 closes them.
+aiohttp==3.14.5
 aiohttp
 docarray==0.41.0
 fastapi==0.116.1

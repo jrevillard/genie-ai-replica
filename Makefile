@@ -78,6 +78,7 @@ lock-reranker-slim:
 	  --generate-hashes \
 	  --python-version 3.11 \
 	  --python-platform x86_64-manylinux_2_31 \
+	  $(TORCH_CPU_INDEX) \
 	  --output-file requirements-slim.txt
 	@echo "Lock written to genie-ai-overlay/reranker/requirements-slim.txt"
 	@echo "Commit it alongside any requirements-slim.in change."

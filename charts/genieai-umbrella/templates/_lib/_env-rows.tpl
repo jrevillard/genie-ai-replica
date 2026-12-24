@@ -214,9 +214,9 @@ Returns {"missing": [<name>...], "invalid": ["<name>=<value>"...]}: the
 names with NO value (absent or emptied) and the names whose value is not
 a number of at least 1. ONE home for the check: the agent tier's ten
 budget knobs and the backend's two translation allowances are the same
-class (a fail-closed reader that needs a positive integer), and two
-copies of the loop had already drifted - one checked the shape, the
-other only the emptiness.
+class (a fail-closed reader that needs a positive number - nine of them
+read it as an integer, one as a float), and two copies of the loop had
+already drifted - one checked the shape, the other only the emptiness.
 
 Two rules make the answer the same on every map shape:
 
@@ -225,7 +225,7 @@ Two rules make the answer the same on every map shape:
     reported as "not set" on a raw map and as "not a number" on a
     pre-stringified one - the same value, two diagnoses. The operator
     set a number; the refusal must say so.
-  - the floor is 1, not "greater than zero": every reader refuses a value
+  - the floor is 1, not "greater than zero": the readers refuse a value
     below 1 - the integer readers do (the agent's required_positive_int
     rejects "0.5" outright, the backend's parsePositiveInt truncates it
     to 0 and refuses that), and the ONE float reader (the wall-clock

@@ -1810,6 +1810,13 @@ expect_fail "the agent tier with a decimal budget knob" \
   "the mandatory agent knobs are not whole numbers of at least 1" \
   $(valid_flags) --set agent.enabled=true --set 'agent.server.env.AGENT_RUN_MAX_STEPS=8.0'
 
+# The same rule for a genuine FRACTION, above the floor: the shape branch
+# refuses it, not the floor (which only "0" reaches), so the pair of cases
+# says a fraction is refused whatever its magnitude.
+expect_fail "the agent tier with a fractional budget knob above the floor" \
+  "the mandatory agent knobs are not whole numbers of at least 1" \
+  $(valid_flags) --set agent.enabled=true --set 'agent.server.env.AGENT_RUN_MAX_STEPS=8.5'
+
 # The backend's allowances: its reader TRUNCATES a decimal, so the render
 # refuses it and NAMES it rather than letting a budget change silently.
 expect_fail "the agent tier with a decimal translation allowance" \

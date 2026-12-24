@@ -1332,8 +1332,15 @@ gemnasium-python-dependency_scanning:
 # traces of pipeline 3240941095: all three jobs reported "Detected
 # supported dependency files in 'genie-ai-overlay/dataprep'", and the
 # census holds 173 dependency entities on the dataprep lock and 0 on the
-# other two). Each job therefore runs the analyzer FROM its own lock's
-# directory, so the filename resolves there.
+# other two).
+#
+# The working directory does NOT steer it: running the analyzer from the
+# lock's own directory changed nothing (measured in the trace of pipeline
+# 3245240196 -- the analyzer still reported 'genie-ai-overlay/dataprep'):
+# it resolves the paths against the repository root. The only thing it
+# honours is the FILENAME, so each job scans a name no other lock
+# carries -- the job copies its own lock to that name first, so the bytes
+# scanned are the lock's own.
 .gemnasium-per-lock-base:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
@@ -1342,9 +1349,11 @@ gemnasium-python-dependency_scanning:
     # The lock's directory, relative to the project root.
     GEMNASIUM_LOCK_DIR: "genie-ai-overlay/dataprep"
   before_script:
-    - cd "$CI_PROJECT_DIR/$GEMNASIUM_LOCK_DIR"
+    - cp "$GEMNASIUM_LOCK_DIR/requirements-slim.txt" "$GEMNASIUM_LOCK_DIR/requirements-slim-scan.txt"
   after_script:
-    # The analyzer writes its report where it runs, but the security-report
+    # The scan copy is not an artifact: drop it before the upload.
+    - rm -f "$GEMNASIUM_LOCK_DIR/requirements-slim-scan.txt"
+    # The analyzer writes its report where it scans, but the security-report
     # upload looks for gl-dependency-scanning-report.json at the PROJECT
     # ROOT. Put it back there (a no-op when the analyzer already wrote it
     # there). The SBOM upload globs **/gl-sbom-*.cdx.json, so the SBOM
@@ -1353,17 +1362,17 @@ gemnasium-python-dependency_scanning:
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim-scan.txt"
     GEMNASIUM_LOCK_DIR: "genie-ai-overlay/dataprep"
 gemnasium-python-retriever-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim-scan.txt"
     GEMNASIUM_LOCK_DIR: "genie-ai-overlay/retriever"
 gemnasium-python-reranker-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim-scan.txt"
     GEMNASIUM_LOCK_DIR: "genie-ai-overlay/reranker"
 kics-iac-sast:
   rules: *security_run_rules

@@ -70,6 +70,26 @@ function rule(selector) {
   return null;
 }
 
+/** Every rule in the style block, at any depth (a rule nested in a media
+ *  query is a rule too). */
+function allRules() {
+  const out = [];
+  const stack = [];
+  let selStart = 0;
+  for (let i = 0; i < style.length; i++) {
+    const c = style[i];
+    if (c === '{') {
+      stack.push({ selector: style.slice(selStart, i).trim(), bodyStart: i + 1 });
+      selStart = i + 1;
+    } else if (c === '}') {
+      const frame = stack.pop();
+      if (frame) out.push({ selector: frame.selector, body: style.slice(frame.bodyStart, i) });
+      selStart = i + 1;
+    }
+  }
+  return out;
+}
+
 describe('Studio dashboard — a card chip cannot leave the card (#3162)', () => {
   it('the meta row wraps, so a chip drops to its own line', () => {
     const meta = rule('.okf-dashboard__card-row--meta');
@@ -80,7 +100,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
   it('the NAME row does not wrap — its single truncating line is the card', () => {
     const row = rule('.okf-dashboard__card-row');
     expect(row).not.toBeNull();
-    expect(row).not.toMatch(/flex-wrap/);
+    expect(row).not.toMatch(/flex-wrap:\s*wrap/);
   });
 
   it('the card row stays a flex container — the wrap needs one', () => {
@@ -114,7 +134,18 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // the defect returning. The chips are matched as chips (not as
     // "elements that still carry the class") — a chip that dropped the
     // class would otherwise slip past this very check.
-    const chips = template.match(/<DsPill[\s\S]*?<\/DsPill>/g) || [];
+    const chips = [];
+    const openTag = /<DsPill\b[^>]*>/g;
+    let m;
+    while ((m = openTag.exec(template)) !== null) {
+      const tag = m[0];
+      if (tag.endsWith('/>')) {
+        chips.push(tag);
+        continue;
+      }
+      const end = template.indexOf('</DsPill>', m.index);
+      chips.push(template.slice(m.index, end < 0 ? m.index + tag.length : end));
+    }
     expect(chips.length).toBeGreaterThan(0);
     for (const chip of chips) {
       expect(chip).toMatch(/class="okf-dashboard__redrain"/);
@@ -126,6 +157,22 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // A chip-LESS row must keep its height: an unconditional wrap on the
     // meta row changed every card on the board.
     expect(style).toMatch(/\.okf-dashboard__card-row--meta:has\(\.okf-dashboard__redrain\)/);
+  });
+
+  it('no OTHER rule wraps a card row — a later duplicate would reinstate the defect', () => {
+    // The gate reads the FIRST matching rule; a second rule that wraps the
+    // card row (in a media query or anywhere else) would put the chip back
+    // out of the card while this gate stayed green. The only flex-wrap on a
+    // card-row selector is the chip-scoped one.
+    const wrappers = allRules().filter(
+      (r) =>
+        r.selector
+          .split(',')
+          .map((s) => s.trim().split(':')[0].trim())
+          .some((s) => s.startsWith('.okf-dashboard__card-row')) && /flex-wrap/.test(r.body)
+    );
+    expect(wrappers.length).toBe(1);
+    expect(wrappers[0].selector).toMatch(/\.okf-dashboard__card-row--meta:has\(\.okf-dashboard__redrain\)/);
   });
 
   it('the meta row carries the modifier the wrap rule is bound to', () => {

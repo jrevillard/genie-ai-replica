@@ -28,13 +28,7 @@ to the state at its range's head. If the chart's content changed
 across the span, the umbrella's Chart.yaml version must have moved
 across it too (#3150 — judging only the newest two chart commits read
 a bump landed in an earlier commit of the same merge request as
-missing). One window the span judgment accepts on purpose: a range
-that crosses a merge INTO the branch — main bumped after the fork and
-the branch merged it in — passes on the merged-in bump, because the
-version is read at the range's head and demanding the change's OWN
-bump there would re-open #3150's false positive. The pushed path
-refuses the same landing (its bound already carries the bump);
-reconciling the two verdicts is #3151. Two derivations matter:
+missing). Two derivations matter:
 
   * WHICH commits. An MR pipeline checks out the merge result, whose
     history interleaves the target branch's commits with this change's:
@@ -64,6 +58,31 @@ reconciling the two verdicts is #3151. Two derivations matter:
     so an assets-only change is also a change to what the umbrella
     installs. All three chart directories are watched; only the
     umbrella's Chart.yaml is exempt (it is the version itself).
+
+Two further rules
+----------------
+The span judgment answers "did the version move with the content?"; two
+more shapes escaped it, and both are judged here:
+
+  * ONE VERSION NUMBER, ONE TREE. A version number that names two
+    different chart trees names neither: the deploy repo's overlay
+    names the release it installs, and a label that stands for two
+    trees stands for neither. The span can move the version onto a
+    number the RELEASE LINE already spent — a branch that merged main
+    in after main bumped takes main's number with it, and the change's
+    own content rides on that number (#3151). The states that LAND in
+    the release line are therefore compared with the change's end
+    state: a number both carry, over different chart content, is a
+    FAILURE — the change needs its own bump. A merge request lands as
+    ONE tree (squashed), so its own intermediate trees never reach the
+    line and do not spend a number; a push to the release branch lands
+    every commit it carries, and two of them sharing a number fail.
+  * THE TREES, NOT THE COMMITS. The span's chart-commit listing is an
+    index, not the judgment: a merge commit carries no chart commit of
+    its own, so a chart edit riding only inside a merge's conflict
+    resolution leaves the listing empty — and an empty listing used to
+    end the check before any tree was read (#3152). The span's TREES
+    are diffed whatever the listing says.
 
 Usage: scripts/ci/chart-version-check.py [chart-path]
        CHART=charts/genieai-umbrella scripts/ci/chart-version-check.py
@@ -658,6 +677,62 @@ def default_branch_push_base():
     return None
 
 
+def landed_states(bound, head, commits, own_line_lands):
+    """The range's chart states that land in the release line — the ones
+    a version number must not name twice.
+
+    A merge request (or a feature branch) lands as ONE tree — the merge
+    result, squashed — so the change's own intermediate trees never reach
+    the release line and do not spend a version number; the states that
+    RODE INTO the change are the release line's own, and they do. A push
+    to the release branch IS that line's own advance: every commit it
+    carries lands, and each of them spends a number.
+
+    The change's own line is its first-parent chain inside the range;
+    the states that rode in are the ones outside it.
+    """
+    if not commits:
+        return []
+    rc, out = git("rev-list", "--first-parent", f"{bound}..{head}")
+    if rc != 0:
+        return []
+    chain = set(out.split("\n"))
+    if own_line_lands:
+        return [commit for commit in commits if commit in chain]
+    return [commit for commit in commits if commit not in chain]
+
+
+def version_reuse(landed, endpoint, version, chart):
+    """The landed state that already spends the end state's version.
+
+    One version number must name one tree of the chart: the deploy repo's
+    overlay names the release it installs, and a number that names two
+    trees names neither. Returns (commit, changed paths) for the first
+    landed state that carries the end state's version over a different
+    chart content, or None when no landed state does.
+    """
+    if version is None:
+        return None
+    for commit in landed:
+        if commit == endpoint:
+            continue
+        if chart_version(commit, chart) != version:
+            continue
+        rc, changed = git(
+            "diff", "--name-only", f"{commit}..{endpoint}", "--", *WATCHED
+        )
+        if rc != 0:
+            continue
+        content = [
+            name
+            for name in changed.split("\n")
+            if name and name != f"{chart}/Chart.yaml"
+        ]
+        if content:
+            return commit, content
+    return None
+
+
 def chart_commits():
     """The chart-touching commits the judged range holds, newest first —
     this change's own commits, plus any the range picked up through a
@@ -670,7 +745,8 @@ def chart_commits():
     not materialize the branch's whole chart history to name the span's
     endpoints.
 
-    Returns, on success, the triple (bound, head, commits): `bound` is
+    Returns, on success, the quadruple (bound, head, commits, landed):
+    `bound` is
     the START of the range the answer came from — the diff base, the
     pushed range's bound or the branch's fork point — and `head` the
     range's END, both as full SHAs (both None for the last resort,
@@ -678,8 +754,10 @@ def chart_commits():
     range holds, newest first. `commits` is None when a range that IS
     this change (the pushed range on a default-branch pipeline, the
     diff-base range, or the merge-base range) was consulted and holds
-    zero chart commits — a definitive answer the caller must report as
-    such, not a reason to look at older history. Returns UNREADABLE when not even the last
+    zero chart commits — the listing is empty, and the TREES decide.
+    `landed` are the chart states of that listing which land in the
+    release line — the states a version number must not name twice.
+    Returns UNREADABLE when not even the last
     resort could be read: the gate knows it checked nothing. Returns
     OUT_OF_REACH when the range's bound lies beyond the fetched history:
     a deeper fetch resolves it, and the gate must not answer on a pair
@@ -720,7 +798,8 @@ def chart_commits():
         # the same range, and an unrelated bump there launders an
         # unbumped change here.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
-        head = tip if rc == 0 and tip else "HEAD"
+        merged_result = rc == 0 and bool(tip)
+        head = tip if merged_result else "HEAD"
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain
             # reached: the range would carry the shared history between
@@ -767,8 +846,15 @@ def chart_commits():
         # (#2375): falling through to the merge-base range would
         # compare OLDER chart commits the change never touched and
         # print a branch-scoped verdict as if it validated this
-        # change.
-        return base, resolved(head), out.split("\n") if out else None
+        # change. The TREES still decide: a chart edit riding only
+        # inside a merge's conflict resolution leaves this listing
+        # empty (#3152).
+        commits = out.split("\n") if out else None
+        # A merge request lands as ONE tree: its own intermediate trees
+        # do not spend a version number, the states that rode into it
+        # (the target branch's) do.
+        landed = landed_states(base, head, commits or [], own_line_lands=False)
+        return base, resolved(head), commits, landed
     # No MR base: a branch pipeline. On a push to the DEFAULT branch the
     # branch pipeline's question answers itself — the push names the
     # range, and the fork-point scan would read UNRELATED branches: on
@@ -810,7 +896,14 @@ def chart_commits():
             )
             if rc != 0:
                 return UNREADABLE
-            return push_base, resolved("HEAD"), log.split("\n") if log else None
+            commits = log.split("\n") if log else None
+            # The push IS the release branch's own advance: every commit
+            # it carries lands, and two of them sharing a version number
+            # spend it twice.
+            landed = landed_states(
+                push_base, "HEAD", commits or [], own_line_lands=True
+            )
+            return push_base, resolved("HEAD"), commits, landed
         # A root-commit push has no parent to measure against: the
         # derivations below (the fork-point scan, then the last resort)
         # decide.
@@ -843,8 +936,13 @@ def chart_commits():
             # (#2381), the same shape as the diff-base range above: the
             # branch's older chart commits are already in its parent, so
             # comparing them would judge a pair this change never
-            # touched.
-            return base, resolved("HEAD"), log.split("\n") if log else None
+            # touched. The TREES still decide (#3152).
+            commits = log.split("\n") if log else None
+            # A feature branch lands as ONE tree: its own intermediate
+            # trees do not spend a version number, the states that rode
+            # into it (its parent's) do.
+            landed = landed_states(base, "HEAD", commits or [], own_line_lands=False)
+            return base, resolved("HEAD"), commits, landed
     # No fork point either (a shallow checkout without remote refs) —
     # or HEAD is already the tip of every remote branch it descends
     # from (the push to the default branch itself, or a fully-merged
@@ -858,7 +956,9 @@ def chart_commits():
         # Not even the last resort could be read: the gate knows it
         # checked nothing, and that is a FAILURE, not an answer.
         return UNREADABLE
-    return None, None, out.split("\n") if out else []
+    # The last resort has no range: no state of the release line is named
+    # by it, and the pair it judges is the one the gate always judged.
+    return None, None, out.split("\n") if out else [], []
 
 
 def main():
@@ -924,14 +1024,11 @@ def main():
             "point it at the branch this change was actually made against."
         )
         return 1
-    bound, head, commits = change
-    if commits is None:
-        print("no chart commits in this change — nothing to check")
-        return 0
-    if not commits:
+    bound, head, commits, landed = change
+    if bound is None and not commits:
         print("no chart history to compare — nothing to check")
         return 0
-    newest = commits[0]
+    newest = commits[0] if commits else None
     # The change is judged as a WHOLE: the state its range STARTS from
     # against the state at the range's HEAD (#3150). The bump may sit in
     # any of the change's commits — a judgment on the newest two only
@@ -982,6 +1079,11 @@ def main():
         if name and name != f"{chart}/Chart.yaml"
     ]
     if not content:
+        if commits is None:
+            # The range's listing is empty AND its trees agree: the change
+            # carries no chart edit at all.
+            print("no chart commits in this change — nothing to check")
+            return 0
         lead = (
             "this change's chart span" if bound is not None
             else "the last chart change"
@@ -1003,6 +1105,27 @@ def main():
             + f"  but the version is {new!r} on both sides.\n"
             "  The deploy repo names the chart it installs: without a bump, "
             "the overlay names a release the cluster is not running."
+        )
+        return 1
+    # The version moved — but a number the release line already spent
+    # names no release at all (#3151). The states the line holds are
+    # compared with the change's end state: a number both carry, over a
+    # different chart content, is a failure — the change needs its own
+    # bump, not the one the line spent.
+    reuse = version_reuse(landed, endpoint, new, chart)
+    if reuse:
+        spent, changed = reuse
+        print(
+            f"FAIL: the chart's version {new!r} already names another chart "
+            f"state.\n"
+            f"  {spent[:8]} carries that version with a different chart "
+            f"content, and {endpoint_label[:8]} carries it too:\n"
+            + "".join(f"    {name}\n" for name in changed)
+            + "  One version number must name one tree of the chart: the "
+            "deploy repo names the release it installs, and a number that "
+            "names two trees names neither.\n"
+            "  The change needs its own bump — the one it inherited is "
+            "spoken for."
         )
         return 1
     print(f"the chart's version moved {old} -> {new} with its content")

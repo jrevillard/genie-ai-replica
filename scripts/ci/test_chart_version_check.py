@@ -826,15 +826,19 @@ def test_a_push_after_main_bumped_does_not_credit_mains_bump_to_the_branch(tmp_p
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
 
-def test_a_merge_request_span_reads_the_version_at_its_range_head(tmp_path):
+def test_a_merge_request_whose_branch_merged_main_in_does_not_credit_mains_bump(tmp_path):
     """The branch merged main mid-development, so main's own bump sits
     INSIDE the diff-base range, and the branch's own unbumped chart
     commit carries the NEWEST committer date: the span's end state is
     the range's head (the branch tip, whose tree carries main's bump
     through the merge), not the date-newest chart commit (whose tree
-    predates the merge). Judged at the head, the merge result's version
-    moved 0.2.1 -> 0.2.2 with the span's content — a pass; judged at the
-    date-newest commit, the same change false-fails."""
+    predates the merge). The span's version moved 0.2.1 -> 0.2.2 — on
+    MAIN's bump, not on this change's own.
+
+    #3151: the number the change lands on is one the release line
+    already spent, on a different tree of the chart. One version number
+    must name one tree — the deploy repo's overlay names the release it
+    installs — so the change needs its own bump."""
     source, fork, value = _main_bumped_source(
         tmp_path, "mr-merged-main", main_steps=2, bump_message="main bumps the chart"
     )
@@ -866,8 +870,141 @@ def test_a_merge_request_span_reads_the_version_at_its_range_head(tmp_path):
     code, first, _ = _run_env(checkout, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
     })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+
+
+def test_a_merge_request_that_bumped_after_merging_main_in_passes(tmp_path):
+    """The counterpart of the merged-in bump: the branch merged main in
+    AND moved the version on with its own chart change. Its end state
+    carries a number the release line never spent, so the change is
+    judged on its own bump — the merged-in number is not its own."""
+    source, fork, value = _main_bumped_source(
+        tmp_path, "mr-merged-main-own-bump", main_steps=2,
+        bump_message="main bumps the chart",
+    )
+    value += 1
+    _git(source, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
+    _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
+    _write(source, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.3\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the branch's own chart bump",
+         date="2026-12-10T10:00:00 +0000")
+    checkout = _shallow_checkout(
+        tmp_path,
+        "mr-merged-main-own-bump-checkout",
+        source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", 8),
+            ("+refs/heads/main:refs/remotes/origin/main", 8),
+        ],
+        detach="refs/remotes/origin/main",
+    )
+    _git(checkout, "config", "user.email", "gate@example.org")
+    _git(checkout, "config", "user.name", "Gate")
+    _git(checkout, "config", "commit.gpgsign", "false")
+    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
+         "refs/remotes/origin/change")
+    code, first, _ = _run_env(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.3 with its content"
+
+
+def test_a_pushed_batch_whose_later_commit_changes_the_chart_without_a_bump_fails(tmp_path):
+    """#3151: one push, two commits. The first moves the chart's content
+    AND its version; the second changes the chart's content again and
+    leaves the version where it was. The batch's span reads 0.2.1 ->
+    0.2.2 and passes — but 0.2.2 now names two trees of the chart, the
+    first commit's and the second's, and both land on the branch. The
+    push's last chart commit must move the version with its content."""
+    repo = tmp_path / "push-batch"
+    repo.mkdir()
+    _init_repo(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the bump")
+    _commit_step(repo, CHART_NOBUMP, 2, 1, "the content change without a bump")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+
+
+def test_a_pushed_batch_whose_later_commit_only_touches_other_files_passes(tmp_path):
+    """The counterpart of the batch above: the push's second commit
+    changes no chart file, so the batch's one bump covers the whole
+    batch and the number it names stays one tree."""
+    repo = tmp_path / "push-batch-other"
+    repo.mkdir()
+    _init_repo(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the bump")
+    _commit_step(repo, OTHER, 2, 1, "an unrelated change")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_chart_change_riding_only_in_a_merge_resolution_is_judged(tmp_path):
+    """#3152: the change's only chart edit rides inside a merge
+    commit's conflict resolution. A merge commit carries no chart
+    commit of its own, so the range's chart-commit listing comes back
+    empty — and an empty listing used to end the check before any tree
+    was read ("no chart commits in this change"), so the unbumped
+    content change landed unjudged. The TREES decide: the span's
+    content changed and its version did not move."""
+    source = tmp_path / "evil-merge-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "change")
+    _write(source, "README.md", "readme branch\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the branch's readme")
+    _git(source, "checkout", "-q", "main")
+    _write(source, "README.md", "readme main\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main's readme")
+    fork = _git(source, "merge-base", "main", "change")
+    _git(source, "checkout", "-q", "change")
+    # The conflict, and a resolution that edits a WATCHED path on top
+    # of it: a merge commit carries no chart commit of its own.
+    conflict = subprocess.run(
+        ["git", "merge", "--no-ff", "-m", "merge main into change", "main"],
+        cwd=source, capture_output=True, text=True, check=False,
+    )
+    assert conflict.returncode != 0, "the README conflict is the point"
+    _write(source, "README.md", "readme main\n")
+    _write(source, f"{CHART}/templates/extra.yaml", "enabled: true\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "merge main into change")
+    checkout = _shallow_checkout(
+        tmp_path,
+        "evil-merge-checkout",
+        source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", 8),
+            ("+refs/heads/main:refs/remotes/origin/main", 8),
+        ],
+        detach="refs/remotes/origin/main",
+    )
+    _git(checkout, "config", "user.email", "gate@example.org")
+    _git(checkout, "config", "user.name", "Gate")
+    _git(checkout, "config", "commit.gpgsign", "false")
+    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
+         "refs/remotes/origin/change")
+    code, first, _ = _run_env(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
 
 def test_a_default_branch_push_of_a_merge_judges_the_merged_change(tmp_path):

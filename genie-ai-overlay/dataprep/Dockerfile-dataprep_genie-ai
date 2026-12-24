@@ -82,11 +82,21 @@ RUN apt-get update -y && \
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
 # Install dependencies from the committed hash-pinned lock.
-# The lock is compiled with `make lock-dataprep` (uv pip compile
-# --generate-hashes --python-version 3.11) from the GENIE.AI fork of OPEA
-# v1.5's requirements.in. --require-hashes makes the build bit-for-bit
-# reproducible and supply-chain-pinned: every wheel's SHA256 is verified at
-# install time, with no re-resolution against live PyPI.
+# The FAT lock (requirements-cpu.txt) is inherited from OPEA v1.5's
+# compiled lock (its upstream requirements.in is not in this repo) and is
+# maintained by recompiling the committed file itself: edit the pins that
+# must move in a copy, then `uv pip compile requirements-cpu.txt
+# --generate-hashes --python-version 3.11 --python-platform
+# x86_64-manylinux_2_31 --output-file requirements-cpu.txt` — every
+# carried pin re-anchors, only the forced subtree moves (W-A222,
+# #3169: fastapi 0.168.4 / starlette 1.x / otel 1.44.0 + 0.65b0 /
+# instrumentator 8.0.0 / protobuf 6.x; the inert vdms + langchain-vdms
+# pair was deleted — the Step J import block below never imports them
+# and their protobuf==4.x pins blocked the otel move). The slim lock has
+# its own requirements-slim.in and `make lock-dataprep-slim`.
+# --require-hashes makes the build bit-for-bit reproducible and
+# supply-chain-pinned: every wheel's SHA256 is verified at install time,
+# with no re-resolution against live PyPI.
 COPY genie-ai-overlay/dataprep/${REQUIREMENTS_FILE} /app/requirements.txt
 RUN pip install --no-cache-dir --no-deps --require-hashes ${EXTRA_PIP_ARGS} -r /app/requirements.txt
 
@@ -247,6 +257,18 @@ RUN python /tmp/comps_dataprep_utils_logging_patch.py && rm -f /tmp/comps_datapr
 # imports PyMuPDF (or half-rewrites it).
 COPY genie-ai-overlay/build-patches/comps_dataprep_utils_pymupdf_patch.py /tmp/comps_dataprep_utils_pymupdf_patch.py
 RUN python /tmp/comps_dataprep_utils_pymupdf_patch.py && rm -f /tmp/comps_dataprep_utils_pymupdf_patch.py
+
+# Step E.8: Rewrite the vendored comps langchain legacy imports onto the
+# langchain 1.x paths (#3170, wave W-A222). The locks moved to the 1.x line,
+# which split the legacy chain/splitter modules out of the `langchain`
+# package into langchain-classic / langchain-text-splitters; upstream comps
+# v1.5 still imports them from the pre-split paths and the repo imports both
+# vendored modules at boot, so the vendored lines would ImportError at
+# service start. Only the import lines move — the class APIs are unchanged.
+# Same fail-loud contract as the sibling patchers: a drifted upstream file
+# aborts the BUILD rather than shipping an image that ImportErrors at boot.
+COPY genie-ai-overlay/build-patches/comps_dataprep_langchain_classic_patch.py /tmp/comps_dataprep_langchain_classic_patch.py
+RUN python /tmp/comps_dataprep_langchain_classic_patch.py && rm -f /tmp/comps_dataprep_langchain_classic_patch.py
 
 # EasyOCR models from the builder stage (served from /home/user/.EasyOCR at runtime)
 RUN mkdir -p /home/user/.EasyOCR

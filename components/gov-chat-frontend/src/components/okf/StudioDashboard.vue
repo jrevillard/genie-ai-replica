@@ -94,7 +94,7 @@
               <span class="okf-dashboard__card-name">{{ r.name || r.repo_id }}</span>
               <span v-if="r.version" class="okf-dashboard__card-version">v{{ r.version }}</span>
             </span>
-            <span class="okf-dashboard__card-row">
+            <span class="okf-dashboard__card-row okf-dashboard__card-row--meta">
               <!-- BUILDING GATE (David, 2026-09-02; import/RAG boundary
                 2026-09-03): an animated build state — the import runs in the
                 background and the card stays in this lane until it completes. -->
@@ -110,18 +110,24 @@
                    is running shows this chip INSTEAD of any Building/Import
                    presentation. Covers the serving re-drain AND the
                    between-state after a re-ingest click. -->
-              <DsPill v-if="isRedraining(r)" variant="info" class="okf-dashboard__redrain">{{
-                translate('okf.dashboard.stage.redraining', 'Re-draining…')
-              }}</DsPill>
+              <DsPill v-if="isRedraining(r)" variant="info" class="okf-dashboard__redrain">
+                <span class="okf-dashboard__redrain-text">{{
+                  translate('okf.dashboard.stage.redraining', 'Re-draining…')
+                }}</span>
+              </DsPill>
               <!-- P0-UI: an honest FAILED drain (65's honest row-failures). -->
-              <DsPill v-if="isDrainFailed(r)" variant="danger" class="okf-dashboard__redrain">{{
-                translate('okf.dashboard.stage.drainFailed', 'Ingest failed')
-              }}</DsPill>
+              <DsPill v-if="isDrainFailed(r)" variant="danger" class="okf-dashboard__redrain">
+                <span class="okf-dashboard__redrain-text">{{
+                  translate('okf.dashboard.stage.drainFailed', 'Ingest failed')
+                }}</span>
+              </DsPill>
               <!-- Cross-repo queue context (spec #1020 §5.7): while this
                 repo's drain runs, show how many concepts are queued here and
                 how many repos share the worker — the visibility whose absence
                 made the 2026-09-25 cross-repo starvation invisible. -->
-              <DsPill v-if="queueContext(r)" variant="info" class="okf-dashboard__redrain">{{ queueLabel(r) }}</DsPill>
+              <DsPill v-if="queueContext(r)" variant="info" class="okf-dashboard__redrain" :title="queueLabel(r)">
+                <span class="okf-dashboard__redrain-text">{{ queueLabel(r) }}</span>
+              </DsPill>
             </span>
           </button>
           <div class="okf-dashboard__card-actions" role="group" :aria-label="actionsAria(r)">
@@ -1257,7 +1263,13 @@ export default {
   gap: var(--space-md);
 }
 .okf-dashboard__redrain {
-  margin-left: var(--space-xs);
+  /* #3162 — the chip is capped to the card: its own label can be wider than
+     the card (the queue chip is templated), so without the cap the chip
+     left the card. The overflow is the load-bearing half — it zeroes the
+     chip's automatic minimum size, so the nowrap label can shrink and the
+     chip can fit; the max-width is the hard limit on top. */
+  max-width: 100%;
+  overflow: hidden;
 }
 .okf-dashboard__bar {
   display: flex;
@@ -1331,6 +1343,22 @@ export default {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
+}
+/* #3162 — a meta row that carries a lifecycle chip WRAPS, so the chip drops
+   to its own line; the chip is nowrap (ds-pill) and would otherwise be
+   pushed past the card's content box. A chip-LESS row is left alone: the
+   card's height must not change for the cards the defect never touched.
+   The name row shares the row class and never wraps (its single truncating
+   line is the card). */
+.okf-dashboard__card-row--meta:has(.okf-dashboard__redrain) {
+  flex-wrap: wrap;
+}
+.okf-dashboard__redrain-text {
+  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
+     and restated here because the truncation depends on it */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-dashboard__card-name {
   font-weight: 600;

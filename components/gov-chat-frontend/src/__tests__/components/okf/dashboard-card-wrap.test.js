@@ -113,10 +113,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     const chip = rule('.okf-dashboard__redrain');
     expect(chip).not.toBeNull();
     expect(chip).toMatch(/overflow:\s*hidden\s*;/);
-    // The cap subtracts the chip's OWN margin, so the chip's outer edge
-    // stays inside the card's content box: both tokens are pinned.
-    expect(chip).toMatch(/margin-left:\s*var\(--space-xs\)\s*;/);
-    expect(chip).toMatch(/max-width:\s*calc\(\s*100%\s*-\s*var\(--space-xs\)\s*\)\s*;/);
+    expect(chip).toMatch(/max-width:\s*100%\s*;/);
   });
 
   it('the chip rule is the only rule on that selector', () => {
@@ -130,6 +127,33 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
         .includes('.okf-dashboard__redrain')
     );
     expect(chipRules.length).toBe(1);
+  });
+
+  it('no other rule overrides the chip cap or the row display', () => {
+    // A later rule with a higher specificity (`.okf-dashboard__card-row--meta
+    // .okf-dashboard__redrain { max-width: none }`) would unc-cap the chip
+    // while the gate — which reads one rule — stayed green. The EFFECTIVE
+    // declarations are resolved over every rule that targets the chip or the
+    // row: the pinned properties are declared exactly once each.
+    const declares = (rule, prop) => new RegExp('(^|[;{\\s])' + prop + '\\s*:').test(rule.body);
+    const targets = (token) =>
+      allRules().filter((r) => r.selector.split(',').some((s) => new RegExp('\\' + token + '(?![\\w-])').test(s)));
+    const chipRules = targets('.okf-dashboard__redrain');
+    expect(chipRules.filter((r) => declares(r, 'max-width')).length).toBe(1);
+    expect(chipRules.filter((r) => declares(r, 'overflow')).length).toBe(1);
+    const rowRules = targets('.okf-dashboard__card-row');
+    expect(rowRules.filter((r) => declares(r, 'display')).length).toBe(1);
+  });
+
+  it('the chip-scoped wrap is the only flex-wrap on the meta row', () => {
+    // A LATER rule with the same selector and `flex-wrap: nowrap` (later
+    // source wins) would take the wrap away again while the gate stayed
+    // green — the rule that wraps must be the only one that declares it.
+    const declares = (rule, prop) => new RegExp('(^|[;{\\s])' + prop + '\\s*:').test(rule.body);
+    const metaRules = allRules().filter((r) =>
+      r.selector.split(',').some((s) => /\.okf-dashboard__card-row--meta(?![\w-])/.test(s))
+    );
+    expect(metaRules.filter((r) => declares(r, 'flex-wrap')).length).toBe(1);
   });
 
   it('the chip label truncates with an ellipsis instead of a mid-glyph clip', () => {

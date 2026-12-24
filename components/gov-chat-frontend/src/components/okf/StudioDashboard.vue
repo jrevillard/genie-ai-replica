@@ -125,7 +125,7 @@
                 repo's drain runs, show how many concepts are queued here and
                 how many repos share the worker — the visibility whose absence
                 made the 2026-09-25 cross-repo starvation invisible. -->
-              <DsPill v-if="queueContext(r)" variant="info" class="okf-dashboard__redrain">
+              <DsPill v-if="queueContext(r)" variant="info" class="okf-dashboard__redrain" :title="queueLabel(r)">
                 <span class="okf-dashboard__redrain-text">{{ queueLabel(r) }}</span>
               </DsPill>
             </span>
@@ -1263,15 +1263,12 @@ export default {
   gap: var(--space-md);
 }
 .okf-dashboard__redrain {
-  margin-left: var(--space-xs);
   /* #3162 — the chip is capped to the card: its own label can be wider than
      the card (the queue chip is templated), so without the cap the chip
-     left the card. The cap leaves room for the chip's own margin, so the
-     chip's outer edge stays inside the card's content box. Either
-     declaration alone keeps the chip inside (the overflow gives the flex
-     item a zero minimum size); both are kept deliberately — the cap is the
-     hard limit, the overflow is the clip. */
-  max-width: calc(100% - var(--space-xs));
+     left the card. The overflow is the load-bearing half — it zeroes the
+     chip's automatic minimum size, so the nowrap label can shrink and the
+     chip can fit; the max-width is the hard limit on top. */
+  max-width: 100%;
   overflow: hidden;
 }
 .okf-dashboard__bar {

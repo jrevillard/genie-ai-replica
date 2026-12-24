@@ -8,14 +8,16 @@ test('every flat-layer file resolves its requires', () => {
   const fs = require('fs');
   const path = require('path');
   const files = [
-    ...fs
-      .readdirSync(path.join(__dirname, '../services'))
-      .filter((f) => f.endsWith('.js'))
-      .map((f) => '../services/' + f),
-    ...fs
-      .readdirSync(path.join(__dirname, '../controllers'))
-      .filter((f) => f.endsWith('.js'))
-      .map((f) => '../controllers/' + f)
+    // an absent flat-layer directory contributes nothing: the legacy areas
+    // dissolve file-by-file (#3140), and controllers/ is gone entirely.
+    ...['services', 'controllers'].flatMap((dir) =>
+      fs.existsSync(path.join(__dirname, '../' + dir))
+        ? fs
+            .readdirSync(path.join(__dirname, '../' + dir))
+            .filter((f) => f.endsWith('.js'))
+            .map((f) => '../' + dir + '/' + f)
+        : []
+    )
   ];
   const broken = [];
   for (const f of files) {

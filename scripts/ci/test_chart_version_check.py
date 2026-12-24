@@ -953,6 +953,91 @@ def test_a_pushed_batch_whose_later_commit_only_touches_other_files_passes(tmp_p
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
+def test_a_pushed_batch_that_spends_one_number_twice_fails(tmp_path):
+    """#3151: one push, three commits. The first moves the chart's content
+    AND its version; the second changes the chart's content again and
+    leaves the version where it was; the third bumps the version once
+    more. The batch's span reads 0.2.1 -> 0.2.3 and passes — but 0.2.2
+    names two trees of the chart, the first commit's and the second's,
+    and BOTH land on the branch. The number is spent twice."""
+    repo = tmp_path / "push-batch-twice"
+    repo.mkdir()
+    _init_repo(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the bump")
+    _commit_step(repo, CHART_NOBUMP, 2, 1, "the content change without a bump")
+    _commit_step(repo, CHART_BUMP, 2, 2, "the second bump")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+
+
+def test_a_push_that_sets_the_version_back_to_a_spent_number_fails(tmp_path):
+    """#3151: the release line already spent 0.2.2 (and moved on to
+    0.2.3). A push that sets the version back to 0.2.2 — a long-lived
+    branch whose own numbering collides with the line's — lands a
+    second tree under a number the line already named."""
+    repo = tmp_path / "push-downgrade"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
+    _commit_step(repo, CHART_BUMP, 2, 1, "the second release")
+    before = _git(repo, "rev-parse", "HEAD")
+    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
+    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a push that re-takes the old number")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+
+
+def test_a_merge_request_whose_sibling_branch_bumped_is_not_a_collision(tmp_path):
+    """The counterpart of the merged-in bump: the branch merged a SIBLING
+    branch in (a stacked merge request), and that sibling's bump is
+    still on the sibling's line — it never lands on the target branch.
+    The change's end state carries the sibling's number, and no state of
+    the release line carries it: nothing collides, and the change is
+    judged on its own content."""
+    source = tmp_path / "stacked-mr-source"
+    source.mkdir()
+    _init_repo(source)
+    fork = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "inner")
+    _commit_step(source, CHART_BUMP, 1, 0, "the sibling's bump")
+    _git(source, "checkout", "-q", "-b", "outer", fork)
+    _git(source, "merge", "-q", "--no-ff", "-m", "merge inner into outer", "inner")
+    _commit_step(source, CHART_NOBUMP, 2, 1, "the change's own content")
+    checkout = _shallow_checkout(
+        tmp_path,
+        "stacked-mr-checkout",
+        source,
+        [
+            ("+refs/heads/outer:refs/remotes/origin/outer", 8),
+            ("+refs/heads/main:refs/remotes/origin/main", 8),
+        ],
+        detach="refs/remotes/origin/main",
+    )
+    _git(checkout, "config", "user.email", "gate@example.org")
+    _git(checkout, "config", "user.name", "Gate")
+    _git(checkout, "config", "commit.gpgsign", "false")
+    _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result",
+         "refs/remotes/origin/outer")
+    code, first, _ = _run_env(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
 def test_a_chart_change_riding_only_in_a_merge_resolution_is_judged(tmp_path):
     """#3152: the change's only chart edit rides inside a merge
     commit's conflict resolution. A merge commit carries no chart

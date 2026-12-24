@@ -677,59 +677,122 @@ def default_branch_push_base():
     return None
 
 
-def landed_states(bound, head, commits, own_line_lands):
-    """The range's chart states that land in the release line — the ones
-    a version number must not name twice.
+def default_branch_tip():
+    """The default branch's tip, when this checkout carries it — the line
+    a feature branch's change is released on. None when the checkout
+    does not carry it: the gate then cannot compare the change's end
+    state with the line's states, and says nothing about them."""
+    name = os.environ.get("CI_DEFAULT_BRANCH") or "main"
+    for ref in (f"refs/remotes/origin/{name}", f"origin/{name}"):
+        if ref_exists(ref):
+            return ref
+    return None
 
-    A merge request (or a feature branch) lands as ONE tree — the merge
-    result, squashed — so the change's own intermediate trees never reach
-    the release line and do not spend a version number; the states that
-    RODE INTO the change are the release line's own, and they do. A push
-    to the release branch IS that line's own advance: every commit it
-    carries lands, and each of them spends a number.
 
-    The change's own line is its first-parent chain inside the range;
-    the states that rode in are the ones outside it.
+def target_branch_tip():
+    """The merge request's TARGET branch tip, when this checkout carries
+    it — the line the change is released on.
+
+    The chart:lint job fetches the target branch by name
+    (refs/remotes/origin/chart-target); a checkout that carries it under
+    its own name carries it too. None when the checkout holds neither:
+    the gate then cannot compare the change's end state with the line's
+    states, and says nothing about them.
     """
-    if not commits:
-        return []
-    rc, out = git("rev-list", "--first-parent", f"{bound}..{head}")
+    name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
+    candidates = []
+    if name:
+        candidates.append("refs/remotes/origin/chart-target")
+        candidates.append(f"origin/{name}")
+    for ref in candidates:
+        if ref_exists(ref):
+            return ref
+    return None
+
+
+def release_states(line, chart):
+    """The release line's own states, oldest first: each commit with the
+    chart version its tree carries.
+
+    The version moves only where the chart's Chart.yaml moves, so the
+    line's version-changing commits are read once and the version is
+    carried forward along the line's chain. None when the line's history
+    cannot be read — the gate then knows it could not compare the
+    versions, and says so rather than answering anyway.
+    """
+    rc, out = git("rev-list", "--first-parent", line)
+    if rc != 0:
+        return None
+    chain = [sha for sha in out.split("\n") if sha]
+    # --full-history: history simplification prunes a merge commit whose
+    # tree matches one parent's for the path, and such a merge can still
+    # carry a version the chain never saw move.
+    rc, out = git(
+        "log", "--full-history", "--first-parent", "--format=%H", line,
+        "--", f"{chart}/Chart.yaml",
+    )
+    if rc != 0:
+        return None
+    setters = {}
+    for sha in out.split("\n"):
+        if not sha:
+            continue
+        version = chart_version(sha, chart)
+        if version is not None:
+            setters[sha] = version
+    states = []
+    version = None
+    for sha in reversed(chain):
+        if sha in setters:
+            version = setters[sha]
+        states.append((sha, version))
+    return states
+
+
+def content_differs(first, second, chart):
+    """The watched paths whose content differs between two states."""
+    rc, changed = git("diff", "--name-only", f"{first}..{second}", "--", *WATCHED)
     if rc != 0:
         return []
-    chain = set(out.split("\n"))
-    if own_line_lands:
-        return [commit for commit in commits if commit in chain]
-    return [commit for commit in commits if commit not in chain]
+    return [
+        name
+        for name in changed.split("\n")
+        if name and name != f"{chart}/Chart.yaml"
+    ]
 
 
-def version_reuse(landed, endpoint, version, chart):
-    """The landed state that already spends the end state's version.
+def spent_number(states, new_states, chart):
+    """The pair of states that spend one version number on two chart trees.
 
     One version number must name one tree of the chart: the deploy repo's
     overlay names the release it installs, and a number that names two
-    trees names neither. Returns (commit, changed paths) for the first
-    landed state that carries the end state's version over a different
-    chart content, or None when no landed state does.
+    trees names neither. `new_states` are the states this change lands
+    (the states the release line will hold once it does); the line's
+    other states are the ones a landed state must not collide with.
+    Returns (first, second, version, changed paths) for the first
+    collision, or None when the landed states spend every number once.
     """
-    if version is None:
+    if states is None:
         return None
-    for commit in landed:
-        if commit == endpoint:
-            continue
-        if chart_version(commit, chart) != version:
-            continue
-        rc, changed = git(
-            "diff", "--name-only", f"{commit}..{endpoint}", "--", *WATCHED
-        )
-        if rc != 0:
-            continue
-        content = [
-            name
-            for name in changed.split("\n")
-            if name and name != f"{chart}/Chart.yaml"
-        ]
-        if content:
-            return commit, content
+    landed = {sha for sha, _ in new_states}
+    existing = [(sha, version) for sha, version in states if sha not in landed]
+    # A landed state against the states the line already holds.
+    for sha, version in new_states:
+        for other, other_version in existing:
+            if other_version != version:
+                continue
+            changed = content_differs(other, sha, chart)
+            if changed:
+                return other, sha, version, changed
+    # Two landed states against each other: a push lands every commit it
+    # carries, and two of them sharing a number spend it twice.
+    for index, (sha, version) in enumerate(new_states):
+        for other, other_version in new_states[index + 1:]:
+            if other_version != version:
+                continue
+            changed = content_differs(sha, other, chart)
+            if changed:
+                return sha, other, version, changed
     return None
 
 
@@ -745,8 +808,8 @@ def chart_commits():
     not materialize the branch's whole chart history to name the span's
     endpoints.
 
-    Returns, on success, the quadruple (bound, head, commits, landed):
-    `bound` is
+    Returns, on success, the quintuple (bound, head, commits, release
+    line, landed states): `bound` is
     the START of the range the answer came from — the diff base, the
     pushed range's bound or the branch's fork point — and `head` the
     range's END, both as full SHAs (both None for the last resort,
@@ -755,8 +818,12 @@ def chart_commits():
     this change (the pushed range on a default-branch pipeline, the
     diff-base range, or the merge-base range) was consulted and holds
     zero chart commits — the listing is empty, and the TREES decide.
-    `landed` are the chart states of that listing which land in the
-    release line — the states a version number must not name twice.
+    `release line` names the line the change is released on — the ref
+    whose states the version numbers are compared with. `landed states`
+    are the states this change LANDS — the ones a version number must
+    not spend twice: a merge request (or a feature branch) lands as ONE
+    tree, so only its end state; a push to the release branch lands
+    every commit it carries.
     Returns UNREADABLE when not even the last
     resort could be read: the gate knows it checked nothing. Returns
     OUT_OF_REACH when the range's bound lies beyond the fetched history:
@@ -850,11 +917,15 @@ def chart_commits():
         # inside a merge's conflict resolution leaves this listing
         # empty (#3152).
         commits = out.split("\n") if out else None
-        # A merge request lands as ONE tree: its own intermediate trees
-        # do not spend a version number, the states that rode into it
-        # (the target branch's) do.
-        landed = landed_states(base, head, commits or [], own_line_lands=False)
-        return base, resolved(head), commits, landed
+        # The line this change is released on: the TARGET branch. In the
+        # merged-result checkout it is the merge result's FIRST parent —
+        # the target tip the result was built from. Without a merge
+        # result (the squashed checkout) it is the ref the job fetched
+        # the target branch under, when this checkout carries it.
+        line = "HEAD^1" if merged_result else target_branch_tip()
+        # A merge request lands as ONE tree (the squash): only its end
+        # state spends a version number.
+        return base, resolved(head), commits, line, [resolved(head)]
     # No MR base: a branch pipeline. On a push to the DEFAULT branch the
     # branch pipeline's question answers itself — the push names the
     # range, and the fork-point scan would read UNRELATED branches: on
@@ -900,10 +971,11 @@ def chart_commits():
             # The push IS the release branch's own advance: every commit
             # it carries lands, and two of them sharing a version number
             # spend it twice.
-            landed = landed_states(
-                push_base, "HEAD", commits or [], own_line_lands=True
+            rc, chain = git(
+                "rev-list", "--first-parent", f"{push_base}..HEAD"
             )
-            return push_base, resolved("HEAD"), commits, landed
+            landed = [sha for sha in chain.split("\n") if sha] if rc == 0 else []
+            return push_base, resolved("HEAD"), commits, "HEAD", landed
         # A root-commit push has no parent to measure against: the
         # derivations below (the fork-point scan, then the last resort)
         # decide.
@@ -938,11 +1010,14 @@ def chart_commits():
             # comparing them would judge a pair this change never
             # touched. The TREES still decide (#3152).
             commits = log.split("\n") if log else None
-            # A feature branch lands as ONE tree: its own intermediate
-            # trees do not spend a version number, the states that rode
-            # into it (its parent's) do.
-            landed = landed_states(base, "HEAD", commits or [], own_line_lands=False)
-            return base, resolved("HEAD"), commits, landed
+            # A feature branch lands as ONE tree (the squash): only its
+            # end state spends a version number, and the states it
+            # compares against are the DEFAULT branch's — the line the
+            # branch is released on.
+            return (
+                base, resolved("HEAD"), commits,
+                default_branch_tip(), [resolved("HEAD")],
+            )
     # No fork point either (a shallow checkout without remote refs) —
     # or HEAD is already the tip of every remote branch it descends
     # from (the push to the default branch itself, or a fully-merged
@@ -956,9 +1031,12 @@ def chart_commits():
         # Not even the last resort could be read: the gate knows it
         # checked nothing, and that is a FAILURE, not an answer.
         return UNREADABLE
-    # The last resort has no range: no state of the release line is named
-    # by it, and the pair it judges is the one the gate always judged.
-    return None, None, out.split("\n") if out else [], []
+    # The last resort has no range: the pair it judges is the one the
+    # gate always judged, and only its newer state lands.
+    return (
+        None, None, out.split("\n") if out else [], "HEAD",
+        [out.split("\n")[0]] if out else [],
+    )
 
 
 def main():
@@ -1024,7 +1102,7 @@ def main():
             "point it at the branch this change was actually made against."
         )
         return 1
-    bound, head, commits, landed = change
+    bound, head, commits, release_line, landed_shas = change
     if bound is None and not commits:
         print("no chart history to compare — nothing to check")
         return 0
@@ -1109,17 +1187,38 @@ def main():
         return 1
     # The version moved — but a number the release line already spent
     # names no release at all (#3151). The states the line holds are
-    # compared with the change's end state: a number both carry, over a
-    # different chart content, is a failure — the change needs its own
-    # bump, not the one the line spent.
-    reuse = version_reuse(landed, endpoint, new, chart)
-    if reuse:
-        spent, changed = reuse
+    # compared with the states this change lands: a number both carry,
+    # over a different chart content, is a failure — the change needs its
+    # own bump, not the one the line spent.
+    states = release_states(release_line, chart) if release_line else None
+    if states is None and release_line:
         print(
-            f"FAIL: the chart's version {new!r} already names another chart "
+            "FAIL: the release line's chart history could not be read — the "
+            "gate checked nothing.\n"
+            f"  {release_line} does not yield a readable chain of chart "
+            "versions, so the change's version could not be compared with "
+            "the versions the release line already spends.\n"
+            "  A checkout that cannot read that history turns this check "
+            "into a no-op, and a green pipeline would launder a version "
+            "number that names two trees of the chart."
+        )
+        return 1
+    landed = []
+    for sha in landed_shas:
+        version = next(
+            (v for s, v in states if s == sha), None
+        ) if states else None
+        if version is None:
+            version = chart_version(sha, chart)
+        landed.append((sha, version))
+    reuse = spent_number(states, landed, chart)
+    if reuse:
+        first, second, spent, changed = reuse
+        print(
+            f"FAIL: the chart's version {spent!r} already names another chart "
             f"state.\n"
-            f"  {spent[:8]} carries that version with a different chart "
-            f"content, and {endpoint_label[:8]} carries it too:\n"
+            f"  {first[:8]} carries that version with a different chart "
+            f"content, and {second[:8]} carries it too:\n"
             + "".join(f"    {name}\n" for name in changed)
             + "  One version number must name one tree of the chart: the "
             "deploy repo names the release it installs, and a number that "

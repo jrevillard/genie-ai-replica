@@ -931,7 +931,9 @@ def test_a_pushed_batch_whose_later_commit_changes_the_chart_without_a_bump_fail
         "CI_COMMIT_BEFORE_SHA": before,
     })
     assert code == 1
-    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+    assert first.startswith(
+        "FAIL: two states of this change carry the chart's version '0.2.2'"
+    )
 
 
 def test_a_pushed_batch_whose_later_commit_only_touches_other_files_passes(tmp_path):
@@ -973,7 +975,9 @@ def test_a_pushed_batch_that_spends_one_number_twice_fails(tmp_path):
         "CI_COMMIT_BEFORE_SHA": before,
     })
     assert code == 1
-    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+    assert first.startswith(
+        "FAIL: two states of this change carry the chart's version '0.2.2'"
+    )
 
 
 def test_a_push_that_sets_the_version_back_to_a_spent_number_fails(tmp_path):
@@ -1036,6 +1040,74 @@ def test_a_merge_request_whose_sibling_branch_bumped_is_not_a_collision(tmp_path
     })
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tmp_path):
+    """A feature branch is released on ITS OWN line, not on the default
+    branch's: a branch off the PRD line or a release line carries its own
+    numbering, and the number it takes next may be one the DEFAULT branch
+    already spent. The gate must not compare the branch's version with the
+    default branch's states — that would fail a legitimate bump on every
+    branch whose numbering overlaps main's."""
+    source = tmp_path / "branch-re-take-source"
+    source.mkdir()
+    _init_repo(source)
+    version, value = 1, 0
+    for index in range(2):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    fork = _git(source, "rev-parse", "HEAD")
+    # main spends 0.2.2 after the fork.
+    version += 1
+    _write(source, f"{CHART}/templates/extra.yaml", "enabled: true\n")
+    _write(
+        source, f"{CHART}/Chart.yaml",
+        f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+    )
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main spends 0.2.2",
+         date="2026-12-09T10:00:00 +0000")
+    # The branch takes the same number with its own content.
+    _git(source, "checkout", "-q", "-b", "change", fork)
+    value += 1
+    _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
+    _write(
+        source, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.2\n",
+    )
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the branch's own chart change",
+         date="2026-12-10T10:00:00 +0000")
+    _git(source, "update-ref", "refs/remotes/origin/main", "main")
+    _git(source, "update-ref", "refs/remotes/origin/change", "change")
+    code, first, _ = _run_env(source, {
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_deleted_chart_spends_no_version_number(tmp_path):
+    """A state whose chart does not exist carries no version, and spends
+    no number: the states of the release line that never had the chart
+    must not collide with a change that removes it."""
+    repo = tmp_path / "chart-removed"
+    repo.mkdir()
+    _init_repo(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the release")
+    _git(repo, "rm", "-q", "-r", CHART)
+    _git(repo, "commit", "-qm", "the chart is removed")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "main",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> None with its content"
 
 
 def test_a_chart_change_riding_only_in_a_merge_resolution_is_judged(tmp_path):

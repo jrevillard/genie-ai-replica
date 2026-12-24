@@ -32,6 +32,7 @@ import asyncio
 from pathlib import Path
 
 import _harness
+import pytest
 
 SAMPLE_DOC = """# Tomato Blight
 
@@ -123,4 +124,32 @@ def test_ingest_chunk_shape_stable(comps, tmp_path, monkeypatch):
     second = _load_and_chunk(dataprep, doc_path)
     assert [c.strip() for c in first] == [c.strip() for c in second], (
         "chunker not deterministic — docling version/chunking changed behavior"
+    )
+
+
+def test_html_selector_stack_extracts_text():
+    """The bs4 + soupsieve pairing the locks pin must parse and select.
+
+    The slim dataprep lock pins ``soupsieve 4.1.6`` (the CVE fix for the
+    CSS_ESCAPES ReDoS, the uncontrolled recursion in the CSS parser and the
+    polynomial descendant combinator) against ``beautifulsoup4 4.15.0``,
+    whose own requirement is only ``soupsieve>1.2`` — the resolver therefore
+    does not guarantee the pairing. It is exercised HERE, in the image that
+    installs the pinned versions, because unstructured's HTML partitioner
+    SWALLOWS a parse error: a broken pairing would ingest documents with no
+    text at all instead of failing loudly.
+    """
+    bs4 = pytest.importorskip("bs4")
+    pytest.importorskip("soupsieve")
+
+    html = "<html><body><div class='wrap'><p>Hello <b>world</b></p></div></body></html>"
+    soup = bs4.BeautifulSoup(html, "html.parser")
+
+    selected = soup.select("div.wrap p")
+    assert selected, "the bs4/soupsieve selector stack returned no match"
+    assert "Hello" in selected[0].get_text()
+
+    text = soup.get_text(strip=True)
+    assert "Hello" in text and "world" in text, (
+        "the extracted text lost the document content — the HTML partitioner would ingest an empty document"
     )

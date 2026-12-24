@@ -42,9 +42,15 @@ fastapi==0.116.1
 httpx
 huggingface-hub==0.30.2
 numpy==1.26.4
-opentelemetry-api==1.44.0
-opentelemetry-exporter-otlp==1.44.0
-opentelemetry-sdk==1.44.0
+# The otel tier moves as one unit (semantic-conventions pins opentelemetry-api
+# EXACTLY). 1.44.0 carried the quadratic-time traceparent parsing advisory
+# (GHSA-mf5v-w3w3-f6cg) and the unbounded tracestate parsing advisory
+# (GHSA-xcq7-p3pf-p88h) — both on the W3C propagation headers every
+# instrumented request parses. 0.66b2 is the instrumentation floor whose
+# semantic-conventions pins api==1.45.2.
+opentelemetry-api==1.45.2
+opentelemetry-exporter-otlp==1.45.2
+opentelemetry-sdk==1.45.2
 Pillow==11.3.0
 prometheus-fastapi-instrumentator
 pyyaml
@@ -56,7 +62,7 @@ uvicorn
 kneed
 
 # === OpenTelemetry instrumentation (distributed tracing) ===
-opentelemetry-instrumentation-fastapi>=0.43b0
-opentelemetry-instrumentation-aiohttp-client>=0.43b0
-opentelemetry-instrumentation-requests>=0.43b0
-opentelemetry-exporter-otlp-proto-http>=1.22
+opentelemetry-instrumentation-fastapi>=0.66b2
+opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-requests>=0.66b2
+opentelemetry-exporter-otlp-proto-http>=1.45.2

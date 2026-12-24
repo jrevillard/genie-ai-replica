@@ -1090,6 +1090,224 @@ def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tm
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
+def test_a_push_to_a_release_line_that_re_takes_a_spent_number_fails(tmp_path):
+    """A release line — the PRD campaign line, a branch releases are
+    published from — is ADVANCED by a push, so the push lands on it. A
+    push that sets the version back to a number the line already spent
+    lands a second tree under that number: the collision the check
+    exists for, on the line the change is released on. A feature
+    branch's push is not judged this way (it lands nothing yet)."""
+    repo = tmp_path / "prd-push-downgrade"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
+    _commit_step(repo, CHART_BUMP, 2, 1, "the second release")
+    before = _git(repo, "rev-parse", "HEAD")
+    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
+    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a push that re-takes the old number")
+    # The checkout carries the remote tips a branch pipeline fetches: the
+    # default branch (the fork-point scan's fallback) and the line's own
+    # tip (skipped by the scan — its merge base is HEAD).
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+
+
+def test_a_release_lines_push_is_judged_as_the_push_it_is(tmp_path):
+    """A release line's push is judged as the push it carries: the line's
+    own earlier pushes were judged when they landed, and the branch's
+    outstanding range is not this push's business (its fork point with
+    the default branch is shaped by whichever branches exist at fetch
+    time — #3125). So a push that moves the chart's content without a
+    bump FAILS on a release line, even though an earlier bump of the
+    same line moved the version."""
+    repo = tmp_path / "prd-push-batch"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the line's first release")
+    before = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_NOBUMP, 2, 1, "the push that changes the content")
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart's content changed without a version bump."
+    )
+
+
+def test_a_push_to_a_release_line_with_its_own_bump_passes(tmp_path):
+    """The counterpart: a release line's push that brings its own bump
+    spends that number once, on the line it advances, and passes."""
+    repo = tmp_path / "prd-push-bump"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
+    before = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 2, 1, "the release line's own bump")
+    code, first, _ = _run_env(repo, {
+        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_push_to_a_feature_branch_is_not_judged_against_its_own_line(tmp_path):
+    """A feature branch lands on its PARENT, and the pipeline names only
+    the fork point — not that parent. Its own push therefore lands
+    nothing yet: the number its first commit took and the number its
+    second commit re-takes are two states of a branch that has not
+    landed anywhere, and the merge request that lands it judges that,
+    against the branch it targets. (A release line's push IS judged
+    against the line it advances.)"""
+    source = tmp_path / "feature-push-source"
+    source.mkdir()
+    _init_repo(source)
+    version, value = 1, 0
+    for index in range(2):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    fork = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "change", fork)
+    version, value = _commit_step(
+        source, CHART_BUMP, version, value, "the branch's bump",
+        date="2026-12-09T10:00:00 +0000",
+    )
+    before = _git(source, "rev-parse", "HEAD")
+    # The branch's content moves again, and the version does not: the
+    # branch's own line now carries 0.2.2 twice — but it lands nowhere
+    # yet.
+    _commit_step(
+        source, CHART_NOBUMP, version, value, "the branch's content change",
+        date="2026-12-10T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/main", "main")
+    _git(source, "update-ref", "refs/remotes/origin/change", "change")
+    code, first, _ = _run_env(source, {
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def _shallow_release_line_push(tmp_path, name, landed_version, depth=2):
+    """A release line's push in a SHALLOW checkout. The line carries two
+    releases (0.2.2 then 0.2.3) and the push lands `landed_version`. The
+    checkout is cut at `depth` commits, so the states below the cut were
+    not read — and the gate cannot see a number those states spent.
+    Returns (before, checkout): the pre-push tip (the pushed range's
+    bound) and the checkout to run the gate in."""
+    source = tmp_path / f"{name}-source"
+    source.mkdir()
+    _init_repo(source)
+    _commit_step(source, CHART_BUMP, 1, 0, "the first release")
+    _commit_step(source, CHART_BUMP, 2, 1, "the second release")
+    before = _git(source, "rev-parse", "HEAD")
+    _write(source, f"{CHART}/values.yaml", "a: 3\n")
+    _write(
+        source, f"{CHART}/Chart.yaml",
+        f"name: genieai-umbrella\nversion: {landed_version}\n",
+    )
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the push")
+    checkout = _shallow_checkout(
+        tmp_path,
+        f"{name}-checkout",
+        source,
+        [("+refs/heads/main:refs/remotes/origin/main", depth)],
+        detach="refs/remotes/origin/main",
+    )
+    return before, checkout
+
+
+def test_a_cut_release_line_asks_for_more_history_when_the_version_may_be_below(
+    tmp_path,
+):
+    """The release line's history is cut: the states below the cut were
+    not read, and one of them may carry the version this change lands,
+    over a different chart content — the failure the check exists for.
+    The gate cannot tell, so it asks for more history (exit 3) instead of
+    answering: the job deepens and asks again. (With the whole line in
+    hand, the same push FAILS — see
+    test_a_push_to_a_release_line_that_re_takes_a_spent_number_fails.)"""
+    before, checkout = _shallow_release_line_push(
+        tmp_path, "cut-release-line", "0.2.2"
+    )
+    code, first, _ = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 3
+    assert first.startswith(
+        "OUT OF REACH: the release line's history is cut"
+    )
+
+
+def test_a_cut_release_line_answers_when_the_version_is_above_the_cut(tmp_path):
+    """The cut is not a reason to refuse every verdict: a line's version
+    numbers only move forward, so the states below the cut carry numbers
+    no newer than the oldest number the read states carry. A change
+    landing a number ABOVE that floor cannot collide with a state the cut
+    hides — the read is complete over what it holds, and the verdict
+    stands."""
+    before, checkout = _shallow_release_line_push(
+        tmp_path, "cut-release-line-fresh", "0.2.4"
+    )
+    code, first, stderr = _run_env(checkout, {
+        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_BEFORE_SHA": before,
+    })
+    assert code == 0
+    assert first == "the chart's version moved 0.2.3 -> 0.2.4 with its content"
+    assert "the release line's history is cut" in stderr
+
+
+def test_the_deepen_loop_widens_a_cut_release_line_until_the_gate_answers(tmp_path):
+    """The gate answers exit 3 when the release line's history is cut
+    where the change's version may already have been spent, and the
+    job's deepen loop widens the checkout's own chain and asks again —
+    until the line is whole and the answer comes: the number the change
+    lands names another tree."""
+    before, checkout = _shallow_release_line_push(
+        tmp_path, "deepen-cut-line", "0.2.2"
+    )
+    tip = _git(checkout, "rev-parse", "HEAD")
+    proc = _run_deepen_script(checkout, {
+        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CI_COMMIT_BEFORE_SHA": before,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "60",
+    })
+    assert proc.returncode == 1
+    assert "FAIL: the chart's version '0.2.2' already names another" in (
+        proc.stdout + proc.stderr
+    )
+
+
 def test_a_deleted_chart_spends_no_version_number(tmp_path):
     """A state whose chart does not exist carries no version, and spends
     no number: the states of the release line that never had the chart

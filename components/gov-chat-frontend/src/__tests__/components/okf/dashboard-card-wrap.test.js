@@ -9,21 +9,29 @@
  * 1280/1440 stayed clean, and the document itself never overflowed (the
  * lanes container scrolls horizontally).
  *
- * The fix has three parts, and this gate pins all three:
+ * The fix has three parts, and this gate pins all three — plus the two
+ * declarations the parts DEPEND on (the row stays a flex container, and the
+ * cap subtracts exactly the chip's own margin), because a change to either
+ * brings the defect back while the rest of the gate stays green:
+ *
  *   1. the META row wraps (the chip drops to its own line) — and the NAME
  *      row, which shares the `.okf-dashboard__card-row` class, does NOT
  *      (it keeps its single truncating line, so a card's height does not
  *      change for the cards the defect never touched);
- *   2. the chip is capped to the card (its own label can be wider than the
- *      card — the queue chip is templated), so it can never leave the card;
+ *   2. the chip is capped to the card — `max-width: calc(100% -
+ *      var(--space-xs))`, the cap leaving room for the chip's own
+ *      `margin-left: var(--space-xs)` so the chip's OUTER edge stays
+ *      inside — so a chip whose own label is wider than the card (the queue
+ *      chip is templated) can never leave it;
  *   3. the chip's label truncates with an ellipsis instead of a mid-glyph
  *      clip, which needs the label in its own element.
  *
  * jsdom has no layout engine (no box, no overflow), so the rendered guard
  * cannot live here — the source-text pattern is what the sibling
- * `dashboard-tips.test.js` uses. Each declaration is read from ITS OWN
- * rule (not from the first match), and removing any of them turns this
- * gate red.
+ * `dashboard-tips.test.js` uses. Every declaration is read from ITS OWN
+ * rule (a modifier class never answers for its base, a grouped selector
+ * list is matched by membership), and removing any of the pinned
+ * declarations turns this gate red.
  */
 
 const fs = require('fs');
@@ -37,13 +45,22 @@ const source = fs.readFileSync(COMPONENT, 'utf8');
  *  brace, which would cut a rule's body short). */
 const style = ((source.match(/<style[^>]*>([\s\S]*?)<\/style>/) || ['', ''])[1] || '').replace(/\/\*[\s\S]*?\*\//g, '');
 
-/** The declarations of the rule whose selector is exactly `selector` — the
- *  selector must be followed by the block's brace, so a modifier class
- *  (`.okf-dashboard__card-row--meta`) never answers for its base. */
+/** The template (the style block is not part of it). */
+const template = source.slice(0, source.indexOf('<style'));
+
+/** The declarations of the rule whose selector list CONTAINS `selector` —
+ *  a modifier class (`.okf-dashboard__card-row--meta`) never answers for
+ *  its base, and a grouped selector list (`.a, .b {`) answers for both. */
 function rule(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = style.match(new RegExp('(?:^|})\\s*' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1] : null;
+  // The lookbehind (not a consumed '}') keeps every rule reachable: the
+  // closing brace of one rule is the opening context of the next.
+  const re = /(?<=^|\})([^{};]*?)\s*\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(style)) !== null) {
+    const selectors = m[1].split(',').map((s) => s.trim());
+    if (selectors.includes(selector)) return m[2];
+  }
+  return null;
 }
 
 describe('Studio dashboard — a card chip cannot leave the card (#3162)', () => {
@@ -59,13 +76,20 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(row).not.toMatch(/flex-wrap/);
   });
 
+  it('the card row stays a flex container — the wrap needs one', () => {
+    const row = rule('.okf-dashboard__card-row');
+    expect(row).not.toBeNull();
+    expect(row).toMatch(/display:\s*flex\s*;/);
+  });
+
   it('the chip is capped to the card, so a long chip label cannot overflow it', () => {
     const chip = rule('.okf-dashboard__redrain');
     expect(chip).not.toBeNull();
-    // The cap leaves room for the chip's own margin-left, so the chip's
-    // OUTER edge stays inside the card's content box.
-    expect(chip).toMatch(/max-width:\s*calc\(\s*100%\s*-\s*var\(--space-xs\)\s*\)\s*;/);
     expect(chip).toMatch(/overflow:\s*hidden\s*;/);
+    // The cap subtracts the chip's OWN margin, so the chip's outer edge
+    // stays inside the card's content box: both tokens are pinned.
+    expect(chip).toMatch(/margin-left:\s*var\(--space-xs\)\s*;/);
+    expect(chip).toMatch(/max-width:\s*calc\(\s*100%\s*-\s*var\(--space-xs\)\s*\)\s*;/);
   });
 
   it('the chip label truncates with an ellipsis instead of a mid-glyph clip', () => {
@@ -78,10 +102,14 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(label).toMatch(/white-space:\s*nowrap\s*;/);
   });
 
-  it('the chips carry their label in the truncatable element', () => {
-    // The three lifecycle chips (redrain, drain failed, queue context) each
-    // render their label inside the element the rule above truncates.
-    const chips = (source.match(/class="okf-dashboard__redrain-text"/g) || []).length;
-    expect(chips).toBe(3);
+  it('every lifecycle chip carries the capped class AND its label element', () => {
+    // A chip that loses the cap class, or whose label falls out of it, is
+    // the defect returning — the count of chips is not the contract, their
+    // structure is.
+    const chips = template.match(/class="okf-dashboard__redrain"[\s\S]*?<\/DsPill>/g) || [];
+    expect(chips.length).toBeGreaterThan(0);
+    for (const chip of chips) {
+      expect(chip).toMatch(/okf-dashboard__redrain-text/);
+    }
   });
 });

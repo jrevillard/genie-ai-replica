@@ -1759,16 +1759,18 @@ services:
       - AGENT_ENABLED=${AGENT_ENABLED:-1}
       # The runtime this deployment serves (AGENT_RUNTIME_ID): the knob is
       # REQUIRED, and it now ships a DEFAULT — the reference loop, the
-      # runtime the base image below serves. This surface SUBSTITUTES the
+      # runtime the base image below serves. THIS surface SUBSTITUTES the
       # reference for an unset OR an emptied value (`${VAR:-reference}`), so
       # the service never sees an empty runtime here; the refusal it
       # answers with (the service resolves the runtime at startup and its
       # readiness answer is a 503 naming the refusal until it resolves)
       # belongs to the surfaces that DELIVER an empty value — the chart,
-      # which refuses an emptied row at render. The value must name the
-      # runtime the IMAGE serves (the build target below ships the base
-      # image, whose runtime is the reference loop; a VARIANT image names
-      # its harness) — the .env template documents the pair, commented.
+      # which refuses an emptied row at render, and Ansible, which refuses
+      # an emptied runtime id at deploy time while the tier is on. The
+      # value must name the runtime the IMAGE serves (the build target
+      # below ships the base image, whose runtime is the reference loop; a
+      # VARIANT image names its harness) — the .env template documents the
+      # pair, commented.
       - AGENT_RUNTIME_ID=${AGENT_RUNTIME_ID:-custom-minimal-loop}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # OpenTelemetry — the compose↔source pair: the

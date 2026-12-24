@@ -1778,12 +1778,30 @@ expect_render_lacks "the tier-off posture renders no agent workload" \
 #     by name instead. Two spellings: garbage text, and a zero (the runtime
 #     refuses both).
 expect_fail "the agent tier with a non-numeric budget knob" \
-  "the mandatory agent knobs are not positive numbers" \
+  "the mandatory agent knobs are not numbers of at least 1" \
   $(valid_flags) --set agent.enabled=true --set 'agent.server.env.AGENT_RUN_MAX_STEPS=abc'
 
 expect_fail "the agent tier with a zero budget knob" \
-  "the mandatory agent knobs are not positive numbers" \
+  "the mandatory agent knobs are not numbers of at least 1" \
   $(valid_flags) --set agent.enabled=true --set 'agent.server.env.AGENT_RUN_MAX_STEPS=0'
+
+# 42b. The backend's translation allowances get the same shape check (one
+#      home): a value that is not a number of at least 1 is refused at
+#      render, not on a pod that is already rolled out. The zero case is
+#      also the map-shape case: the operator set a number, so the
+#      refusal must say "not a number", not "not set" (an integer 0
+#      collapses to empty under sprig's default).
+expect_fail "the agent tier with a non-numeric translation allowance" \
+  "agentic translation knobs are not numbers of at least 1" \
+  $(valid_flags) --set 'services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=abc'
+
+expect_fail "the agent tier with a zero translation allowance" \
+  "agentic translation knobs are not numbers of at least 1" \
+  $(valid_flags) --set 'services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=0'
+
+expect_fail "the agent tier with a fractional budget knob" \
+  "the mandatory agent knobs are not numbers of at least 1" \
+  $(valid_flags) --set agent.enabled=true --set 'agent.server.env.AGENT_RUN_MAX_STEPS=0.5'
 
 # 43. The corpus graph has ONE home: the retriever's corpus graph, else the
 #     dataprep's, else "GRAPH" (genieai-umbrella.corpusGraphName). Every

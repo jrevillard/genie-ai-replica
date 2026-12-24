@@ -88,7 +88,7 @@ ten budget knobs. */ -}}
 {{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $translationProblems.missing)) -}}
 {{- end -}}
 {{- if $translationProblems.invalid -}}
-{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not positive numbers (services.backend.env): %s. The translation leg reads both fail-closed and refuses a value that is not a positive number — on a pod that is already rolled out, so the deployment answers with an English answer instead of installing. The chart's default map carries a reference allowance: set both to a positive number." (join ", " $translationProblems.invalid)) -}}
+{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not numbers of at least 1 (services.backend.env): %s. The translation leg reads both fail-closed and refuses a value that is not a number of at least 1 — on a pod that is already rolled out, so the deployment answers with an English answer instead of installing. The chart's default map carries a reference allowance: set both to a number of at least 1." (join ", " $translationProblems.invalid)) -}}
 {{- end -}}
 {{- end -}}
 {{- /* Remote translation API (OpenAI-compatible vLLM). An explicit

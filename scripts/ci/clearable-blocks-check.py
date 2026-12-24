@@ -219,9 +219,9 @@ def off_posture_flag(values, block):
 
     The switch is read from the VALUES TREE, never from a hand-listed
     set of row names: a list cannot see a tier added later, and the
-    tiers are exactly what changes. The flag carries the spelling the
-    tree uses - a boolean switch stays a boolean, a quoted "false"
-    stays a string - because the schema refuses the other spelling.
+    tiers are exactly what changes. A BOOLEAN switch yields the boolean
+    flag; a switch the schema does not type as boolean has no flag to
+    pass (see the branch below).
     """
     node = values
     for part in block.split("."):

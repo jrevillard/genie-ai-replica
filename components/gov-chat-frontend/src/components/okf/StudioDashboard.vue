@@ -94,7 +94,7 @@
               <span class="okf-dashboard__card-name">{{ r.name || r.repo_id }}</span>
               <span v-if="r.version" class="okf-dashboard__card-version">v{{ r.version }}</span>
             </span>
-            <span class="okf-dashboard__card-row">
+            <span class="okf-dashboard__card-row okf-dashboard__card-row--meta">
               <!-- BUILDING GATE (David, 2026-09-02; import/RAG boundary
                 2026-09-03): an animated build state — the import runs in the
                 background and the card stays in this lane until it completes. -->
@@ -110,18 +110,24 @@
                    is running shows this chip INSTEAD of any Building/Import
                    presentation. Covers the serving re-drain AND the
                    between-state after a re-ingest click. -->
-              <DsPill v-if="isRedraining(r)" variant="info" class="okf-dashboard__redrain">{{
-                translate('okf.dashboard.stage.redraining', 'Re-draining…')
-              }}</DsPill>
+              <DsPill v-if="isRedraining(r)" variant="info" class="okf-dashboard__redrain">
+                <span class="okf-dashboard__redrain-text">{{
+                  translate('okf.dashboard.stage.redraining', 'Re-draining…')
+                }}</span>
+              </DsPill>
               <!-- P0-UI: an honest FAILED drain (65's honest row-failures). -->
-              <DsPill v-if="isDrainFailed(r)" variant="danger" class="okf-dashboard__redrain">{{
-                translate('okf.dashboard.stage.drainFailed', 'Ingest failed')
-              }}</DsPill>
+              <DsPill v-if="isDrainFailed(r)" variant="danger" class="okf-dashboard__redrain">
+                <span class="okf-dashboard__redrain-text">{{
+                  translate('okf.dashboard.stage.drainFailed', 'Ingest failed')
+                }}</span>
+              </DsPill>
               <!-- Cross-repo queue context (spec #1020 §5.7): while this
                 repo's drain runs, show how many concepts are queued here and
                 how many repos share the worker — the visibility whose absence
                 made the 2026-09-25 cross-repo starvation invisible. -->
-              <DsPill v-if="queueContext(r)" variant="info" class="okf-dashboard__redrain">{{ queueLabel(r) }}</DsPill>
+              <DsPill v-if="queueContext(r)" variant="info" class="okf-dashboard__redrain">
+                <span class="okf-dashboard__redrain-text">{{ queueLabel(r) }}</span>
+              </DsPill>
             </span>
           </button>
           <div class="okf-dashboard__card-actions" role="group" :aria-label="actionsAria(r)">
@@ -1258,6 +1264,12 @@ export default {
 }
 .okf-dashboard__redrain {
   margin-left: var(--space-xs);
+  /* #3162 — the chip is capped to the card: its own label can be wider than
+     the card (the queue chip is templated), so without the cap the chip
+     left the card. The cap leaves room for the chip's own margin, so the
+     chip's outer edge stays inside the card's content box. */
+  max-width: calc(100% - var(--space-xs));
+  overflow: hidden;
 }
 .okf-dashboard__bar {
   display: flex;
@@ -1331,13 +1343,23 @@ export default {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  /* #3162 — the row WRAPS. The lifecycle pills are nowrap (ds-pill), so in
-     a narrow lane (each lane is a fifth of the board) the pill was pushed
-     PAST the card's content box: measured, the pill overflowed the card by
-     32px at a 1024px viewport while 1280/1440 stayed clean, and the
-     document itself never overflowed (the lane clips). The pill now wraps
-     to the next line instead of out of the card. */
+}
+/* #3162 — the META row wraps, the name row does not. The lifecycle chip is
+   nowrap (ds-pill) and each lane is a fifth of the board, so in a narrow
+   lane the chip was pushed PAST the card's content box: measured, it
+   overflowed the card by 32px at a 1024px viewport while 1280/1440 stayed
+   clean, and the document itself never overflowed (the lanes container
+   scrolls horizontally). The chip now wraps to the next line — the name row
+   keeps its single truncating line, so a card's height does not change for
+   the cards the defect never touched. */
+.okf-dashboard__card-row--meta {
   flex-wrap: wrap;
+}
+.okf-dashboard__redrain-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-dashboard__card-name {
   font-weight: 600;

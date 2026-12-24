@@ -1534,17 +1534,14 @@ describe('architecture: import boundaries', () => {
     // #3072 review: the crawl-conversion and service-token shims resolve
     // through the composition barrel — ONE instance per process (the token
     // cache, the conversion registry and the semaphore are process state a
-    // second instance would fork). The head-suite/head-test
-    // shims join them for their INSTANCE-valued seams (norm, pairing,
-    // route knobs, split operation): the domain modules export factories,
-    // the composed instance is what the live consumers share. (The
-    // ragas-suite shim is deleted with its dead legacy controller — #3133.)
+    // second instance would fork). (The ragas-suite shim was deleted with
+    // its dead legacy controller — #3133; the head-suite/head-test shims
+    // went with the #3140 coverage wave — nothing imported them, the live
+    // composed instances ride the composition barrel directly.)
     expect(gate.serviceBarrelEdges()).toEqual([
       'services/authz-resolver-service.js',
       'services/concept-ceiling.js',
       'services/crawl-conversion-service.js',
-      'services/head-suite-service.js',
-      'services/head-test-service.js',
       'services/service-token.js'
     ]);
     const dir = fixture({

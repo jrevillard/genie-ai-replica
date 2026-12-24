@@ -1323,10 +1323,6 @@ gemnasium-python-dependency_scanning:
 # pipeline.
 # One hidden base carries the shared shape (same idiom as
 # .verify-overlay-lock-base); each real job is name + lock path only.
-.gemnasium-per-lock-base:
-  extends: gemnasium-python-dependency_scanning
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
 # PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
 # "PIP_REQUIREMENTS_FILE should not have a directory component. Only the
 # filename is considered." and then resolves that filename against the

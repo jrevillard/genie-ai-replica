@@ -90,19 +90,19 @@ more shapes escaped it, and both are judged here:
     judged as the push it is — the pushed batch lands on the pushed
     branch's own line, and that line's states are compared with it. A
     push to any other branch lands nothing yet.
-  * THE WHOLE LINE, OR ITS FLOOR. The comparison above reads the
-    release line's states, and a checkout that carries only part of the
-    line leaves the older states unread: a version number they spent,
-    over a different chart content, would be invisible. The gate
-    therefore asks for more history (exit 3 — the job deepens and asks
-    again) unless the read is COMPLETE over what it holds: a line's
-    version numbers only move forward (the release convention,
-    0.2.N -> 0.2.N+1), so the states below the cut carry numbers no
-    newer than the oldest number the read states carry, and a change
-    landing a number ABOVE that floor cannot collide with a state the
-    cut hides. The floor is what makes the read complete; the gate
-    checks that the numbers it read only rise, and refuses the
-    shortcut when they do not.
+  * THE WHOLE LINE. The comparison above reads the release line's
+    states, and a checkout that carries only part of the line leaves
+    the older states unread: a version number they spent, over a
+    different chart content, would be invisible, and the gate cannot
+    tell whether the version this change lands is one of them. It
+    therefore refuses to answer (exit 3) and asks for more history —
+    the job deepens and asks again, until the line is whole. (A
+    shortcut that assumed the line's version numbers only rise was
+    tried here and withdrawn: that holds over the READ window, not
+    over the whole line, and a line that dips below the cut breaks it.
+    The cost is the deepen loop reading the line to its root — the
+    knob CHART_HISTORY_MAX_DEPTH has to cover the LONGEST release
+    line, and the lines grow.)
   * THE TREES, NOT THE COMMITS. The span's chart-commit listing is an
     index, not the judgment: a merge commit carries no chart commit of
     its own, so a chart edit riding only inside a merge's conflict
@@ -795,61 +795,6 @@ def release_states(line, chart):
     return states
 
 
-def version_key(version):
-    """A version's sort key: its numeric parts, so 0.2.10 sorts above 0.2.9.
-
-    The gate compares version NUMBERS (which of two is the newer one);
-    the strings are not ordered that way.
-    """
-    parts = []
-    for part in str(version).split("."):
-        parts.append(int(part) if part.isdigit() else 0)
-    return tuple(parts)
-
-
-def versions_only_rise(states):
-    """Whether the version numbers along a line only move forward.
-
-    The release convention is 0.2.N -> 0.2.N+1: a line's version numbers
-    never go backwards. The states whose version is unknown (the commit
-    that set it is below the cut) are the OLD end of the line — the
-    numbers under them are older still — so they are skipped. A state
-    with no version in the MIDDLE of the line means the chart was
-    removed and its numbering started again, which breaks the sequence
-    and the rule with it.
-    """
-    seen = False
-    previous = None
-    for _, version in states:
-        if version is None:
-            if seen:
-                return False
-            continue
-        key = version_key(version)
-        if previous is not None and key < previous:
-            return False
-        previous = key
-        seen = True
-    return True
-
-
-def version_floor(states):
-    """The oldest version number the states read carry — the floor a
-    change must land ABOVE for the read to be complete.
-
-    The states below a cut carry numbers no newer than this one (the
-    numbers only rise along a line), so a change landing a number above
-    the floor cannot collide with a state the cut hides. None when the
-    read carries no version at all (the chart exists nowhere in it):
-    the gate then knows the states it read spend nothing, but not what
-    the ones below the cut spent.
-    """
-    for _, version in states:
-        if version is not None:
-            return version_key(version)
-    return None
-
-
 def content_differs(first, second, chart):
     """The watched paths whose content differs between two states."""
     rc, changed = git("diff", "--name-only", f"{first}..{second}", "--", *WATCHED)
@@ -1343,44 +1288,30 @@ def main():
     if states and is_shallow_root(states[0][0]):
         # The line's history is cut: the states below the cut were not
         # read, so a version number they spent — over a different chart
-        # content — would be invisible to the comparison below. A line's
-        # version numbers only move forward (the release convention,
-        # 0.2.N -> 0.2.N+1), so the states below the cut carry numbers no
-        # newer than the FLOOR (the oldest number the read states carry):
-        # a change landing a number ABOVE the floor cannot collide with a
-        # state the cut hides, and the read is complete over what it
-        # holds. A change landing a number at or below the floor might
-        # collide with one of them, and the gate cannot tell — it says so
-        # and asks for more history (the job deepens and asks again).
-        floor = version_floor(states)
-        if (
-            floor is None
-            or not versions_only_rise(states)
-            or not all(
-                version is None or version_key(version) > floor
-                for _, version in landed
-            )
-        ):
-            print(
-                "OUT OF REACH: the release line's history is cut at "
-                f"{states[0][0][:8]}, where the version this change lands "
-                "may already have been spent.\n"
-                f"  The release line is {release_line}; the states below that "
-                "cut were not read, and one of them may carry the same "
-                "version number over a different chart content — the "
-                "failure this check exists for.\n"
-                "  The chart:lint job deepens and retries on this answer "
-                f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
-                "commits); raise that knob when it is not enough."
-            )
-            return 3
+        # content — would be invisible to the comparison below, and the
+        # gate cannot tell whether the version this change lands is one
+        # of them. (A shortcut that assumed the line's version numbers
+        # only rise was tried here and withdrawn: that holds over the
+        # READ window, not over the whole line, and a line that dips
+        # below the cut breaks it — the hidden states can carry a number
+        # higher than the visible one.) The gate therefore refuses to
+        # answer and asks for more history: the job deepens and asks
+        # again, until the line is whole.
         print(
-            "note: the release line's history is cut at "
-            f"{states[0][0][:8]} — the change lands a version above every "
-            "number the cut can hide, so the comparison covers the states "
-            "read.",
-            file=sys.stderr,
+            "OUT OF REACH: the release line's history is cut at "
+            f"{states[0][0][:8]}, where the version this change lands "
+            "may already have been spent.\n"
+            f"  The release line is {release_line}; the states below that "
+            "cut were not read, and one of them may carry the same "
+            "version number over a different chart content — the "
+            "failure this check exists for.\n"
+            "  The chart:lint job deepens and retries on this answer "
+            f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
+            "commits of history — the knob has to cover the LONGEST "
+            "release line, which grows as the lines grow); raise it "
+            "when it is not enough."
         )
+        return 3
     reuse = spent_number(states, landed, chart)
     if reuse:
         first, second, spent, changed, case = reuse

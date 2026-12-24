@@ -16,6 +16,16 @@
 # measurement), together with the cause a raised knob cannot fix: a
 # bound that does not lie on this change's line at all.
 #
+# The knob has to cover the LONGEST RELEASE LINE, not just this
+# change's range: a release line whose history is cut cannot be judged
+# (a version number the unread states spent would be invisible), so the
+# gate asks for the whole line and the loop reads it to its root. The
+# lines grow — main's first-parent chain is ~1500 commits, the PRD
+# line's ~1825 — so the ceiling has to be raised as they do, and the
+# job's fetch grows with it. That is the accepted cost of judging a
+# release line honestly (the alternative — answering over the states
+# the fetch reached — was proven to let a spent version through).
+#
 # The depth counter is MEASURED fresh every round — never accumulated.
 # The first cut added BOTH of a round's deepens to the count, but on a
 # branch pipeline only the $CI_COMMIT_SHA deepen advances the chain the
@@ -101,9 +111,19 @@ while :; do
   # that read more quits while the budget is unspent.
   fetched_depth="$(measured_depth)"
   if [ $((fetched_depth + step)) -gt "$max" ]; then
-    echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history." >&2
-    echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
-    exit 1
+    # The budget's CEILING, not a multiple of the step: land ON it. The
+    # step sequence doubles (50, 100, 200, ...), so the last step before
+    # the ceiling can overshoot it by far more than the remaining
+    # budget — and a step refused for overshooting would leave the
+    # budget UNSPENT at the depth the gate needs (the PRD line sits at
+    # ~1825 first-parent commits, the ceiling at 2000).
+    step=$((max - fetched_depth))
+    if [ "$step" -le 0 ]; then
+      echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history." >&2
+      echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
+      echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
+      exit 1
+    fi
   fi
   # Deepen the chains the job's OWN fetch block fetched — the target
   # branch's chain (the diff base sits in it, and for a merge request

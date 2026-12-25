@@ -2597,7 +2597,7 @@ export default {
         // overloads, and a bare object second argument is parsed as named
         // params in BOTH API modes — so the locale is never passed here.
         // translate() targets the active locale: currentLocale is synced
-        // from $i18n.locale by the watcher below.
+        // from $i18n.locale by the watcher above.
         const translation = this.$i18n.t(key, named);
         // Return the interpolated fallback if the key is returned (no translation found)
         if (translation === key) {

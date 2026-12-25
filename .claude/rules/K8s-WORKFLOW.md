@@ -201,13 +201,15 @@ own).
 
 The comparison is with the line's LATEST state under that number — the
 tree the change inherits. A commit that merely CARRIES the number
-forward lands that tree and spends nothing; only the state that SETS a
-number spends it. Two lines carry a number over two trees today, from
-before the gate existed: `release/el-salvador`'s 0.2.186 (the theme
-rasterization commits `5d323f480` and `58163300b`) and the PRD line's
-0.2.272 (the forward-port `36336356e`). Each line's tip needs its own
-bump (#3192) — a change is never blamed for a number the line spent
-twice before it.
+forward, changing no chart content, lands that tree and spends nothing;
+only the state that SETS a number spends it. A change is therefore never
+blamed for a number the line spent twice before it.
+
+A commit that lands a DIFFERENT tree under the carried number is a
+different shape: a forward-port merge brings the other side's chart
+content in, so it lands a new tree under a number that already named
+one — and it is refused. It needs its OWN bump, like any other change
+that moves the chart's content.
 
 | Overlay | GitRepository source | Label follows |
 |---|---|---|

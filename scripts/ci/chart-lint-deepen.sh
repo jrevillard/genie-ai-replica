@@ -27,10 +27,15 @@
 #   * NO PROGRESS — a round whose fetch brought NOTHING new. The ceiling
 #     alone is not a stop (the measured chain's natural length sits
 #     below it), so an exit 3 the deepening cannot mend would spin until
-#     the job's timeout. The measure is what the checkout GAINED
-#     (history_objects), not one chain's depth: the loop deepens the
-#     release line AND this checkout's own chain, and the gate can be
-#     waiting on either.
+#     the job's timeout. The measure is a SIGNATURE of what the checkout
+#     holds and of what the two chains the gate reads show: the object
+#     count (history_objects) AND the release line's chain AND this
+#     checkout's own chain (progress_signature). The loop deepens both
+#     chains and the gate can be waiting on either, so no single one of
+#     them says whether the round moved anything: a deepening that moves
+#     the shared shallow boundary can grow a chain while the object
+#     count stands still (the commits were in the pack already), and it
+#     can shrink one chain's visible count while the other grows.
 #
 # The knob has to cover the LONGEST RELEASE LINE, not just this
 # change's range: a release line whose history is cut cannot be judged
@@ -78,13 +83,19 @@ budget_exhausted() {
   echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (the deepening reached ${fetched_depth:-unknown} commits of ${measured_chain:-the judged chain})." >&2
   echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
   echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
+  if [ -n "${TARGET_FETCH_FAILURE:-}" ]; then
+    echo "  The release line's fetch FAILED: ${TARGET_FETCH_FAILURE}. The history never arrives, whatever the depth: this cause is not the depth's, and raising CHART_HISTORY_MAX_DEPTH cannot mend it." >&2
+  fi
 }
 
 history_cannot_grow() {
   echo "the chart version gate could not read this change's commit range, and the deepening brought nothing new: the history cannot grow any more." >&2
-  echo "  The release line and this checkout's own chain were deepened, and the checkout gained no object: the bound the gate waits for does not lie on this change's line at all, and no depth of history puts it there." >&2
+  echo "  Neither the checkout's object count nor either chain the gate reads (the release line and this checkout's own) moved in the last round: the bound the gate waits for does not lie on this change's line at all, and no depth of history puts it there." >&2
   echo "  Raising CHART_HISTORY_MAX_DEPTH cannot help for that cause: it can only widen a deepening the budget already clips." >&2
   echo "  Check the fetch the job could make: the release line is fetched as refs/remotes/origin/chart-target from the target project, and this checkout's own chain from the commit the pipeline names." >&2
+  if [ -n "${TARGET_FETCH_FAILURE:-}" ]; then
+    echo "  The release line's fetch FAILED: ${TARGET_FETCH_FAILURE}. The history never arrives, whatever the depth: this cause is not the depth's, and raising CHART_HISTORY_MAX_DEPTH cannot mend it." >&2
+  fi
 }
 
 history_objects() {
@@ -92,15 +103,15 @@ history_objects() {
   # -1 when the count cannot be read: the caller then compares nothing
   # (a measurement it does not have is not a measurement), and the stop
   # stays with the budget — the safe direction.
-  # This is the loop's progress measure, and it is the right one: it
-  # grows exactly when a fetch brought something the gate can now read,
-  # and it never shrinks within a job. A chain's own first-parent count
-  # cannot serve here: the deepening moves the SHARED shallow boundary,
-  # so one chain's visible count can SHRINK (1863 -> 607 -> 307 on this
-  # repository's real history) while the chain the gate waits for grows —
-  # and the loop deepens two chains at once (the release line and this
-  # checkout's own), so a count that stands still says nothing about the
-  # other one.
+  # This is ONE of the loop's three progress measures (see
+  # progress_signature): it grows exactly when a fetch brought objects
+  # the gate can now read, and it never shrinks within a job. It cannot
+  # serve ALONE: the deepening moves the SHARED shallow boundary, so a
+  # chain's visible count can SHRINK (1863 -> 607 -> 307 on this
+  # repository's real history) while the chain the gate waits for grows,
+  # and a deepening can grow a chain while this count stands still (the
+  # commits it brings were in the pack already, through the other
+  # chain's ancestry).
   local counts objects
   counts="$(git count-objects -v 2>/dev/null)" || counts=""
   objects="$(printf '%s\n' "$counts" \
@@ -115,6 +126,56 @@ history_objects() {
 # The ref the job's fetch block puts the merge request's TARGET branch
 # under — the release line the gate must have whole.
 CHART_TARGET_REF="refs/remotes/origin/chart-target"
+
+chain_length() {
+  # The first-parent commits a ref's chain shows — the length the
+  # deepening moves. -1 when the ref cannot be read: a measurement that
+  # is missing is not a measurement, and the caller then compares
+  # nothing (the stop stays with the budget — the safe direction).
+  local count
+  count="$(git rev-list --first-parent --count "$1" 2>/dev/null)" || count=""
+  case "$count" in
+    '' | *[!0-9]*) echo "-1" ;;
+    *) echo "$count" ;;
+  esac
+}
+
+release_chain_length() {
+  # The chain of the RELEASE LINE the gate judges: the ref the job's
+  # fetch block put the target branch under, else the default branch's
+  # remote tip (the release line a feature branch's push is judged
+  # against), else this checkout's own chain.
+  local ref
+  if git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
+    ref="$CHART_TARGET_REF"
+  elif [ -n "${CI_DEFAULT_BRANCH:-}" ] \
+      && git rev-parse --verify --quiet \
+        "refs/remotes/origin/$CI_DEFAULT_BRANCH" >/dev/null 2>&1; then
+    ref="refs/remotes/origin/$CI_DEFAULT_BRANCH"
+  else
+    ref="HEAD"
+  fi
+  chain_length "$ref"
+}
+
+source_chain_length() {
+  # This checkout's own chain: the merge result's second parent (the
+  # source branch) when the checkout is a merge result, else HEAD.
+  local ref="HEAD"
+  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1; then
+    ref="HEAD^2"
+  fi
+  chain_length "$ref"
+}
+
+progress_signature() {
+  # What the last round moved: the objects the checkout holds and the
+  # two chains the gate reads. Any of the three changing is progress —
+  # a chain's count that SHRINKS is progress too, because the shared
+  # shallow boundary moved. A round that changes NONE of them brought
+  # nothing the gate can now read.
+  echo "$(history_objects)/$(release_chain_length)/$(source_chain_length)"
+}
 
 # The lines releases are published from: the default branch, the PRD
 # campaign line and the product release lines — the gate's own list
@@ -149,6 +210,26 @@ is_release_line() {
 # the message says so instead of quoting a depth of the wrong chain.
 measured_chain="HEAD"
 
+judged_chain() {
+  # The chain the gate must have WHOLE is the one it judges: on a
+  # merge-request pipeline that is the RELEASE LINE — the target branch
+  # the job fetched as refs/remotes/origin/chart-target. With the
+  # repository's rebase merge method the checkout's HEAD is the rebased
+  # SOURCE branch, and measuring that would let the budget run out while
+  # the target's chain is still cut.
+  #
+  # The chain is NAMED HERE, in the parent shell: a command substitution
+  # runs in a subshell, and a variable assigned inside one never
+  # reaches the parent — the budget message then names the fallback
+  # ("HEAD") while quoting the release line's depth.
+  local ref="HEAD"
+  if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] \
+      && git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
+    ref="$CHART_TARGET_REF"
+  fi
+  echo "$ref"
+}
+
 measured_depth() {
   # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
   # commits to a ref's chain, so the counter counts first-parent
@@ -157,24 +238,11 @@ measured_depth() {
   # repository: 205 first-parent at depth 200, 552 reachable) and spend
   # the bound before the loop starts.
   #
-  # The chain the gate must have WHOLE is the one it judges: on a
-  # merge-request pipeline that is the RELEASE LINE — the target branch
-  # the job fetched as refs/remotes/origin/chart-target. With the
-  # repository's rebase merge method the checkout's HEAD is the rebased
-  # SOURCE branch, and measuring that would let the budget run out while
-  # the target's chain is still cut.
-  #
   # This is the BUDGET's measure (how deep the judged chain may grow),
   # not the loop's progress measure: the boundary the deepening moves
   # is shared, so this count can shrink while the checkout grows (see
   # history_objects).
-  local ref="HEAD"
-  if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] \
-      && git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
-    ref="$CHART_TARGET_REF"
-  fi
-  measured_chain="$ref"
-  git rev-list --first-parent --count "$ref" 2>/dev/null \
+  git rev-list --first-parent --count "$1" 2>/dev/null \
     || echo "${CHART_HISTORY_DEPTH:-200}"
 }
 
@@ -215,28 +283,42 @@ while :; do
   # accumulated (see the header). A counter that read less than the job
   # fetched would let the bound pass while the history grew past it; one
   # that read more quits while the budget is unspent.
-  fetched_depth="$(measured_depth)"
+  measured_chain="$(judged_chain)"
+  fetched_depth="$(measured_depth "$measured_chain")"
   # A round that added NOTHING cannot add anything next time either: the
   # history cannot grow, so the answer the gate asked for will never
   # come. The ceiling alone is not a stop — the measured chain's natural
   # length (main 1863, PRD 2179) sits BELOW it, so an exit 3 the
   # deepening cannot mend would spin until the job's timeout.
   #
-  # The measure is what the checkout GAINED (history_objects), not one
-  # chain's depth: the loop deepens the release line AND this
-  # checkout's own chain, and the gate can be waiting on either — a
+  # The measure is what the last round MOVED (progress_signature): the
+  # objects the checkout gained AND the two chains the gate reads. One
+  # of them alone says nothing — the loop deepens the release line AND
+  # this checkout's own chain, and the gate can be waiting on either; a
   # release line that is already whole (main at 1863 commits, below the
   # ceiling) while the source chain still grows is the ordinary shape of
   # a merge request from a long-lived branch, and a guard that watched
   # only the release line called it "no progress" and failed a green
-  # pipeline.
-  objects="$(history_objects)"
-  if [ "$objects" -ge 0 ] && [ -n "${previous_objects:-}" ] \
-      && [ "$objects" -le "$previous_objects" ]; then
-    history_cannot_grow
-    exit 1
-  fi
-  previous_objects="$objects"
+  # pipeline. The other way round, a deepening that moves the shared
+  # shallow boundary can grow a chain while the object count stands
+  # still (the commits were in the pack already), and a guard that
+  # watched only the object count called that "no progress" too.
+  #
+  # A missing measurement is not a measurement: when any of the three
+  # cannot be read, nothing is compared and the stop stays with the
+  # budget — the safe direction.
+  signature="$(progress_signature)"
+  case "$signature" in
+    *-1*) ;;
+    *)
+      if [ -n "${previous_signature:-}" ] \
+          && [ "$signature" = "$previous_signature" ]; then
+        history_cannot_grow
+        exit 1
+      fi
+      ;;
+  esac
+  previous_signature="$signature"
   # The step SEQUENCE doubles (50, 100, 200, ...); the amount asked for
   # is that step, clipped to the budget left. The budget's CEILING is
   # not a multiple of the step: the last step before the ceiling can
@@ -264,18 +346,26 @@ while :; do
     # The same order the fetch block used: the target project first when
     # the pipeline runs in a fork (origin is the fork there, and its
     # branch of the same name is a different branch), origin otherwise.
+    TARGET_FETCH_FAILURE=""
     if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
       # NO origin fallback here: origin is the FORK in this branch, and a
       # branch of the same name in the fork is a DIFFERENT branch — it
       # would put the fork's chain under the ref the gate reads FIRST, and
       # the gate would answer a verdict over the fork's line. The line
-      # stays uncarried: the gate keeps asking, and the no-progress stop
-      # reds the job naming the cause.
-      git fetch --quiet --deepen="$deepen" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        || git fetch --quiet --deepen="$deepen" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        || true
+      # stays uncarried: the gate keeps asking, and the stop below reds
+      # the job naming the cause.
+      #
+      # A FAILED fetch is remembered: the stop would otherwise blame the
+      # depth for a history that never arrives, and the operator would
+      # raise a knob that cannot help.
+      if ! git fetch --quiet --deepen="$deepen" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+        && ! git fetch --quiet --deepen="$deepen" "https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec"; then
+        TARGET_FETCH_FAILURE="the target project's branch ${target} could not be fetched from ${CI_MERGE_REQUEST_PROJECT_PATH} (neither ${CI_SERVER_URL} nor ${CI_SERVER_HOST} answered)"
+      fi
     else
-      git fetch --quiet --deepen="$deepen" origin "$refspec" || true
+      if ! git fetch --quiet --deepen="$deepen" origin "$refspec"; then
+        TARGET_FETCH_FAILURE="the branch ${target} could not be fetched from origin"
+      fi
     fi
   elif [ -z "${CHART_BASE_REF:-}" ] && is_release_line "${CI_COMMIT_BRANCH:-}"; then
     # A push to a RELEASE LINE reads no remote branch tips: the gate's

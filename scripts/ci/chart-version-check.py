@@ -906,15 +906,27 @@ def spent_number(states, new_states, chart):
             if changed:
                 return sha, other, version, changed, "landed"
     # A landed state against the states the line already holds.
+    #
+    # The line's LATEST state under that version is the one to compare
+    # with: it is the tree the change inherits, so a state that merely
+    # carries the version forward lands that very tree and spends
+    # nothing. An OLDER state of the line under the same number is the
+    # line's own history — a number the line spent twice, before this
+    # change — and blaming the change for it would fail a legitimate
+    # bump, in one order of the batch and not in the other.
     for sha, version in new_states:
         if version is None:
             continue
-        for other, other_version in existing:
-            if other_version is None or other_version != version:
-                continue
-            changed = content_differs(other, sha, chart)
-            if changed:
-                return other, sha, version, changed, "existing"
+        same = [
+            other for other, other_version in existing
+            if other_version is not None and other_version == version
+        ]
+        if not same:
+            continue
+        other = same[-1]
+        changed = content_differs(other, sha, chart)
+        if changed:
+            return other, sha, version, changed, "existing"
     return None
 
 

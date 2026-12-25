@@ -199,6 +199,16 @@ it inherited (a branch that merged the release line in after that line
 bumped inherits its number — the bump the change needs is the change's
 own).
 
+The comparison is with the line's LATEST state under that number — the
+tree the change inherits. A commit that merely CARRIES the number
+forward lands that tree and spends nothing; only the state that SETS a
+number spends it. Two lines carry a number over two trees today, from
+before the gate existed: `release/el-salvador`'s 0.2.186 (the theme
+rasterization commits `5d323f480` and `58163300b`) and the PRD line's
+0.2.272 (the forward-port `36336356e`). Each line's tip needs its own
+bump (#3192) — a change is never blamed for a number the line spent
+twice before it.
+
 | Overlay | GitRepository source | Label follows |
 |---|---|---|
 | `overlays/jrevillard-forge` | `genie-ai-prd` → `feat/agentic-foundations/prd` | that branch's `Chart.yaml` |

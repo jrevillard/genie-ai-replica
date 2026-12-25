@@ -1355,6 +1355,58 @@ def test_a_push_to_a_release_line_with_its_own_bump_passes(tmp_path):
     assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
 
 
+def test_a_push_that_carries_a_number_the_line_already_spent_twice_passes(tmp_path):
+    """A release line that spent one number TWICE — its own history
+    carries that number over two trees — must not make the NEXT push
+    fail.
+
+    The push's first commit merely carries the number forward: it lands
+    the line's own tree and spends nothing. The push's own release then
+    spends the next number, once. Judged the other way — the carried
+    commit compared with the line's OLDEST state under that number —
+    the push failed, in one order of the batch and not in the other:
+    which is how the number came to be spent twice in the first place.
+    """
+    repo = tmp_path / "carried-number"
+    repo.mkdir()
+    _init_repo(repo)
+    # The line spends 0.2.2 over two trees: the release that set it,
+    # then a content change that did not move the version.
+    _commit_step(repo, CHART_BUMP, 1, 0, "the line's release")
+    _commit_step(repo, CHART_NOBUMP, 1, 1, "a content change without a bump")
+    before = _git(repo, "rev-parse", "HEAD")
+    # The push: a commit that touches no chart (it carries the number
+    # forward), then the push's own release.
+    _commit_step(repo, OTHER, 1, 1, "a commit that touches no chart")
+    _commit_step(repo, CHART_BUMP, 2, 2, "the push's own release")
+    code, output, _ = _run_env(repo, _push_env(before, PRD_LINE))
+    assert code == 0, output
+    assert "the chart's version moved 0.2.2 -> 0.2.3 with its content" in output
+
+
+def test_a_push_that_carries_a_number_the_line_already_spent_twice_passes_in_either_order(
+    tmp_path,
+):
+    """The counterpart: the batch's ORDER must not change the verdict.
+    The same push with the release first and the carried commit last
+    lands two states under one number (the release's), and the content
+    under that number is the same tree — so it spends the number once
+    and passes, exactly as the other order does."""
+    repo = tmp_path / "carried-number-order"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_step(repo, CHART_BUMP, 1, 0, "the line's release")
+    _commit_step(repo, CHART_NOBUMP, 1, 1, "a content change without a bump")
+    before = _git(repo, "rev-parse", "HEAD")
+    # The same two commits, the other way round: the release first, the
+    # commit that carries the number forward last.
+    _commit_step(repo, CHART_BUMP, 2, 2, "the push's own release")
+    _commit_step(repo, OTHER, 2, 2, "a commit that touches no chart")
+    code, output, _ = _run_env(repo, _push_env(before, PRD_LINE))
+    assert code == 0, output
+    assert "the chart's version moved 0.2.2 -> 0.2.3 with its content" in output
+
+
 def test_a_push_to_a_feature_branch_is_not_judged_against_its_own_line(tmp_path):
     """A feature branch lands on its PARENT, and the pipeline names only
     the fork point — not that parent. Its own push therefore lands
@@ -1564,6 +1616,14 @@ def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
     assert "could not read this change's commit range within 60 commits" in (
         proc.stdout + proc.stderr
     )
+    # The message names the chain it measured: the RELEASE LINE the
+    # gate must have whole. The chain is chosen in the parent shell (a
+    # command substitution runs in a subshell, and a variable assigned
+    # inside one never reaches the parent), so the message quoted the
+    # fallback ("HEAD") while the depth it printed was the line's.
+    assert "commits of refs/remotes/origin/chart-target" in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
     depth_after = int(
         _git(checkout, "rev-list", "--first-parent", "--count", "HEAD")
     )
@@ -1571,6 +1631,108 @@ def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
         "the loop deepened before the budget stopped it — it measured a "
         "chain other than the release line"
     )
+
+
+def test_the_deepen_loop_goes_on_when_a_chain_grows_without_new_objects(tmp_path):
+    """The loop's progress measure cannot be the object count ALONE: a
+    deepening can move the SHARED shallow boundary — and grow the chain
+    the gate waits for — while the checkout gains no object at all (the
+    commits it brings were in the pack already, through the other
+    chain's ancestry). A measure that watched only the object count
+    called that "no progress" and failed a green pipeline.
+
+    Here the source branch is fetched WHOLE, so every commit of the
+    release line is in the pack, while the release line's own ref stays
+    cut: the deepening moves that ref's boundary, the chain grows, and
+    nothing is fetched. The line is longer than one round brings, so the
+    gate still answers out of reach when the measure is compared — and
+    the loop must go on deepening until the line is whole.
+    """
+    source = tmp_path / "flat-objects-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(120):
+        _git(source, "commit", "-q", "--allow-empty", "-m",
+             f"main moves on {index}")
+    base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "change")
+    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = _shallow_checkout(
+        tmp_path, "flat-objects-checkout", source,
+        [
+            # The source branch WHOLE: the release line's commits are in
+            # the pack before the first deepening.
+            ("+refs/heads/change:refs/remotes/origin/change", None),
+            # The release line's own ref, cut.
+            ("+refs/heads/main:refs/remotes/origin/chart-target", 3),
+        ],
+        detach="refs/remotes/origin/change",
+    )
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "4000",
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "the deepening brought nothing new" not in (
+        proc.stdout + proc.stderr
+    )
+
+
+def test_the_deepen_loop_names_a_release_line_it_could_not_fetch(tmp_path):
+    """A fork pipeline whose target fetch FAILED cannot be mended by any
+    depth: the history never arrives. The stop would otherwise blame the
+    depth — the bound, the knob — and the operator would raise a knob
+    that cannot help. The message names the failed fetch instead.
+
+    The fetch fails here for the reason it fails in the pipeline: the
+    line lives in the TARGET project, and this checkout cannot reach
+    it (origin is the fork, and the target project's URL answers
+    nothing).
+    """
+    source = tmp_path / "fork-fetch-source"
+    source.mkdir()
+    _init_repo(source)
+    base = _git(source, "rev-parse", "HEAD")
+    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
+    tip = _git(source, "rev-parse", "HEAD")
+    # The checkout carries the change's whole history (so the gate can
+    # read the range) but NOT the release line under the ref the job
+    # fetched it under — that fetch is the one that fails.
+    checkout = _shallow_checkout(
+        tmp_path, "fork-fetch-checkout", source,
+        [("+refs/heads/main:refs/remotes/origin/main", None)],
+        detach="refs/remotes/origin/main",
+    )
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
+        # A FORK pipeline: origin is the fork, and the release line must
+        # be fetched from the TARGET project — which nothing here can
+        # reach (a closed port answers instantly).
+        "CI_PROJECT_PATH": "someone/fork",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_SERVER_URL": "https://127.0.0.1:1",
+        "CI_SERVER_HOST": "127.0.0.1:1",
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "4000",
+    })
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "could not be fetched from genie-ai/genie-ai" in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
 
 
 def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):

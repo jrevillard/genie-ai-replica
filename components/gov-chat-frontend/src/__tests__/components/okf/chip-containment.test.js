@@ -190,6 +190,8 @@ describe('dedup member row: the member title truncates instead of pushing its ro
     const body = rule(style, '.okf-dedup__member strong');
     expect(body).not.toBeNull();
     // the same grouped rule answers for the plain (non-keeper) title span
+    // (it also matches the Keeper pill's root through the child component's
+    // inherited scope id — the component comment names that overlap)
     expect(rule(style, '.okf-dedup__member > span')).toBe(body);
     expectDecl(body, 'min-width: 0');
     expectDecl(body, 'overflow: hidden');

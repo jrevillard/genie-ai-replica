@@ -326,7 +326,11 @@ export default {
   /* #3176 — the member title (free text, or an id when the title is
      absent) truncates instead of pushing its row past the panel:
      min-width: 0 zeroes the automatic minimum an unbreakable token would
-     demand. */
+     demand. The `> span` arm also matches the Keeper pill's own root (a
+     child component's root carries this component's scope id) — benign:
+     the pill's cap rule below already carries these four declarations on
+     it, but a future edit to the pill rule touching them is silently
+     outranked here (specificity), so keep the two in step. */
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

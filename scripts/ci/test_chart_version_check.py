@@ -220,6 +220,10 @@ def _run_full(repo, pipeline="branch", diff_base=None):
         # runs. The fixture's HEAD already IS the branch tip (the last
         # step lands on the feature branch), so nothing is checked out.
         env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+        # The release line is the merge request's TARGET branch, and the
+        # chart:lint job fetches it before the gate runs — so the fixture
+        # names it, and the checkout carries it under that name.
+        env["CI_MERGE_REQUEST_TARGET_BRANCH_NAME"] = "main"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
         cwd=repo,
@@ -1277,6 +1281,81 @@ def test_the_deepen_loop_lands_on_the_history_budget_instead_of_overshooting_it(
     )
 
 
+def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history(
+    tmp_path,
+):
+    """The release line is the merge request's TARGET branch, and the
+    chart:lint job fetches it before the gate runs. A checkout that
+    does not carry it cannot be compared with the states the line holds
+    — so the gate says it could not judge (exit 3) instead of skipping
+    the comparison and answering PASS: a change that re-takes a number
+    the line spent would otherwise go green."""
+    repo = tmp_path / "no-target"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_BUMP], main_count=0)
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
+    })
+    assert code == 3
+    assert output.startswith(
+        "OUT OF REACH: the release line is not carried by this checkout"
+    )
+
+
+def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
+    """The ceiling alone is not a stop: the measured chain's natural
+    length (main 1509, the PRD line 1825) sits BELOW the ceiling, so an
+    exit 3 the deepening cannot mend would spin until the job's
+    timeout. A round that adds NOTHING cannot add anything next time
+    either — the history cannot grow — so the loop says so loudly,
+    naming the cause a raised knob cannot fix: the bound lies on no
+    line at all.
+
+    The fixture keeps the gate answering OUT OF REACH forever and keeps
+    the history from growing: a merge-request pipeline whose diff base
+    sits below the checkout's shallow cut (the range is out of reach),
+    a release line the job cannot fetch (the target branch is not in the
+    remote the checkout carries), and a commit the remote does not have
+    (the loop's own deepen fails). Nothing the loop fetches can move the
+    history, so the measurement stands still. The ceiling sits ABOVE the
+    chain's length (1 commit against a budget of 2000), so the ceiling
+    clip cannot be the stop — only the no-progress stop can end the
+    loop."""
+    source = tmp_path / "no-progress-source"
+    source.mkdir()
+    _init_repo(source)
+    diff_base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "src")
+    _commit_step(source, CHART_BUMP, 1, 0, "the bump")
+    checkout = tmp_path / "no-progress-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         "+refs/heads/src:refs/remotes/origin/src")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/src")
+    proc = _run_deepen_script(checkout, {
+        # The release line the change lands on: a branch the remote does
+        # not carry, so the loop's fetch of it fails.
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "target",
+        # The diff base sits below the checkout's shallow cut.
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "src",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_BRANCH": "src",
+        "CI_DEFAULT_BRANCH": "main",
+        # A commit the remote does not have: the loop's own deepen fails.
+        "CI_COMMIT_SHA": "1" * 40,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "2000",
+    }, timeout=120)
+    assert proc.returncode == 1
+    assert "could not read this change's commit range within 2000 commits" in (
+        proc.stdout + proc.stderr
+    )
+
+
 def test_the_deepen_loop_widens_a_cut_release_line_until_the_gate_answers(tmp_path):
     """The gate answers exit 3 when the release line's history is cut
     where the change's version may already have been spent, and the
@@ -2039,7 +2118,7 @@ def _run_env(repo, env_extra):
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
-def _run_deepen_script(checkout, env_extra):
+def _run_deepen_script(checkout, env_extra, timeout=300):
     """The deepen script's own verdict in a checkout: its CompletedProcess.
 
     The ambient merge-request variables are SCRUBBED like `_run_env`'s:
@@ -2047,7 +2126,10 @@ def _run_deepen_script(checkout, env_extra):
     merge-request pipeline exports CI_MERGE_REQUEST_DIFF_BASE_SHA (and
     the target branch name) — inherited here, they would make the gates
     take the diff-base path and judge this fixture's shallow checkout
-    unresolvable for a reason the fixture is not about."""
+    unresolvable for a reason the fixture is not about.
+
+    The timeout bounds a loop that cannot finish: without the script's
+    no-progress stop, a bound that lies on no line spins forever."""
     env = dict(os.environ)
     for var in (
         "CI_MERGE_REQUEST_DIFF_BASE_SHA",
@@ -2067,6 +2149,7 @@ def _run_deepen_script(checkout, env_extra):
         text=True,
         check=False,
         env=env,
+        timeout=timeout,
     )
 
 

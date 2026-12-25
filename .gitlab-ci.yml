@@ -6001,15 +6001,23 @@ chart:lint:
     # this number is the operator's sizing knob. Measured cost of the
     # target-branch fetch in isolation: ~54 MB of git objects at depth
     # 200. The 2.1 GB that motivated the depth-1 checkout is the FULL
-    # CLONE (its largest single blob is 33.5 MB), and it stays out of
-    # reach because a fetch by NAME never walks to the repository root.
+    # CLONE (its largest single blob is 33.5 MB): the deepen loop below
+    # walks the target branch to the RELEASE LINE's root when the line's
+    # history is cut (a release line cannot be judged over the states the
+    # fetch reached — a version number the unread states spent would be
+    # invisible), so a merge-request pipeline's fetch now approaches the
+    # full clone. That is the accepted cost of judging a release line
+    # honestly, and CHART_HISTORY_MAX_DEPTH bounds its depth.
     CHART_HISTORY_DEPTH: "200"
     # The depth the chart version gate's job may reach: an ABSOLUTE
     # ceiling on the depth of the JUDGED chain — the one the counter
-    # measures (HEAD's first-parent chain; the OTHER chains a round
-    # deepens — a merge-request's source branch below the merge result —
-    # are NOT part of the measurement, so a checkout can hold more than
-    # this number in total) — not a number of commits to ADD. The gate
+    # measures (the RELEASE LINE the gate must have whole: on a
+    # merge-request pipeline the target branch the job fetched as
+    # refs/remotes/origin/chart-target, elsewhere HEAD's first-parent
+    # chain; the OTHER chains a round deepens — a merge-request's source
+    # branch below the merge result — are NOT part of the measurement, so
+    # a checkout can hold more than this number in total) — not a number
+    # of commits to ADD. The gate
     # reads the change's OWN commit range,
     # and that range starts at a commit the first fetch may not have
     # reached: the branch's fork point, or the merge request's diff
@@ -6017,17 +6025,15 @@ chart:lint:
     # 3) and the job deepens and asks again — so this number is where
     # the deepening stops, not where it starts.
     #
-    # The bound is a DEPTH, not a download volume: `--deepen=N` cannot
-    # limit a ref that has no shallow boundary yet (a freshly fetched
-    # branch arrives with its whole history), so a fetch the block did
-    # NOT make by name is not what this number describes. The counter
-    # is MEASURED fresh every round by the deepen script
-    # (`git rev-list --first-parent --count HEAD` in
+    # The counter is MEASURED fresh every round by the deepen script
+    # (`git rev-list --first-parent --count` of the release line in
     # scripts/ci/chart-lint-deepen.sh, #3125) — never accumulated per
     # round: the first cut added both of a round's deepens to the chain
     # only one of them advances, and the loop quit at roughly half the
-    # budget. The loop spends the budget until measurement + next step
-    # would pass this number, then fails with it named.
+    # budget. The loop CLIPS the round's deepening to the budget left
+    # (the step sequence doubles, so the last step before the ceiling
+    # overshoots it) and stops when a round adds nothing — the history
+    # cannot grow any more — then fails with the knob named.
     #
     # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd:
     # the PRD-vs-main fork point sits 990 reachable commits (545

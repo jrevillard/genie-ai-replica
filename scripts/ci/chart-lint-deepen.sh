@@ -11,10 +11,21 @@
 # block fetched and asks again, until BOTH chart releases' gates answer,
 # or the history budget is spent — then it fails loudly naming the knob
 # (CHART_HISTORY_MAX_DEPTH, an ABSOLUTE ceiling on the depth of the
-# JUDGED chain — the one measured_depth() reads, HEAD's first-parent
-# chain; the other chains a round deepens are not part of the
-# measurement), together with the cause a raised knob cannot fix: a
-# bound that does not lie on this change's line at all.
+# JUDGED chain — the one measured_depth() reads: the release line the
+# gate must have whole, which on a merge-request pipeline is the target
+# branch the job fetched as refs/remotes/origin/chart-target, and
+# elsewhere HEAD's first-parent chain; the other chains a round deepens
+# are not part of the measurement), together with the cause a raised
+# knob cannot fix: a bound that does not lie on this change's line at
+# all.
+#
+# The budget is a CEILING, not a multiple of the step: the step
+# sequence doubles (50, 100, 200, ...) and the amount asked for is
+# clipped to the budget left, so the last round lands ON the ceiling
+# instead of overshooting it. The ceiling alone is not a stop — the
+# measured chain's natural length sits below it — so a round that adds
+# nothing is the other stop: the history cannot grow any more, and the
+# loop says so loudly instead of spinning.
 #
 # The knob has to cover the LONGEST RELEASE LINE, not just this
 # change's range: a release line whose history is cut cannot be judged
@@ -22,9 +33,10 @@
 # gate asks for the whole line and the loop reads it to its root. The
 # lines grow — main's first-parent chain is ~1500 commits, the PRD
 # line's ~1825 — so the ceiling has to be raised as they do, and the
-# job's fetch grows with it. That is the accepted cost of judging a
-# release line honestly (the alternative — answering over the states
-# the fetch reached — was proven to let a spent version through).
+# job's fetch grows with it (a line read to its root is most of the
+# repository's history). That is the accepted cost of judging a release
+# line honestly (the alternative — answering over the states the fetch
+# reached — was proven to let a spent version through).
 #
 # The depth counter is MEASURED fresh every round — never accumulated.
 # The first cut added BOTH of a round's deepens to the count, but on a
@@ -54,6 +66,12 @@ GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chart-version-check.py"
 # branch therefore needs no named base any more. An operator-set
 # CHART_BASE_REF (a project CI variable) still wins on any branch: the
 # named base is authoritative.
+
+budget_exhausted() {
+  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history." >&2
+  echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
+  echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
+}
 
 measured_depth() {
   # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
@@ -117,6 +135,18 @@ while :; do
   # fetched would let the bound pass while the history grew past it; one
   # that read more quits while the budget is unspent.
   fetched_depth="$(measured_depth)"
+  # A round that added NOTHING cannot add anything next time either: the
+  # history cannot grow, so the answer the gate asked for will never
+  # come. The ceiling alone is not a stop — the measured chain's natural
+  # length (main 1509, PRD 1825) sits BELOW it, so an exit 3 the
+  # deepening cannot mend would spin until the job's timeout. The loud
+  # message names both causes: the bound deeper than the ceiling, or the
+  # bound that lies on no line at all.
+  if [ -n "${previous_depth:-}" ] && [ "$fetched_depth" -le "$previous_depth" ]; then
+    budget_exhausted
+    exit 1
+  fi
+  previous_depth="$fetched_depth"
   # The step SEQUENCE doubles (50, 100, 200, ...); the amount asked for
   # is that step, clipped to the budget left. The budget's CEILING is
   # not a multiple of the step: the last step before the ceiling can
@@ -128,9 +158,7 @@ while :; do
   if [ $((fetched_depth + deepen)) -gt "$max" ]; then
     deepen=$((max - fetched_depth))
     if [ "$deepen" -le 0 ]; then
-      echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history." >&2
-      echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
-      echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
+      budget_exhausted
       exit 1
     fi
   fi

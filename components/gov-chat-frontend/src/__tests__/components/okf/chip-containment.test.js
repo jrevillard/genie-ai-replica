@@ -105,7 +105,7 @@ const FILE_CONTAINMENT = {
   autocorrect: { contain: 1, truncate: 1 },
   dedup: { contain: 2, truncate: 2 },
   pii: { contain: 1, truncate: 0 },
-  headtest: { contain: 11, truncate: 11 },
+  headtest: { contain: 12, truncate: 12 },
   qi: { contain: 2, truncate: 2 }
 };
 
@@ -215,7 +215,9 @@ describe('free-text truncating elements expose the full value on hover (#3176)',
     expect((templateOf('dedup').match(/class="okf-dedup__member-title" :title=/g) || []).length).toBe(2);
     expect((templateOf('concepts').match(/class="okf-cl__row-title-text" :title=/g) || []).length).toBe(2);
     expect(templateOf('qi')).toContain('class="qi-detail__doc-name" :title=');
-    expect(templateOf('headtest')).toContain('class="ds-pill-truncate" :title="probePanel.head.claim');
+    // the claim chip renders claim · score — the title must carry both,
+    // or a truncated score has no hover recovery
+    expect(templateOf('headtest')).toMatch(/:title="`\$\{probePanel\.head\.claim/);
   });
 });
 

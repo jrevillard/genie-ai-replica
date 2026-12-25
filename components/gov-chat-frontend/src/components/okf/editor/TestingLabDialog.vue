@@ -84,8 +84,10 @@
         <!-- #2628 — the wizard mount is read-only: SAY so. A curator who
              opens this Lab from step 10 must know before running that it
              is a viewer, not that fix affordances are silently missing. -->
-        <DsPill v-if="readOnly" variant="info" class="okf-headtest__ro-badge">
-          {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+        <DsPill v-if="readOnly" variant="info" class="okf-headtest__ro-badge ds-pill-contain">
+          <span class="ds-pill-truncate">
+            {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+          </span>
         </DsPill>
       </span>
     </p>
@@ -722,7 +724,10 @@
               <div class="okf-headtest__probe-leg">
                 <strong>{{ translate('okf.testingLab.probe.headLeg', 'Head verdict') }}</strong>
                 <DsPill v-if="probePanel.head && probePanel.head.claimed" variant="info" class="ds-pill-contain">
-                  <span class="ds-pill-truncate" :title="probePanel.head.claim || 'claim'">
+                  <span
+                    class="ds-pill-truncate"
+                    :title="`${probePanel.head.claim || 'claim'}${probePanel.head.score != null ? ` · ${probePanel.head.score}` : ''}`"
+                  >
                     {{ probePanel.head.claim || 'claim' }}
                     <template v-if="probePanel.head.score != null"> · {{ probePanel.head.score }}</template>
                   </span>

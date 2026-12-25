@@ -260,7 +260,8 @@ in one of two places, outside the RAG graph:
   when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration), leaving the answer in English.
   With the flag at `0` the per-unit relay is off and the finished answer is
   translated at the end of the stream: on the legacy path by the
-  CPU-capable core, on the agentic path by that same GPU-only leg. When that
+  request-resolved translator (the CPU model only when the deployment
+  resolves it to `cpu`), on the agentic path by that same GPU-only leg. When that
   translation ran, the answer travels in a single `translation` frame — the
   English-then-flip behaviour; when the leg was skipped, no frame is emitted
   and the delivered answer is the English text. Full behaviour, failure handling and

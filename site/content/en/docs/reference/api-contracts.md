@@ -918,7 +918,8 @@ flipping at the end. When enabled:
   (on the agentic path the per-unit relay needs a GPU-backed translator).
   Set it to `0` for the English-then-flip path: the per-unit relay is off
   and the finished answer is translated at the end of the stream instead —
-  on the legacy path by the CPU-capable core, on the agentic path by the
+  on the legacy path by the request-resolved translator (the CPU model only
+  when the deployment resolves it to `cpu`), on the agentic path by the
   GPU-only leg, which is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
 
 The flag is read by `src/domain/translation/language-request.js`

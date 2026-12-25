@@ -285,3 +285,6 @@ deploy/demo-seed/live-config.json
 deploy/demo-seed/genie-ai-config.json
 # The CI bootstrap's env (bearer token) - never commit it
 components/okf-server/docrepo.env
+
+# The site build's check output (the CI pages job writes it here)
+/.hugo-check/

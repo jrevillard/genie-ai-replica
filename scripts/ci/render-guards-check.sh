@@ -1789,6 +1789,10 @@ expect_render_lacks "the tier-off posture renders no agent store migration" \
   "name: test-genieai-umbrella-agent-run-store-migrations" \
   $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
 
+expect_render_lacks "the tier-off posture renders no agent disruption budget" \
+  "name: test-genieai-umbrella-agent-service-pdb" \
+  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+
 # 42. The tier's budget knobs are read fail-closed at RUN time, so a knob
 #     that is not a positive number is discovered on a pod that is already
 #     rolled out (a 503, on an installed deployment). The render refuses it

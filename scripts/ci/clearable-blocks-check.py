@@ -429,11 +429,14 @@ def main():
                         if off_rc == 0:
                             off_rows = env_rows(off_docs)
                     for key, value in silent:
-                        if off_rows is not None and not off_rows.get(key):
-                            # The switch-off posture empties it too (or
-                            # drops the row with its workload): the
+                        if off_rows is not None and off_rows.get(key) == "":
+                            # The switch-off posture EMPTIES it too: the
                             # emptied value IS the tier's documented
-                            # "not deployed" signal.
+                            # "not deployed" signal. A row the
+                            # switch-off posture DROPS (the workload
+                            # disappears with it) is not that signal -
+                            # forgiving it would silence an emptying
+                            # that happened for an unrelated reason.
                             continue
                         emptied.append(
                             "  [%s] %s: %s / %s / %s went from %r to an empty value"

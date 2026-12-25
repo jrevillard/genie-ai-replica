@@ -208,6 +208,11 @@ def _run_full(repo, pipeline="branch", diff_base=None):
         "CI_COMMIT_BRANCH",
         "CI_DEFAULT_BRANCH",
         "CI_COMMIT_BEFORE_SHA",
+        # The CI's OWN target branch: it names the release line on the
+        # merge-request path, and a fixture that does not name one must
+        # not inherit the runner's (the suite then answers a different
+        # question on a pipeline than it does locally).
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
     ):
         env.pop(var, None)
     if pipeline == "mr":
@@ -1295,6 +1300,10 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
     diff_base = _history(repo, [CHART_BUMP], main_count=0)
     code, output, _ = _run_env(repo, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
+        # The release line IS named — the checkout simply does not carry
+        # it: neither under the name the job fetches it under
+        # (refs/remotes/origin/chart-target) nor under its own.
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "the-release-line",
     })
     assert code == 3
     assert output.startswith(
@@ -2104,6 +2113,11 @@ def _run_env(repo, env_extra):
         "CI_COMMIT_BRANCH",
         "CI_DEFAULT_BRANCH",
         "CI_COMMIT_BEFORE_SHA",
+        # The CI's OWN target branch: it names the release line on the
+        # merge-request path, and a fixture that does not name one must
+        # not inherit the runner's (the suite then answers a different
+        # question on a pipeline than it does locally).
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
     ):
         env.pop(var, None)
     env.update(env_extra)

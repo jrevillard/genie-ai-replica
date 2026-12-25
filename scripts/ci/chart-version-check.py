@@ -749,11 +749,16 @@ def in_target_project():
     Unset on a local run, where there is no fork: the pipeline's own
     project is the target's.
     """
-    project = os.environ.get("CI_PROJECT_PATH") or ""
     target_project = os.environ.get("CI_MERGE_REQUEST_PROJECT_PATH") or ""
     if not target_project:
+        # No target project named: the pipeline's own project is the
+        # target's (the fetch chains read the same way).
         return True
-    return not project or target_project == project
+    project = os.environ.get("CI_PROJECT_PATH") or ""
+    # Fail CLOSED, exactly like the fetch chains: a target project named
+    # and a project that is not it is the fork case, whatever the runner
+    # left unset.
+    return bool(project) and target_project == project
 
 
 def target_branch_tip():
@@ -848,7 +853,8 @@ def watched_diff(first, second, chart):
 
     The chart's own manifest is NOT content: it is the version itself
     (the umbrella's appVersion deliberately mirrors it), so a commit
-    that edits the manifest alone moves no release the overlay names.
+    that edits the manifest WITHOUT moving the version moves no release
+    the overlay names.
     The rule "the watched paths, minus that one" lives here so the
     span's judgment and the collision check cannot drift apart.
     """
@@ -1270,6 +1276,8 @@ def main():
             "see the real verdict."
         )
         return 1
+    old = chart_version(previous, chart)
+    new = chart_version(endpoint, chart)
     if not content:
         if commits is None:
             # The range's listing is empty AND its trees agree: the change
@@ -1284,22 +1292,30 @@ def main():
             f"{bound[:8]} -> {endpoint_label[:8]}" if bound is not None
             else newest[:8]
         )
-        print(f"{lead} ({span}) touched no content — the version need not move")
-        return 0
-
-    old = chart_version(previous, chart)
-    new = chart_version(endpoint, chart)
-    moved = f"the chart's version moved {old} -> {new} with its content"
-    if old == new:
         print(
-            f"FAIL: the chart's content changed without a version bump.\n"
-            f"  {previous_label} -> {endpoint_label[:8]} changed:\n"
-            + "".join(f"    {name}\n" for name in content)
-            + f"  but the version is {new!r} on both sides.\n"
-            "  The deploy repo names the chart it installs: without a bump, "
-            "the overlay names a release the cluster is not running."
+            f"{lead} ({span}) touched no content — the content needs no "
+            "version bump"
         )
-        return 1
+        # The span needs no bump — but the version this change LANDS may
+        # still be one the release line already spent (a change that sets
+        # the version back over the line's content, without touching that
+        # content). The collision check below judges the LANDED version,
+        # so it runs even with an empty span.
+        moved = (
+            f"the chart's version moved {old} -> {new} without a content change"
+        )
+    else:
+        moved = f"the chart's version moved {old} -> {new} with its content"
+        if old == new:
+            print(
+                f"FAIL: the chart's content changed without a version bump.\n"
+                f"  {previous_label} -> {endpoint_label[:8]} changed:\n"
+                + "".join(f"    {name}\n" for name in content)
+                + f"  but the version is {new!r} on both sides.\n"
+                "  The deploy repo names the chart it installs: without a bump, "
+                "the overlay names a release the cluster is not running."
+            )
+            return 1
     # The version moved — but a number the release line already spent
     # names no release at all (#3151). The states the line holds are
     # compared with the states this change lands: a number both carry,

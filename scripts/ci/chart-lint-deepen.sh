@@ -42,8 +42,9 @@
 # change's range: a release line whose history is cut cannot be judged
 # (a version number the unread states spent would be invisible), so the
 # gate asks for the whole line and the loop reads it to its root. The
-# lines grow — main's first-parent chain is ~1500 commits, the PRD
-# line's ~1825 — so the ceiling has to be raised as they do, and the
+# lines grow — main's first-parent chain measured 1863 commits and the
+# PRD line's 2179 (a FULL fetch; a shallow clone truncates both by the
+# same 354) — so the ceiling has to be raised as they do, and the
 # job's fetch grows with it (a line read to its root is most of the
 # repository's history). That is the accepted cost of judging a release
 # line honestly (the alternative — answering over the states the fetch
@@ -99,7 +100,7 @@ max=$((10#$max))
 initial_depth=$((10#${CHART_HISTORY_DEPTH:-200}))
 
 budget_exhausted() {
-  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (measured at ${fetched_depth:-unknown} commits)." >&2
+  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (the deepening reached ${fetched_depth:-unknown} commits of it)." >&2
   echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
   echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
 }
@@ -297,13 +298,15 @@ fetch_target() {
     # reach is the target's inbound job-token allowlist, and it is the
     # FORK's token when the pipeline runs in the fork, so it only works
     # when the target allowlists the fork's project. A private target
-    # that refuses both fetches falls back to origin (the fork) as the
-    # old job did; when the fork has no branch of that name either, the
-    # base stays absent, the failure is recorded, and the gate says so.
-    # That fallback is the known pre-existing gap tracked by #3186: when
-    # the fork DOES carry a branch of that name, the fallback succeeds
-    # silently and puts the fork's chain under the target ref (today's
-    # gate never reads that ref; !1751's does, and removes the fallback).
+    # that refuses both fetches leaves the line simply not carried: the
+    # failure is recorded, and the gate keeps asking (the no-progress
+    # stop reds the job naming the cause). There is NO origin fallback:
+    # origin is the FORK in this branch, and a branch of the same name
+    # in the fork is a DIFFERENT branch — a successful fallback would
+    # put the fork's chain under the target ref, and this gate READS
+    # that ref (the release-line comparison), so the verdict would be
+    # over the fork's line (#3186 records the old fallback as the gap it
+    # was; the fallback is removed now that a gate reads the ref).
     # The TARGET project is the authority for the target branch, and
     # it comes FIRST when the pipeline runs in a fork: origin is the fork
     # there, and a branch of the same name in the fork is a DIFFERENT
@@ -318,8 +321,7 @@ fetch_target() {
     local target_url="${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
     local target_url_token="https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
     if git fetch --quiet "$depth" "$target_url" "$refspec" \
-      || git fetch --quiet "$depth" "$target_url_token" "$refspec" \
-      || git fetch --quiet "$depth" origin "$refspec"; then
+      || git fetch --quiet "$depth" "$target_url_token" "$refspec"; then
       return 0
     fi
     fail_fetch target "the target branch ${target} could not be fetched from the target project ${CI_MERGE_REQUEST_PROJECT_PATH}"
@@ -439,7 +441,7 @@ while :; do
   # A round that added NOTHING cannot add anything next time either: the
   # history cannot grow, so the answer the gate asked for will never
   # come. The ceiling alone is not a stop — the measured chain's natural
-  # length (main 1509, PRD 1825) sits BELOW it, so an exit 3 the
+  # length (main 1863, PRD 2179) sits BELOW it, so an exit 3 the
   # deepening cannot mend would spin until the job's timeout.
   #
   # The measure is what the checkout GAINED (history_objects), not one
@@ -462,8 +464,8 @@ while :; do
   # not a multiple of the step: the last step before the ceiling can
   # overshoot it by far more than the remaining budget — and a step
   # refused for overshooting would leave the budget UNSPENT at the depth
-  # the gate needs (the PRD line sits at ~1825 first-parent commits, the
-  # ceiling at 2000).
+  # the gate needs (the PRD line sits at 2179 first-parent commits, the
+  # ceiling at 4000).
   deepen="$step"
   if [ $((fetched_depth + deepen)) -gt "$max" ]; then
     deepen=$((max - fetched_depth))

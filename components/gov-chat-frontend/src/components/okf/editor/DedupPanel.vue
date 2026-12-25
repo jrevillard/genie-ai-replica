@@ -327,10 +327,14 @@ export default {
      absent) truncates instead of pushing its row past the panel:
      min-width: 0 zeroes the automatic minimum an unbreakable token would
      demand. The `> span` arm also matches the Keeper pill's own root (a
-     child component's root carries this component's scope id) — benign:
-     the pill's cap rule below already carries these four declarations on
-     it, but a future edit to the pill rule touching them is silently
-     outranked here (specificity), so keep the two in step. */
+     child component's root carries this component's scope id) — benign,
+     and this rule OUTRANKS the pill's cap rule below on specificity, so
+     an edit to the pill rule touching these properties is silently
+     overridden here. The values agree today: `white-space: nowrap` is
+     what `.ds-pill` itself sets, `overflow: hidden` duplicates the cap
+     rule's own declaration (same value), and `min-width: 0` is redundant
+     on the pill (its overflow already zeroes the automatic minimum) —
+     but keep the two in step if either rule changes. */
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

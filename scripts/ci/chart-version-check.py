@@ -848,6 +848,24 @@ def release_states(chain, chart):
     return states
 
 
+def fail_unreadable_release_line(release_line):
+    """The verdict for a release line whose chart history cannot be
+    read: the gate checked nothing, and a green pipeline would launder
+    a version number that names two trees of the chart. One message for
+    both ways the history can be unreadable — the chain itself, or the
+    versions on it."""
+    print(
+        "FAIL: the release line's chart history could not be read — the "
+        "gate checked nothing.\n"
+        f"  {release_line} does not yield a readable chain of chart "
+        "versions, so the change's version could not be compared with "
+        "the versions the release line already spends.\n"
+        "  A checkout that cannot read that history turns this check "
+        "into a no-op, and a green pipeline would launder a version "
+        "number that names two trees of the chart."
+    )
+
+
 def watched_diff(first, second, chart):
     """(returncode, the watched paths whose content differs between two states).
 
@@ -1107,10 +1125,7 @@ def chart_commits():
             # The push IS the release branch's own advance: every commit
             # it carries lands, and two of them sharing a version number
             # spend it twice.
-            rc, chain = git(
-                "rev-list", "--first-parent", f"{push_base}..HEAD"
-            )
-            landed = [sha for sha in chain.split("\n") if sha] if rc == 0 else []
+            landed = release_chain(f"{push_base}..HEAD") or []
             return push_base, resolved("HEAD"), commits, "HEAD", landed
         # A root-commit push has no parent to measure against: the
         # derivations below (the fork-point scan, then the last resort)
@@ -1361,16 +1376,7 @@ def main():
         return 3
     chain = release_chain(release_line)
     if chain is None:
-        print(
-            "FAIL: the release line's chart history could not be read — the "
-            "gate checked nothing.\n"
-            f"  {release_line} does not yield a readable chain of chart "
-            "versions, so the change's version could not be compared with "
-            "the versions the release line already spends.\n"
-            "  A checkout that cannot read that history turns this check "
-            "into a no-op, and a green pipeline would launder a version "
-            "number that names two trees of the chart."
-        )
+        fail_unreadable_release_line(release_line)
         return 1
     if chain and is_shallow_root(chain[-1]):
         # The line's history is cut: the states below the cut were not
@@ -1407,28 +1413,21 @@ def main():
         return 3
     states = release_states(chain, chart)
     if states is None:
-        print(
-            "FAIL: the release line's chart history could not be read — the "
-            "gate checked nothing.\n"
-            f"  {release_line} does not yield a readable chain of chart "
-            "versions, so the change's version could not be compared with "
-            "the versions the release line already spends.\n"
-            "  A checkout that cannot read that history turns this check "
-            "into a no-op, and a green pipeline would launder a version "
-            "number that names two trees of the chart."
-        )
+        fail_unreadable_release_line(release_line)
         return 1
     # The version each landed state carries is the line's own fact about
     # that state, where the state is one of the line's — the map below
     # holds it, so it is not read again. A state that is NOT on the line
     # (a merge request's own head) is read from its tree.
     line_versions = dict(states)
-    landed = []
-    for sha in landed_shas:
-        version = line_versions.get(sha)
-        if version is None and sha not in line_versions:
-            version = chart_version(sha, chart)
-        landed.append((sha, version))
+    landed = [
+        (
+            sha,
+            line_versions[sha] if sha in line_versions
+            else chart_version(sha, chart),
+        )
+        for sha in landed_shas
+    ]
     reuse = spent_number(states, landed, chart)
     if reuse:
         first, second, spent, changed, case = reuse

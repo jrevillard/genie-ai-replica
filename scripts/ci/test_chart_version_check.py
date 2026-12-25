@@ -1721,7 +1721,9 @@ def test_the_deepen_loop_names_a_release_line_it_could_not_fetch(tmp_path):
         # reach (a closed port answers instantly).
         "CI_PROJECT_PATH": "someone/fork",
         "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_SERVER_URL": "https://127.0.0.1:1",
+        # CI_SERVER_URL is left UNSET on purpose: under `set -u` an
+        # unguarded expansion of it aborted the script before it could
+        # print the fetch failure it promises to name.
         "CI_SERVER_HOST": "127.0.0.1:1",
         "CI_COMMIT_BRANCH": "change",
         "CI_DEFAULT_BRANCH": "main",

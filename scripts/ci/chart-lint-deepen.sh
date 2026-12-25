@@ -358,9 +358,16 @@ while :; do
       # A FAILED fetch is remembered: the stop would otherwise blame the
       # depth for a history that never arrives, and the operator would
       # raise a knob that cannot help.
-      if ! git fetch --quiet --deepen="$deepen" "${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        && ! git fetch --quiet --deepen="$deepen" "https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec"; then
-        TARGET_FETCH_FAILURE="the target project's branch ${target} could not be fetched from ${CI_MERGE_REQUEST_PROJECT_PATH} (neither ${CI_SERVER_URL} nor ${CI_SERVER_HOST} answered)"
+      # The two URLs are built ONCE, so the fetch and the message that
+      # names them cannot drift — and every expansion is guarded: under
+      # `set -u` an unset CI_SERVER_URL aborts the script, and an abort
+      # before the message is exactly the failure this message exists
+      # to name.
+      target_url="${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
+      target_url_token="https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
+      if ! git fetch --quiet --deepen="$deepen" "$target_url" "$refspec" \
+        && ! git fetch --quiet --deepen="$deepen" "$target_url_token" "$refspec"; then
+        TARGET_FETCH_FAILURE="the target project's branch ${target} could not be fetched from ${CI_MERGE_REQUEST_PROJECT_PATH} (the project URL and the job-token URL both failed)"
       fi
     else
       if ! git fetch --quiet --deepen="$deepen" origin "$refspec"; then

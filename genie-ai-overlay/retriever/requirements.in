@@ -25,10 +25,19 @@ docx2txt
 easyocr
 einops
 fastapi==0.118.2
+# filelock: CVE pin (the 2026-12-24 wave, #3166). 4.2.12 (and the fat
+# lock's 3.32.2) carried 30 advisories; 4.7.0 closes every one of them.
+# The pin is explicit because the transitive constraint (huggingface-hub /
+# transformers) lets this package float back below the fix.
+filelock==4.7.0
 future
 graspologic
 haystack-ai==2.3.1
-langchain==0.3.27
+# langchain: CVE pin (the 2026-12-24 wave, #3166). 0.3.27 carried the
+# path-traversal and sandbox-escape advisories; 0.3.30 closes the ones that
+# are closed on the 0.3.x line (the rest need the 1.x line, tracked in
+# #3170).
+langchain==0.3.30
 # langchain-arangodb bumped to >=1.2.0 — restores the filter_clause behavioral
 # fix-pin that was deferred during the v1.5 lock compilation. >=1.2.0 carries
 # the `filter_clause` named-param fix on ArangoVector's similarity-search
@@ -67,6 +76,11 @@ opentelemetry-api==1.45.2
 opentelemetry-exporter-otlp==1.45.2
 opentelemetry-sdk==1.45.2
 pathway
+# Pillow stays at 11.3.0 in THIS lock: docling 2.55.1 caps it
+# (pillow>=10.0.0,<12.0.0), so the 13.0.0 fix needs the docling line to
+# move -- the same migration the dataprep's fat lock is tracked for in
+# #3155. The slim lock carries the fix above this one (the POLICY
+# carve-out above).
 Pillow==11.3.0
 pgvector
 prometheus-fastapi-instrumentator

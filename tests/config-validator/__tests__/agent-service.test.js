@@ -871,7 +871,12 @@ describe('the reference budget ships the same sizing on every deployment channel
 
   beforeAll(() => {
     const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
-    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    // A commented-out row documents nothing the deployment passes: the
+    // block's comment lines must go before the rows are matched, or a
+    // stale commented row would satisfy the gate while the live row
+    // drifts — and the knob would never reach the container (the reader
+    // is fail-closed: every agentic run answers 503 naming it).
+    agentBlock = stripCommentLines(parseComposeServiceBlock(composeText, 'agent-service'));
     envDocumented = parseEnvTemplate(ENV_PATH).documented;
     envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
     groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
@@ -928,7 +933,7 @@ describe('the reference budget ships the same sizing on every deployment channel
   });
 });
 
-describe('one flag decides the whole agentic stack', () => {
+describe('one flag decides the compose agentic stack', () => {
   let composeText;
   let contracts;
 
@@ -937,7 +942,7 @@ describe('one flag decides the whole agentic stack', () => {
     contracts = parseComposeServiceContracts(COMPOSE_PATH);
   });
 
-  test('the flag decides the service row, the store provisioning and the corpus service', () => {
+  test('the compose flag decides the service row, the store provisioning and the corpus service', () => {
     // One flag for the whole tier. The service's OWN readiness row
     // reports the value it sees (a row left at 0 makes a RUNNING agent
     // report "not enabled"), the run-store one-shot's replicas decide

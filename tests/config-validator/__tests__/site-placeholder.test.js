@@ -122,6 +122,30 @@ function codeLines(lines) {
   return { inCode, unterminated: open !== null };
 }
 
+// The prose files of one surface: a TREE (every tracked prose file under
+// it) or a single FILE (the tracked file at exactly that path).
+function surfaceFiles(surface) {
+  const relative = path.relative(REPO, surface);
+  const tracked = trackedFiles(relative);
+  if (tracked.length === 0) {
+    // A single file is not a directory: trackedFiles(dir) filters by the
+    // directory prefix, so the file itself is looked up on its own.
+    return trackedFiles().filter((file) => file === relative);
+  }
+  return tracked.filter((file) => PROSE.test(file) && !NOT_PROSE.test(file));
+}
+
+// The anti-vacuity floor, as its own rule so it can be exercised on its
+// own: an empty surface means the guard read NOTHING.
+function assertSurfaceHasProse(files) {
+  expect(files.length).toBeGreaterThan(0);
+}
+
+// The scanned surfaces, named the way the repository names them.
+function surfaceNames() {
+  return [...TREES, ...FILES].map((surface) => path.relative(REPO, surface));
+}
+
 function findLeaks(text) {
   const lines = text.split('\n');
   const found = [];
@@ -135,7 +159,7 @@ function findLeaks(text) {
   return found;
 }
 
-describe('the prose carries no unsubstituted script placeholder', () => {
+describe('the prose carries no unsubstituted quoted-literal concatenation', () => {
   it('finds the artifact it exists for', () => {
     // The shape that shipped: a rule the script meant to paste.
     expect(findLeaks('resolved (" + CPU_RULE + ").')).toHaveLength(1);
@@ -171,6 +195,30 @@ describe('the prose carries no unsubstituted script placeholder', () => {
     expect(findLeaks(mixed)).toHaveLength(0);
   });
 
+  it('a closer must be at least as long as the opener', () => {
+    // CommonMark: the closing fence must be at least as long as the
+    // opening one. A three-backtick line inside a FOUR-backtick block is
+    // content, so the leak below it is still inside the code block — a
+    // rule that accepted the short fence would close the block early and
+    // read the code as prose.
+    const page = [
+      '````js',
+      'const url = "https://" + HOST + "/path";',
+      '```',
+      'resolved (" + CPU_RULE + ").',
+      '````'
+    ].join('\n');
+    expect(findLeaks(page)).toHaveLength(0);
+  });
+
+  it('a closer may not carry an info string', () => {
+    // CommonMark: a fence line with an info string is content inside an
+    // open block, never its closer. A rule that accepted it would close
+    // the block early and read the rest as prose.
+    const page = ['```', 'npm ci', '```bash', 'resolved (" + CPU_RULE + ").', '```'].join('\n');
+    expect(findLeaks(page)).toHaveLength(0);
+  });
+
   it('stays quiet on a code example', () => {
     // A page that legitimately shows a concatenation shows it in a fenced
     // code block — code, not prose.
@@ -200,23 +248,29 @@ describe('the prose carries no unsubstituted script placeholder', () => {
     expect(findLeaks(page)).toHaveLength(2);
   });
 
+  it('scans exactly the prose surfaces it names', () => {
+    // The surface list is hand-maintained, so it is pinned here: a surface
+    // dropped from it (the published site, the decks, the rules, the two
+    // root files) would otherwise stop being scanned with no error
+    // anywhere — and the CI trigger-coverage check cannot see it either,
+    // because the gate's read set is derived from this same list.
+    expect(surfaceNames()).toEqual(['site/content', 'docs', '.claude/rules', 'env', 'CHANGELOG.md']);
+  });
+
+  it('refuses an empty surface', () => {
+    // The anti-vacuity floor, on its own: a surface that yields no prose
+    // means the guard read NOTHING, which is a green pipeline that checks
+    // nothing.
+    expect(() => assertSurfaceHasProse([])).toThrow();
+    expect(() => assertSurfaceHasProse(['a.md'])).not.toThrow();
+  });
+
   it('finds no leak in the prose trees', () => {
     const offenders = [];
-    const scans = [
-      // A tree: every tracked prose file under it.
-      ...TREES.map((tree) => ({
-        files: trackedFiles(path.relative(REPO, tree)).filter((file) => PROSE.test(file) && !NOT_PROSE.test(file))
-      })),
-      // A single file: the tracked file at exactly that path.
-      ...FILES.map((file) => ({
-        files: trackedFiles().filter((tracked) => tracked === path.relative(REPO, file))
-      }))
-    ];
-    for (const scan of scans) {
-      // The anti-vacuity floor: an empty surface means the guard read
-      // NOTHING, which is a green pipeline that checks nothing.
-      expect(scan.files.length).toBeGreaterThan(0);
-      for (const file of scan.files) {
+    for (const surface of [...TREES, ...FILES]) {
+      const files = surfaceFiles(surface);
+      assertSurfaceHasProse(files);
+      for (const file of files) {
         const text = fs.readFileSync(path.join(REPO, file), 'utf8');
         for (const leak of findLeaks(text)) {
           offenders.push(`${file}:${leak.line}: ${leak.text}`);

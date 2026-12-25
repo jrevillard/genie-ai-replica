@@ -5872,6 +5872,16 @@ describe('the config:validate job triggers on every file the gate reads', () => 
     expect(uncovered).toEqual([]);
   });
 
+  test('a scan root needs a WHOLE-tree trigger, not one that names a subdirectory', () => {
+    // The loose rule ("a trigger names something inside the root") let
+    // `site/content/en/docs/deploy/**/*` satisfy the `site/content` read:
+    // with the broad trigger deleted, 124 of the 125 scanned files ran no
+    // gate and this check stayed green — the okf-server hexagon failure it
+    // exists to prevent.
+    expect(coveredByTrigger('site/content', ['site/content/en/docs/deploy/**/*'])).toBe(false);
+    expect(coveredByTrigger('site/content', ['site/content/**/*'])).toBe(true);
+  });
+
   test('every trigger is a tree or a gate-owning file', () => {
     // A trigger that names ONE file inside a component rots the moment that
     // file moves — and it is the shape that produced the okf-server hole

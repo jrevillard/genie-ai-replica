@@ -82,11 +82,21 @@ RUN apt-get update -y && \
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
 # Install dependencies from the committed hash-pinned lock.
-# The lock is compiled with `make lock-dataprep` (uv pip compile
-# --generate-hashes --python-version 3.11) from the GENIE.AI fork of OPEA
-# v1.5's requirements.in. --require-hashes makes the build bit-for-bit
-# reproducible and supply-chain-pinned: every wheel's SHA256 is verified at
-# install time, with no re-resolution against live PyPI.
+# The FAT lock (requirements-cpu.txt) is inherited from OPEA v1.5's
+# compiled lock (its upstream requirements.in is not in this repo) and is
+# maintained by recompiling the committed file itself: edit the pins that
+# must move in a copy, then `uv pip compile requirements-cpu.txt
+# --generate-hashes --python-version 3.11 --python-platform
+# x86_64-manylinux_2_31 --output-file requirements-cpu.txt` — every
+# carried pin re-anchors, only the forced subtree moves (W-A222,
+# #3169: fastapi 0.168.4 / starlette 1.x / otel 1.44.0 + 0.65b0 /
+# instrumentator 8.0.0 / protobuf 6.x; the inert vdms + langchain-vdms
+# pair was deleted — the Step J import block below never imports them
+# and their protobuf==4.x pins blocked the otel move). The slim lock has
+# its own requirements-slim.in and `make lock-dataprep-slim`.
+# --require-hashes makes the build bit-for-bit reproducible and
+# supply-chain-pinned: every wheel's SHA256 is verified at install time,
+# with no re-resolution against live PyPI.
 COPY genie-ai-overlay/dataprep/${REQUIREMENTS_FILE} /app/requirements.txt
 RUN pip install --no-cache-dir --no-deps --require-hashes ${EXTRA_PIP_ARGS} -r /app/requirements.txt
 
@@ -248,6 +258,22 @@ RUN python /tmp/comps_dataprep_utils_logging_patch.py && rm -f /tmp/comps_datapr
 COPY genie-ai-overlay/build-patches/comps_dataprep_utils_pymupdf_patch.py /tmp/comps_dataprep_utils_pymupdf_patch.py
 RUN python /tmp/comps_dataprep_utils_pymupdf_patch.py && rm -f /tmp/comps_dataprep_utils_pymupdf_patch.py
 
+# Step E.8: Rewrite the vendored comps langchain legacy imports onto the
+# langchain 1.x paths (#3170, wave W-A222). The SLIM lock moved to the 1.x
+# line, which split the legacy chain/splitter modules out of the `langchain`
+# package into langchain-classic / langchain-text-splitters; upstream comps
+# v1.5 still imports them from the pre-split paths and the repo imports both
+# vendored modules at boot, so the vendored lines would ImportError at
+# service start. Only the import lines move — the class APIs are unchanged.
+# The patcher gates itself on langchain 1.x presence (probed via
+# langchain_classic): on the FAT lock, which keeps langchain 0.3.x until
+# #3155, the legacy paths stay valid and the patcher skips with a printed
+# reason instead of handing the fat venv imports it cannot resolve.
+# Same fail-loud contract as the sibling patchers: a drifted upstream file
+# aborts the BUILD rather than shipping an image that ImportErrors at boot.
+COPY genie-ai-overlay/build-patches/comps_dataprep_langchain_classic_patch.py /tmp/comps_dataprep_langchain_classic_patch.py
+RUN python /tmp/comps_dataprep_langchain_classic_patch.py && rm -f /tmp/comps_dataprep_langchain_classic_patch.py
+
 # EasyOCR models from the builder stage (served from /home/user/.EasyOCR at runtime)
 RUN mkdir -p /home/user/.EasyOCR
 COPY --from=deps_builder /opt/easyocr/model /home/user/.EasyOCR/model
@@ -339,6 +365,23 @@ RUN useradd -ms /bin/bash user && \
     COPY --chmod=0755 genie-ai-overlay/build-patches/install_site_startup.sh /app/install_site_startup.sh
     COPY configs/ssl/genie_ssl_patch.py /app/genie_ssl_patch.py
     RUN /app/install_site_startup.sh
+
+    # Step K.6: Boot-surface smoke for the vendored modules the comps
+    # patchers rewrite (#3170, wave W-A222). Sits AFTER Step K.5 on purpose:
+    # `import comps` pulls comps/__init__, whose docarray proto imports need
+    # the alias shim in sys.modules first, so this cannot ride the earlier
+    # SMOKE_IMPORTS gates. Imports the two vendored boot-path modules the
+    # langchain patcher touches — on the slim lock that exercises the
+    # REWRITTEN import lines (langchain_classic / langchain_core.prompts /
+    # langchain_text_splitters), on the fat lock the untouched legacy lines
+    # (the patcher skips itself there) — so a bad or drifted rewrite fails
+    # the BUILD here instead of at first service boot, on whichever variant,
+    # with whichever import line the installed lock can actually resolve.
+    # (`langchain_classic` itself is covered by the slim lane's
+    # SLIM_SMOKE_IMPORTS, which the fat build never runs.) This RUN cannot
+    # be merged into the earlier SMOKE_IMPORTS ARG: that one also feeds the
+    # deps_builder stage, which has no /app/comps.
+    RUN python -c "import comps.dataprep.src.utils; import comps.dataprep.src.integrations.arangodb; print('boot-surface ok')"
 
 # The OS packages are refreshed by a separate, bustable layer: the monthly
 # rebuild passes --build-arg CACHE_BUST=<timestamp>, and a layer that takes

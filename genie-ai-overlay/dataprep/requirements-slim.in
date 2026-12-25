@@ -53,13 +53,20 @@
 # lock carries NO torch, so the PyTorch CPU index
 # contributes no package today; the recipe keeps it (CPU index FIRST +
 # `unsafe-best-match`, inherited from the era when this lock pinned
-# torch==2.13.0+cpu) because changing the resolution inputs would float
-# the transitives to newer minors (measured 2026-12-23 on the pre-cap
-# pins: lxml floated to 6.x — the `lxml<6` cap below now enforces exactly
-# that ceiling, and the OTHER transitives still float, which is why the
-# inputs stay stable; lxml >= 6 no longer constructs HTML PI nodes — the
-# PI patch's behavioral test premise breaks). Keep the inputs stable;
-# bump them deliberately.
+# torch==2.13.0+cpu) even though no package comes from it today. The
+# TRANSITIVE dependencies still float on every regen (they are
+# hash-pinned in the compiled lock, never in this file). Keep the inputs
+# stable; bump them deliberately.
+#
+# W-A222 migration (#3169 / #3170 / #3171, 2026-12-24): the FastAPI line,
+# the langchain family (as one unit), openai, the otel tier,
+# prometheus-fastapi-instrumentator and lxml all moved — each pin comment
+# below carries that pin's own WHY (advisory ids, floors, forced moves),
+# so only the summary lives here: fastapi 0.116 -> 0.168, langchain
+# 0.3.x -> 1.x, openai 1.x -> 2.x, otel 1.41.0/0.62b0 -> 1.44.0/0.65b0,
+# instrumentator 7 -> 8, and the `lxml < 6` cap deleted. The FAT lock
+# moved fastapi/starlette/otel/instrumentator in the same wave; its
+# langchain family and lxml stay 0.3.x / 5.4.0 until #3155 regenerates it.
 
 aiofiles==25.1.0
 aiohttp==3.14.3
@@ -67,7 +74,11 @@ beautifulsoup4==4.15.0
 cairosvg==2.9.0
 docarray==0.41.0
 docx2txt==0.9
-fastapi==0.116.1
+# fastapi: CVE pin above the old line (#3169). 0.168.4 requires
+# starlette >= 1.6.0 — the only line carrying the six starlette advisory
+# fixes (GHSA-7f5h-v6xp-fcq8, GHSA-82w8-qh3p-5jfq, GHSA-86qp-5c8j-p5mr,
+# GHSA-jp82-jpqv-5vv3, GHSA-wqp7-x3pw-xc5r, GHSA-x746-7m8f-x49c).
+fastapi==0.168.4
 httpx==0.28.1
 huggingface-hub==0.36.2
 # json-repair is a LAZY fallback import (the graph-entity extraction's
@@ -76,31 +87,55 @@ huggingface-hub==0.36.2
 # raised ImportError and failed the whole ingestion with HTTP 500
 # instead of degrading (#2121). Same version the fat lock pins.
 json-repair==0.63.0
-langchain==0.3.27
-langchain-arangodb==0.0.6
-langchain-community==0.3.31
-langchain-core==0.3.86
-langchain-experimental==0.3.4
-langchain-huggingface==0.3.1
-langchain-openai==0.3.23
-langchain-text-splitters==0.3.11
+# The langchain family moved 0.3.x -> 1.x as ONE unit (#3170). Four
+# advisories are fixed only on the 1.x line: langchain-core (SSRF in
+# ChatOpenAI.get_num_tokens_from_messages GHSA-2g6r-c272-w58r; path
+# traversal in the legacy load_prompt functions GHSA-qh6h-p6c9-ff54 —
+# both fixed in core 1.2.22), langchain-openai (image token counting
+# SSRF bypass GHSA-r7w7-9xr2-qq2r — fixed in 1.1.14) and
+# langchain-text-splitters (split_text_from_url SSRF redirect bypass
+# GHSA-fv5p-p927-qmxr — fixed in 1.1.2). Every pin below is the LOWEST
+# release that closes its advisory AND interlocks with the rest of the
+# family on langchain-core >= 1.x; the compat floors (arangodb,
+# community, experimental, huggingface) carry no advisory of their own.
+# Legacy chains (LLMChain) now live in langchain-classic, which comes in
+# transitively through langchain-community / langchain-arangodb; the
+# build-time comps patch rewrites the two upstream v1.5 imports that
+# predate the split.
+langchain==1.3.9
+langchain-arangodb==2.0.0
+langchain-community==0.4.0
+langchain-core==1.4.7
+langchain-experimental==0.4.0
+langchain-huggingface==1.0.1
+langchain-openai==1.1.14
+langchain-text-splitters==1.1.2
 numpy==1.26.4
-openai==1.81.0
+# openai 2.x is FORCED by the langchain migration (#3170):
+# langchain-openai 1.1.14 requires openai >= 2.26.0. Pinned at that floor.
+openai==2.26.0
 # opencv-python is an EXPLICIT pin: the vendored
 # `comps/dataprep/src/utils.py` imports `cv2` at module level, and the
 # package that used to bring opencv-python (unstructured-inference) is gone
 # from this lock. opencv-python itself needs no torch.
 opencv-python==4.11.0.86
-opentelemetry-api==1.41.0
-opentelemetry-exporter-otlp==1.41.0
-opentelemetry-sdk==1.41.0
+# The otel trio moved 1.41.0 -> 1.44.0 in the W-A222 migration: fastapi
+# 0.168.4 (#3169) requires opentelemetry-api >= 1.44.0, and the tier is
+# version-locked as one unit (see the instrumentation block below).
+opentelemetry-api==1.44.0
+opentelemetry-exporter-otlp==1.44.0
+opentelemetry-sdk==1.44.0
 pandas==2.3.3
 # Pillow: CVE pin above the fat lock (see the POLICY note above; #3154).
 # 13.0.0 fixes five advisories (CVE-2026-112902, CVE-2026-128067,
 # CVE-2026-54058, CVE-2026-112900, CVE-2026-96639 — all patched by
 # 12.3.0/13.0.0).
 Pillow==13.0.0
-prometheus-fastapi-instrumentator==7.1.0
+# prometheus-fastapi-instrumentator 7.x caps starlette < 1.0.0, which
+# the fastapi 0.168 pin (#3169) forbids; 8.0.0 is the first stable
+# release allowing starlette >= 1.0.0. Same single-call API
+# (Instrumentator().instrument(app).expose(app)).
+prometheus-fastapi-instrumentator==8.0.0
 # pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
 # directly (PyMuPDF/AGPL removed). Same version the fat lock pins.
 pypdf==6.15.0
@@ -125,16 +160,19 @@ python-pptx==1.0.2
 # `unstructured-inference` does, and that one is NOT here (it is the
 # hi_res table-extraction strategy, not the default "fast" one).
 unstructured==0.27.37
-# lxml stays below 6: lxml >= 6 no longer constructs HTML PI nodes, which
-# breaks the PI patch's behavioral test premise (measured 2026-12-23 on a
-# floating 6.2.1 venv — the test would skip in-image and the lock would
-# drift from the fat variant's parsing surface). The crash-guard
-# rationale is gone on THIS pin (remove_pis native); the cap now exists
-# for test determinism only. The lock pins 5.4.0 today; this cap states
-# the constraint where the resolver enforces it. Delete this line when
-# lxml 6 is validated for the test premise (the FAT lock's patch story is
-# tracked in OVERRIDES.yaml / #3155).
-lxml<6
+# lxml: the `lxml < 6` cap was deleted (#3171) after validating the PI
+# patch test's premise on lxml 6: remove_pis is native upstream at the
+# unstructured 0.27.37 pin, and on lxml >= 6 the HTML parser constructs
+# no PI nodes at all — the crash the PI patch guards cannot happen, and
+# the behavioral test skips there by design (its skipif documents the
+# premise). GHSA-vfmq-68hx-4jfw (XXE via iterparse defaults) is fixed in
+# lxml >= 6.1.0; the floor below states that fix where the resolver
+# enforces it. The floor is ALSO load-bearing for the index strategy:
+# the CPU index (first in the recipe) hosts lxml only up to 5.4.0, and
+# the CI-pinned uv 0.10.6 resolves from the first index carrying the
+# package — without the floor the lock silently lands back on the
+# vulnerable 5.4.0. The FAT lock keeps 5.4.0 until #3155 regenerates it.
+lxml>=6.1.0
 pytesseract==0.3.13
 pyyaml==6.0.3
 rank-bm25==0.2.2
@@ -162,11 +200,15 @@ uvicorn==0.52.1
 # 0.24.0 (#3154): it requires wrapt>=2.1.1, and every otel-instrumentation
 # below 0.62b0 caps wrapt<2.0.0, so the old tier was unsatisfiable. The
 # tier is version-locked on BOTH axes — semantic-conventions pins
-# opentelemetry-api EXACTLY (0.62b0 → ==1.41.0) and each instrumentation
+# opentelemetry-api EXACTLY and each instrumentation
 # pins its semantic-conventions exactly — so the api/sdk/exporter trio and
-# the instrumentation floor move as one unit; a float below 0.62b0 would
-# pull wrapt<2 and break against unstructured again.
-opentelemetry-instrumentation-fastapi>=0.62b0
-opentelemetry-instrumentation-aiohttp-client>=0.62b0
-opentelemetry-instrumentation-requests>=0.62b0
-opentelemetry-exporter-otlp-proto-http==1.41.0
+# the instrumentation floor move as one unit. The trio then moved
+# 1.41.0/0.62b0 → 1.44.0/0.65b0 in the W-A222 migration: fastapi 0.168.4
+# (#3169) requires opentelemetry-api >= 1.44.0, and 0.65b0 is the
+# instrumentation release whose semantic-conventions pins that exact api
+# (0.65b0 → ==1.44.0) — the exact trio pin makes the resolver converge
+# there.
+opentelemetry-instrumentation-fastapi>=0.65b0
+opentelemetry-instrumentation-aiohttp-client>=0.65b0
+opentelemetry-instrumentation-requests>=0.65b0
+opentelemetry-exporter-otlp-proto-http==1.44.0

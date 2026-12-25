@@ -74,10 +74,12 @@
               :disabled="m.concept_id === g.keeper || skipped[gi]"
               :data-test-id="'okf-dedup-check-' + gi + '-' + m.concept_id"
             />
-            <strong v-if="m.concept_id === g.keeper" class="okf-dedup__member-title">{{
+            <strong v-if="m.concept_id === g.keeper" class="okf-dedup__member-title" :title="m.title || m.concept_id">{{
               m.title || m.concept_id
             }}</strong>
-            <span v-else class="okf-dedup__member-title">{{ m.title || m.concept_id }}</span>
+            <span v-else class="okf-dedup__member-title" :title="m.title || m.concept_id">{{
+              m.title || m.concept_id
+            }}</span>
             <small class="okf-dedup__len">{{ m.body_len }}</small>
             <DsPill v-if="m.concept_id === g.keeper" variant="success" class="ds-pill-contain">
               <span class="ds-pill-truncate">

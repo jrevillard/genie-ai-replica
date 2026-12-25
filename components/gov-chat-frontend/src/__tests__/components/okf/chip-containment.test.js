@@ -105,8 +105,8 @@ const FILE_CONTAINMENT = {
   autocorrect: { contain: 1, truncate: 1 },
   dedup: { contain: 2, truncate: 2 },
   pii: { contain: 1, truncate: 0 },
-  headtest: { contain: 6, truncate: 6 },
-  qi: { contain: 1, truncate: 1 }
+  headtest: { contain: 11, truncate: 11 },
+  qi: { contain: 2, truncate: 2 }
 };
 
 const CHIP_SURFACES = [
@@ -149,6 +149,11 @@ const CHIP_SURFACES = [
     name: 'query inspector abstention row (the chip beside the reason)',
     file: 'qi',
     row: '.qi-detail__abstention'
+  },
+  {
+    name: 'query inspector doc header (the document name beside the Score chip)',
+    file: 'qi',
+    row: '.qi-detail__doc-header'
   }
 ];
 
@@ -174,6 +179,8 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
   const template = templateOf(s.file);
 
   it('the row wraps, so the chip drops to its own line', () => {
+    // the wrap is inert without the flex context — pin both
+    expectDecl(rule(style, s.row), 'display: flex');
     // anchored on the ';' so 'wrap-reverse' cannot satisfy the wrap
     // contract by substring
     expectDecl(rule(style, s.row), 'flex-wrap: wrap;');
@@ -187,6 +194,28 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
     const want = FILE_CONTAINMENT[s.file];
     expect((template.match(/class="[^"]*ds-pill-contain/g) || []).length).toBe(want.contain);
     expect((template.match(/class="[^"]*ds-pill-truncate/g) || []).length).toBe(want.truncate);
+  });
+});
+
+describe('testing lab meta-inline cluster: the pill cluster wraps instead of overflowing (#3176)', () => {
+  const style = styleBlock('headtest');
+
+  it('the cluster wraps (inline-flex kept — it rides a text line)', () => {
+    const body = rule(style, '.okf-headtest__meta-inline');
+    expectDecl(body, 'display: inline-flex');
+    expectDecl(body, 'flex-wrap: wrap;');
+  });
+});
+
+describe('free-text truncating elements expose the full value on hover (#3176)', () => {
+  it('each unbreakable-token truncation pairs its ellipsis with a title', () => {
+    // the codebase convention: .okf-cl__origin and the PII pills pair the
+    // ellipsis with :title — the elements this fix made truncate follow it
+    expect(templateOf('autocorrect')).toContain('<code class="okf-ac__concept-id" :title="group.concept_id">');
+    expect((templateOf('dedup').match(/class="okf-dedup__member-title" :title=/g) || []).length).toBe(2);
+    expect((templateOf('concepts').match(/class="okf-cl__row-title-text" :title=/g) || []).length).toBe(2);
+    expect(templateOf('qi')).toContain('class="qi-detail__doc-name" :title=');
+    expect(templateOf('headtest')).toContain('class="ds-pill-truncate" :title="probePanel.head.claim');
   });
 });
 

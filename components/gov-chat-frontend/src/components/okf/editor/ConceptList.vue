@@ -93,7 +93,9 @@
             ></span>
             <span class="okf-cl__body">
               <span class="okf-cl__row-title">
-                <span class="okf-cl__row-title-text">{{ node.title || node.concept_id }}</span>
+                <span class="okf-cl__row-title-text" :title="node.title || node.concept_id">{{
+                  node.title || node.concept_id
+                }}</span>
                 <DsPill v-if="node.is_index" variant="accent">{{
                   translate('okf.editor.concepts.indexBadge', 'index')
                 }}</DsPill>
@@ -211,7 +213,9 @@
                 ></span>
                 <span class="okf-cl__body">
                   <span class="okf-cl__row-title">
-                    <span class="okf-cl__row-title-text">{{ child.title || child.concept_id }}</span>
+                    <span class="okf-cl__row-title-text" :title="child.title || child.concept_id">{{
+                      child.title || child.concept_id
+                    }}</span>
                     <!-- PII REVIEW (David, 2026-09-09): flagged concepts are
                          badged IN the editor file list — open, redact the
                          entity, save (auto re-scan clears the flag), and the

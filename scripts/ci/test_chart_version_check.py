@@ -1178,25 +1178,14 @@ def test_a_push_to_a_feature_branch_is_not_judged_against_its_own_line(tmp_path)
 
 
 def _shallow_release_line_push(tmp_path, name, landed_version, depth=2):
-    """A release line's push in a SHALLOW checkout. The line carries two
-    releases (0.2.2 then 0.2.3) and the push lands `landed_version`. The
-    checkout is cut at `depth` commits, so the states below the cut were
-    not read — and the gate cannot see a number those states spent.
-    Returns (before, checkout): the pre-push tip (the pushed range's
-    bound) and the checkout to run the gate in."""
+    """A release line's push in a SHALLOW checkout: the same line the
+    complete helper builds, cut at `depth` commits. The states below the
+    cut were not read — and the gate cannot see a number those states
+    spent. Returns (before, checkout): the pre-push tip (the pushed
+    range's bound) and the checkout to run the gate in."""
     source = tmp_path / f"{name}-source"
     source.mkdir()
-    _init_repo(source)
-    _commit_step(source, CHART_BUMP, 1, 0, "the first release")
-    _commit_step(source, CHART_BUMP, 2, 1, "the second release")
-    before = _git(source, "rev-parse", "HEAD")
-    _write(source, f"{CHART}/values.yaml", "a: 3\n")
-    _write(
-        source, f"{CHART}/Chart.yaml",
-        f"name: genieai-umbrella\nversion: {landed_version}\n",
-    )
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "the push")
+    before = _release_line_push_repo(source, "main", landed_version)
     checkout = _shallow_checkout(
         tmp_path,
         f"{name}-checkout",

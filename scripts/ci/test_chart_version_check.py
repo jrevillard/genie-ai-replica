@@ -1353,6 +1353,10 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
     diff_base = _history(repo, [CHART_BUMP], main_count=0)
     code, output, _ = _run_env(repo, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
+        # The release line IS named — the checkout simply does not carry
+        # it: neither under the name the job fetches it under
+        # (refs/remotes/origin/chart-target) nor under its own.
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "the-release-line",
     })
     assert code == 3
     assert output.startswith(

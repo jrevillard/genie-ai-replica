@@ -220,6 +220,14 @@ CI_VARS_TO_SCRUB = (
     "CI_COMMIT_SHA",
     "CI_PROJECT_PATH",
     "CI_MERGE_REQUEST_PROJECT_PATH",
+    # The runner exports these, and they decide which URL the deepen
+    # script's fork branch fetches the release line from. Left in the
+    # environment, they hide the very guard their absence exercises: the
+    # script would abort on an unset one instead of reaching the
+    # failure it has to name — and the test would hit the live network.
+    "CI_SERVER_URL",
+    "CI_SERVER_HOST",
+    "CI_JOB_TOKEN",
 )
 
 

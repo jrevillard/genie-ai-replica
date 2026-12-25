@@ -188,14 +188,18 @@ progress_signature() {
 #   * a line missing in the GATE would be judged as a feature branch,
 #     whose landing the gate cannot compare with anything — a MISSED
 #     collision check.
-RELEASE_LINE_GLOBS='*/prd release/*'
+# An ARRAY, not a word-split string: a word-split list is also
+# pathname-expanded against the CURRENT directory, so a checkout holding
+# a directory that matches '*/prd' or 'release/*' would silently replace
+# the pattern with that directory's path and stop matching the branch.
+RELEASE_LINE_GLOBS=('*/prd' 'release/*')
 
 is_release_line() {
   local branch="${1:-}"
   [ -n "$branch" ] || return 1
   [ "$branch" = "${CI_DEFAULT_BRANCH:-}" ] && return 0
   local glob
-  for glob in $RELEASE_LINE_GLOBS; do
+  for glob in "${RELEASE_LINE_GLOBS[@]}"; do
     # A shell glob: '*' stands for any characters, '/' included.
     case "$branch" in
       $glob) return 0 ;;
@@ -358,11 +362,12 @@ while :; do
       # A FAILED fetch is remembered: the stop would otherwise blame the
       # depth for a history that never arrives, and the operator would
       # raise a knob that cannot help.
-      # The two URLs are built ONCE, so the fetch and the message that
-      # names them cannot drift — and every expansion is guarded: under
-      # `set -u` an unset CI_SERVER_URL aborts the script, and an abort
-      # before the message is exactly the failure this message exists
-      # to name.
+      # The two URL variants are built HERE, and every expansion is
+      # guarded: under `set -u` an unset CI_SERVER_URL aborts the
+      # script, and an abort before the message is exactly the failure
+      # this message exists to name. The message names the PROJECT and
+      # not the URLs — the token URL carries the job token, and a token
+      # in a CI log is a leak.
       target_url="${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
       target_url_token="https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
       if ! git fetch --quiet --deepen="$deepen" "$target_url" "$refspec" \

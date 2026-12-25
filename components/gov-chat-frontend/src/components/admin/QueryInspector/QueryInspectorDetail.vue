@@ -73,8 +73,10 @@
           </span>
         </template>
         <div class="qi-detail__abstention">
-          <DsPill variant="warning" data-testid="qi-abstention-marker">
-            {{ translate('admin.queryInspector.abstained', 'Abstained') }}
+          <DsPill variant="warning" data-testid="qi-abstention-marker" class="ds-pill-contain">
+            <span class="ds-pill-truncate">
+              {{ translate('admin.queryInspector.abstained', 'Abstained') }}
+            </span>
           </DsPill>
           <span data-testid="qi-abstention-reason">{{ abstentionReasonText }}</span>
         </div>
@@ -109,9 +111,16 @@
         <div v-if="query.metadata?.source_documents?.length" class="qi-detail__docs">
           <div v-for="(doc, idx) in query.metadata.source_documents" :key="idx" class="qi-detail__doc">
             <div class="qi-detail__doc-header">
-              <span class="qi-detail__doc-name">{{ doc.document_name || doc.document_id }}</span>
-              <DsPill :variant="confidenceVariant(doc.score)">
-                {{ translate('admin.queryInspector.score', 'Score') }}: {{ formatConfidence(doc.score) }}
+              <span class="qi-detail__doc-name" :title="doc.document_name || doc.document_id">{{
+                doc.document_name || doc.document_id
+              }}</span>
+              <DsPill :variant="confidenceVariant(doc.score)" class="ds-pill-contain">
+                <span
+                  class="ds-pill-truncate"
+                  :title="`${translate('admin.queryInspector.score', 'Score')}: ${formatConfidence(doc.score)}`"
+                >
+                  {{ translate('admin.queryInspector.score', 'Score') }}: {{ formatConfidence(doc.score) }}
+                </span>
               </DsPill>
             </div>
             <div class="qi-detail__doc-meta">
@@ -367,6 +376,9 @@ export default {
   gap: var(--space-sm);
   font-size: var(--text-sm);
   line-height: 1.6;
+  /* #3176 — the chip is nowrap (ds-pill): the row wraps the chip onto its
+     own line instead of pushing it past the card. */
+  flex-wrap: wrap;
 }
 
 .qi-detail__muted {
@@ -424,11 +436,23 @@ export default {
   justify-content: space-between;
   align-items: center;
   margin-bottom: var(--space-xs);
+  /* #3176 — the row wraps so the Score chip drops below a name that
+     cannot shrink further, instead of being pushed past the doc card. */
+  flex-wrap: wrap;
 }
 
 .qi-detail__doc-name {
   font-weight: 600;
   font-size: var(--text-sm);
+  /* #3176 — the name (or its document_id fallback: another unbreakable
+     token) truncates instead of pushing the Score chip past the card;
+     min-width: 0 zeroes the automatic minimum. The full value rides the
+     title attribute — the codebase's truncating elements pair the
+     ellipsis with a hover tooltip. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .qi-detail__doc-meta {

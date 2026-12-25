@@ -54,10 +54,12 @@
       />
       <div v-for="group in visibleGroups" :key="group.concept_id" class="okf-ac__group">
         <header class="okf-ac__group-head">
-          <code>{{ group.concept_id }}</code>
-          <DsPill v-if="group.blank" variant="warning">{{
-            translate('okf.editor.autocorrect.blankBadge', 'no frontmatter — full proposal')
-          }}</DsPill>
+          <code class="okf-ac__concept-id" :title="group.concept_id">{{ group.concept_id }}</code>
+          <DsPill v-if="group.blank" variant="warning" class="ds-pill-contain">
+            <span class="ds-pill-truncate">{{
+              translate('okf.editor.autocorrect.blankBadge', 'no frontmatter — full proposal')
+            }}</span>
+          </DsPill>
         </header>
         <table class="okf-ac__fields">
           <thead>
@@ -561,6 +563,21 @@ export default {
   align-items: center;
   gap: var(--space-sm);
   margin-bottom: var(--space-xs);
+  /* #3176 — the chip is nowrap (ds-pill) and the concept id beside it can
+     be long: the row wraps the chip onto its own line instead of pushing
+     it past the group head. */
+  flex-wrap: wrap;
+}
+.okf-ac__concept-id {
+  /* #3194 — the id itself truncates: the row wrap bounds the CHIP, but a
+     concept id is an unbreakable token whose automatic minimum (flex
+     min-width: auto) can exceed the panel on its own. min-width: 0 zeroes
+     that minimum so a long id ellipsizes instead of pushing the head past
+     the panel. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-ac__fields {
   width: 100%;

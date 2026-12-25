@@ -93,7 +93,9 @@
             ></span>
             <span class="okf-cl__body">
               <span class="okf-cl__row-title">
-                {{ node.title || node.concept_id }}
+                <span class="okf-cl__row-title-text" :title="node.title || node.concept_id">{{
+                  node.title || node.concept_id
+                }}</span>
                 <DsPill v-if="node.is_index" variant="accent">{{
                   translate('okf.editor.concepts.indexBadge', 'index')
                 }}</DsPill>
@@ -211,7 +213,9 @@
                 ></span>
                 <span class="okf-cl__body">
                   <span class="okf-cl__row-title">
-                    {{ child.title || child.concept_id }}
+                    <span class="okf-cl__row-title-text" :title="child.title || child.concept_id">{{
+                      child.title || child.concept_id
+                    }}</span>
                     <!-- PII REVIEW (David, 2026-09-09): flagged concepts are
                          badged IN the editor file list — open, redact the
                          entity, save (auto re-scan clears the flag), and the
@@ -943,10 +947,29 @@ export default {
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   display: flex;
   align-items: center;
   gap: var(--space-xs);
+}
+.okf-cl__row-title-text {
+  /* #3176 — the title text truncates INSTEAD of the badges: as a bare text
+     node the nowrap title was an unshrinkable flex item that pushed the
+     index/PII badges past the row, and the row's overflow: hidden clipped
+     them away. The text is its own flex item (min-width: 0 zeroes the
+     automatic minimum the nowrap text would demand), so a long title
+     truncates and the badges that follow stay visible. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* the ellipsis needs a single line; the nowrap is inherited from the
+     row title and restated here because the truncation depends on it */
+  white-space: nowrap;
+}
+.okf-cl__row-title .ds-pill,
+.okf-cl__row-title .okf-cl__origin {
+  /* #3176 — the badges never shrink: the truncation belongs to the title
+     text alone. */
+  flex-shrink: 0;
 }
 .okf-cl__row-source {
   font-size: var(--text-xs);

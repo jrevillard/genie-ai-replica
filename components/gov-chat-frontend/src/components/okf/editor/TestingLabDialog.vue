@@ -58,29 +58,36 @@
     <p v-if="repo" class="okf-headtest__repo-line">
       <strong>{{ repo.name || repo.repo_id }}</strong>
       <span class="okf-headtest__meta-inline">
-        <DsPill :variant="serving ? 'success' : 'accent'">
-          {{ repo.lifecycle_state }}
+        <DsPill :variant="serving ? 'success' : 'accent'" class="ds-pill-contain">
+          <span class="ds-pill-truncate" :title="repo.lifecycle_state">{{ repo.lifecycle_state }}</span>
         </DsPill>
-        <DsPill v-if="headStatus === 'present'" variant="success">
-          {{ translate('okf.testingLab.badge.present', 'head ready') }}
+        <DsPill v-if="headStatus === 'present'" variant="success" class="ds-pill-contain">
+          <span class="ds-pill-truncate">{{ translate('okf.testingLab.badge.present', 'head ready') }}</span>
         </DsPill>
-        <DsPill v-else-if="headStatus === 'stale'" variant="warning">
-          {{ translate('okf.testingLab.badge.stale', 'head stale') }}
+        <DsPill v-else-if="headStatus === 'stale'" variant="warning" class="ds-pill-contain">
+          <span class="ds-pill-truncate">{{ translate('okf.testingLab.badge.stale', 'head stale') }}</span>
         </DsPill>
-        <DsPill v-else variant="danger">
-          {{ translate('okf.testingLab.badge.missing', 'no head') }}
+        <DsPill v-else variant="danger" class="ds-pill-contain">
+          <span class="ds-pill-truncate">{{ translate('okf.testingLab.badge.missing', 'no head') }}</span>
         </DsPill>
         <!-- #932 step-1: the vectorized head these results were built on
              predates the current bundle — the frontmatter labels were edited
              after the last drain, and the next ingest re-materializes them. -->
-        <DsPill v-if="labelsStale" variant="warning">
-          {{ translate('okf.testingLab.badge.labelsStale', 'Labels stale — re-ingest to apply') }}
+        <DsPill v-if="labelsStale" variant="warning" class="ds-pill-contain">
+          <span
+            class="ds-pill-truncate"
+            :title="translate('okf.testingLab.badge.labelsStale', 'Labels stale — re-ingest to apply')"
+          >
+            {{ translate('okf.testingLab.badge.labelsStale', 'Labels stale — re-ingest to apply') }}
+          </span>
         </DsPill>
         <!-- #2628 — the wizard mount is read-only: SAY so. A curator who
              opens this Lab from step 10 must know before running that it
              is a viewer, not that fix affordances are silently missing. -->
-        <DsPill v-if="readOnly" variant="info" class="okf-headtest__ro-badge">
-          {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+        <DsPill v-if="readOnly" variant="info" class="okf-headtest__ro-badge ds-pill-contain">
+          <span class="ds-pill-truncate">
+            {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+          </span>
         </DsPill>
       </span>
     </p>
@@ -716,27 +723,42 @@
             <div class="okf-headtest__probe-legs">
               <div class="okf-headtest__probe-leg">
                 <strong>{{ translate('okf.testingLab.probe.headLeg', 'Head verdict') }}</strong>
-                <DsPill v-if="probePanel.head && probePanel.head.claimed" variant="info">
-                  {{ probePanel.head.claim || 'claim' }}
-                  <template v-if="probePanel.head.score != null"> · {{ probePanel.head.score }}</template>
+                <DsPill v-if="probePanel.head && probePanel.head.claimed" variant="info" class="ds-pill-contain">
+                  <span
+                    class="ds-pill-truncate"
+                    :title="`${probePanel.head.claim || 'claim'}${probePanel.head.score != null ? ` · ${probePanel.head.score}` : ''}`"
+                  >
+                    {{ probePanel.head.claim || 'claim' }}
+                    <template v-if="probePanel.head.score != null"> · {{ probePanel.head.score }}</template>
+                  </span>
                 </DsPill>
-                <DsPill v-else variant="secondary">
-                  {{ translate('okf.testingLab.probe.headNotClaimed', 'does not claim') }}
+                <DsPill v-else variant="secondary" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
+                    {{ translate('okf.testingLab.probe.headNotClaimed', 'does not claim') }}
+                  </span>
                 </DsPill>
               </div>
               <div class="okf-headtest__probe-leg">
                 <strong>{{ translate('okf.testingLab.probe.corpusLeg', 'Corpus coverage') }}</strong>
-                <DsPill v-if="probePanel.verdict === 'answerable'" variant="success">
-                  {{ translate('okf.testingLab.probe.answerable', 'answerable') }} · {{ probePanel.top_score }}
+                <DsPill v-if="probePanel.verdict === 'answerable'" variant="success" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
+                    {{ translate('okf.testingLab.probe.answerable', 'answerable') }} · {{ probePanel.top_score }}
+                  </span>
                 </DsPill>
-                <DsPill v-else-if="probePanel.verdict === 'weak'" variant="warning">
-                  {{ translate('okf.testingLab.probe.weak', 'weak match') }} · {{ probePanel.top_score }}
+                <DsPill v-else-if="probePanel.verdict === 'weak'" variant="warning" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
+                    {{ translate('okf.testingLab.probe.weak', 'weak match') }} · {{ probePanel.top_score }}
+                  </span>
                 </DsPill>
-                <DsPill v-else-if="probePanel.verdict === 'unanswerable'" variant="danger">
-                  {{ translate('okf.testingLab.probe.unanswerable', 'not in corpus') }} · {{ probePanel.top_score }}
+                <DsPill v-else-if="probePanel.verdict === 'unanswerable'" variant="danger" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
+                    {{ translate('okf.testingLab.probe.unanswerable', 'not in corpus') }} · {{ probePanel.top_score }}
+                  </span>
                 </DsPill>
-                <DsPill v-else variant="secondary">
-                  {{ translate('okf.testingLab.probe.unknown', 'unknown') }}
+                <DsPill v-else variant="secondary" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
+                    {{ translate('okf.testingLab.probe.unknown', 'unknown') }}
+                  </span>
                 </DsPill>
               </div>
             </div>
@@ -4744,6 +4766,11 @@ export default {
   display: inline-flex;
   gap: var(--space-xs);
   align-items: center;
+  /* #3176 — the cluster wraps its pills onto further lines instead of
+     overflowing: the wrapping repo line bounds the cluster's PLACEMENT,
+     not its size, and uncontained nowrap pills made its minimum the sum
+     of all of them. inline-flex stays (the cluster rides a text line). */
+  flex-wrap: wrap;
 }
 .okf-headtest__tabs {
   min-height: 320px;
@@ -5002,6 +5029,11 @@ export default {
   align-items: center;
   gap: var(--space-xs);
   font-size: var(--text-sm);
+  /* #3176 — the chips are nowrap (ds-pill) and the claim chip's label is
+     free text: the leg wraps its chip onto its own line (the legs
+     container already wraps the two legs) instead of pushing the chip
+     past the dialog. */
+  flex-wrap: wrap;
 }
 .okf-headtest__probe-reason {
   margin: var(--space-xs) 0;

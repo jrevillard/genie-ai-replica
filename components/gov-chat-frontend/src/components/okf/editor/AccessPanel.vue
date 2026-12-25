@@ -26,12 +26,12 @@
   <section class="okf-access" :aria-label="translate('okf.editor.access.label', 'Repository access')">
     <header class="okf-access__head">
       <h4>{{ translate('okf.editor.access.title', 'Access Control') }}</h4>
-      <DsPill :variant="model.restricted ? 'danger' : 'success'">
-        {{
+      <DsPill :variant="model.restricted ? 'danger' : 'success'" class="ds-pill-contain">
+        <span class="ds-pill-truncate">{{
           model.restricted
             ? translate('okf.editor.access.restricted', 'Restricted')
             : translate('okf.editor.access.openForAll', 'Open for all users')
-        }}
+        }}</span>
       </DsPill>
     </header>
 
@@ -221,8 +221,10 @@
               <span class="okf-access__picker-username">{{ u.username }}</span>
               <span class="okf-access__picker-name">{{ u.name || '' }}</span>
               <span class="okf-access__picker-email">{{ u.email || '' }}</span>
-              <DsPill v-if="u.has_access" variant="success">
-                {{ translate('okf.editor.access.pickerHasAccess', 'has access') }}
+              <DsPill v-if="u.has_access" variant="success" class="ds-pill-contain">
+                <span class="ds-pill-truncate">
+                  {{ translate('okf.editor.access.pickerHasAccess', 'has access') }}
+                </span>
               </DsPill>
               <!-- David (2026-10-17): "cannot remove grants once users have
                    access" — the picker is where the steward GRANTED, so it
@@ -586,6 +588,10 @@ export default {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  /* #3176 — the rail resizes down to 170px (RepoEditor clamps it there) and
+     the chip is nowrap (ds-pill): the row wraps the chip onto its own line
+     instead of pushing it past the panel. */
+  flex-wrap: wrap;
 }
 .okf-access__head h4 {
   margin: 0;
@@ -683,6 +689,11 @@ export default {
   padding: 6px 8px;
   font-size: 12px;
   cursor: pointer;
+  /* #3176 — the row wraps so the "has access" chip and the Revoke button
+     drop to their own line when the 120px username pin plus the gaps
+     exceed the rail's 170px minimum, instead of being pushed past the
+     panel (the same class as the panel head above). */
+  flex-wrap: wrap;
 }
 .okf-access__picker-row--off .okf-access__picker-row {
   cursor: default;

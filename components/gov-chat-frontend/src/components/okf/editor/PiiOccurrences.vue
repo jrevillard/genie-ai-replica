@@ -196,7 +196,7 @@
     <section v-if="resolutions.length > 0" class="okf-pii__resolved">
       <header class="okf-pii__resolved-head">
         {{ translate('okf.pii.resolved.title', 'Processed in this file') }}
-        <DsPill variant="success">{{ resolutions.length }}</DsPill>
+        <DsPill variant="success" class="ds-pill-contain">{{ resolutions.length }}</DsPill>
       </header>
       <ol class="okf-pii__list">
         <li v-for="(r, i) in resolutions" :key="'r' + i" class="okf-pii__item okf-pii__item--resolved">
@@ -893,6 +893,9 @@ export default {
   gap: var(--space-sm);
   font-size: var(--text-sm);
   font-weight: 600;
+  /* #3176 — the chip is nowrap (ds-pill): the row wraps the chip onto its
+     own line instead of pushing it past the section head. */
+  flex-wrap: wrap;
 }
 .okf-pii__item--resolved .okf-pii__desc {
   color: var(--muted, inherit);

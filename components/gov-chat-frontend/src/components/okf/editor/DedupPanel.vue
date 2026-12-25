@@ -42,12 +42,12 @@
 
         <div v-for="(g, gi) in groups" :key="g.keeper" class="okf-dedup__group" :data-test-id="'okf-dedup-group-' + gi">
           <div class="okf-dedup__group-head">
-            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'">
-              {{
+            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'" class="ds-pill-contain">
+              <span class="ds-pill-truncate">{{
                 g.signal === 'exact'
                   ? translate('okf.editor.dedup.exact', 'Exact duplicate')
                   : translate('okf.editor.dedup.near', 'Near duplicate')
-              }}
+              }}</span>
             </DsPill>
             <span class="okf-dedup__members">{{ g.members.length }}</span>
             <button type="button" class="okf-dedup__skip" @click="toggleSkip(gi)">
@@ -74,11 +74,17 @@
               :disabled="m.concept_id === g.keeper || skipped[gi]"
               :data-test-id="'okf-dedup-check-' + gi + '-' + m.concept_id"
             />
-            <strong v-if="m.concept_id === g.keeper">{{ m.title || m.concept_id }}</strong>
-            <span v-else>{{ m.title || m.concept_id }}</span>
+            <strong v-if="m.concept_id === g.keeper" class="okf-dedup__member-title" :title="m.title || m.concept_id">{{
+              m.title || m.concept_id
+            }}</strong>
+            <span v-else class="okf-dedup__member-title" :title="m.title || m.concept_id">{{
+              m.title || m.concept_id
+            }}</span>
             <small class="okf-dedup__len">{{ m.body_len }}</small>
-            <DsPill v-if="m.concept_id === g.keeper" variant="success">
-              {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
+            <DsPill v-if="m.concept_id === g.keeper" variant="success" class="ds-pill-contain">
+              <span class="ds-pill-truncate">
+                {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
+              </span>
             </DsPill>
           </label>
 
@@ -275,6 +281,23 @@ export default {
   align-items: center;
   gap: var(--space-sm);
   margin-bottom: var(--space-xs);
+  /* #3176 — the chip is nowrap (ds-pill) and the panel is a resizable rail:
+     the row wraps the chip onto its own line instead of pushing it past
+     the group head. */
+  flex-wrap: wrap;
+}
+.okf-dedup__member-title {
+  /* #3176 — the member title (free text, or an id when the title is
+     absent) truncates instead of pushing its row past the panel:
+     min-width: 0 zeroes the automatic minimum an unbreakable token would
+     demand. Its own class rather than an element selector so the rule
+     cannot reach the Keeper pill's root (a child component's root carries
+     this component's scope id) — no specificity collision with the
+     pill's containment rules. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-dedup__skip,
 .okf-dedup__expand {
@@ -294,6 +317,10 @@ export default {
   align-items: center;
   gap: var(--space-sm);
   padding: var(--space-xs) 0;
+  /* #3176 — the row wraps so the Keeper chip and the body length drop to
+     their own line when the member title cannot shrink further, instead of
+     being pushed past the panel (the same class as the group head above). */
+  flex-wrap: wrap;
 }
 .okf-dedup__len {
   color: var(--muted);

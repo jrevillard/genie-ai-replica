@@ -384,21 +384,27 @@ because the two paths translate in different places:
 - **Non-streaming** (`POST /api/queries`) — on the default path (the
   agentic one) the backend translates the WHOLE answer after the run,
   through the agentic translation leg; on the legacy path (the agentic path
-  turned off) the chatqna service translates it server-side, detecting the
-  language of the conversation itself. The two lanes name the outcome
+  turned off) the chatqna service translates it server-side, into the
+  language the REQUEST named (it detects the conversation's own language
+  only when the request named none). The two lanes name the outcome
   differently — see below.
 
-On the **agentic** lane — the default answering path — the target language
-comes from the request, and a language the language map does not carry is
-refused UP FRONT: the request is answered `400` with `UNSUPPORTED_LANGUAGE`
-before any answer exists, so no status key is written at all. When a
-translation was asked for, the answer's metadata carries two keys:
-`answer_translation_status` (the translation leg's own V05 outcome — the same
-fact the streaming lane carries on its `queryTranslationStatus`) and
-`translation_status`, which is `ok` when a translation was delivered and
-`failed` when one was attempted and broke. The backend never writes
-`refused` here: on this lane a language the map does not carry is a
-refusal of the REQUEST, not a status of the answer.
+The target language comes from the request, and a language the language map
+does not carry is refused UP FRONT — on BOTH lanes, before the lane is even
+chosen: the request is answered `400` with `UNSUPPORTED_LANGUAGE` before any
+answer exists, so no status key is written at all. (A translation service
+that is not ready is not a refusal: the check could not run, so the request
+proceeds and the answer is delivered in English.)
+
+On the **agentic** lane the answer's metadata carries
+`answer_translation_status` — the translation leg's own V05 outcome, the
+same fact the streaming lane carries on its `queryTranslationStatus` —
+whenever the leg ran, a skip included: a leg skipped for want of a GPU
+translation API reports `passthrough_english`. `translation_status` is
+written only when a translation was actually delivered (`ok`) or attempted
+and broke (`failed`), so on the skip path the metadata carries ONE key, not
+two. The backend never writes `refused` here: on this lane a language the
+map does not carry is a refusal of the REQUEST, not a status of the answer.
 
 On the **legacy** lane the chatqna service translates the answer, and its
 outcome rides `translation_status` alone: `ok` when the answer was
@@ -408,7 +414,10 @@ nothing was translated (the request named English, or named no language and
 nothing was detected that the deployment can answer in). `refused` and
 `failed` both leave the English answer in place, so a client has to be able
 to tell an untranslated answer from a translated one — the status is that
-signal.
+signal. `refused` is chatqna's OWN value: the BFF refuses an unmapped
+language before the request ever reaches chatqna, so a client sees it only
+where the BFF's language check could not run, or where a code the BFF's map
+carries and chatqna's does not.
 
 The same metadata also carries `query_translation_status` — what the
 QUERY-translation step fed the embedder (`translated`,
@@ -861,7 +870,7 @@ stable; renaming a field is a breaking change.
 | `translation` | `content: string`                                                                                                                                                                                                                                                                                                                                    | Emitted by `/api/queries/stream` on the post-stream translation path (`STREAMING_TRANSLATION_ENABLED=0`, the English-then-flip path). On the AGENTIC lane that path is the GPU-only leg: with no GPU translation API configured the leg is skipped (`gpu_not_configured`) and NO `translation` frame is emitted at all — the `done` frame still reports `translationFailed: false`. The standalone `/api/translate` endpoints answer with JSON, not with stream events                                                     |
 | `chunk`       | `content: string` (translated)                                                                                                                                                                                                                                                                                                                       | Emitted by streaming-translation path — see below                                                                                                                                                                                                                            |
 | `error`       | `message: string`, `code: string`                                                                                                                                                                                                                                                                                                                    | Closes the stream after emission                                                                                                                                                                                                                                             |
-| `done`        | `queryId: string`, `translationFailed: boolean`, `queryTranslationStatus?: string`                                                                                                                                                                                                                                                                                                      | Always last; closes the stream. `translationFailed` is `true` when a translation was attempted and failed, and the client is showing the English original. A language the translation models do not cover is refused before the stream opens, so it never reaches this frame. On the agentic lane the frame also carries `queryTranslationStatus` — the answer-side V05 status (see the metadata fields below): the `metadata` event is written before the translation settles, so the done frame is that status's live carrier. Absent on the legacy lane |
+| `done`        | `queryId: string`, `translationFailed: boolean`, `queryTranslationStatus?: string`                                                                                                                                                                                                                                                                                                      | Always last; closes the stream. `translationFailed` is `true` when a translation was attempted and failed, and the client is showing the English original. A language the translation models do not cover is refused before the stream opens, so it never reaches this frame. On the agentic lane the frame ALSO carries `queryTranslationStatus` — the answer-side V05 status (see the metadata fields below): the `metadata` event is written before the translation settles, so the done frame is that status's live carrier. It is present only where the answer was translated AFTER the stream (the post-stream translation leg): on the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced. Absent on the legacy lane |
 
 Example stream (English-then-flip path):
 
@@ -894,7 +903,7 @@ evaluation — a chat client should render `confidence_score` only.
 | `abstained`                  | `true` when the turn abstained: the retrieval returned no document (`no_documents_retrieved`), the reranker kept none of the documents the retrieval matched (`reranker_selected_nothing`), or the reranker refused the input (`reranker_input_too_long`). The first two are reported only while the abstention instructions are enforced (`CHATQNA_ENFORCE_ABSTENTION`, the default): a deployment that turned the guardrail off answers instead of abstaining, and the flag stays unset — see [Generation → Abstention](/docs/rag-pipeline/generation/#abstention). Defaults to `false`.                                                                               |
 | `filter_labels`              | The labels the retrieval filtered on, by the pipeline's own rule (`core/label_contract.build_filter_labels`): the service labels when the query named one — the service is the narrower scope, the category must not widen it into the whole category — otherwise the category. Empty list when the query was unfiltered. On the LIVE SSE event: always present, `null` when the producing chatqna predates the field. On the STORED record: absent on queries saved before this field existed, `null` when the metadata event arrived without it. Consumers must accept `null` and absent alike.                                                                        |
 | `query_translation_status`   | What the query-translation step fed the embedder: `translated` (the query was translated to English before embedding), `passthrough_english` (the query is established English — declared by the client or concluded by detection), `passthrough_unknown_language` (no language could be established, so the query was embedded as-is), `fallback_timeout` (the translation service timed out; the untranslated query was embedded) or `fallback_error` (the translation failed; the untranslated query was embedded). Diagnostic only — a chat client renders the answer, not this field. **Keyed by presence**: absent on a producing chatqna that predates the field. |
-| `answer_translation_status`  | The AGENTIC lanes' answer-side counterpart: how the answer's translation leg ended, in the same frozen V05 vocabulary as `query_translation_status` (`translated` — the answer was delivered in the requested language; `passthrough_english` / `passthrough_unknown_language` — no translation was needed, the answer stands as produced; `fallback_timeout` / `fallback_error` — the translation was attempted and failed, the English original stands). Written only by the agentic lanes, and only to the STORED record — it never rides the live `metadata` event (that frame is written before the translation settles), so its live carrier is the `done` frame's `queryTranslationStatus`. **Keyed by presence**: absent when no translation was asked for or the leg was skipped. **Lane taxonomy**: a legacy doc carries `query_translation_status` (the query-side fact), an agentic doc carries `answer_translation_status` (the answer-side fact) — never both. Diagnostic only. |
+| `answer_translation_status`  | The AGENTIC lanes' answer-side counterpart: how the answer's translation leg ended, in the same frozen V05 vocabulary as `query_translation_status` (`translated` — the answer was delivered in the requested language; `passthrough_english` / `passthrough_unknown_language` — no translation was needed, the answer stands as produced; `fallback_timeout` / `fallback_error` — the translation was attempted and failed, the English original stands). Written only by the agentic lanes, and only to the STORED record — it never rides the live `metadata` event (that frame is written before the translation settles), so its live carrier is the `done` frame's `queryTranslationStatus` — and that carrier exists only on the paths where the leg ran (the post-stream translation). On the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced at all. **Keyed by presence**: absent when no translation was asked for — the leg never ran. A leg that RAN writes the key even when it skipped the translation (a GPU translation API that is not configured reports `passthrough_english`). **Lane taxonomy**: a legacy doc carries `query_translation_status` (the query-side fact), an agentic doc carries `answer_translation_status` (the answer-side fact) — never both. Diagnostic only. |
 | `abstention_reason`          | Machine-readable cause. `no_documents_retrieved` — the retrieval returned no document for the query (a scoped query whose label filter matched nothing); `reranker_selected_nothing` — the retrieval matched documents but the reranker kept none of them (the scope was fine; do not blame the label); `reranker_input_too_long` — the reranker refused an oversized input. (`translation_input_too_long` is a different transport: it surfaces as an HTTP 422, not as a metadata event.) Defaults to `null`.                                                                                                                                                           |
 | `grounding_status`           | The AGENTIC lanes' tri-state verdict (`grounded` \| `ungrounded` \| `unverified`), from the verification pipeline at finalize (`docs/agentic-wire-contract.md` §3, the `verdict` kind). A legacy turn carries none of the verdict fields; the legacy `is_grounded` fallback decides the answer-level warning alone. **Keyed by presence** on the wire: absent on every legacy turn. |
 | `insufficient_evidence`      | The AGENTIC lanes' mechanical insufficiency decision (`{required: boolean, reasons: string[]}`), carried on every verdict-carrying turn. `required: true` means the delivered text is the standard insufficiency message — nothing was drafted from evidence — and the client renders the dedicated no-evidence caption keyed on this field beside `grounding_status: "unverified"`. **Keyed by presence** on the wire: a producer older than the field carries no decision, and clients treat absence exactly like `required: false`. |

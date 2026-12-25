@@ -625,24 +625,32 @@ recommended options.
 |---|---|---|
 | `/api/translate` | Translate plain text | POST |
 | `/api/translate/markdown` | Translate Markdown (preserves formatting) | POST |
-| `/api/queries/stream` | Auto-translate response (SSE event `translation`) | POST |
+| `/api/queries/stream` | Auto-translate response — per-unit translated `chunk` frames with the flag on; a single `translation` frame only on the English-then-flip path (`STREAMING_TRANSLATION_ENABLED=0`) | POST |
 
-#### Translation flow in SSE
+#### Translation flow in SSE (the legacy chatqna lane)
 
 ```
 ChatQnA returns English response
   ↓
 Backend streams chunks (type: "chunk")
   ↓
-After "done" event, Backend calls translationService
+Backend calls translationService (the answer is complete)
   ↓
-Backend sends translation event (type: "translation")
+Backend sends the translation event (type: "translation")
+  ↓
+Backend sends the done event (type: "done")
   ↓
 Frontend/Mobile replaces content with translated text
 ```
 
 When `STREAMING_TRANSLATION_ENABLED=1`, the translation is streamed
-*during* generation (issue #829) instead of an English-then-flip pattern.
+*during* generation (issue #829) instead of an English-then-flip pattern: the
+translated units ride the `chunk` frames and NO `translation` frame is
+emitted. The flow above is the LEGACY chatqna lane; the default answering
+path is the agentic one, whose per-unit relay needs a GPU-backed translator
+and whose end-of-stream leg is GPU-only (skipped, `gpu_not_configured`,
+when no GPU translation API is configured — no `translation` frame then
+either).
 
 #### Environment variables
 

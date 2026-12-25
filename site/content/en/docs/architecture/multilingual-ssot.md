@@ -244,11 +244,15 @@ in one of two places, outside the RAG graph:
   translates the WHOLE answer after the run, through the agentic translation
   leg. The target language comes from the request, and a language the
   registry does not cover is refused UP FRONT: the request is answered
-  `400 UNSUPPORTED_LANGUAGE` before any answer exists. The answer's metadata
-  carries `answer_translation_status` (the leg's V05 outcome) beside
-  `translation_status` — `ok` when a translation was delivered, `failed` when
-  one broke. The leg is GPU-only: with no GPU translation API configured it
-  is skipped (`gpu_not_configured`) and the answer stays in English.
+  `400 UNSUPPORTED_LANGUAGE` before any answer exists — the refusal is
+  lane-independent: it happens before the lane is chosen. The answer's
+  metadata carries `answer_translation_status` (the leg's V05 outcome)
+  whenever the leg ran, and `translation_status` — `ok` when a translation
+  was delivered, `failed` when one broke — only when a translation was
+  actually attempted. The leg is GPU-only: with no GPU translation API
+  configured it is skipped (`gpu_not_configured`, which reports
+  `passthrough_english`), the metadata then carries no `translation_status`
+  at all, and the answer stays in English.
 - **Non-streaming (legacy chatqna lane).** `_finalize_llm_response`
   translates the final
   English answer to the resolved language, in fixed-size chunks (~2000

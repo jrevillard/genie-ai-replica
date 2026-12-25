@@ -113,7 +113,6 @@ with the `admin` realm role.
 | `GET` | `/api/admin/logs/summary` | Error / Warning counts grouped by service. |
 | `GET` | `/api/admin/logs/search` | Full-text search with date-range presets. Query params: `term` (substring match on the log message body — `_msg` field only, **not** level/service), `level`, `service`, `dateRange` (`today` \| `yesterday` \| `week` \| `month` \| `custom`), `startDate`, `endDate`. |
 | `GET` | `/api/admin/logs/debug-yesterday` | Yesterday-only diagnostic dump (used by the Logs tab's "Yesterday" shortcut). |
-| `POST` | `/api/admin/logs/rollover` | **Deprecated.** Returns `410 Gone` for cron User-Agents (`cron`, `curl`, `wget`, `httpie`, `python-requests`, `python-urllib`, `go-http-client`) and `200 {"deprecated":true}` for admin browser clients. See the [deprecation note](#deprecation-of-rollover) below. |
 
 ### Example: search for errors in the backend over the last week
 
@@ -206,7 +205,7 @@ controlled separately by `ENABLE_OBSERVABILITY` (see
 | `/api/admin/logs/summary` returns all-zero counts even though services are logging | VL is healthy but the service logs aren't reaching it | Check `service.name` in the Service Logs dashboard for the same window — if empty, the affected service may be missing the `logging: *fluent-logging` directive in `docker-compose.yaml`. Out of 37 services in `docker-compose.yaml`, 35 use the fluentd logging driver; the rest use default Docker logging and **do not** land in VL. |
 | `/api/admin/logs/search` returns rows but `level` filter does nothing | The query param is one of the six allowed levels (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`) but the rows' `_stream.level` is empty or non-canonical | VL `_msg` is the raw Winston JSON envelope. `VictoriaLogsAdapter._normalizeRows` projects `_msg` into `message` and pulls `level` from `fields.level` (falling back to `_stream.level`, then `INFO`). Inspect raw rows with `curl -sk "http://victorialogs:9428/select/logsql/query?query=*&limit=1"`. |
 | Backend cannot reach `VICTORIALOGS_URL` from the container (no `baseURL` configured, or DNS failure) | The first VL request triggers the health-probe retries, then `_vlOrThrow` re-throws as `VlUnavailableError` (HTTP 503) | From inside the backend container: `docker exec <stack>_backend wget -qO- "http://victorialogs:9428/health"`. If that succeeds but the Logs tab still fails, check the in-container env: `docker exec <stack>_backend printenv VICTORIALOGS_URL` — if empty, your `.env` is missing the var (Ansible normally injects it). |
-| Cron still hitting `/api/admin/logs/rollover` and getting 410 | Old crontab entry not removed | Remove the cron job — log rollover is no longer required (logs are written directly to VL). The User-Agent regex that triggers the 410 is `/\b(?:cron\|curl\|wget\|httpie\|python-requests\|python-urllib\|go-http-client)\b/`. |
+| An old crontab entry still calls `/api/admin/logs/rollover` and gets 404 | The endpoint is GONE — it was dropped with the VictoriaLogs migration (logs are written directly to VL, so there is nothing to rotate) | Remove the cron job. Any caller of the path answers 404 through the backend's not-found fallback |
 | Backend OOM during wide scans | VL query returning huge result sets | Lower `VL_QUERY_TIMEOUT_MS` to fail fast, or restrict the dateRange preset (`today` / `yesterday` / `week` are bounded; `month` may be too wide for noisy services; `custom` requires explicit `startDate` + `endDate`). |
 
 ### What happens when VL is unreachable
@@ -283,41 +282,8 @@ on a fresh deployment:
      "https://<NGINX_PUBLIC_DOMAIN>/api/admin/logs?limit=1"
    ```
 
-5. **The rollover deprecation behaves as expected**
-
-   ```bash
-   # Cron-style caller gets 410
-   curl -sk -o /dev/null -w "%{http_code}\n" \
-     -X POST -H "User-Agent: curl/8.0.0" \
-     "https://<NGINX_PUBLIC_DOMAIN>/api/admin/logs/rollover"
-   # → 410
-
-   # Browser / admin client (no cron-style User-Agent) gets 200 + deprecated:true
-   curl -sk -X POST \
-     -H "Authorization: Bearer $ADMIN_TOKEN" \
-     -H "Content-Type: application/json" \
-     -H "User-Agent: Mozilla/5.0 (admin-ui)" \
-     "https://<NGINX_PUBLIC_DOMAIN>/api/admin/logs/rollover"
-   # → {"deprecated":true}
-   ```
-
 If any of these fails, cross-reference with
 [Failure modes and debugging](#failure-modes-and-debugging).
-
-## Deprecation of rollover
-
-`POST /api/admin/logs/rollover` is **deprecated and intentionally returns
-410 Gone for cron callers**. The user-agent check (regex against
-`cron|curl|wget|httpie|python-requests|python-urllib|go-http-client`)
-exists so that:
-
-- **Browser / admin clients** see `200 {"deprecated":true}` so the UI can
-  display a friendly "no longer needed" message without breaking.
-- **Old cron jobs** see `410 Gone` so they fail loudly and are removed
-  (rather than silently succeeding forever against a no-op endpoint).
-
-**If you still have a crontab entry calling `/api/admin/logs/rollover`,
-remove it.** Logs are written to VL directly — no rollover step is required.
 
 ## Related
 

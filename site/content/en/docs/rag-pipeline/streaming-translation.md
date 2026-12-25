@@ -209,9 +209,12 @@ GPU-only agentic leg, which runs only when a GPU translation API is
 configured (a `GPU_NODE_HOST` or an explicit translation endpoint; the
 in-cluster worker alone is compose’s pass-through default, not a
 configuration) and otherwise skips with its recorded reason
-(`gpu_not_configured`). The common deployment — no translation API at all,
-so the translator resolved to the CPU model — has no GPU API either, and
-its answer stays in English end to end. The
+(`gpu_not_configured`). A deployment with no translation API at all AND no
+in-cluster worker — so the `auto` probe finds no answer and the translator
+resolves to the CPU model — has no GPU API either, and its answer stays in
+English end to end. (With a worker that answers inside the readiness
+window the translator resolves to the GPU and the per-unit relay does run.)
+The
 legacy path is not gated on a GPU-backed translator: it uses the
 request-resolved backend (the CPU model when `TRANSLATION_BACKEND=cpu` —
 which is what the chart derives when no translation endpoint is configured,

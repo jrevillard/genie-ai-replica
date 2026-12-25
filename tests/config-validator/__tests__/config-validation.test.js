@@ -5914,7 +5914,14 @@ const GATE_OWNING_FILES = [
 // The gate's reads, taken from the suite's own source: `repo('...')` and
 // `path.join(ROOT|REPO, '...')` are the two shapes that read a file. A glob
 // literal is not a read.
-const READ_CALL_SHAPES = [/repo\('([^']+)'\)/g, /path\.join\((?:ROOT|REPO), '([^']+)'\)/g];
+//
+// The second shape tolerates whitespace INSIDE the call: a read whose path
+// is long is wrapped by prettier across several lines, and a derivation
+// that only matched the single-line spelling would lose sight of it — the
+// hole this list exists to close would reopen the next time a read grew
+// past the print width. The shape a read takes in the source is not the
+// shape it should be judged by.
+const READ_CALL_SHAPES = [/repo\('([^']+)'\)/g, /path\.join\(\s*(?:ROOT|REPO),\s*'([^']+)'\s*\)/g];
 
 const collectGateReads = (suiteDir) => {
   const found = new Set();

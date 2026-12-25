@@ -8,7 +8,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseComposeServiceContracts, parseComposeServiceBlock } = require('../validators/parse-compose');
+const {
+  parseComposeServiceContracts,
+  parseComposeServiceBlock,
+  composeAgentRow
+} = require('../validators/parse-compose');
 const { parseEnvTemplate } = require('../validators/parse-env');
 const {
   parseGenieAiImageNames,
@@ -867,6 +871,7 @@ describe('the reference budget ships the same sizing on every deployment channel
   let agentBlock;
   let envDocumented;
   let envJ2;
+  let envJ2Vars;
   let groupVars;
 
   beforeAll(() => {
@@ -879,6 +884,7 @@ describe('the reference budget ships the same sizing on every deployment channel
     agentBlock = stripCommentLines(parseComposeServiceBlock(composeText, 'agent-service'));
     envDocumented = parseEnvTemplate(ENV_PATH).documented;
     envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    envJ2Vars = parseAnsibleEnvVars(envJ2);
     groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
   });
 
@@ -904,14 +910,23 @@ describe('the reference budget ships the same sizing on every deployment channel
 
   test('every budget knob carries the same size on the four deployment channels', () => {
     for (const [name, ansibleName, value] of BUDGET) {
-      // The compose row's own default: `- NAME=${NAME:-<value>}`.
-      const shipped = agentBlock.match(new RegExp(`${name}:-([0-9]+)\\}`));
+      // The compose row's own default, read through the SHARED row
+      // contract — one copy of the row's shape, never two.
+      const shipped = agentBlock.match(composeAgentRow(name));
       expect(shipped).not.toBeNull();
       expect(shipped[1]).toBe(value);
       const documented = envDocumented.find((entry) => entry.name === name);
       expect(documented).toBeDefined();
       expect(documented.value).toBe(value);
-      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${value}'\\) \\}`));
+      // The env.j2 row's default, read through the SHARED ansible parser
+      // (its count catches a last-wins shadowing). The row's BINDING to
+      // the group_vars name is asserted here: that link is what carries
+      // the operator's override to the container.
+      const emitted = envJ2Vars[name];
+      expect(emitted).toBeDefined();
+      expect(emitted.count).toBe(1);
+      expect(emitted.default).toBe(value);
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\|`));
       expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
     }
   });
@@ -922,13 +937,20 @@ describe('the reference budget ships the same sizing on every deployment channel
     // harness. A channel that names another runtime serves a runtime the
     // image does not carry — the service refuses at startup, naming the
     // dependency it misses.
-    expect(agentBlock).toMatch(/- AGENT_RUNTIME_ID=\$\{AGENT_RUNTIME_ID:-custom-minimal-loop\}/);
+    const shipped = agentBlock.match(composeAgentRow('AGENT_RUNTIME_ID'));
+    expect(shipped).not.toBeNull();
+    expect(shipped[1]).toBe('custom-minimal-loop');
     const documented = envDocumented.find((entry) => entry.name === 'AGENT_RUNTIME_ID');
     expect(documented).toBeDefined();
     expect(documented.value).toBe('custom-minimal-loop');
-    expect(envJ2).toMatch(
-      /AGENT_RUNTIME_ID=\{\{ agent_runtime_id \| default\('custom-minimal-loop'\) \| string \| trim \}\}/
-    );
+    const emitted = envJ2Vars.AGENT_RUNTIME_ID;
+    expect(emitted).toBeDefined();
+    expect(emitted.count).toBe(1);
+    expect(emitted.default).toBe('custom-minimal-loop');
+    // The row's SHAPE — the ansible binding, the cast and the trim — is
+    // the parser's blind spot, so it is asserted here; the VALUE is the
+    // parser's business.
+    expect(envJ2).toMatch(/AGENT_RUNTIME_ID=\{\{ agent_runtime_id \| default\('[^']+'\) \| string \| trim \}\}/);
     expect(groupVars).toMatch(/^agent_runtime_id: "custom-minimal-loop"$/m);
   });
 });

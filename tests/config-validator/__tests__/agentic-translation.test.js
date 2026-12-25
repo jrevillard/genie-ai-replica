@@ -12,8 +12,10 @@ const path = require('path');
 const {
   parseComposeServiceContracts,
   parseComposeImages,
-  parseComposeServiceBlock
+  parseComposeServiceBlock,
+  composeAgentRow
 } = require('../validators/parse-compose');
+const { parseAnsibleEnvVars } = require('../validators/parse-ansible');
 const { parseEnvTemplate } = require('../validators/parse-env');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
@@ -49,7 +51,7 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
       // invents no number — but the deployment carries the size, so a
       // deployment that does not size its own translation leg still
       // answers. An EMPTY value is unset there (the reader skips).
-      expect(backendBlock).toMatch(new RegExp(`- ${knob}=\\$\\{${knob}:-[0-9]+\\}`));
+      expect(backendBlock).toMatch(composeAgentRow(knob));
       expect(backend.envVars).toContain(knob);
     }
   });
@@ -64,7 +66,7 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
       // assertion only proves non-emptiness is the repo's own junk
       // pattern — and the COMMENTED env rows sit outside the compose↔env
       // conflict gate, so nothing else owns this value.
-      const shipped = backendBlock.match(new RegExp(`${knob}:-([0-9]+)\\}`));
+      const shipped = backendBlock.match(composeAgentRow(knob));
       expect(shipped).not.toBeNull();
       expect(documented.value).toBe(shipped[1]);
     }
@@ -77,13 +79,21 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     // answers in English (the leg skips with token_allowance_spent) while
     // every other gate is green.
     const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    const envJ2Vars = parseAnsibleEnvVars(envJ2);
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     const ALLOWANCES = [
       ['AGENT_TRANSLATION_MAX_TOKENS', 'agent_translation_max_tokens', '40000'],
       ['AGENT_TRANSLATION_MAX_CALLS', 'agent_translation_max_calls', '34']
     ];
     for (const [name, ansibleName, value] of ALLOWANCES) {
-      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${value}'\\) \\}\\}`));
+      // The row's default, read through the SHARED ansible parser; the row's
+      // BINDING to the group_vars name is asserted here, because that link
+      // is what carries the operator's override to the container.
+      const emitted = envJ2Vars[name];
+      expect(emitted).toBeDefined();
+      expect(emitted.count).toBe(1);
+      expect(emitted.default).toBe(value);
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\|`));
       expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
     }
   });

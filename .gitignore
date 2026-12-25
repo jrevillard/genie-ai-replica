@@ -13,6 +13,17 @@ test-results/
 # The backup taken when the .env was regenerated from the `env` template
 .env.bak
 
+# Google Cloud credentials for the translation scripts (secrets - never commit).
+# The tracked template is google-credentials.json.example; the key file the
+# operator fills in must never reach the repository. The same glob is repeated
+# in components/.dockerignore (the build context of the backend image) and in
+# the root .dockerignore (the context of the root-context images, whose
+# components/ exclusion re-includes a few subtrees). Docker needs the `**/`
+# prefix to reach a nested file; git reads `**/x` like `x`. The config-validator
+# gate (credentials-ignore-parity) asserts the three carry the same glob.
+# The .example keeps its .example suffix and is not caught.
+**/google-credentials*.json
+
 # SSL certificates and keys (secrets - never commit)
 # The secrets/ directory contains actual certificates - keep structure but not files
 secrets/*.crt

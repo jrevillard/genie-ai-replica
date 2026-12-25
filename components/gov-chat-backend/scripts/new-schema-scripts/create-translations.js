@@ -18,6 +18,11 @@
  * * Configuration for Google Translate:
  * - Uses a Google Cloud service account for server-to-server authentication.
  * - Credentials are loaded from a JSON file (default: `google-credentials.json`).
+ * - The credentials come from a JSON file (see the README's "Set Up Google
+ *   Cloud Credentials" step for the procedure): the tracked template
+ *   `google-credentials.json.example` is copied to `google-credentials.json`,
+ *   which is git-ignored — never commit it. A key kept under any other name
+ *   must live OUTSIDE the repository; point GOOGLE_CREDENTIALS_PATH at it.
  * - Environment variable: GOOGLE_CREDENTIALS_PATH (default: ./google-credentials.json)
  * * Configuration for Internal Translation Service:
  * - Connects to the backend API at http://localhost:3000/api/translate
@@ -276,6 +281,34 @@ class TranslationCreator {
 
     if (!projectId || !clientEmail || !privateKey || !apiKey) {
       throw new Error('Google credentials JSON must contain project_id, client_email, private_key, and apiKey');
+    }
+
+    // A template placeholder is a non-empty string, so the check above
+    // passes one and the failure surfaces later as a Google auth error
+    // with no hint about the cause. Every value of the file is inspected
+    // here, not only the four this client reads: the fields nobody filled
+    // in are placeholders too. The marker is the angle bracket the
+    // template's placeholders carry (and that older copies of the
+    // template carried — one of them wrapped the placeholder in a PEM
+    // block, so the marker is looked for anywhere in the value, not only
+    // at its start). The suite
+    // (__tests__/scripts/google-credentials-guard.test.js) reads the
+    // tracked template, so the convention cannot drift silently.
+    //
+    // The message names EVERY offending field and the condition that was
+    // actually found, so an operator whose legitimate value carries an
+    // angle bracket sees which field to look at instead of a message that
+    // only asserts "a placeholder". The scan is over the top-level string
+    // values, which is the shape of a service-account key file.
+    const placeholders = Object.entries(credentials).filter(
+      ([, value]) => typeof value === 'string' && /[<>]/.test(value)
+    );
+    if (placeholders.length > 0) {
+      const fields = placeholders.map(([field]) => field).join(', ');
+      const verb = placeholders.length === 1 ? 'carries' : 'carry';
+      throw new Error(
+        `Google credentials JSON still holds an angle bracket, the marker the template's placeholders use — ${fields} ${verb} one; paste your key file's values into the copied google-credentials.json`
+      );
     }
 
     this.googleTranslate = new Translate({

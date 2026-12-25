@@ -15,6 +15,14 @@ data/
 .env
 .env.*
 
+# Secrets (never in the build context — the backend image copies this tree
+# wholesale, so a key file would be baked into a layer and shipped to the
+# registry). The same glob is repeated in the root .gitignore and in the root
+# .dockerignore; the config-validator gate (credentials-ignore-parity) asserts
+# the three carry it. Docker needs the `**/` prefix to reach a nested file (a
+# slashless pattern matches the whole path only).
+**/google-credentials*.json
+
 # IDE
 .vscode
 .idea

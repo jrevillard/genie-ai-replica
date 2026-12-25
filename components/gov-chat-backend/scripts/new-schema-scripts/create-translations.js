@@ -285,10 +285,10 @@ class TranslationCreator {
 
     // A template placeholder is a non-empty string, so the check above
     // passes one and the failure surfaces later as a Google auth error
-    // with no hint about the cause. Every top-level value of the file is
-    // inspected here, not only the four this client reads: the fields
-    // nobody filled in are placeholders too. The marker is the angle
-    // bracket the
+    // with no hint about the cause. Every top-level STRING value of the
+    // file is inspected here, not only the four this client reads: the
+    // fields nobody filled in are placeholders too. The marker is the
+    // angle bracket the
     // template's placeholders carry (and that older copies of the
     // template carried — one of them wrapped the placeholder in a PEM
     // block, so the marker is looked for anywhere in the value, not only

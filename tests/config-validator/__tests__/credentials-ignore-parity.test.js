@@ -69,14 +69,17 @@ const FILES = [
 
 // The tracked template is an INPUT to the gate: the gate asserts that the
 // template keeps a name the rule does not exclude, so a rename of the
-// template must run the gate. It is read through a literal path.join for
-// the same reason the three copies are (the repo's own trigger-derivation
-// gate reads the suite's source by that shape).
-const TEMPLATE = 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example';
-const templateExists = () =>
-  fs.existsSync(
-    path.join(ROOT, 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example')
-  );
+// template must run the gate. Its path is spelled ONCE, as a literal
+// path.join(ROOT, '...') - the shape the repo's own trigger-derivation
+// gate reads the suite's source by - and every use goes through it, so
+// the two spellings a duplicate would leave (one for the derivation, one
+// for the assertions) cannot drift apart: a rename that moved one but not
+// the other would leave the gate asserting a name no file carries.
+const TEMPLATE_PATH = path.join(
+  ROOT,
+  'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example'
+);
+const TEMPLATE = path.relative(ROOT, TEMPLATE_PATH);
 
 // A rule is read against a CONTEXT: a .gitignore against the repository's
 // root, a .dockerignore against the build context's root — `components/`
@@ -134,6 +137,6 @@ describe('the credentials exclusion', () => {
   });
 
   test('the tracked template is where the copies expect it', () => {
-    expect(templateExists()).toBe(true);
+    expect(fs.existsSync(TEMPLATE_PATH)).toBe(true);
   });
 });

@@ -205,6 +205,20 @@ describe('dedup member row: the member title truncates instead of pushing its ro
   });
 });
 
+describe('autocorrect group head: the concept id truncates instead of pushing its row (#3194)', () => {
+  const style = styleBlock('autocorrect');
+  const template = templateOf('autocorrect');
+
+  it('the id is its own truncating flex item (an unbreakable token, min-width: 0)', () => {
+    const body = rule(style, '.okf-ac__concept-id');
+    expectDecl(body, 'min-width: 0');
+    expectDecl(body, 'overflow: hidden');
+    expectDecl(body, 'text-overflow: ellipsis');
+    expectDecl(body, 'white-space: nowrap');
+    expect(template).toContain('class="okf-ac__concept-id"');
+  });
+});
+
 describe('concept list row title: the title truncates instead of the badges (#3176)', () => {
   const style = styleBlock('concepts');
   const template = templateOf('concepts');

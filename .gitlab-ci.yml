@@ -8222,6 +8222,14 @@ config:validate:
         - "charts/genieai-assets/**/*"
         - "site/content/en/docs/deploy/**/*"
         - "docs/**/*"
+        # The placeholder gate (tests/config-validator/__tests__/site-placeholder.test.js)
+        # reads the PROSE trees: site/content, docs and .claude/rules. A page
+        # edited by a script can keep the script's own syntax (a literal joined
+        # to a constant), and the renderer publishes it verbatim — the page
+        # reads as unfinished text with no error anywhere. A change to any
+        # prose tree must run the gate in its OWN pipeline.
+        - "site/content/**/*"
+        - ".claude/rules/**/*"
         # The e2e handle gate (tests/config-validator/__tests__/e2e-handle-locators.test.js)
         # reads the specs: a spec that reintroduces a class locator must fail
         # the gate in the same pipeline, so a change under tests/e2e/ triggers

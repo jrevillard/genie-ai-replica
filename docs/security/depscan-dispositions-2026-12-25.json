@@ -1,0 +1,1193 @@
+{
+ "wave": "2026-12-25",
+ "issue": "https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/3197",
+ "generated_from": {
+  "census": "GitLab GraphQL project.vulnerabilities(state: [DETECTED], reportType: [DEPENDENCY_SCANNING])",
+  "project_id": 89865120,
+  "census_scope": "the nine npm package families this wave was dispatched for (issue #3197's census, taken live 2026-12-25T20:2xZ): cross-spawn, js-yaml, brace-expansion, browserslist, baseline-browser-mapping, ws, compression, ip-address, uuid — the live entity inventory carries more DETECTED dependency-scanning rows outside these families (the dataprep python pins and the sub-policy-severity npm leftovers); they are !1753's resolve rows and stay out of this wave",
+  "mechanics_note": "these entities are the RESOLVED rows of the 2026-12-24 manifest (!1753) that flipped back to DETECTED when the post-landing scans re-detected the versions main still carries — !1753's fixes sit in its pending MR, so the re-detection reverted the resolve transitions. Dismissal is the durable transition: the dismissed entities of the earlier waves (minimatch, orjson, vue-i18n, ...) stayed dismissed through the same rescans, while these resolve rows reverted. Dismissals executed from this manifest survive !1753's landing (a dismissed entity that later goes stale simply stays dismissed)."
+ },
+ "schema": {
+  "transition": [
+   "dismiss",
+   "resolve",
+   "keep"
+  ],
+  "evidence_class": [
+   "fixed-in-this-mr",
+   "stale-finding",
+   "EOL-no-fix",
+   "fix-requires-breaking-major",
+   "fix-blocked-by-licence-policy",
+   "not-applicable",
+   "used-in-tests",
+   "accepted-risk",
+   "false-positive",
+   "fix-available-in-suite",
+   "unclassified"
+  ],
+  "dismissal_reason": [
+   "ACCEPTABLE_RISK",
+   "FALSE_POSITIVE",
+   "USED_IN_TESTS",
+   "NOT_APPLICABLE",
+   "MITIGATING_CONTROL"
+  ],
+  "note": [
+   "'keep' means the finding stays DETECTED on purpose. 'resolve' is proposed for findings the tree no longer carries (this MR's in-range bumps: compression 1.8.2, nested ws 7.5.16). 'dismiss' needs a dismissal_reason. The evidence-class vocabulary mirrors the 2026-12-24 manifest (docs/security/cve-dismissal-manifest-2026-12-24.json, branch fix/issue-3166-cve-wave-20261224)."
+  ]
+ },
+ "classes": {
+  "not-applicable": {
+   "rationale": [
+    "the finding does not describe the shipped runtime — the vulnerable path is never reached: cross-spawn's three advisories are Windows-only spawn paths on a Linux-container fleet; ip-address rides a geoip-lite chain no module imports"
+   ]
+  },
+  "used-in-tests": {
+   "rationale": [
+    "the flagged copy lives in a dev/CI toolchain tree only (tests/config-validator's coverage, babel and jest-reporter chains) and never ships in any image; the advisory classes require untrusted input the tool never sees"
+   ]
+  },
+  "fixed-in-this-mr": {
+   "rationale": [
+    "this MR moves the flagged package to a release that closes the advisory (compression 1.8.1 -> 1.8.2, nested ws 7.5.13 -> 7.5.16 — both the same moves the pending !1753 carries)"
+   ]
+  }
+ },
+ "counts": {
+  "total": 46,
+  "by_transition": {
+   "dismiss": 44,
+   "resolve": 2
+  },
+  "by_evidence_class": {
+   "not-applicable": 30,
+   "used-in-tests": 14,
+   "fixed-in-this-mr": 2
+  },
+  "by_severity": {
+   "MEDIUM": 16,
+   "HIGH": 30
+  },
+  "by_package": {
+   "cross-spawn": 24,
+   "brace-expansion": 6,
+   "browserslist": 2,
+   "ip-address": 6,
+   "js-yaml": 4,
+   "uuid": 1,
+   "compression": 1,
+   "ws": 1,
+   "baseline-browser-mapping": 1
+  }
+ },
+ "findings": [
+  {
+   "id": "gid://gitlab/Vulnerability/465932899",
+   "uuid": "7dd5664c-2cb4-5bc1-8f18-3af76bd75dce",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "components/okf-server/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932904",
+   "uuid": "91dab8bb-e4cd-576b-932f-4680658761a2",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "components/gov-chat-frontend/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932906",
+   "uuid": "a52c23a4-4761-5526-a968-cb25e1214de5",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "brace-expansion: DoS via uncontrolled recursion in parseCommaParts causing stack exhaustion",
+   "identifiers": [
+    "Gemnasium-ef394c6b-98cc-4f19-b3d4-9765525cbda1",
+    "GHSA-6j4f-fj2g-mc7p",
+    "CVE-2026-102276"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "brace-expansion",
+    "version": "1.1.15"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged 1.1.15 copies are the nested minimatch dependencies of glob and test-exclude inside the tests/config-validator coverage tooling — a dev/CI tree that never ships in any image, parsing repository-owned glob patterns only; the DoS class requires untrusted brace patterns the tool never sees; the 1.x-line fixes (1.1.16, 1.1.18) are in-range and ship with !1753 (the remaining advisories fix on the 2.x+ lines the 1.x line never served)",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932911",
+   "uuid": "b3bce258-27dd-5cb4-ad0c-41bd36aed9d5",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation",
+   "identifiers": [
+    "Gemnasium-49306c39-600c-45a6-a334-b1af2f4977a5",
+    "CVE-2026-69152",
+    "GHSA-rgw5-rvv9-x895"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "brace-expansion",
+    "version": "1.1.15"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged 1.1.15 copies are the nested minimatch dependencies of glob and test-exclude inside the tests/config-validator coverage tooling — a dev/CI tree that never ships in any image, parsing repository-owned glob patterns only; the DoS class requires untrusted brace patterns the tool never sees; the 1.x-line fixes (1.1.16, 1.1.18) are in-range and ship with !1753 (the remaining advisories fix on the 2.x+ lines the 1.x line never served)",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932912",
+   "uuid": "b8e61951-1c16-5ded-b6ac-34c9eb810f45",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932913",
+   "uuid": "b96c2da9-0b28-5a14-b980-6c1566230d45",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "Browserslist: Uncaught crash / prototype write via untrusted browserslist-stats.json custom stats (normalizeStats)",
+   "identifiers": [
+    "Gemnasium-7bbd5f59-9a5f-4f95-b4de-232d7a81ee76",
+    "GHSA-73wf-gq98-2v4g",
+    "CVE-2026-73088"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "browserslist",
+    "version": "4.28.2"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy lives in the tests/config-validator tree only (via @babel/helper-compilation-targets) — build-time tooling that never ships in any image; the unbounded-cache and prototype-write advisories require untrusted browserslist config the build never sees; the fix (4.28.7) is in-range and ships with !1753",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932919",
+   "uuid": "c6008c68-7a5b-514a-b09d-a45fc4530c3b",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "ip-address: isInSubnet() and isHostInSubnet() compare addresses of different families as if they shared an address space, allowing an allowlist check to admit an address outside its range",
+   "identifiers": [
+    "Gemnasium-1e663811-bacd-41cc-9fe0-6086efeea877",
+    "GHSA-j6r3-76f7-8jcv",
+    "CVE-2026-101912"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "ip-address",
+    "version": "5.9.4"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932923",
+   "uuid": "d722f0b0-1174-5c24-b938-f15287a486df",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "js-yaml: YAML merge-key chains can force quadratic CPU consumption",
+   "identifiers": [
+    "Gemnasium-28d636bd-465c-4ada-81b7-6469437e86bb",
+    "GHSA-52cp-r559-cp3m",
+    "CVE-2026-59869"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "js-yaml",
+    "version": "3.14.2"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy lives in the tests/config-validator tree only (via @istanbuljs/load-nyc-config, the coverage tooling) — a dev/CI toolchain package that never ships in any image; the advisory class (quadratic CPU consumption in merge-key/omap handling) requires untrusted YAML input, and the tool parses repository-owned config only; the 3.x-line fix (3.15.x) is in-range and ships with !1753",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932927",
+   "uuid": "ddea49e8-ab1c-51a6-8ce6-1e22ea4f0191",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "ip-address: Address6.isLinkLocal() recognizes fe80::/64 rather than fe80::/10, allowing SSRF and trust-boundary bypass to on-link hosts",
+   "identifiers": [
+    "Gemnasium-4633a48c-3f0f-4f2e-8bd2-95ada16eddf8",
+    "GHSA-rpw4-54j3-4h4q",
+    "CVE-2026-101913"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "ip-address",
+    "version": "5.9.4"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932928",
+   "uuid": "de555648-6730-5c18-a666-067c52891abc",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "ip-address: Address6 builds a parse diagnostic proportional to the input with no length bound, allowing a single long string to stall or crash the process",
+   "identifiers": [
+    "Gemnasium-552d9960-04c6-474c-aba8-0d452fb6a289",
+    "CVE-2026-101911",
+    "GHSA-h3mg-xc3c-68pw"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "ip-address",
+    "version": "5.9.4"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932929",
+   "uuid": "e1547152-de4e-5408-93b0-e244824d3620",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "tests/e2e/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932932",
+   "uuid": "ea0bde61-19ff-5b46-b10a-1c93b5c6d390",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "brace-expansion: Quadratic-time expansion of the `{a},b}` rewrite causes CPU denial of service",
+   "identifiers": [
+    "Gemnasium-e01ed7a5-492f-4359-967c-79dfb2473633",
+    "CVE-2026-102277",
+    "GHSA-q2hr-2g5m-vwhr"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "brace-expansion",
+    "version": "1.1.15"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged 1.1.15 copies are the nested minimatch dependencies of glob and test-exclude inside the tests/config-validator coverage tooling — a dev/CI tree that never ships in any image, parsing repository-owned glob patterns only; the DoS class requires untrusted brace patterns the tool never sees; the 1.x-line fixes (1.1.16, 1.1.18) are in-range and ship with !1753 (the remaining advisories fix on the 2.x+ lines the 1.x line never served)",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932933",
+   "uuid": "ea73befe-f1e1-56fa-819a-81aa20d2c3a1",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932938",
+   "uuid": "eebf7c25-339f-5bf4-9076-88d52d8c80df",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "ip-address: Address6 matches a zone identifier in quadratic time ahead of its length limit, allowing a single long string to stall the process",
+   "identifiers": [
+    "Gemnasium-2ed6a274-f3df-5895-bf8b-639024a591dd",
+    "GHSA-rxp7-6hxx-x8q5",
+    "CVE-2026-111997"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "ip-address",
+    "version": "5.9.4"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932941",
+   "uuid": "f25cb27b-d382-5e31-8725-8ec29d4f9b09",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932948",
+   "uuid": "080316a1-f912-51e2-8f61-2f4277040dc8",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "api-gateway-solution/new-config/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932949",
+   "uuid": "0c5ace1e-872c-501c-8aea-6a788c1e441e",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "brace-expansion: DoS via unbounded expansion length causing an out-of-memory process crash",
+   "identifiers": [
+    "Gemnasium-a37caeb6-fd7c-4a1f-9b02-ae57d92ce4f2",
+    "GHSA-mh99-v99m-4gvg",
+    "CVE-2026-14257"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "brace-expansion",
+    "version": "1.1.15"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged 1.1.15 copies are the nested minimatch dependencies of glob and test-exclude inside the tests/config-validator coverage tooling — a dev/CI tree that never ships in any image, parsing repository-owned glob patterns only; the DoS class requires untrusted brace patterns the tool never sees; the 1.x-line fixes (1.1.16, 1.1.18) are in-range and ship with !1753 (the remaining advisories fix on the 2.x+ lines the 1.x line never served)",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932951",
+   "uuid": "0ea48d8b-7384-578a-bad7-dd75aa556954",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided",
+   "identifiers": [
+    "Gemnasium-540efcb3-0e2c-4aee-a306-4552aef01732",
+    "GHSA-w5hq-g745-h8pq",
+    "CVE-2026-41907"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "uuid",
+    "version": "8.3.2"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy lives in the tests/config-validator tree only (jest-junit, the test reporter) — never ships in any image; the advisory (GHSA-w5hq-g745-h8pq, missing buffer bounds check) hits the v3/v5/v6 buf argument, which no caller passes; the fix line is 11.x+ (breaking major)",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932952",
+   "uuid": "0ee68d83-859e-5eb7-a03d-24aa256d17bd",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "ip-address: Address4 decodes leading-zero octets as decimal while resolvers decode them as octal, allowing SSRF and trust-boundary bypass",
+   "identifiers": [
+    "Gemnasium-ee8aa9fd-8ebc-419b-bd15-72eb69a1f25b",
+    "GHSA-mwp4-54f8-5fhr",
+    "CVE-2026-69192"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "ip-address",
+    "version": "5.9.4"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932954",
+   "uuid": "141c3a8b-f79a-5a5c-a186-ec7aa0b159f6",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "brace-expansion: DoS via uncontrolled recursion on nested brace groups causing stack exhaustion",
+   "identifiers": [
+    "Gemnasium-1c7b8519-173e-46b2-873d-b90b42850d62",
+    "CVE-2026-102278",
+    "GHSA-qhr7-859c-m2p7"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "brace-expansion",
+    "version": "1.1.15"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged 1.1.15 copies are the nested minimatch dependencies of glob and test-exclude inside the tests/config-validator coverage tooling — a dev/CI tree that never ships in any image, parsing repository-owned glob patterns only; the DoS class requires untrusted brace patterns the tool never sees; the 1.x-line fixes (1.1.16, 1.1.18) are in-range and ship with !1753 (the remaining advisories fix on the 2.x+ lines the 1.x line never served)",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932956",
+   "uuid": "16b7ef58-fbe1-5ca7-8911-e1239fcdd653",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932959",
+   "uuid": "1fb53fd6-4fb6-50ae-9ffe-f554a1f997ab",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+   "identifiers": [
+    "Gemnasium-92c434a5-76c9-455f-b9f1-34684f8bb30f",
+    "CVE-2026-87776",
+    "GHSA-vc2v-76pw-4v95"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "compression",
+    "version": "1.8.1"
+   },
+   "transition": "resolve",
+   "evidence_class": "fixed-in-this-mr",
+   "reason": "the document-repository's Express middleware (production-reachable); the memory-leak DoS on premature response close (GHSA-vc2v-76pw-4v95) is fixed in 1.8.2, in-range for the declared ^1.7.4 — bumped in this MR (the same move !1753 carries)"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932960",
+   "uuid": "1fe1ce46-0b04-5ed3-9d73-6a7b0ea3a62b",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "Browserslist: Unbounded memory growth (no cache eviction) via distinct query results, leading to eventual OOM",
+   "identifiers": [
+    "Gemnasium-334d7989-3346-4210-a461-49f9bff26356",
+    "GHSA-c83g-rgw3-j3cx",
+    "CVE-2026-73089"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "browserslist",
+    "version": "4.28.2"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy lives in the tests/config-validator tree only (via @babel/helper-compilation-targets) — build-time tooling that never ships in any image; the unbounded-cache and prototype-write advisories require untrusted browserslist config the build never sees; the fix (4.28.7) is in-range and ships with !1753",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932962",
+   "uuid": "20d3fbe6-4770-5978-9f81-351480aec655",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "tests/e2e/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932965",
+   "uuid": "27224079-bb55-50b9-9d7f-f9798cdaea49",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "ws: Memory exhaustion DoS via unbounded automatic pong responses",
+   "identifiers": [
+    "Gemnasium-9a7c40e6-992f-548f-95f9-843cde116b66",
+    "GHSA-37g9-w4hg-h9qr",
+    "CVE-2026-140009",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-770",
+    "CWE-400"
+   ],
+   "location": {
+    "file": "components/gov-chat-frontend/package-lock.json"
+   },
+   "package": {
+    "name": "ws",
+    "version": "7.5.13"
+   },
+   "transition": "resolve",
+   "evidence_class": "fixed-in-this-mr",
+   "reason": "the nested copy under webpack-bundle-analyzer in the frontend (dev-server tooling); the memory-exhaustion DoS via unbounded automatic pong responses (GHSA-37g9-w4hg-h9qr) is fixed in 7.5.14, in-range for the parent's ^7.3.1 — bumped to 7.5.16 in this MR (the same move !1753 carries)"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932967",
+   "uuid": "2a99b368-fb1c-5bf2-87c3-96b118bfa1ee",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+   "identifiers": [
+    "Gemnasium-c655ff63-1071-4156-ac80-0a57a3261f3e",
+    "CVE-2026-84375",
+    "GHSA-2883-xcg3-v3hh"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "js-yaml",
+    "version": "3.14.2"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy lives in the tests/config-validator tree only (via @istanbuljs/load-nyc-config, the coverage tooling) — a dev/CI toolchain package that never ships in any image; the advisory class (quadratic CPU consumption in merge-key/omap handling) requires untrusted YAML input, and the tool parses repository-owned config only; the 3.x-line fix (3.15.x) is in-range and ships with !1753",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932973",
+   "uuid": "37e23879-28c7-51ca-9b81-853a28ef1842",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "JS-YAML: Quadratic-complexity DoS in merge key handling via repeated aliases",
+   "identifiers": [
+    "Gemnasium-7d14de34-727e-47e9-bcb0-e0c83e50fa8c",
+    "GHSA-h67p-54hq-rp68",
+    "CVE-2026-53550"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "js-yaml",
+    "version": "3.14.2"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy lives in the tests/config-validator tree only (via @istanbuljs/load-nyc-config, the coverage tooling) — a dev/CI toolchain package that never ships in any image; the advisory class (quadratic CPU consumption in merge-key/omap handling) requires untrusted YAML input, and the tool parses repository-owned config only; the 3.x-line fix (3.15.x) is in-range and ships with !1753",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932974",
+   "uuid": "3a264d52-a851-5faa-a91c-cc02d6b87ce7",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "brace-expansion: DoS via exponential-time expansion of consecutive non-expanding {} groups",
+   "identifiers": [
+    "Gemnasium-e4f285cb-d4a9-48b3-b4cf-9da7825dc8d9",
+    "CVE-2026-13149",
+    "GHSA-3jxr-9vmj-r5cp"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "brace-expansion",
+    "version": "1.1.15"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged 1.1.15 copies are the nested minimatch dependencies of glob and test-exclude inside the tests/config-validator coverage tooling — a dev/CI tree that never ships in any image, parsing repository-owned glob patterns only; the DoS class requires untrusted brace patterns the tool never sees; the 1.x-line fixes (1.1.16, 1.1.18) are in-range and ship with !1753 (the remaining advisories fix on the 2.x+ lines the 1.x line never served)",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932977",
+   "uuid": "42949a54-b8a3-53be-ba04-f7ee88cfdd95",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "JS-YAML: Quadratic CPU consumption in !!omap resolution (3.x and 4.x) — CVE-2026-59870 fix not backported",
+   "identifiers": [
+    "Gemnasium-2c350dc1-8a6a-405a-91e6-9ec9fb80a5f6",
+    "GHSA-5p4m-2wfm-xmqj"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "js-yaml",
+    "version": "3.14.2"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy lives in the tests/config-validator tree only (via @istanbuljs/load-nyc-config, the coverage tooling) — a dev/CI toolchain package that never ships in any image; the advisory class (quadratic CPU consumption in merge-key/omap handling) requires untrusted YAML input, and the tool parses repository-owned config only; the 3.x-line fix (3.15.x) is in-range and ships with !1753",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932980",
+   "uuid": "57fc7a5a-e8e4-5f59-a88c-230039de8110",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "components/gov-chat-backend/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932981",
+   "uuid": "588dec2f-4511-533f-b8ce-02d70bc2a22a",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "components/gov-chat-frontend/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932985",
+   "uuid": "5e333e73-1d5e-5898-83e2-c57a7954c0cb",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+   "identifiers": [
+    "Gemnasium-25fc1aa5-e9d8-5d76-9af1-90719d1c9f3d",
+    "CVE-2026-137198",
+    "GHSA-m6qr-m48x-3xhh",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-88"
+   ],
+   "location": {
+    "file": "package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932987",
+   "uuid": "64b8f1d9-e9bb-5806-bd64-2c9338d68163",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "baseline-browser-mapping process termination on invalid input causes denial of service",
+   "identifiers": [
+    "Gemnasium-38e3daf7-76c1-46c7-b1e9-26a73c9c2eeb",
+    "CVE-2026-45819",
+    "GHSA-w5vr-8v7q-w6rv"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "baseline-browser-mapping",
+    "version": "2.10.32"
+   },
+   "transition": "dismiss",
+   "evidence_class": "used-in-tests",
+   "reason": "the flagged copy is browserslist's data dependency in the tests/config-validator tree — build-time data that never ships in any image; the fix (2.11.0) is in-range and ships with !1753",
+   "dismissal_reason": "USED_IN_TESTS"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932988",
+   "uuid": "66bacd9a-9994-5045-a8e6-969f3da0e798",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "api-gateway-solution/new-config/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932989",
+   "uuid": "69bfeab4-56de-562c-8dd2-2e12c2c44513",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932990",
+   "uuid": "6ce98dd4-b324-5123-9018-4784aec790d8",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "components/okf-server/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465932997",
+   "uuid": "78c3082f-68fc-59d1-9d2c-e3b0a7255384",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "MEDIUM",
+   "title": "ip-address has XSS in Address6 HTML-emitting methods",
+   "identifiers": [
+    "Gemnasium-d95e5ee5-7740-42fd-ba17-c1523be12b6f",
+    "CVE-2026-42338",
+    "GHSA-v2v4-37r5-5v8g"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "ip-address",
+    "version": "5.9.4"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/465933013",
+   "uuid": "04b68382-712d-5fec-a003-e77c982cb57c",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when spawning batch files",
+   "identifiers": [
+    "Gemnasium-e4c9ce85-db98-5673-a266-acb3d117916c",
+    "GHSA-ghv9-86vm-4v8m",
+    "CVE-2026-137199"
+   ],
+   "location": {
+    "file": "components/gov-chat-backend/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062706",
+   "uuid": "83fa10b5-4d77-5b58-8589-3b336c9c849f",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "components/okf-server/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062707",
+   "uuid": "94f624c7-3b33-5418-b039-66c871ea4d53",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "tests/e2e/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062708",
+   "uuid": "b303e28a-2594-5490-9f50-ab207e7c737d",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "components/gov-chat-frontend/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062709",
+   "uuid": "bec58480-8654-5876-b94f-a3592250daf5",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "components/gov-chat-backend/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062714",
+   "uuid": "180754a8-2d7b-5af0-8707-3182304a25db",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "tests/config-validator/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062715",
+   "uuid": "3eeeb09a-db9d-557d-b47a-4eba91bdc091",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "api-gateway-solution/new-config/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062716",
+   "uuid": "6049041f-558c-5569-ac96-a9f7ca42923d",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "components/document-repository/package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  },
+  {
+   "id": "gid://gitlab/Vulnerability/466062717",
+   "uuid": "02ba62cf-5939-50bf-bb22-201ff5c82454",
+   "report_type": "DEPENDENCY_SCANNING",
+   "severity": "HIGH",
+   "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+   "identifiers": [
+    "Gemnasium-45cc5ea2-b8f0-5c4e-a683-29200f6cbec1",
+    "GHSA-w3gc-668g-rf8f",
+    "CVE-2026-137197",
+    "CWE-1035",
+    "CWE-937",
+    "CWE-78"
+   ],
+   "location": {
+    "file": "package-lock.json"
+   },
+   "package": {
+    "name": "cross-spawn",
+    "version": "7.0.6"
+   },
+   "transition": "dismiss",
+   "evidence_class": "not-applicable",
+   "reason": "the three advisories (GHSA-w3gc-668g-rf8f, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh) are all Windows-only spawn paths (command injection when spawning batch files or non-plain program names, argument injection via backslashes — per the OSV/GHSA records); the vulnerable path never executes on the deployment fleet (Linux containers on Compose, Swarm and Kubernetes) or on the development hosts (Linux/macOS); the package rides lint/tooling chains (eslint, execa) and the services' transitive chains (e.g. gaxios -> rimraf -> glob -> foreground-child), and the in-range fix (7.1.x) ships with the pending !1753 eight-tree bump",
+   "dismissal_reason": "NOT_APPLICABLE"
+  }
+ ]
+}

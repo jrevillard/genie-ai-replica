@@ -6033,7 +6033,8 @@ chart:lint:
     # budget. The loop CLIPS the round's deepening to the budget left
     # (the step sequence doubles, so the last step before the ceiling
     # overshoots it) and stops when a round adds nothing — the history
-    # cannot grow any more — then fails with the knob named.
+    # cannot grow any more — then fails naming that cause: the knob
+    # cannot widen a deepening it already clips.
     #
     # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd:
     # the PRD-vs-main fork point sits 990 reachable commits (545

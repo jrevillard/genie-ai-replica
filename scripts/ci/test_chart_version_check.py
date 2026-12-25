@@ -214,6 +214,12 @@ CI_VARS_TO_SCRUB = (
     "CI_COMMIT_BRANCH",
     "CI_DEFAULT_BRANCH",
     "CI_COMMIT_BEFORE_SHA",
+    # The deepen script reads these: the commit decides which chain the
+    # loop deepens, and the two project paths decide which remote it
+    # fetches the release line from.
+    "CI_COMMIT_SHA",
+    "CI_PROJECT_PATH",
+    "CI_MERGE_REQUEST_PROJECT_PATH",
 )
 
 

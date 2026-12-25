@@ -58,8 +58,9 @@
 # Env: CHART_HISTORY_DEPTH (the pre-loop fetch bound; the fallback
 #      initial measure), CHART_HISTORY_MAX_DEPTH (the budget; numeric),
 #      CI_* as the runner provides. Exit codes: 0 = both gates answered;
-#      1 = a gate failed or the budget ran out; other = the gate's own
-#      failure exit code, propagated.
+#      1 = a gate failed, the budget ran out, or a round brought
+#      nothing new; other = the gate's own failure exit code,
+#      propagated.
 
 set -u
 
@@ -80,12 +81,16 @@ budget_exhausted() {
 
 history_cannot_grow() {
   echo "the chart version gate could not read this change's commit range, and the deepening brought nothing new: the history cannot grow any more." >&2
-  echo "  The release line and this checkout's own chain were deepened, and the checkout gained no object: the bound the gate waits for does not lie on this change's line at all, and no depth of history puts it there — raising CHART_HISTORY_MAX_DEPTH cannot help for that cause." >&2
+  echo "  The release line and this checkout's own chain were deepened, and the checkout gained no object: the bound the gate waits for does not lie on this change's line at all, and no depth of history puts it there." >&2
+  echo "  Raising CHART_HISTORY_MAX_DEPTH cannot help for that cause: it can only widen a deepening the budget already clips." >&2
   echo "  Check the fetch the job could make: the release line is fetched as refs/remotes/origin/chart-target from the target project, and this checkout's own chain from the commit the pipeline names." >&2
 }
 
 history_objects() {
   # The objects the checkout HOLDS — the loose and the packed ones.
+  # -1 when the count cannot be read: the caller then compares nothing
+  # (a measurement it does not have is not a measurement), and the stop
+  # stays with the budget — the safe direction.
   # This is the loop's progress measure, and it is the right one: it
   # grows exactly when a fetch brought something the gate can now read,
   # and it never shrinks within a job. A chain's own first-parent count
@@ -95,9 +100,15 @@ history_objects() {
   # and the loop deepens two chains at once (the release line and this
   # checkout's own), so a count that stands still says nothing about the
   # other one.
-  git count-objects -v 2>/dev/null \
+  local counts objects
+  counts="$(git count-objects -v 2>/dev/null)" || counts=""
+  objects="$(printf '%s\n' "$counts" \
     | awk '$1 == "count:" { loose = $2 } $1 == "in-pack:" { packed = $2 }
-           END { print (loose + 0) + (packed + 0) }'
+           END { print (loose + 0) + (packed + 0) }')"
+  case "$objects" in
+    '' | *[!0-9]*) echo "-1" ;;
+    *) echo "$objects" ;;
+  esac
 }
 
 # The ref the job's fetch block puts the merge request's TARGET branch
@@ -212,7 +223,8 @@ while :; do
   # only the release line called it "no progress" and failed a green
   # pipeline.
   objects="$(history_objects)"
-  if [ -n "${previous_objects:-}" ] && [ "$objects" -le "$previous_objects" ]; then
+  if [ "$objects" -ge 0 ] && [ -n "${previous_objects:-}" ] \
+      && [ "$objects" -le "$previous_objects" ]; then
     history_cannot_grow
     exit 1
   fi

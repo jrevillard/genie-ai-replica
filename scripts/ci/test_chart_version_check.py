@@ -1426,6 +1426,18 @@ def test_fetch_failures_are_summarized_before_a_gate_verdict(tmp_path, bump, exp
     )
 
 
+def _flatten_shell(value):
+    """Every string inside a shell-block value (lists may nest)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            out.extend(_flatten_shell(item))
+        return out
+    return []
+
+
 def _job_shell_blocks(ci, name, seen=None):
     """Every shell string of a job, following `extends`."""
     seen = set() if seen is None else seen
@@ -1440,12 +1452,29 @@ def _job_shell_blocks(ci, name, seen=None):
     for parent in extends:
         blocks.extend(_job_shell_blocks(ci, parent, seen))
     for key in ("before_script", "script", "after_script"):
-        for entry in job.get(key) or []:
-            if isinstance(entry, str):
-                blocks.append(entry)
-            elif isinstance(entry, list):
-                blocks.extend(e for e in entry if isinstance(e, str))
+        blocks.extend(_flatten_shell(job.get(key)))
     return blocks
+
+
+def test_job_shell_blocks_follows_extends_and_flattens_nested_lists():
+    ci = {
+        "base": {"before_script": ["echo base"]},
+        "job": {
+            "extends": "base",
+            "script": [
+                ["echo nested", ["echo deeper"]],
+                "echo flat",
+            ],
+            "after_script": ["echo after"],
+        },
+    }
+    assert _job_shell_blocks(ci, "job") == [
+        "echo base",
+        "echo nested",
+        "echo deeper",
+        "echo flat",
+        "echo after",
+    ]
 
 
 def test_the_chart_lint_job_has_no_fetch_recipe_of_its_own():
@@ -2908,3 +2937,105 @@ def test_the_deepen_loop_fetches_branch_tips_with_doubling_steps(tmp_path):
         "--deepen=150 origin +refs/heads/*:refs/remotes/origin/*"
         not in invocations
     )
+    depth_after = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
+    assert depth_after <= 1000
+
+
+def test_the_deepen_loop_never_passes_the_history_budget_on_a_merge_request(tmp_path):
+    """#3198: CHART_HISTORY_MAX_DEPTH is the ABSOLUTE ceiling of the judged
+    chain. A loop round deepens both the target and the checkout, and both
+    can share HEAD's shallow boundary: each fetch must be capped to what is
+    LEFT of the budget."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(300):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
+    old = _git(source, "rev-parse", "HEAD~250")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
+        "CI_PROJECT_PATH": "group/project",
+        "CI_COMMIT_SHA": feature_tip,
+        "CHART_HISTORY_DEPTH": "2",
+        "CHART_HISTORY_MAX_DEPTH": "100",
+    })
+    assert proc.returncode == 1
+    depth_after = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
+    assert depth_after <= 100, f"the loop overshot the budget: {depth_after}"
+
+
+def test_the_deepen_loop_never_passes_the_history_budget_on_a_branch_pipeline(tmp_path):
+    """#3198: same ceiling contract on a branch pipeline, where one loop
+    round deepens the branch tips and the checkout in sequence."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(600):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
+    deep_base = _git(source, "rev-parse", "main~500")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         f"+{deep_base}:refs/remotes/origin/base")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    proc = _run_deepen_script(checkout, {
+        "CI_COMMIT_BRANCH": "feature",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": feature_tip,
+        "CHART_BASE_REF": "refs/remotes/origin/base",
+        "CHART_HISTORY_DEPTH": "2",
+        "CHART_HISTORY_MAX_DEPTH": "120",
+    })
+    assert proc.returncode == 1
+    depth_after = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
+    assert depth_after <= 120, f"the loop overshot the budget: {depth_after}"
+
+
+def test_chart_depth_knobs_with_leading_zeros_are_decimal(tmp_path):
+    """#3198: the depth knobs are validated as digit strings and read by
+    bash arithmetic; a leading zero must stay decimal instead of turning
+    into octal (or an arithmetic error for a digit like 8)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(300):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
+    old = _git(source, "rev-parse", "HEAD~250")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "001",
+        "CHART_HISTORY_MAX_DEPTH": "0080",
+    })
+    combined = proc.stdout + proc.stderr
+    assert "value too great for base" not in combined
+    assert proc.returncode == 1
+    depth_after = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
+    assert depth_after <= 80

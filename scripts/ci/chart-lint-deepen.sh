@@ -83,7 +83,10 @@ case "${CHART_HISTORY_DEPTH:-200}" in
     exit 1
     ;;
 esac
-initial_depth="${CHART_HISTORY_DEPTH:-200}"
+# decimal, never octal: `08` is a valid digit string for the case above but
+# not for bash arithmetic.
+max=$((10#$max))
+initial_depth=$((10#${CHART_HISTORY_DEPTH:-200}))
 
 measured_depth() {
   # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
@@ -93,7 +96,7 @@ measured_depth() {
   # repository: 205 first-parent at depth 200, 552 reachable) and spend
   # the bound before the loop starts.
   git rev-list --first-parent --count HEAD 2>/dev/null \
-    || echo "${CHART_HISTORY_DEPTH:-200}"
+    || echo "$initial_depth"
 }
 
 # --- The fetch plan: ONE owner for the job's fetches (#3198) -----------
@@ -154,6 +157,10 @@ fetch_target() {
     # that refuses both fetches falls back to origin (the fork) as the
     # old job did; when the fork has no branch of that name either, the
     # base stays absent, the failure is recorded, and the gate says so.
+    # That fallback is the known pre-existing gap tracked by #3186: when
+    # the fork DOES carry a branch of that name, the fallback succeeds
+    # silently and puts the fork's chain under the target ref (today's
+    # gate never reads that ref; !1751's does, and removes the fallback).
     # The TARGET project is the authority for the target branch, and
     # it comes FIRST when the pipeline runs in a fork: origin is the fork
     # there, and a branch of the same name in the fork is a DIFFERENT
@@ -239,18 +246,19 @@ fetch_failures_present() {
 }
 
 fetch_within_budget() {
-  # One initial fetch, capped to what is LEFT of CHART_HISTORY_MAX_DEPTH.
-  # `--deepen=N` ADDS N commits, it does not cap the total at N, and the
-  # initial fetches can share a shallow boundary (a merge request's
-  # target branch is an ancestor of HEAD), so fetching each chain with
-  # the full initial depth could overshoot the ceiling. Measure before
-  # each fetch and ask for no more than the remaining budget; a budget
-  # already spent skips the fetch.
+  # One fetch (initial phase OR loop round), capped to what is LEFT of
+  # CHART_HISTORY_MAX_DEPTH. `--deepen=N` ADDS N commits, it does not cap
+  # the total at N, and the fetches of one phase can share a shallow
+  # boundary (a merge request's target branch is an ancestor of HEAD;
+  # target and commit fetches both advance it), so fetching each chain
+  # with the full depth could overshoot the ceiling. Measure before each
+  # fetch and ask for no more than the remaining budget; no remaining
+  # budget (or a zero request) skips the fetch.
   local fetch_fn="$1"
   local requested="$2"
   local remaining
   remaining=$((max - $(measured_depth)))
-  if [ "$remaining" -le 0 ]; then
+  if [ "$remaining" -le 0 ] || [ "$requested" -le 0 ]; then
     return 0
   fi
   if [ "$requested" -gt "$remaining" ]; then
@@ -314,9 +322,11 @@ while :; do
   # wildcard_fetch_needed), and this checkout's own chain (the merge
   # result's second parent, or the pushed commit on a default-branch
   # pipeline). Deepening a chain the plan never fetched would move no
-  # history the gate reads.
-  fetch_target "--deepen=$step"
-  fetch_branch_tips "--deepen=$step"
-  fetch_commit "--deepen=$step"
+  # history the gate reads. Each fetch is capped to the remaining budget
+  # (fetch_within_budget): the fetches of a round can share HEAD's shallow
+  # boundary, and two full steps would overshoot CHART_HISTORY_MAX_DEPTH.
+  fetch_within_budget fetch_target "$step"
+  fetch_within_budget fetch_branch_tips "$step"
+  fetch_within_budget fetch_commit "$step"
   step=$((step * 2))
 done

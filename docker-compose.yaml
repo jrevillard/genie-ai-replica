@@ -1852,9 +1852,15 @@ services:
       - AGENT_VERDICT_POLICY=${AGENT_VERDICT_POLICY:-}
       # The answer's delta stream (token-level, like the ChatQNA relay):
       # the DEPLOYMENT's one streaming switch — the same variable the
-      # BFF's translation relay reads, so the two legs of the answer path
-      # (the agent's deltas and the BFF's relay) flip together. Default
-      # on; an explicit "0" takes the whole-text seam back on BOTH legs.
+      # BFF's translation relay reads. The two readers do NOT share a
+      # vocabulary: the BFF's parse is a whitelist (only "1"/"true" turn
+      # its per-unit relay on, and any other value turns it off), while
+      # this service's read is tolerant ("1"/"true" on, "0"/"false" off,
+      # anything else falls back to the default — on — with a warning).
+      # So the deployment's value must be "0" or "1": any other value
+      # leaves the agent's deltas streaming while the BFF's relay is off.
+      # Default on; an explicit "0" takes the whole-text seam back on
+      # BOTH legs.
       - STREAMING_TRANSLATION_ENABLED=${STREAMING_TRANSLATION_ENABLED:-1}
       # Optional two-tier prompt override (empty = the governed default).
       - AGENT_RUN_SYSTEM_PROMPT=${AGENT_RUN_SYSTEM_PROMPT:-}

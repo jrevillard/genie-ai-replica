@@ -19,59 +19,67 @@
  * joined to a NAME by `+` is a script's scratchpad, not a sentence, and a
  * page that carries one is a page whose text was never finished.
  *
- * The detector is deliberately narrow — it matches the SHAPE of the leak
- * (a quoted literal joined to an uppercase constant), not the word "plus",
- * so a page documenting a concatenation, a shell pipeline or a JavaScript
- * expression is not caught by it. The self-test below proves the detector
- * fires on the artifact it exists for and stays quiet on the shapes that
- * look like it.
+ * The detector matches the SHAPE of the leak — a quoted literal joined to
+ * an uppercase constant by `+`, in either order — and it reads RUNNING
+ * PROSE only: a fenced code block is code, and a page that legitimately
+ * shows a concatenation shows it there. The self-test below proves the
+ * detector fires on the artifact it exists for and stays quiet on the
+ * shapes that look like it.
+ *
+ * The scan is not vacuous: it enumerates the TRACKED files of each tree
+ * (the pipeline's own checkout) and fails when a tree yields no prose at
+ * all — a renamed tree or a typo in TREES must not turn the guard off
+ * with a green pipeline.
  */
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
+const { trackedFiles } = require('../validators/tracked-files');
 
-const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+const REPO = path.join(__dirname, '..', '..', '..');
 
 // The prose trees a scripted edit touches: the published site and the
-// repository's own documents (the rule files and the deployment guides
-// are read by operators and agents alike).
-const TREES = ['site/content', 'docs', '.claude/rules'];
+// repository's own documents (the rule files and the deployment guides are
+// read by operators and agents alike). The marp diagram sources count —
+// they are prose that ships as a deck.
+const TREES = [path.join(REPO, 'site/content'), path.join(REPO, 'docs'), path.join(REPO, '.claude/rules')];
 
-// The leak: a quoted literal joined to an uppercase constant. The constant
-// is uppercase on purpose — a leaked sentence constant is named like a
-// constant, while a prose example that joins two strings joins two
-// ordinary words.
+// The prose file kinds the gate reads. A LICENSE.txt under a deck's assets
+// is not prose and is not read.
+const PROSE = /\.(md|mmd)$/;
+
+// The leak: a quoted literal joined to an uppercase constant by `+`, joined
+// to another quoted literal. The constant is uppercase on purpose — a
+// leaked sentence constant is named like a constant, while a prose example
+// that joins two ordinary strings joins two ordinary words.
+//
+// The shape is TWO-SIDED on purpose: the constant sits BETWEEN two quoted
+// literals, which is what a script's substitution leaves behind. Widening
+// it to a one-sided join (a constant followed by a plus and a quote) was
+// tried and matches real pages — `PLACEHOLDER+"` and `'<p>' + String` are
+// prose, not leaks — so the gate keeps the shape it can distinguish.
 const LEAKED_CONCAT = /["']\s*\+\s+[A-Z][A-Z0-9_]*\s*\+\s*["']/;
+
+// A fenced code block is CODE, not prose.
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 
 // The f-string form (`f"... {RULE} ..."`) is deliberately NOT detected: a
 // page that documents a Python example may legitimately show one, so the
 // shape carries no signal. The concatenation shape does: a prose sentence
-// never joins two quoted literals with a plus sign.
-
-const MARKDOWN = /\.md$/;
-
-function walk(dir, out = []) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === 'ENOENT') return out;
-    throw error;
-  }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, out);
-    else if (MARKDOWN.test(entry.name)) out.push(full);
-  }
-  return out;
-}
+// never joins a quoted literal to a name with a plus sign.
 
 function findLeaks(text) {
   const lines = text.split('\n');
   const found = [];
+  let inFence = false;
   lines.forEach((line, index) => {
+    if (FENCE.test(line)) {
+      inFence = !inFence;
+      return;
+    }
+    if (inFence) return;
     if (LEAKED_CONCAT.test(line)) {
       found.push({ line: index + 1, text: line.trim() });
     }
@@ -89,12 +97,33 @@ describe('the prose carries no unsubstituted script placeholder', () => {
     expect(findLeaks('a sentence about the plus sign and the word or')).toHaveLength(0);
   });
 
+  it('stays quiet on a code example', () => {
+    // A page that legitimately shows a concatenation shows it in a fenced
+    // code block — code, not prose.
+    const page = [
+      'The URL is built by the script:',
+      '',
+      '```js',
+      'const url = "https://" + HOST + "/path";',
+      '```',
+      '',
+      'That is the whole contract.'
+    ].join('\n');
+    expect(findLeaks(page)).toHaveLength(0);
+  });
+
   it('finds no leak in the prose trees', () => {
     const offenders = [];
     for (const tree of TREES) {
-      for (const file of walk(path.join(REPO_ROOT, tree))) {
-        for (const leak of findLeaks(fs.readFileSync(file, 'utf8'))) {
-          offenders.push(`${path.relative(REPO_ROOT, file)}:${leak.line}: ${leak.text}`);
+      const relative = path.relative(REPO, tree);
+      const files = trackedFiles(relative).filter((file) => PROSE.test(file));
+      // The anti-vacuity floor: an empty tree means the guard read NOTHING,
+      // which is a green pipeline that checks nothing.
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        const text = fs.readFileSync(path.join(REPO, file), 'utf8');
+        for (const leak of findLeaks(text)) {
+          offenders.push(`${file}:${leak.line}: ${leak.text}`);
         }
       }
     }

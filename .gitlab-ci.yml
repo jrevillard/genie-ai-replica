@@ -8181,6 +8181,9 @@ config:validate:
         - api-gateway-solution/new-config/reports/jest-kong-config.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      # GitLab caps `rules:changes` at 50 patterns per job; this list is
+      # close to the ceiling, so a new gate's trigger may have to REPLACE a
+      # broader one rather than add to it.
       changes:
         - "env"
         - "env.*"

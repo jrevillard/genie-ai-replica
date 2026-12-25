@@ -35,11 +35,12 @@ huggingface-hub==0.30.2
 opentelemetry-api==1.45.2
 opentelemetry-exporter-otlp==1.45.2
 opentelemetry-sdk==1.45.2
-# Pillow: CVE pin (the 2026-12-24 wave, #3166). 11.3.0 carried 61 of the
-# census's Pillow advisories (121 identifier strings; the ImageMath
-# integer-division crash, the heap overflows in the image loaders, the DoS
-# in the font and text decoders): 13.0.0 closes 60 of the 61, and the last
-# one (GHSA-rr9w-vmjp-9cg9) is open on every 13.x with no released fix.
+# Pillow: CVE pin (the 2026-12-24 wave, #3166). The census's 61 Pillow
+# advisories (121 identifier strings; the ImageMath integer-division
+# crash, the heap overflows in the image loaders, the DoS in the font and
+# text decoders): 60 of them sit on 11.3.0 and the move closes those 60;
+# the 61st (GHSA-rr9w-vmjp-9cg9, the advisory that targets 13.0.0 itself)
+# is open on every 13.x with no released fix.
 # 13.0.0 is the version the dataprep lock already ships (same numpy 1.26.4
 # base; Pillow 13 requires Python >= 3.11, the floor these locks resolve
 # at).

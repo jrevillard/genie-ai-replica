@@ -1005,17 +1005,25 @@ def test_a_pushed_batch_that_spends_one_number_twice_fails(tmp_path):
     )
 
 
-def test_a_push_that_sets_the_version_back_to_a_spent_number_fails(tmp_path):
-    """#3151: the release line already spent 0.2.2 (and moved on to
-    0.2.3). A push that sets the version back to 0.2.2 — a long-lived
-    branch whose own numbering collides with the line's — lands a
-    second tree under a number the line already named."""
-    repo = tmp_path / "push-downgrade"
+def test_a_pushed_batch_that_spends_one_number_twice_apart_fails(tmp_path):
+    """Two states of the SAME push that share a number need not be
+    adjacent: the first commit takes 0.2.2, the second moves the
+    version on to 0.2.3, and the third takes 0.2.2 again over a
+    different chart content. The number names two trees of the chart,
+    and both land on the branch — the comparison is over every pair of
+    the batch's states, not only the neighbouring ones."""
+    repo = tmp_path / "push-batch-twice-apart"
     repo.mkdir()
-    before = _release_line_push_repo(repo, "main")
+    _init_repo(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the first bump")
+    _commit_step(repo, CHART_BUMP, 2, 1, "the second bump")
+    _commit_step(repo, CHART_BUMP, 1, 2, "the third bump, back to 0.2.2")
     code, first, _ = _run_env(repo, _push_env(before))
-    assert code == 1
-    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+    assert code == 1, first
+    assert first.startswith(
+        "FAIL: two states of this change carry the chart's version '0.2.2'"
+    )
 
 
 def test_a_merge_request_whose_sibling_branch_bumped_is_not_a_collision(tmp_path):
@@ -1429,9 +1437,9 @@ def test_a_push_to_a_feature_branch_is_not_judged_against_its_own_line(tmp_path)
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
-def _shallow_release_line_push(tmp_path, name, landed_version, depth=2):
+def _shallow_release_line_push(tmp_path, name, landed_version):
     """A release line's push in a SHALLOW checkout: the same line the
-    complete helper builds, cut at `depth` commits. The states below the
+    complete helper builds, cut at two commits. The states below the
     cut were not read — and the gate cannot see a number those states
     spent. Returns (before, checkout): the pre-push tip (the pushed
     range's bound) and the checkout to run the gate in."""
@@ -1442,7 +1450,7 @@ def _shallow_release_line_push(tmp_path, name, landed_version, depth=2):
         tmp_path,
         f"{name}-checkout",
         source,
-        [("+refs/heads/main:refs/remotes/origin/main", depth)],
+        [("+refs/heads/main:refs/remotes/origin/main", 2)],
         detach="refs/remotes/origin/main",
     )
     return before, checkout

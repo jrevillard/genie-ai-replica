@@ -92,20 +92,16 @@ jest.mock('../../middlewares/fileUpload', () => ({
 jest.mock('archiver', () => jest.fn(() => ({ pipe: jest.fn(), file: jest.fn(), finalize: jest.fn() })));
 
 // Mock fs so the controller's _getFileAndPath can succeed
-jest.mock('fs', () => ({
-  existsSync: jest.fn(() => true),
-  mkdirSync: jest.fn(),
-  // The real fs carries ReadStream; `destroy` (compression's response-close
-  // path, reached since compression 1.8.2) does `stream instanceof
-  // fs.ReadStream`, and a mock without the class throws "Right-hand side of
-  // 'instanceof' is not an object". The class is never instantiated here —
-  // a response is not an fs read stream — so the mock stays faithful.
-  ReadStream: class ReadStream {},
-  promises: {
-    access: jest.fn(),
-    readFile: jest.fn()
-  }
-}));
+jest.mock('fs', () =>
+  require('../helpers/fsMock')({
+    existsSync: jest.fn(() => true),
+    mkdirSync: jest.fn(),
+    promises: {
+      access: jest.fn(),
+      readFile: jest.fn()
+    }
+  })
+);
 
 const path = require('path');
 const fs = require('fs').promises;

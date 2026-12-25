@@ -26,10 +26,10 @@
  * detector fires on the artifact it exists for and stays quiet on the
  * shapes that look like it.
  *
- * The scan is not vacuous: it enumerates the TRACKED files of each tree
- * (the pipeline's own checkout) and fails when a tree yields no prose at
- * all — a renamed tree or a typo in TREES must not turn the guard off
- * with a green pipeline.
+ * The scan is not vacuous: it enumerates the TRACKED files of each surface
+ * (the pipeline's own checkout) and fails when a surface yields nothing at
+ * all — a renamed tree, a typo in the list or a checkout without it must
+ * not turn the guard off with a green pipeline.
  */
 
 'use strict';
@@ -45,6 +45,11 @@ const REPO = path.join(__dirname, '..', '..', '..');
 // read by operators and agents alike). The marp diagram sources count —
 // they are prose that ships as a deck.
 const TREES = [path.join(REPO, 'site/content'), path.join(REPO, 'docs'), path.join(REPO, '.claude/rules')];
+
+// The single-file prose surfaces at the repository root: the deployment
+// template and the changelog are edited by the same scripted edits, and a
+// leak in either reaches an operator as surely as one in a page.
+const FILES = [path.join(REPO, 'env'), path.join(REPO, 'CHANGELOG.md')];
 
 // The prose file kinds the gate reads. A LICENSE.txt under a deck's assets
 // is not prose and is not read.
@@ -114,13 +119,21 @@ describe('the prose carries no unsubstituted script placeholder', () => {
 
   it('finds no leak in the prose trees', () => {
     const offenders = [];
-    for (const tree of TREES) {
-      const relative = path.relative(REPO, tree);
-      const files = trackedFiles(relative).filter((file) => PROSE.test(file));
-      // The anti-vacuity floor: an empty tree means the guard read NOTHING,
-      // which is a green pipeline that checks nothing.
-      expect(files.length).toBeGreaterThan(0);
-      for (const file of files) {
+    const scans = [
+      // A tree: every tracked prose file under it.
+      ...TREES.map((tree) => ({
+        files: trackedFiles(path.relative(REPO, tree)).filter((file) => PROSE.test(file))
+      })),
+      // A single file: the tracked file at exactly that path.
+      ...FILES.map((file) => ({
+        files: trackedFiles().filter((tracked) => tracked === path.relative(REPO, file))
+      }))
+    ];
+    for (const scan of scans) {
+      // The anti-vacuity floor: an empty surface means the guard read
+      // NOTHING, which is a green pipeline that checks nothing.
+      expect(scan.files.length).toBeGreaterThan(0);
+      for (const file of scan.files) {
         const text = fs.readFileSync(path.join(REPO, file), 'utf8');
         for (const leak of findLeaks(text)) {
           offenders.push(`${file}:${leak.line}: ${leak.text}`);

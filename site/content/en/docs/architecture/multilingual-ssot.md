@@ -202,7 +202,7 @@ model:
     template. ChatQnA falls back to the OPEA proxy only when
     `VLLM_TRANSLATION_ENDPOINT` is unset **and** `TRANSLATION_SERVICE_*`
     points at the microservice.
-- **The backend BFF** (`gpu-translate-backend.js`) targets the same vLLM
+- **The backend BFF** (`components/gov-chat-backend/src/adapters/vllm/translation.js`) targets the same vLLM
   in-cluster, and `VLLM_TRANSLATION_ENDPOINT` on a remote-GPU deployment.
 - **The supported-language registry** (`language-registry.json`) is a
   **single file**:
@@ -240,7 +240,17 @@ for the backend selection matrix.
 The LLM answers in English; translation back to the user's language happens
 in one of two places, outside the RAG graph:
 
-- **Non-streaming (chatqna).** `_finalize_llm_response` translates the final
+- **Non-streaming (agentic — the default answering path).** The backend
+  translates the WHOLE answer after the run, through the agentic translation
+  leg. The target language comes from the request, and a language the
+  registry does not cover is refused UP FRONT: the request is answered
+  `400 UNSUPPORTED_LANGUAGE` before any answer exists. The answer's metadata
+  carries `answer_translation_status` (the leg's V05 outcome) beside
+  `translation_status` — `ok` when a translation was delivered, `failed` when
+  one broke. The leg is GPU-only: with no GPU translation API configured it
+  is skipped (`gpu_not_configured`) and the answer stays in English.
+- **Non-streaming (legacy chatqna lane).** `_finalize_llm_response`
+  translates the final
   English answer to the resolved language, in fixed-size chunks (~2000
   chars); the translation model's window caps the *output* budget, and an
   over-long chunk fails the request with HTTP 422 rather than degrading.

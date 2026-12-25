@@ -6,7 +6,7 @@ section: "mobile"
 mode: reference
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-09-18
+last_reviewed: 2026-12-24
 ---
 
 ## Overview

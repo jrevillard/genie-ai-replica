@@ -185,13 +185,13 @@ Everything else requires a valid Keycloak JWT.
 | `RATE_LIMITED`         | 429    | Emitted by Kong, **not** the backend (Kong enforces 1000/min per consumer on express-api and returns plain text `API rate limit exceeded`, not the standard JSON envelope). **Compose / Swarm only** — the Kubernetes edge (Envoy Gateway) configures no rate limit, so this code never appears there |
 | `CHATQNA_STREAM_ERROR` | 200 / 502 | Upstream ChatQnA streaming error (ArangoDB / ChatQnA / Keycloak upstream errors propagate through this code). The SSE headers are sent before the upstream call, so the reachable shape is an HTTP 200 whose stream ends with the error frame (`type: error`, `code: CHATQNA_STREAM_ERROR`); the 502 body is the guard for a reordered header write |
 | `INTERNAL`             | 500    | Unhandled exception                                                                                                                                                        |
-| `TOKEN_INVALID`        | 401    | `keycloak-auth-middleware.js:79,157`                                                                                                                                       |
-| `TOKEN_EXPIRED`        | 401    | `keycloak-auth-middleware.js:150`                                                                                                                                          |
-| `PROVISIONING_FAILED`  | 500    | `keycloak-auth-middleware.js:106`                                                                                                                                          |
-| `INTERNAL_ERROR`       | 500    | `keycloak-auth-middleware.js:165`                                                                                                                                          |
+| `TOKEN_INVALID`        | 401    | `src/host/http/middleware/keycloak-auth-middleware.js:113,234`                                                                                                                                       |
+| `TOKEN_EXPIRED`        | 401    | `src/host/http/middleware/keycloak-auth-middleware.js:227`                                                                                                                                          |
+| `PROVISIONING_FAILED`  | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:142`                                                                                                                                          |
+| `INTERNAL_ERROR`       | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:242`                                                                                                                                          |
 | `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:423`                                                                                                                                                      |
 | `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:847` (generic upstream stream failure)                                                                                                                    |
-| `CITY_NOT_FOUND`       | 503    | `services/weather-service.js:199` (no city within lookup radius)                                                                                                           |
+| `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
 | `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:840` (ChatQnA timeout / aborted)                                                                                                                          |
 | `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275`), 404 fallback (`src/host/main.js:578`)                                                                                                     |
 
@@ -381,22 +381,34 @@ because the two paths translate in different places:
 - **Streaming** (`POST /api/queries/stream`) — the backend translates the
   answer. No target named means no translation: the answer arrives as the
   model wrote it, and the `done` frame carries `translationFailed: false`.
-- **Non-streaming** (`POST /api/queries`) — the chatqna service translates
-  the answer. It detects the language of the conversation, and when the
-  detected code is one the language map covers — and is not English — the
-  answer is translated into it and the metadata carries
-  `translation_status: "ok"`. When the detection fails, or names a code the
-  map does not cover, the answer stays in English and the status key is
-  absent.
+- **Non-streaming** (`POST /api/queries`) — on the default path (the
+  agentic one) the backend translates the WHOLE answer after the run,
+  through the agentic translation leg; on the legacy path (the agentic path
+  turned off) the chatqna service translates it server-side, detecting the
+  language of the conversation itself. The two lanes name the outcome
+  differently — see below.
 
-On the **non-streaming** path (`POST /api/queries`) the answer's metadata
-carries the outcome under `translation_status`: `ok` when the answer was
-translated, `refused` when the requested language was refused, `failed` when
-the translation broke. The key is **absent** when nothing was translated
-(the request named English, or named no language and nothing was detected
-that the deployment can answer in). `refused` and `failed` both leave the
-English answer in place, so a client has to be able to tell an untranslated
-answer from a translated one — the status is that signal.
+On the **agentic** lane — the default answering path — the target language
+comes from the request, and a language the language map does not carry is
+refused UP FRONT: the request is answered `400` with `UNSUPPORTED_LANGUAGE`
+before any answer exists, so no status key is written at all. When a
+translation was asked for, the answer's metadata carries two keys:
+`answer_translation_status` (the translation leg's own V05 outcome — the same
+fact the streaming lane carries on its `queryTranslationStatus`) and
+`translation_status`, which is `ok` when a translation was delivered and
+`failed` when one was attempted and broke. The backend never writes
+`refused` here: on this lane a language the map does not carry is a
+refusal of the REQUEST, not a status of the answer.
+
+On the **legacy** lane the chatqna service translates the answer, and its
+outcome rides `translation_status` alone: `ok` when the answer was
+translated, `refused` when the chatqna service refused the requested
+language, `failed` when the translation broke. The key is **absent** when
+nothing was translated (the request named English, or named no language and
+nothing was detected that the deployment can answer in). `refused` and
+`failed` both leave the English answer in place, so a client has to be able
+to tell an untranslated answer from a translated one — the status is that
+signal.
 
 The same metadata also carries `query_translation_status` — what the
 QUERY-translation step fed the embedder (`translated`,
@@ -574,7 +586,6 @@ pagination as `/api/queries` (default `limit=20`, max 100).
 | GET    | `/system-health`                | Admin | Deep system health probe (DB, OPEA, Redis, etc.)          |
 | GET    | `/database/stats`               | Admin | ArangoDB collection statistics                            |
 | GET    | `/logs`                         | Admin | Application log retrieval                                 |
-| POST   | `/logs/rollover`                | Admin | Trigger log rollover (legacy — see note below)            |
 | GET    | `/user-stats`                   | Admin | User statistics                                           |
 | GET    | `/security-metrics`             | Admin | Security event metrics                                    |
 | POST   | `/security-scan`                | Admin | Trigger security scan                                     |
@@ -601,13 +612,6 @@ collection as a single JSON file. The `/api/database/backup` and
 JSON/JSONL to `BACKUP_DIR` with metadata. Use the admin-prefixed paths in
 client code (they require an admin role; `/api/database/*` is
 authenticated-only).
-
-**Log rollover note:** `POST /api/admin/logs/rollover` returns `200` for
-browser callers and `410 Gone` for cron UAs (`cron`, `curl`, `wget`,
-`httpie`, `python-requests`, `python-urllib`, `go-http-client` — see
-`admin-routes.js:200-217`). The endpoint is a no-op: logs are written
-directly to VictoriaLogs and there is nothing to rotate. It remains for
-backward-compat with older scripts.
 
 ### 7. Service category routes (`/api/service-categories`)
 
@@ -854,7 +858,7 @@ stable; renaming a field is a breaking change.
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `chunk`       | `content: string`                                                                                                                                                                                                                                                                                                                                    | One streaming chunk (an English text unit by default)                                                                                                                                                                                                                        |
 | `metadata`    | `queryId: string`, `responseTime: number`, `source_documents?: array`, `confidence_score?: number \| null`, `is_grounded?: boolean`, `retrieval_confidence_score?: number \| null`, `self_confidence?: number \| null`, `abstained?: boolean`, `abstention_reason?: string \| null`, `filter_labels?: string[] \| null`, `query_translation_status?: string`, `grounding_status?: string`, `insufficient_evidence?: {required: boolean, reasons: string[]}` | Captured from chatqna's in-stream metadata, forwarded to client (no separate backend retrieval). On the AGENTIC lane the verdict fields ride additively — see the metadata fields below                                                                                      |
-| `translation` | `content: string`                                                                                                                                                                                                                                                                                                                                    | Emitted by `/api/queries/stream` on the post-stream translation path (`STREAMING_TRANSLATION_ENABLED=0`, the English-then-flip path). The standalone `/api/translate` endpoints answer with JSON, not with stream events                                                     |
+| `translation` | `content: string`                                                                                                                                                                                                                                                                                                                                    | Emitted by `/api/queries/stream` on the post-stream translation path (`STREAMING_TRANSLATION_ENABLED=0`, the English-then-flip path). On the AGENTIC lane that path is the GPU-only leg: with no GPU translation API configured the leg is skipped (`gpu_not_configured`) and NO `translation` frame is emitted at all — the `done` frame still reports `translationFailed: false`. The standalone `/api/translate` endpoints answer with JSON, not with stream events                                                     |
 | `chunk`       | `content: string` (translated)                                                                                                                                                                                                                                                                                                                       | Emitted by streaming-translation path — see below                                                                                                                                                                                                                            |
 | `error`       | `message: string`, `code: string`                                                                                                                                                                                                                                                                                                                    | Closes the stream after emission                                                                                                                                                                                                                                             |
 | `done`        | `queryId: string`, `translationFailed: boolean`, `queryTranslationStatus?: string`                                                                                                                                                                                                                                                                                                      | Always last; closes the stream. `translationFailed` is `true` when a translation was attempted and failed, and the client is showing the English original. A language the translation models do not cover is refused before the stream opens, so it never reaches this frame. On the agentic lane the frame also carries `queryTranslationStatus` — the answer-side V05 status (see the metadata fields below): the `metadata` event is written before the translation settles, so the done frame is that status's live carrier. Absent on the legacy lane |

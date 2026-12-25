@@ -204,9 +204,14 @@ const translationWanted = wantsTranslation(targetLanguage);
 On the **agentic** path (the default answering path since #3127 Phase 1)
 the per-unit relay adds a fourth condition: the translator must be
 GPU-backed (`services/agent-frame-writer.js`). Without one the units stay
-English and the finished answer is translated at the end instead — by the
-GPU-only agentic leg, which skips with its recorded reason
-(`gpu_not_configured`) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The
+English. The finished answer is then translated at the end instead — by the
+GPU-only agentic leg, which runs only when a GPU translation API is
+configured (a `GPU_NODE_HOST` or an explicit translation endpoint; the
+in-cluster worker alone is compose’s pass-through default, not a
+configuration) and otherwise skips with its recorded reason
+(`gpu_not_configured`). The common deployment — no translation API at all,
+so the translator resolved to the CPU model — has no GPU API either, and
+its answer stays in English end to end. The
 legacy path is not gated on a GPU-backed translator: it uses the
 request-resolved backend (the CPU model when `TRANSLATION_BACKEND=cpu` —
 which is what the chart derives when no translation endpoint is configured,
@@ -321,7 +326,7 @@ skipped once the streaming translation failed.
 |---------|-------|-----|
 | Spanish stream is **all-English** then flips at the end | `STREAMING_TRANSLATION_ENABLED=0`, or the request did not carry `context.language` | Confirm the env var. Confirm the frontend sets `context.language` from `currentLocale` (see [Frontend → Chat UX](/docs/frontend/chat-ux/)). |
 | Spanish stream is **half English, half Spanish** | Translator threw on one unit, fallback fired for the rest | Check `docker service logs genieai_backend --since 5m 2>&1 \| grep stream_translation_unit_failed`. Common causes: GPU node down, model not loaded, OOM in the GPU. |
-| The request is refused with `400 UNSUPPORTED_LANGUAGE` | The requested language is not one the translation models have | Nothing to fix on the backend: the answer would have been in a language the caller did not ask for. The covered languages are the keys of the shipped map (`components/gov-chat-backend/src/domain/translation/language-maps/<model>-map.js`). |
+| The request is refused with `400 UNSUPPORTED_LANGUAGE` | The requested language is not one the translation models have | Nothing to fix on the backend: the answer would have been in a language the caller did not ask for. The covered languages are the keys of the shipped map (the directory `components/gov-chat-backend/src/domain/translation/language-maps/` — one map per model: `gemma-3-map.js`, `nllb-200-map.js`, `translategemma-map.js`, all derived from `language-registry.json`). |
 | Spanish stream has collapsed spacing (`"Frase uno.Frase dos."`) | Boundary detector missing the whitespace separator | This is the bug the boundary detector was designed to prevent — open an MR with a repro and the debug logs (`grep STREAM-TRANSLATE`). |
 | Translation latency is higher than the English stream rate | Translator is CPU-bound and falling behind | Switch `TRANSLATION_BACKEND` to `gpu` (much faster for the model). See [Deployment → Remote GPU node](/docs/deploy/gpu/). |
 | Every unit emits a debug line in production | `LOG_LEVEL=debug` was set and not reverted | The default `LOG_LEVEL=info` suppresses the `[STREAM-TRANSLATE]` lines. Confirm via `docker exec genieai_backend sh -c 'echo $LOG_LEVEL'`. |

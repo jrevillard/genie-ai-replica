@@ -42,8 +42,8 @@
 
         <div v-for="(g, gi) in groups" :key="g.keeper" class="okf-dedup__group" :data-test-id="'okf-dedup-group-' + gi">
           <div class="okf-dedup__group-head">
-            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'" class="okf-dedup__pill">
-              <span class="okf-dedup__pill-text">{{
+            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'" class="ds-pill-contain">
+              <span class="ds-pill-truncate">{{
                 g.signal === 'exact'
                   ? translate('okf.editor.dedup.exact', 'Exact duplicate')
                   : translate('okf.editor.dedup.near', 'Near duplicate')
@@ -74,11 +74,13 @@
               :disabled="m.concept_id === g.keeper || skipped[gi]"
               :data-test-id="'okf-dedup-check-' + gi + '-' + m.concept_id"
             />
-            <strong v-if="m.concept_id === g.keeper">{{ m.title || m.concept_id }}</strong>
-            <span v-else>{{ m.title || m.concept_id }}</span>
+            <strong v-if="m.concept_id === g.keeper" class="okf-dedup__member-title">{{
+              m.title || m.concept_id
+            }}</strong>
+            <span v-else class="okf-dedup__member-title">{{ m.title || m.concept_id }}</span>
             <small class="okf-dedup__len">{{ m.body_len }}</small>
-            <DsPill v-if="m.concept_id === g.keeper" variant="success" class="okf-dedup__keeper-pill">
-              <span class="okf-dedup__keeper-pill-text">
+            <DsPill v-if="m.concept_id === g.keeper" variant="success" class="ds-pill-contain">
+              <span class="ds-pill-truncate">
                 {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
               </span>
             </DsPill>
@@ -282,18 +284,15 @@ export default {
      the group head. */
   flex-wrap: wrap;
 }
-.okf-dedup__pill {
-  /* #3176 — the chip is capped to the group head: its own label can be
-     wider than the panel (locale strings), so without the cap it left the
-     panel. The overflow is the load-bearing half — it zeroes the chip's
-     automatic minimum size, so the nowrap label can shrink and the chip
-     can fit; the max-width is the hard limit on top. */
-  max-width: 100%;
-  overflow: hidden;
-}
-.okf-dedup__pill-text {
-  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
-     and restated here because the truncation depends on it */
+.okf-dedup__member-title {
+  /* #3176 — the member title (free text, or an id when the title is
+     absent) truncates instead of pushing its row past the panel:
+     min-width: 0 zeroes the automatic minimum an unbreakable token would
+     demand. Its own class rather than an element selector so the rule
+     cannot reach the Keeper pill's root (a child component's root carries
+     this component's scope id) — no specificity collision with the
+     pill's containment rules. */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -320,41 +319,6 @@ export default {
      their own line when the member title cannot shrink further, instead of
      being pushed past the panel (the same class as the group head above). */
   flex-wrap: wrap;
-}
-.okf-dedup__member strong,
-.okf-dedup__member > span {
-  /* #3176 — the member title (free text, or an id when the title is
-     absent) truncates instead of pushing its row past the panel:
-     min-width: 0 zeroes the automatic minimum an unbreakable token would
-     demand. The `> span` arm also matches the Keeper pill's own root (a
-     child component's root carries this component's scope id) — benign,
-     and this rule OUTRANKS the pill's cap rule below on specificity, so
-     an edit to the pill rule touching these properties is silently
-     overridden here. The values agree today: `white-space: nowrap` is
-     what `.ds-pill` itself sets, `overflow: hidden` duplicates the cap
-     rule's own declaration (same value), and `min-width: 0` is redundant
-     on the pill (its overflow already zeroes the automatic minimum) —
-     but keep the two in step if either rule changes. */
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.okf-dedup__keeper-pill {
-  /* #3176 — the chip is capped to the member row: its own label is a
-     locale string, so without the cap it could leave the panel. The
-     overflow is the load-bearing half — it zeroes the chip's automatic
-     minimum size, so the nowrap label can shrink and the chip can fit;
-     the max-width is the hard limit on top. */
-  max-width: 100%;
-  overflow: hidden;
-}
-.okf-dedup__keeper-pill-text {
-  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
-     and restated here because the truncation depends on it */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .okf-dedup__len {
   color: var(--muted);

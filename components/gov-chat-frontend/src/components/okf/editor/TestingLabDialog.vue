@@ -716,45 +716,37 @@
             <div class="okf-headtest__probe-legs">
               <div class="okf-headtest__probe-leg">
                 <strong>{{ translate('okf.testingLab.probe.headLeg', 'Head verdict') }}</strong>
-                <DsPill
-                  v-if="probePanel.head && probePanel.head.claimed"
-                  variant="info"
-                  class="okf-headtest__probe-pill"
-                >
-                  <span class="okf-headtest__probe-pill-text">
+                <DsPill v-if="probePanel.head && probePanel.head.claimed" variant="info" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
                     {{ probePanel.head.claim || 'claim' }}
                     <template v-if="probePanel.head.score != null"> · {{ probePanel.head.score }}</template>
                   </span>
                 </DsPill>
-                <DsPill v-else variant="secondary" class="okf-headtest__probe-pill">
-                  <span class="okf-headtest__probe-pill-text">
+                <DsPill v-else variant="secondary" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
                     {{ translate('okf.testingLab.probe.headNotClaimed', 'does not claim') }}
                   </span>
                 </DsPill>
               </div>
               <div class="okf-headtest__probe-leg">
                 <strong>{{ translate('okf.testingLab.probe.corpusLeg', 'Corpus coverage') }}</strong>
-                <DsPill v-if="probePanel.verdict === 'answerable'" variant="success" class="okf-headtest__probe-pill">
-                  <span class="okf-headtest__probe-pill-text">
+                <DsPill v-if="probePanel.verdict === 'answerable'" variant="success" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
                     {{ translate('okf.testingLab.probe.answerable', 'answerable') }} · {{ probePanel.top_score }}
                   </span>
                 </DsPill>
-                <DsPill v-else-if="probePanel.verdict === 'weak'" variant="warning" class="okf-headtest__probe-pill">
-                  <span class="okf-headtest__probe-pill-text">
+                <DsPill v-else-if="probePanel.verdict === 'weak'" variant="warning" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
                     {{ translate('okf.testingLab.probe.weak', 'weak match') }} · {{ probePanel.top_score }}
                   </span>
                 </DsPill>
-                <DsPill
-                  v-else-if="probePanel.verdict === 'unanswerable'"
-                  variant="danger"
-                  class="okf-headtest__probe-pill"
-                >
-                  <span class="okf-headtest__probe-pill-text">
+                <DsPill v-else-if="probePanel.verdict === 'unanswerable'" variant="danger" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
                     {{ translate('okf.testingLab.probe.unanswerable', 'not in corpus') }} · {{ probePanel.top_score }}
                   </span>
                 </DsPill>
-                <DsPill v-else variant="secondary" class="okf-headtest__probe-pill">
-                  <span class="okf-headtest__probe-pill-text">
+                <DsPill v-else variant="secondary" class="ds-pill-contain">
+                  <span class="ds-pill-truncate">
                     {{ translate('okf.testingLab.probe.unknown', 'unknown') }}
                   </span>
                 </DsPill>
@@ -5027,22 +5019,6 @@ export default {
      container already wraps the two legs) instead of pushing the chip
      past the dialog. */
   flex-wrap: wrap;
-}
-.okf-headtest__probe-pill {
-  /* #3176 — the chip is capped to the leg: its own label can be wider
-     than the dialog (the claim chip is free text), so without the cap it
-     left the dialog. The overflow is the load-bearing half — it zeroes
-     the chip's automatic minimum size, so the nowrap label can shrink and
-     the chip can fit; the max-width is the hard limit on top. */
-  max-width: 100%;
-  overflow: hidden;
-}
-.okf-headtest__probe-pill-text {
-  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
-     and restated here because the truncation depends on it */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .okf-headtest__probe-reason {
   margin: var(--space-xs) 0;

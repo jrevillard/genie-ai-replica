@@ -26,8 +26,8 @@
   <section class="okf-access" :aria-label="translate('okf.editor.access.label', 'Repository access')">
     <header class="okf-access__head">
       <h4>{{ translate('okf.editor.access.title', 'Access Control') }}</h4>
-      <DsPill :variant="model.restricted ? 'danger' : 'success'" class="okf-access__pill">
-        <span class="okf-access__pill-text">{{
+      <DsPill :variant="model.restricted ? 'danger' : 'success'" class="ds-pill-contain">
+        <span class="ds-pill-truncate">{{
           model.restricted
             ? translate('okf.editor.access.restricted', 'Restricted')
             : translate('okf.editor.access.openForAll', 'Open for all users')
@@ -221,8 +221,8 @@
               <span class="okf-access__picker-username">{{ u.username }}</span>
               <span class="okf-access__picker-name">{{ u.name || '' }}</span>
               <span class="okf-access__picker-email">{{ u.email || '' }}</span>
-              <DsPill v-if="u.has_access" variant="success" class="okf-access__picker-pill">
-                <span class="okf-access__picker-pill-text">
+              <DsPill v-if="u.has_access" variant="success" class="ds-pill-contain">
+                <span class="ds-pill-truncate">
                   {{ translate('okf.editor.access.pickerHasAccess', 'has access') }}
                 </span>
               </DsPill>
@@ -593,22 +593,6 @@ export default {
      instead of pushing it past the panel. */
   flex-wrap: wrap;
 }
-.okf-access__pill {
-  /* #3176 — the chip is capped to the panel: its own label can be wider
-     than the panel at the rail's narrowest (locale strings), so without
-     the cap it left the panel. The overflow is the load-bearing half — it
-     zeroes the chip's automatic minimum size, so the nowrap label can
-     shrink and the chip can fit; the max-width is the hard limit on top. */
-  max-width: 100%;
-  overflow: hidden;
-}
-.okf-access__pill-text {
-  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
-     and restated here because the truncation depends on it */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .okf-access__head h4 {
   margin: 0;
   font-size: 13px;
@@ -710,22 +694,6 @@ export default {
      exceed the rail's 170px minimum, instead of being pushed past the
      panel (the same class as the panel head above). */
   flex-wrap: wrap;
-}
-.okf-access__picker-pill {
-  /* #3176 — the chip is capped to the picker row: its own label is a
-     locale string, so without the cap it could leave the panel. The
-     overflow is the load-bearing half — it zeroes the chip's automatic
-     minimum size, so the nowrap label can shrink and the chip can fit;
-     the max-width is the hard limit on top. */
-  max-width: 100%;
-  overflow: hidden;
-}
-.okf-access__picker-pill-text {
-  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
-     and restated here because the truncation depends on it */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .okf-access__picker-row--off .okf-access__picker-row {
   cursor: default;

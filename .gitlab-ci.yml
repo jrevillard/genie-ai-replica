@@ -8196,6 +8196,17 @@ config:validate:
         - "**/*copy)*"
         - "**/Copy of *"
         - ".gitignore"
+        # The credentials-ignore parity gate
+        # (tests/config-validator/__tests__/credentials-ignore-parity.test.js)
+        # reads the three ignore copies — the git rule and both
+        # .dockerignore files — and asserts they carry the same glob. A
+        # change on any of the three must run the gate in its OWN pipeline:
+        # an MR that edits only a .dockerignore would otherwise merge
+        # without the gate ever executing, and the operator's key file
+        # would reach the image's build context unchecked. The glob is
+        # tree-shaped: it covers the root .dockerignore and the one under
+        # components/ (the backend build context's).
+        - "**/.dockerignore"
         # The OPEA-free gate (tests/config-validator/__tests__/opea-free-gate.test.js)
         # scans the agent-path packages: an MR that introduces a `comps` import
         # or an OPEA build-time download in one of them must fail the gate in

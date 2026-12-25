@@ -44,10 +44,31 @@ const GLOB = '**/google-credentials*.json';
 const KEY_FILE = 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json';
 const TEMPLATE = 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example';
 
+// Each copy is read through its OWN literal path.join(ROOT, '...'): the
+// repo's own gate (tests/config-validator/__tests__/config-validation.test.js)
+// derives the files the gate reads from the suite's source by that exact
+// shape, and a read it cannot see is a read no CI trigger covers — the
+// hole this suite exists to close would reopen the moment the gate's
+// derivation lost sight of it.
 const FILES = [
-  { path: '.gitignore', label: 'the git rule', context: '' },
-  { path: 'components/.dockerignore', label: 'the backend build context', context: 'components/' },
-  { path: '.dockerignore', label: 'the root build contexts', context: '' }
+  {
+    path: '.gitignore',
+    label: 'the git rule',
+    context: '',
+    read: () => fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8')
+  },
+  {
+    path: 'components/.dockerignore',
+    label: 'the backend build context',
+    context: 'components/',
+    read: () => fs.readFileSync(path.join(ROOT, 'components/.dockerignore'), 'utf8')
+  },
+  {
+    path: '.dockerignore',
+    label: 'the root build contexts',
+    context: '',
+    read: () => fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8')
+  }
 ];
 
 // A rule is read against a CONTEXT: a .gitignore against the repository's
@@ -58,54 +79,52 @@ const FILES = [
 const relativeTo = (context, repoPath) =>
   context && repoPath.startsWith(context) ? repoPath.slice(context.length) : repoPath;
 
-const readGlobLines = (relativePath) =>
-  fs
-    .readFileSync(path.join(ROOT, relativePath), 'utf8')
+const readGlobLines = (file) =>
+  file
+    .read()
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#'));
 
 describe('the credentials exclusion', () => {
-  test.each(FILES)('$label carries the credentials glob', ({ path: relativePath }) => {
-    const lines = readGlobLines(relativePath);
+  test.each(FILES)('$label carries the credentials glob', (file) => {
+    const lines = readGlobLines(file);
 
     expect(lines).toContain(GLOB);
   });
 
-  test.each(FILES)('$label carries the glob exactly once', ({ path: relativePath }) => {
-    const lines = readGlobLines(relativePath);
+  test.each(FILES)('$label carries the glob exactly once', (file) => {
+    const lines = readGlobLines(file);
 
     expect(lines.filter((line) => line === GLOB)).toHaveLength(1);
   });
 
-  test.each(FILES)('$label has no other credentials exclusion', ({ path: relativePath }) => {
-    const credentialLines = readGlobLines(relativePath).filter((line) => line.includes('google-credentials'));
+  test.each(FILES)('$label has no other credentials exclusion', (file) => {
+    const credentialLines = readGlobLines(file).filter((line) => line.includes('google-credentials'));
 
     expect(credentialLines).toEqual([GLOB]);
   });
 
-  test.each(FILES)(
-    '$label excludes the key file and keeps the template stageable',
-    ({ path: relativePath, context }) => {
-      // The two paths the rule must separate. The matcher is a REAL one —
-      // `path.matchesGlob` (Node ≥ 22.5, which the CI node image floats past)
-      // — and the pattern is the one the FILE carries, so the pair is decided
-      // by the rule under test, not by a constant in this suite: a glob
-      // widened to `**/google-credentials*` swallows the tracked template,
-      // and a glob narrowed to `**/credentials*.json` stops covering the key
-      // file. Both turn these assertions red.
-      //
-      // The matcher is not gitignore or dockerignore semantics per se (no
-      // negation, no per-directory anchoring); for a `**/`-prefixed NAME glob
-      // the three surfaces agree — gitignore matches the name at any depth,
-      // Docker's `**/` is a suffix match — so the pair is decided the same
-      // way on all of them.
-      const glob = readGlobLines(relativePath).find((line) => line.includes('google-credentials'));
+  test.each(FILES)('$label excludes the key file and keeps the template stageable', (file) => {
+    const { context } = file;
+    // The two paths the rule must separate. The matcher is a REAL one —
+    // `path.matchesGlob` (Node ≥ 22.5, which the CI node image floats past)
+    // — and the pattern is the one the FILE carries, so the pair is decided
+    // by the rule under test, not by a constant in this suite: a glob
+    // widened to `**/google-credentials*` swallows the tracked template,
+    // and a glob narrowed to `**/credentials*.json` stops covering the key
+    // file. Both turn these assertions red.
+    //
+    // The matcher is not gitignore or dockerignore semantics per se (no
+    // negation, no per-directory anchoring); for a `**/`-prefixed NAME glob
+    // the three surfaces agree — gitignore matches the name at any depth,
+    // Docker's `**/` is a suffix match — so the pair is decided the same
+    // way on all of them.
+    const glob = readGlobLines(file).find((line) => line.includes('google-credentials'));
 
-      expect(path.matchesGlob(relativeTo(context, KEY_FILE), glob)).toBe(true);
-      expect(path.matchesGlob(relativeTo(context, TEMPLATE), glob)).toBe(false);
-    }
-  );
+    expect(path.matchesGlob(relativeTo(context, KEY_FILE), glob)).toBe(true);
+    expect(path.matchesGlob(relativeTo(context, TEMPLATE), glob)).toBe(false);
+  });
 
   test('the tracked template is where the copies expect it', () => {
     expect(fs.existsSync(path.join(ROOT, TEMPLATE))).toBe(true);

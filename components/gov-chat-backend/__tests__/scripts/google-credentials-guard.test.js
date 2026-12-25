@@ -24,7 +24,9 @@
  *      placeholder fields EXPLICITLY (see PLACEHOLDER_FIELDS), because a
  *      set derived from the marker would lose a field whose placeholder was
  *      reworded without its marker, and the guard would then stop seeing
- *      that field with nothing failing;
+ *      that field with nothing failing; the refusal must also NAME that
+ *      field, since the message is the operator's only hint about which
+ *      value to replace;
  *   2. the guard accepts a file whose fields are filled in.
  *
  * The non-placeholder values of the template are carried into the fixtures
@@ -155,7 +157,20 @@ describe('the Google credentials guard', () => {
           expect(carriesMarker(value)).toBe(false);
         }
       }
-      expect(() => createWithGoogle(writeCredentials(file))).toThrow(/placeholder/i);
+
+      // The refusal must name the offending field: the message is the
+      // operator's only hint about WHICH value to replace, and a message
+      // that dropped the field list would still match /placeholder/i and
+      // leave the suite green.
+      let thrown;
+      try {
+        createWithGoogle(writeCredentials(file));
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      expect(thrown.message).toMatch(/placeholder/i);
+      expect(thrown.message).toMatch(new RegExp(`\\b${field}\\b`));
     }
   });
 

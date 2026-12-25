@@ -2593,10 +2593,12 @@ export default {
         return interpolateFallback(key, fallback, named);
       }
       try {
-        // vue-i18n's legacy t() takes the locale as a STRING second argument;
-        // an object there is parsed as named params and the locale never
-        // reaches the translator, so `named` must be the third argument.
-        const translation = this.$i18n.t(key, this.currentLocale, named);
+        // vue-i18n v10+ dropped the legacy t(key, locale, ...) locale-string
+        // overloads, and a bare object second argument is parsed as named
+        // params in BOTH API modes — so the locale is never passed here.
+        // translate() targets the active locale: currentLocale is synced
+        // from $i18n.locale by the watcher below.
+        const translation = this.$i18n.t(key, named);
         // Return the interpolated fallback if the key is returned (no translation found)
         if (translation === key) {
           // console.warn(`[AdminDashboard] No translation for key: ${key}. Using fallback.`);

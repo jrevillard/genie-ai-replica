@@ -2406,20 +2406,23 @@ describe('AdminDashboard', () => {
       }
     });
 
-    it('interpolates the fallback and passes the locale as a string to t()', () => {
-      // vue-i18n's legacy t() takes the locale as a STRING second argument —
-      // an object there is parsed as named params, so the locale never reaches
-      // the translator and `{n}`-style placeholders render empty. And when the
-      // key is missing, the fallback stands in for the translation and must go
-      // through the same interpolation, not render literal braces.
+    it('interpolates the fallback and passes only the named params to t()', () => {
+      // vue-i18n v10+ dropped the legacy t(key, locale, ...) locale-string
+      // overloads, and in BOTH API modes a bare object second argument is
+      // parsed as named params. translate() targets the ACTIVE locale
+      // (currentLocale is synced from $i18n.locale by the watcher), so the
+      // explicit locale argument was redundant: pass only the named dict.
+      // And when the key is missing, the fallback stands in for the
+      // translation and must go through the same interpolation, not render
+      // literal braces.
       const calls = [];
       const wrapper = createAdminDashboardWrapper(
         {},
         {
           $i18n: {
             locale: 'en',
-            t: (key, locale, named) => {
-              calls.push([key, locale, named]);
+            t: (key, named) => {
+              calls.push([key, named]);
               return key;
             }
           }
@@ -2431,7 +2434,7 @@ describe('AdminDashboard', () => {
       // The template's own renders also pass through; assert OUR call's shape,
       // not the first one recorded.
       const mine = calls.find(([key]) => key === 'admin.queryInspector.pageInfo');
-      expect(mine).toEqual(['admin.queryInspector.pageInfo', 'en', { current: 2, total: 5 }]);
+      expect(mine).toEqual(['admin.queryInspector.pageInfo', { current: 2, total: 5 }]);
       // No named params: the fallback renders as-is (no interpolation pass).
       expect(wrapper.vm.translate('admin.queryInspector.search', 'Search')).toBe('Search');
     });

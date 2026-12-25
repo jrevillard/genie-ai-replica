@@ -51,9 +51,13 @@ const TREES = [path.join(REPO, 'site/content'), path.join(REPO, 'docs'), path.jo
 // leak in either reaches an operator as surely as one in a page.
 const FILES = [path.join(REPO, 'env'), path.join(REPO, 'CHANGELOG.md')];
 
-// The prose file kinds the gate reads. A LICENSE.txt under a deck's assets
-// is not prose and is not read.
-const PROSE = /\.(md|mmd)$/;
+// The prose file kinds the gate reads: Markdown, the marp diagram sources,
+// and the decks' SLIDE prose — the .txt files under a deck's `slides/`
+// directory, which build_deck.py reads and publishes as the deck (they are
+// the larger prose of the two surfaces: ~480 KB across seven files). A
+// LICENSE.txt under a deck's assets is not prose and is not read.
+const PROSE = /\.(md|mmd|txt)$/;
+const NOT_PROSE = /\/assets\//;
 
 // The leak: a quoted literal joined to an uppercase constant by `+`, joined
 // to another quoted literal. The constant is uppercase on purpose — a
@@ -73,7 +77,7 @@ const LEAKED_CONCAT = /["']\s*\+\s*[A-Z][A-Z0-9_]*\s*\+\s*["']/;
 
 // A fenced code block is CODE, not prose. The fence may be blockquoted
 // (`> ```js`) — this repository's pages use that shape heavily.
-const FENCE = /^\s{0,3}(>\s*)*(`{3,}|~{3,})/;
+const FENCE = /^\s{0,3}(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 
 // The f-string form (`f"... {RULE} ..."`) is deliberately NOT detected: a
 // page that documents a Python example may legitimately show one, so the
@@ -81,24 +85,47 @@ const FENCE = /^\s{0,3}(>\s*)*(`{3,}|~{3,})/;
 // never joins a quoted literal to an UPPERCASE name between two quoted
 // literals.
 
+// The lines a fenced block covers, per CommonMark's rules — a TOGGLE is not
+// enough, because CommonMark pairs fences by more than parity:
+//   - an OPENING fence may carry an info string (```bash);
+//   - a CLOSING fence may NOT, and it must use the same character with a
+//     length at least the opener's;
+//   - a fence line inside an open block that does not close it is CONTENT.
+// A toggle pairs on the wrong lines: with ``` / ```bash / ``` the middle
+// line is content, and pairing it as a closer hides the real prose that
+// follows. The pairing is derived here, and an unterminated block (the scan
+// ends inside one) makes the WHOLE file prose — a page whose markdown is
+// ambiguous must not hide a leak in its tail.
+function codeLines(lines) {
+  const inCode = new Set();
+  let open = null;
+  lines.forEach((line, index) => {
+    const match = FENCE.exec(line);
+    if (!match) {
+      if (open) inCode.add(index);
+      return;
+    }
+    const fence = match[1];
+    const rest = match[2];
+    if (!open) {
+      open = { char: fence[0], length: fence.length };
+      return;
+    }
+    // Inside a block: only a BARE fence of the same character, at least as
+    // long as the opener's, closes it. Anything else is content.
+    if (fence[0] === open.char && fence.length >= open.length && rest.trim() === '') {
+      open = null;
+      return;
+    }
+    inCode.add(index);
+  });
+  return { inCode, unterminated: open !== null };
+}
+
 function findLeaks(text) {
   const lines = text.split('\n');
   const found = [];
-  // The lines a fenced block covers. A file whose fence count is ODD ends
-  // inside a block — the remainder must not be skipped silently, so an
-  // unterminated fence disables the skipping for that file and the whole
-  // file is read as prose.
-  const inCode = new Set();
-  let open = false;
-  let unterminated = false;
-  lines.forEach((line, index) => {
-    if (FENCE.test(line)) {
-      open = !open;
-      return;
-    }
-    if (open) inCode.add(index);
-  });
-  unterminated = open;
+  const { inCode, unterminated } = codeLines(lines);
   lines.forEach((line, index) => {
     if (!unterminated && inCode.has(index)) return;
     if (LEAKED_CONCAT.test(line)) {
@@ -119,6 +146,29 @@ describe('the prose carries no unsubstituted script placeholder', () => {
     expect(findLeaks('the shell joins them with "a" + "b"')).toHaveLength(0);
     expect(findLeaks('`${AGENT_ARANGO_PASSWORD}` is the credential')).toHaveLength(0);
     expect(findLeaks('a sentence about the plus sign and the word or')).toHaveLength(0);
+  });
+
+  it('pairs the fences the way CommonMark does', () => {
+    // The shape that desynced a toggle: the middle fence carries an info
+    // string, so it is CONTENT — the block closes at the third fence and
+    // the prose after it is prose.
+    const page = [
+      '```',
+      '**X.Y — Description**',
+      '',
+      '```bash',
+      'npm ci',
+      '```',
+      '',
+      '**Expected**: the gate is green.'
+    ].join('\n');
+    expect(findLeaks(page)).toHaveLength(0);
+    // A leak planted on that prose line is caught — the toggle hid it.
+    const leaked = page.replace('**Expected**: the gate is green.', 'resolved (" + CPU_RULE + ").');
+    expect(findLeaks(leaked)).toHaveLength(1);
+    // A fence of another character does not close a backtick block.
+    const mixed = ['```', '~~~', 'resolved (" + CPU_RULE + ").', '```'].join('\n');
+    expect(findLeaks(mixed)).toHaveLength(0);
   });
 
   it('stays quiet on a code example', () => {
@@ -155,7 +205,7 @@ describe('the prose carries no unsubstituted script placeholder', () => {
     const scans = [
       // A tree: every tracked prose file under it.
       ...TREES.map((tree) => ({
-        files: trackedFiles(path.relative(REPO, tree)).filter((file) => PROSE.test(file))
+        files: trackedFiles(path.relative(REPO, tree)).filter((file) => PROSE.test(file) && !NOT_PROSE.test(file))
       })),
       // A single file: the tracked file at exactly that path.
       ...FILES.map((file) => ({

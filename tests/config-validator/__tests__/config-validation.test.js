@@ -5965,14 +5965,22 @@ const globToRegExp = (glob) => {
 };
 
 // A file read is covered when a trigger matches it exactly. A DIRECTORY
-// read — a scan root — is covered when a trigger names something inside
-// it: the gate reads files under that root, and the trigger reaches them.
+// read — a scan root — is covered only by a trigger that reaches the WHOLE
+// tree: a trigger naming ONE subdirectory of the root does not run the gate
+// for an edit to the rest of the root, so it cannot stand for it. (The
+// loose rule — "a trigger names something inside it" — let
+// `site/content/en/docs/deploy/**/*` satisfy the `site/content` read, so
+// dropping the broad trigger left 124 of 125 scanned files uncovered and
+// the gate green: the okf-server hexagon failure this test exists to
+// prevent.)
 const coveredByTrigger = (readPath, triggers) => {
   const abs = path.join(ROOT, readPath);
   const readIsDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory();
   return triggers.some((trigger) => {
     const re = globToRegExp(trigger);
     if (re.test(readPath)) return true;
-    return readIsDir && triggers.some((t) => t.startsWith(readPath + '/'));
+    // The sentinel stands for "any file under the root": a trigger that
+    // matches it reaches the whole tree.
+    return readIsDir && re.test(`${readPath}/__every_file__`);
   });
 };

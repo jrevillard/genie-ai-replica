@@ -989,7 +989,12 @@ services:
       # client-side). On the agentic path the per-unit translation needs a
       # GPU-backed translator, and the end-of-stream translation is GPU-only:
       # it is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
-      # Set 0 to disable the per-unit path.
+      # Set 0 to disable the per-unit path. The value must be "0" or "1": the
+      # BFF's parse is a WHITELIST (only 1/true turn its per-unit relay on)
+      # while the agent-service's read is TOLERANT (1/true on, 0/false off,
+      # anything else falls back to the default - on - with a warning), so any
+      # other value leaves the agent's deltas streaming while the BFF's relay
+      # is off.
       - STREAMING_TRANSLATION_ENABLED=${STREAMING_TRANSLATION_ENABLED:-1}
       # Agentic translation-leg allowances — REQUIRED on the
       # agentic path, read fail-closed by the BFF: a missing or unusable knob

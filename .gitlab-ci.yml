@@ -8181,9 +8181,9 @@ config:validate:
         - api-gateway-solution/new-config/reports/jest-kong-config.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      # GitLab caps `rules:changes` at 50 patterns per job; this list is
-      # close to the ceiling, so a new gate's trigger may have to REPLACE a
-      # broader one rather than add to it.
+      # GitLab caps `rules:changes` at 50 patterns per rules:changes
+      # SECTION; this section carries 42, so a new gate's trigger may have to
+      # REPLACE a broader one rather than add to it.
       changes:
         - "env"
         - "env.*"
@@ -8198,8 +8198,12 @@ config:validate:
         # vendor-conditioned ansible path must therefore trigger the stage
         # that renders it.
         - "env.strixhalo"
-        - "genie-ai-overlay/retriever/**/*"
-        - "genie-ai-overlay/chatqna/**/*"
+        # The retriever env-coverage check reads the WHOLE overlay tree
+        # (the retriever path's source dirs under it), so the trigger is the
+        # whole tree: the two narrow ones below covered two subtrees of a
+        # root the gate scans, and an edit to the rest of the overlay ran
+        # no coverage check at all.
+        - "genie-ai-overlay/**/*"
         - "deploy/ansible/**/*"
         - "tests/config-validator/**/*"
         # The route-knob parity gate (tests/config-validator/__tests__/

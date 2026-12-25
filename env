@@ -856,6 +856,10 @@ HUGGING_FACE_HUB_TOKEN=
 # end-of-stream translation is GPU-only: it is skipped (and the answer stays
 # in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The agent-service reads the same var as
 # its delta-stream switch, at config load (a restart takes the change there).
+# The value must be "0" or "1": the BFF's parse is a WHITELIST (only 1/true turn its
+# per-unit relay on) while the agent-service's read is TOLERANT (1/true on, 0/false
+# off, anything else falls back to the default - on - with a warning), so any other
+# value leaves the agent's deltas streaming while the BFF's relay is off.
 # STREAMING_TRANSLATION_ENABLED=1
 
 # Multi-turn vector-space blending (issue #833). Blends the query embedding

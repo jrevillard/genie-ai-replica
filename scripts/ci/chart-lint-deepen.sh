@@ -74,7 +74,7 @@ GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chart-version-check.py"
 # named base is authoritative.
 
 budget_exhausted() {
-  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history." >&2
+  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (measured at ${fetched_depth:-unknown} commits)." >&2
   echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
   echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
 }

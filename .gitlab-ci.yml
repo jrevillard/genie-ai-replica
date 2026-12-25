@@ -6040,8 +6040,19 @@ chart:lint:
     # the PRD-vs-main fork point sits 990 reachable commits (545
     # first-parent) behind the tip; #3006 ignores unrelated stale remote
     # branches, so the loop stops at the readable parent's fork point
-    # (counter 605). 2000 keeps headroom for the next rounds.
-    CHART_HISTORY_MAX_DEPTH: "2000"
+    # (counter 605).
+    #
+    # Raised from 2000 on 2026-12-25 (!1751): the knob now bounds the
+    # RELEASE LINE's own first-parent length, and the lines grow — the
+    # PRD line measured 1825 commits and gained 447 in 30 days, so it
+    # would have crossed 2000 within weeks and the budget stop would
+    # have fired on every pipeline touching it. 3000 covers the PRD line
+    # and main (1509, +217/30 days) for the next months; the knob costs
+    # nothing until a line actually reaches it (the loop stops when the
+    # gate can answer, not when the ceiling is reached). Raise it as the
+    # lines grow — the budget message names the line's measured length
+    # next to the ceiling.
+    CHART_HISTORY_MAX_DEPTH: "3000"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse

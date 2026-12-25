@@ -1072,6 +1072,42 @@ def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tm
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
+def test_a_fork_pipeline_does_not_read_the_forks_branch_as_the_release_line(
+    tmp_path,
+):
+    """In a fork pipeline 'origin' is the FORK, and its branch of the
+    same name is a DIFFERENT line from the merge request's target. The
+    gate must not compare the change with the fork's states: the verdict
+    it would answer is one it cannot justify — a change re-taking a
+    number the REAL target spent would go green, because the fork's line
+    never spent it. The line is simply not carried here: the gate asks
+    for more history and the job fetches the target project."""
+    repo = tmp_path / "fork-line"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.2\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the change")
+    # The fork's own main — the branch of the same name, NOT the target.
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "the-fork/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+    })
+    assert code == 3
+    assert output.startswith(
+        "OUT OF REACH: the release line is not carried by this checkout"
+    )
+
+
 def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     """The chart:lint job fetches the merge request's target branch as
     refs/remotes/origin/chart-target — in a fork pipeline the remote

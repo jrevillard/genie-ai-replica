@@ -742,6 +742,20 @@ def pushed_range_base():
     return None
 
 
+def in_target_project():
+    """Whether this pipeline runs in the merge request's TARGET project —
+    so 'origin' IS the target project's remote.
+
+    Unset on a local run, where there is no fork: the pipeline's own
+    project is the target's.
+    """
+    project = os.environ.get("CI_PROJECT_PATH") or ""
+    target_project = os.environ.get("CI_MERGE_REQUEST_PROJECT_PATH") or ""
+    if not target_project:
+        return True
+    return not project or target_project == project
+
+
 def target_branch_tip():
     """The merge request's TARGET branch tip, when this checkout carries
     it — the line the change is released on.
@@ -751,21 +765,30 @@ def target_branch_tip():
     its own name carries it too. None when the checkout holds neither:
     the gate then cannot compare the change's end state with the line's
     states, and says nothing about them.
+
+    The fallback (the branch under its own name) is the TARGET
+    project's only when this pipeline runs there. In a fork pipeline
+    'origin' is the fork, and its branch of the same name is a DIFFERENT
+    line: the gate would compare the change with the fork's states and
+    answer a verdict it cannot justify — a change re-taking a number
+    the real target spent would go green. There the line is simply not
+    carried: the gate answers "read more history" and the job fetches
+    the target project.
     """
     name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
-    candidates = []
-    if name:
-        candidates.append("refs/remotes/origin/chart-target")
-        candidates.append(f"origin/{name}")
-    for ref in candidates:
-        if ref_exists(ref):
-            return ref
+    if not name:
+        return None
+    if ref_exists("refs/remotes/origin/chart-target"):
+        return "refs/remotes/origin/chart-target"
+    if in_target_project() and ref_exists(f"origin/{name}"):
+        return f"origin/{name}"
     return None
 
 
 def release_chain(line):
-    """The release line's own chain, oldest first — the commits the line
-    holds, one per state. None when the chain cannot be read.
+    """The release line's own chain, NEWEST first — the commits the line
+    holds, one per state (git rev-list order). None when the chain
+    cannot be read.
 
     The chain is read on its own, apart from the versions its states
     carry: a checkout whose line is CUT is refused before the versions
@@ -823,9 +846,11 @@ def release_states(chain, chart):
 def watched_diff(first, second, chart):
     """(returncode, the watched paths whose content differs between two states).
 
-    The chart's own manifest is NOT content: it is the version itself, and
-    the rule "the watched paths, minus that one" lives here so the span's
-    judgment and the collision check cannot drift apart.
+    The chart's own manifest is NOT content: it is the version itself
+    (the umbrella's appVersion deliberately mirrors it), so a commit
+    that edits the manifest alone moves no release the overlay names.
+    The rule "the watched paths, minus that one" lives here so the
+    span's judgment and the collision check cannot drift apart.
     """
     rc, changed = git("diff", "--name-only", f"{first}..{second}", "--", *WATCHED)
     if rc != 0:

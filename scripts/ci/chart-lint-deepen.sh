@@ -17,8 +17,9 @@
 # chain; the other chains a round deepens are not part of the
 # measurement), together with the cause a raised knob cannot fix: a
 # bound that does not lie on this change's line at all, or a fetch that
-# failed (every fetch's outcome is recorded, and the stop names the
-# failed one).
+# failed (every fetch's outcome is recorded, warned on immediately and
+# summarized before every exit that can follow a fetch, and the budget
+# stop names the failed one).
 #
 # The depth counter is MEASURED fresh every round — never accumulated.
 # The first cut added BOTH of a round's deepens to the count, but on a
@@ -83,15 +84,6 @@ case "${CHART_HISTORY_DEPTH:-200}" in
     ;;
 esac
 initial_depth="${CHART_HISTORY_DEPTH:-200}"
-# CHART_HISTORY_MAX_DEPTH is the ABSOLUTE ceiling: the initial phase must
-# not fetch past it before the loop's budget check can run.
-if [ "$initial_depth" -gt "$max" ]; then
-  initial_depth="$max"
-fi
-initial_tips_depth="$step"
-if [ "$initial_tips_depth" -gt "$max" ]; then
-  initial_tips_depth="$max"
-fi
 
 measured_depth() {
   # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
@@ -121,9 +113,9 @@ measured_depth() {
 #     NAME because a fetch of a SHA walks that SHA's ancestry to the
 #     REPOSITORY ROOT and brings the root's blobs with it (the largest
 #     single blob is 33.5 MB; the bulk is history);
-#   * every branch tip at depth 50 initially (the wildcard step): the
-#     fork-point scan's candidates — the branch path only needs each
-#     candidate's fork point to resolve against the branch's own
+#   * every branch tip at the initial step (50, capped to the budget):
+#     the fork-point scan's candidates — the branch path only needs
+#     each candidate's fork point to resolve against the branch's own
 #     (deepened) chain, and 50 covers that window;
 #   * THIS checkout's own chain: the merge result is not one of
 #     refs/heads/*, so the fetches above do NOT un-graft it. This fetch
@@ -246,19 +238,34 @@ fetch_failures_present() {
     || [ -n "$commit_fetch_failure" ]
 }
 
+fetch_within_budget() {
+  # One initial fetch, capped to what is LEFT of CHART_HISTORY_MAX_DEPTH.
+  # `--deepen=N` ADDS N commits, it does not cap the total at N, and the
+  # initial fetches can share a shallow boundary (a merge request's
+  # target branch is an ancestor of HEAD), so fetching each chain with
+  # the full initial depth could overshoot the ceiling. Measure before
+  # each fetch and ask for no more than the remaining budget; a budget
+  # already spent skips the fetch.
+  local fetch_fn="$1"
+  local requested="$2"
+  local remaining
+  remaining=$((max - $(measured_depth)))
+  if [ "$remaining" -le 0 ]; then
+    return 0
+  fi
+  if [ "$requested" -gt "$remaining" ]; then
+    requested="$remaining"
+  fi
+  "$fetch_fn" "--deepen=$requested"
+}
+
 # The initial fetch phase: what the job's script used to fetch.
 # The base's presence comes from the UNION of these fetches, not from
 # any one of them: each covers a different window, and the gate's range
 # needs the base AND the ancestry it excludes.
-if [ "$initial_depth" -gt 0 ]; then
-  fetch_target "--deepen=$initial_depth"
-fi
-if [ "$initial_tips_depth" -gt 0 ]; then
-  fetch_branch_tips "--deepen=$initial_tips_depth"
-fi
-if [ "$initial_depth" -gt 0 ]; then
-  fetch_commit "--deepen=$initial_depth"
-fi
+fetch_within_budget fetch_target "$initial_depth"
+fetch_within_budget fetch_branch_tips "$step"
+fetch_within_budget fetch_commit "$initial_depth"
 
 while :; do
   # Two chart releases ship their own HelmRelease now: the umbrella and

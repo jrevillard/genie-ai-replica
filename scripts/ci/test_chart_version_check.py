@@ -1113,7 +1113,10 @@ def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
         "CI_COMMIT_BEFORE_SHA": pre_push_tip,
         "CI_COMMIT_SHA": _git(checkout, "rev-parse", "HEAD"),
         "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "200",
+        # Above the pre-loop depth so the initial fetch asks for the full
+        # CHART_HISTORY_DEPTH and the gate can answer at once (the script
+        # caps each initial fetch to the remaining budget, #3198).
+        "CHART_HISTORY_MAX_DEPTH": "400",
     }
     # The script's DECISION is what this test pins: no wildcard refspec
     # in any git invocation it makes. Asserting the fetched RESULT (the
@@ -1216,10 +1219,10 @@ def test_a_failed_target_fetch_is_named_at_the_budget_stop(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     _init_repo(source)
-    for index in range(3):
-        _commit_step(source, OTHER, 1, 0, f"step {index}")
+    for index in range(300):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
     tip = _git(source, "rev-parse", "HEAD")
-    old = _git(source, "rev-parse", "HEAD~2")
+    old = _git(source, "rev-parse", "HEAD~250")
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     _git(checkout, "init", "-q", "-b", "main")
@@ -1236,8 +1239,8 @@ def test_a_failed_target_fetch_is_named_at_the_budget_stop(tmp_path):
         "CI_SERVER_HOST": "127.0.0.1:1",
         "CI_JOB_TOKEN": "token-not-logged",
         "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "1",
-        "CHART_HISTORY_MAX_DEPTH": "1",
+        "CHART_HISTORY_DEPTH": "100",
+        "CHART_HISTORY_MAX_DEPTH": "100",
     })
     combined = proc.stdout + proc.stderr
     assert proc.returncode == 1
@@ -1254,9 +1257,9 @@ def test_a_failed_commit_fetch_is_named_at_the_budget_stop(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     _init_repo(source)
-    for index in range(3):
-        _commit_step(source, OTHER, 1, 0, f"step {index}")
-    old = _git(source, "rev-parse", "HEAD~2")
+    for index in range(300):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
+    old = _git(source, "rev-parse", "HEAD~250")
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     _git(checkout, "init", "-q", "-b", "main")
@@ -1268,8 +1271,8 @@ def test_a_failed_commit_fetch_is_named_at_the_budget_stop(tmp_path):
     proc = _run_deepen_script(checkout, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
         "CI_COMMIT_SHA": missing_sha,
-        "CHART_HISTORY_DEPTH": "1",
-        "CHART_HISTORY_MAX_DEPTH": "1",
+        "CHART_HISTORY_DEPTH": "100",
+        "CHART_HISTORY_MAX_DEPTH": "100",
     })
     combined = proc.stdout + proc.stderr
     assert proc.returncode == 1
@@ -1307,8 +1310,8 @@ def test_a_failed_branch_tips_fetch_is_named_at_the_budget_stop(tmp_path):
         "CI_COMMIT_BRANCH": "feature",
         "CI_DEFAULT_BRANCH": "main",
         "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "1",
-        "CHART_HISTORY_MAX_DEPTH": "1",
+        "CHART_HISTORY_DEPTH": "100",
+        "CHART_HISTORY_MAX_DEPTH": "100",
     })
     combined = proc.stdout + proc.stderr
     assert proc.returncode == 1
@@ -1316,6 +1319,109 @@ def test_a_failed_branch_tips_fetch_is_named_at_the_budget_stop(tmp_path):
     assert "the branch tips could not be fetched from origin" in combined
     assert (
         f"this checkout's commit {feature_tip} could not be fetched from origin"
+        in combined
+    )
+
+
+def test_the_initial_fetch_never_passes_the_history_budget(tmp_path):
+    """#3198: `--deepen=N` adds N commits, it does not cap the total at N,
+    and the initial fetches can share HEAD's shallow boundary. Each initial
+    fetch is measured against the remaining budget instead of each being
+    clamped independently to the full ceiling."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(300):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
+    old = _git(source, "rev-parse", "HEAD~250")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    env = {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
+        "CI_PROJECT_PATH": "group/project",
+        "CI_COMMIT_SHA": feature_tip,
+        "CHART_HISTORY_DEPTH": "100",
+        "CHART_HISTORY_MAX_DEPTH": "100",
+    }
+    env, log = _shim_git(tmp_path, env)
+    proc = _run_deepen_script(checkout, env)
+    assert proc.returncode == 1
+    invocations = log.read_text(encoding="utf-8")
+    target_fetch = (
+        "fetch --quiet --deepen=99 origin "
+        "+refs/heads/main:refs/remotes/origin/chart-target"
+    )
+    assert target_fetch in invocations
+    assert f"--deepen=100 origin {feature_tip}" not in invocations
+    depth_after = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
+    assert depth_after <= 100, f"initial fetch overshot the budget: {depth_after}"
+
+
+def test_a_zero_budget_skips_the_initial_fetches(tmp_path):
+    """#3198: a budget the checkout already reaches leaves no remaining
+    depth, so the initial phase must not fetch at all."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(3):
+        _commit_step(source, OTHER, 1, 0, f"step {index}")
+    old = _git(source, "rev-parse", "HEAD~2")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    env = {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "100",
+        "CHART_HISTORY_MAX_DEPTH": "0",
+    }
+    env, log = _shim_git(tmp_path, env)
+    proc = _run_deepen_script(checkout, env)
+    assert proc.returncode == 1
+    assert "fetch " not in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("bump,expected", [(True, 0), (False, 1)])
+def test_fetch_failures_are_summarized_before_a_gate_verdict(tmp_path, bump, expected):
+    """#3198: a failed fetch is not only reported at the budget stop. When
+    the gate still reaches a verdict (pass or fail), the fetch failure is
+    summarized before the script exits."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP if bump else CHART_NOBUMP, 1, 0, "change")
+    main_tip = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+    missing_sha = "0" * 40
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": main_tip,
+        "CI_COMMIT_SHA": missing_sha,
+        "CHART_HISTORY_DEPTH": "1",
+        "CHART_HISTORY_MAX_DEPTH": "100",
+    })
+    combined = proc.stdout + proc.stderr
+    assert proc.returncode == expected
+    assert "warning: a fetch FAILED during this run" in combined
+    assert (
+        f"this checkout's commit {missing_sha} could not be fetched from origin"
         in combined
     )
 
@@ -1333,10 +1439,12 @@ def _job_shell_blocks(ci, name, seen=None):
         extends = [extends]
     for parent in extends:
         blocks.extend(_job_shell_blocks(ci, parent, seen))
-    for key in ("before_script", "script"):
+    for key in ("before_script", "script", "after_script"):
         for entry in job.get(key) or []:
             if isinstance(entry, str):
                 blocks.append(entry)
+            elif isinstance(entry, list):
+                blocks.extend(e for e in entry if isinstance(e, str))
     return blocks
 
 
@@ -2735,7 +2843,7 @@ def test_the_deepen_loop_deepens_the_target_and_its_own_chain_in_rounds(tmp_path
         "CHART_HISTORY_DEPTH": "2",
         # Each round deepens both the target and the checkout; the target
         # fetch shares HEAD's shallow boundary and advances it too, so the
-        # second round (step=100) lands at ~300 commits.
+        # second round (step=100) reaches the fixture's full depth (~202).
         "CHART_HISTORY_MAX_DEPTH": "400",
     }
     script_env, log = _shim_git(tmp_path, script_env)
@@ -2751,3 +2859,52 @@ def test_the_deepen_loop_deepens_the_target_and_its_own_chain_in_rounds(tmp_path
     assert "+refs/heads/*:refs/remotes/origin/*" not in invocations
     depth_after = int(_git(checkout, "rev-list", "--first-parent", "--count", "HEAD"))
     assert depth_after >= depth_before + 150
+
+
+def test_the_deepen_loop_fetches_branch_tips_with_doubling_steps(tmp_path):
+    """#3198: a branch pipeline's loop keeps the branch-tips wildcard fetch
+    and doubles its step each round (50 -> 100 -> 200). The pattern is
+    asserted on the wildcard refspec itself, so neither dropping the loop's
+    wildcard fetch nor replacing the doubling with a fixed increment can
+    pass."""
+    source = tmp_path / "tips-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(600):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"filler {index}")
+    deep_base = _git(source, "rev-parse", "main~500")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+
+    checkout = tmp_path / "tips-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
+         f"+{deep_base}:refs/remotes/origin/base")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+
+    script_env = {
+        "CI_COMMIT_BRANCH": "feature",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": feature_tip,
+        "CHART_BASE_REF": "refs/remotes/origin/base",
+        "CHART_HISTORY_DEPTH": "50",
+        "CHART_HISTORY_MAX_DEPTH": "1000",
+    }
+    script_env, log = _shim_git(tmp_path, script_env)
+    proc = _run_deepen_script(checkout, script_env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    invocations = log.read_text(encoding="utf-8")
+    for depth in (50, 100, 200):
+        assert (
+            f"fetch --quiet --deepen={depth} origin "
+            "+refs/heads/*:refs/remotes/origin/*"
+        ) in invocations, f"the loop's wildcard fetch at step {depth} did not run"
+    assert (
+        "--deepen=150 origin +refs/heads/*:refs/remotes/origin/*"
+        not in invocations
+    )

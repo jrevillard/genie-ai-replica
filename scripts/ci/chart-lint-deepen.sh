@@ -131,16 +131,62 @@ measured_depth() {
 # Every fetch records its own outcome: a fetch that FAILED is a cause a
 # raised knob cannot mend (the history never arrives), so the budget
 # stop names the failed fetch instead of blaming the depth alone.
-target_fetch_failure=""
-wildcard_fetch_failure=""
-commit_fetch_failure=""
+# Every fetch records its own outcome in fetch_failure (keyed by chain):
+# a fetch that FAILED is warned on immediately and summarized before every
+# exit that can follow a fetch; at the budget stop it is named as a cause
+# a raised knob cannot mend (the history never arrives).
+declare -A fetch_failure=()
+
+target_fetch_needed() {
+  [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]
+}
+
+commit_fetch_needed() {
+  [ -n "${CI_COMMIT_SHA:-}" ]
+}
+
+clear_fetch_failure() {
+  fetch_failure["$1"]=""
+}
+
+fail_fetch() {
+  # $1 = chain key, $2 = what failed (never carries a URL with the token)
+  fetch_failure["$1"]="$2"
+  echo "warning: $2" >&2
+}
+
+report_fetch_failures() {
+  local chain
+  for chain in target tips commit; do
+    if [ -n "${fetch_failure[$chain]:-}" ]; then
+      echo "    - ${fetch_failure[$chain]}" >&2
+    fi
+  done
+}
+
+fetch_failures_present() {
+  local chain
+  for chain in target tips commit; do
+    if [ -n "${fetch_failure[$chain]:-}" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+warn_fetch_failures() {
+  # $1 = why the script is exiting; print the recorded failures, if any.
+  if fetch_failures_present; then
+    echo "warning: a fetch FAILED during this run ($1):" >&2
+    report_fetch_failures
+  fi
+}
 
 fetch_target() {
   local depth="$1"
   local target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-  [ -n "$target" ] || return 0
   local refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
-  target_fetch_failure=""
+  clear_fetch_failure target
   if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
     # The MR's TARGET project, which is a DIFFERENT project exactly when
     # the pipeline RUNS in the fork (a detached MR pipeline) — the one
@@ -179,12 +225,10 @@ fetch_target() {
       || git fetch --quiet "$depth" origin "$refspec"; then
       return 0
     fi
-    target_fetch_failure="the target branch ${target} could not be fetched from the target project ${CI_MERGE_REQUEST_PROJECT_PATH}"
-    echo "warning: could not fetch the target branch $target from the target project" >&2
+    fail_fetch target "the target branch ${target} could not be fetched from the target project ${CI_MERGE_REQUEST_PROJECT_PATH}"
   else
     if ! git fetch --quiet "$depth" origin "$refspec"; then
-      target_fetch_failure="the target branch ${target} could not be fetched from origin"
-      echo "warning: could not fetch the target branch $target from origin" >&2
+      fail_fetch target "the target branch ${target} could not be fetched from origin"
     fi
   fi
 }
@@ -209,56 +253,40 @@ wildcard_fetch_needed() {
 
 fetch_branch_tips() {
   local depth="$1"
-  wildcard_fetch_needed || return 0
-  wildcard_fetch_failure=""
+  clear_fetch_failure tips
   if ! git fetch --quiet "$depth" origin "+refs/heads/*:refs/remotes/origin/*"; then
-    wildcard_fetch_failure="the branch tips could not be fetched from origin"
-    echo "warning: could not fetch the branch tips from origin" >&2
+    fail_fetch tips "the branch tips could not be fetched from origin"
   fi
 }
 
 fetch_commit() {
   local depth="$1"
-  [ -n "${CI_COMMIT_SHA:-}" ] || return 0
-  commit_fetch_failure=""
+  clear_fetch_failure commit
   if ! git fetch --quiet "$depth" origin "$CI_COMMIT_SHA"; then
-    commit_fetch_failure="this checkout's commit ${CI_COMMIT_SHA} could not be fetched from origin"
-    echo "warning: could not fetch $CI_COMMIT_SHA from origin" >&2
+    fail_fetch commit "this checkout's commit ${CI_COMMIT_SHA} could not be fetched from origin"
   fi
-}
-
-report_fetch_failures() {
-  if [ -n "$target_fetch_failure" ]; then
-    echo "    - ${target_fetch_failure}" >&2
-  fi
-  if [ -n "$wildcard_fetch_failure" ]; then
-    echo "    - ${wildcard_fetch_failure}" >&2
-  fi
-  if [ -n "$commit_fetch_failure" ]; then
-    echo "    - ${commit_fetch_failure}" >&2
-  fi
-}
-
-fetch_failures_present() {
-  [ -n "$target_fetch_failure" ] \
-    || [ -n "$wildcard_fetch_failure" ] \
-    || [ -n "$commit_fetch_failure" ]
 }
 
 fetch_within_budget() {
-  # One fetch (initial phase OR loop round), capped to what is LEFT of
-  # CHART_HISTORY_MAX_DEPTH. `--deepen=N` ADDS N commits, it does not cap
-  # the total at N, and the fetches of one phase can share a shallow
+  # One fetch of a phase (initial OR loop round), capped to what is LEFT
+  # of CHART_HISTORY_MAX_DEPTH. `--deepen=N` ADDS N commits, it does not
+  # cap the total at N, and the fetches of one phase can share a shallow
   # boundary (a merge request's target branch is an ancestor of HEAD;
   # target and commit fetches both advance it), so fetching each chain
   # with the full depth could overshoot the ceiling. Measure before each
   # fetch and ask for no more than the remaining budget; no remaining
   # budget (or a zero request) skips the fetch.
+  # $1 = fetch function, $2 = requested depth, $3 = applicability predicate.
   local fetch_fn="$1"
   local requested="$2"
+  local needed="$3"
+  "$needed" || return 0
+  if [ "$requested" -le 0 ]; then
+    return 0
+  fi
   local remaining
   remaining=$((max - $(measured_depth)))
-  if [ "$remaining" -le 0 ] || [ "$requested" -le 0 ]; then
+  if [ "$remaining" -le 0 ]; then
     return 0
   fi
   if [ "$requested" -gt "$remaining" ]; then
@@ -267,13 +295,24 @@ fetch_within_budget() {
   "$fetch_fn" "--deepen=$requested"
 }
 
+fetch_plan() {
+  # The fetch plan, in order: the target branch, the branch tips, this
+  # checkout's own commit. Both the initial phase and every loop round
+  # call this one function so the chain set, order, applicability and
+  # budget cap cannot drift between them.
+  local target_depth="$1"
+  local tips_depth="$2"
+  local commit_depth="$3"
+  fetch_within_budget fetch_target "$target_depth" target_fetch_needed
+  fetch_within_budget fetch_branch_tips "$tips_depth" wildcard_fetch_needed
+  fetch_within_budget fetch_commit "$commit_depth" commit_fetch_needed
+}
+
 # The initial fetch phase: what the job's script used to fetch.
 # The base's presence comes from the UNION of these fetches, not from
 # any one of them: each covers a different window, and the gate's range
 # needs the base AND the ancestry it excludes.
-fetch_within_budget fetch_target "$initial_depth"
-fetch_within_budget fetch_branch_tips "$step"
-fetch_within_budget fetch_commit "$initial_depth"
+fetch_plan "$initial_depth" "$step" "$initial_depth"
 
 while :; do
   # Two chart releases ship their own HelmRelease now: the umbrella and
@@ -287,18 +326,12 @@ while :; do
   python3 "$GATE" charts/genieai-identity-assets || status_i=$?
   for st in "$status_u" "$status_i"; do
     if [ "$st" -ne 3 ] && [ "$st" -ne 0 ]; then
-      if fetch_failures_present; then
-        echo "warning: a fetch FAILED during this run (the gate returned exit $st):" >&2
-        report_fetch_failures
-      fi
+      warn_fetch_failures "the gate returned exit $st"
       exit "$st"
     fi
   done
   if [ "$status_u" -ne 3 ] && [ "$status_i" -ne 3 ]; then
-    if fetch_failures_present; then
-      echo "warning: a fetch FAILED during this run (the gates still answered):" >&2
-      report_fetch_failures
-    fi
+    warn_fetch_failures "the gates still answered"
     exit 0
   fi
   # The counter follows what the fetches APPLIED — measured, not
@@ -325,8 +358,6 @@ while :; do
   # history the gate reads. Each fetch is capped to the remaining budget
   # (fetch_within_budget): the fetches of a round can share HEAD's shallow
   # boundary, and two full steps would overshoot CHART_HISTORY_MAX_DEPTH.
-  fetch_within_budget fetch_target "$step"
-  fetch_within_budget fetch_branch_tips "$step"
-  fetch_within_budget fetch_commit "$step"
+  fetch_plan "$step" "$step" "$step"
   step=$((step * 2))
 done

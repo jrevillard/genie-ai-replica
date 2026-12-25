@@ -1093,13 +1093,7 @@ def test_a_target_pipeline_without_its_own_project_named_refuses_the_line(
     _init_repo(repo)
     base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-b", "change", base)
-    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
-    _write(
-        repo, f"{CHART}/Chart.yaml",
-        "name: genieai-umbrella\nversion: 0.2.2\n",
-    )
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "the change")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the change")
     _git(repo, "update-ref", "refs/remotes/origin/main", base)
     code, output, _ = _run_env(repo, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
@@ -1124,13 +1118,7 @@ def test_a_same_project_pipeline_reads_the_release_line_under_its_own_name(
     _init_repo(repo)
     base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-b", "change", base)
-    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
-    _write(
-        repo, f"{CHART}/Chart.yaml",
-        "name: genieai-umbrella\nversion: 0.2.2\n",
-    )
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "the change")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the change")
     _git(repo, "update-ref", "refs/remotes/origin/main", base)
     code, output, _ = _run_env(repo, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
@@ -1157,13 +1145,7 @@ def test_a_fork_pipeline_does_not_read_the_forks_branch_as_the_release_line(
     _init_repo(repo)
     base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-b", "change", base)
-    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
-    _write(
-        repo, f"{CHART}/Chart.yaml",
-        "name: genieai-umbrella\nversion: 0.2.2\n",
-    )
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "the change")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the change")
     # The fork's own main — the branch of the same name, NOT the target.
     _git(repo, "update-ref", "refs/remotes/origin/main", base)
     code, output, _ = _run_env(repo, {
@@ -1197,13 +1179,7 @@ def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     _git(repo, "checkout", "-q", "-b", "change", base)
     # The SAME version over a DIFFERENT chart content — the collision the
     # line's states are compared for.
-    _write(repo, f"{CHART}/values.yaml", "a: 7\n")
-    _write(
-        repo, f"{CHART}/Chart.yaml",
-        "name: genieai-umbrella\nversion: 0.2.2\n",
-    )
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "the change")
+    _commit_step(repo, CHART_BUMP, 1, 6, "the change")
     _git(repo, "update-ref", "refs/remotes/origin/chart-target", line_tip)
     _git(repo, "update-ref", "refs/remotes/origin/main", base)
     code, first, _ = _run_env(repo, {
@@ -2431,8 +2407,7 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
         "+refs/heads/feature:refs/remotes/origin/feature",
     )
     _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
-    env = dict(os.environ)
-    env.pop("CHART_BASE_REF", None)
+    env = _scrubbed_env()
     # The merge-request base is popped: the gate reads it from the
     # environment, and a merge-request pipeline carries one that this
     # fixture's checkout cannot resolve — the gate would then take the
@@ -2440,10 +2415,6 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     # path this fixture models. The default-branch push variables are
     # popped for the same reason (a push pipeline to main would take
     # the pushed-range path instead of the branch path).
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
-    env.pop("CI_COMMIT_BRANCH", None)
-    env.pop("CI_DEFAULT_BRANCH", None)
-    env.pop("CI_COMMIT_BEFORE_SHA", None)
     env["CHART_HISTORY_DEPTH"] = "777"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -2496,9 +2467,7 @@ def test_a_diff_base_with_a_cut_ancestry_asks_for_more_history(tmp_path):
         "origin",
         f"+{diff_base}:refs/remotes/origin/base",
     )
-    env = dict(os.environ)
-    env.pop("CHART_BASE_REF", None)
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env = _scrubbed_env()
     env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -2617,16 +2586,11 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     change's line is not a depth problem, and a reader who is told
     only to raise the knob will raise it for nothing."""
     checkout, _ = _branch_with_a_cut_parent(tmp_path)
-    env = dict(os.environ)
-    env.pop("CHART_BASE_REF", None)
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env = _scrubbed_env()
     # The default-branch push variables are popped too: inherited from a
     # real main-push pipeline they flip this fixture to the pushed-range
     # path — the verdict coincides there, but the test would silently
     # stop exercising the fork-point-scan branch it pins.
-    env.pop("CI_COMMIT_BRANCH", None)
-    env.pop("CI_DEFAULT_BRANCH", None)
-    env.pop("CI_COMMIT_BEFORE_SHA", None)
     env["CHART_HISTORY_MAX_DEPTH"] = "777"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -3076,8 +3040,7 @@ def test_a_diff_base_the_checkout_does_not_carry_asks_for_more_history(tmp_path)
         "+refs/heads/feature:refs/remotes/origin/feature",
     )
     _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
-    env = dict(os.environ)
-    env.pop("CHART_BASE_REF", None)
+    env = _scrubbed_env()
     env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = "0" * 40
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],

@@ -79,13 +79,18 @@ GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chart-version-check.py"
 # CHART_BASE_REF (a project CI variable) still wins on any branch: the
 # named base is authoritative.
 
+report_fetch_failure() {
+  # The one cause a raised knob cannot mend: the history never arrives.
+  # Both stops say so when the fetch that should have brought it failed.
+  [ -n "${TARGET_FETCH_FAILURE:-}" ] || return 0
+  echo "  The release line's fetch FAILED: ${TARGET_FETCH_FAILURE}. The history never arrives, whatever the depth: this cause is not the depth's, and raising CHART_HISTORY_MAX_DEPTH cannot mend it." >&2
+}
+
 budget_exhausted() {
-  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (the deepening reached ${fetched_depth:-unknown} commits of ${measured_chain:-the judged chain})." >&2
+  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (the deepening reached ${fetched_depth:-unknown} commits of ${measured_chain})." >&2
   echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
   echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
-  if [ -n "${TARGET_FETCH_FAILURE:-}" ]; then
-    echo "  The release line's fetch FAILED: ${TARGET_FETCH_FAILURE}. The history never arrives, whatever the depth: this cause is not the depth's, and raising CHART_HISTORY_MAX_DEPTH cannot mend it." >&2
-  fi
+  report_fetch_failure
 }
 
 history_cannot_grow() {
@@ -93,9 +98,7 @@ history_cannot_grow() {
   echo "  Neither the checkout's object count nor either chain the gate reads (the release line and this checkout's own) moved in the last round: the bound the gate waits for does not lie on this change's line at all, and no depth of history puts it there." >&2
   echo "  Raising CHART_HISTORY_MAX_DEPTH cannot help for that cause: it can only widen a deepening the budget already clips." >&2
   echo "  Check the fetch the job could make: the release line is fetched as refs/remotes/origin/chart-target from the target project, and this checkout's own chain from the commit the pipeline names." >&2
-  if [ -n "${TARGET_FETCH_FAILURE:-}" ]; then
-    echo "  The release line's fetch FAILED: ${TARGET_FETCH_FAILURE}. The history never arrives, whatever the depth: this cause is not the depth's, and raising CHART_HISTORY_MAX_DEPTH cannot mend it." >&2
-  fi
+  report_fetch_failure
 }
 
 history_objects() {
@@ -141,10 +144,14 @@ chain_length() {
 }
 
 release_chain_length() {
-  # The chain of the RELEASE LINE the gate judges: the ref the job's
-  # fetch block put the target branch under, else the default branch's
-  # remote tip (the release line a feature branch's push is judged
-  # against), else this checkout's own chain.
+  # A chain the gate WAITS ON, for the PROGRESS measure: the ref the
+  # job's fetch block put the target branch under, else the default
+  # branch's remote tip, else this checkout's own chain. Not the
+  # budget's chain (judged_chain, below): the budget bounds the depth
+  # of the chain the gate must have WHOLE, while this asks what can
+  # GROW in a round — the default branch's tip is a chain that grows on
+  # a feature branch's push, where the gate waits for the range's
+  # bound rather than for a whole line.
   local ref
   if git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
     ref="$CHART_TARGET_REF"
@@ -212,8 +219,7 @@ is_release_line() {
 # the release line is not carried (a fork pipeline whose target fetch
 # failed), the measurement falls back to HEAD — the SOURCE chain — and
 # the message says so instead of quoting a depth of the wrong chain.
-measured_chain="HEAD"
-
+# The variable is set by the loop, before any stop can read it.
 judged_chain() {
   # The chain the gate must have WHOLE is the one it judges: on a
   # merge-request pipeline that is the RELEASE LINE — the target branch
@@ -235,19 +241,24 @@ judged_chain() {
 }
 
 measured_depth() {
-  # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
-  # commits to a ref's chain, so the counter counts first-parent
-  # commits. Counting every reachable commit would read a merge-heavy
+  # The BUDGET's measure: how deep the judged chain may grow. It counts
+  # the same first-parent commits chain_length counts — in the unit the
+  # deepening moves: `--deepen=N` adds N FIRST-PARENT commits to a
+  # ref's chain. Counting every reachable commit would read a merge-heavy
   # history as far deeper than any deepen can explain (on this
   # repository: 205 first-parent at depth 200, 552 reachable) and spend
   # the bound before the loop starts.
   #
-  # This is the BUDGET's measure (how deep the judged chain may grow),
-  # not the loop's progress measure: the boundary the deepening moves
-  # is shared, so this count can shrink while the checkout grows (see
-  # history_objects).
-  git rev-list --first-parent --count "$1" 2>/dev/null \
-    || echo "${CHART_HISTORY_DEPTH:-200}"
+  # It is NOT the loop's progress measure: the boundary the deepening
+  # moves is shared, so this count can shrink while the checkout grows
+  # (see history_objects).
+  local depth
+  depth="$(chain_length "$1")"
+  if [ "$depth" = "-1" ]; then
+    echo "${CHART_HISTORY_DEPTH:-200}"
+  else
+    echo "$depth"
+  fi
 }
 
 step=50

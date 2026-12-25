@@ -87,7 +87,7 @@ report_fetch_failure() {
 }
 
 budget_exhausted() {
-  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (the deepening reached ${fetched_depth:-unknown} commits of ${measured_chain})." >&2
+  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (the deepening reached ${fetched_depth:-unknown} commits of ${measured_chain:-the judged chain})." >&2
   echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
   echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
   report_fetch_failure
@@ -149,9 +149,10 @@ release_chain_length() {
   # branch's remote tip, else this checkout's own chain. Not the
   # budget's chain (judged_chain, below): the budget bounds the depth
   # of the chain the gate must have WHOLE, while this asks what can
-  # GROW in a round — the default branch's tip is a chain that grows on
-  # a feature branch's push, where the gate waits for the range's
-  # bound rather than for a whole line.
+  # GROW in a round. The default branch's tip is here because the
+  # wildcard fetch grows it — the feature-branch path's fetch brings
+  # every branch tip — so a fetch that brought nothing shows up as a
+  # chain that stands still.
   local ref
   if git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
     ref="$CHART_TARGET_REF"

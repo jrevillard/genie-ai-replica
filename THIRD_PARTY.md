@@ -545,6 +545,23 @@ linkage to this project's code, so the AGPL network-interaction obligation
 
 ---
 
+### Markdown
+**Component Type:** Markdown Parser (dataprep, Python)
+**Version:** 3.10.3 (pinned in the dataprep slim requirement lock, and carried by the dataprep and retriever CPU locks)
+**Repository:** https://github.com/Python-Markdown/markdown
+**License:** BSD 3-Clause
+**License URL:** https://github.com/Python-Markdown/markdown/blob/master/LICENSE.md
+
+**Usage:** Markdown parsing on the dataprep ingest path. The `unstructured`
+package's Markdown partitioner imports it at module level, and neither
+`unstructured` release the overlay pins (0.27.37, 0.18.32) carries it in a
+base install — both declare it only under the optional `md`, `all-docs` and
+`local-inference` extras — so the slim dataprep image carries it as an
+explicit pin. Without it the slim image's Markdown path dies on an
+ImportError at ingest time.
+
+---
+
 ### PyMuPDF (removed)
 **Component Type:** PDF Extraction (former dataprep dependency)
 **Status:** **Removed from the shipped images** (issue #2241, December 2026)
@@ -1503,7 +1520,7 @@ supply-chain gap in
 ### Permissive Licenses (Most Business-Friendly)
 - **MIT License**: Vue.js, Express, Axios, Socket.io, most Node.js libraries, Flutter, Dart; the BAAI bge models (bge-large-en-v1.5, bge-reranker-v2-m3)
 - **Apache 2.0**: OPEA, vLLM, ArangoDB 3.12.x, VictoriaMetrics, OTel Collector, Kong, Hugging Face libraries, Keycloak, Nginx, Kubernetes, ECharts; IBM Granite (granite-4.1-8b)
-- **BSD 2-Clause/3-Clause**: Redis 7.2 (pinned), PostgreSQL, NGINX, ioredis, geoip-lite, pypdf, Flutter/Dart packages
+- **BSD 2-Clause/3-Clause**: Redis 7.2 (pinned), PostgreSQL, NGINX, ioredis, geoip-lite, pypdf, Markdown (Python-Markdown), Flutter/Dart packages
 - **ISC License**: D3.js
 
 ### Custom / Restricted-Terms Model Licences

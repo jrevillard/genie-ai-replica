@@ -59,10 +59,10 @@ missing). Two derivations matter:
     installs. All three chart directories are watched; only the
     umbrella's Chart.yaml is exempt (it is the version itself).
 
-Two further rules
-----------------
-The span judgment answers "did the version move with the content?"; two
-more shapes escaped it, and both are judged here:
+Three further rules
+------------------
+The span judgment answers "did the version move with the content?"; three
+more shapes escaped it, and all three are judged here:
 
   * ONE VERSION NUMBER, ONE TREE. A version number that names two
     different chart trees names neither: the deploy repo's overlay
@@ -122,8 +122,10 @@ Exit codes:
   1  the verdict is a FAILURE (a missing bump, or a history the gate
      cannot read at all)
   3  the gate read too little to judge: the change's commit RANGE
-     starts beyond the fetched history, or the release line's history
-     is cut where the change's version may already have been spent.
+     starts beyond the fetched history; the release line's history is
+     cut where the change's version may already have been spent; or
+     the release line is not carried by this checkout at all, so the
+     versions it spends cannot be compared with the change's.
      The chart:lint job deepens and retries on this code; it is not a
      verdict.
 """
@@ -761,7 +763,23 @@ def target_branch_tip():
     return None
 
 
-def release_states(line, chart):
+def release_chain(line):
+    """The release line's own chain, oldest first — the commits the line
+    holds, one per state. None when the chain cannot be read.
+
+    The chain is read on its own, apart from the versions its states
+    carry: a checkout whose line is CUT is refused before the versions
+    are resolved (the cut is the answer), and resolving them costs one
+    `git show` per version-setting commit of the line — work a cut line
+    throws away.
+    """
+    rc, out = git("rev-list", "--first-parent", line)
+    if rc != 0:
+        return None
+    return [sha for sha in out.split("\n") if sha]
+
+
+def release_states(chain, chart):
     """The release line's own states, oldest first: each commit with the
     chart version its tree carries.
 
@@ -771,10 +789,8 @@ def release_states(line, chart):
     cannot be read — the gate then knows it could not compare the
     versions, and says so rather than answering anyway.
     """
-    rc, out = git("rev-list", "--first-parent", line)
-    if rc != 0:
-        return None
-    chain = [sha for sha in out.split("\n") if sha]
+    if not chain:
+        return []
     # --first-parent: the path filter's history simplification follows
     # ONE parent of a merge, so a merge that carries the version the
     # other side brought IS listed and the version moves there; a merge
@@ -783,7 +799,7 @@ def release_states(line, chart):
     # inherited. The line's own chain is the first-parent chain, so the
     # log is walked the same way.
     rc, out = git(
-        "log", "--first-parent", "--format=%H", line,
+        "log", "--first-parent", "--format=%H", chain[0],
         "--", f"{chart}/Chart.yaml",
     )
     if rc != 0:
@@ -1288,8 +1304,8 @@ def main():
             "cannot be judged here."
         )
         return 3
-    states = release_states(release_line, chart)
-    if states is None:
+    chain = release_chain(release_line)
+    if chain is None:
         print(
             "FAIL: the release line's chart history could not be read — the "
             "gate checked nothing.\n"
@@ -1301,13 +1317,7 @@ def main():
             "number that names two trees of the chart."
         )
         return 1
-    landed = []
-    for sha in landed_shas:
-        # The version the state's OWN tree carries — the same fact the
-        # line's states carry for it (the version moves only where the
-        # chart's manifest moves), read once.
-        landed.append((sha, chart_version(sha, chart)))
-    if states and is_shallow_root(states[0][0]):
+    if chain and is_shallow_root(chain[-1]):
         # The line's history is cut: the states below the cut were not
         # read, so a version number they spent — over a different chart
         # content — would be invisible to the comparison below, and the
@@ -1319,9 +1329,15 @@ def main():
         # higher than the visible one.) The gate therefore refuses to
         # answer and asks for more history: the job deepens and asks
         # again, until the line is whole.
+        #
+        # The cut is tested BEFORE the versions are resolved: resolving
+        # them costs one `git show` per version-setting commit of the
+        # line (51 on the PRD line), and a cut line throws all of it
+        # away — the deepen loop asks again, and every round paid for
+        # it.
         print(
             "OUT OF REACH: the release line's history is cut at "
-            f"{states[0][0][:8]}, where the version this change lands "
+            f"{chain[-1][:8]}, where the version this change lands "
             "may already have been spent.\n"
             f"  The release line is {release_line}; the states below that "
             "cut were not read, and one of them may carry the same "
@@ -1334,6 +1350,30 @@ def main():
             "when it is not enough."
         )
         return 3
+    states = release_states(chain, chart)
+    if states is None:
+        print(
+            "FAIL: the release line's chart history could not be read — the "
+            "gate checked nothing.\n"
+            f"  {release_line} does not yield a readable chain of chart "
+            "versions, so the change's version could not be compared with "
+            "the versions the release line already spends.\n"
+            "  A checkout that cannot read that history turns this check "
+            "into a no-op, and a green pipeline would launder a version "
+            "number that names two trees of the chart."
+        )
+        return 1
+    # The version each landed state carries is the line's own fact about
+    # that state, where the state is one of the line's — the map below
+    # holds it, so it is not read again. A state that is NOT on the line
+    # (a merge request's own head) is read from its tree.
+    line_versions = dict(states)
+    landed = []
+    for sha in landed_shas:
+        version = line_versions.get(sha)
+        if version is None and sha not in line_versions:
+            version = chart_version(sha, chart)
+        landed.append((sha, version))
     reuse = spent_number(states, landed, chart)
     if reuse:
         first, second, spent, changed, case = reuse

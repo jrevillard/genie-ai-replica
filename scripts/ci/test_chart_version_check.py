@@ -61,13 +61,18 @@ def _write(repo, name, text):
     path.write_text(text, encoding="utf-8")
 
 
+def _configure_identity(repo):
+    """The identity every fixture commits under."""
+    _git(repo, "config", "user.email", "gate@example.org")
+    _git(repo, "config", "user.name", "Gate")
+    _git(repo, "config", "commit.gpgsign", "false")
+
+
 def _init_repo(repo):
     """The shared base every fixture starts from: a main branch with the
     chart at 0.2.1 and one committed tree."""
     _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "config", "user.email", "gate@example.org")
-    _git(repo, "config", "user.name", "Gate")
-    _git(repo, "config", "commit.gpgsign", "false")
+    _configure_identity(repo)
     _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
     _write(repo, f"{CHART}/values.yaml", "a: 0\n")
     _write(repo, "README.md", "readme\n")
@@ -79,8 +84,7 @@ def _orphan_repo(path, commits=1):
     """A repository whose history is its own: `commits` commits from a root."""
     path.mkdir()
     _git(path, "init", "-q", "-b", "main")
-    _git(path, "config", "user.email", "gate@example.org")
-    _git(path, "config", "user.name", "Gate")
+    _configure_identity(path)
     for index in range(commits):
         _write(path, "README.md", f"an unrelated history {index}\n")
         _git(path, "add", "-A")
@@ -193,28 +197,37 @@ def _merge_result(repo):
 def _merge_result_checkout(checkout, ref):
     """Turn a checkout into the merge-result shape an MR pipeline tests
     against: the identity configured, the branch merged in."""
-    _git(checkout, "config", "user.email", "gate@example.org")
-    _git(checkout, "config", "user.name", "Gate")
-    _git(checkout, "config", "commit.gpgsign", "false")
+    _configure_identity(checkout)
     _git(checkout, "merge", "-q", "--no-ff", "-m", "merge result", ref)
+
+
+# The CI variables the gate and the deepen script read. A fixture must
+# not inherit the runner's: the release line's name, the pushed range's
+# bound and the branch names decide WHICH question the gate answers, so
+# a suite that inherited them answered a different question on a
+# pipeline than it does locally (the release line's own name is the one
+# that bites: the gate reads the line's states through it).
+CI_VARS_TO_SCRUB = (
+    "CI_MERGE_REQUEST_DIFF_BASE_SHA",
+    "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
+    "CHART_BASE_REF",
+    "CI_COMMIT_BRANCH",
+    "CI_DEFAULT_BRANCH",
+    "CI_COMMIT_BEFORE_SHA",
+)
+
+
+def _scrubbed_env():
+    """The ambient environment with the runner's CI variables removed."""
+    env = dict(os.environ)
+    for var in CI_VARS_TO_SCRUB:
+        env.pop(var, None)
+    return env
 
 
 def _run_full(repo, pipeline="branch", diff_base=None):
     """The gate's own verdict: (exit code, its whole output)."""
-    env = dict(os.environ)
-    for var in (
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
-        "CHART_BASE_REF",
-        "CI_COMMIT_BRANCH",
-        "CI_DEFAULT_BRANCH",
-        "CI_COMMIT_BEFORE_SHA",
-        # The CI's OWN target branch: it names the release line on the
-        # merge-request path, and a fixture that does not name one must
-        # not inherit the runner's (the suite then answers a different
-        # question on a pipeline than it does locally).
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
-    ):
-        env.pop(var, None)
+    env = _scrubbed_env()
     if pipeline == "mr":
         _merge_result(repo)
         env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
@@ -1032,28 +1045,11 @@ def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tm
     already spent. The gate must not compare the branch's version with the
     default branch's states — that would fail a legitimate bump on every
     branch whose numbering overlaps main's."""
-    source = tmp_path / "branch-re-take-source"
-    source.mkdir()
-    _init_repo(source)
-    version, value = 1, 0
-    for index in range(2):
-        version, value = _commit_step(
-            source, OTHER, version, value, f"main moves on {index}",
-            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
-        )
-    fork = _git(source, "rev-parse", "HEAD")
-    # main spends 0.2.2 after the fork.
-    version += 1
-    _write(source, f"{CHART}/templates/extra.yaml", "enabled: true\n")
-    _write(
-        source, f"{CHART}/Chart.yaml",
-        f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+    source, fork, value = _main_bumped_source(
+        tmp_path, "branch-re-take", main_steps=2,
+        bump_message="main spends 0.2.2",
     )
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "main spends 0.2.2",
-         date="2026-12-09T10:00:00 +0000")
     # The branch takes the same number with its own content.
-    _git(source, "checkout", "-q", "-b", "change", fork)
     value += 1
     _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
     _write(
@@ -1068,6 +1064,44 @@ def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tm
     code, first, _ = _run_env(source, _push_env(branch="change"))
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
+    """The chart:lint job fetches the merge request's target branch as
+    refs/remotes/origin/chart-target — in a fork pipeline the remote
+    'origin' is the FORK, and its branch of the same name is a
+    different branch. The gate reads that ref FIRST and falls back to
+    origin/<name> only when the checkout carries no such ref. A
+    checkout carrying both must be judged on the one the job fetched:
+    here the fetched line spent 0.2.2 and the fallback branch did not,
+    so the two answers differ."""
+    repo = tmp_path / "chart-target-ref"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "line")
+    _commit_step(repo, CHART_BUMP, 1, 0, "the line spends 0.2.2")
+    line_tip = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    # The SAME version over a DIFFERENT chart content — the collision the
+    # line's states are compared for.
+    _write(repo, f"{CHART}/values.yaml", "a: 7\n")
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.2\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the change")
+    _git(repo, "update-ref", "refs/remotes/origin/chart-target", line_tip)
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    code, first, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+    })
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart's version '0.2.2' already names another"
+    )
 
 
 def _release_line_push_repo(repo, branch, landed_version="0.2.2"):
@@ -1108,6 +1142,24 @@ def test_a_push_to_a_release_line_that_re_takes_a_spent_number_fails(tmp_path):
     code, first, _ = _run_env(repo, _push_env(before, PRD_LINE))
     assert code == 1
     assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+
+
+def test_a_push_to_a_product_release_line_that_re_takes_a_spent_number_fails(
+    tmp_path,
+):
+    """The PRODUCT release lines (release/*) are release lines too: a
+    push to one lands on it, so a push that re-takes a number the line
+    already spent lands a second tree under that number. Without the
+    release/* arm the push would be judged as a feature branch's — a
+    push that lands nothing — and the collision would never be seen."""
+    repo = tmp_path / "release-line-push-downgrade"
+    repo.mkdir()
+    before = _release_line_push_repo(repo, "release/3.1")
+    code, first, _ = _run_env(repo, _push_env(before, "release/3.1"))
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart's version '0.2.2' already names another"
+    )
 
 
 def test_a_release_lines_push_is_judged_as_the_push_it_is(tmp_path):
@@ -1311,6 +1363,61 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
     )
 
 
+def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
+    """The budget is measured on the chain the gate must have WHOLE: the
+    RELEASE LINE, which the job fetched as refs/remotes/origin/chart-target.
+    Measuring this checkout's own chain instead would let the budget run
+    out while the release line is still cut — with the repository's
+    rebase merge method this checkout's HEAD is the rebased SOURCE
+    branch, not the line the gate reads.
+
+    Here the release line is deeper than the whole budget: the loop must
+    stop at once, naming the knob — and before it deepens anything."""
+    source = tmp_path / "deep-line-source"
+    source.mkdir()
+    _init_repo(source)
+    # Empty commits: the line's DEPTH is what the fixture is about.
+    for index in range(100):
+        _git(source, "commit", "-q", "--allow-empty", "-m", f"main moves on {index}")
+    base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "change")
+    for index in range(2):
+        _commit_step(source, OTHER, 1, 0, f"change moves on {index}")
+    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = _shallow_checkout(
+        tmp_path, "deep-line-checkout", source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", 2),
+            ("+refs/heads/main:refs/remotes/origin/chart-target", None),
+        ],
+        detach="refs/remotes/origin/change",
+    )
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "60",
+    })
+    assert proc.returncode == 1
+    assert "could not read this change's commit range within 60 commits" in (
+        proc.stdout + proc.stderr
+    )
+    depth_after = int(
+        _git(checkout, "rev-list", "--first-parent", "--count", "HEAD")
+    )
+    assert depth_after == 2, (
+        "the loop deepened before the budget stopped it — it measured a "
+        "chain other than the release line"
+    )
+
+
 def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
     """The ceiling alone is not a stop: the measured chain's natural
     length (main 1509, the PRD line 1825) sits BELOW the ceiling, so an
@@ -1336,13 +1443,11 @@ def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
     diff_base = _git(source, "rev-parse", "HEAD")
     _git(source, "checkout", "-q", "-b", "src")
     _commit_step(source, CHART_BUMP, 1, 0, "the bump")
-    checkout = tmp_path / "no-progress-checkout"
-    checkout.mkdir()
-    _git(checkout, "init", "-q", "-b", "main")
-    _git(checkout, "remote", "add", "origin", f"file://{source}")
-    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
-         "+refs/heads/src:refs/remotes/origin/src")
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/src")
+    checkout = _shallow_checkout(
+        tmp_path, "no-progress-checkout", source,
+        [("+refs/heads/src:refs/remotes/origin/src", 1)],
+        detach="refs/remotes/origin/src",
+    )
     proc = _run_deepen_script(checkout, {
         # The release line the change lands on: a branch the remote does
         # not carry, so the loop's fetch of it fails.
@@ -1360,8 +1465,113 @@ def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
         "CHART_HISTORY_MAX_DEPTH": "2000",
     }, timeout=120)
     assert proc.returncode == 1
-    assert "could not read this change's commit range within 2000 commits" in (
+    assert "the deepening brought nothing new: the history cannot grow any more" in (
         proc.stdout + proc.stderr
+    )
+
+
+def test_the_deepen_loop_keeps_deepening_while_the_release_line_is_already_whole(
+    tmp_path,
+):
+    """The ordinary shape of a merge request from a long-lived branch:
+    the RELEASE LINE is already whole (main sits at ~1863 first-parent
+    commits, below the ceiling), and what the gate waits for is the
+    SOURCE chain — the diff base sits below the checkout's cut there.
+
+    The loop deepens two chains, and the gate can be waiting on either.
+    A progress measure that watched only the release line would see it
+    stand still, call that "no progress", and fail a green pipeline
+    while the source chain was still growing — the false red the
+    f = 1 review reproduced on this repository's real history. The loop
+    must go on deepening until the gate can answer.
+
+    The source chain is longer than ONE round of deepening brings (the
+    round deepens the release line and the checkout's own chain, 50
+    commits each), so the gate still answers exit 3 after the first
+    round: the measure that watches one chain has its chance to fire
+    here."""
+    source = tmp_path / "whole-line-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(12):
+        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
+    fork = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature", fork)
+    _commit_step(source, CHART_BUMP, 1, 0, "the feature's chart change")
+    for index in range(119):
+        _commit_step(source, OTHER, 2, 1, f"feature moves on {index}")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = _shallow_checkout(
+        tmp_path,
+        "whole-line-checkout",
+        source,
+        [
+            # The source branch, cut three commits deep.
+            ("+refs/heads/feature:refs/remotes/origin/feature", 3),
+            # The release line, WHOLE: it cannot grow, and the gate is
+            # not waiting for it.
+            ("+refs/heads/main:refs/remotes/origin/chart-target", None),
+        ],
+        detach="refs/remotes/origin/feature",
+    )
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "feature",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_BRANCH": "feature",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "2000",
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in (
+        proc.stdout + proc.stderr
+    )
+
+
+def test_the_deepen_loop_does_not_deepen_every_branch_on_a_release_line(tmp_path):
+    """A push to a RELEASE LINE reads no other branch's tips: the gate's
+    pushed-range derivation answers the question on the line itself, so
+    the fork-point scan never runs and the branch tips are dead weight.
+    The deepen loop therefore skips the wildcard fetch there — the job's
+    biggest download (#3125) — which is worst exactly where the line
+    needs the most deepening (the PRD line sits at ~1825 first-parent
+    commits, the ceiling at 2000).
+
+    The fixture: a release line's push in a shallow checkout (so the
+    gate asks for more history and the loop fetches at all), with
+    another branch in the remote. The loop must leave that branch
+    unfetched."""
+    before, checkout = _shallow_release_line_push(
+        tmp_path, "release-line-fetch", "0.2.2"
+    )
+    source = tmp_path / "release-line-fetch-source"
+    _git(source, "checkout", "-q", "-b", "other", "main")
+    _write(source, "README.md", "another line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the other line")
+    _git(source, "checkout", "-q", "main")
+    tip = _git(checkout, "rev-parse", "HEAD")
+    proc = _run_deepen_script(checkout, {
+        "CI_COMMIT_BRANCH": PRD_LINE,
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CI_COMMIT_BEFORE_SHA": before,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "60",
+    })
+    assert proc.returncode == 1
+    carried = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet",
+         "refs/remotes/origin/other"],
+        cwd=checkout, capture_output=True, text=True, check=False,
+    )
+    assert carried.returncode != 0, (
+        "the deepen loop fetched every branch on a release-line push — "
+        "the gate reads no other branch's tips there"
     )
 
 
@@ -1400,6 +1610,25 @@ def test_a_deleted_chart_spends_no_version_number(tmp_path):
     _commit_step(repo, CHART_BUMP, 1, 0, "the release")
     _git(repo, "rm", "-q", "-r", CHART)
     _git(repo, "commit", "-qm", "the chart is removed")
+    code, first, _ = _run_env(repo, _push_env(before))
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> None with its content"
+
+
+def test_two_states_without_a_chart_spend_no_version_number(tmp_path):
+    """A state whose chart is GONE carries no version: it spends no
+    number, and the states after it start from nothing. Two such states
+    — the chart removed, then another watched path changed — must not
+    collide with each other: there is no number to spend twice."""
+    repo = tmp_path / "chart-removed-twice"
+    repo.mkdir()
+    _init_repo(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "rm", "-q", "-r", CHART)
+    _git(repo, "commit", "-qm", "the chart is removed")
+    _write(repo, "charts/genieai-common/helpers.yaml", "helper: true\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "another watched path changes")
     code, first, _ = _run_env(repo, _push_env(before))
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> None with its content"
@@ -2106,20 +2335,7 @@ def _push_env(before=None, branch="main"):
 def _run_env(repo, env_extra):
     """The gate's own verdict with extra environment: (exit code, stdout,
     stderr)."""
-    env = dict(os.environ)
-    for var in (
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
-        "CHART_BASE_REF",
-        "CI_COMMIT_BRANCH",
-        "CI_DEFAULT_BRANCH",
-        "CI_COMMIT_BEFORE_SHA",
-        # The CI's OWN target branch: it names the release line on the
-        # merge-request path, and a fixture that does not name one must
-        # not inherit the runner's (the suite then answers a different
-        # question on a pipeline than it does locally).
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
-    ):
-        env.pop(var, None)
+    env = _scrubbed_env()
     env.update(env_extra)
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -2144,16 +2360,7 @@ def _run_deepen_script(checkout, env_extra, timeout=300):
 
     The timeout bounds a loop that cannot finish: without the script's
     no-progress stop, a bound that lies on no line spins forever."""
-    env = dict(os.environ)
-    for var in (
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
-        "CHART_BASE_REF",
-        "CI_COMMIT_BRANCH",
-        "CI_DEFAULT_BRANCH",
-        "CI_COMMIT_BEFORE_SHA",
-    ):
-        env.pop(var, None)
+    env = _scrubbed_env()
     env.update(env_extra)
     script = Path(__file__).with_name("chart-lint-deepen.sh")
     return subprocess.run(
@@ -2971,15 +3178,7 @@ def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
     repo = tmp_path / "history-unknown-name"
     repo.mkdir()
     _history(repo, [CHART_NOBUMP, OTHER], main_count=1)
-    env = dict(os.environ)
-    for var in (
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA",
-        "CHART_BASE_REF",
-        "CI_COMMIT_BRANCH",
-        "CI_DEFAULT_BRANCH",
-        "CI_COMMIT_BEFORE_SHA",
-    ):
-        env.pop(var, None)
+    env = _scrubbed_env()
     typo = subprocess.run(
         [sys.executable, str(SCRIPT), "charts/genieai-identity-asset"],
         cwd=repo,

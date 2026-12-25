@@ -35,7 +35,7 @@ export default {
      * @param {string} [fallback]  Default text returned when the key is missing
      * @param {Object} [named]  Optional named params — when supplied, {x}
      *   tokens are interpolated from it (AdminDashboard.translate's t(key,
-     *   locale, named) shape, which the QueryInspector pagination rides).
+     *   named) shape, which the QueryInspector pagination rides).
      *   Absent/undefined keeps the RAW output for the .replace('{x}') callers.
      * @returns {string}
      */

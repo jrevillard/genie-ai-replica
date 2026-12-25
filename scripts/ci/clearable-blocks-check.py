@@ -122,12 +122,6 @@ EXEMPT = {
     "gateway-helm.config.envoyGateway": "same vendored unguarded deref (.Values.config.envoyGateway.provider.kubernetes) — see gateway-helm.config",
 }
 
-# The GPU node host is required by the external GPU mode and has no chart
-# default; the render must reach it or every orchestrator endpoint is
-# empty. The full surface needs it named.
-GPU_NODE_HOST = "https://gpu.ci-render.local:444"
-
-
 def fixture_flags(chart_path, name):
     """The shared CI render fixture, resolved next to the chart."""
     ci_dir = os.path.join(os.path.dirname(os.path.abspath(chart_path)), "ci")
@@ -172,7 +166,6 @@ def surfaces(chart_path):
     base = fixture_flags(chart_path, "render-base-flags")
     full_flags = fixture_flags(chart_path, "render-full-flags")
     full = base + full_flags
-    full.append(f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}")
     full.append("--set=okf.enabled=true")
     incluster = base + full_flags
     incluster.append("--set=opea.gpu.mode=in-cluster")

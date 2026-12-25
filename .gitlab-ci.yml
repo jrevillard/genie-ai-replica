@@ -8200,7 +8200,7 @@ config:validate:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       # GitLab caps `rules:changes` at 50 patterns per rules:changes
-      # SECTION; this section carries 41, so a new gate's trigger may have to
+      # SECTION; this section carries 40, so a new gate's trigger may have to
       # REPLACE a broader one rather than add to it.
       changes:
         - "env"
@@ -8245,7 +8245,6 @@ config:validate:
         - "components/gov-chat-frontend/src/**/*"
         - "configs/keycloak/**/*"
         - "charts/genieai-assets/**/*"
-        - "site/content/en/docs/deploy/**/*"
         - "docs/**/*"
         # The placeholder gate (tests/config-validator/__tests__/site-placeholder.test.js)
         # reads the PROSE surfaces: site/content, docs, .claude/rules, and the

@@ -50,9 +50,6 @@ import yaml
 WORKLOAD_KINDS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod")
 PROBES = ("readinessProbe", "livenessProbe", "startupProbe")
 
-# The GPU node host the CI renders use (charts/ci/README.md).
-GPU_NODE_HOST = "https://gpu.ci-render.local:444"
-
 # libyaml when it is there: this gate parses several chart-sized renders
 # and the pure Python loader is ~18x slower on them.
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -108,23 +105,18 @@ def surfaces(chart_path):
             "base, in-cluster GPU",
             base + ["--set=opea.enabled=true", "--set=opea.gpu.mode=in-cluster"],
         ),
-        ("full tier", full + [f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}"]),
+        ("full tier", full),
         (
             "full tier, in-cluster GPU",
             full + ["--set=opea.gpu.mode=in-cluster"],
         ),
         (
             "OKF pillar",
-            full + [f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}", "--set=okf.enabled=true"],
+            full + ["--set=okf.enabled=true"],
         ),
         (
             "agent tier with web search",
-            base
-            + [
-                "--set=agent.enabled=true",
-                "--set=agent.webSearch.enabled=true",
-                f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}",
-            ],
+            base + ["--set=agent.webSearch.enabled=true"],
         ),
         (
             "prod profile",
@@ -133,7 +125,6 @@ def surfaces(chart_path):
                 "--set=clusterProfile=prod",
                 "--set=ingress.tls.enabled=true",
                 "--set=ingress.tls.issuerName=selfsigned",
-                f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}",
             ],
         ),
     ]

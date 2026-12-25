@@ -6042,7 +6042,8 @@ chart:lint:
     # branches, so the loop stops at the readable parent's fork point
     # (counter 605).
     #
-    # Raised from 2000 on 2026-12-25 (!1751): the knob now bounds the
+    # Raised from 2000 to 3000 on 2026-12-25 (!1751), then to 4000 the
+    # same day once the line's real length was measured: the knob now bounds the
     # RELEASE LINE's own first-parent length, and the lines grow. The
     # PRD line MEASURED 2179 commits (a FULL fetch — a shallow clone
     # truncates both lines by the same 354) and gained 447 in 30 days,

@@ -145,6 +145,14 @@ content — the failure this check exists for. The gate does not answer over
 the states the fetch reached; it asks for more history until the line is
 whole.
 
+**In a FORK pipeline the release line must be fetched from the TARGET
+project.** The pipeline's `origin` is the fork there, and the fork's
+branch of the same name is a DIFFERENT line: the job fetches the target
+branch from the target project (as `refs/remotes/origin/chart-target`),
+never from the fork, and the gate refuses to compare a change with the
+fork's states. A fork pipeline whose target fetch fails answers exit 3
+and says so — the line is not carried, not judged.
+
 The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
 absolute ceiling on the depth of the JUDGED chain (the counter measures
 the RELEASE LINE's first-parent chain — the target branch the job fetched
@@ -153,8 +161,7 @@ a round deepens — a merge-request's source branch below the merge result
 — are not part of the measurement), not a number of commits to add. The
 knob must cover the LONGEST release line, and the lines grow (main measured
 1863 first-parent commits, the PRD line 2179, on a FULL fetch): raise it as
-they do — the knob is at 4000. When the
-bound is out of reach past it, the
+they do — the knob is at 4000. When the bound is out of reach past it, the
 job fails naming the knob — and says plainly that a bound which does
 not lie on this change's line is not a depth problem at all. A round that
 brings NOTHING new is the other stop: the history cannot grow any more,

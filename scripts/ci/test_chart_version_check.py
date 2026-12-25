@@ -1072,6 +1072,38 @@ def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tm
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
+def test_a_target_pipeline_without_its_own_project_named_refuses_the_line(
+    tmp_path,
+):
+    """The fail-closed shape: the target project is named, the pipeline's
+    own project is not. The fetch chains read an unset path as DIFFERENT
+    from the target's (the fork case), so the gate refuses the
+    'origin/<name>' fallback too — the line is not carried, and the gate
+    says it could not judge."""
+    repo = tmp_path / "no-project-path"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.2\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the change")
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+    })
+    assert code == 3
+    assert output.startswith(
+        "OUT OF REACH: the release line is not carried by this checkout"
+    )
+
+
 def test_a_same_project_pipeline_reads_the_release_line_under_its_own_name(
     tmp_path,
 ):
@@ -1258,8 +1290,7 @@ def test_a_push_that_sets_a_spent_number_back_without_touching_the_content_fails
     )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "a push that takes the old number back")
-    _git(repo, "update-ref", "refs/remotes/origin/main", base)
-    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    # A release-line push names its line as HEAD, so no remote ref is read.
     code, output, _ = _run_env(repo, _push_env(before))
     assert code == 1
     assert "FAIL: the chart's version '0.2.2' already names another" in output
@@ -1409,8 +1440,8 @@ def test_the_deepen_loop_lands_on_the_history_budget_instead_of_overshooting_it(
     can overshoot it — and a step refused for overshooting leaves the
     budget UNSPENT at the depth the gate needs. A release line whose
     history is cut is judged only once the line is whole, so the loop
-    must reach the depth the line needs (the PRD line sits at ~1825
-    first-parent commits, the ceiling at 2000)."""
+    must reach the depth the line needs (the PRD line sits at 2179
+    first-parent commits, the ceiling at 4000)."""
     source = tmp_path / "deepen-ceiling-source"
     source.mkdir()
     _init_repo(source)
@@ -1523,7 +1554,7 @@ def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
 
 def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
     """The ceiling alone is not a stop: the measured chain's natural
-    length (main 1509, the PRD line 1825) sits BELOW the ceiling, so an
+    length (main 1863, the PRD line 2179) sits BELOW the ceiling, so an
     exit 3 the deepening cannot mend would spin until the job's
     timeout. A round that adds NOTHING cannot add anything next time
     either — the history cannot grow — so the loop says so loudly,
@@ -1641,8 +1672,8 @@ def test_the_deepen_loop_does_not_deepen_every_branch_on_a_release_line(tmp_path
     the fork-point scan never runs and the branch tips are dead weight.
     The deepen loop therefore skips the wildcard fetch there — the job's
     biggest download (#3125) — which is worst exactly where the line
-    needs the most deepening (the PRD line sits at ~1825 first-parent
-    commits, the ceiling at 2000).
+    needs the most deepening (the PRD line sits at 2179 first-parent
+    commits, the ceiling at 4000).
 
     The fixture: a release line's push in a shallow checkout (so the
     gate asks for more history and the loop fetches at all), with

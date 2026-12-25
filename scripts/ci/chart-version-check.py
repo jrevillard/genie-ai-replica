@@ -1303,6 +1303,8 @@ def main():
         # so it runs even with an empty span.
         moved = (
             f"the chart's version moved {old} -> {new} without a content change"
+            if old != new
+            else f"the chart's version stayed at {new} without a content change"
         )
     else:
         moved = f"the chart's version moved {old} -> {new} with its content"

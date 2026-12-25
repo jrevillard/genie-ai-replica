@@ -55,9 +55,11 @@
       <div v-for="group in visibleGroups" :key="group.concept_id" class="okf-ac__group">
         <header class="okf-ac__group-head">
           <code>{{ group.concept_id }}</code>
-          <DsPill v-if="group.blank" variant="warning">{{
-            translate('okf.editor.autocorrect.blankBadge', 'no frontmatter — full proposal')
-          }}</DsPill>
+          <DsPill v-if="group.blank" variant="warning" class="okf-ac__pill">
+            <span class="okf-ac__pill-text">{{
+              translate('okf.editor.autocorrect.blankBadge', 'no frontmatter — full proposal')
+            }}</span>
+          </DsPill>
         </header>
         <table class="okf-ac__fields">
           <thead>
@@ -561,6 +563,26 @@ export default {
   align-items: center;
   gap: var(--space-sm);
   margin-bottom: var(--space-xs);
+  /* #3176 — the chip is nowrap (ds-pill) and the concept id beside it can
+     be long: the row wraps the chip onto its own line instead of pushing
+     it past the group head. */
+  flex-wrap: wrap;
+}
+.okf-ac__pill {
+  /* #3176 — the chip is capped to the group head: its own label can be
+     wider than the panel (locale strings), so without the cap it left the
+     panel. The overflow is the load-bearing half — it zeroes the chip's
+     automatic minimum size, so the nowrap label can shrink and the chip
+     can fit; the max-width is the hard limit on top. */
+  max-width: 100%;
+  overflow: hidden;
+}
+.okf-ac__pill-text {
+  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
+     and restated here because the truncation depends on it */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-ac__fields {
   width: 100%;

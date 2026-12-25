@@ -93,7 +93,7 @@
             ></span>
             <span class="okf-cl__body">
               <span class="okf-cl__row-title">
-                {{ node.title || node.concept_id }}
+                <span class="okf-cl__row-title-text">{{ node.title || node.concept_id }}</span>
                 <DsPill v-if="node.is_index" variant="accent">{{
                   translate('okf.editor.concepts.indexBadge', 'index')
                 }}</DsPill>
@@ -211,7 +211,7 @@
                 ></span>
                 <span class="okf-cl__body">
                   <span class="okf-cl__row-title">
-                    {{ child.title || child.concept_id }}
+                    <span class="okf-cl__row-title-text">{{ child.title || child.concept_id }}</span>
                     <!-- PII REVIEW (David, 2026-09-09): flagged concepts are
                          badged IN the editor file list — open, redact the
                          entity, save (auto re-scan clears the flag), and the
@@ -947,6 +947,23 @@ export default {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
+}
+.okf-cl__row-title-text {
+  /* #3176 — the title text truncates INSTEAD of the badges: as a bare text
+     node the nowrap title was an unshrinkable flex item that pushed the
+     index/PII badges past the row, and the row's overflow: hidden clipped
+     them away. The text is its own flex item (min-width: 0 zeroes the
+     automatic minimum the nowrap text would demand), so a long title
+     truncates and the badges that follow stay visible. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.okf-cl__row-title .ds-pill,
+.okf-cl__row-title .okf-cl__origin {
+  /* #3176 — the badges never shrink: the truncation belongs to the title
+     text alone. */
+  flex-shrink: 0;
 }
 .okf-cl__row-source {
   font-size: var(--text-xs);

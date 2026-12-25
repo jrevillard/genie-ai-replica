@@ -196,7 +196,7 @@
     <section v-if="resolutions.length > 0" class="okf-pii__resolved">
       <header class="okf-pii__resolved-head">
         {{ translate('okf.pii.resolved.title', 'Processed in this file') }}
-        <DsPill variant="success">{{ resolutions.length }}</DsPill>
+        <DsPill variant="success" class="okf-pii__count-pill">{{ resolutions.length }}</DsPill>
       </header>
       <ol class="okf-pii__list">
         <li v-for="(r, i) in resolutions" :key="'r' + i" class="okf-pii__item okf-pii__item--resolved">
@@ -893,6 +893,18 @@ export default {
   gap: var(--space-sm);
   font-size: var(--text-sm);
   font-weight: 600;
+  /* #3176 — the chip is nowrap (ds-pill): the row wraps the chip onto its
+     own line instead of pushing it past the section head. */
+  flex-wrap: wrap;
+}
+.okf-pii__count-pill {
+  /* #3176 — the chip is capped to the section head (the title text beside
+     it wraps, so the row stays inside the panel). The overflow is the
+     load-bearing half — it zeroes the chip's automatic minimum size; the
+     max-width is the hard limit on top. The label is a count, so nothing
+     here truncates. */
+  max-width: 100%;
+  overflow: hidden;
 }
 .okf-pii__item--resolved .okf-pii__desc {
   color: var(--muted, inherit);

@@ -73,8 +73,10 @@
           </span>
         </template>
         <div class="qi-detail__abstention">
-          <DsPill variant="warning" data-testid="qi-abstention-marker">
-            {{ translate('admin.queryInspector.abstained', 'Abstained') }}
+          <DsPill variant="warning" data-testid="qi-abstention-marker" class="qi-detail__abstention-pill">
+            <span class="qi-detail__abstention-pill-text">
+              {{ translate('admin.queryInspector.abstained', 'Abstained') }}
+            </span>
           </DsPill>
           <span data-testid="qi-abstention-reason">{{ abstentionReasonText }}</span>
         </div>
@@ -367,6 +369,25 @@ export default {
   gap: var(--space-sm);
   font-size: var(--text-sm);
   line-height: 1.6;
+  /* #3176 — the chip is nowrap (ds-pill): the row wraps the chip onto its
+     own line instead of pushing it past the card. */
+  flex-wrap: wrap;
+}
+.qi-detail__abstention-pill {
+  /* #3176 — the chip is capped to the card: its own label is a locale
+     string, so without the cap it could leave the card. The overflow is
+     the load-bearing half — it zeroes the chip's automatic minimum size,
+     so the nowrap label can shrink and the chip can fit; the max-width is
+     the hard limit on top. */
+  max-width: 100%;
+  overflow: hidden;
+}
+.qi-detail__abstention-pill-text {
+  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
+     and restated here because the truncation depends on it */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .qi-detail__muted {

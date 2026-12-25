@@ -42,12 +42,12 @@
 
         <div v-for="(g, gi) in groups" :key="g.keeper" class="okf-dedup__group" :data-test-id="'okf-dedup-group-' + gi">
           <div class="okf-dedup__group-head">
-            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'">
-              {{
+            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'" class="okf-dedup__pill">
+              <span class="okf-dedup__pill-text">{{
                 g.signal === 'exact'
                   ? translate('okf.editor.dedup.exact', 'Exact duplicate')
                   : translate('okf.editor.dedup.near', 'Near duplicate')
-              }}
+              }}</span>
             </DsPill>
             <span class="okf-dedup__members">{{ g.members.length }}</span>
             <button type="button" class="okf-dedup__skip" @click="toggleSkip(gi)">
@@ -275,6 +275,26 @@ export default {
   align-items: center;
   gap: var(--space-sm);
   margin-bottom: var(--space-xs);
+  /* #3176 — the chip is nowrap (ds-pill) and the panel is a resizable rail:
+     the row wraps the chip onto its own line instead of pushing it past
+     the group head. */
+  flex-wrap: wrap;
+}
+.okf-dedup__pill {
+  /* #3176 — the chip is capped to the group head: its own label can be
+     wider than the panel (locale strings), so without the cap it left the
+     panel. The overflow is the load-bearing half — it zeroes the chip's
+     automatic minimum size, so the nowrap label can shrink and the chip
+     can fit; the max-width is the hard limit on top. */
+  max-width: 100%;
+  overflow: hidden;
+}
+.okf-dedup__pill-text {
+  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
+     and restated here because the truncation depends on it */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-dedup__skip,
 .okf-dedup__expand {

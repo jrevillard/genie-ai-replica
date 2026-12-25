@@ -25,7 +25,8 @@ This script asserts the contract on the renders that carry it:
 
   every render it is given  -> the Deployment, the Service, the
                                tool-catalog ConfigMap and its mount, the
-                               run-store migration Job, and the backend's
+                               run-store migration Job, the tier's
+                               PodDisruptionBudget, and the backend's
                                AGENT_ENABLED row reads "1" with the
                                agent's address
 
@@ -50,6 +51,7 @@ AGENT_COMPONENT = "agent-service"
 AGENT_SERVICE = "agent-service"
 AGENT_CATALOG = "agent-tool-catalog"
 AGENT_RUN_STORE_JOB = "-agent-run-store-migrations"
+AGENT_PDB = "-agent-service-pdb"
 CATALOG_MOUNT = "/app/config"
 
 
@@ -98,6 +100,15 @@ def jobs(docs):
         doc["metadata"]["name"]: doc
         for doc in docs
         if isinstance(doc, dict) and doc.get("kind") == "Job"
+    }
+
+
+def disruption_budgets(docs):
+    """{name: PodDisruptionBudget}."""
+    return {
+        doc["metadata"]["name"]: doc
+        for doc in docs
+        if isinstance(doc, dict) and doc.get("kind") == "PodDisruptionBudget"
     }
 
 
@@ -222,6 +233,17 @@ def check_tier_on(docs, failures):
         failures.append(
             "the agent tier is on, but the chart renders no agent-run-store-migrations Job - "
             "the agent demands the store and never creates it"
+        )
+
+    # The tier's PodDisruptionBudget is gated by the same switch, so it
+    # belongs to the tier's shape: a chart edit that renames or drops it
+    # leaves every other gate green (the render-guard suite asserts its
+    # ABSENCE in the tier-off posture, and an absence assertion cannot
+    # tell "absent because the tier is off" from "absent altogether").
+    if not any(name.endswith(AGENT_PDB) for name in disruption_budgets(docs)):
+        failures.append(
+            "the agent tier is on, but the chart renders no agent-service PodDisruptionBudget - "
+            "the tier's own disruption budget is part of the tier's shape"
         )
 
     catalog = configmaps(docs).get(AGENT_CATALOG)

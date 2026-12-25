@@ -51,7 +51,7 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
       // invents no number — but the deployment carries the size, so a
       // deployment that does not size its own translation leg still
       // answers. An EMPTY value is unset there (the reader skips).
-      expect(backendBlock).toMatch(composeAgentRow(knob));
+      expect(backendBlock).toMatch(composeAgentRow(knob, { sameTarget: true }));
       expect(backend.envVars).toContain(knob);
     }
   });
@@ -66,7 +66,7 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
       // assertion only proves non-emptiness is the repo's own junk
       // pattern — and the COMMENTED env rows sit outside the compose↔env
       // conflict gate, so nothing else owns this value.
-      const shipped = backendBlock.match(composeAgentRow(knob));
+      const shipped = backendBlock.match(composeAgentRow(knob, { sameTarget: true }));
       expect(shipped).not.toBeNull();
       expect(documented.value).toBe(shipped[1]);
     }
@@ -87,13 +87,14 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     ];
     for (const [name, ansibleName, value] of ALLOWANCES) {
       // The row's default, read through the SHARED ansible parser; the row's
-      // BINDING to the group_vars name is asserted here, because that link
-      // is what carries the operator's override to the container.
+      // SHAPE and its BINDING to the group_vars name are asserted here,
+      // because that link is what carries the operator's override to the
+      // container, and the parser reads a default out of any row.
       const emitted = envJ2Vars[name];
       expect(emitted).toBeDefined();
       expect(emitted.count).toBe(1);
       expect(emitted.default).toBe(value);
-      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\|`));
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${emitted.default}'\\) \\}\\}`));
       expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
     }
   });

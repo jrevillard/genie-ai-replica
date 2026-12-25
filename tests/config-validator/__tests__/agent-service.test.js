@@ -911,22 +911,27 @@ describe('the reference budget ships the same sizing on every deployment channel
   test('every budget knob carries the same size on the four deployment channels', () => {
     for (const [name, ansibleName, value] of BUDGET) {
       // The compose row's own default, read through the SHARED row
-      // contract — one copy of the row's shape, never two.
-      const shipped = agentBlock.match(composeAgentRow(name));
+      // contract — one copy of the row's shape, never two. The row must
+      // also read the knob's OWN host variable (`sameTarget`): a row
+      // piped from another knob's variable takes that knob's value, and
+      // no other gate sees it (the env-template row of a commented knob
+      // is absent from the cross-reference).
+      const shipped = agentBlock.match(composeAgentRow(name, { sameTarget: true }));
       expect(shipped).not.toBeNull();
       expect(shipped[1]).toBe(value);
       const documented = envDocumented.find((entry) => entry.name === name);
       expect(documented).toBeDefined();
       expect(documented.value).toBe(value);
       // The env.j2 row's default, read through the SHARED ansible parser
-      // (its count catches a last-wins shadowing). The row's BINDING to
-      // the group_vars name is asserted here: that link is what carries
-      // the operator's override to the container.
+      // (its count catches a last-wins shadowing); the row's SHAPE and
+      // its BINDING to the group_vars name are asserted here, because
+      // that link is what carries the operator's override to the
+      // container, and the parser reads a default out of any row.
       const emitted = envJ2Vars[name];
       expect(emitted).toBeDefined();
       expect(emitted.count).toBe(1);
       expect(emitted.default).toBe(value);
-      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\|`));
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${emitted.default}'\\) \\}\\}`));
       expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
     }
   });
@@ -937,7 +942,7 @@ describe('the reference budget ships the same sizing on every deployment channel
     // harness. A channel that names another runtime serves a runtime the
     // image does not carry — the service refuses at startup, naming the
     // dependency it misses.
-    const shipped = agentBlock.match(composeAgentRow('AGENT_RUNTIME_ID'));
+    const shipped = agentBlock.match(composeAgentRow('AGENT_RUNTIME_ID', { sameTarget: true }));
     expect(shipped).not.toBeNull();
     expect(shipped[1]).toBe('custom-minimal-loop');
     const documented = envDocumented.find((entry) => entry.name === 'AGENT_RUNTIME_ID');
@@ -971,7 +976,20 @@ describe('one flag decides the compose agentic stack', () => {
     // profile is REQUIRED with the flag on (the backend routes to the
     // agentic leg, the agent-service runs only under the profile), and
     // this case keeps that statement there.
-    const header = composeText.split('\n').slice(0, 80).join('\n');
+    // The header is the file's LEADING COMMENT BLOCK, read as such and
+    // not as a line count: the statement must be where the operator reads
+    // it, but the block's length is not a contract — a header that grows
+    // must not fail the suite, and a statement that moves out of the
+    // header must.
+    const headerLines = [];
+    for (const line of composeText.split('\n')) {
+      if (line.trim() === '' || line.trimStart().startsWith('#')) {
+        headerLines.push(line);
+        continue;
+      }
+      break;
+    }
+    const header = headerLines.join('\n');
     expect(header).toContain('profiles: [agent]');
     expect(header).toContain('AGENT_ENABLED');
     expect(header).toMatch(/profile is REQUIRED with the default/);

@@ -242,6 +242,21 @@ def off_posture_flag(values, block):
     return None
 
 
+def answering_path_flags(block):
+    """The extra flags a posture needs so the chart ACCEPTS it.
+
+    The chart refuses a render with no answering path ("agent off, legacy
+    retired"), so the agent tier's own switch-off posture is only a
+    posture the chart renders when the legacy family answers. Without the
+    flag the reference render is refused, the reference never exists, and
+    the switch-off comparison the sweep makes for this block can never be
+    made.
+    """
+    if block == "agent":
+        return ["--set=opea.legacyQuery.enabled=true"]
+    return []
+
+
 def render(chart_path, flags):
     """(rc, stderr, documents, text) for one render."""
     proc = subprocess.run(
@@ -382,14 +397,13 @@ def main():
         base_names = object_names(base_docs)
         for block in blocks:
             cleared_flags = flags + [f"--set={block}=null"]
-            if block == "agent":
-                # The agent tier cleared IS the tier off, and the chart
-                # refuses a render with no answering path ("agent off,
-                # legacy retired"). The legacy family is the temporary
-                # alternative, so the sweep renders THAT posture: the
-                # tier's own degradation stays asserted instead of
-                # turning into a named guard.
-                cleared_flags.append("--set=opea.legacyQuery.enabled=true")
+            # The agent tier cleared IS the tier off, and the chart
+            # refuses a render with no answering path ("agent off,
+            # legacy retired"). The legacy family is the temporary
+            # alternative, so the sweep renders THAT posture: the
+            # tier's own degradation stays asserted instead of
+            # turning into a named guard.
+            cleared_flags.extend(answering_path_flags(block))
             rc, stderr, docs, text = render(chart_path, cleared_flags)
             if rc == 0:
                 rendered += 1
@@ -421,10 +435,14 @@ def main():
                 # renderings of one posture, spelled differently.
                 if silent:
                     off_flag = off_posture_flag(values, block)
-                    off_rows = None
+                    off_flags = []
                     if off_flag:
+                        off_flags.append(off_flag)
+                        off_flags.extend(answering_path_flags(block))
+                    off_rows = None
+                    if off_flags:
                         off_rc, _off_err, off_docs, _off_text = render(
-                            chart_path, flags + [off_flag]
+                            chart_path, flags + off_flags
                         )
                         if off_rc == 0:
                             off_rows = env_rows(off_docs)

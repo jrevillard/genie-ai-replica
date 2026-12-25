@@ -42,7 +42,6 @@ const GLOB = '**/google-credentials*.json';
 // must exclude, and the tracked template, which it must NOT exclude — the
 // template stays stageable under the same rule.
 const KEY_FILE = 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json';
-const TEMPLATE = 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example';
 
 // Each copy is read through its OWN literal path.join(ROOT, '...'): the
 // repo's own gate (tests/config-validator/__tests__/config-validation.test.js)
@@ -52,24 +51,32 @@ const TEMPLATE = 'components/gov-chat-backend/scripts/new-schema-scripts/google-
 // derivation lost sight of it.
 const FILES = [
   {
-    path: '.gitignore',
     label: 'the git rule',
     context: '',
     read: () => fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8')
   },
   {
-    path: 'components/.dockerignore',
     label: 'the backend build context',
     context: 'components/',
     read: () => fs.readFileSync(path.join(ROOT, 'components/.dockerignore'), 'utf8')
   },
   {
-    path: '.dockerignore',
     label: 'the root build contexts',
     context: '',
     read: () => fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8')
   }
 ];
+
+// The tracked template is an INPUT to the gate: the gate asserts that the
+// template keeps a name the rule does not exclude, so a rename of the
+// template must run the gate. It is read through a literal path.join for
+// the same reason the three copies are (the repo's own trigger-derivation
+// gate reads the suite's source by that shape).
+const TEMPLATE = 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example';
+const templateExists = () =>
+  fs.existsSync(
+    path.join(ROOT, 'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example')
+  );
 
 // A rule is read against a CONTEXT: a .gitignore against the repository's
 // root, a .dockerignore against the build context's root — `components/`
@@ -127,6 +134,6 @@ describe('the credentials exclusion', () => {
   });
 
   test('the tracked template is where the copies expect it', () => {
-    expect(fs.existsSync(path.join(ROOT, TEMPLATE))).toBe(true);
+    expect(templateExists()).toBe(true);
   });
 });

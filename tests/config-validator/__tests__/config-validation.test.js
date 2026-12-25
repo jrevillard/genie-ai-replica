@@ -5904,7 +5904,11 @@ const GATE_OWNING_FILES = [
   '.husky/pre-commit',
   // The agent-path manifest is an INPUT to the gate: the suite pins the
   // package list it declares, so a manifest-only edit must run the gate.
-  'scripts/ci/agent-path-packages.json'
+  'scripts/ci/agent-path-packages.json',
+  // The credentials template is an INPUT to the credentials-ignore parity
+  // gate (it asserts the template keeps a name the ignore rules do not
+  // exclude), so a rename of the template must run that gate too.
+  'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example'
 ];
 
 // The gate's reads, taken from the suite's own source: `repo('...')` and

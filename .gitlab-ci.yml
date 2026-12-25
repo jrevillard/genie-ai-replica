@@ -8204,9 +8204,14 @@ config:validate:
         # an MR that edits only a .dockerignore would otherwise merge
         # without the gate ever executing, and the operator's key file
         # would reach the image's build context unchecked. The glob is
-        # tree-shaped: it covers the root .dockerignore and the one under
-        # components/ (the backend build context's).
+        # tree-shaped: it covers every tracked .dockerignore (the root
+        # one, the one under components/ that governs the backend build
+        # context, and the per-component ones, whose contexts cannot hold
+        # the key file at all). The tracked template is an INPUT to the
+        # gate too — it asserts the template keeps a name the rule does
+        # not exclude — so a rename of it must run the gate as well.
         - "**/.dockerignore"
+        - "components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example"
         # The OPEA-free gate (tests/config-validator/__tests__/opea-free-gate.test.js)
         # scans the agent-path packages: an MR that introduces a `comps` import
         # or an OPEA build-time download in one of them must fail the gate in

@@ -308,7 +308,7 @@ class TranslationCreator {
       const fields = placeholders.map(([field]) => field).join(', ');
       const verb = placeholders.length === 1 ? 'carries' : 'carry';
       throw new Error(
-        `Google credentials JSON still holds an angle bracket, the marker the template's placeholders use — ${fields} ${verb} one; paste the downloaded key file's values into ${credentialsPath}`
+        `Google credentials JSON still holds an angle bracket, the marker the template's placeholders use — ${fields} ${verb} one; paste the downloaded key file's values into ${path.resolve(credentialsPath)}`
       );
     }
 

@@ -6043,16 +6043,17 @@ chart:lint:
     # (counter 605).
     #
     # Raised from 2000 on 2026-12-25 (!1751): the knob now bounds the
-    # RELEASE LINE's own first-parent length, and the lines grow — the
-    # PRD line measured 1825 commits and gained 447 in 30 days, so it
-    # would have crossed 2000 within weeks and the budget stop would
-    # have fired on every pipeline touching it. 3000 covers the PRD line
-    # and main (1509, +217/30 days) for the next months; the knob costs
-    # nothing until a line actually reaches it (the loop stops when the
-    # gate can answer, not when the ceiling is reached). Raise it as the
-    # lines grow — the budget message names the line's measured length
-    # next to the ceiling.
-    CHART_HISTORY_MAX_DEPTH: "3000"
+    # RELEASE LINE's own first-parent length, and the lines grow. The
+    # PRD line MEASURED 2179 commits (a FULL fetch — a shallow clone
+    # truncates both lines by the same 354) and gained 447 in 30 days,
+    # so it had ALREADY crossed the old ceiling: the budget stop would
+    # have fired on every pipeline touching it. 4000 covers the PRD line
+    # for ~4 months at that rate, and main (1863, +217/30 days) for
+    # years. The knob costs nothing until a line actually reaches it (the
+    # loop stops when the gate can answer, not when the ceiling is
+    # reached). Raise it as the lines grow — the budget message names the
+    # depth the deepening reached next to the ceiling.
+    CHART_HISTORY_MAX_DEPTH: "4000"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -6726,10 +6727,15 @@ chart:lint:
         # fork's chain under the target's ref, and the chain that holds
         # the diff base would never be the one deepened.
         if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+          # NO origin fallback here: origin is the FORK in this branch, and
+          # a branch of the same name in the fork is a DIFFERENT branch —
+          # fetching it would put the fork's chain under the target's ref,
+          # and the gate reads that ref FIRST. The line is then simply not
+          # carried: the gate answers exit 3 ("read more history") and the
+          # deepen loop's own stop reds the job naming the cause.
           git fetch --quiet $depth "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
             || git fetch --quiet $depth "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-            || git fetch --quiet $depth origin "$refspec" \
-            || echo "warning: could not fetch the target branch $target from the target project"
+            || echo "warning: could not fetch the target branch $target from the target project — the release line is not carried, and the gate cannot compare this change with it"
         else
           git fetch --quiet $depth origin "$refspec" \
             || echo "warning: could not fetch the target branch $target from origin"

@@ -151,8 +151,9 @@ the RELEASE LINE's first-parent chain — the target branch the job fetched
 as `refs/remotes/origin/chart-target`, elsewhere HEAD's; the other chains
 a round deepens — a merge-request's source branch below the merge result
 — are not part of the measurement), not a number of commits to add. The
-knob must cover the LONGEST release line, and the lines grow (main ~1509
-first-parent commits, the PRD line ~1825): raise it as they do. When the
+knob must cover the LONGEST release line, and the lines grow (main measured
+1863 first-parent commits, the PRD line 2179, on a FULL fetch): raise it as
+they do — the knob is at 4000. When the
 bound is out of reach past it, the
 job fails naming the knob — and says plainly that a bound which does
 not lie on this change's line is not a depth problem at all. A round that

@@ -36,8 +36,9 @@
 # change's range: a release line whose history is cut cannot be judged
 # (a version number the unread states spent would be invisible), so the
 # gate asks for the whole line and the loop reads it to its root. The
-# lines grow — main's first-parent chain is ~1500 commits, the PRD
-# line's ~1825 — so the ceiling has to be raised as they do, and the
+# lines grow — main's first-parent chain measured 1863 commits and the
+# PRD line's 2179 (a FULL fetch; a shallow clone truncates both by the
+# same 354) — so the ceiling has to be raised as they do, and the
 # job's fetch grows with it (a line read to its root is most of the
 # repository's history). That is the accepted cost of judging a release
 # line honestly (the alternative — answering over the states the fetch
@@ -74,7 +75,7 @@ GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chart-version-check.py"
 # named base is authoritative.
 
 budget_exhausted() {
-  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (measured at ${fetched_depth:-unknown} commits)." >&2
+  echo "the chart version gate could not read this change's commit range within ${max} commits of history, nor the release line's own history (the deepening reached ${fetched_depth:-unknown} commits of it)." >&2
   echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a release-line pipeline) or the RELEASE LINE's own history (the version the change lands may already have been spent below the cut) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
   echo "  The knob must cover the LONGEST release line (the gate reads a release line to its root when its history is cut), and the lines grow: raise it as they do." >&2
 }
@@ -211,7 +212,7 @@ while :; do
   # A round that added NOTHING cannot add anything next time either: the
   # history cannot grow, so the answer the gate asked for will never
   # come. The ceiling alone is not a stop — the measured chain's natural
-  # length (main 1509, PRD 1825) sits BELOW it, so an exit 3 the
+  # length (main 1863, PRD 2179) sits BELOW it, so an exit 3 the
   # deepening cannot mend would spin until the job's timeout.
   #
   # The measure is what the checkout GAINED (history_objects), not one
@@ -234,8 +235,8 @@ while :; do
   # not a multiple of the step: the last step before the ceiling can
   # overshoot it by far more than the remaining budget — and a step
   # refused for overshooting would leave the budget UNSPENT at the depth
-  # the gate needs (the PRD line sits at ~1825 first-parent commits, the
-  # ceiling at 2000).
+  # the gate needs (the PRD line sits at 2179 first-parent commits, the
+  # ceiling at 4000).
   deepen="$step"
   if [ $((fetched_depth + deepen)) -gt "$max" ]; then
     deepen=$((max - fetched_depth))
@@ -257,9 +258,14 @@ while :; do
     # the pipeline runs in a fork (origin is the fork there, and its
     # branch of the same name is a different branch), origin otherwise.
     if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+      # NO origin fallback here: origin is the FORK in this branch, and a
+      # branch of the same name in the fork is a DIFFERENT branch — it
+      # would put the fork's chain under the ref the gate reads FIRST, and
+      # the gate would answer a verdict over the fork's line. The line
+      # stays uncarrried: the gate keeps asking, and the no-progress stop
+      # reds the job naming the cause.
       git fetch --quiet --deepen="$deepen" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
         || git fetch --quiet --deepen="$deepen" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        || git fetch --quiet --deepen="$deepen" origin "$refspec" \
         || true
     else
       git fetch --quiet --deepen="$deepen" origin "$refspec" || true

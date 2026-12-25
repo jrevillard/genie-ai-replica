@@ -1072,6 +1072,36 @@ def test_a_branch_that_re_takes_the_default_branchs_number_is_not_a_collision(tm
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
 
 
+def test_a_same_project_pipeline_reads_the_release_line_under_its_own_name(
+    tmp_path,
+):
+    """The other side of the fork rule: when the pipeline runs in the
+    merge request's TARGET project, 'origin' IS the target's remote, and
+    the branch under its own name is the release line. The gate reads it
+    (the job's own ref is absent in this checkout)."""
+    repo = tmp_path / "same-project-line"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.2\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the change")
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+    })
+    assert code == 0, output
+    assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in output
+
+
 def test_a_fork_pipeline_does_not_read_the_forks_branch_as_the_release_line(
     tmp_path,
 ):
@@ -1202,6 +1232,37 @@ def test_a_push_to_a_product_release_line_that_re_takes_a_spent_number_fails(
     assert first.startswith(
         "FAIL: the chart's version '0.2.2' already names another"
     )
+
+
+def test_a_push_that_sets_a_spent_number_back_without_touching_the_content_fails(
+    tmp_path,
+):
+    """The collision check judges the version the change LANDS, not the
+    content the change touches. A push that sets the version back to a
+    number the line already spent — over a DIFFERENT chart content, the
+    content it left alone — names two trees under one number, and the
+    gate must fail it: the span touched no content, but the number the
+    change lands is spoken for."""
+    repo = tmp_path / "spent-number-back"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    # The line spends 0.2.2 over one tree, then 0.2.3 over another.
+    _commit_step(repo, CHART_BUMP, 1, 0, "the first release")
+    _commit_step(repo, CHART_BUMP, 2, 1, "the second release")
+    before = _git(repo, "rev-parse", "HEAD")
+    # The push takes the old number back — and touches NO content.
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.2\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a push that takes the old number back")
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    code, output, _ = _run_env(repo, _push_env(before))
+    assert code == 1
+    assert "FAIL: the chart's version '0.2.2' already names another" in output
 
 
 def test_a_release_lines_push_is_judged_as_the_push_it_is(tmp_path):

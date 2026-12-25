@@ -38,6 +38,15 @@ temporary.
   (the run store) and `AGENT_AUDIT_KEY` (the audit digest). No default can
   supply them, and the migration one-shot fails on an empty password — the
   agent service then never starts (it waits for the store).
+- The SWARM venue rides the same switch, and Swarm IGNORES profiles: an
+  upgraded swarm stack gains the four agent services (the run-store
+  migrations one-shot, the agent service, the retrieval service and the mock
+  scheduler) with `replicas: ${AGENT_ENABLED:-1}`, and they fail without the
+  operator's credentials — the one-shot on an empty `AGENT_ARANGO_PASSWORD`,
+  the agent service without its Secret, the retrieval service without
+  `RETRIEVAL_SERVICE_ARANGO_PASSWORD`. A swarm deployment that wants the old
+  posture sets `AGENT_ENABLED=0` in the stack's environment; the compose
+  profile does not reach Swarm.
 - The documented LEGACY rollback needs the flag too — a transitional
   posture that goes with the legacy deletion: `--profile legacy-query`
   AND `DEPLOY_LEGACY_QUERY=1` AND `AGENT_ENABLED=0`. The backend routes to the
@@ -113,10 +122,20 @@ here.
   `services.backend.env`, `agent.runtime.id`), the way the admission lane's
   size already did. A deployment that sizes its own runs overrides them one
   knob at a time.
+- Two render refusals that were dormant while the tier defaulted to off now
+  fire, because the default posture turns the tier on: the agent's run-event
+  trace needs the log sink, so `observability.logs.enabled=false` is refused
+  by name ("enable observability.logs.enabled, or switch the agent tier
+  off"), and the agent's port assembly needs the document repository, so
+  `services.documentRepository.enabled=false` is refused too ("agent.enabled
+  is true but services.documentRepository.enabled is not"). An overlay that
+  turns either of them off has to turn the agent tier off as well — or turn
+  them on.
 
 **Manual step required** on Kubernetes: an upgraded release needs the GPU
-node host configured (if it does not already serve one) and the agent-store
-Secret present. Both were already required by a deployment that switched the
+node host configured (if it does not already serve one), the agent-store
+Secret present, and — for an overlay that turns the log sink or the document
+repository off — the agent tier off as well (the render now refuses both). Both were already required by a deployment that switched the
 agent tier on; they are now required by the DEFAULT posture. An overlay that
 names NO GPU block at all cannot upgrade the chart until it names one: the
 render refuses it, naming `opea.gpu.nodeHost` (external mode) — point it at

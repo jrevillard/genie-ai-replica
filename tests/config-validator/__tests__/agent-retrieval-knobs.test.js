@@ -63,7 +63,7 @@ function check(envRows, composeText = compose(), adapterText = adapterSource()) 
 }
 
 describe('#2425 — the compose surface refuses the combinations the agent lane cannot serve', () => {
-  test('the repository as shipped is clean (agent off by default, every knob at its default)', () => {
+  test('the repository as shipped is clean (the agent tier on by default, every knob at its default)', () => {
     const result = validateAgentRetrievalKnobs({
       envTemplateFile: path.join(REPO_ROOT, ENV_FILE),
       composeFile: path.join(REPO_ROOT, COMPOSE_FILE),
@@ -150,7 +150,11 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
   });
 
   test('an unservable value with the agent tier off is the legacy lane alone — clean', () => {
-    const result = check(['RETRIEVER_ARANGO_SEARCH_MODE=hybrid']);
+    // The tier's state is the deployment's: an ACTIVE row says it, and
+    // with no row the SHIPPED default decides — which is the agent tier ON
+    // since #3127's Phase 1. A fixture that means "the tier is off" has to
+    // say so.
+    const result = check(['AGENT_ENABLED=0', 'RETRIEVER_ARANGO_SEARCH_MODE=hybrid']);
     expect(result.errors).toEqual([]);
   });
 

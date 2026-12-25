@@ -381,7 +381,16 @@ def main():
         base_rows = env_rows(base_docs)
         base_names = object_names(base_docs)
         for block in blocks:
-            rc, stderr, docs, text = render(chart_path, flags + [f"--set={block}=null"])
+            cleared_flags = flags + [f"--set={block}=null"]
+            if block == "agent":
+                # The agent tier cleared IS the tier off, and the chart
+                # refuses a render with no answering path ("agent off,
+                # legacy retired"). The legacy family is the temporary
+                # alternative, so the sweep renders THAT posture: the
+                # tier's own degradation stays asserted instead of
+                # turning into a named guard.
+                cleared_flags.append("--set=opea.legacyQuery.enabled=true")
+            rc, stderr, docs, text = render(chart_path, cleared_flags)
             if rc == 0:
                 rendered += 1
                 garbage = GARBAGE.search(text)

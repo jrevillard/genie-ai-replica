@@ -110,6 +110,20 @@ langchain-experimental==0.4.0
 langchain-huggingface==1.0.1
 langchain-openai==1.1.14
 langchain-text-splitters==1.1.2
+# markdown (the PyPI "Markdown" package — NOT markdown-it-py, which this
+# lock already carries for a different consumer): EXPLICIT pin (#3157).
+# The standard loader's Markdown path needs it: comps/dataprep/src/utils.py's
+# load_md() → UnstructuredMarkdownLoader._get_elements() →
+# `from unstructured.partition.md import partition_md` → that module does a
+# module-level `import markdown`. unstructured 0.27.37 declares the package
+# only under its optional extras (`md`, `all-docs`, `local-inference`), so a
+# base install does NOT carry it — and the
+# slim lock installs the base package. Without it the first .md ingestion
+# on the slim image dies on ImportError (HTTP 500) whenever
+# CONTENT_EXTRACTION_METHOD is not "docling". Same version the fat lock
+# pins (OPEA's own requirements.in lists markdown directly; neither
+# unstructured 0.18.32 nor 0.27.37 carries it in a base install).
+markdown==3.10.3
 numpy==1.26.4
 # openai 2.x is FORCED by the langchain migration (#3170):
 # langchain-openai 1.1.14 requires openai >= 2.26.0. Pinned at that floor.

@@ -21,6 +21,34 @@ COPY components/gov-chat-backend/scripts/provision ./scripts/provision
 # lockfile.
 RUN npm install --no-save arangojs@8.8.1 dotenv@16.6.1
 
+# The OS packages are refreshed by a separate, bustable layer: the monthly
+# rebuild passes --build-arg CACHE_BUST=<timestamp>, and a layer that takes
+# that argument is the only one whose cache key changes. (The monthly
+# schedule is INACTIVE by operator decision; the rebuild that actually
+# moves these packages is the forced one:
+# GITLAB_HOST=gitlab.com glab ci run -b main --variables
+# 'FORCE_IMAGE_REBUILD:true'.)
+#
+# Position: after the expensive layers (what sits above it stays cached — a
+# layer's cache key includes its parent), before the writes to package-owned
+# paths (a package that moves would restore its own files over ours), and
+# still root.
+#
+# Why this image carries one: node:22-alpine ships Alpine v3.25's busybox
+# 1.38.0-r9, and the v3.25 branch has since fixed it (1.38.0-r10 .. r13).
+# busybox is NOT pinned in that base image's /etc/apk/world, so `apk
+# upgrade` CAN move it — but only if the image has an upgrade layer at all,
+# and this one had none (the 2026-11-18 exclusion covered CVE-2026-85091,
+# where Alpine's zlib was not affected). The busybox advisories of the
+# 2026-12-22 campaign (CVE-2025-60876, CVE-2026-38753, CVE-2026-38755)
+# are in scope, so the layer is back (#3135).
+#
+# `apk info -v busybox` prints the EXACT package version (with the Alpine -r
+# revision) into the build log: the build itself is the proof of what ships.
+ARG CACHE_BUST=0
+RUN CACHE_BUST=$CACHE_BUST apk upgrade --no-cache \
+    && apk info -v busybox
+
 # Non-root (#1227): the runner only reads its own files and talks to
 # ArangoDB over the network — no writable path, no privileged port.
 USER node

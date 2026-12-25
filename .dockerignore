@@ -45,6 +45,13 @@ api-gateway-solution/
 # Secrets (never in build context)
 secrets/
 
+# Google Cloud credentials (the translation scripts' key file). The glob is
+# repeated in .gitignore and in components/.dockerignore; the config-validator
+# gate (credentials-ignore-parity) asserts the three carry it. It is listed
+# here because the components/ exclusion above re-includes a few subtrees, and
+# a key file left inside one of them would be baked into a root-context image.
+**/google-credentials*.json
+
 # Deploy
 deploy/
 

@@ -6604,7 +6604,25 @@ chart:lint:
     # its off posture is no longer a RENDER: it is the refusal "agent off,
     # legacy retired" (the render guards cover that case) — the check
     # reads every render it is given.
-    - python3 scripts/ci/chart-agent-tier-check.py /tmp/rendered.yaml /tmp/rendered-full.yaml
+    # Every render of this job carries the tier (it is the default
+    # answering path), and the surfaces where the tier's shape differs most
+    # are the ones the in-cluster renders exercise — the agent's model-peer
+    # rules only appear there. The gate reads all of them.
+    - >-
+      python3 scripts/ci/chart-agent-tier-check.py
+      /tmp/rendered.yaml
+      /tmp/rendered-full.yaml
+      /tmp/rendered-prod.yaml
+      /tmp/rendered-incluster.yaml
+      /tmp/rendered-incluster-override.yaml
+      /tmp/rendered-incluster-granite3.yaml
+      /tmp/rendered-okf-incluster.yaml
+      /tmp/rendered-legacy-query-off.yaml
+      /tmp/rendered-legacy-query-standalone.yaml
+      /tmp/rendered-tag-global.yaml
+      /tmp/rendered-tag-variant.yaml
+      /tmp/rendered-tag-pinned.yaml
+      /tmp/rendered-tag-mutable.yaml
     # The schema types every boolean leaf of values.yaml so a wrongly-typed
     # knob fails with the operator's path instead of "wrong type for value;
     # expected bool". This check keeps the two lists from drifting.

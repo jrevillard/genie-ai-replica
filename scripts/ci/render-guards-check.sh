@@ -1772,6 +1772,23 @@ expect_render_lacks "the tier-off posture renders no agent workload" \
   "name: test-genieai-umbrella-agentservice" \
   $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
 
+# The other three objects of the tier, by the names they render under: the
+# Service the backend would dial, the tool catalog the agent mounts, and the
+# store-migration one-shot. The tier-off posture renders NONE of them — an
+# orphan Service or a stranded Job is a workload a deployment pays for and
+# nothing serves.
+expect_render_lacks "the tier-off posture renders no agent service" \
+  "name: agent-service" \
+  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+
+expect_render_lacks "the tier-off posture renders no agent tool catalog" \
+  "name: agent-tool-catalog" \
+  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+
+expect_render_lacks "the tier-off posture renders no agent store migration" \
+  "name: test-genieai-umbrella-agent-run-store-migrations" \
+  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+
 # 42. The tier's budget knobs are read fail-closed at RUN time, so a knob
 #     that is not a positive number is discovered on a pod that is already
 #     rolled out (a 503, on an installed deployment). The render refuses it

@@ -942,6 +942,19 @@ describe('one flag decides the compose agentic stack', () => {
     contracts = parseComposeServiceContracts(COMPOSE_PATH);
   });
 
+  test('the compose file states the pairing the flag needs', () => {
+    // The chart refuses a release with no answering path; Compose has no
+    // render step, so the counterpart is the compose file's own header —
+    // the surface the operator reads. The header states that the agent
+    // profile is REQUIRED with the flag on (the backend routes to the
+    // agentic leg, the agent-service runs only under the profile), and
+    // this case keeps that statement there.
+    const header = composeText.split('\n').slice(0, 80).join('\n');
+    expect(header).toContain('profiles: [agent]');
+    expect(header).toContain('AGENT_ENABLED');
+    expect(header).toMatch(/profile is REQUIRED with the default/);
+  });
+
   test('the compose flag decides the service row, the store provisioning and the corpus service', () => {
     // One flag for the whole tier. The service's OWN readiness row
     // reports the value it sees (a row left at 0 makes a RUNNING agent

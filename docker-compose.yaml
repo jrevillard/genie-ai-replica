@@ -47,6 +47,12 @@
 #     Swarm ignores profiles and uses AGENT_ENABLED env var instead
 #     (default: 1 = the agentic path is the default answering path;
 #     0 parks the tier)
+#     The profile is REQUIRED with the default: the backend routes to the
+#     agentic leg (AGENT_ENABLED defaults to 1) and the agent-service only
+#     runs under the profile, so `docker compose up -d` without it leaves a
+#     backend dialing a service nothing runs. Compose has no render step,
+#     so the chart's "no answering path" refusal has no counterpart here —
+#     the pairing is stated here, at the surface the operator reads.
 #   - the admin-logs substrate (VictoriaLogs + OTel Collector + otel-collector-init)
 #     is always-on — no profile label, starts by default in compose up and runs
 #     unconditionally in Swarm so admin endpoints stay functional regardless of

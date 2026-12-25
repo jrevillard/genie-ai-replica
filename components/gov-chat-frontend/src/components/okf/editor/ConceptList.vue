@@ -958,6 +958,9 @@ export default {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* the ellipsis needs a single line; the nowrap is inherited from the
+     row title and restated here because the truncation depends on it */
+  white-space: nowrap;
 }
 .okf-cl__row-title .ds-pill,
 .okf-cl__row-title .okf-cl__origin {

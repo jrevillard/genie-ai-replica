@@ -98,6 +98,13 @@ const CHIP_SURFACES = [
     label: '.okf-access__pill-text'
   },
   {
+    name: 'access picker row ("has access" beside the pinned username)',
+    file: 'access',
+    row: '.okf-access__picker-row',
+    chip: '.okf-access__picker-pill',
+    label: '.okf-access__picker-pill-text'
+  },
+  {
     name: 'autocorrect group head (blank badge beside the concept id)',
     file: 'autocorrect',
     row: '.okf-ac__group-head',
@@ -110,6 +117,13 @@ const CHIP_SURFACES = [
     row: '.okf-dedup__group-head',
     chip: '.okf-dedup__pill',
     label: '.okf-dedup__pill-text'
+  },
+  {
+    name: 'dedup member row (the Keeper chip beside the member title)',
+    file: 'dedup',
+    row: '.okf-dedup__member',
+    chip: '.okf-dedup__keeper-pill',
+    label: '.okf-dedup__keeper-pill-text'
   },
   {
     name: 'pii resolved head (the resolved count beside the title)',
@@ -158,6 +172,32 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
   });
 });
 
+describe('testing lab probe legs: EVERY capped pill carries a truncating label (#3176)', () => {
+  const template = templateOf(SOURCES.headtest);
+
+  it('the label spans are one per capped pill — a capped pill without one clips mid-glyph', () => {
+    const pills = (template.match(/class="okf-headtest__probe-pill"/g) || []).length;
+    const labels = (template.match(/class="okf-headtest__probe-pill-text"/g) || []).length;
+    expect(pills).toBeGreaterThan(0);
+    expect(labels).toBe(pills);
+  });
+});
+
+describe('dedup member row: the member title truncates instead of pushing its row (#3176)', () => {
+  const style = styleBlock(SOURCES.dedup);
+
+  it('the title (keeper strong / plain span) is its own truncating flex item', () => {
+    const body = rule(style, '.okf-dedup__member strong');
+    expect(body).not.toBeNull();
+    // the same grouped rule answers for the plain (non-keeper) title span
+    expect(rule(style, '.okf-dedup__member > span')).toBe(body);
+    expectDecl(body, 'min-width: 0');
+    expectDecl(body, 'overflow: hidden');
+    expectDecl(body, 'text-overflow: ellipsis');
+    expectDecl(body, 'white-space: nowrap');
+  });
+});
+
 describe('concept list row title: the title truncates instead of the badges (#3176)', () => {
   const style = styleBlock(SOURCES.concepts);
   const template = templateOf(SOURCES.concepts);
@@ -167,6 +207,10 @@ describe('concept list row title: the title truncates instead of the badges (#31
     expectDecl(body, 'min-width: 0');
     expectDecl(body, 'overflow: hidden');
     expectDecl(body, 'text-overflow: ellipsis');
+    // the truncation depends on it — not inherited-by-luck from the row
+    expectDecl(body, 'white-space: nowrap');
+    // and the row the text truncates inside stays single-line
+    expectDecl(rule(style, '.okf-cl__row-title'), 'white-space: nowrap');
   });
 
   it('the badges and the origin tag are pinned unshrunk, so the clipping cannot hide them', () => {

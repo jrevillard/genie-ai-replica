@@ -77,8 +77,10 @@
             <strong v-if="m.concept_id === g.keeper">{{ m.title || m.concept_id }}</strong>
             <span v-else>{{ m.title || m.concept_id }}</span>
             <small class="okf-dedup__len">{{ m.body_len }}</small>
-            <DsPill v-if="m.concept_id === g.keeper" variant="success">
-              {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
+            <DsPill v-if="m.concept_id === g.keeper" variant="success" class="okf-dedup__keeper-pill">
+              <span class="okf-dedup__keeper-pill-text">
+                {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
+              </span>
             </DsPill>
           </label>
 
@@ -314,6 +316,37 @@ export default {
   align-items: center;
   gap: var(--space-sm);
   padding: var(--space-xs) 0;
+  /* #3176 — the row wraps so the Keeper chip and the body length drop to
+     their own line when the member title cannot shrink further, instead of
+     being pushed past the panel (the same class as the group head above). */
+  flex-wrap: wrap;
+}
+.okf-dedup__member strong,
+.okf-dedup__member > span {
+  /* #3176 — the member title (free text, or an id when the title is
+     absent) truncates instead of pushing its row past the panel:
+     min-width: 0 zeroes the automatic minimum an unbreakable token would
+     demand. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.okf-dedup__keeper-pill {
+  /* #3176 — the chip is capped to the member row: its own label is a
+     locale string, so without the cap it could leave the panel. The
+     overflow is the load-bearing half — it zeroes the chip's automatic
+     minimum size, so the nowrap label can shrink and the chip can fit;
+     the max-width is the hard limit on top. */
+  max-width: 100%;
+  overflow: hidden;
+}
+.okf-dedup__keeper-pill-text {
+  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
+     and restated here because the truncation depends on it */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-dedup__len {
   color: var(--muted);

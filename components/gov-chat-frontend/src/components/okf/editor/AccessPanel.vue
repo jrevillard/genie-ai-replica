@@ -221,8 +221,10 @@
               <span class="okf-access__picker-username">{{ u.username }}</span>
               <span class="okf-access__picker-name">{{ u.name || '' }}</span>
               <span class="okf-access__picker-email">{{ u.email || '' }}</span>
-              <DsPill v-if="u.has_access" variant="success">
-                {{ translate('okf.editor.access.pickerHasAccess', 'has access') }}
+              <DsPill v-if="u.has_access" variant="success" class="okf-access__picker-pill">
+                <span class="okf-access__picker-pill-text">
+                  {{ translate('okf.editor.access.pickerHasAccess', 'has access') }}
+                </span>
               </DsPill>
               <!-- David (2026-10-17): "cannot remove grants once users have
                    access" — the picker is where the steward GRANTED, so it
@@ -703,6 +705,27 @@ export default {
   padding: 6px 8px;
   font-size: 12px;
   cursor: pointer;
+  /* #3176 — the row wraps so the "has access" chip and the Revoke button
+     drop to their own line when the 120px username pin plus the gaps
+     exceed the rail's 170px minimum, instead of being pushed past the
+     panel (the same class as the panel head above). */
+  flex-wrap: wrap;
+}
+.okf-access__picker-pill {
+  /* #3176 — the chip is capped to the picker row: its own label is a
+     locale string, so without the cap it could leave the panel. The
+     overflow is the load-bearing half — it zeroes the chip's automatic
+     minimum size, so the nowrap label can shrink and the chip can fit;
+     the max-width is the hard limit on top. */
+  max-width: 100%;
+  overflow: hidden;
+}
+.okf-access__picker-pill-text {
+  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
+     and restated here because the truncation depends on it */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .okf-access__picker-row--off .okf-access__picker-row {
   cursor: default;

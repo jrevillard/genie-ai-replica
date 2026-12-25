@@ -735,20 +735,28 @@
               <div class="okf-headtest__probe-leg">
                 <strong>{{ translate('okf.testingLab.probe.corpusLeg', 'Corpus coverage') }}</strong>
                 <DsPill v-if="probePanel.verdict === 'answerable'" variant="success" class="okf-headtest__probe-pill">
-                  {{ translate('okf.testingLab.probe.answerable', 'answerable') }} · {{ probePanel.top_score }}
+                  <span class="okf-headtest__probe-pill-text">
+                    {{ translate('okf.testingLab.probe.answerable', 'answerable') }} · {{ probePanel.top_score }}
+                  </span>
                 </DsPill>
                 <DsPill v-else-if="probePanel.verdict === 'weak'" variant="warning" class="okf-headtest__probe-pill">
-                  {{ translate('okf.testingLab.probe.weak', 'weak match') }} · {{ probePanel.top_score }}
+                  <span class="okf-headtest__probe-pill-text">
+                    {{ translate('okf.testingLab.probe.weak', 'weak match') }} · {{ probePanel.top_score }}
+                  </span>
                 </DsPill>
                 <DsPill
                   v-else-if="probePanel.verdict === 'unanswerable'"
                   variant="danger"
                   class="okf-headtest__probe-pill"
                 >
-                  {{ translate('okf.testingLab.probe.unanswerable', 'not in corpus') }} · {{ probePanel.top_score }}
+                  <span class="okf-headtest__probe-pill-text">
+                    {{ translate('okf.testingLab.probe.unanswerable', 'not in corpus') }} · {{ probePanel.top_score }}
+                  </span>
                 </DsPill>
                 <DsPill v-else variant="secondary" class="okf-headtest__probe-pill">
-                  {{ translate('okf.testingLab.probe.unknown', 'unknown') }}
+                  <span class="okf-headtest__probe-pill-text">
+                    {{ translate('okf.testingLab.probe.unknown', 'unknown') }}
+                  </span>
                 </DsPill>
               </div>
             </div>

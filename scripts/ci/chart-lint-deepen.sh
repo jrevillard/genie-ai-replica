@@ -213,14 +213,18 @@ progress_signature() {
 #   * a line missing in the GATE would be judged as a feature branch,
 #     whose landing the gate cannot compare with anything — a MISSED
 #     collision check.
-RELEASE_LINE_GLOBS='*/prd release/*'
+# An ARRAY, not a word-split string: a word-split list is also
+# pathname-expanded against the CURRENT directory, so a checkout holding
+# a directory that matches '*/prd' or 'release/*' would silently replace
+# the pattern with that directory's path and stop matching the branch.
+RELEASE_LINE_GLOBS=('*/prd' 'release/*')
 
 is_release_line() {
   local branch="${1:-}"
   [ -n "$branch" ] || return 1
   [ "$branch" = "${CI_DEFAULT_BRANCH:-}" ] && return 0
   local glob
-  for glob in $RELEASE_LINE_GLOBS; do
+  for glob in "${RELEASE_LINE_GLOBS[@]}"; do
     # A shell glob: '*' stands for any characters, '/' included.
     case "$branch" in
       $glob) return 0 ;;

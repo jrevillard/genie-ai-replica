@@ -1270,14 +1270,24 @@ def main():
         print(moved)
         return 0
     if release_line is None:
+        # The merge-request path, and this checkout does not carry the
+        # target branch — so the states the line holds cannot be read and
+        # the collision check cannot run. Answering PASS here would skip
+        # the check entirely: a change that re-takes a spent number would
+        # go green. The gate says it could not judge, and the job's deepen
+        # loop fetches the target branch (the chart:lint job fetches it as
+        # refs/remotes/origin/chart-target) and asks again.
         print(
-            "warning: the release line is not carried by this checkout — the "
-            "chart's version was NOT compared with the versions the release "
-            "line already spends.",
-            file=sys.stderr,
+            "OUT OF REACH: the release line is not carried by this checkout "
+            "— the chart's version was NOT compared with the versions the "
+            "release line already spends.\n"
+            "  The release line is the merge request's target branch. The "
+            "chart:lint job fetches it as refs/remotes/origin/chart-target "
+            "before the gate runs, and its deepen loop widens that fetch "
+            "until the gate can read it; a checkout that never carries it "
+            "cannot be judged here."
         )
-        print(moved)
-        return 0
+        return 3
     states = release_states(release_line, chart)
     if states is None:
         print(

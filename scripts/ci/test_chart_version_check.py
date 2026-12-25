@@ -1296,6 +1296,27 @@ def test_a_push_that_sets_a_spent_number_back_without_touching_the_content_fails
     assert "FAIL: the chart's version '0.2.2' already names another" in output
 
 
+def test_a_manifest_edit_that_moves_no_version_says_so(tmp_path):
+    """The empty-span verdict must state what happened: a manifest edit
+    that moves no version says the version STAYED, not that it moved to
+    itself. The verdict is the operator's only account of the gate."""
+    repo = tmp_path / "manifest-only"
+    repo.mkdir()
+    _init_repo(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.1\ndescription: a fix\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a description fix")
+    code, output, _ = _run_env(repo, _push_env(before))
+    assert code == 0
+    assert (
+        "the chart's version stayed at 0.2.1 without a content change" in output
+    )
+
+
 def test_a_release_lines_push_is_judged_as_the_push_it_is(tmp_path):
     """A release line's push is judged as the push it carries: the line's
     own earlier pushes were judged when they landed, and the branch's

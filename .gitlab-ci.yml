@@ -6050,7 +6050,7 @@ chart:lint:
     # so it had ALREADY crossed the old ceiling: the budget stop would
     # have fired on every pipeline touching it. 4000 covers the PRD line
     # for ~4 months at that rate, and main (1863, +217/30 days) for
-    # years. The knob costs nothing until a line actually reaches it (the
+    # ~10 months. The knob costs nothing until a line actually reaches it (the
     # loop stops when the gate can answer, not when the ceiling is
     # reached). Raise it as the lines grow — the budget message names the
     # depth the deepening reached next to the ceiling.

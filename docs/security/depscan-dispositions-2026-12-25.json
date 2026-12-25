@@ -4,7 +4,7 @@
  "generated_from": {
   "census": "GitLab GraphQL project.vulnerabilities(state: [DETECTED], reportType: [DEPENDENCY_SCANNING])",
   "project_id": 89865120,
-  "census_scope": "the nine npm package families this wave was dispatched for (issue #3197's census, taken live 2026-12-25T20:2xZ): cross-spawn, js-yaml, brace-expansion, browserslist, baseline-browser-mapping, ws, compression, ip-address, uuid — the live entity inventory carries more DETECTED dependency-scanning rows outside these families (the dataprep python pins and the sub-policy-severity npm leftovers); they are !1753's resolve rows and stay out of this wave",
+  "census_scope": "the nine npm package families this wave was dispatched for (the families of issue #3197's census, taken live by the dispatching orchestrator on 2026-12-25; this manifest's own inventory captured 2026-12-25T21:20Z): cross-spawn, js-yaml, brace-expansion, browserslist, baseline-browser-mapping, ws, compression, ip-address, uuid — the live entity inventory carries more DETECTED dependency-scanning rows outside these families (the dataprep python pins and the sub-policy-severity npm leftovers); they are !1753's resolve rows and stay out of this wave",
   "mechanics_note": "these entities are the RESOLVED rows of the 2026-12-24 manifest (!1753) that flipped back to DETECTED when the post-landing scans re-detected the versions main still carries — !1753's fixes sit in its pending MR, so the re-detection reverted the resolve transitions. Dismissal is the durable transition: the dismissed entities of the earlier waves (minimatch, orjson, vue-i18n, ...) stayed dismissed through the same rescans, while these resolve rows reverted. Dismissals executed from this manifest survive !1753's landing (a dismissed entity that later goes stale simply stays dismissed)."
  },
  "schema": {
@@ -40,7 +40,7 @@
  "classes": {
   "not-applicable": {
    "rationale": [
-    "the finding does not describe the shipped runtime — the vulnerable path is never reached: cross-spawn's three advisories are Windows-only spawn paths on a Linux-container fleet; ip-address rides a geoip-lite chain no module imports"
+    "the finding does not describe the shipped runtime — the vulnerable path is never reached: cross-spawn's three advisories are Windows-only spawn paths on a Linux-container fleet; ip-address's only requirer is geoip-lite's updatedb maintenance script, and geoip-lite's runtime library never loads it"
    ]
   },
   "used-in-tests": {
@@ -246,7 +246,7 @@
    },
    "transition": "dismiss",
    "evidence_class": "not-applicable",
-   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "reason": "the flagged copies ride geoip-lite in the document-repository image; geoip-lite itself is loaded at boot (shared-lib's security-middleware requires it, and the Dockerfile copies shared/lib), but its runtime library never requires ip-address — the only requirer is the updatedb maintenance script (verified: no ip-address require under geoip-lite/lib/) — so the vulnerable Address4/Address6 code never loads at serve time; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
    "dismissal_reason": "NOT_APPLICABLE"
   },
   {
@@ -292,7 +292,7 @@
    },
    "transition": "dismiss",
    "evidence_class": "not-applicable",
-   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "reason": "the flagged copies ride geoip-lite in the document-repository image; geoip-lite itself is loaded at boot (shared-lib's security-middleware requires it, and the Dockerfile copies shared/lib), but its runtime library never requires ip-address — the only requirer is the updatedb maintenance script (verified: no ip-address require under geoip-lite/lib/) — so the vulnerable Address4/Address6 code never loads at serve time; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
    "dismissal_reason": "NOT_APPLICABLE"
   },
   {
@@ -315,7 +315,7 @@
    },
    "transition": "dismiss",
    "evidence_class": "not-applicable",
-   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "reason": "the flagged copies ride geoip-lite in the document-repository image; geoip-lite itself is loaded at boot (shared-lib's security-middleware requires it, and the Dockerfile copies shared/lib), but its runtime library never requires ip-address — the only requirer is the updatedb maintenance script (verified: no ip-address require under geoip-lite/lib/) — so the vulnerable Address4/Address6 code never loads at serve time; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
    "dismissal_reason": "NOT_APPLICABLE"
   },
   {
@@ -410,7 +410,7 @@
    },
    "transition": "dismiss",
    "evidence_class": "not-applicable",
-   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "reason": "the flagged copies ride geoip-lite in the document-repository image; geoip-lite itself is loaded at boot (shared-lib's security-middleware requires it, and the Dockerfile copies shared/lib), but its runtime library never requires ip-address — the only requirer is the updatedb maintenance script (verified: no ip-address require under geoip-lite/lib/) — so the vulnerable Address4/Address6 code never loads at serve time; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
    "dismissal_reason": "NOT_APPLICABLE"
   },
   {
@@ -528,7 +528,7 @@
    },
    "transition": "dismiss",
    "evidence_class": "not-applicable",
-   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "reason": "the flagged copies ride geoip-lite in the document-repository image; geoip-lite itself is loaded at boot (shared-lib's security-middleware requires it, and the Dockerfile copies shared/lib), but its runtime library never requires ip-address — the only requirer is the updatedb maintenance script (verified: no ip-address require under geoip-lite/lib/) — so the vulnerable Address4/Address6 code never loads at serve time; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
    "dismissal_reason": "NOT_APPLICABLE"
   },
   {
@@ -955,7 +955,7 @@
    },
    "transition": "dismiss",
    "evidence_class": "not-applicable",
-   "reason": "the flagged copies ride geoip-lite in the document-repository tree, and geoip-lite is declared in package.json but never imported by any module (verified: no require/import of geoip-lite or ip-address anywhere in the tree) — the chain never loads at runtime; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
+   "reason": "the flagged copies ride geoip-lite in the document-repository image; geoip-lite itself is loaded at boot (shared-lib's security-middleware requires it, and the Dockerfile copies shared/lib), but its runtime library never requires ip-address — the only requirer is the updatedb maintenance script (verified: no ip-address require under geoip-lite/lib/) — so the vulnerable Address4/Address6 code never loads at serve time; every fix lives on the 10.x major line, reachable only through the geoip-lite ^2 bump which ships with !1753",
    "dismissal_reason": "NOT_APPLICABLE"
   },
   {

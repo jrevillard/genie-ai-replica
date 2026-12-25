@@ -6663,12 +6663,13 @@ chart:lint:
     # cannot be resolved and the commit cannot be diffed against its
     # parent.
     #
-    # The initial fetch plan (the target branch, every branch tip at
-    # depth 50, and this checkout's own chain) and the deepening loop
-    # have ONE owner: scripts/ci/chart-lint-deepen.sh (#3198). It
-    # fetches before its first gate run, records every fetch's outcome
-    # (a failed fetch is named in the stop message), and keeps the
-    # refspec, URLs, fork rule and wildcard exemptions in a single place.
+    # The initial fetch plan (the target branch, the branch tips when the
+    # fork-point scan reads them, and this checkout's own chain) and the
+    # deepening loop have ONE owner: scripts/ci/chart-lint-deepen.sh
+    # (#3198). It fetches before its first gate run, records every fetch's
+    # outcome (a failure is warned on immediately and summarized before
+    # every exit, and named at the budget stop), and keeps the refspec,
+    # URLs, fork rule and wildcard exemptions in a single place.
     # The gate reads THIS change's commit range, and that range starts at
     # a commit the fetch may not have reached: the branch's fork point (a
     # branch pipeline) or the merge request's diff base (a merge-request

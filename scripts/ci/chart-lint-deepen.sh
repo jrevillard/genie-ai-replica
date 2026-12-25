@@ -83,6 +83,15 @@ case "${CHART_HISTORY_DEPTH:-200}" in
     ;;
 esac
 initial_depth="${CHART_HISTORY_DEPTH:-200}"
+# CHART_HISTORY_MAX_DEPTH is the ABSOLUTE ceiling: the initial phase must
+# not fetch past it before the loop's budget check can run.
+if [ "$initial_depth" -gt "$max" ]; then
+  initial_depth="$max"
+fi
+initial_tips_depth="$step"
+if [ "$initial_tips_depth" -gt "$max" ]; then
+  initial_tips_depth="$max"
+fi
 
 measured_depth() {
   # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
@@ -150,8 +159,10 @@ fetch_target() {
     # reach is the target's inbound job-token allowlist, and it is the
     # FORK's token when the pipeline runs in the fork, so it only works
     # when the target allowlists the fork's project. A private target
-    # that refuses both fetches leaves the base absent, and the gate says
-    # so. The TARGET project is the authority for the target branch, and
+    # that refuses both fetches falls back to origin (the fork) as the
+    # old job did; when the fork has no branch of that name either, the
+    # base stays absent, the failure is recorded, and the gate says so.
+    # The TARGET project is the authority for the target branch, and
     # it comes FIRST when the pipeline runs in a fork: origin is the fork
     # there, and a branch of the same name in the fork is a DIFFERENT
     # branch — fetching it from origin would put the fork's chain under
@@ -229,13 +240,25 @@ report_fetch_failures() {
   fi
 }
 
+fetch_failures_present() {
+  [ -n "$target_fetch_failure" ] \
+    || [ -n "$wildcard_fetch_failure" ] \
+    || [ -n "$commit_fetch_failure" ]
+}
+
 # The initial fetch phase: what the job's script used to fetch.
 # The base's presence comes from the UNION of these fetches, not from
 # any one of them: each covers a different window, and the gate's range
 # needs the base AND the ancestry it excludes.
-fetch_target "--deepen=$initial_depth"
-fetch_branch_tips "--deepen=$step"
-fetch_commit "--deepen=$initial_depth"
+if [ "$initial_depth" -gt 0 ]; then
+  fetch_target "--deepen=$initial_depth"
+fi
+if [ "$initial_tips_depth" -gt 0 ]; then
+  fetch_branch_tips "--deepen=$initial_tips_depth"
+fi
+if [ "$initial_depth" -gt 0 ]; then
+  fetch_commit "--deepen=$initial_depth"
+fi
 
 while :; do
   # Two chart releases ship their own HelmRelease now: the umbrella and
@@ -249,10 +272,18 @@ while :; do
   python3 "$GATE" charts/genieai-identity-assets || status_i=$?
   for st in "$status_u" "$status_i"; do
     if [ "$st" -ne 3 ] && [ "$st" -ne 0 ]; then
+      if fetch_failures_present; then
+        echo "warning: a fetch FAILED during this run (the gate returned exit $st):" >&2
+        report_fetch_failures
+      fi
       exit "$st"
     fi
   done
   if [ "$status_u" -ne 3 ] && [ "$status_i" -ne 3 ]; then
+    if fetch_failures_present; then
+      echo "warning: a fetch FAILED during this run (the gates still answered):" >&2
+      report_fetch_failures
+    fi
     exit 0
   fi
   # The counter follows what the fetches APPLIED — measured, not
@@ -263,7 +294,7 @@ while :; do
   if [ $((fetched_depth + step)) -gt "$max" ]; then
     echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
     echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a default-branch pipeline) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
-    if [ -n "$target_fetch_failure" ] || [ -n "$wildcard_fetch_failure" ] || [ -n "$commit_fetch_failure" ]; then
+    if fetch_failures_present; then
       echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
       report_fetch_failures
     fi

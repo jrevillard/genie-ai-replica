@@ -358,7 +358,7 @@ while :; do
       # A FAILED fetch is remembered: the stop would otherwise blame the
       # depth for a history that never arrives, and the operator would
       # raise a knob that cannot help.
-      if ! git fetch --quiet --deepen="$deepen" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+      if ! git fetch --quiet --deepen="$deepen" "${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
         && ! git fetch --quiet --deepen="$deepen" "https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec"; then
         TARGET_FETCH_FAILURE="the target project's branch ${target} could not be fetched from ${CI_MERGE_REQUEST_PROJECT_PATH} (neither ${CI_SERVER_URL} nor ${CI_SERVER_HOST} answered)"
       fi

@@ -42,6 +42,10 @@ import sys
 
 import yaml
 
+# libyaml when it is there: this gate parses thirteen chart-sized renders
+# and the pure Python loader is ~9x slower on them.
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 AGENT_COMPONENT = "agent-service"
 AGENT_SERVICE = "agent-service"
 AGENT_CATALOG = "agent-tool-catalog"
@@ -52,7 +56,7 @@ CATALOG_MOUNT = "/app/config"
 def load(path):
     """The rendered documents of one render."""
     with open(path) as handle:
-        return [doc for doc in yaml.safe_load_all(handle) if doc]
+        return [doc for doc in yaml.load_all(handle, Loader=LOADER) if doc]
 
 
 def workloads(docs):

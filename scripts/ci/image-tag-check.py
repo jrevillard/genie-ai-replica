@@ -75,6 +75,10 @@ from pathlib import Path
 
 import yaml
 
+# libyaml when it is there: this gate parses chart-sized renders and the
+# pure Python loader is ~9x slower on them.
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HELPER = (
     REPO_ROOT
@@ -179,7 +183,7 @@ def assert_helper_agreement():
 def images(rendered):
     """The (repository, tag, pullPolicy) of every container (init ones too) in a render."""
     found = []
-    for document in yaml.safe_load_all(rendered):
+    for document in yaml.load_all(rendered, Loader=LOADER):
         if not document:
             continue
         spec = document.get("spec") or {}

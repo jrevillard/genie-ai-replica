@@ -614,6 +614,15 @@ expect_fail "an environment variable with no value" \
   "has no value: declare an empty string" \
   $(valid_flags) --set 'services.frontend.env.FOO=null'
 
+# tier_off_switches — the TWO switches of the agent-tier-OFF posture (the
+#     agent tier off, the legacy family on so the backend still renders an
+#     answering path). The switches alone: the caller's own flag set
+#     (valid_flags or valid_flags_except) and any extra switches stay with
+#     the caller, because the cases below each pin a different surface.
+tier_off_switches() {
+  printf '%s\n' --set agent.enabled=false --set opea.legacyQuery.enabled=true
+}
+
 # 11. The external GPU mode needs the GPU node it names. This is the
 #     FIRST error an operator following the OPEA quickstart hits, and
 #     every CI render that enables the tier passes a nodeHost — so a
@@ -625,7 +634,7 @@ expect_fail "an environment variable with no value" \
 expect_fail "the external GPU mode without a node host" \
   "opea.gpu.mode=external requires opea.gpu.nodeHost" \
   $(valid_flags_except 'gpu.nodeHost') --set opea.enabled=true \
-  --set agent.enabled=false --set opea.legacyQuery.enabled=true
+  $(tier_off_switches)
 
 # 11b. The AGENT tier needs the same model endpoints (the LLM, the
 #      embedding, the reranking and the translation endpoints): with the
@@ -774,8 +783,7 @@ expect_fail "the OPEA tier with no dependency-graph entry" \
 expect_fail "Grafana with no storage component" \
   "observability.grafana.enabled=true requires at least one storage component" \
   $(valid_flags) --set observability.grafana.enabled=true \
-  --set observability.logs.enabled=false --set agent.enabled=false \
-  --set opea.legacyQuery.enabled=true
+  --set observability.logs.enabled=false $(tier_off_switches)
 
 # 27. A convergence row with an EMPTY value: the row is the operator's
 #     own, and an empty envVar renders an env entry the API server
@@ -886,6 +894,40 @@ expect_render_lacks() {
     return
   fi
   echo "PASS: ${label} — rendered output does not carry the assertion"
+}
+
+# expect_render_lacks_all <label> <needle> [more-needles...] -- [flags...]
+#   The plural sibling of expect_render_lacks: ONE render, every needle
+#   checked against the whole output. The needles must be unique across
+#   the render — each names one object's fact. One helm template instead
+#   of one per needle: the flags are shared, only the assertions differ.
+expect_render_lacks_all() {
+  local label="$1"; shift
+  local needles=()
+  while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
+  shift
+  local misses=0 needle count
+  render_capture "$@"
+  if [ "${GUARD_RC}" -ne 0 ]; then
+    echo "FAIL: ${label} — the render FAILED:"
+    printf '%s\n' "${GUARD_OUTPUT}" | head -6
+    fails=$((fails + 1))
+    return
+  fi
+  for needle in "${needles[@]}"; do
+    count="$(printf '%s' "${GUARD_OUTPUT}" | grep -cF -- "${needle}")" || true
+    # An empty count is a killed grep, not a clean zero: the guard fails
+    # unless the count is EXACTLY 0.
+    if [ "${count:-X}" != "0" ]; then
+      echo "FAIL: ${label} — the render still contains: ${needle}"
+      misses=1
+    fi
+  done
+  if [ "${misses}" -eq 1 ]; then
+    fails=$((fails + 1))
+    return
+  fi
+  echo "PASS: ${label} — rendered output carries none of the assertions"
 }
 
 # 33. The data-deps gate covers every assertion's condition (runs
@@ -1350,8 +1392,7 @@ expect_fail "the agent tier with one backend translation knob names only the mis
 #      the tier's own guards exist to prevent. The render refuses BY NAME.
 expect_fail "the web-search tier without the agent tier" \
   "agent.webSearch.enabled is true but agent.enabled is not" \
-  $(valid_flags) --set agent.webSearch.enabled=true --set agent.enabled=false \
-  --set opea.legacyQuery.enabled=true
+  $(valid_flags) --set agent.webSearch.enabled=true $(tier_off_switches)
 
 # 34c-bis. The ANSWERING-PATH refusal (#3127 Phase 1, ADR agentic-018 R3):
 #      the legacy family is retired, so a deployment that switches the
@@ -1594,8 +1635,7 @@ expect_doc_contains_all "the OKF pillar without the agent admits no agent-to-pii
   "NetworkPolicy:pii-service" \
   "0:genieai.io/component: agent-service" \
   -- \
-  $(valid_flags) --set okf.enabled=true --set agent.enabled=false \
-  --set opea.legacyQuery.enabled=true
+  $(valid_flags) --set okf.enabled=true $(tier_off_switches)
 
 # 38c. The ragas sidecar's credential-scoping anchor (#2771): VLLM_ENDPOINT
 #      is what the #1209 rule compares the judge base against. A deleted row
@@ -1762,36 +1802,26 @@ expect_ok "the agent tier with the log sink its trace needs" \
 #     backend whose AGENT_ENABLED row always read "1" rendered green here
 #     while the agent workload it pointed at was never deployed — a
 #     deployment with the agent switched off answering through the agent.
-#     Two assertions: the row reads "0", and no agent workload renders
-#     beside it.
+#     Two assertions: the row reads "0", and none of the tier's five
+#     objects renders beside it.
 expect_env_values "the tier-off backend answers with the legacy leg" \
   test-genieai-umbrella-backend AGENT_ENABLED 0 \
-  -- $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+  -- $(valid_flags) $(tier_off_switches)
 
-expect_render_lacks "the tier-off posture renders no agent workload" \
+# The five objects of the tier, by the names they render under: the
+# Deployment the tier runs, the Service the backend would dial, the tool
+# catalog the agent mounts, the store-migration one-shot, and the
+# disruption budget. The tier-off posture renders NONE of them — an orphan
+# Service or a stranded Job is a workload a deployment pays for and nothing
+# serves. ONE render for the five needles (the plural sibling of
+# expect_render_lacks): the flags are shared, only the assertions differ.
+expect_render_lacks_all "the tier-off posture renders no agent workload" \
   "name: test-genieai-umbrella-agentservice" \
-  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
-
-# The other three objects of the tier, by the names they render under: the
-# Service the backend would dial, the tool catalog the agent mounts, and the
-# store-migration one-shot. The tier-off posture renders NONE of them — an
-# orphan Service or a stranded Job is a workload a deployment pays for and
-# nothing serves.
-expect_render_lacks "the tier-off posture renders no agent service" \
   "name: agent-service" \
-  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
-
-expect_render_lacks "the tier-off posture renders no agent tool catalog" \
   "name: agent-tool-catalog" \
-  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
-
-expect_render_lacks "the tier-off posture renders no agent store migration" \
   "name: test-genieai-umbrella-agent-run-store-migrations" \
-  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
-
-expect_render_lacks "the tier-off posture renders no agent disruption budget" \
   "name: test-genieai-umbrella-agent-service-pdb" \
-  $(valid_flags) --set agent.enabled=false --set opea.legacyQuery.enabled=true
+  -- $(valid_flags) $(tier_off_switches)
 
 # 42. The tier's budget knobs are read fail-closed at RUN time, so a knob
 #     that is not a positive number is discovered on a pod that is already

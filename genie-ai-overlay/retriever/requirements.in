@@ -25,10 +25,11 @@ docx2txt
 easyocr
 einops
 fastapi==0.118.2
-# filelock: CVE pin (the 2026-12-24 wave, #3166). 4.2.12 (and the fat
-# lock's 3.32.2) carried 30 advisories; 4.7.0 closes every one of them.
-# The pin is explicit because the transitive constraint (huggingface-hub /
-# transformers) lets this package float back below the fix.
+# filelock: CVE pin (the 2026-12-24 wave, #3166). 4.2.12 carried 30
+# advisories and the fat lock's 3.32.2 carried 39; 4.7.0 closes every one
+# of them. The pin is explicit because the transitive constraint
+# (huggingface-hub / transformers) lets this package float back below the
+# fix.
 filelock==4.7.0
 future
 graspologic

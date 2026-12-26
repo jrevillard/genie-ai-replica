@@ -88,28 +88,69 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.attributes('data-testid')).toBe('chip-1');
   });
 
-  it('mirrors its label text in a title by default, so truncation stays recoverable', () => {
+  function setLabelOverflow(wrapper, { scrollWidth, clientWidth }) {
+    const label = wrapper.find('.ds-pill__label').element;
+    Object.defineProperty(label, 'scrollWidth', { configurable: true, value: scrollWidth });
+    Object.defineProperty(label, 'clientWidth', { configurable: true, value: clientWidth });
+    return label;
+  }
+
+  it('adds no title when the label is not truncated, so an ancestor tooltip is not shadowed', async () => {
+    const Host = {
+      components: { DsPill },
+      template: '<button title="Set label"><DsPill>my label</DsPill></button>'
+    };
+    const wrapper = mount(Host);
+    const pill = wrapper.findComponent(DsPill);
+    setLabelOverflow(pill, { scrollWidth: 40, clientWidth: 40 });
+    await pill.trigger('mouseenter');
+    expect(pill.find('.ds-pill__label').attributes('title')).toBeUndefined();
+    expect(wrapper.find('button').attributes('title')).toBe('Set label');
+  });
+
+  it('mirrors its full label text in a title only when the label overflows', async () => {
     // #3196 — `.ds-pill__label` ellipsizes; without a title the hidden tail
     // would be unreachable.
     const wrapper = mount(DsPill, { slots: { default: 'A very long   pill label' } });
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
+    setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
+    await wrapper.trigger('mouseenter');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('A very long pill label');
+    // the layout can change between hovers — a label that fits loses the fallback title
+    setLabelOverflow(wrapper, { scrollWidth: 50, clientWidth: 50 });
+    await wrapper.trigger('mouseenter');
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
   });
 
-  it('keeps an explicit title on the pill root instead of the label fallback', () => {
+  it('keeps an explicit title on the pill root instead of the label fallback', async () => {
     const wrapper = mount(DsPill, { slots: { default: 'Serving' }, attrs: { title: 'What Serving means' } });
+    setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
+    await wrapper.trigger('mouseenter');
     expect(wrapper.attributes('title')).toBe('What Serving means');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
   });
 
-  it('keeps an explicit title on a slotted element instead of the label fallback', () => {
+  it('keeps an explicit title on a slotted element instead of the label fallback', async () => {
     const wrapper = mount(DsPill, {
       slots: { default: '<span title="Full detail">short</span>' }
     });
+    setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
+    await wrapper.trigger('mouseenter');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
     expect(wrapper.find('span[title]').attributes('title')).toBe('Full detail');
   });
 
-  it('keeps the fallback title current when a slotted child updates its own text', async () => {
+  it('does not let a suffix control title suppress the label fallback', async () => {
+    const wrapper = mount(DsPill, {
+      slots: { default: 'A very long pill label', suffix: '<button title="Remove item">x</button>' }
+    });
+    setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
+    await wrapper.trigger('mouseenter');
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('A very long pill label');
+    expect(wrapper.find('.ds-pill__suffix button').attributes('title')).toBe('Remove item');
+  });
+
+  it('reads updated slotted text on the next hover', async () => {
     const Counter = {
       template: '<span>{{ n }}</span>',
       data() {
@@ -117,11 +158,13 @@ describe('DsPill (AC8)', () => {
       }
     };
     const wrapper = mount(DsPill, { slots: { default: Counter } });
+    setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
+    await wrapper.trigger('mouseenter');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('one');
     wrapper.findComponent(Counter).vm.n = 'two';
     await nextTick();
     expect(wrapper.find('.ds-pill__label').text()).toBe('two');
-    await nextTick();
+    await wrapper.trigger('mouseenter');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('two');
   });
 });

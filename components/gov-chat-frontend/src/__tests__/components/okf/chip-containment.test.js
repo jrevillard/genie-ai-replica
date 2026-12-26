@@ -43,6 +43,8 @@ const {
   templateOf: templateOfSource,
   rule,
   allRules,
+  selectorTargets,
+  dsPillElements,
   declarations
 } = require('../../helpers/cssSource');
 
@@ -80,41 +82,6 @@ function templateOf(key) {
   return templateOfSource(sourceOf(key));
 }
 
-/** Every <DsPill> element in a template: its open tag and its full markup.
- *  The open-tag scan respects quoted attribute values (a `>` inside an
- *  expression does not end the tag). */
-function dsPillElements(template) {
-  const out = [];
-  const re = /<DsPill\b/g;
-  let m;
-  while ((m = re.exec(template)) !== null) {
-    let i = m.index + m[0].length;
-    let quote = null;
-    for (; i < template.length; i++) {
-      const c = template[i];
-      if (quote) {
-        if (c === quote) quote = null;
-      } else if (c === '"' || c === "'") {
-        quote = c;
-      } else if (c === '>') {
-        i += 1;
-        break;
-      }
-    }
-    const tag = template.slice(m.index, i);
-    if (tag.trimEnd().endsWith('/>')) {
-      out.push({ tag, html: tag });
-      re.lastIndex = i;
-      continue;
-    }
-    const close = /<\/DsPill\s*>/.exec(template.slice(i));
-    const end = close ? i + close.index + close[0].length : i;
-    out.push({ tag, html: template.slice(m.index, end) });
-    re.lastIndex = end;
-  }
-  return out;
-}
-
 /** The rule's EFFECTIVE (last-wins) declaration of `prop` must equal `value`. */
 function expectDecl(body, prop, value) {
   expect(body).not.toBeNull();
@@ -130,7 +97,7 @@ describe('DsPill owns the chip containment (#3196)', () => {
    *  a later duplicate or override is part of the list (CSS last-wins). */
   const effective = (selector, prop) =>
     allRules(style)
-      .filter((r) => r.selector.split(',').some((sel) => sel.trim().split(':')[0].trim() === selector))
+      .filter((r) => selectorTargets(r.selector, selector))
       .flatMap((r) => declarations(r.body, prop));
 
   it('.ds-pill caps the chip and can shrink in a flex row without clipping its own box', () => {
@@ -139,6 +106,8 @@ describe('DsPill owns the chip containment (#3196)', () => {
     // the root must not clip: with overflow: hidden the focus ring of the
     // controls in the suffix slot is cut (the label clips its own text)
     expect(effective('.ds-pill', 'overflow')).toEqual([]);
+    expect(effective('.ds-pill', 'overflow-x')).toEqual([]);
+    expect(effective('.ds-pill', 'overflow-y')).toEqual([]);
   });
 
   it('.ds-pill__label truncates the label with an ellipsis, on one line', () => {
@@ -256,15 +225,15 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
   });
 
   it('the row wrap is declared by exactly one rule and no other rule overrides it', () => {
-    // rule() returns the FIRST matching rule; a later duplicate on the same
-    // selector (a media query, a second declaration) would win in the browser
-    // while the first-match check above stayed green. Resolve every rule on
-    // the row: the pinned declarations are each declared exactly once.
-    const rowRules = allRules(style).filter((r) =>
-      r.selector.split(',').some((sel) => sel.trim().split(':')[0].trim() === s.row)
-    );
+    // rule() returns the first matching rule; a later duplicate on the same
+    // selector (a media query, a second declaration, a descendant override)
+    // would win in the browser while the first-match check above stayed
+    // green. Resolve every rule targeting the row: the pinned declarations
+    // are each declared exactly once and no shorthand overrides them.
+    const rowRules = allRules(style).filter((r) => selectorTargets(r.selector, s.row));
     expect(rowRules.filter((r) => declarations(r.body, 'display').length > 0).length).toBe(1);
     expect(rowRules.filter((r) => declarations(r.body, 'flex-wrap').length > 0).length).toBe(1);
+    expect(rowRules.filter((r) => declarations(r.body, 'flex-flow').length > 0)).toEqual([]);
     expect(rowRules.flatMap((r) => declarations(r.body, 'flex-wrap'))).toEqual(['wrap']);
   });
 
@@ -303,10 +272,11 @@ describe('free-text truncating elements expose the full value on hover (#3176, #
     // DsPill's `.ds-pill__label` ellipsizes every capped pill; these carry
     // free-form or long text (server errors, service/context names, translated
     // warnings), so the parsed <DsPill> element must carry a title for each.
+    const hasTitleAttribute = (html) => /(?:^|\s)(?:v-bind:|:)?title\s*=/.test(html);
     const expectTitled = (key, needle) => {
       const pills = dsPillElements(templateOf(key)).filter((p) => p.html.includes(needle));
       expect(pills.length).toBeGreaterThan(0);
-      for (const pill of pills) expect(/\btitle=/.test(pill.html)).toBe(true);
+      for (const pill of pills) expect(hasTitleAttribute(pill.html)).toBe(true);
     };
     expectTitled('headtest', 'row.error');
     expectTitled('headtest', 'row.failLabel');

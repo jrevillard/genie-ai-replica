@@ -1,5 +1,5 @@
 <template>
-  <span class="ds-pill" :class="`ds-pill--${variant}`" :data-state="variant">
+  <span class="ds-pill" :class="`ds-pill--${variant}`" :data-state="variant" @mouseenter="syncLabelTitle">
     <span v-if="$slots.default" ref="label" class="ds-pill__label"><slot /></span>
     <!-- trailing controls (icons, remove buttons) stay beside the label:
          inside it they would be clipped when the label ellipsizes. -->
@@ -19,35 +19,19 @@ export default {
       validator: (v) => VARIANTS.includes(v)
     }
   },
-  mounted() {
-    this.syncLabelTitle();
-    // A slotted child can update its own text without re-rendering DsPill;
-    // observe the label subtree so the fallback title stays current.
-    if (typeof MutationObserver !== 'undefined') {
-      this.labelObserver = new MutationObserver(() => this.syncLabelTitle());
-      this.labelObserver.observe(this.$el, { childList: true, subtree: true, characterData: true });
-    }
-  },
-  updated() {
-    this.syncLabelTitle();
-  },
-  beforeUnmount() {
-    if (this.labelObserver) {
-      this.labelObserver.disconnect();
-      this.labelObserver = null;
-    }
-  },
   methods: {
-    /** #3196 — the label ellipsizes when the pill is capped, so its full text
-     *  must stay reachable on hover. A title supplied by the consumer (on the
-     *  pill root or on a slotted element) is kept; otherwise the label mirrors
-     *  its text as a native tooltip. */
+    /** #3196 — the label ellipsizes when the pill is capped, so a TRUNCATED
+     *  label exposes its full text on hover. Runs on mouseenter so it reads
+     *  the current text and layout; a title supplied by the consumer (on the
+     *  pill root or inside the label) is kept, a suffix control's title does
+     *  not suppress the fallback, and a label that is not actually clipped
+     *  gets no title (so an ancestor's tooltip is not shadowed). */
     syncLabelTitle() {
       const label = this.$refs.label;
       if (!label) return;
       label.removeAttribute('title');
-      const hasExplicitTitle = Boolean(this.$attrs.title) || Boolean(this.$el.querySelector('[title]'));
-      if (hasExplicitTitle) return;
+      if (Boolean(this.$attrs.title) || Boolean(label.querySelector('[title]'))) return;
+      if (label.scrollWidth <= label.clientWidth) return;
       const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
       if (text) label.setAttribute('title', text);
     }

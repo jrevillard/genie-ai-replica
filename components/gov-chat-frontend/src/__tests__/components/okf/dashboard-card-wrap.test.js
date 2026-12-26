@@ -44,8 +44,10 @@ const {
   templateOf: templateOfSource,
   rule,
   allRules: allRulesOf,
+  selectorTargets,
   declarations,
-  declares
+  declares,
+  dsPillElements
 } = require('../../helpers/cssSource');
 
 const COMPONENT = path.join(__dirname, '../../../components/okf/StudioDashboard.vue');
@@ -92,8 +94,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // while the DsPill gate stayed green. The EFFECTIVE declarations are
     // resolved over every rule that targets the chip or the row: the pinned
     // properties are declared exactly once for the row and never for the chip.
-    const targets = (token) =>
-      allRules().filter((r) => r.selector.split(',').some((s) => new RegExp('\\' + token + '(?![\\w-])').test(s)));
+    const targets = (token) => allRules().filter((r) => selectorTargets(r.selector, token));
     const chipRules = targets('.okf-dashboard__redrain');
     expect(chipRules.filter((r) => declarations(r.body, 'max-width').length > 0)).toEqual([]);
     expect(chipRules.filter((r) => declarations(r.body, 'overflow').length > 0)).toEqual([]);
@@ -105,9 +106,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // A LATER rule with the same selector and `flex-wrap: nowrap` (later
     // source wins) would take the wrap away again while the gate stayed
     // green — the rule that wraps must be the only one that declares it.
-    const metaRules = allRules().filter((r) =>
-      r.selector.split(',').some((s) => /\.okf-dashboard__card-row--meta(?![\w-])/.test(s))
-    );
+    const metaRules = allRules().filter((r) => selectorTargets(r.selector, '.okf-dashboard__card-row--meta'));
     expect(metaRules.filter((r) => declarations(r.body, 'flex-wrap').length > 0).length).toBe(1);
   });
 
@@ -124,23 +123,12 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // built-in cap and the `:has()` anchor. The chips are matched as chips
     // (not as "elements that still carry the class") — a chip that dropped
     // the class would otherwise slip past this very check.
-    const chips = [];
-    const openTag = /<DsPill\b[^>]*>/g;
-    let m;
-    while ((m = openTag.exec(template)) !== null) {
-      const tag = m[0];
-      if (tag.endsWith('/>')) {
-        chips.push(tag);
-        continue;
-      }
-      const end = template.indexOf('</DsPill>', m.index);
-      chips.push(template.slice(m.index, end < 0 ? m.index + tag.length : end));
-    }
+    const chips = dsPillElements(template);
     expect(chips.length).toBe(3);
     for (const chip of chips) {
-      expect(chip).toMatch(/class="okf-dashboard__redrain"/);
+      expect(chip.tag).toMatch(/class="okf-dashboard__redrain"/);
       // the label element is DsPill's own `.ds-pill__label` (#3196)
-      expect(chip).not.toMatch(/okf-dashboard__redrain-text/);
+      expect(chip.html).not.toMatch(/okf-dashboard__redrain-text/);
     }
   });
 

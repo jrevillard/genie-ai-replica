@@ -5,7 +5,18 @@
 // would weaken every gate at once, so the edge cases they rely on are
 // pinned here.
 
-const { styleBlocks, styleBlock, templateOf, rule, allRules, declarations, declares } = require('./cssSource');
+const {
+  styleBlocks,
+  styleBlock,
+  templateOf,
+  rule,
+  allRules,
+  selectorIdentity,
+  selectorTargets,
+  declarations,
+  declares,
+  dsPillElements
+} = require('./cssSource');
 
 describe('styleBlocks / styleBlock / templateOf', () => {
   const source = [
@@ -41,6 +52,17 @@ describe('styleBlocks / styleBlock / templateOf', () => {
   test('templateOf excludes the script, so script strings cannot satisfy a template gate', () => {
     const withScript = '<template><p /></template>\n<script>\nconst s = ":title=\\"row.error\\"";\n</script>\n';
     expect(templateOf(withScript)).toBe('<template><p /></template>');
+  });
+
+  test('templateOf ignores a </template> string inside the script block', () => {
+    const withScript = '<template><p /></template>\n<script>\nconst s = "</template>";\n</script>\n';
+    expect(templateOf(withScript)).toBe('<template><p /></template>');
+  });
+
+  test('styleBlocks ignores a <style> string inside the script block', () => {
+    const withScript =
+      '<template><p /></template>\n<script>\nconst s = `<style>@keyframes spin { to { transform: rotate(360deg); } }</style>`;\n</script>\n<style scoped>\n.a { color: red; }\n</style>';
+    expect(styleBlocks(withScript)).toEqual(['\n.a { color: red; }\n']);
   });
 
   test('templateOf returns the whole source when there is no template or style block', () => {
@@ -103,6 +125,33 @@ describe('rule / allRules', () => {
     expect(rule(style2, '.foo:hover')).toBe(' max-width: 100%; ');
   });
 
+  test('rule prefers a top-level rule over a responsive at-rule override', () => {
+    const style2 = styleBlock(
+      '<style>.row { display: flex; flex-wrap: wrap; } @media (max-width: 600px) { .row { display: block; flex-wrap: nowrap; } }</style>'
+    );
+    expect(rule(style2, '.row')).toBe(' display: flex; flex-wrap: wrap; ');
+  });
+
+  test('rule resolves duplicate top-level rules last-wins (CSS cascade)', () => {
+    const style2 = styleBlock('<style>.row { flex-wrap: wrap; } .row { flex-wrap: nowrap; }</style>');
+    expect(rule(style2, '.row')).toBe(' flex-wrap: nowrap; ');
+  });
+
+  test('a pseudo-element never answers for its base selector', () => {
+    expect(selectorIdentity('.a::before')).toBe('.a::before');
+    const style2 = styleBlock('<style>.a::before { content: ""; max-width: 100%; }</style>');
+    expect(rule(style2, '.a')).toBeNull();
+    expect(rule(style2, '.a::before')).toBe(' content: ""; max-width: 100%; ');
+  });
+
+  test('selectorTargets matches the subject compound only, not :has() arguments', () => {
+    expect(selectorTargets('.row--meta:has(.chip)', '.chip')).toBe(false);
+    expect(selectorTargets('.row--meta:has(.chip)', '.row--meta')).toBe(true);
+    expect(selectorTargets('.row .chip', '.chip')).toBe(true);
+    expect(selectorTargets('.chip--modifier', '.chip')).toBe(false);
+    expect(selectorTargets('.chip, .other', '.other')).toBe(true);
+  });
+
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
     const style2 = styleBlock('<style>.a:is(.x, .y) { color: red; } .b, .c:not(.d, .e) { color: blue; }</style>');
     expect(rule(style2, '.a')).toBe(' color: red; ');
@@ -135,6 +184,25 @@ describe('rule / allRules', () => {
   });
 });
 
+describe('dsPillElements', () => {
+  test('scans open tags quote-aware and accepts multiline closing tags', () => {
+    const template = [
+      '<DsPill :title="a > b" class="chip">',
+      '  <span>text</span>',
+      '</DsPill',
+      '>',
+      '<DsPill class="self-closing" />',
+      '<DsPill class="second">two</DsPill>'
+    ].join('\n');
+    const pills = dsPillElements(template);
+    expect(pills).toHaveLength(3);
+    expect(pills[0].tag).toBe('<DsPill :title="a > b" class="chip">');
+    expect(pills[0].html).toContain('<span>text</span>');
+    expect(pills[1].tag).toBe('<DsPill class="self-closing" />');
+    expect(pills[2].html).toBe('<DsPill class="second">two</DsPill>');
+  });
+});
+
 describe('declarations / declares', () => {
   const body = ' overflow: hidden; text-overflow: ellipsis; flex-wrap: wrap-reverse; padding: 3px 10px ';
 
@@ -150,6 +218,13 @@ describe('declarations / declares', () => {
     expect(declares(body, 'flex-wrap', 'wrap-reverse')).toBe(true);
     expect(declares(body, 'padding', '3px   10px')).toBe(true);
     expect(declarations(null, 'overflow')).toEqual([]);
+  });
+
+  test('declarations strips !important and declares folds unquoted value casing', () => {
+    expect(declarations('max-width: 100% !important; flex-wrap: WRAP', 'max-width')).toEqual(['100%']);
+    expect(declares('max-width: 100% !important', 'max-width', '100%')).toBe(true);
+    expect(declares('flex-wrap: WRAP', 'flex-wrap', 'wrap')).toBe(true);
+    expect(declares('content: "A"', 'content', '"a"')).toBe(false);
   });
 
   test('declarations keeps semicolons inside parentheses and quoted strings', () => {

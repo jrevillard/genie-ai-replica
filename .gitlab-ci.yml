@@ -8303,6 +8303,13 @@ config:validate:
         # gate too — it asserts the template keeps a name the rule does
         # not exclude — so a rename of it must run the gate as well.
         - "**/.dockerignore"
+        # The .dockerignore parity gate
+        # (tests/config-validator/__tests__/dockerignore-parity.test.js) also
+        # reads each Dockerfile's COPY surface and the build contexts declared
+        # in this CI file: an image whose Dockerfile starts copying a new tree
+        # (or a new build job added without a .dockerignore) must run the gate
+        # in its own pipeline, not as a red main pipeline after the merge.
+        - "**/Dockerfile*"
         - "components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example"
         # The OPEA-free gate (tests/config-validator/__tests__/opea-free-gate.test.js)
         # scans the agent-path packages: an MR that introduces a `comps` import

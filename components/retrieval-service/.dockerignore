@@ -1,0 +1,84 @@
+# Build context hygiene - never ship local venvs/caches or repository-ignored
+# files into the image or the CI build context.
+.venv/
+.venv-linux/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+reports/
+*.md
+.git/
+
+# Name-rule parity with the repository .gitignore (enforced by
+# tests/config-validator/__tests__/dockerignore-parity.test.js). Docker
+# matches a slashless pattern at the context root only, so nested names carry
+# the `**/` prefix. Keep in step with the root .gitignore name rules.
+**/node_modules
+**/dist
+**/build
+**/logs
+**/coverage
+**/coverage-json
+**/reports
+**/test-results
+**/.env*
+**/*.log*
+**/*-log.txt
+**/*.crt
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.pid*
+**/*.seed
+**/*.py[cod]
+**/*.tmp
+**/*.swp
+**/*.swo
+**/*~
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.venv
+**/.venv-linux
+**/.nyc_output
+**/.coverage
+**/.npm
+**/.eslintcache
+**/.node_repl_history
+**/.tmp
+**/pids
+**/arango_data
+**/database_backups
+**/jspm_packages
+**/.DS_Store
+**/Thumbs.db
+**/core.*
+**/.worktrees
+**/.roo
+**/.tokensave
+**/.openapi-tools
+**/.scratch-pii
+**/.fmtcheck
+**/.archify
+**/_bmad-worktrees
+**/.playwright*
+**/* - Copy*
+**/* copy*
+**/*copy)*
+**/Copy of *
+**/google-credentials*.json
+**/sealed-secrets-key*.json
+**/flux-git-auth.json
+**/HF-Tokens.txt
+**/okf-scenario-credentials.json
+**/okf-smoke-tokens.json
+**/ci-status.json
+**/.e2e-run.lock
+**/jest.worktree.config.js
+**/smoke-*.xlsx
+**/craft_mlt_*.zip
+**/english_g2.zip
+**/docker-compose.override.yml
+**/bash.exe.stackdump

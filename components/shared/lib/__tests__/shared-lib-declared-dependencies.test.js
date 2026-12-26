@@ -12,8 +12,8 @@
 // components/shared/lib/package.json (dependencies, optionalDependencies or
 // peerDependencies). The OTel SDK packages tracing.js requires are
 // consumer-provided optional peers (#3205): shared/lib is consumed by relative
-// path, so the component that boots tracing.js installs the SDK, and shared/lib's
-// own `npm ci` must not install a second copy.
+// path, so the component that boots tracing.js owns the SDK installation, and
+// shared/lib's own `npm ci` does not install the SDK tree.
 
 const fs = require('fs');
 const path = require('path');
@@ -152,13 +152,22 @@ const barrelGraph = scanGraph([BARREL]);
 const deepImportRoots = shippedRuntimeFiles().filter((file) => !barrelGraph.files.has(file));
 const deepGraph = scanGraph(deepImportRoots);
 
-const { files, packages, unresolved, dynamic } = barrelGraph;
+const { files, unresolved, dynamic } = barrelGraph;
 const manifest = JSON.parse(fs.readFileSync(path.join(SHARED_LIB, 'package.json'), 'utf8'));
 const declared = new Set([
   ...Object.keys(manifest.dependencies || {}),
   ...Object.keys(manifest.optionalDependencies || {}),
   ...Object.keys(manifest.peerDependencies || {})
 ]);
+
+function undeclaredIn(graph) {
+  return [...graph.packages.entries()]
+    .filter(([name]) => !declared.has(name))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, requiredBy]) => ({ package: name, requiredBy }));
+}
+
+const requiredFilesIn = (graph, name) => graph.packages.get(name).map((where) => where.split(':')[0]);
 
 describe('shared/lib declares the packages its barrel requires', () => {
   it('extractRequires reads every require expression and ignores comments and strings', () => {
@@ -193,19 +202,14 @@ describe('shared/lib declares the packages its barrel requires', () => {
     expect(files.has(path.join(SHARED_LIB, 'melt', 'victorialogs-client.js'))).toBe(true);
     expect(files.has(path.join(SHARED_LIB, 'db-connection-service.js'))).toBe(true);
 
-    const requiredFiles = (name) => packages.get(name).map((where) => where.split(':')[0]);
+    const requiredFiles = (name) => requiredFilesIn(barrelGraph, name);
     expect(requiredFiles('express-rate-limit')).toEqual(['security-middleware.js']);
     expect(requiredFiles('geoip-lite')).toEqual(['security-middleware.js']);
     expect(requiredFiles('validator')).toEqual(['security-middleware.js']);
   });
 
   it('declares every bare package required by a module reachable from the barrel', () => {
-    const undeclared = [...packages.entries()]
-      .filter(([name]) => !declared.has(name))
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, requiredBy]) => ({ package: name, requiredBy }));
-
-    expect(undeclared).toEqual([]);
+    expect(undeclaredIn(barrelGraph)).toEqual([]);
   });
 });
 
@@ -218,18 +222,13 @@ describe('shared/lib declares the packages its deep-import entrypoints require',
     expect(deepImportRoots).toContain(path.join(SHARED_LIB, 'metrics.js'));
     expect(deepImportRoots).toContain(path.join(SHARED_LIB, 'keycloak-auth-service.js'));
 
-    const requiredFiles = (name) => deepGraph.packages.get(name).map((where) => where.split(':')[0]);
+    const requiredFiles = (name) => requiredFilesIn(deepGraph, name);
     expect(requiredFiles('@opentelemetry/sdk-node')).toEqual(['tracing.js']);
     expect(requiredFiles('@opentelemetry/auto-instrumentations-node')).toEqual(['tracing.js']);
   });
 
   it('declares every bare package required by a deep-import entrypoint', () => {
-    const undeclared = [...deepGraph.packages.entries()]
-      .filter(([name]) => !declared.has(name))
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, requiredBy]) => ({ package: name, requiredBy }));
-
-    expect(undeclared).toEqual([]);
+    expect(undeclaredIn(deepGraph)).toEqual([]);
   });
 });
 
@@ -249,13 +248,11 @@ const CONSUMER_PROVIDED_OTEL = [
   '@opentelemetry/semantic-conventions'
 ];
 
-const requiredByTracing = new Set(
-  [barrelGraph, deepGraph]
-    .flatMap((graph) => [...graph.packages.entries()])
-    .filter(([, where]) => where.some((at) => at.startsWith('tracing.js:')))
-    .map(([name]) => name)
-);
-const requiredOtelByTracing = [...requiredByTracing].filter((name) => name.startsWith('@opentelemetry/')).sort();
+const tracingGraph = scanGraph([path.join(SHARED_LIB, 'tracing.js')]);
+const requiredOtelByTracing = [...tracingGraph.packages.keys()]
+  .filter((name) => name.startsWith('@opentelemetry/'))
+  .sort();
+const sortedConsumerProvidedOtel = [...CONSUMER_PROVIDED_OTEL].sort();
 const directDependencies = Object.keys(manifest.dependencies || {});
 
 describe('the OTel packages tracing.js requires are declared consumer-provided peers', () => {
@@ -268,7 +265,7 @@ describe('the OTel packages tracing.js requires are declared consumer-provided p
       '@opentelemetry/core'
     ]);
     expect(requiredOtelByTracing.filter((name) => !directDependencies.includes(name))).toEqual(
-      [...CONSUMER_PROVIDED_OTEL].sort()
+      sortedConsumerProvidedOtel
     );
   });
 
@@ -277,22 +274,24 @@ describe('the OTel packages tracing.js requires are declared consumer-provided p
     // would be installed by shared/lib's own npm ci — a second SDK copy that also
     // drags npm audit findings into shared/lib. A non-optional peer would install
     // the same way.
-    const declarations = CONSUMER_PROVIDED_OTEL.map((name) => ({
-      package: name,
-      peer: Object.hasOwn(manifest.peerDependencies || {}, name),
-      optionalPeer: manifest.peerDependenciesMeta?.[name]?.optional === true,
-      dependency: Object.hasOwn(manifest.dependencies || {}, name),
-      optionalDependency: Object.hasOwn(manifest.optionalDependencies || {}, name)
-    }));
+    const expected = {
+      peer: true,
+      optionalPeer: true,
+      dependency: false,
+      optionalDependency: false
+    };
+    const misdeclared = CONSUMER_PROVIDED_OTEL.flatMap((name) => {
+      const actual = {
+        peer: Object.hasOwn(manifest.peerDependencies || {}, name),
+        optionalPeer: manifest.peerDependenciesMeta?.[name]?.optional === true,
+        dependency: Object.hasOwn(manifest.dependencies || {}, name),
+        optionalDependency: Object.hasOwn(manifest.optionalDependencies || {}, name)
+      };
+      return Object.keys(expected)
+        .filter((field) => actual[field] !== expected[field])
+        .map((field) => ({ package: name, field, expected: expected[field], actual: actual[field] }));
+    });
 
-    expect(declarations).toEqual(
-      CONSUMER_PROVIDED_OTEL.map((name) => ({
-        package: name,
-        peer: true,
-        optionalPeer: true,
-        dependency: false,
-        optionalDependency: false
-      }))
-    );
+    expect(misdeclared).toEqual([]);
   });
 });

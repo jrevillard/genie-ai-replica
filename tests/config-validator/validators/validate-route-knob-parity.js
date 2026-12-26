@@ -9,8 +9,8 @@
 // silently:
 //
 //   components/okf-server/src/domain/route-knobs.js      the Lab's ONE loader (leaf wave L12 moved it out of services/)
-//   genie-ai-overlay/retriever/config.py                 the PRODUCTION authority
-//   docker-compose.yaml                                  the DELIVERY (both containers)
+//   genie-ai-overlay/retriever/config.py                 the authority mirrored by the Lab and the chart retriever template (still rendered until chart wave #3144)
+//   docker-compose.yaml                                  the DELIVERY to okf-server (the compose retriever service was retired by #3142)
 //   charts/genieai-umbrella/.../{okf-server,retriever}.yaml + values.yaml
 //
 // The failure this pin exists for is not a wrong number in one file — it is
@@ -296,12 +296,12 @@ function validateRouteKnobParity(root) {
     checked.push(`${knob}: ${jsEnvName} = ${jsDefault}`);
   }
 
-  // 3. DELIVERY (Compose): the knobs must reach BOTH containers — the
-  //    retriever (which reads them) and the okf-server (which replays the
-  //    gate). A knob that reaches only one of them is the drift this whole
-  //    change set is about. And BOTH containers' compose defaults must
-  //    match the authority: a retriever row that drifts leaves the two
-  //    services on different thresholds while the Lab mirrors config.py.
+  // 3. DELIVERY (Compose): the knobs must reach the okf-server container,
+  //    which replays the gate. The compose retriever service was retired by
+  //    #3142 (the chart still renders its template until #3144, and step 4
+  //    keeps that template and values.yaml in step with the authority). The
+  //    okf-server compose default must match the authority: a row that
+  //    drifts leaves the Lab and the container on different thresholds.
   const composeContent = read(root, COMPOSE_FILE);
   const contracts = parseComposeServiceContracts(path.join(root, COMPOSE_FILE));
   const okfEnv = contracts.find((c) => c.service === OKF_SERVER_COMPOSE_SERVICE)?.envVars || [];

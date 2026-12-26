@@ -56,6 +56,7 @@ class TestModelCacheProbe:
         """Without MODEL_SSL_SKIP_VERIFY, probe uses verify=True (CA-signed certs)."""
         monkeypatch.setenv("VLLM_API_KEY", "test-key")
         monkeypatch.delenv("MODEL_SSL_SKIP_VERIFY", raising=False)
+        monkeypatch.delenv("OPEA_SSL_SKIP_VERIFY", raising=False)
 
         mock_resp = MagicMock()
         mock_resp.json.return_value = {"data": [{"id": "ibm-granite/granite-3.3-2b-instruct"}]}

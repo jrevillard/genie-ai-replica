@@ -9,7 +9,8 @@ WORKDIR /app
 COPY okf-server/package*.json ./
 COPY shared/lib ./shared-lib
 # Install production dependencies only (no eslint/jest/nodemon/prettier/supertest in the runtime image).
-RUN npm ci --omit=dev 2>/dev/null || npm install --omit=dev
+# npm ci's stderr stays visible: its diagnostic must reach the build log before falling back.
+RUN npm ci --omit=dev || { echo "npm ci failed (exit $?); falling back to npm install" >&2; npm install --omit=dev; }
 RUN rm -rf /app/node_modules/shared-lib
 COPY okf-server/ ./
 

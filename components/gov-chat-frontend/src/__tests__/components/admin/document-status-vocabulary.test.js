@@ -38,10 +38,10 @@ const LABELS = {
   fr: { Pending: 'En attente', Ingesting: 'Ingestion en cours', Ingested: 'Ingéré' }
 };
 
-/** A real Composition vue-i18n instance over the catalogue: `t` returns the
- *  KEY when the catalogue has no message, so the callers' own fallback path
- *  runs. Exposes the injected `$i18n` locale field plus the `$t`/`$tm`
- *  methods. */
+/** A real Composition vue-i18n instance over the catalogue: `t` falls back to
+ *  the `en` locale and then returns the KEY when no message exists, so the
+ *  callers' own fallback path runs. Exposes the injected `$i18n` locale field
+ *  plus the `$t`/`$tm` methods. */
 function makeI18n(locale, catalogue) {
   const instance = createAppI18n({ en: enCatalogue, [locale]: catalogue });
   instance.global.locale.value = locale;

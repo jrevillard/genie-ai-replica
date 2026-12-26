@@ -40,8 +40,7 @@ function createLogSearchDialogWrapper() {
     global: {
       mocks: {
         $t: (key) => key,
-        $te: () => true,
-        $i18n: { locale: 'en' }
+        $te: () => true
       }
     },
     props: {}

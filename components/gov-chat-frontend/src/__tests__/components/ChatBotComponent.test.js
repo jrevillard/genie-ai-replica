@@ -6596,8 +6596,8 @@ describe('ChatBotComponent', () => {
 // vue-i18n is absent and <i18n-t> resolves to nothing in every test above —
 // a regression that dropped the brand span or emitted the raw key would be
 // invisible. This block mounts a real i18n instance (minimal messages,
-// legacy mode) and asserts the heading renders the localized sentence and
-// the brand name in its own element.
+// Composition API mode) and asserts the heading renders the localized
+// sentence and the brand name in its own element.
 // ---------------------------------------------------------------------------
 
 const { createAppI18n } = require('../../i18n/instance');

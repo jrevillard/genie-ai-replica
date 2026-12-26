@@ -121,6 +121,15 @@ describe('rule / allRules', () => {
     const style2 = styleBlock(
       '<style>.a { background: url(data:image/svg+xml,<svg>{/*x*/}</svg>); max-width: 100%; } .b { max-width: none; }</style>'
     );
+    expect(style2).toContain('url(data:image/svg+xml,<svg>{/*x*/}</svg>)');
+    expect(declarations(rule(style2, '.a'), 'max-width')).toEqual(['100%']);
+    expect(allRules(style2).map((r) => r.selector)).toEqual(['.a', '.b']);
+  });
+
+  test('escaped parens and quotes inside an unquoted url() do not end it early', () => {
+    const style2 = styleBlock(
+      '<style>.a { background: url(foo\\){\\"bar); max-width: 100%; } .b { max-width: none; }</style>'
+    );
     expect(declarations(rule(style2, '.a'), 'max-width')).toEqual(['100%']);
     expect(allRules(style2).map((r) => r.selector)).toEqual(['.a', '.b']);
   });

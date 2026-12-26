@@ -35,6 +35,7 @@ function urlEnd(css, start) {
       continue;
     }
     if (c === '"' || c === "'") quote = c;
+    else if (c === '\\') i += 1;
     else if (c === ')') return i + 1;
   }
   return css.length;
@@ -210,8 +211,8 @@ function rule(style, selector) {
 
 /**
  * The declaration parts of a rule body, split on top-level semicolons only:
- * a semicolon inside a quoted string or inside parentheses (a data URI, a
- * quoted value) does not end a declaration.
+ * a semicolon inside a quoted string, inside parentheses (a data URI, a
+ * quoted value) or inside a url() token does not end a declaration.
  */
 function splitDeclarations(body) {
   const parts = [];
@@ -225,7 +226,9 @@ function splitDeclarations(body) {
       else if (c === quote) quote = null;
       continue;
     }
-    if (c === '"' || c === "'") quote = c;
+    if (isUrlOpen(body, i)) {
+      i = urlEnd(body, i) - 1;
+    } else if (c === '"' || c === "'") quote = c;
     else if (c === '(') depth += 1;
     else if (c === ')' && depth > 0) depth -= 1;
     else if (c === ';' && depth === 0) {

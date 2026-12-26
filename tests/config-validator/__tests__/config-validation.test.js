@@ -907,15 +907,14 @@ describe('Configuration Validation Suite', () => {
 
     test('the proxy buffers are piped in the kong compose block with nginx-default fallbacks', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const kongHeader = /^ {2}kong:$/m.exec(full);
-      expect(kongHeader).not.toBeNull();
-      const afterKong = full.slice(kongHeader.index + kongHeader[0].length);
-      const nextHeader = /^ {2}[A-Za-z0-9_.-]+:$/m.exec(afterKong);
-      expect(nextHeader).not.toBeNull();
-      const kongBlock = full.slice(kongHeader.index, kongHeader.index + kongHeader[0].length + nextHeader.index);
-      for (const [name, fallback] of Object.entries(PROXY_COMPOSE_FALLBACKS)) {
+      const kongBlock = parseComposeServiceBlock(full, 'kong');
+      expect(kongBlock).not.toBeNull();
+      for (const name of Object.keys(PROXY_KNOBS)) {
+        const fallback = PROXY_COMPOSE_FALLBACKS[name];
+        expect(fallback).toBeDefined();
         expect(kongBlock).toContain(`- ${name}=\${${name}:-${fallback}}`);
       }
+      expect(kongBlock).not.toMatch(/KONG_NGINX_[A-Z0-9_]+=\$\{[A-Z0-9_]+:-\}/);
     });
 
     test('every sizing knob is documented in the env template with its recommended value', () => {

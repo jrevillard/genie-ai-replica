@@ -984,15 +984,15 @@ HUGGING_FACE_HUB_TOKEN=
 # a multi-megabyte response in memory instead of on disk.
 # KONG_NGINX_HTTP_PROXY_BUFFER_SIZE=1m
 #   Default: unset (nginx's default: 4k). The size of ONE upstream-response
-#   buffer. Compose: yes (falls back to 4k). Ansible: guarded.
+#   buffer. Compose: yes (falls back to nginx's default). Ansible: guarded.
 # KONG_NGINX_HTTP_PROXY_BUFFERS=8 1m
 #   Default: unset (nginx's default: 8 4k). The COUNT and size of the upstream
 #   response buffers — a 3.5 MB response needs about four of them.
-#   Compose: yes (falls back to 8 4k). Ansible: guarded.
+#   Compose: yes (falls back to nginx's default). Ansible: guarded.
 # KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE=0
 #   Default: unset (nginx's default: 1024m). 0 disables the temp-file spool
 #   entirely: the response streams instead of being written to disk.
-#   Compose: yes (falls back to 1024m). Ansible: guarded.
+#   Compose: yes (falls back to nginx's default). Ansible: guarded.
 
 # =============================================================================
 # SECTION 8: LLM PROMPTS & FLAGS (OPTIONAL)

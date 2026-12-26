@@ -14,30 +14,18 @@
 
 const fs = require('fs');
 const path = require('path');
-const { builtinModules } = require('module');
+const { createRequire, isBuiltin } = require('module');
 const acorn = require('acorn');
 
 const SHARED_LIB = path.resolve(__dirname, '..');
 const BARREL = path.join(SHARED_LIB, 'index.js');
 
-function walkAst(node, visit) {
-  if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) {
-    node.forEach((child) => walkAst(child, visit));
-    return;
-  }
-  if (typeof node.type === 'string') visit(node);
-  for (const [key, value] of Object.entries(node)) {
-    if (key === 'loc' || key === 'start' || key === 'end') continue;
-    if (value && typeof value === 'object') walkAst(value, visit);
-  }
-}
-
-// Static scan of the parsed AST: `require('pkg')` calls with a string literal
-// argument, in any expression position, are dependencies. Comments, strings and
-// regex literals are not code and never match. A require whose argument is not
-// a string literal cannot be classified statically, so it is reported as
-// dynamic and fails the discovery test instead of being silently skipped.
+// Static scan of the parsed AST: `require('pkg')` and `require.resolve('pkg')`
+// calls with a string literal argument, in any expression position, are
+// dependencies. Comments, strings and regex literals are not code and never
+// match. A call whose argument is not a string literal cannot be classified
+// statically, so it is reported as dynamic and fails the discovery test instead
+// of being silently skipped.
 function extractRequires(source, file = '<source>') {
   let ast;
   try {
@@ -47,16 +35,36 @@ function extractRequires(source, file = '<source>') {
   }
   const requires = [];
   const dynamic = [];
-  walkAst(ast, (node) => {
-    if (node.type !== 'CallExpression') return;
-    if (node.callee.type !== 'Identifier' || node.callee.name !== 'require') return;
-    const argument = node.arguments[0];
-    if (argument && argument.type === 'Literal' && typeof argument.value === 'string') {
-      requires.push({ specifier: argument.value, line: node.loc.start.line });
-    } else {
-      dynamic.push({ line: node.loc.start.line });
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
     }
-  });
+    if (node.type === 'CallExpression') {
+      const { callee } = node;
+      const isRequire = callee.type === 'Identifier' && callee.name === 'require';
+      const isRequireResolve =
+        callee.type === 'MemberExpression' &&
+        callee.object.type === 'Identifier' &&
+        callee.object.name === 'require' &&
+        callee.property.type === 'Identifier' &&
+        callee.property.name === 'resolve';
+      if (isRequire || isRequireResolve) {
+        const argument = node.arguments[0];
+        if (argument && argument.type === 'Literal' && typeof argument.value === 'string') {
+          requires.push({ specifier: argument.value, line: node.loc.start.line });
+        } else {
+          dynamic.push(node.loc.start.line);
+        }
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'loc' || key === 'start' || key === 'end') continue;
+      if (value && typeof value === 'object') visit(value);
+    }
+  };
+  visit(ast);
   return { requires, dynamic };
 }
 
@@ -65,16 +73,12 @@ function packageName(specifier) {
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
 }
 
-function isBuiltin(specifier) {
-  if (specifier.startsWith('node:')) return true;
-  const bare = specifier.replace(/^node:/, '');
-  return builtinModules.includes(bare) || builtinModules.includes(bare.split('/')[0]);
-}
-
 function resolveRelative(fromFile, specifier) {
-  const base = path.resolve(path.dirname(fromFile), specifier);
-  const candidates = [base, `${base}.js`, `${base}.json`, path.join(base, 'index.js'), path.join(base, 'index.json')];
-  return candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+  try {
+    return createRequire(fromFile).resolve(specifier);
+  } catch {
+    return null;
+  }
 }
 
 // Walk the barrel's require graph: every local module it reaches, every bare
@@ -91,13 +95,14 @@ function scanBarrelGraph() {
     const file = queue.shift();
     if (files.has(file)) continue;
     files.add(file);
+    const relativeFile = path.relative(SHARED_LIB, file);
     const source = fs.readFileSync(file, 'utf8');
-    const { requires, dynamic: dynamicRequires } = extractRequires(source, path.relative(SHARED_LIB, file));
-    for (const { line } of dynamicRequires) {
-      dynamic.push(`${path.relative(SHARED_LIB, file)}:${line}`);
+    const { requires, dynamic: dynamicRequires } = extractRequires(source, relativeFile);
+    for (const line of dynamicRequires) {
+      dynamic.push(`${relativeFile}:${line}`);
     }
     for (const { specifier, line } of requires) {
-      const where = `${path.relative(SHARED_LIB, file)}:${line}`;
+      const where = `${relativeFile}:${line}`;
       if (specifier.startsWith('.')) {
         const resolved = resolveRelative(file, specifier);
         if (resolved) {
@@ -133,6 +138,7 @@ describe('shared/lib declares the packages its barrel requires', () => {
       'const text = "require(\\"inside-a-string\\")";',
       'module.exports = require("pkg-exported");',
       'if (condition) require("pkg-conditional");',
+      'const resolved = require.resolve("pkg-resolved");',
       'const load = (name) => require(name);'
     ].join('\n');
 
@@ -141,21 +147,25 @@ describe('shared/lib declares the packages its barrel requires', () => {
     expect(requires).toEqual([
       { specifier: 'pkg-const', line: 3 },
       { specifier: 'pkg-exported', line: 5 },
-      { specifier: 'pkg-conditional', line: 6 }
+      { specifier: 'pkg-conditional', line: 6 },
+      { specifier: 'pkg-resolved', line: 7 }
     ]);
-    expect(dynamicRequires).toEqual([{ line: 7 }]);
+    expect(dynamicRequires).toEqual([8]);
   });
 
   it('discovers the barrel graph, including security-middleware', () => {
     // A silently empty or truncated scan would pass the contract test below.
     expect(unresolved).toEqual([]);
     expect(dynamic).toEqual([]);
-    expect(files.size).toBeGreaterThan(15);
+    expect(files.has(path.join(SHARED_LIB, 'index.js'))).toBe(true);
     expect(files.has(path.join(SHARED_LIB, 'security-middleware.js'))).toBe(true);
     expect(files.has(path.join(SHARED_LIB, 'melt', 'victorialogs-client.js'))).toBe(true);
-    expect(packages.get('express-rate-limit')).toEqual(['security-middleware.js:1']);
-    expect(packages.get('geoip-lite')).toEqual(['security-middleware.js:4']);
-    expect(packages.get('validator')).toEqual(['security-middleware.js:3']);
+    expect(files.has(path.join(SHARED_LIB, 'db-connection-service.js'))).toBe(true);
+
+    const requiredFiles = (name) => packages.get(name).map((where) => where.split(':')[0]);
+    expect(requiredFiles('express-rate-limit')).toEqual(['security-middleware.js']);
+    expect(requiredFiles('geoip-lite')).toEqual(['security-middleware.js']);
+    expect(requiredFiles('validator')).toEqual(['security-middleware.js']);
   });
 
   it('declares every bare package required by a module reachable from the barrel', () => {

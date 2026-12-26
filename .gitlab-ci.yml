@@ -6011,13 +6011,14 @@ chart:lint:
     CHART_HISTORY_DEPTH: "200"
     # The depth the chart version gate's job may reach: an ABSOLUTE
     # ceiling on the depth of the JUDGED chain — the one the counter
-    # measures (the RELEASE LINE the gate must have whole: on a
-    # merge-request pipeline the target branch the job fetched as
-    # refs/remotes/origin/chart-target, elsewhere HEAD's first-parent
-    # chain; the OTHER chains a round deepens — a merge-request's source
-    # branch below the merge result — are NOT part of the measurement, so
-    # a checkout can hold more than this number in total) — not a number
-    # of commits to ADD. The gate
+    # measures (the chain the GATE judges: in a merged-result checkout
+    # the merge result's FIRST parent (the target tip the result was
+    # built from), elsewhere the target branch the job fetched as
+    # refs/remotes/origin/chart-target, and on a branch pipeline HEAD's
+    # first-parent chain; the OTHER chains a round deepens — a
+    # merge-request's source branch below the merge result — are NOT part
+    # of the measurement, so a checkout can hold more than this number
+    # in total) — not a number of commits to ADD. The gate
     # reads the change's OWN commit range,
     # and that range starts at a commit the first fetch may not have
     # reached: the branch's fork point, or the merge request's diff

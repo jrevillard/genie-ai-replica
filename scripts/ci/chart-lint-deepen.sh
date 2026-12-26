@@ -16,10 +16,12 @@
 #
 #   * THE BUDGET — CHART_HISTORY_MAX_DEPTH, an ABSOLUTE ceiling on the
 #     depth of the JUDGED chain (the one measured_depth() reads: the
-#     release line the gate must have whole, which on a merge-request
-#     pipeline is the target branch the job fetched as
-#     refs/remotes/origin/chart-target, and elsewhere HEAD's first-parent
-#     chain). The budget is a CEILING, not a multiple of the step: the
+#     chain the GATE judges — in a merged-result checkout the merge
+#     result's first parent (the target tip the result was built from),
+#     elsewhere the target branch the job fetched as
+#     refs/remotes/origin/chart-target, and on a branch pipeline HEAD's
+#     first-parent chain). The budget is a CEILING, not a multiple of
+#     the step: the
 #     step sequence doubles (50, 100, 200, ...) and the amount asked for
 #     is clipped to the budget left, so the last round lands ON the
 #     ceiling instead of overshooting it.
@@ -93,9 +95,31 @@ budget_exhausted() {
   report_fetch_failure
 }
 
+line_is_carried() {
+  # Whether the checkout carries the line the GATE judges. The gate
+  # reads: the ref the job's fetch block puts the target branch under;
+  # or — in a MERGED-RESULT checkout — the merge result's FIRST parent
+  # (the target tip the result was built from), which the checkout
+  # carries and the deepening grows; or — in the TARGET project — the
+  # branch under its own name. A fork's same-named branch is a
+  # DIFFERENT branch, and the gate refuses it.
+  git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1 && return 0
+  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1 \
+      && git rev-parse --verify --quiet "HEAD^1" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ "${CI_MERGE_REQUEST_PROJECT_PATH:-}" = "${CI_PROJECT_PATH:-}" ] \
+      && git rev-parse --verify --quiet \
+        "refs/remotes/origin/${target:-}" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
 release_line_unreachable() {
   echo "the chart version gate could not read the release line, and the fetch that brings it failed: no depth of history will answer this change." >&2
   echo "  ${TARGET_FETCH_FAILURE} The line lives in the TARGET project, and this checkout cannot reach it; the gate needs the states that line holds to compare the version this change lands with the versions the line already spends." >&2
+  echo "  The change's own range may be out of reach too, but the line is what the gate compares with, and no round can bring it." >&2
   echo "  The fix is the access, not the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend a fetch that fails." >&2
 }
 
@@ -341,22 +365,9 @@ while :; do
   # further round would deepen the source and download history that
   # cannot answer the question — the budget's whole depth, in a case
   # the loop already knows the cause of since round one.
-  if [ -n "${TARGET_FETCH_FAILURE:-}" ] \
-      && ! git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
-    # The line the gate would read is the TARGET branch: the ref the
-    # job's fetch block puts it under, or — in the target project — the
-    # branch under its own name. A fork's same-named branch is a
-    # DIFFERENT branch, and the gate refuses it (the gate compares the
-    # change with the line's states; without the line there is nothing
-    # to compare with).
-    if [ "${CI_MERGE_REQUEST_PROJECT_PATH:-}" = "${CI_PROJECT_PATH:-}" ] \
-        && git rev-parse --verify --quiet \
-          "refs/remotes/origin/$target" >/dev/null 2>&1; then
-      : # The line IS carried (under its own name): the gate can read it.
-    else
-      release_line_unreachable
-      exit 1
-    fi
+  if [ -n "${TARGET_FETCH_FAILURE:-}" ] && ! line_is_carried; then
+    release_line_unreachable
+    exit 1
   fi
   signature="$(progress_signature)"
   case "$signature" in

@@ -542,7 +542,7 @@ For tuning guidance see
 | `RERANKER_SERVICE_URL` | string | no | `http://tei_reranker:80` (compose-internal) | Reranker service URL; for remote GPU set `RERANKER_SERVICE_URL=https://${GPU_NODE_HOST}/rerank` in `.env` (compose does NOT auto-substitute) |
 | `DOCLING_ENDPOINT` | string | no | (empty, uses in-process docling) | Remote docling-serve endpoint for document extraction; set to `https://${GPU_NODE_HOST}/docling` when using remote GPU |
 | `DOCLING_ENDPOINT_TIMEOUT` | number | no | `120` | HTTP timeout (seconds) for remote docling-serve calls |
-| `MODEL_SSL_SKIP_VERIFY` | bool | no | `0` | Skip SSL verification for OPEA Python services |
+| `MODEL_SSL_SKIP_VERIFY` | bool | no | `0` | Skip TLS verification for model-serving calls (agent-service, retrieval-service, dataprep) |
 | `KEYCLOAK_SSL_SKIP_VERIFY` | bool | no | `0` | Skip SSL verification for dataprep's Keycloak client |
 | `NODE_TLS_REJECT_UNAUTHORIZED` | bool | no | `1` | Node.js TLS verification (`0` for self-signed dev certs) |
 

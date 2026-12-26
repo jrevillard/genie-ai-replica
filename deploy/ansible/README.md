@@ -866,8 +866,9 @@ which speaks the TEI `/rerank` shape) and whose `/v1/embeddings/` route
 flips its upstream to the vLLM pooling instance via
 `gpu_embedding_upstream` (default `vllm-embedding:8000` — the node's
 third vLLM instance; the TEI-shaped `/embed/` route stays on the CPU TEI,
-because the OPEA embedding microservice and the okf-server's frontmatter
-service speak that shape and vLLM serves no TEI `/embed` route). The
+because retrieval-service's TEI embedding adapter and the okf-server's
+frontmatter service speak that shape and vLLM serves no TEI `/embed`
+route). The
 deploy plays pass `--profile rocm-models` (there is no COMPOSE_PROFILES
 shortcut — it is a CLI-level variable). The TEI batch
 caps (`tei_embedding_max_batch_tokens`, `tei_reranking_max_batch_tokens`,

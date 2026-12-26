@@ -220,7 +220,7 @@ describe('ROCm ansible contract', () => {
       // missing ROCm vars).
       const tpl = read(path.join(ANSIBLE_DIR, 'templates', 'docker-compose.gpu.yaml.j2'));
       const rocmBlocks = [...tpl.matchAll(/gpu_vendor is defined and gpu_vendor == 'rocm'/g)].length;
-      // vllm-llm, vllm-translation, and the pooling-pair block.
+      // vllm-llm, vllm-translation, and the pooling-service block.
       expect(rocmBlocks).toBeGreaterThanOrEqual(3);
 
       // Each pooling service name must sit after a rocm vendor marker:

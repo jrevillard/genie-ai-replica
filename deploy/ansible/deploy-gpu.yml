@@ -635,10 +635,10 @@
     # --env-file does not set). rocm_pooling=true (the default, and the
     # documented single-server topology) starts the pooling vLLM
     # instance (vllm-embedding). rocm_pooling=false is the split venue:
-    # the gpu-proxy routes /v1/embeddings to the node-side instance
-    # (unset EMBEDDING_BACKEND in env.strixhalo the same way), so the
-    # pooling service does not render and its GTT stays unclaimed. The
-    # /rerank/ route stays on the CPU TEI reranker in both states.
+    # unset EMBEDDING_BACKEND in env.strixhalo the same way, so the
+    # pooling service does not render, its GTT stays unclaimed, and
+    # dataprep falls back to the TEI `/embed/` route. The /rerank/ route
+    # stays on the CPU TEI reranker in both states.
     rocm_pooling_profile_args: "{{ '--profile rocm-models' if (rocm_pooling | default(true)) else '' }}"
   tasks:
     - name: Validate ROCm GPU compose configuration

@@ -89,12 +89,12 @@ rocm_gpu_node_local: true
 #     the pooling vLLM instance (vllm-embedding) starts locally;
 #     EMBEDDING_BACKEND stays vllm in env.strixhalo.
 #
-#   rocm_pooling: false  — split venue: the node's gpu-proxy routes
-#     /v1/embeddings to the node-side instance, so unset EMBEDDING_BACKEND
-#     in env.strixhalo the same way (see its header). The pooling service
+#   rocm_pooling: false  — split venue: unset EMBEDDING_BACKEND in
+#     env.strixhalo the same way (see its header). The pooling service
 #     does not render (compose profiles are resolved inside the loader — a
 #     profile-disabled service is absent from the file docker compose up
-#     receives) and its GTT stays unclaimed.
+#     receives), its GTT stays unclaimed, and dataprep falls back to the
+#     TEI `/embed/` route; `gpu_embedding_upstream` is unused in that state.
 #
 # The path-based smoke tests hit the PROXY routes (/rerank/, /embed/),
 # which answer through whatever backend each route carries — they stay

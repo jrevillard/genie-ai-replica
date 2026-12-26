@@ -304,9 +304,9 @@ through the proxy. The `/rerank/` route stays on the TEI reranker on both
 NVIDIA and ROCm.
 
 The node's proxy serves the embedding in the OpenAI shape at
-`/v1/embeddings` (the TEI-shaped `/embed/` route stays for the OPEA
-embedding microservice and the okf-server's frontmatter service, which
-speak that shape; vLLM serves no TEI `/embed` route).
+`/v1/embeddings` (the TEI-shaped `/embed/` route stays for
+retrieval-service's TEI embedding adapter and the okf-server's frontmatter
+service, which speak that shape; vLLM serves no TEI `/embed` route).
 {{% /alert %}}
 
 ### Window / memory sizing

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
-"""Render deploy/ansible/templates/env.j2 for one of the deployment shapes.
+"""Render an Ansible template for one of the deployment shapes.
 
-The ROCm branches of env.j2 are gated by Jinja conditionals, so a static
-read of the template cannot tell whether a row renders on a given
-deployment. This helper renders the template for the three shapes the
-repository cares about and prints the result:
+The ROCm branches of env.j2 and gpu-proxy.conf.j2 are gated by Jinja
+conditionals, so a static read of the template cannot tell whether a row
+renders on a given deployment. This helper renders the template for the
+three shapes the repository cares about and prints the result:
 
     nvidia       — the shared group_vars only (the NVIDIA deployment)
     rocm-local   — + the ROCm GPU node's vars (the co-located node)
@@ -16,7 +16,7 @@ render empty, as the deployment's own dotenv would): the point of the
 gate is the CONDITIONAL structure, not the secret values.
 
 Usage:
-    python3 render_env_template.py <case>
+    python3 render_env_template.py [--template env|gpu-proxy] <case>
     python3 render_env_template.py --cases     # list the case names
 
 Requires jinja2. The CI job installs it (apk add py3-jinja2); the
@@ -32,7 +32,10 @@ import jinja2
 import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
-TEMPLATE = REPO_ROOT / "deploy/ansible/templates/env.j2"
+TEMPLATES = {
+    "env": REPO_ROOT / "deploy/ansible/templates/env.j2",
+    "gpu-proxy": REPO_ROOT / "deploy/ansible/templates/gpu-proxy.conf.j2",
+}
 ALL_VARS = REPO_ROOT / "deploy/ansible/group_vars/all.yml"
 # The ROCm node vars load through vars_files in deploy-gpu.yml (not
 # group_vars/: a directory there must match an inventory group name).
@@ -77,23 +80,31 @@ def _cases():
     }
 
 
-def render(case):
-    """Render env.j2 for `case` and return the text."""
+def render(case, template="env"):
+    """Render one of TEMPLATES for `case` and return the text."""
+    if template not in TEMPLATES:
+        raise SystemExit(f"unknown template {template!r}; known templates: {', '.join(sorted(TEMPLATES))}")
     if case not in _cases():
         raise SystemExit(
             f"unknown case {case!r}; known cases: {', '.join(sorted(_cases()))}"
         )
     env = jinja2.Environment(undefined=jinja2.Undefined, keep_trailing_newline=True)
     env.filters.update(ANSIBLE_FILTERS)
-    template = env.from_string(TEMPLATE.read_text())
-    return template.render(**_cases()[case])
+    rendered = env.from_string(TEMPLATES[template].read_text())
+    return rendered.render(**_cases()[case])
 
 
 def main(argv):
+    template = "env"
+    if argv[:1] == ["--template"]:
+        if len(argv) < 2:
+            raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy] <case>")
+        template = argv[1]
+        argv = argv[2:]
     if not argv or argv[0] == "--cases":
         print("\n".join(sorted(_cases())))
         return 0
-    sys.stdout.write(render(argv[0]))
+    sys.stdout.write(render(argv[0], template))
     return 0
 
 

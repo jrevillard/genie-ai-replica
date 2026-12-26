@@ -78,7 +78,7 @@ leave the bypass variables off.
 | Name | Default | Prod value | Dev value | Applies to |
 |---|---|---|---|---|
 | `NODE_TLS_REJECT_UNAUTHORIZED` | `1` (strict) | `1` | `0` | Node.js services — `gov-chat-backend` (HTTPS fetches to NGINX for OIDC discovery, JWKS, Keycloak token introspection), `document-repository` (same). Driven by `superagent` in `components/gov-chat-backend/node_modules/superagent/lib/node/index.js:749`. |
-| `MODEL_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when remote GPU uses self-signed | Model-serving clients: `backend`, `agent-service`, `retrieval-service` and `dataprep-arango-service` (the latter wired at runtime via `configs/ssl/genie_ssl_patch.py`, no volume mount needed). The chart's transitional `OPEA_SSL_SKIP_VERIFY` spelling still works as a fallback until #3144. |
+| `MODEL_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when remote GPU uses self-signed | Model-serving clients: `agent-service`, `retrieval-service` and `dataprep-arango-service` (the latter wired at runtime via `configs/ssl/genie_ssl_patch.py`, no volume mount needed). The chart's transitional `OPEA_SSL_SKIP_VERIFY` spelling still works as a fallback until #3144. |
 | `KEYCLOAK_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when Keycloak cert is self-signed | Dataprep's Keycloak service-account token fetch (aiohttp in `genie-ai-overlay/dataprep/keycloak_service_account.py`). Independent of `MODEL_SSL_SKIP_VERIFY`. |
 | `NODE_EXTRA_CA_CERTS` | unset | path to CA chain | path to `nginx.crt` if you choose to trust it | Node.js services — file-based CA trust, used **instead of** `NODE_TLS_REJECT_UNAUTHORIZED=0`. |
 | `REQUESTS_CA_BUNDLE` | unset | path to CA chain | path to `nginx.crt` if you choose to trust it | Python services — same idea, used **instead of** `MODEL_SSL_SKIP_VERIFY=1` / `KEYCLOAK_SSL_SKIP_VERIFY=1`. |
@@ -96,7 +96,6 @@ The compose file wires the three GENIE.AI variables explicitly:
 
 - **Backend**:
   `- NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}`
-  and `MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}`
 - **Document repository**:
   `- NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}`
 - **Python services** — `MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}`
@@ -111,9 +110,9 @@ to `1` / `0` so an unset `.env` keeps production-safe verification on.
 
 The overlay Python services (dataprep) consume `MODEL_SSL_SKIP_VERIFY` via the
 runtime patch `configs/ssl/genie_ssl_patch.py`, which rewrites SSL contexts in
-the vendored `comps` library at container start. The backend, `agent-service`
-and `retrieval-service` read `MODEL_SSL_SKIP_VERIFY` directly. No volume
-mounts or code changes are needed for the overlay patch — flip the env var and
+the vendored `comps` library at container start. `agent-service` and
+`retrieval-service` read `MODEL_SSL_SKIP_VERIFY` directly. No volume mounts
+or code changes are needed for the overlay patch — flip the env var and
 recreate the container.
 
 The mobile-test topology doc describes the full phone↔server trust

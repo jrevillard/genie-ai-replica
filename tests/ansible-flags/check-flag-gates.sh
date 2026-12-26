@@ -761,6 +761,8 @@ check_streaming "an unquoted boolean false" '{"chat_streaming_enabled": false}' 
 check_streaming "a quoted false" '{"chat_streaming_enabled": "false"}' "false"
 check_streaming "an unquoted integer 0" '{"chat_streaming_enabled": 0}' "false"
 check_streaming "a quoted 0" '{"chat_streaming_enabled": "0"}' "false"
+check_streaming "an empty string" '{"chat_streaming_enabled": ""}' ""
+check_streaming "an unknown value" '{"chat_streaming_enabled": "maybe"}' "true"
 
 # The validation table and the row agree on the accepted spellings: every
 # spelling the row renders canonically is accepted, and an empty or unknown

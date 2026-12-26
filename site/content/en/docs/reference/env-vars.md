@@ -109,8 +109,8 @@ source first** (the file in the repo), then regenerate.
 | `VUE_APP_AVAILABLE_LOCALES` | _(unset = all)_ | frontend | Comma-separated codes (e.g. `en,es`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `KEYCLOAK_SUPPORTED_LOCALES` | _(curated default)_ | keycloak | JSON array (e.g. `["en","es"]`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `STREAMING_TRANSLATION_ENABLED` | `1` | backend, agent-service | `1`/`0` (unset counts as `1`); stream the target-language translation during generation instead of translating the finished answer at the end of the stream. The frontend never translates chat answers client-side. On the agentic path the per-unit relay needs a GPU-backed translator, and the end-of-stream translation is GPU-only: it is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The agent-service reads the same var as its delta-stream switch, at config load (a restart takes the change there). |
-| `CHAT_STREAMING_ENABLED` | `true` | backend, agent-service | SSE streaming for chat responses. Disabled only by the exact lowercase `false`; any other value enables it. Ansible accepts `true`/`false`/`1`/`0` and renders the canonical lowercase value. |
-| `MODEL_SSL_SKIP_VERIFY` | `0` | backend, agent-service, retrieval-service, dataprep-arango-service | `1` skips TLS verification for model-serving calls (self-signed GPU nodes). The transitional chart spelling `OPEA_SSL_SKIP_VERIFY` is read as a fallback until chart wave #3144. |
+| `CHAT_STREAMING_ENABLED` | `true` | backend | SSE streaming for chat responses. Disabled only by the exact lowercase `false`; any other value enables it. Ansible accepts `true`/`false`/`1`/`0` and renders the canonical lowercase value. |
+| `MODEL_SSL_SKIP_VERIFY` | `0` | agent-service, retrieval-service, dataprep-arango-service | `1` skips TLS verification for model-serving calls (self-signed GPU nodes). The transitional chart spelling `OPEA_SSL_SKIP_VERIFY` is read as a fallback until chart wave #3144. |
 | `KC_GRAFANA_CLIENT_ID` | `grafana` | keycloak, grafana | OIDC client ID for Grafana SSO |
 | `KC_GRAFANA_CLIENT_SECRET` | _(required when observability enabled)_ | keycloak, grafana | OIDC client secret |
 
@@ -270,7 +270,7 @@ shipped:
 |---|---|---|
 | `VLLM_IMAGE` | `rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0` | vLLM ROCm 10.1 build (0.29.x) — the image behind all three vLLM instances of the ROCm profile (llm / translation / embedding). Compose default: `vllm/vllm-openai:v0.29.0` (the NVIDIA build) |
 | `TEI_EMBEDDING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image — the ROCm TEI build fails on gfx1151. Compose default: the NVIDIA-capable `1.9.3` image |
-| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — kept for the TEI backend; the reranker wrapper defaults to the GPU vLLM instance on this profile |
+| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — serves retrieval-service's `/rerank/` route on this profile; the vLLM pooling instance is for corpus embeddings only |
 | `GPU_DEVICE_KFD` | `/dev/kfd` | The `devices:` row's host path (compose default `/dev/null` — a path that exists on every host, because a missing device path is a hard create-time error) |
 | `GPU_DEVICE_DRI` | `/dev/dri` | Same story (compose default `/dev/zero`) |
 | `TEI_RERANKING_MAX_BATCH_TOKENS` | `2048` | TEI CPU-footprint caps (the base compose's GPU-side values inflate candle's buffer pools on CPU; the reranker measured 16.3 GiB RSS at 8192/32) |

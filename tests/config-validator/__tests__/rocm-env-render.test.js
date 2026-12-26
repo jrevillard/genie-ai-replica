@@ -53,15 +53,17 @@ function probeRenderer() {
  * Render one case.
  *
  * @param {string} name - the case name
- * @returns {string} the rendered .env
+ * @param {string} [template] - the template to render (env | gpu-proxy)
+ * @returns {string} the rendered template
  */
-function renderCase(name) {
-  const result = spawnSync('python3', [RENDERER, name], {
+function renderCase(name, template = 'env') {
+  const args = template === 'env' ? [RENDERER, name] : [RENDERER, '--template', template, name];
+  const result = spawnSync('python3', args, {
     encoding: 'utf8',
     timeout: RENDER_TIMEOUT_MS
   });
   if (result.status !== 0) {
-    throw new Error(`rendering ${name} failed: ${(result.stderr || '').trim()}`);
+    throw new Error(`rendering ${template} for ${name} failed: ${(result.stderr || '').trim()}`);
   }
   return result.stdout;
 }
@@ -117,12 +119,30 @@ describeRender('ROCm env.j2 render gate', () => {
   });
 
   test('the NVIDIA deployment renders no ROCm embedding rows', () => {
-    // The NVIDIA deployment keeps TEI for every embedding consumer: the
-    // corpus, the retriever's fallback branch AND the query encoder. Any
-    // of these rows appearing here would silently move an NVIDIA
-    // deployment's vectors onto another model.
+    // The NVIDIA deployment keeps TEI for embeddings: any of these rows
+    // appearing here would silently move an NVIDIA deployment's vectors
+    // onto another model.
     expect(variable(nvidia, 'EMBEDDING_BACKEND')).toBeNull();
     expect(variable(nvidia, 'EMBEDDING_VLLM_ENDPOINT')).toBeNull();
+  });
+
+  test('no shape renders the retired vLLM reranker rows', () => {
+    // #3142 removed the `vllm-reranker` service; retrieval-service and the
+    // gpu-proxy `/rerank/` route stay on the TEI reranker.
+    for (const [name, text] of [
+      ['nvidia', nvidia],
+      ['rocm-local', local],
+      ['rocm-remote', remote]
+    ]) {
+      for (const key of [
+        'RERANKER_BACKEND',
+        'RERANKER_VLLM_ENDPOINT',
+        'RERANKER_VLLM_MODEL',
+        'RERANKER_VLLM_MAX_MODEL_LEN'
+      ]) {
+        expect({ name, key, value: variable(text, key) }).toEqual({ name, key, value: null });
+      }
+    }
   });
 
   test('the NVIDIA deployment still points its RAGAS embedder at TEI', () => {
@@ -165,5 +185,44 @@ describeRender('ROCm env.j2 render gate', () => {
     // Without it every model call to the node fails a certificate check.
     expect(variable(local, 'MODEL_SSL_SKIP_VERIFY')).toBe('1');
     expect(variable(remote, 'MODEL_SSL_SKIP_VERIFY')).toBe('1');
+  });
+});
+
+/**
+ * The proxy_pass target of one nginx location block in a rendered
+ * gpu-proxy.conf.
+ *
+ * @param {string} text - rendered nginx config
+ * @param {string} location - exact location prefix, e.g. "/rerank/"
+ * @returns {string} the proxy_pass URL without trailing semicolon
+ */
+function proxyPass(text, location) {
+  const start = text.indexOf(`location ${location} {`);
+  expect({ location, found: start >= 0 }).toEqual({ location, found: true });
+  const block = text.slice(start, text.indexOf('}', start));
+  const match = block.match(/proxy_pass\s+([^;]+);/);
+  expect(match).not.toBeNull();
+  return match[1];
+}
+
+describeRender('ROCm gpu-proxy.conf.j2 render gate', () => {
+  let nvidiaProxy;
+  let rocmProxy;
+
+  beforeAll(() => {
+    nvidiaProxy = renderCase('nvidia', 'gpu-proxy');
+    rocmProxy = renderCase('rocm-local', 'gpu-proxy');
+  });
+
+  test('NVIDIA keeps every route on the TEI instances', () => {
+    expect(proxyPass(nvidiaProxy, '/embed/')).toBe('http://tei-embedding:80/');
+    expect(proxyPass(nvidiaProxy, '/rerank/')).toBe('http://tei-reranker:80/');
+    expect(proxyPass(nvidiaProxy, '/v1/embeddings')).toBe('http://tei-embedding:80/v1/embeddings');
+  });
+
+  test('ROCm flips only /v1/embeddings to the vLLM pooling instance; /embed/ and /rerank/ stay TEI', () => {
+    expect(proxyPass(rocmProxy, '/embed/')).toBe('http://tei-embedding:80/');
+    expect(proxyPass(rocmProxy, '/rerank/')).toBe('http://tei-reranker:80/');
+    expect(proxyPass(rocmProxy, '/v1/embeddings')).toBe('http://vllm-embedding:8000/v1/embeddings');
   });
 });

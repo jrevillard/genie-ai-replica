@@ -68,8 +68,15 @@ describe('the Ansible agent-tier contract', () => {
     expect(names.some((name) => name.includes('Refuse the retrieval knobs'))).toBe(true);
   });
 
-  it('builds the compose profile list without the retired agent and legacy-query profiles', () => {
-    expect(composeProfilesBlock).not.toContain('--profile agent');
+  it('builds the compose profile list with the optional agent profile gated on agent_web_search_enabled', () => {
+    // The core agent stack is always-on (#3142); the optional web-search
+    // pair (searxng, pii-service) keeps the `agent` profile and must be
+    // activated when agent_web_search_enabled=1. The retired legacy-query
+    // profile must never render.
+    expect(composeProfilesBlock).toContain('--profile agent');
+    expect(composeProfilesBlock).toMatch(
+      /agent_web_search_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\)\s*==\s*'1'\s*%\}--profile agent/
+    );
     expect(composeProfilesBlock).not.toContain('--profile legacy-query');
     expect(composeProfilesBlock).not.toMatch(/agent_enabled/);
   });

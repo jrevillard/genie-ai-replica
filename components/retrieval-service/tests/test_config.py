@@ -155,6 +155,9 @@ def test_endpoint_config_tls_and_bearer():
     assert cfg.bearer == "gw-key"
     assert ModelEndpointConfig.load({}).tls_verify is True
     assert ModelEndpointConfig.load({}).bearer == ""
+    # Transitional chart spelling until #3144; the new name wins when set.
+    assert ModelEndpointConfig.load({"OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is False
+    assert ModelEndpointConfig.load({"MODEL_SSL_SKIP_VERIFY": "0", "OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is True
 
 
 class _Recorder:

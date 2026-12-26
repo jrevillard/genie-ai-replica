@@ -76,7 +76,11 @@ class ModelEndpointConfig:
     @classmethod
     def load(cls, env=None) -> "ModelEndpointConfig":
         source = os.environ if env is None else env
-        return cls(tls_verify=str(source.get("MODEL_SSL_SKIP_VERIFY", "")) != "1")
+        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        ssl_skip = str(source.get("MODEL_SSL_SKIP_VERIFY", ""))
+        if not ssl_skip:
+            ssl_skip = str(source.get("OPEA_SSL_SKIP_VERIFY", ""))
+        return cls(tls_verify=ssl_skip != "1")
 
 
 @dataclass(frozen=True)

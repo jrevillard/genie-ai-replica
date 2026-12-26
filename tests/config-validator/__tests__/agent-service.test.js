@@ -386,9 +386,11 @@ describe('agentic activation wiring on the BFF container', () => {
     // no activation flag remains and the URL default names the documented
     // topology.
     expect(backendEnvVars).toContain('AGENT_SERVICE_URL');
+    expect(backendEnvVars).toContain('CHAT_STREAMING_ENABLED');
     expect(backendEnvVars).not.toContain('AGENT_ENABLED');
     expect(backendBlock).not.toMatch(/- AGENT_ENABLED=/);
     expect(backendBlock).toMatch(/- AGENT_SERVICE_URL=\$\{AGENT_SERVICE_URL:-http:\/\/agent-service:8010\}/);
+    expect(backendBlock).toMatch(/- CHAT_STREAMING_ENABLED=\$\{CHAT_STREAMING_ENABLED:-\}/);
   });
 
   test('the env template documents the routing target as an optional override', () => {

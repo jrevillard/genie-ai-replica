@@ -24,7 +24,7 @@ const ROOT = fs.realpathSync(path.resolve(__dirname, '..'));
 // removed by the MR that migrates it. Empty is the final state.
 const LEGACY_ALLOWLIST = [
   // The agentic chat/translation modules (agent-*, translation/agentic-
-  // translation-leg, stream-unit-relay, whole-answer). They are I/O-bearing
+  // translation-leg, stream-unit-relay). They are I/O-bearing
   // (axios, http, otel, remark) and predate the hexagon; migrating them is a
   // slice of its own. Re-added by the origin/main merge (the branch keeps
   // them), removed by the MR that migrates them.

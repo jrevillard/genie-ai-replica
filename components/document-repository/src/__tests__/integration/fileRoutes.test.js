@@ -83,14 +83,16 @@ jest.mock('axios', () => ({
 }));
 
 // Mock fs.promises
-jest.mock('fs', () => ({
-  existsSync: jest.fn(() => true),
-  mkdirSync: jest.fn(),
-  promises: {
-    readFile: jest.fn(),
-    access: jest.fn()
-  }
-}));
+jest.mock('fs', () =>
+  require('../helpers/fsMock')({
+    existsSync: jest.fn(() => true),
+    mkdirSync: jest.fn(),
+    promises: {
+      readFile: jest.fn(),
+      access: jest.fn()
+    }
+  })
+);
 
 // Get the mocked fs.promises functions
 const { readFile, access } = require('fs').promises;

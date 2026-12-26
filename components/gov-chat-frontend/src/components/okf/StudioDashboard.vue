@@ -515,6 +515,7 @@ import translateMixin from '../../mixins/translateMixin';
 import DsButton from '../ds/Button.vue';
 import DsDialog from '../ds/Dialog.vue';
 import DsInput from '../ds/Input.vue';
+import DsPill from '../ds/Pill.vue';
 import DsSelect from '../ds/Select.vue';
 import DsHealthRing from '../ds/HealthRing.vue';
 import DsSpinner from '../ds/Spinner.vue';
@@ -587,6 +588,7 @@ export default {
     DsDialog,
     DsInfoTip,
     DsInput,
+    DsPill,
     DsSelect,
     DsHealthRing,
     DsSpinner,

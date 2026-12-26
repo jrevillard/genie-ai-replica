@@ -100,24 +100,50 @@ function allRules() {
   return out;
 }
 
-const CHIP_TOKENS = ['.okf-dashboard__redrain', '.ds-pill'];
+// The DsPill root carries `.ds-pill` plus its `ds-pill--<variant>` class
+// (Pill.vue VARIANTS); any of them can reach one of the card chips.
+const CHIP_TOKENS = [
+  '.okf-dashboard__redrain',
+  '.ds-pill',
+  '.ds-pill--accent',
+  '.ds-pill--success',
+  '.ds-pill--warning',
+  '.ds-pill--danger',
+  '.ds-pill--info',
+  '.ds-pill--neutral'
+];
 const ROW_TOKENS = ['.okf-dashboard__card-row', '.okf-dashboard__card-row--meta'];
 const LABEL_TOKENS = ['.okf-dashboard__redrain-text'];
+
+/** Selector text with every parenthesized pseudo-class argument removed —
+ *  balanced, so a comma inside `:has(.a, .b)` cannot split the selector
+ *  list. */
+function stripPseudoArgs(selector) {
+  let out = '';
+  let depth = 0;
+  for (const c of selector) {
+    if (c === '(') depth++;
+    else if (c === ')') {
+      if (depth > 0) depth--;
+    } else if (depth === 0) out += c;
+  }
+  return out;
+}
 
 /** The rightmost compound selector of each selector in a selector list —
  *  the element the rule actually matches (a descendant token only names an
  *  ancestor). Pseudo-class arguments are dropped first so a `:has(.x)`
  *  does not distract the subject. */
 function subjects(rule) {
-  return rule.selector.split(',').map((selector) => {
-    const bare = selector.replace(/\([^)]*\)/g, '');
-    return (
-      bare
-        .split(/[\s>+~]+/)
-        .filter(Boolean)
-        .pop() || ''
+  return stripPseudoArgs(rule.selector)
+    .split(',')
+    .map(
+      (selector) =>
+        selector
+          .split(/[\s>+~]+/)
+          .filter(Boolean)
+          .pop() || ''
     );
-  });
 }
 
 /** Every rule whose SUBJECT names one of `tokens` as a whole class token
@@ -199,12 +225,22 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(withMargin.map((r) => r.selector)).toEqual([]);
   });
 
+  it('a selector subject ignores pseudo-class arguments, commas included (#3177)', () => {
+    const subjectsOf = subjects({
+      selector: '.okf-dashboard__card-row--meta:has(.okf-dashboard__redrain, .ds-pill)'
+    });
+    expect(subjectsOf).toEqual(['.okf-dashboard__card-row--meta:has']);
+    expect(subjectsOf.join(' ')).not.toMatch(/ds-pill|redrain/);
+  });
+
   it('the chip-scoped wrap is the only flex-wrap/flex-flow on the meta row (#3177)', () => {
-    // A LATER rule with the same selector and `flex-wrap: nowrap` (later
-    // source wins) — or its shorthand `flex-flow: row nowrap` — would take
-    // the wrap away again while the gate stayed green: the rule that wraps
-    // must be the only one that declares either property.
-    const metaRules = targeting(['.okf-dashboard__card-row--meta']);
+    // A LATER rule on a selector that reaches the meta row — same selector
+    // with `flex-wrap: nowrap`, its shorthand `flex-flow: row nowrap`, or a
+    // base-class rule with equal specificity such as
+    // `.okf-dashboard__card-row:has(.ds-pill)` — would take the wrap away
+    // while the gate stayed green: the rule that wraps must be the only one
+    // declaring either property on any selector that reaches the row.
+    const metaRules = targeting(ROW_TOKENS);
     const flexRules = metaRules.filter((r) => declares(r, 'flex-wrap') || declares(r, 'flex-flow'));
     expect(flexRules.length).toBe(1);
     expect(flexRules[0].body).toMatch(/flex-wrap:\s*wrap\s*;/);
@@ -232,30 +268,39 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(countDeclaring(labelRules, 'white-space')).toBe(1);
   });
 
-  it('every chip carries the capped class, its label element and a title (#3177)', () => {
+  it('every chip carries the capped class, its label element and a title matching its label (#3177)', () => {
     // A chip that loses the cap class, or whose label falls out of it, is
     // the defect returning. The chips are matched as chips (not as
     // "elements that still carry the class") — a chip that dropped the
-    // class would otherwise slip past this very check. The title reveals
-    // the full label when the ellipsis truncates it (long in fr/de/th).
+    // class would otherwise slip past this very check. The title must sit on
+    // the DsPill itself and carry the full label expression, so hovering a
+    // truncated chip reveals exactly the text the ellipsis hid.
     const chips = [];
     const openTag = /<DsPill\b[^>]*>/g;
     let m;
     while ((m = openTag.exec(template)) !== null) {
       const tag = m[0];
       if (tag.endsWith('/>')) {
-        chips.push(tag);
+        chips.push({ tag, block: tag });
         continue;
       }
       const end = template.indexOf('</DsPill>', m.index);
-      chips.push(template.slice(m.index, end < 0 ? m.index + tag.length : end));
+      chips.push({ tag, block: template.slice(m.index, end < 0 ? m.index + tag.length : end) });
     }
     expect(chips.length).toBeGreaterThan(0);
+    const titles = [];
     for (const chip of chips) {
-      expect(chip).toMatch(/class="okf-dashboard__redrain"/);
-      expect(chip).toMatch(/okf-dashboard__redrain-text/);
-      expect(chip).toMatch(/:title=/);
+      expect(chip.tag).toMatch(/class="okf-dashboard__redrain"/);
+      expect(chip.block).toMatch(/okf-dashboard__redrain-text/);
+      const title = chip.tag.match(/:title="([^"]*)"/);
+      expect(title).not.toBeNull();
+      titles.push(title[1]);
     }
+    expect(titles).toEqual([
+      "translate('okf.dashboard.stage.redraining', 'Re-draining…')",
+      "translate('okf.dashboard.stage.drainFailed', 'Ingest failed')",
+      'queueLabel(r)'
+    ]);
   });
 
   it('the wrap reaches only the rows that carry a chip', () => {

@@ -155,13 +155,15 @@ and says so — the line is not carried, not judged.
 
 The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
 absolute ceiling on the depth of the JUDGED chain (the counter measures
-the chain the GATE judges — in a merged-result checkout the merge
-result's first parent (the target tip the result was built from),
-elsewhere the target branch the job fetched as
-`refs/remotes/origin/chart-target`, and on a branch pipeline HEAD's;
-the other chains a round deepens — a merge-request's source branch below
-the merge result — are not part of the measurement), not a number of
-commits to add. The
+the chain the GATE judges — a checkout whose HEAD carries a second
+parent judges the merge result's first parent (the target tip the
+result was built from); otherwise the release line itself, carried
+under the ref the job fetched the target branch under
+(`refs/remotes/origin/chart-target`) or, in the target project, under
+its own name; and with no target branch named at all, the measurement
+falls back to HEAD's first-parent chain; the other chains a round
+deepens — a merge-request's source branch below the merge result — are
+not part of the measurement), not a number of commits to add. The
 knob must cover the LONGEST release line, and the lines grow (main measured
 1863 first-parent commits, the PRD line 2179, on a FULL fetch): raise it as
 they do — the knob is at 4000. When the bound is out of reach past it, the

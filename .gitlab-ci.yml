@@ -5785,8 +5785,8 @@ docs:validate:
     # and the missing-variable case below asserts the render FAILS.
     - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-rocm.yaml" -c local -e "gpu_vendor=rocm vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct vllm_translation_model_id=google/gemma-3-4b-it"
     - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-nvidia.yaml" -c local -e "vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct vllm_translation_model_id=google/gemma-3-4b-it"
-    - grep -q "vllm-reranker" /tmp/gpu-rocm.yaml
-    - '! grep -q "vllm-reranker" /tmp/gpu-nvidia.yaml'
+    - grep -q "vllm-embedding" /tmp/gpu-rocm.yaml
+    - '! grep -q "vllm-embedding" /tmp/gpu-nvidia.yaml'
     # The tool-calling pin: the granite4 flags render ONLY when
     # the served model is Granite 4.x. Asserted STRUCTURALLY (parsed YAML,
     # not substring grep — a grep passes on a corrupted render): the flags in

@@ -123,7 +123,6 @@ describeRender('ROCm env.j2 render gate', () => {
     // deployment's vectors onto another model.
     expect(variable(nvidia, 'EMBEDDING_BACKEND')).toBeNull();
     expect(variable(nvidia, 'EMBEDDING_VLLM_ENDPOINT')).toBeNull();
-    expect(variable(nvidia, 'RERANKER_VLLM_ENDPOINT')).toBeNull();
   });
 
   test('the NVIDIA deployment still points its RAGAS embedder at TEI', () => {

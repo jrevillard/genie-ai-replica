@@ -71,29 +71,21 @@ const GPU_RANGES = {
   // The NVIDIA device claim, as a profile value: the Strix Halo profile
   // pins it to `void` (claim no GPU even on a host that has one).
   NVIDIA_VISIBLE_DEVICES: { type: 'enum', values: ['all', 'void', '0', '1', '2', '3'], optional: true },
-  // Task 14 — vLLM reranker backend (ROCm path). tei stays the default
-  // backend everywhere; the Strix Halo profile flips to vllm because the
-  // TEI ROCm image cannot run on gfx1151 (spike results). The utilization
-  // floor keeps parity with the other GPU knobs (a rerank instance at 0.05
-  // is deliberate sizing, not an accident).
+  // Task 14 — vLLM reranker backend (the overlay wrapper still supports it,
+  // but no shipped deployment pins it since #3142 removed `vllm-reranker`:
+  // retrieval-service and the rerank route stay on TEI).
   RERANKER_BACKEND: { type: 'enum', values: ['tei', 'vllm'], optional: true },
   RERANKER_VLLM_ENDPOINT: { type: 'string', optional: true },
   RERANKER_VLLM_MODEL: { type: 'string', optional: true },
   VLLM_RERANKER_MODEL_ID: { type: 'string', optional: true },
   VLLM_RERANKER_GPU_UTILIZATION: { min: 0.01, max: 0.95, type: 'float', optional: true },
   VLLM_RERANKER_MAX_MODEL_LEN: { min: 512, max: 131072, type: 'int', optional: true },
-  // The CLIENT-side pin of the rerank window. It must equal
-  // VLLM_RERANKER_MAX_MODEL_LEN (the value the instance is STARTED with):
-  // vLLM truncates an over-long (query, doc) pair at its window, while TEI
-  // refuses it with HTTP 422. The pin lets the wrapper enforce the same
-  // contract and let chatqna abstain with a reason instead of returning a
-  // ranking computed on truncated text. Same range as the server knob.
+  // The CLIENT-side pin of the rerank window used by the overlay wrapper.
+  // Same range as the server knob.
   RERANKER_VLLM_MAX_MODEL_LEN: { min: 512, max: 131072, type: 'int', optional: true },
   // Task-14 mirror — vLLM embedding backend (ROCm path). tei stays the
-  // default backend everywhere; the Strix Halo profile flips to vllm for the
-  // same reason as the reranker (the TEI ROCm image cannot run on gfx1151).
-  // Same validation shape as the reranker entries above, same floor on the
-  // utilization knob (a 0.05 embed instance is deliberate sizing).
+  // default backend everywhere; the Strix Halo profile flips to vllm
+  // because the TEI ROCm image cannot run on gfx1151 (spike results).
   EMBEDDING_BACKEND: { type: 'enum', values: ['tei', 'vllm'], optional: true },
   EMBEDDING_VLLM_ENDPOINT: { type: 'string', optional: true },
   VLLM_EMBEDDING_MODEL_ID: { type: 'string', optional: true },

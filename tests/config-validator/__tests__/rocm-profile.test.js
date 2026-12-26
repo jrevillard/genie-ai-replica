@@ -88,16 +88,10 @@ const MEASURED_PINS = [
   ['VLLM_TRANSLATION_MAX_MODEL_LEN', '8192'],
   ['VLLM_TRANSLATION_MAX_NUM_SEQS', '16'],
   ['VLLM_TRANSLATION_DTYPE', 'auto'],
-  // vLLM reranker (the TEI ROCm image cannot run on gfx1151).
-  ['VLLM_RERANKER_MODEL_ID', 'BAAI/bge-reranker-v2-m3'],
-  ['RERANKER_VLLM_MODEL', 'BAAI/bge-reranker-v2-m3'],
-  ['VLLM_RERANKER_GPU_UTILIZATION', '0.05'],
-  ['VLLM_RERANKER_MAX_MODEL_LEN', '8192'],
-  // Backends: both consumers move to their own vLLM instance on the GPU.
+  // The corpus embedder moves to its vLLM instance on the GPU; the query
+  // side of retrieval-service stays on the TEI endpoints.
   ['EMBEDDING_BACKEND', 'vllm'],
-  ['RERANKER_BACKEND', 'vllm'],
   ['EMBEDDING_VLLM_ENDPOINT', 'http://vllm-embedding:8000'],
-  ['RERANKER_VLLM_ENDPOINT', 'http://vllm-reranker:8000'],
   // Vendor image pins (the base files' defaults are the NVIDIA builds;
   // this profile pins the ROCm/CPU builds — the spike winners).
   ['VLLM_IMAGE', 'rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0'],
@@ -224,23 +218,18 @@ function missingRequiredVariables(variables) {
  * The GPU tier's claim on the GTT aperture.
  *
  * Each utilization fraction is a share of the aperture, so the tier's claim
- * is their SUM. Four fractions at the top of their individual ranges would
+ * is their SUM. Three fractions at the top of their individual ranges would
  * each pass GPU_RANGES and together claim several times the aperture.
  *
  * @param {Array<{ name: string, value: string }>} variables - the profile to size
  * @returns {{ total: number, claimedGib: number, withinCeiling: boolean }}
  */
 function gpuTierBudget(variables) {
-  // All four vLLM instances carve the same aperture: the main LLM, the
-  // translation LLM, the reranker and the embedder. The embedder's share
-  // comes from the base-file default (the profile does not pin it), which is
-  // why the sum resolves it through `effectiveValue`.
-  const shares = [
-    'VLLM_GPU_UTILIZATION',
-    'VLLM_TRANSLATION_GPU_UTILIZATION',
-    'VLLM_RERANKER_GPU_UTILIZATION',
-    'VLLM_EMBEDDING_GPU_UTILIZATION'
-  ];
+  // All three vLLM instances carve the same aperture: the main LLM, the
+  // translation LLM and the embedder. The embedder's share comes from the
+  // base-file default (the profile does not pin it), which is why the sum
+  // resolves it through `effectiveValue`.
+  const shares = ['VLLM_GPU_UTILIZATION', 'VLLM_TRANSLATION_GPU_UTILIZATION', 'VLLM_EMBEDDING_GPU_UTILIZATION'];
   const total = shares.reduce((sum, name) => sum + Number(effectiveValue(name, variables)), 0);
   const claimedGib = total * GTT_APERTURE_GIB;
   return {
@@ -310,10 +299,7 @@ describe('ROCm (Strix Halo) GPU profile', () => {
     // The profile test above only reaches the knobs env.strixhalo PINS.
     // The base files own the rest — and a knob the validator does
     // not know escapes every range check (the shipped validator reports it
-    // only as a warning). RERANKER_VLLM_MAX_MODEL_LEN lived in exactly that
-    // hole: the base files read it, the profile does not pin it, and
-    // nothing asserted the two were in step. This closes the class, not the
-    // case.
+    // only as a warning). This closes the class, not one case.
     const SIZING_KNOB = /(MAX_MODEL_LEN|GPU_UTILIZATION|MAX_BATCH_TOKENS|MAX_CONCURRENT_REQUESTS)/;
 
     test('every sizing knob the base GPU files read has a GPU_RANGES entry', () => {
@@ -326,18 +312,6 @@ describe('ROCm (Strix Halo) GPU profile', () => {
       expect(names.size).toBeGreaterThan(0);
       const unknown = [...names].filter((n) => !GPU_RANGES[n]).sort();
       expect(unknown).toEqual([]);
-    });
-
-    test('the client-side rerank window pin is in step with the server knob', () => {
-      // The two must describe the SAME window: the instance is started with
-      // VLLM_RERANKER_MAX_MODEL_LEN, and the wrapper is told the served
-      // window with RERANKER_VLLM_MAX_MODEL_LEN. A client pin that drifts
-      // from the server pin enforces the length contract against the wrong
-      // number.
-      const client = GPU_RANGES.RERANKER_VLLM_MAX_MODEL_LEN;
-      const server = GPU_RANGES.VLLM_RERANKER_MAX_MODEL_LEN;
-      expect(client).toBeDefined();
-      expect(client).toEqual(server);
     });
   });
 
@@ -358,13 +332,12 @@ describe('ROCm (Strix Halo) GPU profile', () => {
       expect(image).toMatch(/^rocm\/vllm:/);
     });
 
-    test('the vLLM endpoints name the pooling services', () => {
-      // The endpoints address the profile's services by compose name; a
-      // renamed service leaves the wrapper resolving nothing at request
-      // time, long after the profile parsed fine.
+    test('the vLLM embedding endpoint names the pooling service', () => {
+      // The endpoint addresses the profile's service by compose name; a
+      // renamed service leaves dataprep resolving nothing at request time,
+      // long after the profile parsed fine.
       const endpoint = (name) => new URL(profile.variables.find((v) => v.name === name).value).hostname;
       expect(endpoint('EMBEDDING_VLLM_ENDPOINT')).toBe('vllm-embedding');
-      expect(endpoint('RERANKER_VLLM_ENDPOINT')).toBe('vllm-reranker');
     });
   });
 

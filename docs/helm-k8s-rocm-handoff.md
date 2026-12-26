@@ -11,8 +11,8 @@ re-running the spike. Audience: the engineer who maintains those charts —
 they have NOT seen this repo's spike.
 
 **This work is tracked: issue #2015** ("Kubernetes: the ROCm chart
-profile — four vLLM workloads, the AMD device plugin, and the two GPU
-backend switches"). Everything this note records is the input to that
+profile — three vLLM workloads, the AMD device plugin, and the GPU
+backend switch"). Everything this note records is the input to that
 issue; the `values-rocm.yaml` step below is work the chart profile must
 produce, not a file that exists today (it is in neither this repo nor
 `genie-ai-deploy`). Filed from the review of !968 — a doc is not a work
@@ -27,11 +27,11 @@ original two overlays, 2026-11-19 — one file set, the NVIDIA render
 defaulted back to every-host values):
 
 - `docker-compose.yaml` — main compose stack (single-server): the
-  `rocm-models` profile carries `vllm-reranker` + `vllm-embedding`; the
+  `rocm-models` profile carries `vllm-embedding`; the
   GPU-tier services' image/device/group/entrypoint rows are
   vendor-parameterized
 - `docker-compose.gpu.yaml` — standalone GPU-node stack (split
-  topology): same vendor parameterization + the pooling services under
+  topology): same vendor parameterization + the pooling service under
   the profile
 - `env.strixhalo` — sizing file + the vendor pins (values below)
 - `deploy/ansible/deploy-gpu.yml` (host group `rocm_gpu_nodes`) +
@@ -99,32 +99,21 @@ was max 54064. Window sizing is hardware math, not a tuning preference.
 Both vLLM claims additionally count against the host's 91 GB system RAM
 — size chart requests/pods accordingly on a co-tenanted node.
 
-## Task-14 addendum — the ROCm fleet is FOUR vLLM instances
+## Task-14 addendum — ROCm pooling instance (#3142)
 
-Post-spike (Task 14 + its embedding mirror, 2026-11-18) the ROCm profile
-runs FOUR vLLM instances, not the two sized above: llm, translation, and
-two pooling instances — `vllm-reranker` (serves
-`BAAI/bge-reranker-v2-m3` via `/v1/rerank`, Cohere response shape) and
+The ROCm profile runs THREE vLLM instances today: llm, translation, and
 `vllm-embedding` (serves `BAAI/bge-large-en-v1.5` as a pooling model via
-`/v1/embeddings`, OpenAI shape), each at 0.05 of the GTT. Consumers are
-switched per deployment: `RERANKER_BACKEND=vllm` points the reranker
-wrapper at the reranker instance; `EMBEDDING_BACKEND=vllm` moves BOTH
-embedding consumers (dataprep corpus + retriever queries) to the
-embedding instance — the pair moves together, a split would mix vector
-spaces in one collection. A chart rendering this profile therefore needs
-four vLLM workloads plus the two backend switches in the consumers' env.
-Sizing rows to add: `VLLM_RERANKER_GPU_UTILIZATION=0.05` /
-`VLLM_RERANKER_MAX_MODEL_LEN=8192`; the embedding mirror ships overlay
-defaults (`VLLM_EMBEDDING_GPU_UTILIZATION=0.05` /
-`VLLM_EMBEDDING_MAX_MODEL_LEN=512`).
-
-The "TEI pods serve bge-large and bge-reranker" shape described above
-(and in validation step 6) is the NVIDIA path only. On this profile the
-two TEI containers still start (CPU image, zero GTT) but serve nothing
-on the single-server venue — both consumers read the vLLM pooling
-instances. On the compose SPLIT venue the node-side `/embed` route stays
-TEI (there is no `vllm-embedding` service node-side), so a chart should
-model the TEI workloads as the fallback shape, not the serving path.
+`/v1/embeddings`, OpenAI shape, at 0.05 of the GTT). `EMBEDDING_BACKEND=vllm`
+points dataprep's corpus embedding at the pooling instance. The two TEI
+containers start on the CPU image (zero GTT) and serve retrieval-service's
+query embedding and reranking (`/embed`, `/rerank`). The former
+`vllm-reranker` instance and its `RERANKER_BACKEND` pins were removed by
+#3142 when the legacy retriever/reranker services were retired. A chart
+rendering this profile needs three vLLM workloads plus the embedding
+backend switch in dataprep's env. Sizing rows: the embedding model ships
+compose defaults (`VLLM_EMBEDDING_GPU_UTILIZATION=0.05` /
+`VLLM_EMBEDDING_MAX_MODEL_LEN=512`). On the compose SPLIT venue the
+node-side `/embed` and `/rerank/` routes stay TEI.
 
 ## Device access (what the compose path does)
 

@@ -147,17 +147,14 @@ the knobs to lower.
   models need a mostly-dedicated host at 0.55/49152, and 65536 does not
   fit that 45.8 GiB GTT
   aperture). Same budget derivation on all three. On the Strix Halo
-  profile the RERANKER runs as a third vLLM instance on the GPU
-  (`RERANKER_BACKEND=vllm` — the TEI ROCm image fails on gfx1151;
-  `env.strixhalo` flips the switch, `tei` stays the default everywhere
-  else) and EMBEDDINGS run as a FOURTH (`EMBEDDING_BACKEND=vllm`, the
-  `vllm-embedding` pooling instance): BOTH embedding consumers
-  (dataprep corpus + retriever queries) move together — a split would
-  mix vector spaces in one collection. Both switches are the
-  SINGLE-SERVER profile's pins: on a compose SPLIT venue unset them
-  (the gpu-node stack has no `vllm-embedding` and the gpu-proxy routes
-  `/rerank` to TEI), or use the ansible path (Sections 18/18B +
-  `gpu_rerank_upstream`).
+  profile corpus EMBEDDINGS run as a third vLLM instance
+  (`EMBEDDING_BACKEND=vllm`, the `vllm-embedding` pooling instance —
+  dataprep only; retrieval-service's query embedding and reranking stay
+  on the TEI endpoints, which run the CPU image on gfx1151). That pin is
+  the SINGLE-SERVER profile's: on a compose SPLIT venue unset it (the
+  gpu-node stack has no `vllm-embedding` on a compose venue), or use the
+  ansible path (Sections 18/18B + `gpu_embedding_upstream`;
+  `/rerank/` stays TEI).
 - **OKF on the ROCm venue (live-verified 2026-11-18)** — four venue-only
   settings the deployment docs assume away: `OKF_ENABLED=1` in `.env`
   (+ `--profile okf` + kong-config re-run + backend AND frontend

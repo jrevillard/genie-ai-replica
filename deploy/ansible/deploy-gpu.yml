@@ -15,7 +15,7 @@
 #
 # The compose template (templates/docker-compose.gpu.yaml.j2) renders the
 # same service graph for both vendors: the ROCm-only bits (image pins,
-# entrypoint, device rows, the rocm-models pooling services) sit behind
+# entrypoint, device rows, the rocm-models pooling service) sit behind
 # `gpu_vendor == 'rocm'` conditionals and render NOTHING on NVIDIA.
 #
 # Usage:
@@ -633,12 +633,12 @@
     # The pooling toggle assembles the --profile argument (there is no
     # COMPOSE_PROFILES shortcut — it is a CLI-level variable that
     # --env-file does not set). rocm_pooling=true (the default, and the
-    # documented single-server topology) starts the two pooling vLLM
-    # instances (vllm-reranker, vllm-embedding). rocm_pooling=false is
-    # the split venue: the gpu-proxy routes /rerank and /v1/embeddings
-    # to the node-side TEI instances (unset RERANKER_BACKEND /
-    # EMBEDDING_BACKEND in env.strixhalo the same way), so the pooling
-    # services do not render and their ~4.6 GiB of GTT stays unclaimed.
+    # documented single-server topology) starts the pooling vLLM
+    # instance (vllm-embedding). rocm_pooling=false is the split venue:
+    # the gpu-proxy routes /v1/embeddings to the node-side instance
+    # (unset EMBEDDING_BACKEND in env.strixhalo the same way), so the
+    # pooling service does not render and its GTT stays unclaimed. The
+    # /rerank/ route stays on the CPU TEI reranker in both states.
     rocm_pooling_profile_args: "{{ '--profile rocm-models' if (rocm_pooling | default(true)) else '' }}"
   tasks:
     - name: Validate ROCm GPU compose configuration

@@ -77,7 +77,7 @@ two or three labels on the same physical host.
 |---|---|---|
 | `gateway=true` | Public-facing entry: TLS termination, Kong, Keycloak, PostgreSQL | `postgres`, `postgres-init`, `kong`, `kong-migrations`, `kong-config`, `nginx`, `certbot`, `keycloak`, `keycloak-config` |
 | `genieai=true` | Application layer: backend, frontend, data stores, observability backends | `frontend`, `redis-cache`, `db-migrations`, `backend`, `document-repository`, `clamav`, `arango-vector-db`, `victoriametrics`, `victorialogs`, `victoriatraces`, `tempo-proxy`, `grafana` |
-| `gpu=true` | AI / OPEA services (any service that consumes GPU resources or is tightly coupled to them) | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker`, `vllm-embedding`, `vllm-reranker`, `dataprep-arango-service` |
+| `gpu=true` | AI / OPEA services (any service that consumes GPU resources or is tightly coupled to them) | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker`, `vllm-embedding`, `dataprep-arango-service` |
 
 The OTel Collector (`otel-collector`) is a special case: it runs in
 **`mode: global`** with **no placement constraint**, so one collector runs
@@ -95,7 +95,7 @@ vars like `DEPLOY_OPEA` / `ENABLE_OBSERVABILITY` / `CERTBOT_REPLICAS`).
 |---|---|---|---|
 | _(none)_ | `docker compose up -d` | `postgres`, `kong*`, `nginx`, `frontend`, `redis-cache`, `db-migrations`, `backend`, `document-repository`, `clamav`, `arango-vector-db`, `postgres-init`, `keycloak*`, `victorialogs`, `otel-collector`, `otel-collector-init` | All these always start in Swarm (15 named + 3 always-on observability backends) |
 | `opea` | `--profile opea` | `dataprep-arango-service` — ingestion | Gated by `DEPLOY_OPEA` (default `1`) |
-| `gpu-models` | `--profile gpu-models` | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker` (the ROCm overlay adds `vllm-reranker` + `vllm-embedding`) | Gated by `GPU_MODEL_REPLICAS` (defaults to `DEPLOY_OPEA` — `1` by default; set `0` for remote GPU) |
+| `gpu-models` | `--profile gpu-models` | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker` (the ROCm overlay adds `vllm-embedding`) | Gated by `GPU_MODEL_REPLICAS` (defaults to `DEPLOY_OPEA` — `1` by default; set `0` for remote GPU) |
 | `observability` | `--profile observability` | `victoriametrics`, `victoriatraces`, `tempo-proxy`, `grafana` | Gated by `ENABLE_OBSERVABILITY` (default `0`). Note: `victorialogs`, `otel-collector`, and `otel-collector-init` start regardless — they have no profile and run in `mode: global` / `replicas: 1` so admin endpoints and log collection stay functional. |
 | `letsencrypt` | `--profile letsencrypt` | `certbot` | Gated by `CERTBOT_REPLICAS` (default `0`) |
 
@@ -109,10 +109,9 @@ vars like `DEPLOY_OPEA` / `ENABLE_OBSERVABILITY` / `CERTBOT_REPLICAS`).
 > **AMD ROCm note:** the ROCm GPU tier IS a compose profile —
 > `rocm-models`, activated with `--profile rocm-models` (single-server,
 > topology B) or on the GPU node (topology F), sized by `env.strixhalo`.
-> The profile ACTIVATES `vllm-reranker` + `vllm-embedding` beside the
-> `gpu-models` services (absent from the render without it), and
-> `RERANKER_BACKEND` / `EMBEDDING_BACKEND` switch the
-> reranker and embedding consumers to them. See
+> The profile ACTIVATES `vllm-embedding` beside the `gpu-models` services
+> (absent from the render without it), and `EMBEDDING_BACKEND` switches
+> dataprep's corpus embedding to it. See
 > [GPU Deployment → ROCm](/docs/deploy/gpu/).
 >
 > **ROCm swarm caveat:** `docker stack deploy` ignores compose

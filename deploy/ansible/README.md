@@ -842,7 +842,7 @@ vendor axis is the host's inventory group:
 cp inventory/gpu.ini.example inventory/gpu.ini     # add the node under [rocm_gpu_nodes]
 
 # 2. Non-secret config lives in vars/rocm_gpu_nodes.yml
-#    (image pins, GIDs, ports, gpu_rerank_upstream, TEI caps — edit per host)
+#    (image pins, GIDs, ports, gpu_embedding_upstream, TEI caps — edit per host)
 
 # 3. Encrypted secrets (ROCm GPU node vault)
 #    NOTE: this vault is NOT in the repository — the other environments'
@@ -859,17 +859,17 @@ ansible-playbook -i inventory/gpu.ini deploy-gpu.yml --tags install,prepare,depl
 
 The playbook renders the GPU-node stack from ONE template —
 `docker-compose.gpu.yaml.j2`, whose `gpu_vendor == 'rocm'` branch renders
-the image pins, the device rows, the pooling services (`vllm-reranker`,
-`vllm-embedding`) — plus the gpu-proxy template, whose `/rerank/` route
-flips its upstream to the vLLM reranker via `gpu_rerank_upstream` (default
-`vllm-reranker:8000`; the TEI ROCm image cannot run on gfx1151) and whose
-`/v1/embeddings/` route flips its upstream to the vLLM pooling instance
-via `gpu_embedding_upstream` (default `vllm-embedding:8000` — the node's
-FOURTH vLLM instance; the TEI-shaped `/embed/` route stays on the CPU
-TEI, because the OPEA embedding microservice and the okf-server's
-frontmatter service speak that shape and vLLM serves no TEI `/embed`
-route). The deploy plays pass `--profile rocm-models` (there is no
-COMPOSE_PROFILES shortcut — it is a CLI-level variable). The TEI batch
+the image pins, the device rows, the pooling service (`vllm-embedding`) —
+plus the gpu-proxy template, whose `/rerank/` route stays on the TEI
+reranker (`tei-reranker:80`; the remaining caller is retrieval-service,
+which speaks the TEI `/rerank` shape) and whose `/v1/embeddings/` route
+flips its upstream to the vLLM pooling instance via
+`gpu_embedding_upstream` (default `vllm-embedding:8000` — the node's
+third vLLM instance; the TEI-shaped `/embed/` route stays on the CPU TEI,
+because the OPEA embedding microservice and the okf-server's frontmatter
+service speak that shape and vLLM serves no TEI `/embed` route). The
+deploy plays pass `--profile rocm-models` (there is no COMPOSE_PROFILES
+shortcut — it is a CLI-level variable). The TEI batch
 caps (`tei_embedding_max_batch_tokens`, `tei_reranking_max_batch_tokens`,
 `tei_reranking_max_concurrent_requests`) are mirrored in
 `vars/rocm_gpu_nodes.yml` — CPU TEI inflates candle buffers at the
@@ -882,19 +882,18 @@ sections in `templates/env.j2`):
 
 | Flag | Where | Renders | Notes |
 |------|-------|---------|-------|
-| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml` | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `MODEL_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, the Task-14 reranker trio (`RERANKER_BACKEND=vllm` + endpoint + model) and the embedding trio (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT` + `RAGAS_EMBED_BASE_URL`). Also **suppresses Section 20** (`model_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
-| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`) | **Section 18** — remote endpoint overrides plus the same reranker and embedding trios (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
-The embedding trio moves all THREE embedding consumers onto the node's
-GPU pool: dataprep (the corpus), the retriever (its fallback branch) and
-chatqna (the query encoder — chatqna's RAG-graph `embedding` node reads
-the same `EMBEDDING_VLLM_ENDPOINT` base URL and derives its
-host/port/protocol/endpoint from it, so the query is encoded by the model
-that embedded the corpus). Unset = the NVIDIA path, byte-identical: the
-node keeps the CPU TEI and chatqna keeps the embedding microservice.
+| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml` | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `MODEL_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, and the embedding trio (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT` + `RAGAS_EMBED_BASE_URL`). Also **suppresses Section 20** (`model_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
+| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`) | **Section 18** — remote endpoint overrides plus the same embedding trio (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
+The embedding trio moves dataprep's corpus embedding onto the node's GPU
+pool (`EMBEDDING_VLLM_ENDPOINT`); retrieval-service's query embedding and
+reranking stay on the node's TEI endpoints (`EMBEDDING_SERVICE_URL` /
+`RERANKER_SERVICE_URL`, TEI shape). Unset = the NVIDIA path,
+byte-identical: the node keeps the CPU TEI and dataprep keeps the TEI
+embedding microservice.
 
 Section 19 (`node_tls_reject_unauthorized`) and Section 21
 (`keycloak_ssl_skip_verify`) behave as documented in the self-signed
-decision matrix above. Sizing (GTT claims, windows, the four-vLLM
+decision matrix above. Sizing (GTT claims, windows, the three-vLLM
 fleet): see the ROCm section of
 `site/content/en/docs/deploy/gpu.md`.
 

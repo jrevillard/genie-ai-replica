@@ -2895,20 +2895,19 @@ services:
         delay: 10s
         max_attempts: 30
 
-  # The two vLLM pooling instances — the ROCm GPU tier's reranker and
-  # embedding models. The TEI ROCm build cannot run on gfx1151
-  # (Instinct-only kernels — spike results), so the vendor's GPU tier
-  # serves both models on vLLM: the reranker wrapper and the three
-  # embedding consumers (dataprep corpus, retriever, chatqna query
-  # encoder) switch to them with RERANKER_BACKEND=vllm /
-  # EMBEDDING_BACKEND=vllm — knobs the base definitions below already
-  # carry, flipped by env.strixhalo and never set on an NVIDIA venue.
+  # The vLLM pooling embedding instance for the ROCm GPU tier. The TEI
+  # ROCm build cannot run on gfx1151 (Instinct-only kernels — spike
+  # results), so dataprep's corpus embedding switches to it with
+  # EMBEDDING_BACKEND=vllm / EMBEDDING_VLLM_ENDPOINT — knobs the base
+  # definition below already carries, flipped by env.strixhalo and never
+  # set on an NVIDIA venue. retrieval-service's query embedding and
+  # reranking use the TEI endpoints.
   #
   # THE PROFILE IS THE NVIDIA FIREWALL: a profile-disabled service does
   # not render at all — not in `docker compose config` output, not in a
   # `docker stack deploy` resolved file — so an NVIDIA deployment never
-  # sees, starts or creates these containers. Enabling them by hand on an
-  # NVIDIA host fails loudly at create time (no /dev/kfd there). Their
+  # sees, starts or creates this container. Enabling it by hand on an
+  # NVIDIA host fails loudly at create time (no /dev/kfd there). Its
   # device rows can therefore stay literal (unlike the interpolated rows
   # on `vllm` above, which render on every host).
   vllm-embedding:
@@ -2942,56 +2941,6 @@ services:
     volumes:
       # Same cache as the base vLLM services — without it every recreate
       # re-downloads the model from HF.
-      - hf_cache:/root/.cache/huggingface
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 30s
-    deploy:
-      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
-  vllm-reranker:
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [rocm-models]
-    # restart matters here: an OOM kill (exit 137 — live GTT pressure
-    # during a heavy drain) must self-heal, not wait for a human.
-    restart: unless-stopped
-    image: ${VLLM_IMAGE:-vllm/vllm-openai:v0.29.0}
-    entrypoint: ["vllm", "serve"]
-    command: >
-      --model ${VLLM_RERANKER_MODEL_ID:-BAAI/bge-reranker-v2-m3}
-      --gpu_memory_utilization ${VLLM_RERANKER_GPU_UTILIZATION:-0.05}
-      --served-model-name ${VLLM_RERANKER_MODEL_ID:-BAAI/bge-reranker-v2-m3}
-      --max_model_len ${VLLM_RERANKER_MAX_MODEL_LEN:-8192}
-      --enforce-eager
-      --port 8000
-    environment:
-      - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN}
-      - NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-all}
-    devices:
-      - /dev/kfd:/dev/kfd
-      - /dev/dri:/dev/dri
-    group_add:
-      - "${RENDER_GID:-990}" # render — distro-specific; `getent group render`
-      - "${VIDEO_GID:-44}"   # video
-    volumes:
-      # Same cache as the base vLLM services — without it every recreate
-      # re-downloads the ~1.2 GB cross-encoder from HF.
       - hf_cache:/root/.cache/huggingface
     networks:
       - genieai_network
@@ -3101,7 +3050,7 @@ services:
       # knob reaches every container whose code reads it.
       MODEL_EMBEDDING_TIMEOUT_SECONDS: ${MODEL_EMBEDDING_TIMEOUT_SECONDS:-600}
       TEI_EMBEDDING_ENDPOINT: ${EMBEDDING_SERVICE_URL:-http://tei:80}
-      # Config-gated embedding backend (Task-14 mirror): tei stays the default
+      # Config-gated embedding backend: tei stays the default
       # on every platform — this block alone changes nothing. The vllm branch
       # activates only when a deployment sets BOTH values (see env.strixhalo,
       # the Strix Halo ROCm venue where the TEI image cannot run on the GPU);

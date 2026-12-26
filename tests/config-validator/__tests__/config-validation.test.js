@@ -344,22 +344,9 @@ describe('Configuration Validation Suite', () => {
       expect(result.warnings.filter((w) => w.includes('Unknown GPU parameter'))).toEqual([]);
     });
 
-    test('StrixHalo pins the vLLM reranker backend with a valid enum value', () => {
-      const parsed = parseGpuProfile(STRIXHALO_FILE);
-      const backend = parsed.variables.find((v) => v.name === 'RERANKER_BACKEND');
-      expect(backend).toBeDefined();
-      expect(backend.value).toBe('vllm');
-      const result = validateHardwareProfile(STRIXHALO_FILE, 'STRIX HALO (iGPU unified memory)');
-      // The six Task-14 variables must be in GPU_RANGES: an unknown-parameter
-      // warning here means the validator vocabulary lags the profile file.
-      expect(result.warnings.filter((w) => w.includes('Unknown GPU parameter'))).toEqual([]);
-      expect(result.errors).toEqual([]);
-    });
-
     test('StrixHalo pins the vLLM embedding backend with a valid enum value', () => {
-      // Task-14 mirror: same pin as the reranker test above — the profile
-      // flips EMBEDDING_BACKEND to vllm, the endpoint names the pooling
-      // instance, and every new variable must be in GPU_RANGES or the
+      // The profile flips EMBEDDING_BACKEND to vllm and the endpoint names the
+      // pooling instance; every new variable must be in GPU_RANGES or the
       // unknown-parameter warning fires here.
       const parsed = parseGpuProfile(STRIXHALO_FILE);
       const backend = parsed.variables.find((v) => v.name === 'EMBEDDING_BACKEND');

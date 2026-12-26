@@ -148,41 +148,10 @@ services:
       - gpu_network
 
 {% if gpu_vendor is defined and gpu_vendor == 'rocm' %}
-  # The two vLLM pooling instances — ROCm-only (the TEI ROCm image cannot
-  # run on gfx1151), rendered only on a ROCm node. The proxy routes
-  # /rerank and /v1/embeddings to them via gpu_rerank_upstream /
-  # gpu_embedding_upstream (vars/rocm_gpu_nodes.yml).
-  vllm-reranker:
-    restart: unless-stopped
-    image: {{ vllm_llm_image | default('vllm/vllm-openai:v0.29.0') }}
-    entrypoint: ["vllm", "serve"]
-    command: >
-      --model {{ vllm_reranker_model_id | default('BAAI/bge-reranker-v2-m3') }}
-      --gpu_memory_utilization {{ vllm_reranker_gpu_utilization | default('0.05') }}
-      --served-model-name {{ vllm_reranker_model_id | default('BAAI/bge-reranker-v2-m3') }}
-      --max_model_len {{ vllm_reranker_max_model_len | default('8192') }}
-      --enforce-eager
-      --port 8000
-    environment:
-      - HUGGING_FACE_HUB_TOKEN={{ hugging_face_hub_token | default('') }}
-      - NVIDIA_VISIBLE_DEVICES={{ nvidia_visible_devices | default('all') }}
-    devices:
-      - /dev/kfd:/dev/kfd
-      - /dev/dri:/dev/dri
-    group_add:
-      - "{{ rocm_render_gid | default(990) }}" # render group
-      - "{{ rocm_video_gid | default(44) }}"   # video group
-    volumes:
-      - hf_cache:/root/.cache/huggingface
-    networks:
-      - gpu_network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 30s
-
+  # The vLLM pooling embedding instance — ROCm-only (the TEI ROCm image
+  # cannot run on gfx1151), rendered only on a ROCm node. The proxy routes
+  # /v1/embeddings to it via gpu_embedding_upstream
+  # (vars/rocm_gpu_nodes.yml).
   vllm-embedding:
     restart: unless-stopped
     image: {{ vllm_llm_image | default('vllm/vllm-openai:v0.29.0') }}

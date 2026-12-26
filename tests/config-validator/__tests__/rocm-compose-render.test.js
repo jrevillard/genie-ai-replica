@@ -5,7 +5,7 @@
 // The vendor axis lives in the BASE compose files: env.strixhalo pins the
 // images (VLLM_IMAGE, TEI_EMBEDDING_IMAGE, TEI_RERANKING_IMAGE), the device
 // paths (GPU_DEVICE_KFD, GPU_DEVICE_DRI) and the device-group GIDs, and the
-// two vLLM pooling services (vllm-embedding, vllm-reranker) sit behind the
+// vLLM pooling embedding service (vllm-embedding) sits behind the
 // `rocm-models` profile in the same files. The overlays that used to carry
 // all of this are gone — an unrendered overlay was exactly the hole this
 // gate existed to close: the config-validator suite parses the base files
@@ -70,8 +70,6 @@ const SECRET_PLACEHOLDERS = [
 // ABSENCE must be the only source on the NVIDIA render.
 const FILE_OWNED_KNOBS = [
   'EMBEDDING_BACKEND',
-  'RERANKER_BACKEND',
-  'RERANKER_VLLM_ENDPOINT',
   'EMBEDDING_VLLM_ENDPOINT',
   'EMBEDDING_SERVICE_URL',
   'RERANKER_SERVICE_URL',
@@ -384,7 +382,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       envFile: null,
       env: {
         EMBEDDING_VLLM_ENDPOINT: '',
-        RERANKER_VLLM_ENDPOINT: '',
         VLLM_TOOL_CALL_PARSER: '',
         GPU_DEVICE_KFD: '',
         GPU_DEVICE_DRI: '',
@@ -465,11 +462,10 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect(single.status).toBe(0);
     });
 
-    test('the pooling services are in the render under the rocm-models profile', () => {
+    test('the pooling service is in the render under the rocm-models profile', () => {
       const services = JSON.parse(single.stdout).services;
-      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding', 'vllm-reranker']));
+      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding']));
       expect(services['vllm-embedding'].profiles).toContain('rocm-models');
-      expect(services['vllm-reranker'].profiles).toContain('rocm-models');
     });
 
     test('the image pins from env.strixhalo reach every GPU-tier service', () => {
@@ -478,19 +474,18 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect(services.vllm.image).toBe(rocmImage);
       expect(services['vllm-translation-guardrail'].image).toBe(rocmImage);
       expect(services['vllm-embedding'].image).toBe(rocmImage);
-      expect(services['vllm-reranker'].image).toBe(rocmImage);
       expect(services.tei.image).toBe(envValue(envValues, 'TEI_EMBEDDING_IMAGE'));
       expect(services.tei_reranker.image).toBe(envValue(envValues, 'TEI_RERANKING_IMAGE'));
     });
 
-    test('the pooling vLLM services carry the serve entrypoint (repairs the ROCm image)', () => {
+    test('the pooling vLLM service carries the serve entrypoint (repairs the ROCm image)', () => {
       // The ROCm image ships ENTRYPOINT=null, CMD=/bin/bash; the NVIDIA
       // image's own entrypoint IS `vllm serve`. One explicit entrypoint on
-      // each pooling service makes the flag `command:` attach on both
+      // the pooling service makes the flag `command:` attach on both
       // vendors from the same definition. The main `vllm` service carries
       // its own launcher (the derived-flags script, pinned below).
       const services = JSON.parse(single.stdout).services;
-      for (const name of ['vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
+      for (const name of ['vllm-translation-guardrail', 'vllm-embedding']) {
         expect({ service: name, entrypoint: services[name].entrypoint }).toEqual({
           service: name,
           entrypoint: ['vllm', 'serve']
@@ -541,7 +536,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
 
     test('the GPU device mappings come from env.strixhalo', () => {
       const services = JSON.parse(single.stdout).services;
-      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
+      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding']) {
         expect({ service: name, devices: deviceSources(services[name]) }).toEqual({
           service: name,
           devices: expect.arrayContaining(['/dev/kfd', '/dev/dri'])
@@ -552,7 +547,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     test('the device-group GIDs come from env.strixhalo', () => {
       const services = JSON.parse(single.stdout).services;
       const expected = [envValue(envValues, 'RENDER_GID'), envValue(envValues, 'VIDEO_GID')];
-      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
+      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding']) {
         expect({ service: name, groupAdd: services[name].group_add }).toEqual({
           service: name,
           groupAdd: expect.arrayContaining(expected)
@@ -562,14 +557,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
 
     test('the NVIDIA device variable is neutralized on every ROCm GPU-tier service', () => {
       const services = JSON.parse(single.stdout).services;
-      for (const name of [
-        'vllm',
-        'vllm-translation-guardrail',
-        'tei',
-        'tei_reranker',
-        'vllm-embedding',
-        'vllm-reranker'
-      ]) {
+      for (const name of ['vllm', 'vllm-translation-guardrail', 'tei', 'tei_reranker', 'vllm-embedding']) {
         expect({ service: name, nvidia: services[name].environment.NVIDIA_VISIBLE_DEVICES }).toEqual({
           service: name,
           nvidia: 'void'
@@ -599,7 +587,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
           .replace(/^https?:\/\//, '')
           .split(':')[0];
       expect(hosts(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT)).toBe('vllm-embedding');
-      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-reranker', 'vllm-embedding']));
+      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding']));
     });
 
     test('the split-URL OIDC passthroughs carry the env values', () => {
@@ -642,7 +630,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // NVIDIA deployment exactly the stack it always was.
       const services = JSON.parse(singleNvidia.stdout).services;
       expect(services['vllm-embedding']).toBeUndefined();
-      expect(services['vllm-reranker']).toBeUndefined();
     });
 
     test('the vendor-axis deltas are the every-host defaults (inert by construction)', () => {
@@ -737,17 +724,16 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect(gpu.status).toBe(0);
     });
 
-    test('the pooling services are in the render under the rocm-models profile', () => {
+    test('the pooling service is in the render under the rocm-models profile', () => {
       const services = JSON.parse(gpu.stdout).services;
-      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding', 'vllm-reranker']));
+      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding']));
       expect(services['vllm-embedding'].profiles).toContain('rocm-models');
-      expect(services['vllm-reranker'].profiles).toContain('rocm-models');
-      expect(services['vllm-reranker'].image).toBe(envValue(envValues, 'VLLM_IMAGE'));
+      expect(services['vllm-embedding'].image).toBe(envValue(envValues, 'VLLM_IMAGE'));
     });
 
     test('the GPU device mappings come from env.strixhalo', () => {
       const services = JSON.parse(gpu.stdout).services;
-      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-reranker', 'vllm-embedding']) {
+      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-embedding']) {
         expect({ service: name, devices: deviceSources(services[name]) }).toEqual({
           service: name,
           devices: expect.arrayContaining(['/dev/kfd', '/dev/dri'])
@@ -757,7 +743,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
 
     test('the vLLM services carry the serve entrypoint (repairs the ROCm image)', () => {
       const services = JSON.parse(gpu.stdout).services;
-      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-reranker', 'vllm-embedding']) {
+      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-embedding']) {
         expect({ service: name, entrypoint: services[name].entrypoint }).toEqual({
           service: name,
           entrypoint: ['vllm', 'serve']
@@ -810,7 +796,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     test('the profile firewall: the pooling services do NOT render', () => {
       const services = JSON.parse(gpuNvidia.stdout).services;
       expect(services['vllm-embedding']).toBeUndefined();
-      expect(services['vllm-reranker']).toBeUndefined();
     });
 
     test('the vendor-axis deltas are the every-host defaults (inert by construction)', () => {

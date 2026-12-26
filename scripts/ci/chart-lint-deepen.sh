@@ -93,6 +93,12 @@ budget_exhausted() {
   report_fetch_failure
 }
 
+release_line_unreachable() {
+  echo "the chart version gate could not read the release line, and the fetch that brings it failed: no depth of history will answer this change." >&2
+  echo "  ${TARGET_FETCH_FAILURE} The line lives in the TARGET project, and this checkout cannot reach it; the gate needs the states that line holds to compare the version this change lands with the versions the line already spends." >&2
+  echo "  The fix is the access, not the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend a fetch that fails." >&2
+}
+
 history_cannot_grow() {
   echo "the chart version gate could not read this change's commit range, and the deepening brought nothing new: the history cannot grow any more." >&2
   echo "  Neither the checkout's object count nor either chain the gate reads (the release line and this checkout's own) moved in the last round: the bound the gate waits for does not lie on this change's line at all, and no depth of history puts it there." >&2
@@ -222,8 +228,12 @@ is_release_line() {
 # the message says so instead of quoting a depth of the wrong chain.
 # The variable is set by the loop, before any stop can read it.
 judged_chain() {
-  # The chain the gate must have WHOLE is the one it judges: on a
-  # merge-request pipeline that is the RELEASE LINE — the target branch
+  # The chain the gate must have WHOLE is the one it judges, and the
+  # gate names it: in a MERGED-RESULT checkout that is the merge
+  # result's FIRST parent — the target tip the result was built from
+  # (the gate reads the same way, and measures this chain so the budget
+  # and the gate's refusal speak of the same history). Otherwise, on a
+  # merge-request pipeline, it is the RELEASE LINE — the target branch
   # the job fetched as refs/remotes/origin/chart-target. With the
   # repository's rebase merge method the checkout's HEAD is the rebased
   # SOURCE branch, and measuring that would let the budget run out while
@@ -234,7 +244,9 @@ judged_chain() {
   # reaches the parent — the budget message then names the fallback
   # ("HEAD") while quoting the release line's depth.
   local ref="HEAD"
-  if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] \
+  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1; then
+    ref="HEAD^1"
+  elif [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] \
       && git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
     ref="$CHART_TARGET_REF"
   fi
@@ -323,6 +335,29 @@ while :; do
   # A missing measurement is not a measurement: when any of the three
   # cannot be read, nothing is compared and the stop stays with the
   # budget — the safe direction.
+  # The release line cannot be read AND the fetch that brings it failed:
+  # the gate's verdict needs the line's states, and no round can bring
+  # them (the source's own history stops at the fork point). Every
+  # further round would deepen the source and download history that
+  # cannot answer the question — the budget's whole depth, in a case
+  # the loop already knows the cause of since round one.
+  if [ -n "${TARGET_FETCH_FAILURE:-}" ] \
+      && ! git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
+    # The line the gate would read is the TARGET branch: the ref the
+    # job's fetch block puts it under, or — in the target project — the
+    # branch under its own name. A fork's same-named branch is a
+    # DIFFERENT branch, and the gate refuses it (the gate compares the
+    # change with the line's states; without the line there is nothing
+    # to compare with).
+    if [ "${CI_MERGE_REQUEST_PROJECT_PATH:-}" = "${CI_PROJECT_PATH:-}" ] \
+        && git rev-parse --verify --quiet \
+          "refs/remotes/origin/$target" >/dev/null 2>&1; then
+      : # The line IS carried (under its own name): the gate can read it.
+    else
+      release_line_unreachable
+      exit 1
+    fi
+  fi
   signature="$(progress_signature)"
   case "$signature" in
     *-1*) ;;

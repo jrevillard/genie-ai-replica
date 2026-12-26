@@ -1724,6 +1724,12 @@ def test_the_deepen_loop_names_a_release_line_it_could_not_fetch(tmp_path):
         "CHART_HISTORY_MAX_DEPTH": "4000",
     })
     assert proc.returncode == 1, proc.stdout + proc.stderr
+    # The stop names its own cause: the line cannot be read and the
+    # fetch that brings it failed — no depth of history will answer.
+    assert (
+        "could not read the release line, and the fetch that brings it failed"
+        in (proc.stdout + proc.stderr)
+    ), proc.stdout + proc.stderr
     assert "could not be fetched from genie-ai/genie-ai" in (
         proc.stdout + proc.stderr
     ), proc.stdout + proc.stderr
@@ -1741,13 +1747,14 @@ def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
     The fixture keeps the gate answering OUT OF REACH forever and keeps
     the history from growing: a merge-request pipeline whose diff base
     sits below the checkout's shallow cut (the range is out of reach),
-    a release line the job cannot fetch (the target branch is not in the
-    remote the checkout carries), and a commit the remote does not have
-    (the loop's own deepen fails). Nothing the loop fetches can move the
-    history, so the measurement stands still. The ceiling sits ABOVE the
-    chain's length (1 commit against a budget of 2000), so the ceiling
-    clip cannot be the stop — only the no-progress stop can end the
-    loop."""
+    and a remote the loop cannot reach at all (every fetch it makes
+    fails). Nothing the loop fetches can move the history, so the
+    measurement stands still. The ceiling sits ABOVE the chain's length
+    (1 commit against a budget of 2000), so the ceiling clip cannot be
+    the stop — only the no-progress stop can end the loop.
+
+    (The other stop — a release line whose fetch FAILED, so no round can
+    answer — is its own case: `test_the_deepen_loop_names_a_release_line_it_could_not_fetch`.)"""
     source = tmp_path / "no-progress-source"
     source.mkdir()
     _init_repo(source)
@@ -1759,10 +1766,10 @@ def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
         [("+refs/heads/src:refs/remotes/origin/src", 1)],
         detach="refs/remotes/origin/src",
     )
+    # The remote the checkout carries is gone: every fetch the loop
+    # makes now fails, so nothing it does can move the history.
+    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
     proc = _run_deepen_script(checkout, {
-        # The release line the change lands on: a branch the remote does
-        # not carry, so the loop's fetch of it fails.
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "target",
         # The diff base sits below the checkout's shallow cut.
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
         "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "src",

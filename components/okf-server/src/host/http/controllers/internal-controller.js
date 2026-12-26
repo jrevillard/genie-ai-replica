@@ -159,7 +159,7 @@ async function conceptStatus(req, res) {
     if (!secretMatches(req.get('x-okf-internal-secret') || '', config.internal.secret)) {
       return res.status(401).json({ error: 'INTERNAL_UNAUTHORIZED' });
     }
-    const { concept_id } = req.params;
+    let { concept_id } = req.params;
     const { file_id, status, chunk_count, error, repo_id: repoHint } = req.body || {};
     if (!concept_id || typeof status !== 'string') {
       return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'concept_id + status required' });
@@ -169,17 +169,41 @@ async function conceptStatus(req, res) {
     // lookup; the repo-wide search fallback is ambiguous when the same
     // concept_id exists in multiple repos (clones, scratch repos) and
     // deliberately returns null rather than guessing.
+    // ENCODING FALLBACK (live-caught 2026-12-26 on 30-fatwa-aboutislam-en):
+    // concept_id == file_id on the content-only path, and file ids can carry
+    // literal percent-escapes (Arabic / bidi-mark titles arrive at doc-repo
+    // already %-encoded, e.g. "fatwa-aboutislam-en-%d9%87..."). Express
+    // DECODES req.params, so the decoded slug never matches the encoded meta
+    // key — every such callback 404s CONCEPT_NOT_FOUND, the row stays
+    // 'parsed', the queue never drains and the repo hangs at n-1/total
+    // forever (9750 ASCII concepts indexed while the 251 encoded-slug tail
+    // looped). Candidate order: decoded param (legacy), body file_id, the
+    // RAW (undecoded) URL segment. The resolving candidate becomes the
+    // canonical concept_id for every downstream transition.
+    const rawSegment = (() => {
+      const m = String(req.originalUrl || '').match(/\/concepts\/([^/?]+)\/status/i);
+      return m ? m[1] : null;
+    })();
+    const candidates = [...new Set([concept_id, file_id, rawSegment].filter(Boolean))];
     let meta = null;
-    if (repoHint) {
-      meta = await conceptMetaService.getConceptMeta(repoHint, concept_id);
-    }
-    if (!meta) {
-      meta = await conceptMetaService.getConceptMetaFromAnyRepo(concept_id);
+    let conceptKey = concept_id;
+    for (const candidate of candidates) {
+      meta = repoHint
+        ? await conceptMetaService.getConceptMeta(repoHint, candidate)
+        : null;
+      if (!meta) {
+        meta = await conceptMetaService.getConceptMetaFromAnyRepo(candidate);
+      }
+      if (meta) {
+        conceptKey = candidate;
+        break;
+      }
     }
     if (!meta) {
       logger.warn('Concept status callback: unknown concept', { concept_id });
       return res.status(404).json({ error: 'CONCEPT_NOT_FOUND' });
     }
+    concept_id = conceptKey;
     const repo_id = meta.repo_id;
     const st = String(status).toLowerCase();
     // TRANSIENT status: dataprep announces "Ingesting" when it STARTS a

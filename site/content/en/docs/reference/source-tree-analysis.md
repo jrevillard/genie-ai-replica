@@ -189,7 +189,7 @@ components/gov-chat-frontend/
 
 ### Key Integration Points
 
-- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `components/gov-chat-frontend/src/adapters/http/axios-instance.js`)
+- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `components/gov-chat-frontend/src/adapters/http/axios-instance.js` and `components/gov-chat-frontend/src/adapters/http/base-url.js`)
 - **Keycloak:** OIDC authentication flow (`src/services/keycloakAuthService.js`)
 - **i18n:** Translations synced with backend ArangoDB collections
 - **ArangoDB:** Direct vector search for service categories (via backend proxy)

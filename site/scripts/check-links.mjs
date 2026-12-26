@@ -433,7 +433,7 @@ const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
 const SOURCE_PATH =
   /((?:components\/gov-chat-backend|components\/shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)((?::\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
-const SOURCE_PLACEHOLDER_CHARS = ['…', '{', '}', '<', '>', '*', '?', '['];
+const SOURCE_PLACEHOLDER_CHARS = ['…', '{', '}', '<', '>', '*', '?'];
 const statCache = new Map();
 const lineCountCache = new Map();
 

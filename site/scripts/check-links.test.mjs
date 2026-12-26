@@ -414,8 +414,15 @@ test('rejects a dead source path inside a GitLab blob link', () => {
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {
   const root = sourcePage(
-    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
+    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/*.js` and `components/gov-chat-backend/src/host/ghost/file?.js`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+});
+
+test('still reports a dead source path followed by a Markdown footnote marker', () => {
+  const root = sourcePage('Removed: components/gov-chat-backend/src/host/missing.js[^1].\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /src\/host\/missing\.js/);
 });

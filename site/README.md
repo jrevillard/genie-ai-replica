@@ -48,8 +48,8 @@ It fails on:
   non-default anchor style, more than one language);
 - a source path in prose that does not exist in the repository tree —
   `components/gov-chat-backend/...`, `components/shared/lib/...` or a
-  backend-relative `src/{host,domain,adapters,ports}/...` — or a line pin past
-  the end of the file. The checker resolves paths against the repo root;
+  backend-relative `src/{host,domain,adapters,ports}/...` — or an invalid line pin
+  (`0`, a reversed range, or a line past the end of the file). The checker resolves paths against the repo root;
   `--repo-root <dir>` overrides it (used by the tests with their fixture tree).
 
 Hugo rewrites a Markdown link that points at a content path, but never

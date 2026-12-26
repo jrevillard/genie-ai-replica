@@ -123,8 +123,8 @@ initial_depth=$((10#${CHART_HISTORY_DEPTH:-200}))
 report_fetch_failure() {
   # The one cause a raised knob cannot mend: the history never arrives.
   # Both stops say so when the fetch that should have brought it failed.
-  [ -n "${TARGET_FETCH_FAILURE:-}" ] || return 0
-  echo "  The release line's fetch FAILED: ${TARGET_FETCH_FAILURE}. The history never arrives, whatever the depth: this cause is not the depth's, and raising CHART_HISTORY_MAX_DEPTH cannot mend it." >&2
+  [ -n "${fetch_failure[target]:-}" ] || return 0
+  echo "  The release line's fetch FAILED: ${fetch_failure[target]}. The history never arrives, whatever the depth: this cause is not the depth's, and raising CHART_HISTORY_MAX_DEPTH cannot mend it." >&2
 }
 
 budget_exhausted() {
@@ -150,36 +150,43 @@ in_target_project() {
 }
 
 line_is_carried() {
-  # Whether the checkout carries the line the GATE judges. The gate
-  # reads: the ref the job's fetch block puts the target branch under;
-  # or — in a checkout whose HEAD carries a second parent — the merge
-  # result's FIRST parent (the target tip the result was built from),
-  # which the checkout carries and the deepening grows; or — in the
-  # TARGET project — the branch under its own name. A fork's
-  # same-named branch is a DIFFERENT branch, and the gate refuses it.
+  # Whether the checkout carries the line the GATE judges — the gate's
+  # own rule, in the gate's own order: a checkout whose HEAD carries a
+  # second parent judges the merge result's FIRST parent (the target
+  # tip the result was built from), which the checkout carries and the
+  # deepening grows; otherwise the line is read under the ref the job's
+  # fetch block writes, or — in the TARGET project — under its own
+  # name. A fork's same-named branch is a DIFFERENT branch, and the
+  # gate refuses it.
   #
-  # The branch name is read from the ENVIRONMENT, not from the loop's
-  # own variable: the stop is evaluated before the loop's fetch block
-  # assigns that variable, and a value assigned later would be read as
-  # empty — the own-name carrier silently dropping out of the test.
-  git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1 && return 0
-  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1 \
-      && git rev-parse --verify --quiet "HEAD^1" >/dev/null 2>&1; then
+  # The rule lives in the GATE (chart-version-check.py: target_branch_tip
+  # () and the merged_result test) and is restated here, in shell: the
+  # two copies are the drift this change's own review found (they read
+  # the name and the merge result differently). A gate that PUBLISHED
+  # the line it reads would settle it once — that is #3199.
+  if is_merge_result; then
     return 0
   fi
-  local name="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-  if [ -n "$name" ] && in_target_project; then
-    git rev-parse --verify --quiet "refs/remotes/origin/$name" >/dev/null 2>&1 \
-      && return 0
+  if [ -z "$target" ]; then
+    return 1
+  fi
+  ref_exists "$CHART_TARGET_REF" && return 0
+  if in_target_project && ref_exists "refs/remotes/origin/$target"; then
+    return 0
   fi
   return 1
 }
 
 release_line_unreachable() {
   echo "the chart version gate could not read the release line, and the fetch that brings it failed: no depth of history will answer this change." >&2
-  echo "  ${TARGET_FETCH_FAILURE} The line lives in the TARGET project, and this checkout cannot reach it; the gate needs the states that line holds to compare the version this change lands with the versions the line already spends." >&2
+  echo "  The line lives in the TARGET project, and this checkout cannot reach it; the gate needs the states that line holds to compare the version this change lands with the versions the line already spends." >&2
   echo "  The change's own range may be out of reach too, but the line is what the gate compares with, and no round can bring it." >&2
   echo "  The fix is the access, not the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend a fetch that fails." >&2
+  report_fetch_failure
+  if fetch_failures_present; then
+    echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
+    report_fetch_failures
+  fi
 }
 
 history_cannot_grow() {
@@ -188,6 +195,10 @@ history_cannot_grow() {
   echo "  Raising CHART_HISTORY_MAX_DEPTH cannot help for that cause: it can only widen a deepening the budget already clips." >&2
   echo "  Check the fetch the job could make: the release line is fetched as refs/remotes/origin/chart-target from the target project, and this checkout's own chain from the commit the pipeline names." >&2
   report_fetch_failure
+  if fetch_failures_present; then
+    echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
+    report_fetch_failures
+  fi
 }
 
 history_objects() {
@@ -219,6 +230,25 @@ history_objects() {
 # under — the release line the gate must have whole.
 CHART_TARGET_REF="refs/remotes/origin/chart-target"
 
+# The merge request's TARGET branch name — the line the change is
+# released on. Declared ONCE, here: the stop's carrier test reads it
+# before the loop's fetch block would assign it, and a value assigned
+# later reads as empty (the own-name carrier dropping out of the test
+# without a word).
+target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+
+ref_exists() {
+  # Whether the checkout carries a ref. The gate has the same probe
+  # (chart-version-check.py's ref_exists).
+  git rev-parse --verify --quiet "$1" >/dev/null 2>&1
+}
+
+is_merge_result() {
+  # Whether HEAD carries a second parent — the merge-result shape the
+  # gate reads the release line from (the merge result's FIRST parent).
+  ref_exists "HEAD^2"
+}
+
 chain_length() {
   # The first-parent commits a ref's chain shows — the length the
   # deepening moves. -1 when the ref cannot be read: a measurement that
@@ -243,11 +273,10 @@ release_chain_length() {
   # every branch tip — so a fetch that brought nothing shows up as a
   # chain that stands still.
   local ref
-  if git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
+  if ref_exists "$CHART_TARGET_REF"; then
     ref="$CHART_TARGET_REF"
   elif [ -n "${CI_DEFAULT_BRANCH:-}" ] \
-      && git rev-parse --verify --quiet \
-        "refs/remotes/origin/$CI_DEFAULT_BRANCH" >/dev/null 2>&1; then
+      && ref_exists "refs/remotes/origin/$CI_DEFAULT_BRANCH"; then
     ref="refs/remotes/origin/$CI_DEFAULT_BRANCH"
   else
     ref="HEAD"
@@ -259,7 +288,7 @@ source_chain_length() {
   # This checkout's own chain: the merge result's second parent (the
   # source branch) when the checkout is a merge result, else HEAD.
   local ref="HEAD"
-  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1; then
+  if is_merge_result; then
     ref="HEAD^2"
   fi
   chain_length "$ref"
@@ -327,10 +356,9 @@ judged_chain() {
   # reaches the parent — the budget message then names the fallback
   # ("HEAD") while quoting the release line's depth.
   local ref="HEAD"
-  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1; then
+  if is_merge_result; then
     ref="HEAD^1"
-  elif [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] \
-      && git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
+  elif [ -n "$target" ] && ref_exists "$CHART_TARGET_REF"; then
     ref="$CHART_TARGET_REF"
   fi
   echo "$ref"
@@ -348,13 +376,20 @@ measured_depth() {
   # It is NOT the loop's progress measure: the boundary the deepening
   # moves is shared, so this count can shrink while the checkout grows
   # (see history_objects).
-  local depth
-  depth="$(chain_length "$1")"
-  if [ "$depth" = "-1" ]; then
-    echo "$initial_depth"
-  else
-    echo "$depth"
-  fi
+  #
+  # The chain is $1 when named (the loop names the judged chain, and the
+  # budget message quotes what it measured); bare, it is HEAD — the
+  # shallow boundary every fetch of the plan shares: fetching a chain
+  # connected to HEAD extends the count HEAD shows, so the budget cap in
+  # fetch_within_budget reads the boundary the fetches move and a
+  # round's fetches cannot overshoot the ceiling together.
+  local chain="${1:-HEAD}"
+  local count
+  count="$(git rev-list --first-parent --count "$chain" 2>/dev/null)" || count=""
+  case "$count" in
+    '' | *[!0-9]*) echo "$initial_depth" ;;
+    *) echo "$count" ;;
+  esac
 }
 
 # --- The fetch plan: ONE owner for the job's fetches (#3198) -----------
@@ -536,16 +571,21 @@ fetch_within_budget() {
   # with the full depth could overshoot the ceiling. Measure before each
   # fetch and ask for no more than the remaining budget; no remaining
   # budget (or a zero request) skips the fetch.
-  # $1 = fetch function, $2 = requested depth, $3 = applicability predicate.
+  # $1 = fetch function, $2 = requested depth, $3 = applicability
+  # predicate, $4 = the chain the cap measures (default HEAD — the
+  # boundary the fetches share; a loop round names the judged chain for
+  # the TARGET fetch: the line is the ceiling's subject, and a disjoint
+  # target boundary is not covered by the HEAD cap).
   local fetch_fn="$1"
   local requested="$2"
   local needed="$3"
+  local cap_chain="${4:-HEAD}"
   "$needed" || return 0
   if [ "$requested" -le 0 ]; then
     return 0
   fi
   local remaining
-  remaining=$((max - $(measured_depth)))
+  remaining=$((max - $(measured_depth "$cap_chain")))
   if [ "$remaining" -le 0 ]; then
     return 0
   fi
@@ -559,14 +599,27 @@ fetch_plan() {
   # The fetch plan, in order: the target branch, the branch tips, this
   # checkout's own commit. Both the initial phase and every loop round
   # call this one function so the chain set, order, applicability and
-  # budget cap cannot drift between them.
+  # budget cap cannot drift between them. $4 = the judged chain: when
+  # named, the TARGET fetch's cap measures it (see fetch_within_budget).
   local target_depth="$1"
   local tips_depth="$2"
   local commit_depth="$3"
-  fetch_within_budget fetch_target "$target_depth" target_fetch_needed
+  local cap_chain="${4:-}"
+  fetch_within_budget fetch_target "$target_depth" target_fetch_needed "${cap_chain:-HEAD}"
   fetch_within_budget fetch_branch_tips "$tips_depth" wildcard_fetch_needed
   fetch_within_budget fetch_commit "$commit_depth" commit_fetch_needed
 }
+
+# Before any fetch: the line the gate waits on may already be deeper
+# than the whole budget (a checkout carrying the release line whole, on
+# a knob sized for a smaller line). No deepen can mend that — the loop
+# says so before the initial phase moves anything.
+measured_chain="$(judged_chain)"
+fetched_depth="$(measured_depth "$measured_chain")"
+if [ $((fetched_depth + step)) -gt "$max" ]; then
+  budget_exhausted
+  exit 1
+fi
 
 # The initial fetch phase: what the job's script used to fetch.
 # The base's presence comes from the UNION of these fetches, not from
@@ -597,9 +650,34 @@ while :; do
   # The counter follows what the fetches APPLIED — measured, not
   # accumulated (see the header). A counter that read less than the job
   # fetched would let the bound pass while the history grew past it; one
-  # that read more quits while the budget is unspent.
+  # that read more quits while the budget is unspent. TWO measures, two
+  # questions: the shared boundary (HEAD) is the one the fetches move —
+  # the stop asks it whether the next step still fits the ceiling; the
+  # judged chain is the one the gate waits on — the stop asks it too, so
+  # a line the ceiling cannot cover stops at once instead of spending
+  # rounds on a checkout whose own boundary still has room. The message
+  # quotes the judged chain: it names the depth the GATE needs.
   measured_chain="$(judged_chain)"
   fetched_depth="$(measured_depth "$measured_chain")"
+  head_depth="$(measured_depth)"
+  # A release line that lives in ANOTHER project (a fork pipeline) and
+  # whose fetch failed cannot be brought by any round: the origin here
+  # is the fork, and the line's own project is what holds it — no depth
+  # of history will answer this change, and every further round would
+  # download history that cannot mend the cause. Two refinements:
+  # a same-project fetch is another matter (origin IS that project, and
+  # a later round may repair it — its failure is named at the stop the
+  # budget reaches); and when the budget BINDS (the next step no longer
+  # fits the ceiling) the budget stop is the more complete answer — it
+  # names the depth AND the failed fetch. The stop asks whether the line
+  # is CARRIED, not whether one ref exists: a checkout whose HEAD
+  # carries a second parent carries the line in its first parent, and
+  # the gate judges that (see line_is_carried).
+  if [ -n "${fetch_failure[target]:-}" ] && ! line_is_carried \
+      && ! in_target_project && [ $((head_depth + step)) -le "$max" ]; then
+    release_line_unreachable
+    exit 1
+  fi
   # A round that added NOTHING cannot add anything next time either: the
   # history cannot grow, so the answer the gate asked for will never
   # come. The ceiling alone is not a stop — the measured chain's natural
@@ -622,16 +700,6 @@ while :; do
   # A missing measurement is not a measurement: when any of the three
   # cannot be read, nothing is compared and the stop stays with the
   # budget — the safe direction.
-  # The release line cannot be read AND the fetch that brings it failed:
-  # the gate's verdict needs the line's states, and no round can bring
-  # them (the source's own history stops at the fork point). Every
-  # further round would deepen the source and download history that
-  # cannot answer the question — the budget's whole depth, in a case
-  # the loop already knows the cause of since round one.
-  if [ -n "${TARGET_FETCH_FAILURE:-}" ] && ! line_is_carried; then
-    release_line_unreachable
-    exit 1
-  fi
   signature="$(progress_signature)"
   case "$signature" in
     *-1*) ;;
@@ -645,23 +713,31 @@ while :; do
   esac
   previous_signature="$signature"
   # The step SEQUENCE doubles (50, 100, 200, ...); the amount asked for
-  # is that step, clipped to the budget left. The budget's CEILING is
-  # not a multiple of the step: the last step before the ceiling can
-  # overshoot it by far more than the remaining budget — and a step
-  # refused for overshooting would leave the budget UNSPENT at the depth
-  # the gate needs (the PRD line sits at 2179 first-parent commits, the
-  # ceiling at 4000).
+  # is that step, clipped to the budget left — by either measure (the
+  # shared boundary the fetches move, and the judged chain the gate
+  # waits on; the ceiling's subject is the line, and a round clipped to
+  # the boundary's room alone could still leave the line's root inside
+  # an unspent budget). The budget's CEILING is not a multiple of the
+  # step: the last step before the ceiling can overshoot it by far more
+  # than the remaining budget — and a step refused for overshooting
+  # would leave the budget UNSPENT at the depth the gate needs (the PRD
+  # line sits at 2179 first-parent commits, the ceiling at 4000). The
+  # clipped round lands ON the ceiling; a zero remainder is the stop —
+  # the budget is spent, and the fetches that did run are the account.
   deepen="$step"
+  if [ $((head_depth + deepen)) -gt "$max" ]; then
+    deepen=$((max - head_depth))
+  fi
   if [ $((fetched_depth + deepen)) -gt "$max" ]; then
     deepen=$((max - fetched_depth))
-    if [ "$deepen" -le 0 ]; then
-      budget_exhausted
-      if fetch_failures_present; then
-        echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
-        report_fetch_failures
-      fi
-      exit 1
+  fi
+  if [ "$deepen" -le 0 ]; then
+    budget_exhausted
+    if fetch_failures_present; then
+      echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
+      report_fetch_failures
     fi
+    exit 1
   fi
   # Deepen the chains the fetch plan fetched — the target branch's chain
   # (the diff base sits in it, and for a merge request from a fork that
@@ -673,6 +749,8 @@ while :; do
   # history the gate reads. Each fetch is capped to the remaining budget
   # (fetch_within_budget): the fetches of a round can share HEAD's shallow
   # boundary, and two full steps would overshoot CHART_HISTORY_MAX_DEPTH.
-  fetch_plan "$deepen" "$deepen" "$deepen"
+  # The target fetch's cap measures the judged chain — the ceiling's
+  # subject (see fetch_within_budget).
+  fetch_plan "$deepen" "$deepen" "$deepen" "$measured_chain"
   step=$((step * 2))
 done

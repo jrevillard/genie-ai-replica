@@ -494,7 +494,8 @@ describe('components declare the OTel packages their runtime tracing code requir
       "export * from '@opentelemetry/core';",
       "const lazy = import('@opentelemetry/sdk-node');",
       'const computed = import(name);',
-      'const dyn = require(name);'
+      'const dyn = require(name);',
+      'const dynResolved = require.resolve(name);'
     ].join('\n');
 
     const { references, dynamic } = extractModuleReferences(source);
@@ -504,7 +505,7 @@ describe('components declare the OTel packages their runtime tracing code requir
       { specifier: '@opentelemetry/core', line: 2 },
       { specifier: '@opentelemetry/sdk-node', line: 3 }
     ]);
-    expect(dynamic).toEqual([4, 5]);
+    expect(dynamic).toEqual([4, 5, 6]);
   });
 
   it('discovers the tracing consumers and their OTel requirements', () => {

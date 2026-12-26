@@ -377,9 +377,16 @@ function extractModuleReferences(source, file = '<source>') {
         const argument = node.arguments[0];
         if (argument && argument.type === 'Literal' && typeof argument.value === 'string') {
           references.push({ specifier: argument.value, line: node.loc.start.line });
-        } else if (isRequire) {
+        } else {
           dynamic.push(node.loc.start.line);
         }
+      }
+    }
+    if (node.type === 'ImportExpression') {
+      if (node.source && node.source.type === 'Literal' && typeof node.source.value === 'string') {
+        references.push({ specifier: node.source.value, line: node.loc.start.line });
+      } else {
+        dynamic.push(node.loc.start.line);
       }
     }
     if (node.type === 'ImportDeclaration') {
@@ -481,6 +488,25 @@ const componentOtelManifests = fs
   });
 
 describe('components declare the OTel packages their runtime tracing code requires', () => {
+  it('extractModuleReferences reads ESM imports and reports dynamic specifiers', () => {
+    const source = [
+      "import { trace } from '@opentelemetry/api';",
+      "export * from '@opentelemetry/core';",
+      "const lazy = import('@opentelemetry/sdk-node');",
+      'const computed = import(name);',
+      'const dyn = require(name);'
+    ].join('\n');
+
+    const { references, dynamic } = extractModuleReferences(source);
+
+    expect(references).toEqual([
+      { specifier: '@opentelemetry/api', line: 1 },
+      { specifier: '@opentelemetry/core', line: 2 },
+      { specifier: '@opentelemetry/sdk-node', line: 3 }
+    ]);
+    expect(dynamic).toEqual([4, 5]);
+  });
+
   it('discovers the tracing consumers and their OTel requirements', () => {
     // A silently empty scan would pass the contract test below.
     const okf = componentOtelManifests.find((component) => path.basename(component.dir) === 'okf-server');
@@ -526,7 +552,11 @@ describe('components declare the OTel packages their runtime tracing code requir
     const duplicates = componentOtelManifests.flatMap((component) => {
       const lockPath = path.join(component.dir, 'package-lock.json');
       if (!fs.existsSync(lockPath)) return [];
-      const packages = JSON.parse(fs.readFileSync(lockPath, 'utf8')).packages || {};
+      const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      if (lock.lockfileVersion !== 3 || !lock.packages) {
+        throw new Error(`${component.name}: expected a lockfile v3 with a packages map (got v${lock.lockfileVersion})`);
+      }
+      const packages = lock.packages;
       const versions = new Map();
       for (const [key, entry] of Object.entries(packages)) {
         const match = key.match(/(?:^|\/)node_modules\/(@opentelemetry\/[^/]+)$/);

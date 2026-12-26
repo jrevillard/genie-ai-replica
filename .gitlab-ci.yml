@@ -8310,6 +8310,10 @@ config:validate:
         # (or a new build job added without a .dockerignore) must run the gate
         # in its own pipeline, not as a red main pipeline after the merge.
         - "**/Dockerfile*"
+        # The parity gate reads EVERY tracked .gitignore (root and nested), so
+        # a change to a nested one must run it too — the root-only
+        # `.gitignore` trigger above is not enough.
+        - "**/.gitignore"
         - "components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example"
         # The OPEA-free gate (tests/config-validator/__tests__/opea-free-gate.test.js)
         # scans the agent-path packages: an MR that introduces a `comps` import

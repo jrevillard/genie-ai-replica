@@ -6,11 +6,11 @@
 // glob:
 //
 //   - .gitignore                  — the key file must never be committed;
-//   - components/.dockerignore   — the backend image's build context is
-//                                   components/, and the backend Dockerfile
-//                                   copies gov-chat-backend/ wholesale, so a
-//                                   key file left in the tree would be baked
-//                                   into a layer and pushed to the registry;
+//   - components/.dockerignore   — the backend, okf-server and
+//                                   document-repository images build from
+//                                   components/; a key file left in the tree
+//                                   would be baked into a layer and pushed to
+//                                   the registry;
 //   - .dockerignore (root)       — the root-context images exclude
 //                                   components/ but RE-INCLUDE a few
 //                                   subtrees (Dockerfile.migrations,

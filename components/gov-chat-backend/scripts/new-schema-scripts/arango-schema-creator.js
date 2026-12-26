@@ -32,13 +32,15 @@ function isMissingModule(err, specifier) {
 
 // The duplicate-name rule has ONE home: components/shared/lib
 // (arango-duplicate-name.js), beside the absence class. This script is a
-// STANDALONE CLI — it sits in a checkout
-// (components/gov-chat-backend/scripts/new-schema-scripts) and in the
-// backend image, so the shared tree sits at two different depths; the image
-// spelling comes first, the checkout spelling is the fallback (the
-// okf-server script precedent). A DEEP import, not the barrel: the barrel
-// opens the shared logger's file transports and the shared DB driver, and a
-// one-shot schema creator must not drag either in.
+// STANDALONE CLI run from a checkout
+// (components/gov-chat-backend/scripts/new-schema-scripts); the backend
+// image does not ship it. It still tries the image spelling first
+// (`shared-lib`, for copies run inside a container carrying the shared tree
+// at /app/shared-lib) and falls back to the checkout spelling
+// (`components/shared/lib`) — the two sit at different depths. A DEEP import,
+// not the barrel: the barrel opens the shared logger's file transports and
+// the shared DB driver, and a one-shot schema creator must not drag either
+// in.
 function loadIsArangoDuplicateName() {
   try {
     const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');

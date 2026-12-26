@@ -131,7 +131,7 @@ function scanGraph(roots) {
 // are not runtime modules. Discovered from disk so a new module requiring a
 // package is covered without editing this test.
 function shippedRuntimeFiles() {
-  const skippedDirs = new Set(['node_modules', '__tests__', 'tests']);
+  const skippedDirs = new Set(['node_modules', '__tests__', 'tests', 'coverage', 'dist', 'reports', '.git']);
   const eslintConfig = path.join(SHARED_LIB, 'eslint.config.js');
   const out = [];
   const walk = (dir) => {
@@ -235,9 +235,9 @@ describe('shared/lib declares the packages its deep-import entrypoints require',
 
 // The OTel SDK packages tracing.js requires are consumer-provided: shared/lib is
 // consumed by relative path (Docker COPY shared-lib + npm ci at the component
-// root), so the component that boots tracing.js installs the SDK. Declaring them
-// as optional peerDependencies states the contract without making shared/lib's own
-// `npm ci` install a second copy of the whole SDK tree (#3205).
+// root), so the component that boots tracing.js owns the SDK installation.
+// Declaring them as optional peerDependencies states the contract without making
+// shared/lib's own `npm ci` install the SDK tree (#3205).
 const CONSUMER_PROVIDED_OTEL = [
   '@opentelemetry/auto-instrumentations-node',
   '@opentelemetry/exporter-metrics-otlp-http',
@@ -249,27 +249,40 @@ const CONSUMER_PROVIDED_OTEL = [
   '@opentelemetry/semantic-conventions'
 ];
 
-describe('the OTel packages tracing.js requires are declared consumer-provided peers', () => {
-  it('tracing.js requires every listed package', () => {
-    const requiredByTracing = new Set(
-      [barrelGraph, deepGraph]
-        .flatMap((graph) => [...graph.packages.entries()])
-        .filter(([, where]) => where.some((at) => at.startsWith('tracing.js:')))
-        .map(([name]) => name)
-    );
+const requiredByTracing = new Set(
+  [barrelGraph, deepGraph]
+    .flatMap((graph) => [...graph.packages.entries()])
+    .filter(([, where]) => where.some((at) => at.startsWith('tracing.js:')))
+    .map(([name]) => name)
+);
+const requiredOtelByTracing = [...requiredByTracing].filter((name) => name.startsWith('@opentelemetry/')).sort();
+const directDependencies = Object.keys(manifest.dependencies || {});
 
-    expect(CONSUMER_PROVIDED_OTEL.filter((name) => !requiredByTracing.has(name))).toEqual([]);
+describe('the OTel packages tracing.js requires are declared consumer-provided peers', () => {
+  it('classifies every OTel package tracing.js requires as a direct dependency or a consumer-provided peer', () => {
+    // Both directions: a listed peer that tracing.js stopped requiring must
+    // leave the list, and a new OTel require cannot slip into `dependencies`
+    // (or an undeclared list) unnoticed.
+    expect(requiredOtelByTracing.filter((name) => directDependencies.includes(name))).toEqual([
+      '@opentelemetry/api',
+      '@opentelemetry/core'
+    ]);
+    expect(requiredOtelByTracing.filter((name) => !directDependencies.includes(name))).toEqual(
+      [...CONSUMER_PROVIDED_OTEL].sort()
+    );
   });
 
   it('declares them as optional peerDependencies, not dependencies', () => {
-    // A consumer-provided package in `dependencies` would be installed by
-    // shared/lib's own npm ci — a second SDK copy that also drags npm audit
-    // findings into shared/lib. A non-optional peer would install the same way.
+    // A consumer-provided package in `dependencies` or `optionalDependencies`
+    // would be installed by shared/lib's own npm ci — a second SDK copy that also
+    // drags npm audit findings into shared/lib. A non-optional peer would install
+    // the same way.
     const declarations = CONSUMER_PROVIDED_OTEL.map((name) => ({
       package: name,
       peer: Object.hasOwn(manifest.peerDependencies || {}, name),
       optionalPeer: manifest.peerDependenciesMeta?.[name]?.optional === true,
-      dependency: Object.hasOwn(manifest.dependencies || {}, name)
+      dependency: Object.hasOwn(manifest.dependencies || {}, name),
+      optionalDependency: Object.hasOwn(manifest.optionalDependencies || {}, name)
     }));
 
     expect(declarations).toEqual(
@@ -277,7 +290,8 @@ describe('the OTel packages tracing.js requires are declared consumer-provided p
         package: name,
         peer: true,
         optionalPeer: true,
-        dependency: false
+        dependency: false,
+        optionalDependency: false
       }))
     );
   });

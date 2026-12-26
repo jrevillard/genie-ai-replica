@@ -364,58 +364,70 @@ function extractModuleReferences(source, file = '<source>') {
     }
   }
   const requireNames = new Set(['require']);
-  const collectRequireAliases = (node) => {
+  const declarators = [];
+  const collectDeclarators = (node) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      node.forEach(collectRequireAliases);
+      node.forEach(collectDeclarators);
       return;
     }
-    if (node.type === 'VariableDeclarator' && node.init) {
+    if (node.type === 'VariableDeclarator' && node.init) declarators.push(node);
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'loc' || key === 'start' || key === 'end') continue;
+      if (value && typeof value === 'object') collectDeclarators(value);
+    }
+  };
+  collectDeclarators(ast);
+
+  const isRequireRef = (node) => {
+    if (!node) return false;
+    if (node.type === 'Identifier') return requireNames.has(node.name);
+    if (node.type === 'MemberExpression') {
+      if (node.object.type !== 'Identifier' || node.property.type !== 'Identifier') return false;
+      if (node.object.name === 'module' && node.property.name === 'require') return true;
+      return requireNames.has(node.object.name) && (node.property.name === 'resolve' || node.property.name === 'bind');
+    }
+    if (node.type === 'CallExpression') {
+      return (
+        node.callee.type === 'MemberExpression' &&
+        node.callee.property.type === 'Identifier' &&
+        node.callee.property.name === 'bind' &&
+        isRequireRef(node.callee.object)
+      );
+    }
+    return false;
+  };
+  const isModuleRef = (node) =>
+    !!node &&
+    ((node.type === 'Identifier' && node.name === 'module') ||
+      (node.type === 'CallExpression' &&
+        node.callee.type === 'Identifier' &&
+        requireNames.has(node.callee.name) &&
+        node.arguments[0]?.type === 'Literal' &&
+        node.arguments[0].value === 'module'));
+
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const node of declarators) {
       if (node.id.type === 'Identifier') {
-        const init = node.init;
-        const isRequireInit =
-          (init.type === 'Identifier' && requireNames.has(init.name)) ||
-          (init.type === 'MemberExpression' &&
-            init.object.type === 'Identifier' &&
-            init.property.type === 'Identifier' &&
-            ((init.object.name === 'module' && init.property.name === 'require') ||
-              (requireNames.has(init.object.name) &&
-                (init.property.name === 'resolve' || init.property.name === 'bind')))) ||
-          (init.type === 'CallExpression' &&
-            init.callee.type === 'MemberExpression' &&
-            init.callee.object.type === 'Identifier' &&
-            requireNames.has(init.callee.object.name) &&
-            init.callee.property.type === 'Identifier' &&
-            init.callee.property.name === 'bind');
-        if (isRequireInit) requireNames.add(node.id.name);
-      } else if (node.id.type === 'ObjectPattern') {
-        const fromModule =
-          (node.init.type === 'Identifier' && node.init.name === 'module') ||
-          (node.init.type === 'CallExpression' &&
-            node.init.callee.type === 'Identifier' &&
-            requireNames.has(node.init.callee.name) &&
-            node.init.arguments[0]?.type === 'Literal' &&
-            node.init.arguments[0].value === 'module');
-        if (fromModule) {
-          for (const property of node.id.properties) {
-            if (
-              property.type === 'Property' &&
-              property.key.type === 'Identifier' &&
-              property.key.name === 'require' &&
-              property.value.type === 'Identifier'
-            ) {
-              requireNames.add(property.value.name);
-            }
+        if (!requireNames.has(node.id.name) && isRequireRef(node.init)) {
+          requireNames.add(node.id.name);
+          changed = true;
+        }
+      } else if (node.id.type === 'ObjectPattern' && isModuleRef(node.init)) {
+        for (const property of node.id.properties) {
+          const isRequireKey =
+            property.type === 'Property' &&
+            ((property.key.type === 'Identifier' && property.key.name === 'require') ||
+              (property.key.type === 'Literal' && property.key.value === 'require'));
+          if (isRequireKey && property.value.type === 'Identifier' && !requireNames.has(property.value.name)) {
+            requireNames.add(property.value.name);
+            changed = true;
           }
         }
       }
     }
-    for (const [key, value] of Object.entries(node)) {
-      if (key === 'loc' || key === 'start' || key === 'end') continue;
-      if (value && typeof value === 'object') collectRequireAliases(value);
-    }
-  };
-  collectRequireAliases(ast);
+  }
 
   const references = [];
   const dynamic = [];
@@ -556,6 +568,18 @@ const componentOtelManifests = fs
     return { dir, name: pkg.name, required: packages, expected, missing, dynamic, unresolved };
   });
 
+function readComponentLockfile(component) {
+  const lockPath = path.join(component.dir, 'package-lock.json');
+  if (!fs.existsSync(lockPath)) {
+    throw new Error(`${component.name}: missing package-lock.json`);
+  }
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  if (lock.lockfileVersion !== 3 || !lock.packages) {
+    throw new Error(`${component.name}: expected a lockfile v3 with a packages map (got v${lock.lockfileVersion})`);
+  }
+  return lock;
+}
+
 describe('components declare the OTel packages their runtime tracing code requires', () => {
   it('extractModuleReferences reads ESM imports and reports dynamic specifiers', () => {
     const source = [
@@ -589,6 +613,10 @@ describe('components declare the OTel packages their runtime tracing code requir
       "const viaBind = bound('@opentelemetry/sdk-metrics');",
       'const resolveAlias = require.resolve;',
       "const viaResolveAlias = resolveAlias('@opentelemetry/semantic-conventions');",
+      'const boundModule = module.require.bind(null);',
+      "const viaBoundModule = boundModule('@opentelemetry/api-logs');",
+      "const { require: fromCall } = require('module');",
+      "const viaFromCall = fromCall('@opentelemetry/context-async-hooks');",
       'const dynamicAlias = load(name);'
     ].join('\n');
 
@@ -600,9 +628,12 @@ describe('components declare the OTel packages their runtime tracing code requir
       { specifier: '@opentelemetry/sdk-node', line: 4 },
       { specifier: '@opentelemetry/resources', line: 6 },
       { specifier: '@opentelemetry/sdk-metrics', line: 8 },
-      { specifier: '@opentelemetry/semantic-conventions', line: 10 }
+      { specifier: '@opentelemetry/semantic-conventions', line: 10 },
+      { specifier: '@opentelemetry/api-logs', line: 12 },
+      { specifier: 'module', line: 13 },
+      { specifier: '@opentelemetry/context-async-hooks', line: 14 }
     ]);
-    expect(dynamic).toEqual([11]);
+    expect(dynamic).toEqual([15]);
   });
 
   it('sharedLibTarget matches only anchored shared-lib specifiers', () => {
@@ -669,15 +700,7 @@ describe('components declare the OTel packages their runtime tracing code requir
 
   it('resolves a single version of each @opentelemetry/* package per component lockfile', () => {
     const duplicates = componentOtelManifests.flatMap((component) => {
-      const lockPath = path.join(component.dir, 'package-lock.json');
-      if (!fs.existsSync(lockPath)) {
-        throw new Error(`${component.name}: missing package-lock.json`);
-      }
-      const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-      if (lock.lockfileVersion !== 3 || !lock.packages) {
-        throw new Error(`${component.name}: expected a lockfile v3 with a packages map (got v${lock.lockfileVersion})`);
-      }
-      const packages = lock.packages;
+      const { packages } = readComponentLockfile(component);
       const versions = new Map();
       for (const [key, entry] of Object.entries(packages)) {
         const match = key.match(/(?:^|\/)node_modules\/(@opentelemetry\/[^/]+)$/);
@@ -690,5 +713,16 @@ describe('components declare the OTel packages their runtime tracing code requir
         .map(([name, resolved]) => ({ component: component.name, package: name, versions: [...resolved].sort() }));
     });
     expect(duplicates).toEqual([]);
+  });
+
+  it('the lockfile guard fails on a component without package-lock.json', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genie-otel-lock-'));
+    try {
+      expect(() => readComponentLockfile({ name: 'temp-component', dir })).toThrow(
+        'temp-component: missing package-lock.json'
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

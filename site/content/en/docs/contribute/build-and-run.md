@@ -397,7 +397,7 @@ The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
    (`src/host/main.js:833-845`):
    ```javascript
    // in serviceModules
-   FooService: require('./host/<area>/foo-service'),
+   FooService: require('./<area>/foo-service'),
 
    // later in initializeServices
    const fooService = await importService('FooService');

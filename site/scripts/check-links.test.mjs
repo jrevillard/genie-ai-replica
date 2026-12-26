@@ -43,10 +43,8 @@ function fixture() {
 function run(contentDir, options = {}) {
   const argv = [];
   if (options.fix) argv.push('--fix');
-  // Always point the checker at a config inside the fixture: the default is the
-  // real site/hugo.toml, and a change there must not fail these tests.
-  argv.push('--config', options.config ?? join(contentDir, 'hugo.toml'));
-  argv.push('--repo-root', options.repoRoot ?? contentDir);
+  if (options.config) argv.push('--config', options.config);
+  if (options.repoRoot) argv.push('--repo-root', options.repoRoot);
   argv.push(contentDir);
   try {
     const out = execFileSync(process.execPath, [SCRIPT, ...argv], {
@@ -321,23 +319,31 @@ test('rejects a site configuration the checker cannot model', () => {
   assert.match(r.out, /uglyURLs/);
 });
 
+function sourceFixture(root) {
+  const file = join(root, 'components/gov-chat-backend/src/host/main.js');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${Array.from({ length: 440 }, (_, i) => `// line ${i + 1}`).join('\n')}\n`);
+}
+
 test('accepts a source path that exists in the backend tree', () => {
   const root = fixture();
+  sourceFixture(root);
   writeFileSync(
     join(root, 'docs/operate/page.md'),
     '---\ntitle: "Page"\n---\n\n# Page\n\nLogic lives in `components/gov-chat-backend/src/host/main.js:434`.\n'
   );
-  const r = run(root);
+  const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
 });
 
 test('rejects a source path that the tree no longer carries', () => {
   const root = fixture();
+  sourceFixture(root);
   writeFileSync(
     join(root, 'docs/operate/page.md'),
     '---\ntitle: "Page"\n---\n\n# Page\n\nRemoved: `components/gov-chat-backend/routes/user-routes.js`.\n'
   );
-  const r = run(root);
+  const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /source path/);
   assert.match(r.out, /gov-chat-backend\/routes\/user-routes\.js/);
@@ -345,32 +351,48 @@ test('rejects a source path that the tree no longer carries', () => {
 
 test('rejects a source line pin past the end of the file', () => {
   const root = fixture();
+  sourceFixture(root);
   writeFileSync(
     join(root, 'docs/operate/page.md'),
-    '---\ntitle: "Page"\n---\n\n# Page\n\nSee `components/gov-chat-backend/src/host/main.js:999999`.\n'
+    '---\ntitle: "Page"\n---\n\n# Page\n\nSee `components/gov-chat-backend/src/host/main.js:441`.\n'
   );
-  const r = run(root);
+  const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /past the end/);
 });
 
+test('rejects zero and reversed source line pins', () => {
+  const root = fixture();
+  sourceFixture(root);
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\nZero `components/gov-chat-backend/src/host/main.js:0` and reversed `components/gov-chat-backend/src/host/main.js:400-5`.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /line 0 is before the start/);
+  assert.match(r.out, /line range 400-5 is reversed/);
+});
+
 test('rejects a dead source path inside a GitLab blob link', () => {
   const root = fixture();
+  sourceFixture(root);
   writeFileSync(
     join(root, 'docs/operate/page.md'),
     '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/removed.js#L3)\n'
   );
-  const r = run(root);
+  const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /src\/host\/removed\.js/);
 });
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {
   const root = fixture();
+  sourceFixture(root);
   writeFileSync(
     join(root, 'docs/operate/page.md'),
-    '---\ntitle: "Page"\n---\n\n# Page\n\nCreate `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`.\n\n```\ncomponents/gov-chat-backend/src/host/example-only.js\n```\n'
+    '---\ntitle: "Page"\n---\n\n# Page\n\nCreate `components/gov-chat-backend/src/host/ghost/<name>-routes.js`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
   );
-  const r = run(root);
+  const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
 });

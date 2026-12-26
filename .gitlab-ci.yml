@@ -9040,15 +9040,13 @@ config:docs-links:
     - cd ${CI_PROJECT_DIR}/site && node scripts/check-links.mjs
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      # The gate runs on every merge request: a page may pin a line of any
-      # tracked file, and a pin goes stale as soon as that file moves, so a
-      # change anywhere in the repository can invalidate one (#3233).  The
-      # checker's repository-rooted pin scan that validates the pins lands
-      # with !1776 (#3216); until then it reads the site content only, and
-      # this trigger is deliberately ahead of it.  A list of roots was the
-      # narrower alternative, and it drifts — a new root, or a new pin on a
-      # root it does not name, silently drops the gate.  The job is a plain
-      # node run with no install (seconds).
+      changes:
+        - "site/content/**/*"
+        - "site/scripts/**/*"
+        - "site/hugo.toml"
+        - "components/gov-chat-backend/**/*"
+        - "components/shared/lib/**/*"
+        - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success

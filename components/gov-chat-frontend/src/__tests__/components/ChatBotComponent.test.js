@@ -6613,7 +6613,8 @@ function createChatBotWrapperWithI18n(
 ) {
   const store = createChatBotStore();
   const i18n = createI18n({
-    legacy: true,
+    legacy: false,
+    globalInjection: true,
     locale: 'en',
     fallbackLocale: 'en',
     messages

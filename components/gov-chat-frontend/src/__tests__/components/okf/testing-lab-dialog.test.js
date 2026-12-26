@@ -2048,7 +2048,8 @@ describe('#80805 — poll-envelope messages render translated, server detail ver
     // TRANSLATED sentence: it dies on every unwired mutation.
     const { createI18n } = require('vue-i18n');
     const i18n = createI18n({
-      legacy: true,
+      legacy: false,
+      globalInjection: true,
       locale: 'en',
       fallbackLocale: 'en',
       messages: { en: { okf: { labErrors: { suiteRunFailed: 'The suite run blew up (translated).' } } } }

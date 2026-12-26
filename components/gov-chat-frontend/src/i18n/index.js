@@ -26,12 +26,14 @@ const rawAvailableLocales =
 applyLocaleWhitelist(messages, rawAvailableLocales);
 
 // Create i18n instance
-// legacy: true keeps the Legacy API mode ($i18n.t / $i18n.messages on
-// components), which vue-i18n 11 DEPRECATES (it is removed in v12). The
-// migration to Composition API mode (globalInjection + Composer surfaces)
-// is tracked separately — it touches every $i18n consumer, not just setup.
+// Composition API mode: vue-i18n 11 deprecates the Legacy API mode
+// (legacy: true) and v12 removes it. `globalInjection: true` exposes $t,
+// $tm, $te, ... on every component and injects a `$i18n` object carrying
+// only the reactive locale fields (locale / fallbackLocale / availableLocales)
+// — there is no `$i18n.t` and no `$i18n.messages` anymore.
 const i18n = createI18n({
-  legacy: true,
+  legacy: false,
+  globalInjection: true,
   locale: 'en', // Default locale
   fallbackLocale: 'en',
   messages

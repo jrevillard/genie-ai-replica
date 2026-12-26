@@ -5,6 +5,7 @@
 // subscription), so a saturated main thread never blocks its truth on the
 // operation's own reactive arrays.
 import { mount } from '@vue/test-utils';
+const { rawTm } = require('../../helpers/realI18n');
 
 describe('OperationWaitOverlay', () => {
   let opWait;
@@ -24,7 +25,7 @@ describe('OperationWaitOverlay', () => {
       global: {
         // NO translate mock: the component carries the REAL translateMixin
         // (code review !1094: the mock hid that the shipped component lacked
-        // the method — the mocked-boundary trap). Without $i18n the mixin
+        // the method — the mocked-boundary trap). Without $tm the mixin
         // returns the fallback, which is exactly what these assertions want.
         // House convention (ragas-panel): DS primitives are stubbed — the
         // real nested SFC children are heavy for unit assertions. The button
@@ -113,12 +114,8 @@ describe('OperationWaitOverlay', () => {
     const w2 = mount(OperationWaitOverlay, {
       global: {
         mocks: {
-          $i18n: {
-            locale: 'en',
-            messages: {
-              en: { okf: { labErrors: { dedupNoJobId: 'The scan did not start.' } } }
-            }
-          }
+          $i18n: { locale: 'en' },
+          $tm: rawTm({ okf: { labErrors: { dedupNoJobId: 'The scan did not start.' } } })
         },
         stubs: {
           DsButton: true,
@@ -135,20 +132,16 @@ describe('OperationWaitOverlay', () => {
     w2.unmount();
   });
 
-  test('a labelKey operation resolves through the REAL translateMixin and $i18n', async () => {
+  test('a labelKey operation resolves through the REAL translateMixin and $tm', async () => {
     // The store modules register ops with i18n KEYS (see okf.js header:
     // "the store has no translate context"); the overlay's translateMixin
-    // owns the lookup. This drives the mixin's RAW message tree (its
-    // documented $t-bypass) with a minimal $i18n — no translate mock.
+    // owns the lookup. This drives the mixin's RAW message lookup ($tm)
+    // with a minimal tree — no translate mock.
     const w2 = mount(OperationWaitOverlay, {
       global: {
         mocks: {
-          $i18n: {
-            locale: 'en',
-            messages: {
-              en: { okf: { opwait: { ops: { conceptList: 'KONZEPTE-LADEN' } } } }
-            }
-          }
+          $i18n: { locale: 'en' },
+          $tm: rawTm({ okf: { opwait: { ops: { conceptList: 'KONZEPTE-LADEN' } } } })
         },
         stubs: {
           DsButton: { template: '<button class="ds-btn"><slot /></button>' },
@@ -162,7 +155,7 @@ describe('OperationWaitOverlay', () => {
     await w2.vm.$nextTick();
 
     const labels = w2.findAll('.op-wait__label').map((n) => n.text());
-    expect(labels).toContain('KONZEPTE-LADEN'); // labelKey resolved via the mixin + $i18n
+    expect(labels).toContain('KONZEPTE-LADEN'); // labelKey resolved via the mixin + $tm
     expect(labels).toContain('Loading links'); // plain label renders as given
     w2.unmount();
   });

@@ -2588,17 +2588,16 @@ export default {
 
     // Translation method - improved to ensure consistent behavior with SettingsComponent
     translate(key, fallback = '', named = EMPTY_NAMED) {
-      if (!this.$i18n) {
-        // console.warn(`[AdminDashboard] $i18n not available. Using fallback for: ${key}`);
+      if (typeof this.$t !== 'function') {
+        // console.warn(`[AdminDashboard] $t not available. Using fallback for: ${key}`);
         return interpolateFallback(key, fallback, named);
       }
       try {
-        // vue-i18n v10+ dropped the legacy t(key, locale, ...) locale-string
-        // overloads, and a bare object second argument is parsed as named
-        // params in BOTH API modes — so the locale is never passed here.
-        // translate() targets the active locale: currentLocale is synced
-        // from $i18n.locale by the watcher above.
-        const translation = this.$i18n.t(key, named);
+        // Composition API mode: $t is the injected global translation method.
+        // A bare object second argument is parsed as named params, so the
+        // locale is never passed here: translate() targets the active locale
+        // (currentLocale is synced from $i18n.locale by the watcher above).
+        const translation = this.$t(key, named);
         // Return the interpolated fallback if the key is returned (no translation found)
         if (translation === key) {
           // console.warn(`[AdminDashboard] No translation for key: ${key}. Using fallback.`);

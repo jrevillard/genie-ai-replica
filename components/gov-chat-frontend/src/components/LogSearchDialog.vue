@@ -346,9 +346,9 @@ export default {
       }
     },
     translate(key, fallback = '') {
-      if (!this.$i18n) return fallback;
+      if (typeof this.$t !== 'function') return fallback;
       try {
-        const translation = this.$i18n.t(key, { locale: this.currentLocale });
+        const translation = this.$t(key);
         if (translation === key) {
           return fallback || key;
         }

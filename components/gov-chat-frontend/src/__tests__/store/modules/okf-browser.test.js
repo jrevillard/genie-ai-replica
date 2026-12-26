@@ -50,7 +50,7 @@ jest.mock('@/services/crawlerToOkfService', () => ({
  * #2594 — the translation seam under test. The locale flips through the
  * SHARED stub: moduleNameMapper routes the literal '../../i18n' (the
  * spelling browserLocale() requires and conversation.js established) to
- * __tests__/mocks/i18n.js, whose global.locale is a plain writable string.
+ * __tests__/mocks/i18n.js, whose global.locale is a writable ref-shaped object (.value).
  * Existing suites run under 'en' (the gate closed — zero translate calls);
  * the translation describe at the tail flips it.
  */
@@ -74,7 +74,7 @@ jest.mock('@/services/okfTranslationService', () => ({
 }));
 
 beforeEach(() => {
-  i18nStub.global.locale = 'en';
+  i18nStub.global.locale.value = 'en';
   mockNeedsTranslation.mockReset().mockReturnValue(false);
   mockTranslateTitles.mockReset();
   mockTranslateConceptBody.mockReset();
@@ -561,7 +561,7 @@ describe('okf store — browser slice translation (#2594)', () => {
 
   test('a fr locale translates tree-page titles in place; en never calls the translator', async () => {
     // fr: the titles leave the endpoint call and land in the rows.
-    i18nStub.global.locale = 'fr';
+    i18nStub.global.locale.value = 'fr';
     mockNeedsTranslation.mockImplementation((l) => l === 'fr');
     mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
     mockTreePage.mockImplementation(async (_r, { offset }) => page(2, offset, 2));
@@ -575,7 +575,7 @@ describe('okf store — browser slice translation (#2594)', () => {
     // en: the gate stops every translate call; rows stay as served.
     jest.clearAllMocks();
     mockNeedsTranslation.mockImplementation((l) => l !== 'en');
-    i18nStub.global.locale = 'en';
+    i18nStub.global.locale.value = 'en';
     const store2 = buildStore();
     await store2.dispatch('okf/openConceptBrowser', { repoId: 'r1' });
     await flush();
@@ -584,7 +584,7 @@ describe('okf store — browser slice translation (#2594)', () => {
   });
 
   test('a per-item title failure keeps the original and arms translationFailed; a fresh open resets it', async () => {
-    i18nStub.global.locale = 'fr';
+    i18nStub.global.locale.value = 'fr';
     mockNeedsTranslation.mockImplementation(() => true);
     mockTranslateTitles.mockImplementation(async (titles) => [
       { ok: true, text: `FR:${titles[0]}` },
@@ -606,7 +606,7 @@ describe('okf store — browser slice translation (#2594)', () => {
   });
 
   test('a concept visit translates the title (frontmatter) and the body in place', async () => {
-    i18nStub.global.locale = 'fr';
+    i18nStub.global.locale.value = 'fr';
     mockNeedsTranslation.mockImplementation(() => true);
     mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
     mockTranslateConceptBody.mockImplementation(async (_r, _c, md) => ({ ok: true, text: `FR:${md}` }));
@@ -623,7 +623,7 @@ describe('okf store — browser slice translation (#2594)', () => {
   });
 
   test('a body translation failure keeps the English body and arms translationFailed', async () => {
-    i18nStub.global.locale = 'fr';
+    i18nStub.global.locale.value = 'fr';
     mockNeedsTranslation.mockImplementation(() => true);
     mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
     mockTranslateConceptBody.mockImplementation(async (_r, _c, md) => ({ ok: false, text: md }));
@@ -638,7 +638,7 @@ describe('okf store — browser slice translation (#2594)', () => {
   });
 
   test('the flag never un-arms mid-session: a later clean page keeps an earlier failure armed', async () => {
-    i18nStub.global.locale = 'fr';
+    i18nStub.global.locale.value = 'fr';
     mockNeedsTranslation.mockImplementation(() => true);
     // First page: one title fails. Second page: everything translates.
     let call = 0;
@@ -659,7 +659,7 @@ describe('okf store — browser slice translation (#2594)', () => {
   });
 
   test('back/forward land the translated body on the selection (the service memo dedupes the calls)', async () => {
-    i18nStub.global.locale = 'fr';
+    i18nStub.global.locale.value = 'fr';
     mockNeedsTranslation.mockImplementation(() => true);
     mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
     // The mock models the production service's memo: a repeat (concept,

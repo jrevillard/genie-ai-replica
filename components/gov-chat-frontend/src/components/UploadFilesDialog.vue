@@ -145,8 +145,8 @@ export default {
     formatFileSize,
     // --- ADDED: Translation Method ---
     translate(key, fallback) {
-      if (this.$i18n && this.$i18n.t) {
-        const translation = this.$i18n.t(key);
+      if (typeof this.$t === 'function') {
+        const translation = this.$t(key);
         if (translation === key) {
           return fallback || key;
         }

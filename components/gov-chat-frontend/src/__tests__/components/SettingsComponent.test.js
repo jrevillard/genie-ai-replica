@@ -81,10 +81,10 @@ async function buildWrapper() {
         teleport: true
       },
       mocks: {
+        $t: mockI18nT,
         $i18n: {
           locale: 'en',
-          availableLocales: ['en', 'fr'],
-          t: mockI18nT
+          availableLocales: ['en', 'fr']
         },
         $router: {
           push: jest.fn()
@@ -177,7 +177,7 @@ describe('SettingsComponent — resetUserData notification', () => {
     // The component resolved the warning through the settings key — not a
     // hard-coded literal — and the locale string the translators maintain
     // matches the fallback shown above.
-    expect(mockI18nT).toHaveBeenCalledWith('settings.userDataResetFilesFailed', expect.anything());
+    expect(mockI18nT).toHaveBeenCalledWith('settings.userDataResetFilesFailed');
     expect(enMessages.settings.userDataResetFilesFailed).toBe(
       'Your profile data has been reset, but some stored files could not be removed. Please contact an administrator.'
     );
@@ -185,7 +185,7 @@ describe('SettingsComponent — resetUserData notification', () => {
 
   test('the warning key exists in the en locale and is used by the component', () => {
     // The component's translate() falls back to the hardcoded literal when
-    // $t cannot resolve, so a key typo degrades silently — the $i18n.t spy
+    // $t cannot resolve, so a key typo degrades silently — the $t spy
     // assertion in the warning test pins the key the component actually
     // references; this one pins the locale string the translators maintain.
     const warning =
@@ -226,7 +226,7 @@ describe('SettingsComponent — deleteAccount notification', () => {
       'Your account has been deleted, but some stored files could not be removed. Please contact an administrator.'
     );
     // The warning resolved through the settings key — not a hardcoded literal.
-    expect(mockI18nT).toHaveBeenCalledWith('settings.accountDeletedFilesFailed', expect.anything());
+    expect(mockI18nT).toHaveBeenCalledWith('settings.accountDeletedFilesFailed');
     expect(enMessages.settings.accountDeletedFilesFailed).toBe(
       'Your account has been deleted, but some stored files could not be removed. Please contact an administrator.'
     );

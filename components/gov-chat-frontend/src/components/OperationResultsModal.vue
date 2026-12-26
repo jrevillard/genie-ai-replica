@@ -128,10 +128,9 @@ export default {
   methods: {
     // Translation method - copied from AdminDashboard for consistency
     translate(key, fallback = '') {
-      if (!this.$i18n) return fallback;
+      if (typeof this.$t !== 'function') return fallback;
       try {
-        // Force the correct locale
-        const translation = this.$i18n.t(key, { locale: this.currentLocale });
+        const translation = this.$t(key);
         if (translation === key) {
           return fallback || key;
         }

@@ -16,12 +16,12 @@ export default {
   emits: ['fileUploaded'],
   methods: {
     /**
-     * ADDED: Uses this.$i18n.t() for translation, matching AdminDashboard.vue
+     * ADDED: Uses the injected $t() for translation, matching AdminDashboard.vue
      */
     translate(key, fallback) {
-      // Check if $i18n is available
-      if (this.$i18n && this.$i18n.t) {
-        const translation = this.$i18n.t(key);
+      // Check if $t is available
+      if (typeof this.$t === 'function') {
+        const translation = this.$t(key);
         // Fallback if key is not found
         if (translation === key) {
           return fallback || key;

@@ -29,6 +29,7 @@ const okfModule = require('@/store/modules/okf').default;
 const studioService = require('@/services/studioService').default;
 const StudioWizard = require('@/components/okf/StudioWizard.vue').default;
 const en = require('@/i18n/locales/en.js').default;
+const { rawTm } = require('../../helpers/realI18n');
 
 function buildStore() {
   return new Vuex.Store({
@@ -62,7 +63,7 @@ function mountWizard(draft, store) {
     props: { draft },
     global: {
       plugins: [store],
-      mocks: { $i18n: { t: (k) => k, locale: 'en', messages: { en } } },
+      mocks: { $i18n: { locale: 'en' }, $t: (k) => k, $tm: rawTm(en) },
       stubs: STUBS
     }
   });

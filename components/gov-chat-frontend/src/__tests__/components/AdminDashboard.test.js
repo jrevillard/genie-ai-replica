@@ -9,7 +9,7 @@
 const { mount, flushPromises } = require('@vue/test-utils');
 const { createStore } = require('vuex');
 const { createAuthenticatedState, createUnauthenticatedState } = require('../fixtures/store-state');
-const { realI18nMock } = require('../helpers/realI18n');
+const { realI18nMocks } = require('../helpers/realI18n');
 
 // ---------------------------------------------------------------------------
 // Service mocks (closure-based refs for per-test control)
@@ -2373,12 +2373,9 @@ describe('AdminDashboard', () => {
       const wrapper = createAdminDashboardWrapper(
         {},
         {
-          $i18n: {
-            locale: 'en',
-            t: (key) => {
-              const found = lookup(key);
-              return found === undefined ? key : found;
-            }
+          $t: (key) => {
+            const found = lookup(key);
+            return found === undefined ? key : found;
           }
         }
       );
@@ -2419,12 +2416,9 @@ describe('AdminDashboard', () => {
       const wrapper = createAdminDashboardWrapper(
         {},
         {
-          $i18n: {
-            locale: 'en',
-            t: (key, named) => {
-              calls.push([key, named]);
-              return key;
-            }
+          $t: (key, named) => {
+            calls.push([key, named]);
+            return key;
           }
         }
       );
@@ -2444,10 +2438,10 @@ describe('AdminDashboard', () => {
       // translate() against the vue-i18n build the app actually installs,
       // with the en.js catalogue it actually ships, must interpolate named
       // params — not render them empty (the #1130 regression). The real
-      // instance + $i18n delegation come from the shared realI18nMock
+      // instance + $t delegation come from the shared realI18nMocks
       // helper (round 26, #83614 — this rig and the servingWarn pin below
       // used to be verbatim twins that drifted independently).
-      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      const wrapper = createAdminDashboardWrapper({}, realI18nMocks());
       expect(
         wrapper.vm.translate('admin.queryInspector.pageInfo', 'Page {current} of {total} ({count} total)', {
           current: 2,
@@ -2458,19 +2452,16 @@ describe('AdminDashboard', () => {
       expect(wrapper.vm.translate('admin.queryInspector.search', 'Search')).toBe('Search');
     });
 
-    it('interpolates the fallback on every miss path, including a throwing $i18n', () => {
+    it('interpolates the fallback on every miss path, including a throwing $t', () => {
       // Every branch that misses the catalogue must come back interpolated —
       // a literal `{current}` brace on screen is the regression. A throwing
-      // $i18n lands in the catch branch; an empty named dict falls back to
+      // $t lands in the catch branch; an empty named dict falls back to
       // the raw string, and an empty fallback falls back to the key.
       const wrapper = createAdminDashboardWrapper(
         {},
         {
-          $i18n: {
-            locale: 'en',
-            t: () => {
-              throw new Error('boom');
-            }
+          $t: () => {
+            throw new Error('boom');
           }
         }
       );
@@ -2800,7 +2791,7 @@ describe('AdminDashboard', () => {
       // catalogue keys use the escaped-brace form vue-i18n answers as
       // literal tokens — would have shown raw '{count}'. This rig pins the
       // path the user actually sees.
-      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      const wrapper = createAdminDashboardWrapper({}, realI18nMocks());
       wrapper.vm.documents = [
         { _key: 'k1', file_id: 'file-a', dataprep: { status: 'retracted' } },
         { _key: 'k2', file_id: 'file-b', dataprep: { status: 'retracted' } },
@@ -2839,7 +2830,7 @@ describe('AdminDashboard', () => {
       // queued === 0: the batch did not queue anything — a green success
       // toast reading "0 file(s) queued" frames a no-op as an accomplishment.
       // The facts stay (0 queued, N in flight); the SEVERITY drops to info.
-      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      const wrapper = createAdminDashboardWrapper({}, realI18nMocks());
       wrapper.vm.documents = [
         { _key: 'k1', file_id: 'file-a', dataprep: { status: 'Ingesting' } },
         { _key: 'k2', file_id: 'file-b', dataprep: { status: 'Ingesting' } }
@@ -3128,7 +3119,7 @@ describe('AdminDashboard', () => {
       // operator read one queued file that was never queued by this batch,
       // and the duplicate went unnamed. Same defect the all-success branch
       // fixed, in the branch that fix did not touch.
-      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      const wrapper = createAdminDashboardWrapper({}, realI18nMocks());
       wrapper.vm.documents = [
         { _key: 'k1', file_id: 'file-a', dataprep: { status: 'retracted' } },
         { _key: 'k2', file_id: 'file-b', dataprep: { status: 'Ingesting' } },
@@ -3358,11 +3349,11 @@ describe('AdminDashboard', () => {
       // BRACE-ESCAPED in the shipped catalogue (pinned by
       // localeConsistency's DYNAMIC_COMPILED_KEYS), so the compiled path
       // renders the LITERAL text {n} and the component's .replace fills it.
-      // Drive the REAL vue-i18n + REAL en.js leaf — the shared realI18nMock
+      // Drive the REAL vue-i18n + REAL en.js leaf — the shared realI18nMocks
       // helper, the one rig this file's real-i18n pins mount through — and
       // assert the rendered title. A named-param call would leak a literal
       // "{n}" and fail this test, as it did in the shipped regression.
-      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      const wrapper = createAdminDashboardWrapper({}, realI18nMocks());
       await wrapper.setData({
         documents: [doc('f1', 'Ingested')],
         selectedDocuments: ['f1']

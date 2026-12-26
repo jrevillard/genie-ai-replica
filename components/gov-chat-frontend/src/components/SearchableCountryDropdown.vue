@@ -236,8 +236,8 @@ export default {
         let loadedCountries = [];
 
         // Try to get translations if i18n is available
-        const hasI18n = this.$i18n && typeof this.$i18n.t === 'function';
-        const hasTeMethod = this.$te && typeof this.$te === 'function';
+        const hasI18n = typeof this.$t === 'function';
+        const hasTeMethod = typeof this.$te === 'function';
 
         if (hasI18n && hasTeMethod && this.$te('countries')) {
           try {
@@ -258,7 +258,7 @@ export default {
         }
 
         // Sort countries by name with safe locale fallback
-        const locale = hasI18n && this.$i18n.locale ? this.$i18n.locale : 'en';
+        const locale = hasI18n && this.$i18n && this.$i18n.locale ? this.$i18n.locale : 'en';
 
         try {
           loadedCountries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase(), locale));

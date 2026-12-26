@@ -226,11 +226,10 @@ export default {
       this.closeDialog();
     },
     getRatingLabel(rating) {
-      // Directly access translation data to avoid missing translation issues
       try {
-        const locale = this.$i18n.locale;
-        const label = this.$i18n.messages[locale]?.responseRating?.ratingLabels[rating];
-        return label || `Rating ${rating}`;
+        const key = `responseRating.ratingLabels.${rating}`;
+        const label = this.$t(key);
+        return label === key ? `Rating ${rating}` : label;
       } catch (err) {
         console.error('Error getting rating label:', err);
         return `Rating ${rating}`;

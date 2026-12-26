@@ -23,6 +23,7 @@
 
 const { mount } = require('@vue/test-utils');
 const Vuex = require('vuex');
+const { rawTm } = require('../../../helpers/realI18n');
 
 jest.mock('@/components/okf/editor/PiiOccurrences.vue', () => ({
   name: 'OkfPiiOccurrences',
@@ -220,7 +221,8 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
       global: {
         plugins: [store],
         mocks: {
-          $i18n: { locale: 'en', messages: { en: { okf: { labErrors: { dedupFailed: 'The scan failed.' } } } } }
+          $i18n: { locale: 'en' },
+          $tm: rawTm({ okf: { labErrors: { dedupFailed: 'The scan failed.' } } })
         }
       }
     });

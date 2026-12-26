@@ -41,25 +41,34 @@ function deepGet(obj, path) {
   return path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
 }
 
-/** An $i18n stand-in with vue-i18n's semantics: `t` returns the KEY when
- *  the catalogue has no message, so the callers' own fallback path runs. */
+/** A translation stand-in with vue-i18n's semantics: `t` returns the KEY when
+ *  the catalogue has no message, so the callers' own fallback path runs.
+ *  `tm` is the Composition API mode raw-message lookup (injected $tm). */
 function makeI18n(locale, catalogue) {
   return {
     locale,
-    messages: { en: enCatalogue, [locale]: catalogue },
     t: (key) => {
       const v = deepGet(catalogue, key);
       return typeof v === 'string' ? v : key;
+    },
+    tm: (key) => {
+      const v = deepGet(catalogue, key);
+      if (typeof v === 'string') return v;
+      const en = deepGet(enCatalogue, key);
+      return typeof en === 'string' ? en : {};
     }
   };
 }
 
 function mountArtifacts(locale, catalogue) {
+  const i18n = makeI18n(locale, catalogue);
   return mount(ArtifactsView, {
     global: {
       plugins: [createStore({ modules: {} })],
       mocks: {
-        $i18n: makeI18n(locale, catalogue),
+        $i18n: i18n,
+        $t: i18n.t,
+        $tm: i18n.tm,
         $route: { query: {} },
         $router: { push: jest.fn().mockResolvedValue() }
       }
@@ -73,9 +82,10 @@ function dashboardCtx(locale, catalogue) {
   const i18n = makeI18n(locale, catalogue);
   return {
     $i18n: i18n,
+    $t: i18n.t,
     currentLocale: locale,
     translate: (key, fallback, named) =>
-      AdminDashboard.methods.translate.call({ $i18n: i18n, currentLocale: locale }, key, fallback, named)
+      AdminDashboard.methods.translate.call({ $i18n: i18n, $t: i18n.t, currentLocale: locale }, key, fallback, named)
   };
 }
 

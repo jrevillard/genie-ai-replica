@@ -110,8 +110,8 @@ function buildStore() {
 /**
  * Mount the Studio tab.
  * @param {object} store  a Vuex store
- * @param {object} [options]  { i18n } — an $i18n mock; omit for the
- *   inline-fallback path (no i18n tree at all).
+ * @param {object} [options]  { mocks } — VTU mocks (e.g. realI18nMocks());
+ *   omit for the inline-fallback path (no i18n tree at all).
  */
 function mountTab(store, options = {}) {
   const global = {
@@ -124,7 +124,7 @@ function mountTab(store, options = {}) {
       DsModeSwitch: true
     }
   };
-  if (options.i18n) global.mocks = { $i18n: options.i18n };
+  if (options.mocks) global.mocks = options.mocks;
   return mount(OkfStudioTab, { global });
 }
 

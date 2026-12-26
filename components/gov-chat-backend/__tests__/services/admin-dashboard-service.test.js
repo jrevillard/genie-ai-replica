@@ -701,8 +701,8 @@ describe('AdminDashboardService', () => {
       // carry the prefix (dataprep-arango-*, vllm-*), EXACT names where they
       // do not (agent-service, retrieval-service, mock-scheduler, searxng,
       // translation and tei are bare block names — 'tei-*' matches
-      // nothing). `translation` stays because the chart still renders that
-      // service until #3144.
+      // nothing). `translation` stays because the chart carries that template
+      // on its legacyQuery rollback path until #3144.
       expect(q).toContain(' agent-service');
       expect(q).toContain(' retrieval-service');
       expect(q).toContain(' mock-scheduler');

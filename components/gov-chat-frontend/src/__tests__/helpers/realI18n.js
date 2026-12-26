@@ -30,13 +30,25 @@ function createRealEnI18n() {
 }
 
 /**
- * The `$i18n` component mock whose t() delegates to the real instance.
- * Pass an instance only to share one build.
+ * The `$i18n` component mock mirroring the injected Composition shape:
+ * locale / fallbackLocale / availableLocales are live views over the real
+ * instance, and t() delegates to it. Pass an instance only to share one build.
  */
 function realI18nMock(i18n) {
   const instance = i18n || createRealEnI18n();
   return {
-    locale: 'en',
+    get locale() {
+      return instance.global.locale.value;
+    },
+    set locale(value) {
+      instance.global.locale.value = value;
+    },
+    get fallbackLocale() {
+      return instance.global.fallbackLocale.value;
+    },
+    get availableLocales() {
+      return instance.global.availableLocales;
+    },
     t: (...args) => instance.global.t(...args)
   };
 }

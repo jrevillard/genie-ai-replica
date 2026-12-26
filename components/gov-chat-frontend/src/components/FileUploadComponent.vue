@@ -28,7 +28,7 @@ export default {
         }
         return translation;
       }
-      // Fallback if $i18n is not configured
+      // Fallback if $t is not configured
       return fallback || key;
     },
     onFileChange(e) {

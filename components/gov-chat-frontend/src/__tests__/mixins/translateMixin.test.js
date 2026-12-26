@@ -96,6 +96,7 @@ describe('translateMixin', () => {
       }
     });
     expect(harness.translate('okf.studio.title', 'OKF Studio')).toBe('OKF Studio');
+    expect(harness.translate('okf.studio.title', 'Page {current}', { current: 3 })).toBe('Page 3');
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
   });

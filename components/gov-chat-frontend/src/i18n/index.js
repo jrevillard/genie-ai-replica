@@ -1,4 +1,4 @@
-import { createI18n } from 'vue-i18n';
+import { createAppI18n } from './instance';
 import { applyLocaleWhitelist } from './whitelist';
 
 // Dynamically import all locale files from the locales folder using Webpack's require.context
@@ -25,19 +25,8 @@ const rawAvailableLocales =
   (typeof window !== 'undefined' && window.APP_CONFIG && window.APP_CONFIG.availableLocales) || '';
 applyLocaleWhitelist(messages, rawAvailableLocales);
 
-// Create i18n instance
-// Composition API mode: vue-i18n 11 deprecates the Legacy API mode
-// (legacy: true) and v12 removes it. `globalInjection: true` exposes $t,
-// $tm, $te, ... on every component and injects a `$i18n` object carrying
-// only the reactive locale fields (locale / fallbackLocale / availableLocales)
-// — there is no `$i18n.t` and no `$i18n.messages` anymore.
-const i18n = createI18n({
-  legacy: false,
-  globalInjection: true,
-  locale: 'en', // Default locale
-  fallbackLocale: 'en',
-  messages
-});
+// Create i18n instance (Composition API mode, see ./instance.js)
+const i18n = createAppI18n(messages);
 
 // Locales loaded from ./locales/, after applying the optional per-deployment
 // whitelist above. Reflects the active set for this deployment.

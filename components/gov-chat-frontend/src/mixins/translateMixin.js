@@ -64,7 +64,7 @@ export default {
         return interpolateNamed(fallback || key, named);
       } catch (e) {
         console.error(`[translateMixin] Translation error for key ${key}:`, e);
-        return fallback || key;
+        return interpolateNamed(fallback || key, named);
       }
     }
   }

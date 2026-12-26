@@ -100,4 +100,25 @@ describe('SearchableCountryDropdown', () => {
       expect(wrapper.vm.displayCode).toBe('');
     });
   });
+
+  describe('translated country catalogue', () => {
+    it('loads the country names from the raw $tm message object', () => {
+      const wrapper = mount(SearchableCountryDropdown, {
+        global: {
+          mocks: {
+            $i18n: { locale: 'fr' },
+            $t: (key) => key,
+            $te: () => false,
+            $tm: (key) => (key === 'countries' ? { FR: 'France', DE: 'Allemagne' } : {})
+          }
+        }
+      });
+
+      expect(wrapper.vm.allCountries).toEqual([
+        { code: 'DE', name: 'Allemagne' },
+        { code: 'FR', name: 'France' }
+      ]);
+      expect(wrapper.vm.getCountryNameByCode('DE')).toBe('Allemagne');
+    });
+  });
 });

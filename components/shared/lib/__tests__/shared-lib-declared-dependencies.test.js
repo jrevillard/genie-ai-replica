@@ -24,12 +24,12 @@ const acorn = require('acorn');
 const SHARED_LIB = path.resolve(__dirname, '..');
 const BARREL = path.join(SHARED_LIB, 'index.js');
 
-// Static scan of the parsed AST: `require('pkg')` and `require.resolve('pkg')`
-// calls with a string literal argument, in any expression position, are
-// dependencies. Comments, strings and regex literals are not code and never
-// match. A call whose argument is not a string literal cannot be classified
-// statically, so it is reported as dynamic and fails the discovery test instead
-// of being silently skipped.
+// Thin alias over extractModuleReferences for the pre-existing graph tests:
+// `require('pkg')`, `require.resolve('pkg')`, aliased loaders and ESM imports
+// with a string literal specifier are dependencies; comments, strings and regex
+// literals are not code and never match. A call whose argument is not a string
+// literal cannot be classified statically, so it is reported as dynamic and
+// fails the discovery test instead of being silently skipped.
 function extractRequires(source, file = '<source>') {
   const { references, dynamic } = extractModuleReferences(source, file);
   return { requires: references, dynamic };
@@ -461,9 +461,12 @@ function isTracingRelevant(specifier) {
 }
 
 const parsedModuleCache = new Map();
-function parseModuleFile(file) {
+function parseModuleFile(file, source) {
   if (!parsedModuleCache.has(file)) {
-    parsedModuleCache.set(file, extractModuleReferences(fs.readFileSync(file, 'utf8'), path.relative(REPO_ROOT, file)));
+    parsedModuleCache.set(
+      file,
+      extractModuleReferences(source ?? fs.readFileSync(file, 'utf8'), path.relative(REPO_ROOT, file))
+    );
   }
   return parsedModuleCache.get(file);
 }
@@ -487,7 +490,7 @@ function componentTracingReferences(componentDir) {
   for (const file of runtimeFiles(componentDir)) {
     const source = fs.readFileSync(file, 'utf8');
     if (!COMPONENT_SOURCE_PREFILTER.test(source)) continue;
-    const parsed = parseModuleFile(file);
+    const parsed = parseModuleFile(file, source);
     if (parsed.references.some(({ specifier }) => isTracingRelevant(specifier)) || parsed.dynamic.length > 0) {
       enqueue(file);
     }
@@ -679,7 +682,7 @@ describe('components declare the OTel packages their runtime tracing code requir
     expect(undeclared).toEqual([]);
   });
 
-  it('resolves a single version of each @opentelemetry/* package per component lockfile', () => {
+  it('resolves a single version of each @opentelemetry/* package per tracing-consumer lockfile', () => {
     const duplicates = getComponentOtelManifests()
       .filter((component) => component.required.size > 0)
       .flatMap((component) => {

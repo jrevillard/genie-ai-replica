@@ -1,37 +1,47 @@
 'use strict';
 
 /**
- * #3162 — the Studio dashboard card's META row carries the lifecycle chips
- * (redrain, drain failed, queue context) beside the stage caption; the
+ * #3162 / #3177 — the Studio dashboard card's META row carries the lifecycle
+ * chips (redrain, drain failed, queue context) beside the stage caption; the
  * chips are nowrap (ds-pill) and each board lane is a fifth of the board,
  * so in a narrow lane a chip was pushed PAST the card's content box:
  * measured at a 1024px viewport, the chip overflowed the card by 32px while
  * 1280/1440 stayed clean, and the document itself never overflowed (the
  * lanes container scrolls horizontally).
  *
- * The fix has three parts, and this gate pins all three — plus the two
- * declarations the parts DEPEND on (the row stays a flex container, and the
- * cap subtracts exactly the chip's own margin), because a change to either
- * brings the defect back while the rest of the gate stays green:
+ * The fix has three parts, and this gate pins all three — plus the
+ * declarations the parts DEPEND on, because a change to any of them brings
+ * the defect back while the rest of the gate stays green:
  *
- *   1. the META row wraps (the chip drops to its own line) — and the NAME
- *      row, which shares the `.okf-dashboard__card-row` class, does NOT
- *      (it keeps its single truncating line, so a card's height does not
- *      change for the cards the defect never touched);
- *   2. the chip is capped to the card — `max-width: calc(100% -
- *      var(--space-xs))`, the cap leaving room for the chip's own
- *      `margin-left: var(--space-xs)` so the chip's OUTER edge stays
- *      inside — so a chip whose own label is wider than the card (the queue
- *      chip is templated) can never leave it;
+ *   1. the META row wraps — ONLY when it carries a chip — so the chip drops
+ *      to its own line; the NAME row, which shares the
+ *      `.okf-dashboard__card-row` class, does NOT wrap (it keeps its single
+ *      truncating line, so a card's height does not change for the cards
+ *      the defect never touched);
+ *   2. the chip is capped to the card — `max-width: 100%` plus
+ *      `overflow: hidden` (which zeroes its automatic minimum size) — and
+ *      declares NO margin of its own: the cap is the full content box, so a
+ *      margin would push the chip's outer edge past it;
  *   3. the chip's label truncates with an ellipsis instead of a mid-glyph
  *      clip, which needs the label in its own element.
  *
+ * #3177 — every declaration is resolved over EVERY selector that can reach
+ * the element: the chip carries the DS class `ds-pill` as well as
+ * `.okf-dashboard__redrain`, the meta row carries the `--meta` modifier on
+ * top of the base row class, and `flex-flow` is a shorthand that sets
+ * `flex-wrap` (a later `flex-flow: row nowrap` takes the wrap away).
+ *
+ * The `:has()` wrap needs Chrome 105+ / Safari 15.4+ / Firefox 121+; on
+ * older engines the rule is dropped and the chip cap still keeps the chip
+ * inside the card (layout degradation, not overflow). The app already
+ * relies on `:has()` in `src/charts-apex-overrides.css`.
+ *
  * jsdom has no layout engine (no box, no overflow), so the rendered guard
  * cannot live here — the source-text pattern is what the sibling
- * `dashboard-tips.test.js` uses. Every declaration is read from ITS OWN
- * rule (a modifier class never answers for its base, a grouped selector
- * list is matched by membership), and removing any of the pinned
- * declarations turns this gate red.
+ * `dashboard-tips.test.js` uses. Every rule is matched by the element its
+ * selector SUBJECT actually addresses (a descendant token names an
+ * ancestor, not the target), and removing any of the pinned declarations
+ * turns this gate red.
  */
 
 const fs = require('fs');
@@ -90,6 +100,38 @@ function allRules() {
   return out;
 }
 
+const CHIP_TOKENS = ['.okf-dashboard__redrain', '.ds-pill'];
+const ROW_TOKENS = ['.okf-dashboard__card-row', '.okf-dashboard__card-row--meta'];
+const LABEL_TOKENS = ['.okf-dashboard__redrain-text'];
+
+/** The rightmost compound selector of each selector in a selector list —
+ *  the element the rule actually matches (a descendant token only names an
+ *  ancestor). Pseudo-class arguments are dropped first so a `:has(.x)`
+ *  does not distract the subject. */
+function subjects(rule) {
+  return rule.selector.split(',').map((selector) => {
+    const bare = selector.replace(/\([^)]*\)/g, '');
+    return (
+      bare
+        .split(/[\s>+~]+/)
+        .filter(Boolean)
+        .pop() || ''
+    );
+  });
+}
+
+/** Every rule whose SUBJECT names one of `tokens` as a whole class token
+ *  (`.ds-pill` matches `.ds-pill`, not `.ds-pill-contain`; the base row
+ *  token does not match the `--meta` modifier). */
+function targeting(tokens) {
+  return allRules().filter((r) =>
+    subjects(r).some((subject) => tokens.some((token) => new RegExp('\\' + token + '(?![\\w-])').test(subject)))
+  );
+}
+
+const declares = (rule, prop) => new RegExp('(^|[;{\\s])' + prop + '\\s*:').test(rule.body);
+const countDeclaring = (rules, prop) => rules.filter((r) => declares(r, prop)).length;
+
 describe('Studio dashboard — a card chip cannot leave the card (#3162)', () => {
   it('the meta row wraps, so a chip drops to its own line', () => {
     const meta = rule('.okf-dashboard__card-row--meta');
@@ -129,31 +171,44 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(chipRules.length).toBe(1);
   });
 
-  it('no other rule overrides the chip cap or the row display', () => {
-    // A later rule with a higher specificity (`.okf-dashboard__card-row--meta
-    // .okf-dashboard__redrain { max-width: none }`) would unc-cap the chip
-    // while the gate — which reads one rule — stayed green. The EFFECTIVE
-    // declarations are resolved over every rule that targets the chip or the
-    // row: the pinned properties are declared exactly once each.
-    const declares = (rule, prop) => new RegExp('(^|[;{\\s])' + prop + '\\s*:').test(rule.body);
-    const targets = (token) =>
-      allRules().filter((r) => r.selector.split(',').some((s) => new RegExp('\\' + token + '(?![\\w-])').test(s)));
-    const chipRules = targets('.okf-dashboard__redrain');
-    expect(chipRules.filter((r) => declares(r, 'max-width')).length).toBe(1);
-    expect(chipRules.filter((r) => declares(r, 'overflow')).length).toBe(1);
-    const rowRules = targets('.okf-dashboard__card-row');
-    expect(rowRules.filter((r) => declares(r, 'display')).length).toBe(1);
+  it('no rule reaching the chip or the row overrides the cap, overflow, or display (#3177)', () => {
+    // A rule through EITHER selector that can reach the element would
+    // override on specificity and bring back the #3162 defect: the chip
+    // also carries the DS class `.ds-pill`, and the meta row carries the
+    // `--meta` modifier on top of the base row class. The EFFECTIVE
+    // declarations are resolved over every rule targeting the element: the
+    // pinned properties are declared exactly once each.
+    const chipRules = targeting(CHIP_TOKENS);
+    expect(chipRules.length).toBeGreaterThan(0);
+    expect(countDeclaring(chipRules, 'max-width')).toBe(1);
+    expect(countDeclaring(chipRules, 'overflow')).toBe(1);
+
+    const rowRules = targeting(ROW_TOKENS);
+    expect(rowRules.length).toBeGreaterThan(0);
+    expect(countDeclaring(rowRules, 'display')).toBe(1);
+    expect(rule('.okf-dashboard__card-row')).toMatch(/display:\s*flex\s*;/);
   });
 
-  it('the chip-scoped wrap is the only flex-wrap on the meta row', () => {
+  it('the chip declares no margin of its own (#3177)', () => {
+    // The cap is 100% of the row: any chip margin pushes its outer edge
+    // past the card's content box (the pre-wrap margin-left was removed
+    // for exactly that).
+    const chipRules = targeting(CHIP_TOKENS);
+    expect(chipRules.length).toBeGreaterThan(0);
+    const withMargin = chipRules.filter((r) => /(^|[;{\s])margin(?:-[a-z-]+)?\s*:/.test(r.body));
+    expect(withMargin.map((r) => r.selector)).toEqual([]);
+  });
+
+  it('the chip-scoped wrap is the only flex-wrap/flex-flow on the meta row (#3177)', () => {
     // A LATER rule with the same selector and `flex-wrap: nowrap` (later
-    // source wins) would take the wrap away again while the gate stayed
-    // green — the rule that wraps must be the only one that declares it.
-    const declares = (rule, prop) => new RegExp('(^|[;{\\s])' + prop + '\\s*:').test(rule.body);
-    const metaRules = allRules().filter((r) =>
-      r.selector.split(',').some((s) => /\.okf-dashboard__card-row--meta(?![\w-])/.test(s))
-    );
-    expect(metaRules.filter((r) => declares(r, 'flex-wrap')).length).toBe(1);
+    // source wins) — or its shorthand `flex-flow: row nowrap` — would take
+    // the wrap away again while the gate stayed green: the rule that wraps
+    // must be the only one that declares either property.
+    const metaRules = targeting(['.okf-dashboard__card-row--meta']);
+    const flexRules = metaRules.filter((r) => declares(r, 'flex-wrap') || declares(r, 'flex-flow'));
+    expect(flexRules.length).toBe(1);
+    expect(flexRules[0].body).toMatch(/flex-wrap:\s*wrap\s*;/);
+    expect(flexRules[0].selector).toMatch(/\.okf-dashboard__card-row--meta:has\(\.okf-dashboard__redrain\)/);
   });
 
   it('the chip label truncates with an ellipsis instead of a mid-glyph clip', () => {
@@ -166,11 +221,23 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(label).toMatch(/white-space:\s*nowrap\s*;/);
   });
 
-  it('every chip carries the capped class AND its label element', () => {
+  it('the label rule is the only rule declaring its truncation (#3177)', () => {
+    // A later `.okf-dashboard__redrain-text { text-overflow: clip;
+    // white-space: normal; }` would restore the mid-glyph clip while
+    // `rule()` — which reads the first matching rule — stayed green.
+    const labelRules = targeting(LABEL_TOKENS);
+    expect(labelRules.length).toBeGreaterThan(0);
+    expect(countDeclaring(labelRules, 'overflow')).toBe(1);
+    expect(countDeclaring(labelRules, 'text-overflow')).toBe(1);
+    expect(countDeclaring(labelRules, 'white-space')).toBe(1);
+  });
+
+  it('every chip carries the capped class, its label element and a title (#3177)', () => {
     // A chip that loses the cap class, or whose label falls out of it, is
     // the defect returning. The chips are matched as chips (not as
     // "elements that still carry the class") — a chip that dropped the
-    // class would otherwise slip past this very check.
+    // class would otherwise slip past this very check. The title reveals
+    // the full label when the ellipsis truncates it (long in fr/de/th).
     const chips = [];
     const openTag = /<DsPill\b[^>]*>/g;
     let m;
@@ -187,6 +254,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     for (const chip of chips) {
       expect(chip).toMatch(/class="okf-dashboard__redrain"/);
       expect(chip).toMatch(/okf-dashboard__redrain-text/);
+      expect(chip).toMatch(/:title=/);
     }
   });
 

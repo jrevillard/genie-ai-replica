@@ -110,13 +110,23 @@
                    is running shows this chip INSTEAD of any Building/Import
                    presentation. Covers the serving re-drain AND the
                    between-state after a re-ingest click. -->
-              <DsPill v-if="isRedraining(r)" variant="info" class="okf-dashboard__redrain">
+              <DsPill
+                v-if="isRedraining(r)"
+                variant="info"
+                class="okf-dashboard__redrain"
+                :title="translate('okf.dashboard.stage.redraining', 'Re-draining…')"
+              >
                 <span class="okf-dashboard__redrain-text">{{
                   translate('okf.dashboard.stage.redraining', 'Re-draining…')
                 }}</span>
               </DsPill>
               <!-- P0-UI: an honest FAILED drain (65's honest row-failures). -->
-              <DsPill v-if="isDrainFailed(r)" variant="danger" class="okf-dashboard__redrain">
+              <DsPill
+                v-if="isDrainFailed(r)"
+                variant="danger"
+                class="okf-dashboard__redrain"
+                :title="translate('okf.dashboard.stage.drainFailed', 'Ingest failed')"
+              >
                 <span class="okf-dashboard__redrain-text">{{
                   translate('okf.dashboard.stage.drainFailed', 'Ingest failed')
                 }}</span>
@@ -1349,7 +1359,11 @@ export default {
    pushed past the card's content box. A chip-LESS row is left alone: the
    card's height must not change for the cards the defect never touched.
    The name row shares the row class and never wraps (its single truncating
-   line is the card). */
+   line is the card).
+   :has() needs Chrome 105+ / Safari 15.4+ / Firefox 121+; older engines
+   drop this rule and the chip cap still keeps the chip inside the card
+   (layout degradation, not overflow). The app already relies on :has() in
+   src/charts-apex-overrides.css. */
 .okf-dashboard__card-row--meta:has(.okf-dashboard__redrain) {
   flex-wrap: wrap;
 }

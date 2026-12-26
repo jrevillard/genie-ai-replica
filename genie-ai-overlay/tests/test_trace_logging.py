@@ -224,9 +224,11 @@ class TestSilenceUvicornAccessLog:
             return
         monkeypatch.setattr(uvicorn.config, "LOGGING_CONFIG", copy.deepcopy(uvicorn.config.LOGGING_CONFIG))
         access_logger = logging.getLogger("uvicorn.access")
-        monkeypatch.setattr(access_logger, "level", access_logger.level)
-        access_logger.setLevel(logging.INFO)
-        yield
+        saved_level = access_logger.level
+        try:
+            yield
+        finally:
+            access_logger.setLevel(saved_level)
 
     def test_empties_uvicorn_access_handlers(self):
         """After call, uvicorn.access logger has no handlers (uvicorn silenced)."""
@@ -241,6 +243,7 @@ class TestSilenceUvicornAccessLog:
             "level": "INFO",
             "propagate": True,
         }
+        logging.getLogger("uvicorn.access").setLevel(logging.INFO)
 
         tracing.silence_uvicorn_access_log()
 

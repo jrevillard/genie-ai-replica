@@ -73,6 +73,8 @@ const FILE_OWNED_KNOBS = [
   'RERANKER_BACKEND',
   'RERANKER_VLLM_ENDPOINT',
   'EMBEDDING_VLLM_ENDPOINT',
+  'EMBEDDING_SERVICE_URL',
+  'RERANKER_SERVICE_URL',
   'NVIDIA_VISIBLE_DEVICES',
   'VLLM_IMAGE',
   'VLLM_TOOL_CALL_PARSER',
@@ -584,7 +586,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     });
 
     test('the service endpoints name services that exist in the render', () => {
-      // The endpoints address the pooling/TEI services by compose name. A
+      // The endpoints address the pooling services by compose name. A
       // renamed service leaves the consumer pointing at a name that
       // resolves to nothing - the container resolves at request time and
       // fails every call, long after the render succeeded.
@@ -594,12 +596,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
           .replace(/^https?:\/\//, '')
           .split(':')[0];
       expect(hosts(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT)).toBe('vllm-embedding');
-      const retrieval = services['retrieval-service'].environment;
-      expect(hosts(retrieval.TEI_EMBEDDING_ENDPOINT)).toBe('tei');
-      expect(hosts(retrieval.TEI_RERANKING_ENDPOINT)).toBe('tei_reranker');
-      expect(Object.keys(services)).toEqual(
-        expect.arrayContaining(['vllm-reranker', 'vllm-embedding', 'tei', 'tei_reranker', 'retrieval-service'])
-      );
+      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-reranker', 'vllm-embedding']));
     });
 
     test('the split-URL OIDC passthroughs carry the env values', () => {

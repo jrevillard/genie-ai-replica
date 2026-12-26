@@ -6,11 +6,11 @@
 // The Lab's ONE loader (components/okf-server/src/domain/route-knobs.js)
 // mirrors the retriever's authority (genie-ai-overlay/retriever/config.py),
 // and the deployment must DELIVER the knobs to the okf-server container on
-// Compose (the compose retriever service was retired by #3142; the chart
-// still renders the legacy retriever template until #3144) and to both
-// containers on the chart. Each of those facts can drift silently, and the
-// drift shows up as a Lab that disagrees with production while both report
-// green.
+// Compose (the compose retriever service was retired by #3142) and to both
+// containers on the chart (its legacy retriever template rides the
+// legacyQuery rollback path until #3144). Each of those facts can drift
+// silently, and the drift shows up as a Lab that disagrees with production
+// while both report green.
 //
 // The gate asserts the real repository agrees, and — because a pin that
 // never fails is worse than no pin — it proves the check CATCHES each

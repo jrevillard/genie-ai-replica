@@ -9,7 +9,7 @@
 // silently:
 //
 //   components/okf-server/src/domain/route-knobs.js      the Lab's ONE loader (leaf wave L12 moved it out of services/)
-//   genie-ai-overlay/retriever/config.py                 the authority mirrored by the Lab and the chart retriever template (still rendered until chart wave #3144)
+//   genie-ai-overlay/retriever/config.py                 the authority mirrored by the Lab and the chart retriever template (chart rollback path until #3144)
 //   docker-compose.yaml                                  the DELIVERY to okf-server (the compose retriever service was retired by #3142)
 //   charts/genieai-umbrella/.../{okf-server,retriever}.yaml + values.yaml
 //
@@ -298,10 +298,11 @@ function validateRouteKnobParity(root) {
 
   // 3. DELIVERY (Compose): the knobs must reach the okf-server container,
   //    which replays the gate. The compose retriever service was retired by
-  //    #3142 (the chart still renders its template until #3144, and step 4
-  //    keeps that template and values.yaml in step with the authority). The
-  //    okf-server compose default must match the authority: a row that
-  //    drifts leaves the Lab and the container on different thresholds.
+  //    #3142 (the chart carries the legacy retriever template for its
+  //    legacyQuery rollback path until #3144, and step 4 keeps that template
+  //    and values.yaml in step with the authority). The okf-server compose
+  //    default must match the authority: a row that drifts leaves the Lab
+  //    and the container on different thresholds.
   const composeContent = read(root, COMPOSE_FILE);
   const contracts = parseComposeServiceContracts(path.join(root, COMPOSE_FILE));
   const okfEnv = contracts.find((c) => c.service === OKF_SERVER_COMPOSE_SERVICE)?.envVars || [];
@@ -310,7 +311,7 @@ function validateRouteKnobParity(root) {
     const authority = pythonKnobs.get(knob);
     if (!okfEnv.includes(jsEnvName)) {
       errors.push(
-        `${jsEnvName} does not reach the ${OKF_SERVER_COMPOSE_SERVICE} container — the Lab would score under the code defaults while the retriever uses the deployment's`
+        `${jsEnvName} does not reach the ${OKF_SERVER_COMPOSE_SERVICE} container — the Lab would score under the code defaults while the chart's legacy retriever (when enabled) uses the deployment's`
       );
     }
     const okfDefault = okfComposeKnobs.get(jsEnvName);

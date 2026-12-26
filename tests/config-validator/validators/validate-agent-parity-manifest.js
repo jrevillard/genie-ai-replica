@@ -16,8 +16,8 @@
 //       because the agent must not appear to honor it). The retriever
 //       lane is ratcheted too: every non-waived row whose consumers
 //       include "retriever" must also reach the compose
-//       retriever-arango-service block (#2429), so the forwarding
-//       cannot be dropped from both surfaces silently.
+//       retrieval-service block (#2429), so the forwarding cannot be
+//       dropped from both surfaces silently.
 //   (b) agent-code defaults — every default the swept surfaces
 //       parse (retrieval_service/config.py,
 //       retrieval_service/adapters/tei/query_instruction.py,

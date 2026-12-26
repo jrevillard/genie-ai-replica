@@ -31,45 +31,8 @@ const BARREL = path.join(SHARED_LIB, 'index.js');
 // statically, so it is reported as dynamic and fails the discovery test instead
 // of being silently skipped.
 function extractRequires(source, file = '<source>') {
-  let ast;
-  try {
-    ast = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script', locations: true });
-  } catch (error) {
-    throw new Error(`${file}: cannot parse for dependency scan: ${error.message}`, { cause: error });
-  }
-  const requires = [];
-  const dynamic = [];
-  const visit = (node) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      node.forEach(visit);
-      return;
-    }
-    if (node.type === 'CallExpression') {
-      const { callee } = node;
-      const isRequire = callee.type === 'Identifier' && callee.name === 'require';
-      const isRequireResolve =
-        callee.type === 'MemberExpression' &&
-        callee.object.type === 'Identifier' &&
-        callee.object.name === 'require' &&
-        callee.property.type === 'Identifier' &&
-        callee.property.name === 'resolve';
-      if (isRequire || isRequireResolve) {
-        const argument = node.arguments[0];
-        if (argument && argument.type === 'Literal' && typeof argument.value === 'string') {
-          requires.push({ specifier: argument.value, line: node.loc.start.line });
-        } else {
-          dynamic.push(node.loc.start.line);
-        }
-      }
-    }
-    for (const [key, value] of Object.entries(node)) {
-      if (key === 'loc' || key === 'start' || key === 'end') continue;
-      if (value && typeof value === 'object') visit(value);
-    }
-  };
-  visit(ast);
-  return { requires, dynamic };
+  const { references, dynamic } = extractModuleReferences(source, file);
+  return { requires: references, dynamic };
 }
 
 function packageName(specifier) {
@@ -125,6 +88,23 @@ function scanGraph(roots) {
   return { files, packages, unresolved, dynamic };
 }
 
+function walkJsFiles(root, { skipDirs, extensions, exclude = [] }) {
+  const excluded = new Set(exclude);
+  const out = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!skipDirs.has(entry.name)) walk(full);
+      } else if (extensions.has(path.extname(entry.name)) && !excluded.has(full)) {
+        out.push(full);
+      }
+    }
+  };
+  walk(root);
+  return out;
+}
+
 // Every runtime module shared/lib ships. The barrel's graph covers what
 // `require('../shared-lib')` reaches; components also deep-import modules by
 // path (e.g. okf-server/src/host/main.js -> shared-lib/tracing), so the scan
@@ -132,21 +112,11 @@ function scanGraph(roots) {
 // are not runtime modules. Discovered from disk so a new module requiring a
 // package is covered without editing this test.
 function shippedRuntimeFiles() {
-  const skippedDirs = new Set(['node_modules', '__tests__', 'tests', 'coverage', 'dist', 'reports', '.git']);
-  const eslintConfig = path.join(SHARED_LIB, 'eslint.config.js');
-  const out = [];
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!skippedDirs.has(entry.name)) walk(full);
-      } else if (entry.name.endsWith('.js') && full !== eslintConfig) {
-        out.push(full);
-      }
-    }
-  };
-  walk(SHARED_LIB);
-  return out.sort();
+  return walkJsFiles(SHARED_LIB, {
+    skipDirs: new Set(['node_modules', '__tests__', 'tests', 'coverage', 'dist', 'reports', '.git']),
+    extensions: new Set(['.js']),
+    exclude: [path.join(SHARED_LIB, 'eslint.config.js')]
+  }).sort();
 }
 
 const barrelGraph = scanGraph([BARREL]);
@@ -334,19 +304,7 @@ function sharedLibTarget(specifier) {
 }
 
 function runtimeFiles(dir) {
-  const out = [];
-  const walk = (current) => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        if (!NON_RUNTIME_DIRS.has(entry.name)) walk(full);
-      } else if (RUNTIME_EXTENSIONS.has(path.extname(entry.name))) {
-        out.push(full);
-      }
-    }
-  };
-  walk(dir);
-  return out;
+  return walkJsFiles(dir, { skipDirs: NON_RUNTIME_DIRS, extensions: RUNTIME_EXTENSIONS });
 }
 
 // Like extractRequires, but also accepts ESM sources and collects import/re-export
@@ -502,6 +460,14 @@ function isTracingRelevant(specifier) {
   return specifier.startsWith('@opentelemetry/') || sharedLibTarget(specifier) !== null;
 }
 
+const parsedModuleCache = new Map();
+function parseModuleFile(file) {
+  if (!parsedModuleCache.has(file)) {
+    parsedModuleCache.set(file, extractModuleReferences(fs.readFileSync(file, 'utf8'), path.relative(REPO_ROOT, file)));
+  }
+  return parsedModuleCache.get(file);
+}
+
 function componentTracingReferences(componentDir) {
   const visited = new Set();
   const queue = [];
@@ -509,12 +475,11 @@ function componentTracingReferences(componentDir) {
   const dynamic = new Set();
   const unresolved = new Set();
 
-  const enqueue = (file, parsed) => {
+  const enqueue = (file) => {
     if (visited.has(file)) return;
     visited.add(file);
     const relativeFile = path.relative(REPO_ROOT, file);
-    const { references, dynamic: dynamicLines } =
-      parsed || extractModuleReferences(fs.readFileSync(file, 'utf8'), relativeFile);
+    const { references, dynamic: dynamicLines } = parseModuleFile(file);
     for (const line of dynamicLines) dynamic.add(`${relativeFile}:${line}`);
     queue.push({ file, references });
   };
@@ -522,9 +487,9 @@ function componentTracingReferences(componentDir) {
   for (const file of runtimeFiles(componentDir)) {
     const source = fs.readFileSync(file, 'utf8');
     if (!COMPONENT_SOURCE_PREFILTER.test(source)) continue;
-    const parsed = extractModuleReferences(source, path.relative(REPO_ROOT, file));
+    const parsed = parseModuleFile(file);
     if (parsed.references.some(({ specifier }) => isTracingRelevant(specifier)) || parsed.dynamic.length > 0) {
-      enqueue(file, parsed);
+      enqueue(file);
     }
   }
 
@@ -545,7 +510,7 @@ function componentTracingReferences(componentDir) {
         }
         continue;
       }
-      if (RUNTIME_EXTENSIONS.has(path.extname(resolved)) && !visited.has(resolved)) {
+      if (RUNTIME_EXTENSIONS.has(path.extname(resolved))) {
         enqueue(resolved);
       }
     }
@@ -554,19 +519,23 @@ function componentTracingReferences(componentDir) {
   return { packages, dynamic: [...dynamic].sort(), unresolved: [...unresolved].sort() };
 }
 
-const componentOtelManifests = fs
-  .readdirSync(COMPONENTS_DIR, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => path.join(COMPONENTS_DIR, entry.name))
-  .filter((dir) => fs.existsSync(path.join(dir, 'package.json')))
-  .map((dir) => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    const { packages, dynamic, unresolved } = componentTracingReferences(dir);
-    const declared = new Set(Object.keys(pkg.dependencies || {}));
-    const expected = [...packages.keys()].sort();
-    const missing = expected.filter((name) => !declared.has(name));
-    return { dir, name: pkg.name, required: packages, expected, missing, dynamic, unresolved };
-  });
+let componentOtelManifestsCache = null;
+function getComponentOtelManifests() {
+  if (componentOtelManifestsCache) return componentOtelManifestsCache;
+  componentOtelManifestsCache = fs
+    .readdirSync(COMPONENTS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(COMPONENTS_DIR, entry.name))
+    .filter((dir) => fs.existsSync(path.join(dir, 'package.json')))
+    .map((dir) => {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      const { packages, dynamic, unresolved } = componentTracingReferences(dir);
+      const declared = new Set(Object.keys(pkg.dependencies || {}));
+      const missing = [...packages.keys()].sort().filter((name) => !declared.has(name));
+      return { dir, name: pkg.name, required: packages, missing, dynamic, unresolved };
+    });
+  return componentOtelManifestsCache;
+}
 
 function readComponentLockfile(component) {
   const lockPath = path.join(component.dir, 'package-lock.json');
@@ -578,6 +547,15 @@ function readComponentLockfile(component) {
     throw new Error(`${component.name}: expected a lockfile v3 with a packages map (got v${lock.lockfileVersion})`);
   }
   return lock;
+}
+
+function withTempDir(prefix, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    return fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe('components declare the OTel packages their runtime tracing code requires', () => {
@@ -651,42 +629,39 @@ describe('components declare the OTel packages their runtime tracing code requir
   });
 
   it('componentTracingReferences includes prefilter-matched files with a dynamic loader', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genie-otel-guard-'));
-    try {
+    withTempDir('genie-otel-guard-', (dir) => {
       const file = path.join(dir, 'dynamic-only.js');
       fs.writeFileSync(file, "const name = '@opentelemetry/sdk-node';\nrequire(name);\n");
       const result = componentTracingReferences(dir);
       expect(result.packages.size).toBe(0);
       expect(result.dynamic).toEqual([`${path.relative(REPO_ROOT, file)}:2`]);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it('discovers the tracing consumers and their OTel requirements', () => {
     // A silently empty scan would pass the contract test below.
-    const okf = componentOtelManifests.find((component) => path.basename(component.dir) === 'okf-server');
+    const manifests = getComponentOtelManifests();
+    const okf = manifests.find((component) => path.basename(component.dir) === 'okf-server');
     expect(okf).toBeDefined();
-    expect(okf.expected).toEqual(expect.arrayContaining(requiredOtelByTracing));
+    expect([...okf.required.keys()].sort()).toEqual(expect.arrayContaining(requiredOtelByTracing));
     const okfSdkTraceBase = okf.required.get('@opentelemetry/sdk-trace-base') || [];
     expect(okfSdkTraceBase.length).toBeGreaterThan(0);
     expect(okfSdkTraceBase.every((where) => where.startsWith('components/shared/lib/tracing.js:'))).toBe(true);
 
-    const backend = componentOtelManifests.find((component) => path.basename(component.dir) === 'gov-chat-backend');
+    const backend = manifests.find((component) => path.basename(component.dir) === 'gov-chat-backend');
     expect(backend).toBeDefined();
-    expect(backend.expected).toContain('@opentelemetry/exporter-metrics-otlp-http');
-    expect(backend.expected).toContain('@opentelemetry/sdk-trace-base');
-    expect(backend.expected).toContain('@opentelemetry/core');
-    expect(backend.expected).toContain('@opentelemetry/api');
+    expect([...backend.required.keys()]).toContain('@opentelemetry/exporter-metrics-otlp-http');
+    expect([...backend.required.keys()]).toContain('@opentelemetry/sdk-trace-base');
+    expect([...backend.required.keys()]).toContain('@opentelemetry/core');
+    expect([...backend.required.keys()]).toContain('@opentelemetry/api');
   });
 
   it('finds no dynamic or unexpectedly unresolved local require in the scanned graphs', () => {
-    const dynamic = componentOtelManifests.flatMap((component) =>
-      component.dynamic.map((where) => `${component.name}:${where}`)
-    );
+    const manifests = getComponentOtelManifests();
+    const dynamic = manifests.flatMap((component) => component.dynamic.map((where) => `${component.name}:${where}`));
     expect(dynamic).toEqual([]);
 
-    const unresolved = componentOtelManifests.flatMap((component) =>
+    const unresolved = manifests.flatMap((component) =>
       component.unresolved.map((where) => `${component.name}:${where}`)
     );
     // Known pre-existing dead shim: okf-server's producer service still requires
@@ -698,49 +673,45 @@ describe('components declare the OTel packages their runtime tracing code requir
   });
 
   it('declares every required @opentelemetry/* package in dependencies', () => {
-    const undeclared = componentOtelManifests
+    const undeclared = getComponentOtelManifests()
       .filter((component) => component.missing.length > 0)
       .map((component) => ({ component: component.name, missing: component.missing }));
     expect(undeclared).toEqual([]);
   });
 
   it('resolves a single version of each @opentelemetry/* package per component lockfile', () => {
-    const duplicates = componentOtelManifests.flatMap((component) => {
-      const { packages } = readComponentLockfile(component);
-      const versions = new Map();
-      for (const [key, entry] of Object.entries(packages)) {
-        const match = key.match(/(?:^|\/)node_modules\/(@opentelemetry\/[^/]+)$/);
-        if (!match) continue;
-        if (!versions.has(match[1])) versions.set(match[1], new Set());
-        versions.get(match[1]).add(entry.version);
-      }
-      return [...versions.entries()]
-        .filter(([, resolved]) => resolved.size > 1)
-        .map(([name, resolved]) => ({ component: component.name, package: name, versions: [...resolved].sort() }));
-    });
+    const duplicates = getComponentOtelManifests()
+      .filter((component) => component.required.size > 0)
+      .flatMap((component) => {
+        const { packages } = readComponentLockfile(component);
+        const versions = new Map();
+        for (const [key, entry] of Object.entries(packages)) {
+          const match = key.match(/(?:^|\/)node_modules\/(@opentelemetry\/[^/]+)$/);
+          if (!match) continue;
+          if (!versions.has(match[1])) versions.set(match[1], new Set());
+          versions.get(match[1]).add(entry.version);
+        }
+        return [...versions.entries()]
+          .filter(([, resolved]) => resolved.size > 1)
+          .map(([name, resolved]) => ({ component: component.name, package: name, versions: [...resolved].sort() }));
+      });
     expect(duplicates).toEqual([]);
   });
 
   it('the lockfile guard fails on a component without package-lock.json', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genie-otel-lock-'));
-    try {
+    withTempDir('genie-otel-lock-', (dir) => {
       expect(() => readComponentLockfile({ name: 'temp-component', dir })).toThrow(
         'temp-component: missing package-lock.json'
       );
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it('the lockfile guard fails on an unsupported lockfile version', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genie-otel-lock-'));
-    try {
+    withTempDir('genie-otel-lock-', (dir) => {
       fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 2, packages: {} }));
       expect(() => readComponentLockfile({ name: 'temp-component', dir })).toThrow(
         'temp-component: expected a lockfile v3 with a packages map (got v2)'
       );
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });

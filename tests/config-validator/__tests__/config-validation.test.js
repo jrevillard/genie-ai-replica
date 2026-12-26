@@ -908,10 +908,11 @@ describe('Configuration Validation Suite', () => {
     test('the proxy buffers are piped in the kong compose block with nginx-default fallbacks', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
       const kongHeader = /^ {2}kong:$/m.exec(full);
-      const nginxHeader = /^ {2}nginx:$/m.exec(full);
       expect(kongHeader).not.toBeNull();
-      expect(nginxHeader).not.toBeNull();
-      const kongBlock = full.slice(kongHeader.index, nginxHeader.index);
+      const afterKong = full.slice(kongHeader.index + kongHeader[0].length);
+      const nextHeader = /^ {2}[A-Za-z0-9_.-]+:$/m.exec(afterKong);
+      expect(nextHeader).not.toBeNull();
+      const kongBlock = full.slice(kongHeader.index, kongHeader.index + kongHeader[0].length + nextHeader.index);
       for (const [name, fallback] of Object.entries(PROXY_COMPOSE_FALLBACKS)) {
         expect(kongBlock).toContain(`- ${name}=\${${name}:-${fallback}}`);
       }

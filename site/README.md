@@ -45,7 +45,12 @@ It fails on:
 - a section that declares a `slug:` — a section slug makes the published URL
   family depend on the Hugo version, and CI builds from a floating Hugo image;
 - a site configuration the checker cannot model (`permalinks`, `uglyURLs`, a
-  non-default anchor style, more than one language).
+  non-default anchor style, more than one language);
+- a source path in prose that does not exist in the repository tree —
+  `components/gov-chat-backend/...`, `components/shared/lib/...` or a
+  backend-relative `src/{host,domain,adapters,ports}/...` — or a line pin past
+  the end of the file. The checker resolves paths against the repo root;
+  `--repo-root <dir>` overrides it (used by the tests with their fixture tree).
 
 Hugo rewrites a Markdown link that points at a content path, but never
 rewrites a raw-HTML `href` — that is why both forms are checked.

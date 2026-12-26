@@ -63,7 +63,11 @@ shortcode that points at nothing, on a section that declares a `slug:` — a
 section slug makes the published URL family depend on the Hugo version, and
 CI builds from a floating Hugo image — and on a site configuration the
 checker cannot model (`permalinks`, `uglyURLs`, a non-default anchor style,
-more than one language).
+more than one language), and on a source path in prose that does not exist in
+the repository tree (`components/gov-chat-backend/...`,
+`components/shared/lib/...`, backend-relative `src/{host,domain,adapters,ports}/...`)
+or on a line pin past the end of the file. `--repo-root <dir>` overrides the
+repository root the source-path check resolves against (used by the tests).
 
 ```bash
 cd site

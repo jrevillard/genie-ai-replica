@@ -869,8 +869,10 @@ third vLLM instance; the TEI-shaped `/embed/` route stays on the CPU TEI,
 because retrieval-service's TEI embedding adapter and the okf-server's
 frontmatter service speak that shape and vLLM serves no TEI `/embed`
 route). The
-deploy plays pass `--profile rocm-models` (there is no COMPOSE_PROFILES
-shortcut — it is a CLI-level variable). The TEI batch
+deploy plays pass `--profile rocm-models` when `rocm_pooling` is true
+(the default; there is no COMPOSE_PROFILES shortcut — it is a CLI-level
+variable). With `rocm_pooling: false` the template omits `vllm-embedding`
+and the proxy keeps `/v1/embeddings` on TEI. The TEI batch
 caps (`tei_embedding_max_batch_tokens`, `tei_reranking_max_batch_tokens`,
 `tei_reranking_max_concurrent_requests`) are mirrored in
 `vars/rocm_gpu_nodes.yml` — CPU TEI inflates candle buffers at the
@@ -883,14 +885,15 @@ sections in `templates/env.j2`):
 
 | Flag | Where | Renders | Notes |
 |------|-------|---------|-------|
-| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml` | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `MODEL_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, and the embedding trio (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT` + `RAGAS_EMBED_BASE_URL`). Also **suppresses Section 20** (`model_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
-| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`) | **Section 18** — remote endpoint overrides plus the same embedding trio (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
+| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml` | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `MODEL_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, and the embedding trio (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT` + `RAGAS_EMBED_BASE_URL` when `rocm_pooling` is true; the vLLM pair is omitted when false). Also **suppresses Section 20** (`model_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
+| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`, and `rocm_pooling` when disabling pooling) | **Section 18** — remote endpoint overrides plus the same embedding trio conditional (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
 The embedding trio moves dataprep's corpus embedding onto the node's GPU
 pool (`EMBEDDING_VLLM_ENDPOINT`); retrieval-service's query embedding and
 reranking stay on the node's TEI endpoints (`EMBEDDING_SERVICE_URL` /
 `RERANKER_SERVICE_URL`, TEI shape). Unset = the NVIDIA path,
 byte-identical: the node keeps the CPU TEI and dataprep keeps the TEI
-embedding microservice.
+embedding endpoint. With `rocm_pooling: false`, the embedding rows are
+omitted and dataprep also stays on the TEI `/embed/` route.
 
 Section 19 (`node_tls_reject_unauthorized`) and Section 21
 (`keycloak_ssl_skip_verify`) behave as documented in the self-signed

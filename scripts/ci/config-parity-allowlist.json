@@ -65,7 +65,6 @@
         }
       },
       "composeOnly": {
-        "MODEL_SSL_SKIP_VERIFY": "Compose renamed this knob to MODEL_SSL_SKIP_VERIFY (#3142) while the chart still renders OPEA_SSL_SKIP_VERIFY until the chart wave (#3144): the chart does not name the new variable yet, and its old-name value carries the same TLS decision",
         "CHAT_STREAMING_ENABLED": "Compose forwards the renamed SSE switch (#3142); the chart backend template does not carry the row yet (chart wave #3144) and the code default is streaming enabled"
       }
     },

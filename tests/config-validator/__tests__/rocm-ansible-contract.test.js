@@ -223,19 +223,23 @@ describe('ROCm ansible contract', () => {
       // vllm-llm, vllm-translation, and the pooling-service block.
       expect(rocmBlocks).toBeGreaterThanOrEqual(3);
 
-      // Each pooling service name must sit after a rocm vendor marker:
-      // scan back to the most recent Jinja conditional and require it to
-      // gate on gpu_vendor.
-      const nearestIfAbove = (idx) => {
-        const open = tpl.lastIndexOf('{% if', idx);
-        return open === -1 ? '' : tpl.slice(open, open + 120);
-      };
+      // Each pooling service must sit inside the ROCm vendor branch AND the
+      // rocm_pooling toggle: the nearest conditional gates pooling, and the
+      // vendor conditional opens before it.
+      const vendorGate = "{% if gpu_vendor is defined and gpu_vendor == 'rocm' %}";
       for (const service of ['vllm-embedding:']) {
         const idx = tpl.indexOf(service);
         expect(idx).toBeGreaterThan(-1);
-        expect({ service, gate: nearestIfAbove(idx) }).toEqual({
+        const nearestIdx = tpl.lastIndexOf('{% if', idx);
+        const nearest = nearestIdx === -1 ? '' : tpl.slice(nearestIdx, nearestIdx + 120);
+        expect({ service, gate: nearest }).toEqual({
           service,
-          gate: expect.stringMatching(/gpu_vendor/)
+          gate: expect.stringMatching(/rocm_pooling/)
+        });
+        const vendorIdx = tpl.lastIndexOf(vendorGate, idx);
+        expect({ service, vendorBefore: vendorIdx >= 0 && vendorIdx < nearestIdx }).toEqual({
+          service,
+          vendorBefore: true
         });
       }
     });

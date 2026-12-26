@@ -263,7 +263,7 @@ If the backend logs show
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Backend log: `Error: unable to verify the first certificate` on every JWKS fetch | `NODE_TLS_REJECT_UNAUTHORIZED` not reaching the backend container | `docker compose exec backend env \| grep NODE_TLS` — if missing, set it in `.env` and `docker compose up -d backend` |
-| Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to GPU node | `MODEL_SSL_SKIP_VERIFY` not set, GPU node uses self-signed | Add `MODEL_SSL_SKIP_VERIFY=1` to `.env`, redeploy (`docker compose up -d backend agent-service retrieval-service dataprep-arango-service`) |
+| Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to GPU node | `MODEL_SSL_SKIP_VERIFY` not set, GPU node uses self-signed | Add `MODEL_SSL_SKIP_VERIFY=1` to `.env`, redeploy (`docker compose up -d agent-service retrieval-service dataprep-arango-service`) |
 | Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to Keycloak specifically | `KEYCLOAK_SSL_SKIP_VERIFY` not set | Add `KEYCLOAK_SSL_SKIP_VERIFY=1` to `.env`, redeploy dataprep-arango-service only |
 | `curl: (60) SSL certificate problem: unable to get local issuer certificate` from host shell | `CURL_CA_BUNDLE` not pointed at the dev cert | Set `CURL_CA_BUNDLE=./secrets/dev-nginx.crt` (or pass `-k` for one-off) |
 | Bypass variable set in `.env` but service still validates | Compose template overrode it; check `${NODE_TLS_REJECT_UNAUTHORIZED:-1}` (default `1`) at `docker-compose.yaml:542` | Confirm `.env` line has no surrounding quotes; redeploy |

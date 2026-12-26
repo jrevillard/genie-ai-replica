@@ -1013,8 +1013,6 @@ services:
       # nothing to spend (the answer silently stays English).
       - AGENT_TRANSLATION_MAX_TOKENS=${AGENT_TRANSLATION_MAX_TOKENS:-40000}
       - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-34}
-      # Model runtime TLS verification skip for remote GPU node (SSL bypass)
-      - MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}
       # GPU node API key for Authorization: Bearer (translation, vLLM calls)
       - VLLM_API_KEY=${VLLM_API_KEY:-}
       # Email configuration (same fallback form as the Keycloak services

@@ -78,14 +78,19 @@ server {
     # Embedding — upstream selectable per deployment.
     # The OpenAI-shaped route: NVIDIA keeps tei-embedding:80 (TEI serves
     # /v1/embeddings too — same default, NVIDIA renders unchanged). The ROCm
-    # GPU node flips it to vllm-embedding:8000 via gpu_embedding_upstream:
-    # the TEI ROCm image cannot run on gfx1151, so the node's embedder is a
-    # third vLLM instance (the gpu_vendor == 'rocm' branch of
-    # docker-compose.gpu.yaml.j2 renders it), and the app stack's consumers
-    # (dataprep's corpus embed, the RAGAS embedder)
-    # post the OpenAI shape to {base}/v1/embeddings.
+    # GPU node flips it to vllm-embedding:8000 via gpu_embedding_upstream
+    # while rocm_pooling is enabled: the TEI ROCm image cannot run on gfx1151,
+    # so the node's embedder is a third vLLM instance (the gpu_vendor ==
+    # 'rocm' branch of docker-compose.gpu.yaml.j2 renders it). With
+    # rocm_pooling=false the pooling service is absent and this route stays
+    # on the CPU TEI embedder. The app stack's consumers (dataprep's corpus
+    # embed, the RAGAS embedder) post the OpenAI shape to {base}/v1/embeddings.
     location /v1/embeddings {
+{% if rocm_pooling is defined and not rocm_pooling %}
+        proxy_pass http://tei-embedding:80/v1/embeddings;
+{% else %}
         proxy_pass http://{{ gpu_embedding_upstream | default('tei-embedding:80') }}/v1/embeddings;
+{% endif %}
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

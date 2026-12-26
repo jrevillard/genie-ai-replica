@@ -186,8 +186,8 @@ docker run --rm --device=/dev/kfd --device=/dev/dri \
 | Variable | Image | Why |
 |---|---|---|
 | `VLLM_IMAGE` | `rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0` | ROCm 10.1 build of vLLM 0.29.x behind all three vLLM instances of this profile — version parity with the NVIDIA compose default (`vllm/vllm-openai:v0.29.0`); guided JSON verified (dataprep requirement) |
-| `TEI_EMBEDDING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | TEI CPU fallback — see below (the compose default is the NVIDIA-capable `1.9.3` image) |
-| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | TEI CPU fallback (same) |
+| `TEI_EMBEDDING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image — the TEI embedder serves retrieval-service's query embedding; the compose default is the NVIDIA-capable `1.9.3` image |
+| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — serves retrieval-service's `/rerank/` route |
 
 ### Invocations (one file set, vendor as values)
 

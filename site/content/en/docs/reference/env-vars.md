@@ -270,7 +270,7 @@ shipped:
 |---|---|---|
 | `VLLM_IMAGE` | `rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0` | vLLM ROCm 10.1 build (0.29.x) — the image behind all three vLLM instances of the ROCm profile (llm / translation / embedding). Compose default: `vllm/vllm-openai:v0.29.0` (the NVIDIA build) |
 | `TEI_EMBEDDING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image — the ROCm TEI build fails on gfx1151. Compose default: the NVIDIA-capable `1.9.3` image |
-| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — serves retrieval-service's `/rerank/` route on this profile; the vLLM pooling instance is for corpus embeddings only |
+| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — serves retrieval-service's `/rerank/` route on this profile; the vLLM pooling instance serves corpus embeddings and the RAGAS embedder |
 | `GPU_DEVICE_KFD` | `/dev/kfd` | The `devices:` row's host path (compose default `/dev/null` — a path that exists on every host, because a missing device path is a hard create-time error) |
 | `GPU_DEVICE_DRI` | `/dev/dri` | Same story (compose default `/dev/zero`) |
 | `TEI_RERANKING_MAX_BATCH_TOKENS` | `2048` | TEI CPU-footprint caps (the base compose's GPU-side values inflate candle's buffer pools on CPU; the reranker measured 16.3 GiB RSS at 8192/32) |

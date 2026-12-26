@@ -148,11 +148,15 @@ services:
       - gpu_network
 
 {% if gpu_vendor is defined and gpu_vendor == 'rocm' %}
+{% if rocm_pooling | default(true) %}
   # The vLLM pooling embedding instance — ROCm-only (the TEI ROCm image
-  # cannot run on gfx1151), rendered only on a ROCm node. The proxy routes
-  # /v1/embeddings to it via gpu_embedding_upstream
+  # cannot run on gfx1151), rendered only on a ROCm node with pooling
+  # enabled. The profile is a second firewall matching docker-compose.gpu.yaml;
+  # with rocm_pooling false the block does not render at all. The proxy
+  # routes /v1/embeddings to it via gpu_embedding_upstream
   # (vars/rocm_gpu_nodes.yml).
   vllm-embedding:
+    profiles: [rocm-models]
     restart: unless-stopped
     image: {{ vllm_llm_image | default('vllm/vllm-openai:v0.29.0') }}
     entrypoint: ["vllm", "serve"]
@@ -183,6 +187,7 @@ services:
       retries: 20
       start_period: 30s
 
+{% endif %}
 {% endif %}
   docling-serve:
     restart: unless-stopped

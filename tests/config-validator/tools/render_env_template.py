@@ -35,6 +35,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 TEMPLATES = {
     "env": REPO_ROOT / "deploy/ansible/templates/env.j2",
     "gpu-proxy": REPO_ROOT / "deploy/ansible/templates/gpu-proxy.conf.j2",
+    "gpu-compose": REPO_ROOT / "deploy/ansible/templates/docker-compose.gpu.yaml.j2",
 }
 ALL_VARS = REPO_ROOT / "deploy/ansible/group_vars/all.yml"
 # The ROCm node vars load through vars_files in deploy-gpu.yml (not
@@ -80,7 +81,7 @@ def _cases():
     }
 
 
-def render(case, template="env"):
+def render(case, template="env", overrides=None):
     """Render one of TEMPLATES for `case` and return the text."""
     if template not in TEMPLATES:
         raise SystemExit(f"unknown template {template!r}; known templates: {', '.join(sorted(TEMPLATES))}")
@@ -88,23 +89,45 @@ def render(case, template="env"):
         raise SystemExit(
             f"unknown case {case!r}; known cases: {', '.join(sorted(_cases()))}"
         )
+    variables = _cases()[case]
+    if template == "gpu-compose" and "vllm_llm_model_id" not in variables:
+        variables["vllm_llm_model_id"] = "ibm-granite/granite-3.3-2b-instruct"
+    variables.update(overrides or {})
     env = jinja2.Environment(undefined=jinja2.Undefined, keep_trailing_newline=True)
     env.filters.update(ANSIBLE_FILTERS)
     rendered = env.from_string(TEMPLATES[template].read_text())
-    return rendered.render(**_cases()[case])
+    return rendered.render(**variables)
+
+
+def _parse_set(raw):
+    """Parse a --set key=value override; the value is YAML (booleans, ints, strings)."""
+    key, sep, value = raw.partition("=")
+    if not sep or not key:
+        raise SystemExit(f"invalid --set value {raw!r}; expected key=value")
+    return key, yaml.safe_load(value)
 
 
 def main(argv):
     template = "env"
-    if argv[:1] == ["--template"]:
-        if len(argv) < 2:
-            raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy] <case>")
-        template = argv[1]
-        argv = argv[2:]
-    if not argv or argv[0] == "--cases":
+    overrides = {}
+    if argv[:1] == ["--cases"]:
         print("\n".join(sorted(_cases())))
         return 0
-    sys.stdout.write(render(argv[0], template))
+    while argv[:1] in (["--template"], ["--set"]):
+        if argv[0] == "--template":
+            if len(argv) < 2:
+                raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy|gpu-compose] [--set key=value] <case>")
+            template = argv[1]
+            argv = argv[2:]
+        else:
+            if len(argv) < 2:
+                raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy|gpu-compose] [--set key=value] <case>")
+            key, value = _parse_set(argv[1])
+            overrides[key] = value
+            argv = argv[2:]
+    if not argv:
+        raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy|gpu-compose] [--set key=value] <case>")
+    sys.stdout.write(render(argv[0], template, overrides))
     return 0
 
 

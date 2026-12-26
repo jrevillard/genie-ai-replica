@@ -1746,7 +1746,6 @@ def test_a_missing_chart_source_file_leaves_the_source_incomplete(missing, monke
     assert capture.chart_source_complete() is False
 
 
-
 @pytest.mark.parametrize(
     ("env", "expected_insecure"),
     [

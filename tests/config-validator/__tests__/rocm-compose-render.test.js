@@ -572,54 +572,34 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       }
     });
 
-    test('the embedding and reranker backends switch to the GPU instances', () => {
-      // The base compose already wires these knobs with a `${VAR:-tei}`
-      // default, so the EFFECTIVE value is what env.strixhalo pins (the
-      // single-server profile documents EMBEDDING_BACKEND=vllm and
-      // RERANKER_BACKEND=vllm as its contract). A flip in either the env
-      // file or the base default silently demotes the whole ROCm profile to
-      // the TEI path - the gate catches it here.
+    test('the dataprep embedding backend switches to the GPU instance', () => {
+      // The base compose wires the knob with a `${VAR:-tei}` default, so the
+      // EFFECTIVE value is what env.strixhalo pins (the single-server
+      // profile documents EMBEDDING_BACKEND=vllm as its contract). A flip in
+      // either the env file or the base default silently demotes dataprep to
+      // the TEI path - the gate catches it here. #3142 retired the legacy
+      // retriever and chatqna consumers of the pooling instances.
       const services = JSON.parse(single.stdout).services;
       expect(services['dataprep-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services['retriever-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services.reranker.environment.RERANKER_BACKEND).toBe('vllm');
-      expect(services.reranker.environment.RERANKER_VLLM_MAX_MODEL_LEN).toBe(
-        envValue(envValues, 'VLLM_RERANKER_MAX_MODEL_LEN')
-      );
     });
 
-    test('the backend endpoints name services that exist in the render', () => {
-      // The endpoints address the pooling services by compose name. A
-      // renamed service leaves the wrapper pointing at a name that resolves
-      // to nothing - the container resolves at request time and fails every
-      // call, long after the render succeeded.
+    test('the service endpoints name services that exist in the render', () => {
+      // The endpoints address the pooling/TEI services by compose name. A
+      // renamed service leaves the consumer pointing at a name that
+      // resolves to nothing - the container resolves at request time and
+      // fails every call, long after the render succeeded.
       const services = JSON.parse(single.stdout).services;
       const hosts = (url) =>
         String(url || '')
           .replace(/^https?:\/\//, '')
           .split(':')[0];
-      expect(hosts(services.reranker.environment.RERANKER_VLLM_ENDPOINT)).toBe('vllm-reranker');
       expect(hosts(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT)).toBe('vllm-embedding');
-      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-reranker', 'vllm-embedding']));
-    });
-
-    test('the QUERY encoder moves to the GPU pool with the corpus encoder', () => {
-      // MR !968 review: "only two embedding consumers move to vLLM — the
-      // query encoder stays on the CPU TEI". chatqna's RAG graph encodes the
-      // query through its `embedding` node, which the base compose points at
-      // the OPEA embedding microservice — which fronts the CPU TEI. So the
-      // GPU embedder served ingestion only.
-      //
-      // All three consumers now read the same base URL:
-      //   - dataprep (corpus), the retriever's fallback branch, and
-      //   - chatqna's embedding node (the query).
-      const services = JSON.parse(single.stdout).services;
-      const gpuPool = 'http://vllm-embedding:8000';
-      expect(services['dataprep-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT).toBe(gpuPool);
-      expect(services['retriever-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services['retriever-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT).toBe(gpuPool);
-      expect(services['chatqna-xeon-backend-server'].environment.EMBEDDING_VLLM_ENDPOINT).toBe(gpuPool);
+      const retrieval = services['retrieval-service'].environment;
+      expect(hosts(retrieval.TEI_EMBEDDING_ENDPOINT)).toBe('tei');
+      expect(hosts(retrieval.TEI_RERANKING_ENDPOINT)).toBe('tei_reranker');
+      expect(Object.keys(services)).toEqual(
+        expect.arrayContaining(['vllm-reranker', 'vllm-embedding', 'tei', 'tei_reranker', 'retrieval-service'])
+      );
     });
 
     test('the split-URL OIDC passthroughs carry the env values', () => {
@@ -701,25 +681,14 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       }
     });
 
-    test('the reranker window pin reaches the wrapper only as the wrapper reads it', () => {
-      // RERANKER_VLLM_MAX_MODEL_LEN is new in the base render (the
-      // `${VAR:-${VLLM_RERANKER_MAX_MODEL_LEN:-8192}}` row). The TEI
-      // backend never reads it — this pins the VALUE the wrapper would see
-      // if a venue flipped RERANKER_BACKEND=vllm without setting anything
-      // else: the same window the pooling instance is started with.
+    test('the NVIDIA base render leaves dataprep on the TEI embedding path', () => {
+      // The NVIDIA-inertness proof: with EMBEDDING_VLLM_ENDPOINT unset,
+      // dataprep keeps the base compose's TEI backend and the vLLM row is
+      // empty, so the GPU derivation never fires. #3142 retired the legacy
+      // chatqna query encoder that this gate used to pin beside it.
       const services = JSON.parse(singleNvidia.stdout).services;
-      expect(services.reranker.environment.RERANKER_VLLM_MAX_MODEL_LEN).toBe('8192');
-      expect(services.reranker.environment.RERANKER_BACKEND).toBe('tei');
-    });
-
-    test('the NVIDIA base render leaves the query encoder on the microservice', () => {
-      // The NVIDIA-inertness proof: with EMBEDDING_VLLM_ENDPOINT unset, the
-      // chatqna code keeps the base compose's embedding microservice (TEI)
-      // — the row is empty, so the derivation never fires.
-      const services = JSON.parse(singleNvidia.stdout).services;
-      expect(services['chatqna-xeon-backend-server'].environment.EMBEDDING_VLLM_ENDPOINT).toBe('');
-      expect(services['chatqna-xeon-backend-server'].environment.EMBEDDING_SERVER_HOST_IP).toBe('embedding');
-      expect(String(services['chatqna-xeon-backend-server'].environment.EMBEDDING_SERVER_PORT)).toBe('6000');
+      expect(services['dataprep-arango-service'].environment.EMBEDDING_BACKEND).toBe('tei');
+      expect(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT).toBe('');
     });
 
     test('the split-URL OIDC passthroughs stay empty (the NVIDIA shape)', () => {

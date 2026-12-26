@@ -5,9 +5,12 @@
 //
 // The Lab's ONE loader (components/okf-server/src/domain/route-knobs.js)
 // mirrors the retriever's authority (genie-ai-overlay/retriever/config.py),
-// and the deployment must DELIVER the knobs to both containers. Each of
-// those facts can drift silently, and the drift shows up as a Lab that
-// disagrees with production while both report green.
+// and the deployment must DELIVER the knobs to the okf-server container on
+// Compose (the compose retriever service was retired by #3142; the chart
+// still renders the legacy retriever template until #3144) and to both
+// containers on the chart. Each of those facts can drift silently, and the
+// drift shows up as a Lab that disagrees with production while both report
+// green.
 //
 // The gate asserts the real repository agrees, and — because a pin that
 // never fails is worse than no pin — it proves the check CATCHES each
@@ -48,9 +51,9 @@ function repoFiles() {
 /**
  * Drop a line from the compose okf-server block only.
  *
- * The retriever's block carries the same knob row, so a global removal
- * would prove the wrong leg — the pin would report a missing retriever
- * delivery instead of the missing Lab delivery this case is about.
+ * The okf-server block is the only compose delivery leg left after #3142
+ * retired the retriever service; the fixture still scopes the removal to
+ * that block so the test cannot accidentally edit another service.
  *
  * @param {string} compose - The docker-compose.yaml content
  * @param {string} line - The row to drop

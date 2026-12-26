@@ -25,10 +25,10 @@ const CONNECTOR_ASSERTS = [
 // when no OTel SDK sets service.name, ENABLE_OBSERVABILITY=0) plus the
 // SDK-side names (genieai-*). Prefix wildcards ONLY where the block names
 // carry the prefix (dataprep-arango-*, vllm-*); bare block names otherwise
-// (translation is exact). One-shots (*-init, *-config, certbot)
-// deliberately excluded.
+// (translation is exact — the chart still renders it until #3144). One-shots
+// (*-init, *-config, certbot) deliberately excluded.
 const VL_FLEET_SERVICES =
-  'backend OR document-repository OR genieai-* OR dataprep-* OR frontend OR okf-server OR pii-service OR ragas-service OR clamav OR arango-vector-db OR redis-cache OR tei OR tei_reranker OR vllm-* OR translation OR keycloak OR kong OR postgres OR nginx OR otel-collector OR victoriametrics OR victorialogs OR victoriatraces OR tempo-proxy OR grafana';
+  'backend OR document-repository OR genieai-* OR agent-service OR retrieval-service OR mock-scheduler OR dataprep-* OR frontend OR okf-server OR pii-service OR ragas-service OR searxng OR clamav OR arango-vector-db OR redis-cache OR tei OR tei_reranker OR vllm-* OR translation OR keycloak OR kong OR postgres OR nginx OR otel-collector OR victoriametrics OR victorialogs OR victoriatraces OR tempo-proxy OR grafana';
 
 class AdminDashboardService {
   constructor({

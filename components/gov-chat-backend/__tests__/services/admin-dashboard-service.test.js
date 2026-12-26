@@ -699,8 +699,14 @@ describe('AdminDashboardService', () => {
       // Compose BLOCK names under ENABLE_OBSERVABILITY=0 (verified against
       // docker-compose.yaml): prefix-wildcards only where the block names
       // carry the prefix (dataprep-arango-*, vllm-*), EXACT names where they
-      // do not (translation and tei are bare block names — 'tei-*' matches
-      // nothing).
+      // do not (agent-service, retrieval-service, mock-scheduler, searxng,
+      // translation and tei are bare block names — 'tei-*' matches
+      // nothing). `translation` stays because the chart still renders that
+      // service until #3144.
+      expect(q).toContain(' agent-service');
+      expect(q).toContain(' retrieval-service');
+      expect(q).toContain(' mock-scheduler');
+      expect(q).toContain(' searxng');
       expect(q).toContain('dataprep-*');
       expect(q).toContain('vllm-*');
       expect(q).toContain(' tei');

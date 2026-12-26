@@ -70,7 +70,7 @@ refusal stay until chart wave #3144.
 
 **What changes for a Compose deployment**
 
-- There is no flag and no profile to set: the agent stack runs by default.
+- There is no flag and no profile to set for the core agent stack: it runs by default.
   The agent's credentials come from the operator: `AGENT_ARANGO_PASSWORD`
   (the run store) and `AGENT_AUDIT_KEY` (the audit digest). No default can
   supply them, and the migration one-shot fails on an empty password — the

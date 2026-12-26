@@ -3093,6 +3093,7 @@ class TestLoadWithDoclingRemote:
         from dataprep.genieai_dataprep_utils import _load_with_docling_remote
 
         old = os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
+        old_opea = os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
         try:
             with (
                 patch(
@@ -3105,6 +3106,8 @@ class TestLoadWithDoclingRemote:
         finally:
             if old is not None:
                 os.environ["MODEL_SSL_SKIP_VERIFY"] = old
+            if old_opea is not None:
+                os.environ["OPEA_SSL_SKIP_VERIFY"] = old_opea
 
         mock_aiohttp_session.TCPConnector.assert_called_once_with(ssl=True)
 

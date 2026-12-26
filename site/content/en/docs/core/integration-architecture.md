@@ -458,8 +458,9 @@ async function authenticate(req, res, next) {
 ```
 
 The backend validates the JWT signature against Keycloak's [JWKS](https://datatracker.ietf.org/doc/html/rfc7517)
-endpoint (`components/shared/lib/keycloak-auth-service.js`) and checks signature, expiry,
-issuer, and audience.
+endpoint (`components/shared/lib/keycloak-auth-service.js`) and checks signature, expiry and
+issuer. Audience binding is opt-in in the shared verifier and is not enabled by the backend
+(`components/gov-chat-backend/src/adapters/keycloak/token-verifier.js:29` calls `verifyToken(token)` without options).
 
 #### Token refresh
 
@@ -1022,7 +1023,7 @@ inter-service traffic is unencrypted within the cluster.
 
 **JWT validation:** backend validates the JWT signature against the Keycloak
 JWKS endpoint (`components/shared/lib/keycloak-auth-service.js`); checks signature,
-expiry, issuer, audience.
+expiry and issuer (no audience check — audience binding is opt-in and not enabled by the backend).
 
 ### Authorization
 
@@ -1145,7 +1146,7 @@ res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVIC
 | Kong → Backend | 60s (read) | Standard API calls |
 | Kong → Backend (stream) | 3600s (1h) | SSE long-running queries |
 | Backend → ChatQnA | 120s | LLM inference time |
-| Backend → Translation | 3600s (1h) | Long documents (hardcoded at `components/gov-chat-backend/src/host/main.js:1110`) |
+| Backend → Translation | 3600s (1h) | Long documents (default `TRANSLATION_TIMEOUT_MS`, from `TRANSLATION_TIMEOUT_DEFAULT_MS = 3600000` at `components/shared/lib/translation-timeout-knob.js:16`, parsed at `components/gov-chat-backend/src/host/chat/translation-service.js:45`) |
 | Backend → ArangoDB | 30s | Database queries |
 
 ### Retry logic

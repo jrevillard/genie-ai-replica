@@ -374,6 +374,31 @@ test('rejects zero and reversed source line pins', () => {
   assert.match(r.out, /line range 400-5 is reversed/);
 });
 
+test('validates every comma-separated source line pin', () => {
+  const root = fixture();
+  sourceFixture(root);
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\nPins `components/gov-chat-backend/src/host/main.js:400,441`.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /line 441 is past the end/);
+});
+
+test('resolves backend-relative src paths against the backend root', () => {
+  const root = fixture();
+  sourceFixture(root);
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\nLive `src/host/main.js:440` and dead `src/host/missing.js`.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /src\/host\/missing\.js/);
+  assert.doesNotMatch(r.out, /src\/host\/main\.js/);
+});
+
 test('rejects a dead source path inside a GitLab blob link', () => {
   const root = fixture();
   sourceFixture(root);

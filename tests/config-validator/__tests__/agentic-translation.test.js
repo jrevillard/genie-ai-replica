@@ -12,13 +12,17 @@ const path = require('path');
 const {
   parseComposeServiceContracts,
   parseComposeImages,
-  parseComposeServiceBlock
+  parseComposeServiceBlock,
+  composeAgentRow
 } = require('../validators/parse-compose');
+const { parseAnsibleEnvVars } = require('../validators/parse-ansible');
 const { parseEnvTemplate } = require('../validators/parse-env');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yaml');
 const ENV_PATH = path.join(ROOT, 'env');
+const ENV_J2_PATH = path.join(ROOT, 'deploy/ansible/templates/env.j2');
+const GROUP_VARS_PATH = path.join(ROOT, 'deploy/ansible/group_vars/all.yml');
 
 // The two REQUIRED knobs: the BFF reads them fail-closed, so a
 // deployment without them skips answer translation — the wiring must at
@@ -38,22 +42,60 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     env = parseEnvTemplate(ENV_PATH);
   });
 
-  test('both REQUIRED knobs reach the backend container with empty defaults', () => {
+  test('both REQUIRED knobs reach the backend container with the deployment budget', () => {
     expect(backendBlock).not.toBeNull();
     const backend = contracts.find((entry) => entry.service === 'backend');
     for (const knob of KNOBS) {
-      // The 2.3 knob pattern: pass-through with an empty default — unset
-      // there, so the fail-closed reader sees a missing knob and skips.
-      expect(backendBlock).toMatch(new RegExp(`- ${knob}=\\$\\{${knob}:-\\}`));
+      // The knob pattern: pass-through with the DEPLOYMENT's budget as its
+      // default (#3127 Phase 1). The reader is still fail-closed — the CODE
+      // invents no number — but the deployment carries the size, so a
+      // deployment that does not size its own translation leg still
+      // answers. An EMPTY value is unset there (the reader skips).
+      expect(backendBlock).toMatch(composeAgentRow(knob, { sameTarget: true }));
       expect(backend.envVars).toContain(knob);
     }
   });
 
-  test('the env template documents both knobs as unset-by-default', () => {
+  test('the env template documents both knobs with the deployment budget', () => {
     for (const knob of KNOBS) {
       const documented = env.documented.find((entry) => entry.name === knob);
       expect(documented).toBeDefined();
-      expect(documented.value).toBe('');
+      // The EXACT value, not merely a non-empty one: the documented row is
+      // the deployment's own budget and the compose row is the one the
+      // deployment ships. A name that promises the budget while the
+      // assertion only proves non-emptiness is the repo's own junk
+      // pattern — and the COMMENTED env rows sit outside the compose↔env
+      // conflict gate, so nothing else owns this value.
+      const shipped = backendBlock.match(composeAgentRow(knob, { sameTarget: true }));
+      expect(shipped).not.toBeNull();
+      expect(documented.value).toBe(shipped[1]);
+    }
+  });
+
+  test('the ansible surface carries the same translation allowances', () => {
+    // The four deployment channels move TOGETHER: the compose block, the
+    // env template, the ansible env template and the ansible group_vars.
+    // A venue that reads a smaller allowance than the run's own budget
+    // answers in English (the leg skips with token_allowance_spent) while
+    // every other gate is green.
+    const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    const envJ2Vars = parseAnsibleEnvVars(envJ2);
+    const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+    const ALLOWANCES = [
+      ['AGENT_TRANSLATION_MAX_TOKENS', 'agent_translation_max_tokens', '40000'],
+      ['AGENT_TRANSLATION_MAX_CALLS', 'agent_translation_max_calls', '34']
+    ];
+    for (const [name, ansibleName, value] of ALLOWANCES) {
+      // The row's default, read through the SHARED ansible parser; the row's
+      // SHAPE and its BINDING to the group_vars name are asserted here,
+      // because that link is what carries the operator's override to the
+      // container, and the parser reads a default out of any row.
+      const emitted = envJ2Vars[name];
+      expect(emitted).toBeDefined();
+      expect(emitted.count).toBe(1);
+      expect(emitted.default).toBe(value);
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${emitted.default}'\\) \\}\\}`));
+      expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
     }
   });
 

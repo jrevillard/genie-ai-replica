@@ -850,8 +850,16 @@ HUGGING_FACE_HUB_TOKEN=
 
 # Stream the target-language translation during chat streaming (issue #829).
 # 1 (default) = stream-translate complete sentence/paragraph units as they
-# arrive; 0 = English-only stream (the frontend never translates chat answers
-# client-side, so non-English UIs get English answers with 0).
+# arrive; 0 = translate the finished answer at the end of the stream instead
+# (the frontend never translates chat answers client-side). On the agentic
+# path the per-unit translation needs a GPU-backed translator, and the
+# end-of-stream translation is GPU-only: it is skipped (and the answer stays
+# in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The agent-service reads the same var as
+# its delta-stream switch, at config load (a restart takes the change there).
+# The value must be "0" or "1": the BFF's parse is a WHITELIST (only 1/true turn its
+# per-unit relay on) while the agent-service's read is TOLERANT (1/true on, 0/false
+# off, anything else falls back to the default - on - with a warning), so any other
+# value leaves the agent's deltas streaming while the BFF's relay is off.
 # STREAMING_TRANSLATION_ENABLED=1
 
 # Multi-turn vector-space blending (issue #833). Blends the query embedding
@@ -1567,11 +1575,15 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # OKF_ENABLED=1
 #
 # --- AGENT feature flag ---------------------------------------------------------
-# AGENT_ENABLED parks the agent service (components/agent-service):
-#   0 (default) — the service runs ZERO replicas and declares no host port and
-#                 no gateway route, so nothing agentic is reachable.
-#   1           — the service runs (internal only; the capability tools land
+# AGENT_ENABLED switches the agentic tier (components/agent-service) — the
+# default ANSWERING PATH since #3127 Phase 1 (the legacy chatqna relay is
+# retired):
+#   1 (default) — the service runs (internal only; the capability tools land
 #                 in the knobs that follow).
+#   0           — the service runs ZERO replicas and declares no host port and
+#                 no gateway route, so nothing agentic is reachable. The
+#                 deployment then has NO answering path (the legacy family is
+#                 dark by default and is deleted in #3127 Phase 2).
 # MUST be 0 or 1, not true/false. Ansible: agent_enabled in group_vars.
 #
 # COMPOSE PROFILE PAIRING (compose mode): the agent-service sits behind the
@@ -1584,11 +1596,16 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   COMPOSE_PROFILES=agent         # in this env file
 # AGENT_ENABLED=1
 #
-# The runtime the agent service serves (AGENT_RUNTIME_ID) — REQUIRED when
-# the agent tier runs, like the budget knobs beside it: NO default ships,
-# and an unset value refuses the deployment (the service resolves the
-# runtime at startup and its readiness answer is a 503 naming the refusal
-# until it resolves) instead of serving the base loop in silence. The
+# The runtime the agent service serves (AGENT_RUNTIME_ID) — the deployment
+# MUST name it, but a default now ships: the BASE image's runtime, below.
+# The Compose surface SUBSTITUTES the reference for an unset OR an emptied
+# value (the compose block's `${VAR:-reference}`), so the service never
+# sees an empty runtime on this path; the refusal the service answers
+# with (it resolves the runtime at startup and its readiness answer is a
+# 503 naming the refusal until it resolves) belongs to the surfaces that
+# DELIVER an empty value — the CHART (an emptied row is refused at render)
+# and the ANSIBLE deploy (with the tier on, the deploy refuses an emptied
+# runtime id: it has no render step, so the refusal belongs there). The
 # values are the code's registry:
 #   custom-minimal-loop — the reference loop (the base image's runtime)
 #   pydantic-ai        — the pydantic-ai harness (the pydantic-ai build)
@@ -1596,39 +1613,45 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # The value must match the IMAGE the deployment pulls: a base image serves
 # the reference loop, a harness build serves its harness (the service
 # refuses a runtime whose dependency the image does not carry). The shipped
-# compose block builds the BASE image — the pair below is that image's;
-# uncomment it, or set the runtime the image your deployment pulls serves.
+# compose block builds the BASE image — the pair below is that image's and
+# the shipped default; set the runtime the image your deployment pulls
+# serves.
 # AGENT_RUNTIME_ID=custom-minimal-loop
 #
 # Agent run-budget knobs — REQUIRED for the run surface. Read
-# fail-closed: a run request against a deployment that has not set one of
-# them is answered 503 naming every missing knob — there is no numeric
-# default anywhere in the enforcement path. The one-replica deployment
-# contract (AGENT_ENABLED 0/1) makes the admission lane's flock slot pool
-# the global bound; a saturated lane answers 429 with Retry-After. Pair
-# rule for the BFF's agent leg: AGENT_UPSTREAM_TIMEOUT_MS must
+# fail-closed: a run request against a deployment that has set one of them
+# EMPTY is answered 503 naming every missing knob — no numeric default
+# exists in the CODE's enforcement path, but the DEPLOYMENT carries the
+# budget since #3127 Phase 1 (the agentic path is the default answering
+# path, so a deployment that does not size its own runs must still
+# answer). The values below are the ones the live venues run with; size
+# them from a measured run per docs/agent-budget-deadline-pairs.md. The
+# one-replica deployment contract (AGENT_ENABLED 0/1) makes the admission
+# lane's flock slot pool the global bound; a saturated lane answers 429
+# with Retry-After. Pair rule for the BFF's agent leg:
+# AGENT_UPSTREAM_TIMEOUT_MS must
 # be >= AGENT_RUN_MAX_WALL_CLOCK_SECONDS + the translation and
 # finalization reserves — docs/agent-budget-deadline-pairs.md.
 # Loop iterations (one iteration = one model call plus its tool dispatches).
-# AGENT_RUN_MAX_STEPS=
+# AGENT_RUN_MAX_STEPS=8
 # Model dispatches — the fleet budget: loop calls AND auxiliary calls
 # (grounding judge, classification, preparation translation) spend it;
 # auxiliary calls are tallied separately in the usage record.
-# AGENT_RUN_MAX_MODEL_CALLS=
+# AGENT_RUN_MAX_MODEL_CALLS=12
 # Tool dispatches, bounded independently of the step cap.
-# AGENT_RUN_MAX_TOOL_CALLS=
+# AGENT_RUN_MAX_TOOL_CALLS=12
 # Served token usage per run (prompt + completion as the endpoint reports).
-# AGENT_RUN_MAX_TOTAL_TOKENS=
+# AGENT_RUN_MAX_TOTAL_TOKENS=30000
 # Executed tool-result bytes per run (each result is truncated to
 # AGENT_TOOL_MAX_RESULT_BYTES before it counts).
-# AGENT_RUN_MAX_EVIDENCE_BYTES=
+# AGENT_RUN_MAX_EVIDENCE_BYTES=200000
 # The deployment ceiling on every run's wall clock (seconds); a request may
 # communicate a shorter deadline_ms, never a longer one.
-# AGENT_RUN_MAX_WALL_CLOCK_SECONDS=
+# AGENT_RUN_MAX_WALL_CLOCK_SECONDS=240
 # Per-tool-operation bounds (the document capability contract's OperationBudget).
-# AGENT_TOOL_TIMEOUT_MS=
-# AGENT_TOOL_MAX_RESULTS=
-# AGENT_TOOL_MAX_RESULT_BYTES=
+# AGENT_TOOL_TIMEOUT_MS=30000
+# AGENT_TOOL_MAX_RESULTS=10
+# AGENT_TOOL_MAX_RESULT_BYTES=50000
 # The admission lane knobs: the slot pool in the agent's OWN store (ADR-017
 # D7) bounds how many runs may be in flight at once — the GLOBAL bound,
 # shared by every replica. The shipped default admits ONE run at a time;
@@ -1667,10 +1690,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # themselves unless the operator points the knob at their own scheduler.
 # AGENT_MCP_SERVER_SCHEDULER_URL=
 # Citation verification: the grounding judge's hard bound —
-# REQUIRED, read fail-closed; a run against a deployment that has not set it
-# is answered 503 naming the knob. The judge is one auxiliary model call at
-# finalize; its absence/timeout yields the unverified verdict, never grounded.
-# AGENT_VERDICT_JUDGE_TIMEOUT_MS=
+# REQUIRED, read fail-closed; a run against a deployment that has set it
+# EMPTY is answered 503 naming the knob. The judge is one auxiliary model
+# call at finalize; its absence/timeout yields the unverified verdict, never
+# grounded. The default is the deployment's budget, like the run-budget
+# knobs above.
+# AGENT_VERDICT_JUDGE_TIMEOUT_MS=30000
 # Release policy for the citation verdict: ships
 # verdict-marked ONLY — an answer streams normally and a failed verdict
 # produces the correction event and persisted marking, never silence. Any
@@ -1905,15 +1930,31 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # path, read fail-closed by the BFF: a missing or unusable knob means answer
 # translation cannot be bounded and is skipped (the English answer stays)
 # with the knob named in an ERROR log and in the execution record — no
-# numeric default exists anywhere. The leg bounds each vLLM call at the
+# numeric default exists in the CODE. The DEPLOYMENT carries the budget
+# (the values below, the ones the live venue runs with) since #3127 Phase 1.
+# The leg bounds each vLLM call at the
 # run's remaining allowance and at the request's remaining end-to-end
 # deadline; docs/agent-budget-deadline-pairs.md. The leg serves the
 # post-stream whole-answer paths (streaming translation off, and the
 # non-streaming JSON entry) — the run's residual plan reads the TERMINAL
 # usage record, which only exists after the run; streamed unit translation
 # stays on the request-resolved translator.
-# AGENT_TRANSLATION_MAX_TOKENS=
-# AGENT_TRANSLATION_MAX_CALLS=
+# The allowance is the TURN's budget, not the translation's alone: the
+# run's own usage is spent from it (the residual contract subtracts the
+# run's terminal usage record), so it covers the run's own spend AND the
+# translation's pass.
+# TOKENS: the run's token cap (30000) plus the pass (the leg's own
+# reference: 10000) = 40000 - the run's tokens are counted once.
+# CALLS: the residual contract charges the run's calls as
+# `model_calls + aux_model_calls`, and the run's fleet tally counts its
+# auxiliary calls (the grounding judge, the preparation translation) in
+# BOTH counters - so the run's charged calls are bounded by the fleet cap
+# TWICE over (12 + 12 = 24), and the pass needs its own core count (10)
+# on top: 24 + 10 = 34.
+# An allowance below the run's own usage leaves the translation nothing to
+# spend (the answer silently stays English).
+# AGENT_TRANSLATION_MAX_TOKENS=40000
+# AGENT_TRANSLATION_MAX_CALLS=34
 #
 # BFF agent-leg knobs — read by the backend when it proxies an
 # agentic request (the branch is gated by AGENT_ENABLED through the shared

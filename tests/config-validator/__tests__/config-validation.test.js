@@ -5872,6 +5872,16 @@ describe('the config:validate job triggers on every file the gate reads', () => 
     expect(uncovered).toEqual([]);
   });
 
+  test('a scan root needs a WHOLE-tree trigger, not one that names a subdirectory', () => {
+    // The loose rule ("a trigger names something inside the root") let
+    // `site/content/en/docs/deploy/**/*` satisfy the `site/content` read:
+    // with the broad trigger deleted, 124 of the 125 scanned files ran no
+    // gate and this check stayed green — the okf-server hexagon failure it
+    // exists to prevent.
+    expect(coveredByTrigger('site/content', ['site/content/en/docs/deploy/**/*'])).toBe(false);
+    expect(coveredByTrigger('site/content', ['site/content/**/*'])).toBe(true);
+  });
+
   test('every trigger is a tree or a gate-owning file', () => {
     // A trigger that names ONE file inside a component rots the moment that
     // file moves — and it is the shape that produced the okf-server hole
@@ -5945,45 +5955,27 @@ const collectGateReads = (suiteDir) => {
   return [...found].filter((p) => !p.includes('*') && !/^\.+$/.test(p)).sort();
 };
 
-// GitLab matches the triggers with File.fnmatch(FNM_PATHNAME): `*` stops
-// at a slash, `**` crosses them, `**/` opens zero-or-more directories, `?`
-// is one non-slash character.
-const globToRegExp = (glob) => {
-  let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*' && glob[i + 1] === '*' && glob[i + 2] === '/') {
-      re += '(?:.*/)?';
-      i += 2;
-      continue;
-    }
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        re += '.*';
-        i++;
-        continue;
-      }
-      re += '[^/]*';
-      continue;
-    }
-    if (c === '?') {
-      re += '[^/]';
-      continue;
-    }
-    re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp('^' + re + '$');
-};
-
 // A file read is covered when a trigger matches it exactly. A DIRECTORY
-// read — a scan root — is covered when a trigger names something inside
-// it: the gate reads files under that root, and the trigger reaches them.
+// read — a scan root — is covered only by a trigger that reaches the WHOLE
+// tree: a trigger naming ONE subdirectory of the root does not run the gate
+// for an edit to the rest of the root, so it cannot stand for it. (The
+// loose rule — "a trigger names something inside it" — let
+// `site/content/en/docs/deploy/**/*` satisfy the `site/content` read, so
+// dropping the broad trigger left 124 of 125 scanned files uncovered and
+// the gate green: the okf-server hexagon failure this test exists to
+// prevent.)
+//
+// The trigger is matched with the SHARED matcher (validators/gitlab-glob.js),
+// the one that models GitLab's own File.fnmatch(FNM_PATHNAME) semantics: a
+// local copy of the glob dialect would be a second rule, and a second rule
+// that reads `**` more generously certifies a trigger GitLab will not honour.
 const coveredByTrigger = (readPath, triggers) => {
   const abs = path.join(ROOT, readPath);
   const readIsDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory();
   return triggers.some((trigger) => {
-    const re = globToRegExp(trigger);
-    if (re.test(readPath)) return true;
-    return readIsDir && triggers.some((t) => t.startsWith(readPath + '/'));
+    if (gitlabGlobMatches(trigger, readPath)) return true;
+    // The sentinel stands for "any file under the root": a trigger that
+    // matches it reaches the whole tree.
+    return readIsDir && gitlabGlobMatches(trigger, `${readPath}/__every_file__`);
   });
 };

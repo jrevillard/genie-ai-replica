@@ -33,6 +33,16 @@ const adapterSource = () => fs.readFileSync(path.join(REPO_ROOT, ENV_CONFIG_FILE
 /** Rewrite one row INSIDE the agent-service block only: the legacy
  * blocks (retriever, okf-server) carry identical rows, so a global
  * replace would mutate the wrong service and prove the wrong leg. */
+/** Rewrite one row INSIDE the agent-service block: that block carries the
+ * tier's own switch (AGENT_ENABLED), the row the deployment resolves the
+ * tier's state from when the env template declares none. */
+function rewriteTierRow(composeText, row, replacement) {
+  const block = parseComposeServiceBlock(composeText, 'agent-service');
+  if (block === null) throw new Error('the agent-service compose block was not found');
+  if (!block.includes(row)) throw new Error(`the row "${row}" is not in the agent-service compose block`);
+  return composeText.replace(block, () => block.replace(row, replacement));
+}
+
 function rewriteAgentRow(composeText, row, replacement) {
   // The knob rows are retrieval-service's since the corpus split.
   const block = parseComposeServiceBlock(composeText, 'retrieval-service');
@@ -63,7 +73,7 @@ function check(envRows, composeText = compose(), adapterText = adapterSource()) 
 }
 
 describe('#2425 — the compose surface refuses the combinations the agent lane cannot serve', () => {
-  test('the repository as shipped is clean (agent off by default, every knob at its default)', () => {
+  test('the repository as shipped is clean (the agent tier on by default, every knob at its default)', () => {
     const result = validateAgentRetrievalKnobs({
       envTemplateFile: path.join(REPO_ROOT, ENV_FILE),
       composeFile: path.join(REPO_ROOT, COMPOSE_FILE),
@@ -150,12 +160,46 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
   });
 
   test('an unservable value with the agent tier off is the legacy lane alone — clean', () => {
-    const result = check(['RETRIEVER_ARANGO_SEARCH_MODE=hybrid']);
+    // The tier's state is the deployment's: an ACTIVE row says it, and
+    // with no row the SHIPPED default decides — which is the agent tier ON
+    // since #3127's Phase 1. A fixture that means "the tier is off" has to
+    // say so.
+    const result = check(['AGENT_ENABLED=0', 'RETRIEVER_ARANGO_SEARCH_MODE=hybrid']);
     expect(result.errors).toEqual([]);
   });
 
   test('the agent tier on with no knob row rides the compose defaults — clean', () => {
     const result = check(['AGENT_ENABLED=1']);
+    expect(result.errors).toEqual([]);
+  });
+
+  test('the tier state comes from the COMPOSE row when the env template declares none', () => {
+    // The env template's AGENT_ENABLED row is a COMMENT — it documents the
+    // default the compose row ships. A gate that read only the template
+    // judged the retired posture and returned before its checks, so it
+    // judged NOTHING while the deployment served the agent tier. The
+    // compose row's default decides, and an unservable knob is refused.
+    const drifted = rewriteAgentRow(
+      compose(),
+      'RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}',
+      'RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-hybrid}'
+    );
+    const result = check([], drifted);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
+  });
+
+  test('the same compose row with the tier OFF is the legacy lane alone — clean', () => {
+    // The twin of the case above: the tier parked in the compose row
+    // (the deployment's own switch) leaves the unservable value to the
+    // legacy lane, which the gate does not judge.
+    const drifted = rewriteAgentRow(
+      compose(),
+      'RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}',
+      'RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-hybrid}'
+    );
+    const parked = rewriteTierRow(drifted, 'AGENT_ENABLED=${AGENT_ENABLED:-1}', 'AGENT_ENABLED=${AGENT_ENABLED:-0}');
+    const result = check([], parked);
     expect(result.errors).toEqual([]);
   });
 

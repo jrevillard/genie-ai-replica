@@ -3,7 +3,6 @@
 {{- /* The legacy-query family's flag (#2359): the BFF legacy relay dials the
 chatqna Service, whose tier moved off opea.enabled to its own switch. */ -}}
 {{- $okf := .Values.okf | default dict -}}
-{{- $opeaRetriever := $opea.retriever | default dict -}}
 {{- $data := .Values.data | default dict -}}
 {{- $dataKeycloak := $data.keycloak | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
@@ -37,26 +36,59 @@ degrade this egress rule to the default port. */ -}}
 {{- if $svcBackend.enabled -}}
 {{- $ns := .Values.namespace -}}
 {{- $backendVals := deepCopy .Values -}}
+{{- /* The answering-path refusal (ADR agentic-018 R3, #3127 Phase 1):
+"agent off, legacy retired". The backend has TWO answering legs — the
+agentic run seam (agent.enabled) and the legacy chatqna relay (the
+legacy-query family) — and ONE switch decides the first. A deployment
+that switches the agent off WITHOUT the legacy family rendering has NO
+answering path at all: the BFF would dial a chatqna Service that nothing
+renders, and the chart would ship that posture GREEN (the defect ADR R3
+names: "today an agent off with no legacy renders green with no chat
+path"). The render refuses it instead.
+
+The legacy leg stays a legal target WHILE it exists (it is the
+documented external-GPU rollback path, #2376): the refusal fires on the
+NO-path posture, not on the legacy posture. When the legacy family is
+deleted (#3127 Phase 2), the second condition has nothing left to read
+and the refusal degenerates to "the agent tier is off" — the same
+posture, refused by the same guard.
+
+The refusal sits INSIDE the backend's own gate on purpose: a deployment
+with NO backend at all has no answering path by an explicit choice (the
+frontend-only posture the render gates exercise), and there is nothing
+for the refusal to protect there.
+
+"Does the legacy relay render?" is the chart's OWN question, so it is read
+through the chart's own authority — genieai-umbrella.opeaGate, the
+render-side read of opea.legacyQuery.components that the chatqna template
+itself gates on. A raw read of the family's switch would answer per FAMILY
+while the renderer answers per COMPONENT: the two could disagree (a legacy
+switch on with the chatqna component out of the list renders no relay, and
+the guard would call that a legacy path). */ -}}
+{{- if and (not (eq true (index $agent "enabled"))) (ne (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true") -}}
+{{- fail "agent off, legacy retired: agent.enabled is false and the legacy-query family is off, so this deployment renders a backend with NO answering path (the BFF would dial a chatqna Service that nothing renders). The agentic path is the only answering path (ADR agentic-018 R3): set agent.enabled=true (the default) - or, while the legacy family still exists, enable opea.legacyQuery to serve the legacy path." -}}
+{{- end -}}
 {{- /* The two REQUIRED agentic translation knobs (issue #2353 — the
 #2348 guard shape, one service over). The backend leg reads both
 fail-closed at construction: a deployment missing one skips answer
 translation with an ERROR log and the agent answer stays English — the
 only signal is a log line, and the trap is exactly #2348's class
-(mandatory knobs, discoverable only from runtime behavior). The rows
-below render them EMPTY by design (the budget is the deployment's own
-choice, never defaulted), so the render refuses a tier-on deployment
-that has not set them, naming the values path the operator rows go
-through. */ -}}
+(mandatory knobs, discoverable only from runtime behavior). The chart's
+DEFAULT map carries a reference allowance (services.backend.env) and the
+operator's row wins it, so the render refuses a tier-on deployment that
+CLEARED them, naming the values path the operator rows go through — and
+one whose value is not a number of at least 1, which the leg's reader
+refuses too (on a pod that is already rolled out). The check itself
+lives in ONE helper (genieai-umbrella.envKnobProblems), shared with the
+agent tier's ten budget knobs. */ -}}
 {{- if eq true (index $agent "enabled") -}}
 {{- $backendEnv := $svcBackend.env | default dict -}}
-{{- $missingTranslationKnobs := list -}}
-{{- range $_ := list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS" -}}
-{{- if eq (trim (index $backendEnv . | default "" | toString)) "" -}}
-{{- $missingTranslationKnobs = append $missingTranslationKnobs . -}}
+{{- $translationProblems := include "genieai-umbrella.envKnobProblems" (dict "map" $backendEnv "knobs" (list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS")) | fromJson -}}
+{{- if $translationProblems.missing -}}
+{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $translationProblems.missing)) -}}
 {{- end -}}
-{{- end -}}
-{{- if $missingTranslationKnobs -}}
-{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $missingTranslationKnobs)) -}}
+{{- if $translationProblems.invalid -}}
+{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not whole numbers of at least 1 (services.backend.env): %s. The translation leg reads both fail-closed and refuses a value below 1 or a non-numeric one — on a pod that is already rolled out, so the deployment answers with an English answer instead of installing. A DECIMAL spelling would be TRUNCATED by the leg's reader (8.0 becomes 8), so the render refuses it and names it rather than letting a budget change silently. The chart's default map carries a reference allowance: set both to a whole number of at least 1." (join ", " $translationProblems.invalid)) -}}
 {{- end -}}
 {{- end -}}
 {{- /* Remote translation API (OpenAI-compatible vLLM). An explicit
@@ -179,7 +211,7 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "KEYCLOAK_CLIENT_ID" "value" ($dataKeycloak.webClientId | default "genie-app" | toString))
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
+    (dict "name" "ARANGO_GRAPH_NAME" "value" (include "genieai-umbrella.corpusGraphName" .))
     (dict "name" "KEYCLOAK_PUBLIC_URL" "value" (index ($dataKeycloak | default dict) "publicUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_JWKS_URL" "value" (index ($dataKeycloak | default dict) "jwksUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_BROWSER_ISSUER" "value" (index ($dataKeycloak | default dict) "browserIssuer" | default "" | toString))
@@ -196,8 +228,6 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
     (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))
     (dict "name" "AGENT_UPSTREAM_TIMEOUT_MS" "value" "3600000")
-    (dict "name" "AGENT_TRANSLATION_MAX_TOKENS" "value" "")
-    (dict "name" "AGENT_TRANSLATION_MAX_CALLS" "value" "")
 -}}
 {{- /* The public origin: the browser's origin is the deployment's ingress,
 not a localhost list. Compose derives the same two rows from

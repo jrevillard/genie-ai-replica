@@ -354,8 +354,19 @@ function parseGitlabCiJobChanges(filePath, jobNames) {
  * so the interpolation target is not pinned — the resolved default is.
  * Shared by every gate that reads a knob row out of a service block
  * (the parity manifest's forward-parity gate, the agent retrieval-knob
- * gate): one copy of the row contract, never two. */
-const composeAgentRow = (name) => new RegExp(`^[ \\t]*- ${name}=\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
+ * gate): one copy of the row contract, never two.
+ *
+ * `sameTarget` demands that the host variable carry the SAME name as
+ * the container's env var. It is a demand, not the default: the shared
+ * contract above leaves the target free, but a knob the operator sizes
+ * by its own name needs the row to read THAT name — a row piped from
+ * another knob's variable takes that knob's value, and nothing else in
+ * the pipeline sees it (the env-template rows of a commented knob are
+ * absent from the cross-reference). */
+const composeAgentRow = (name, options = {}) => {
+  const target = options.sameTarget ? name : '[A-Za-z0-9_]+';
+  return new RegExp(`^[ \\t]*- ${name}=\\$\\{${target}:-([^}\\n]*)\\}[ \\t]*$`, 'm');
+};
 
 /** Strip ONE MATCHING pair of surrounding quotes — the same spelling
  * compose's dotenv parser applies before interpolation. A non-matching

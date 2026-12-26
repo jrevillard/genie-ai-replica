@@ -8,6 +8,140 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The agentic path is the default answering path
+
+The legacy chatqna relay is retired from the default posture: `AGENT_ENABLED`
+(Compose) and `agent.enabled` (the umbrella chart) now default to **1**, and
+the chart **refuses** a render whose agent tier is off with the legacy family
+retired — "agent off, legacy retired". A deployment with no answering path
+used to render green and fail at the first question; it now fails at the
+render, naming the remedy.
+
+**The switch is TRANSITIONAL.** `AGENT_ENABLED` and `agent.enabled` exist in
+this release only as the bridge to the legacy deletion: the retirement's
+Phase 2 removes the switch and its consumers (#3142, #3144) together with the
+legacy family. They are not a permanent deployment switch — do not build a
+deployment around them, and read every "set the flag to 0" step below as
+temporary.
+
+**What changes for a Compose deployment**
+
+- The flag needs no setting: it is 1 by default. The agent stack still sits
+  behind the `agent` compose profile, and the pairing is now REQUIRED
+  rather than optional — `docker compose --profile agent up -d`, or
+  `COMPOSE_PROFILES=agent` in the env file. A deployment that leaves the
+  profile out has a backend that routes to the agentic leg with no
+  agent-service running: the first question answers with a connection
+  error, not a refusal (Compose renders nothing, so there is no render to
+  refuse at — the chart's refusal has no Compose counterpart).
+- The agent's credentials still come from the operator: `AGENT_ARANGO_PASSWORD`
+  (the run store) and `AGENT_AUDIT_KEY` (the audit digest). No default can
+  supply them, and the migration one-shot fails on an empty password — the
+  agent service then never starts (it waits for the store).
+- The SWARM venue rides the same switch, and Swarm IGNORES profiles: an
+  upgraded swarm stack gains the four agent services (the run-store
+  migrations one-shot, the agent service, the retrieval service and the mock
+  scheduler) with `replicas: ${AGENT_ENABLED:-1}`, and they fail without the
+  operator's credentials — the one-shot on an empty `AGENT_ARANGO_PASSWORD`,
+  the agent service without its Secret, the retrieval service without
+  `RETRIEVAL_SERVICE_ARANGO_PASSWORD`. A swarm deployment that wants the old
+  posture sets `AGENT_ENABLED=0` in the stack's environment; the compose
+  profile does not reach Swarm.
+- The documented LEGACY rollback needs the flag too — a transitional
+  posture that goes with the legacy deletion: `--profile legacy-query`
+  AND `DEPLOY_LEGACY_QUERY=1` AND `AGENT_ENABLED=0`. The backend routes to the
+  agentic branch FIRST and only falls to the legacy relay when the flag is
+  off, so the legacy stack alone would leave the deployment with no answering
+  path.
+- The agent's SIZING now ships with the deployment: the run-budget knobs
+  (`AGENT_RUN_MAX_*`, `AGENT_TOOL_*`, `AGENT_VERDICT_JUDGE_TIMEOUT_MS`),
+  the backend's translation allowances (`AGENT_TRANSLATION_MAX_TOKENS`,
+  `AGENT_TRANSLATION_MAX_CALLS`) and the runtime id (`AGENT_RUNTIME_ID`)
+  carry reference values. A deployment that sizes its own runs overrides
+  them one knob at a time; an EMPTY value is a refusal, not a budget (the
+  reader is still fail-closed, and the chart refuses an emptied row at
+  render — the compose block's `${VAR:-reference}` form fills an emptied
+  value back in with the reference). On the chart the value must also be a
+  WHOLE number of at least 1: the run surface's readers reject a decimal
+  spelling of an integer knob outright, and the backend's reader truncates
+  one, so the render refuses it and names it rather than letting a budget
+  change silently. The translation allowances are the
+  TURN's budget — the run's own usage is spent from them — so the shipped
+  reference (40000 tokens / 34 calls) covers the run's own spend plus the
+  translation's pass: the run's CHARGED calls are more than its fleet
+  tally (the residual contract charges `model_calls + aux_model_calls`,
+  and the run's tally counts its auxiliary calls in both counters), so
+  the call side is the run's charged 24 (the 12-call fleet cap twice
+  over) plus the pass's 10 core calls; an allowance below the run's own
+  usage would leave the translation nothing to spend (the answer would
+  silently stay English).
+- The deployment's DECLARED CORPUS (`AGENT_AUTHORIZED_GRAPHS`) is not a
+  sizing value and ships no one. Compose derives it from
+  `ARANGO_GRAPH_NAME` (an empty value falls back to that default); the
+  umbrella chart derives it from the deployment's corpus graph — the
+  retriever's (`opea.retriever.arangoGraphName`), else the dataprep's
+  (`opea.dataprep.arangoGraphName`) — through the same helper the
+  retriever, the dataprep and the backend read, so every consumer names
+  the SAME graph; the operator's own row still wins, and an emptied row
+  is refused at render. A deployment that serves several graphs names
+  them explicitly.
+
+**Manual step required** on Compose and Ansible: a deployment that runs the
+agent tier must set `AGENT_ARANGO_PASSWORD` and `AGENT_AUDIT_KEY`. On Ansible
+the agent tier is still parked by default (`agent_enabled: "0"` in
+`group_vars/all.yml` — the ansible flag also gates the compose profile, so a
+venue that wants the agentic path sets it to "1" and provides the two
+credentials). The SIZING ships on the Ansible surface too (the same reference
+budget the Compose block and the chart carry), so a venue that switches the
+tier on needs the two credentials and no sizing knobs — the reference
+budget ships with the deployment.
+
+**Ansible has no refusal.** The chart's "agent off, legacy retired" guard is
+a RENDER guard, and Ansible renders nothing: an Ansible venue that parks the
+agent tier and does not deploy the legacy family has no answering path and
+no error anywhere — the same hole the chart now closes at render time. The
+Ansible surface keeps its own flag (a venue's credentials and its profile
+gating are per-venue facts), so that gap is closed in the Ansible slice, not
+here.
+
+**What changes for a Kubernetes deployment**
+
+- The umbrella chart now installs the agent tier by default, together with the
+  retrieval service it reads. The render therefore needs the GPU block
+  configured — `opea.gpu.nodeHost` in external mode, or `opea.gpu.mode=in-cluster`
+  for an in-cluster model. The chart refuses to render without it, by name.
+- The agent's run store needs its Secret (`agent.store.secretName`, default
+  `agent-arango-secret`), the same way the other per-service ArangoDB
+  credentials are provisioned — the chart's migration hook reads it, and the
+  agent refuses to start without the store.
+- `agent.enabled=false` is REFUSED unless `opea.legacyQuery.enabled=true`:
+  the release would otherwise render a backend with no way to answer. The
+  legacy family is the temporary alternative, until the retirement's later
+  phase deletes it.
+- The tier's SIZING ships with the chart (`agent.server.env`,
+  `services.backend.env`, `agent.runtime.id`), the way the admission lane's
+  size already did. A deployment that sizes its own runs overrides them one
+  knob at a time.
+- Two render refusals that were dormant while the tier defaulted to off now
+  fire, because the default posture turns the tier on: the agent's run-event
+  trace needs the log sink, so `observability.logs.enabled=false` is refused
+  by name ("enable observability.logs.enabled, or switch the agent tier
+  off"), and the agent's port assembly needs the document repository, so
+  `services.documentRepository.enabled=false` is refused too ("agent.enabled
+  is true but services.documentRepository.enabled is not"). An overlay that
+  turns either of them off has to turn the agent tier off as well — or turn
+  them on.
+
+**Manual step required** on Kubernetes: an upgraded release needs the GPU
+node host configured (if it does not already serve one), the agent-store
+Secret present, and — for an overlay that turns the log sink or the document
+repository off — the agent tier off as well (the render now refuses both). Both were already required by a deployment that switched the
+agent tier on; they are now required by the DEFAULT posture. An overlay that
+names NO GPU block at all cannot upgrade the chart until it names one: the
+render refuses it, naming `opea.gpu.nodeHost` (external mode) — point it at
+the deployment's model endpoint, or set `opea.gpu.mode=in-cluster` for an
+in-cluster model.
+
 ### A Kubernetes deployment upgrading the umbrella chart must add the `genieai-identity-assets` release
 
 The Keycloak login theme is no longer rendered by the `genieai-umbrella`
@@ -127,7 +261,11 @@ knob until it is set, exactly the missing-budget-knob posture.
   (`AGENT_RUN_RETENTION_DAYS`, default 90).
 
 A deployment that must not serve agent runs keeps `agent.enabled=false`
-(or `AGENT_ENABLED=0` on Compose) and provisions nothing.
+(or `AGENT_ENABLED=0` on Compose) and provisions nothing — a
+TRANSITIONAL posture that goes with the legacy deletion (the switch
+itself is removed in the retirement's Phase 2). Note that the chart now
+REFUSES `agent.enabled=false` unless the legacy family is switched on: a
+release with no answering path is refused by name.
 
 Also on this slice: the chart refuses a render that serves the agent
 without the logs tier (`observability.logs.enabled`) — the run-event
@@ -153,12 +291,13 @@ reports unhealthy.
 - **Compose and Ansible**: set `AGENT_RUNTIME_ID` to the runtime the
   image carries — `custom-minimal-loop` for the base image,
   `pydantic-ai` for the `pydantic-ai` build, `deep-agents` for the
-  `deep-agents` build. No default ships on these surfaces: the `.env`
-  template documents the base image's pair as a commented example
-  (`AGENT_RUNTIME_ID=custom-minimal-loop`) — uncomment it or set the
-  runtime your image serves — and the Ansible deployment takes
-  `agent_runtime_id` from `group_vars` (empty by default, the same
-  fail-closed posture the run-budget knobs ship).
+  `deep-agents` build. A default now ships on these surfaces: Compose
+  carries `AGENT_RUNTIME_ID=custom-minimal-loop` (the loop the base
+  image serves) and the Ansible deployment carries
+  `agent_runtime_id: "custom-minimal-loop"` in `group_vars` — the
+  runtime the BASE image serves. A deployment that pulls a VARIANT
+  image sets the runtime its image carries (and the chart's pair
+  together, as below).
 
 - **Kubernetes**: the chart carries the runtime in ONE value,
   `agent.runtime`, which holds the runtime id and the image variant
@@ -419,9 +558,11 @@ okf-server outage has no knob for it — the refusal lasts as long as the
 posture stays unreadable.
 
 The chat path is unchanged: the legacy retriever still answers from the
-legacy corpus, as it always did. The agentic branch is dark by default
-(`AGENT_ENABLED=0`), so a deployment that does not serve the agent sees no
-change at all.
+legacy corpus, as it always did. The agentic branch is ON by default
+(`AGENT_ENABLED=1`), so a deployment that does not serve the agent now
+starts the agent tier beside the legacy one — park it with
+`AGENT_ENABLED=0` (a transitional posture that goes with the legacy
+deletion).
 
 ### The backend's custom metrics carry the backend's service name
 

@@ -508,14 +508,19 @@ Shared variables in `group_vars/all.yml`:
 
 ### Agent Tier (agentic chat)
 
-The agent tier is dark by default; `agent_enabled: "1"` turns it on.
+The agent tier is parked by default on this surface (`agent_enabled:
+"0"`); `agent_enabled: "1"` turns it on. The switch is TRANSITIONAL — the
+retirement's Phase 2 removes it and the legacy family with it (#3142).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `agent_enabled` | `"0"` | Run the agent tier (agent-service, its run-store one-shot, mock-scheduler, and with web search on: searxng + the PII sidecar) |
 | `agent_web_search_enabled` | `"0"` | Run the agent's web-search sub-tier (searxng + the PII sidecar) |
 | `agent_arango_password` | — | The agent run store's own ArangoDB credential (required when `agent_enabled` is `"1"`) |
-| `agent_runtime_id` | — | The runtime the agent-service serves (`custom-minimal-loop` / `pydantic-ai` / `deep-agents`); it must match the IMAGE the deployment pulls. Required when `agent_enabled` is `"1"` — the deploy refuses an empty one |
+| `agent_audit_key` | — | The run store's integrity key (ADR-018 R9) — required when `agent_enabled` is `"1"`: a run whose evidence cannot be keyed is refused (503 naming the knob) |
+| `agent_runtime_id` | `custom-minimal-loop` | The runtime the agent-service serves (`custom-minimal-loop` / `pydantic-ai` / `deep-agents`); it must match the IMAGE the deployment pulls. The default names the BASE image's runtime — set it when the deployment pulls a VARIANT build; with the tier ON the deploy REFUSES an emptied value (it has no render step, so the refusal belongs there — the #2507 assert in `deploy.yml`), and with the tier off the compose block's `${VAR:-reference}` substitutes the reference back in |
+| `agent_run_max_*`, `agent_tool_*`, `agent_verdict_judge_timeout_ms` | the reference budget | The run's own budget (steps, model calls, tool calls, tokens, evidence bytes, wall clock) and the per-tool bounds. They ship with the deployment: a venue that switches the tier on needs the two credentials, not a hand-sized budget — override a knob in the venue's `group_vars` when it sizes its own runs. Sizing guidance: `docs/agent-budget-deadline-pairs.md` |
+| `agent_translation_max_tokens`, `agent_translation_max_calls` | `40000` / `34` | The backend's answer-translation allowances. The allowance is the TURN's budget — the run's own usage is spent from it — so the reference covers the run's own spend plus the translation's pass (the call side counts the run's charged calls, which the residual contract charges twice over for the auxiliary calls, plus the pass's core count); an allowance below the run's own spend leaves the translation nothing to spend (the answer silently stays English) |
 
 Three facts the operator needs:
 

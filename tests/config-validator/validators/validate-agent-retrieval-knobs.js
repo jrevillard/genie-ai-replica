@@ -184,7 +184,25 @@ function validateAgentRetrievalKnobs({
     envRows.set(name, value);
   }
 
-  const agentEnabled = (resolveValue(envRows.get('AGENT_ENABLED')) ?? '0') === '1';
+  // The tier's state is the deployment's, and it is read from the SURFACE
+  // that ships it: the env template declares AGENT_ENABLED only when the
+  // deployment declares it, and the compose row carries the shipped default
+  // otherwise. (The env template's AGENT_ENABLED row is a COMMENT — it
+  // documents the default the compose row ships — so the template alone said
+  // "0" while the deployment ran the agent tier, and this gate judged
+  // nothing at all: the retired posture.)
+  const composeDefaultTierState = () => {
+    for (const service of ['agent-service', 'backend']) {
+      const block = parseComposeServiceBlock(composeText, service);
+      if (block === null) continue;
+      const row = agentRowDefault(block, 'AGENT_ENABLED');
+      const resolved = resolveValue(row);
+      if (resolved !== undefined) return resolved;
+    }
+    return undefined;
+  };
+
+  const agentEnabled = (resolveValue(envRows.get('AGENT_ENABLED')) ?? composeDefaultTierState() ?? '0') === '1';
   if (!agentEnabled) {
     return { errors };
   }

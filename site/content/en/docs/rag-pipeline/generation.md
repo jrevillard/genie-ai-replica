@@ -7,7 +7,7 @@ aliases:
 mode: how-to
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-09-18
+last_reviewed: 2026-12-24
 ---
 
 Generation is the final RAG stage: the kept chunks are assembled into a
@@ -18,6 +18,14 @@ the **abstention** rule, and an optional **self-confidence** token — plus
 
 This page is for developers tuning answer quality and operators debugging
 the response stream.
+
+> **Which lane this page describes.** It documents the LEGACY chatqna
+> generation lane. The DEFAULT answering path since #3127's Phase 1 is the
+> agentic one, where the backend owns the run and the translation legs are
+> the ones described in
+> [Streaming translation]({{< relref "streaming-translation" >}}). The legacy
+> lane still answers today — Phase 2 removes it — and it is what the rest of
+> this page describes.
 
 ## LLM defaults
 
@@ -142,10 +150,7 @@ guessed; see
 
 Two modes:
 
-- **Default (`STREAMING_TRANSLATION_ENABLED=0`)** — generate the full
-  English answer, then translate. The user waits for generation to
-  finish before seeing any non-English content.
-- **Streaming (`STREAMING_TRANSLATION_ENABLED=1`)** — translate
+- **Default (`STREAMING_TRANSLATION_ENABLED=1`)** — translate
   incrementally as the English tokens arrive, so the user reads the
   target language live instead of waiting for a final flip. Uses an
   AST-based `translateMarkdown`-per-unit approach so markdown structure
@@ -153,6 +158,17 @@ Two modes:
   boundaries, and re-appends the verbatim separator so the original
   English fallback is still available if the translation stream is
   interrupted.
+- **Post-generation (`STREAMING_TRANSLATION_ENABLED=0`)** — generate the
+  full English answer, then translate. The user waits for generation
+  to finish before seeing any non-English content.
+
+On the **agentic** lane the two modes carry two more conditions, because
+that lane's translation is GPU-only: the per-unit relay needs a
+GPU-backed translator, and the end-of-stream translation is the GPU-only
+leg — with no GPU translation API configured (`GPU_NODE_HOST` or an
+explicit translation endpoint) the leg is skipped (`gpu_not_configured`)
+and the answer stays in English end to end. The agent-service reads the
+SAME variable as its delta-stream switch, at config load.
 
 For model trade-offs see
 [Choosing models → Role 4: Translation & Guardrails]({{< relref "choosing-models" >}}).
@@ -204,12 +220,12 @@ stripping pass that removes internal conversation markers
 | Variable | Default | Effect |
 |---|---|---|
 | `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | Generation model (recommended: `ibm-granite/granite-4.1-8b`). |
-| `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | Translation model. Empty value (env not set) disables translation. |
+| `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | Translation model. Unset or empty falls back to the deployment's default — the compose substitution `:-` covers both, so an empty value does NOT disable translation. |
 | `CHATQNA_SYSTEM_PROMPT` | built-in | Full system prompt override. |
 | `CHATQNA_ABSTENTION_INSTRUCTIONS` | built-in | Appended when abstention triggers. |
 | `CHATQNA_ENFORCE_ABSTENTION` | `true` | Force abstention when context is insufficient. |
 | `LLM_SELF_CONFIDENCE_ENABLED` | `0` (off) | Emit and parse `[[CONF:n]]` from the LLM. |
-| `STREAMING_TRANSLATION_ENABLED` | `0` | Stream the target language during generation. |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | Stream the target language during generation. On the agentic lane the per-unit relay needs a GPU-backed translator and the end-of-stream leg is GPU-only; on the legacy lane it gates the per-unit relay alone. |
 
 > **Model requirement.** The generation model must support OpenAI-
 > compatible guided JSON (`response_format={"type":"json_object"}`) where

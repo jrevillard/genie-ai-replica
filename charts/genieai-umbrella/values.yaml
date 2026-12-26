@@ -916,11 +916,17 @@ services:
       endpoint: ""
       modelId: ""
       # Stream the target-language chat translation during generation
-      # (issue #829) instead of an English-only stream. The frontend
-      # translates only the right-sidebar content client-side; chat
-      # answers are translated exclusively by this backend flag, so
-      # with it off the streamed answer stays English for non-English
-      # UI languages. Defaults ON.
+      # (issue #829) instead of translating the finished answer at the end
+      # of the stream. The frontend translates only the right-sidebar
+      # content client-side; chat answers are translated exclusively by
+      # this backend flag. With it off the per-unit relay is off and the
+      # finished answer is translated at the end instead — on the legacy
+      # path by the request-resolved translator (the CPU model only when
+      # the deployment resolves it to `cpu`, which the chart derives when
+      # no translation endpoint is configured — it never derives `auto`),
+      # on the agentic path by the GPU-only leg, which is skipped (and the
+      # answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
+      # Defaults ON.
       streamingEnabled: true
       # Which backend translates the answer.
       #
@@ -1014,6 +1020,30 @@ services:
       # these two rows with the Compose backend's entries.
       AGENT_TURNS_MAX_MESSAGES: ""
       AGENT_TURNS_MAX_CHARS: ""
+      # The agentic translation leg's allowances (#2353): the two knobs
+      # the backend leg reads fail-closed — a deployment missing one
+      # skips answer translation and the answer stays English, with an
+      # ERROR line in the log as the only signal. The render refuses a
+      # tier-on deployment that has not set them, so the chart ships a
+      # REFERENCE allowance.
+      # The allowance is the TURN's budget, not the translation's alone:
+      # the run's own usage is spent from it (the residual contract
+      # subtracts the run's terminal usage record), so it covers the
+      # run's own spend AND the translation's pass.
+      # TOKENS: the run's token cap (30000) plus the pass (the leg's own
+      # reference: 10000) = 40000 — the run's tokens are counted once.
+      # CALLS: the residual contract charges the run's calls as
+      # `model_calls + aux_model_calls`, and the run's fleet tally counts
+      # its auxiliary calls (the grounding judge, the preparation
+      # translation) in BOTH counters — so the run's charged calls are
+      # bounded by the fleet cap TWICE over (12 + 12 = 24), and the pass
+      # needs its own core count (10) on top: 24 + 10 = 34.
+      # An allowance below the run's own spend leaves the translation
+      # nothing to spend (the answer silently stays English). Re-size
+      # from a measured long answer per
+      # docs/agent-budget-deadline-pairs.md.
+      AGENT_TRANSLATION_MAX_TOKENS: "40000"
+      AGENT_TRANSLATION_MAX_CALLS: "34"
     secrets:
       # KEYCLOAK_PROXY_CLIENT_SECRET for the genie-proxy-client service
       # account (the realm's admin-API proxy). The value reaches the
@@ -1486,9 +1516,9 @@ okf:
   ragasCacheStorageClassName: ""  # "" = inherit pluggable.storageClassName ("" itself = cluster default)
 
 # The agentic tier — the governed document-QA agent (the agent-service).
-# Dark by default, the same posture the OKF tier ships: the workload
-# renders only when the tier is switched on, and the BFF's routing seam
-# stays on the legacy leg while it is off.
+# ON by default (the retirement's Phase 1 made the agentic path the
+# default answering path): the workload renders whenever the tier is
+# switched on, and the BFF's routing seam follows the same knob.
 #
 # ONE knob activates the tier on this surface (`agent.enabled`), the same
 # rule the Compose surface follows with AGENT_ENABLED: the flag decides
@@ -1528,7 +1558,17 @@ retrieval:
     env: {}
 
 agent:
-  enabled: false
+  # The agentic tier is the DEFAULT answering path (#3127 Phase 1, ADR
+  # agentic-018 R3): the legacy family is being retired, and a deployment
+  # whose agent tier is off renders with NO answering path at all. The
+  # chart refuses that posture ("agent off, legacy retired" —
+  # templates/services/backend.yaml), so the default has to be the posture
+  # the refusal accepts: the agent ON.
+  #
+  # It was dark (false) while the legacy family was still the default
+  # answering path; the flip lands with the retirement, and the legacy
+  # code stays in the tree, DARK, until the deletion (#3127 Phase 2).
+  enabled: true
   # The agent's OWN run store (ADR-017 D2): database, least-privilege user
   # and the Secret carrying the user's password. The migrate-tier hook Job
   # (templates/migrate/run-store-migrations-job.yaml) provisions them; the
@@ -1566,11 +1606,15 @@ agent:
   #   "-pydantic-ai" = the pydantic-ai runtime build
   #   "-deep-agents" = the deep-agents runtime build
   #
-  # There is NO default when the tier is served: the render refuses an
-  # absent runtime and a dissonant pair. A deployment that names no
-  # runtime serves the base loop in silence — the image says one thing,
-  # the service another — and that silence is the defect this value
-  # exists to remove.
+  # The base runtime IS the default (see `runtime.id` below): the tier is
+  # the default answering path, so the chart names the runtime the base
+  # image serves instead of refusing an install over it. The render still
+  # refuses an absent runtime and a dissonant pair — a deployment that
+  # CLEARS the value, or names an id the image it pulls does not serve,
+  # is refused by name. A deployment that names no runtime would serve
+  # the base loop in silence — the image says one thing, the service
+  # another — and that silence is the defect this value exists to
+  # remove.
   #
   # The pair must agree with the image it pulls:
   #   id "custom-minimal-loop" + suffix ""            = the base image
@@ -1587,7 +1631,19 @@ agent:
   # dependency). The suffix composes onto the version tag; a per-service
   # pin (agent.server.image.tag) names the EXACT tag and never receives it.
   runtime:
-    id: ""
+    # The runtime the BASE agent image serves (`custom-minimal-loop`) —
+    # the reference loop the default build ships. It is the default
+    # because the tier is the default answering path (#3127 Phase 1):
+    # a deployment that pulls a VARIANT image (the CI's per-harness
+    # builds) overrides BOTH halves of the pair — the id and the
+    # suffix — as one edit, exactly as the venues do
+    # (`deep-agents` + `-deep-agents`).
+    #
+    # The template renders the AGENT_RUNTIME_ID row from this value, so
+    # this map carries NO AGENT_RUNTIME_ID row: an operator row would
+    # win the merge and the render refuses it when it contradicts the
+    # value.
+    id: "custom-minimal-loop"
     imageTagSuffix: ""
   server:
     # The image this service runs. The tag is the chart's global
@@ -1612,7 +1668,79 @@ agent:
     resources: { requests: { cpu: 200m, memory: 512Mi }, limits: { cpu: 2, memory: 2Gi } }
     # opea-style env override map — rows here win over the template's
     # derived rows of the same name.
-    env: {}
+    #
+    # The run-budget SIZING (#3127 Phase 1). These ten knobs are the
+    # ones the run surface reads FAIL-CLOSED: the CODE never invents a
+    # number (a run against a deployment missing one is answered 503
+    # naming every missing knob), but the DEPLOYMENT configuration
+    # carries the size — sizing is configuration, never service source
+    # (the same rule the OKF sizing knobs follow). The chart therefore
+    # ships a REFERENCE budget, so a deployment that does not size its
+    # own runs still renders and still answers.
+    #
+    # The values are the ones the live venues run with (the laptop
+    # overlay's agent tier): a deployment that sizes its runs differently
+    # overrides them here, one knob at a time — the map merges key by
+    # key, so an overlay that sets one budget keeps every default beside
+    # it. (The V08 rollout record rehearsed the same set with a wider
+    # token budget — AGENT_RUN_MAX_TOTAL_TOKENS=50000.)
+    #
+    # The run's caps and the BFF's translation allowance are ONE budget:
+    # the allowance is the TURN's budget, so the run's own spend comes out
+    # of it FIRST (services.backend.env.AGENT_TRANSLATION_MAX_TOKENS and
+    # _MAX_CALLS — the allowance's own comment there states the rule).
+    # Raise the run's TOKEN cap (AGENT_RUN_MAX_TOTAL_TOKENS) or its
+    # MODEL-call cap (AGENT_RUN_MAX_MODEL_CALLS) and you must raise the
+    # allowance with it: those two are what the allowance is charged for (the
+    # run's tokens and its charged calls — the tool and step caps are not).
+    # An allowance below the run's own spend leaves the translation nothing
+    # to spend and the answer stays English. The rule and its arithmetic
+    # (the run's charged calls are counted twice — #3158):
+    # docs/agent-budget-deadline-pairs.md.
+    #
+    # The render guard still bites on a BLANKED knob (an empty value is
+    # a refusal, not a budget): set a knob to a WHOLE number of at least
+    # 1, never to "" and never to a decimal ("8.0" — the runtime's
+    # integer reader refuses a decimal spelling outright).
+    #
+    # Sizing: docs/agent-budget-deadline-pairs.md — the pair rule
+    # (AGENT_UPSTREAM_TIMEOUT_MS on the BFF leg >=
+    # AGENT_RUN_MAX_WALL_CLOCK_SECONDS + the translation and finalization
+    # reserves) holds with the values below against the default
+    # AGENT_UPSTREAM_TIMEOUT_MS of 3600000 ms.
+    env:
+      # Loop iterations (one iteration = one model call plus its tool
+      # dispatches).
+      AGENT_RUN_MAX_STEPS: "8"
+      # Model dispatches — the fleet budget: loop calls AND auxiliary
+      # calls (grounding judge, classification, preparation translation)
+      # spend it.
+      AGENT_RUN_MAX_MODEL_CALLS: "12"
+      # Tool dispatches, bounded independently of the step cap.
+      AGENT_RUN_MAX_TOOL_CALLS: "12"
+      # Served token usage per run (prompt + completion as the endpoint
+      # reports).
+      AGENT_RUN_MAX_TOTAL_TOKENS: "30000"
+      # Executed tool-result bytes per run (each result is truncated to
+      # AGENT_TOOL_MAX_RESULT_BYTES before it counts).
+      AGENT_RUN_MAX_EVIDENCE_BYTES: "200000"
+      # The deployment ceiling on every run's wall clock (seconds); a
+      # request may communicate a shorter deadline_ms, never a longer one.
+      AGENT_RUN_MAX_WALL_CLOCK_SECONDS: "240"
+      # Per-tool-operation bounds.
+      AGENT_TOOL_TIMEOUT_MS: "30000"
+      AGENT_TOOL_MAX_RESULTS: "10"
+      AGENT_TOOL_MAX_RESULT_BYTES: "50000"
+      # The citation judge's timeout.
+      AGENT_VERDICT_JUDGE_TIMEOUT_MS: "30000"
+    # The graph(s) the probe leg may read — the deployment's DECLARED
+    # CORPUS — are NOT set here: the chart renders them from the
+    # retriever's corpus graph (opea.retriever.arangoGraphName, the same
+    # source as ARANGO_GRAPH_NAME), so the declared corpus cannot name a
+    # graph this deployment does not serve. Compose derives the same row
+    # from ARANGO_GRAPH_NAME and the Ansible path from arango_graph_name.
+    # A deployment that serves several graphs names them here (the
+    # operator's row wins the merge).
   # The MCP upstreams this deployment declares. ONE entry carries BOTH
   # halves of an upstream — the agent's AGENT_MCP_SERVER_<NAME>_URL row
   # and the agent-service NetworkPolicy's egress rule to the peer that
@@ -1858,6 +1986,11 @@ opea:
     # RETRIEVER_* — every knob the retriever template reads, declared
     # with its template default (see the chatqna note).
     retrieverComponentName: "GENIE_RETRIEVER_ARANGODB"  # RETRIEVER_COMPONENT_NAME
+    # The corpus graph — the deployment's corpus lives here. ONE home for
+    # the precedence (genieai-umbrella.corpusGraphName): this graph, else
+    # the dataprep's, else "GRAPH". Every consumer (the retriever, the
+    # dataprep, the backend, the agent's declared corpus) reads it, so
+    # the corpus the deployment writes is the corpus it reads.
     arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
     logLevel: "info"                      # LOG_LEVEL
     rerankingStrategy: "slice"            # RERANKING_STRATEGY
@@ -1940,6 +2073,8 @@ opea:
     # template reads, declared with its template default (see the chatqna
     # note).
     dataprepComponentName: "GENIE_DATAPREP_ARANGODB"   # DATAPREP_COMPONENT_NAME
+    # The corpus graph — the FALLBACK for the retriever's cleared graph
+    # (genieai-umbrella.corpusGraphName owns the precedence).
     arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
     dataprepMaxConcurrentBatches: "20"    # DATAPREP_MAX_CONCURRENT_BATCHES
     dataprepIngestConcurrency: "1"        # DATAPREP_INGEST_CONCURRENCY (per-file ingest workers)

@@ -52,7 +52,7 @@ an empty env var produces). */ -}}
 {{- else if eq $mode "external" -}}
   {{- $host := $gpu.nodeHost -}}
   {{- if not $host -}}
-{{- fail "opea.gpu.mode=external requires opea.gpu.nodeHost (e.g. https://gpu-node:444); without it every orchestrator would render an empty GPU endpoint" -}}
+{{- fail "opea.gpu.mode=external requires opea.gpu.nodeHost (e.g. https://gpu-node:444); without it every orchestrator would render an empty GPU endpoint, and the agent tier (on by default) dials the same endpoints — its runs would have no model to call" -}}
   {{- else if not (regexMatch "^https?://" $host) -}}
 {{- fail (printf "opea.gpu.nodeHost %q carries no http:// or https:// scheme — the orchestrator endpoints are nodeHost + path, and a scheme-less endpoint is a URL no client can dial" $host) -}}
   {{- else -}}
@@ -239,6 +239,28 @@ Absent/nil values read OFF — an unexported toggle disables, never enables
 
 Signature: {{ include "genieai-umbrella.opeaGate" (dict "name" "<node>" "Values" .Values) }}
 */}}
+{{/*
+genieai-umbrella.corpusGraphName — the graph the deployment's corpus lives
+in. ONE home for the precedence, so every consumer reads the SAME graph:
+the retriever's corpus graph (opea.retriever.arangoGraphName — the
+retriever IS the corpus reader), else the dataprep's
+(opea.dataprep.arangoGraphName), else "GRAPH".
+
+Consumers: the retriever, the dataprep, the backend and the agent's
+declared corpus (AGENT_AUTHORIZED_GRAPHS — the graph set the probe leg
+reads). A consumer that derives its own precedence names a graph the
+others do not serve: the dataprep wrote to MYGRAPH while the retriever,
+the backend and the agent's declared corpus read GRAPH, so the corpus the
+deployment WRITES is not the corpus the deployment READS — and the agent's
+declared corpus named a graph the probe never reaches.
+
+Signature: {{ include "genieai-umbrella.corpusGraphName" . }}
+*/}}
+{{- define "genieai-umbrella.corpusGraphName" -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $retriever := index ($opea.retriever | default dict) "arangoGraphName" | default (index ($opea.dataprep | default dict) "arangoGraphName") | default "GRAPH" -}}
+{{- $retriever | toString -}}
+{{- end -}}
 {{- define "genieai-umbrella.opeaGate" -}}
 {{- $name := .name -}}
 {{- $opea := .Values.opea | default dict -}}

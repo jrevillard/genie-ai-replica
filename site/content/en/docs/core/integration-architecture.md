@@ -7,7 +7,7 @@ audience: "integrator, developer"
 mode: explanation
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-24
 ---
 
 This document describes how the GENIE.AI components fit together — service
@@ -606,7 +606,7 @@ dispatches to a pluggable backend chosen by `TRANSLATION_BACKEND`:
 |---|---|---|
 | `cpu` | Offline, sovereign — NLLB-200 (`Xenova/nllb-200-distilled-600M`) in-process | `services/translation/cpu-translate-backend.js` |
 | `gpu` | vLLM with the translation model (`VLLM_TRANSLATION_MODEL_ID`, default `google/gemma-3-4b-it`) | `services/translation/gpu-translate-backend.js` |
-| `auto` (default) | Try GPU, fall back to CPU on error | dispatcher |
+| `auto` (default) | Probe the GPU, retrying with backoff inside a bounded readiness window, then fall back to the CPU | dispatcher |
 
 The actual translation model is `VLLM_TRANSLATION_MODEL_ID` (e.g.
 `google/gemma-3-4b-it`, `google/translategemma-4b-it`, or
@@ -625,24 +625,32 @@ recommended options.
 |---|---|---|
 | `/api/translate` | Translate plain text | POST |
 | `/api/translate/markdown` | Translate Markdown (preserves formatting) | POST |
-| `/api/queries/stream` | Auto-translate response (SSE event `translation`) | POST |
+| `/api/queries/stream` | Auto-translate response — per-unit translated `chunk` frames with the flag on; a single `translation` frame only on the English-then-flip path (`STREAMING_TRANSLATION_ENABLED=0`) | POST |
 
-#### Translation flow in SSE
+#### Translation flow in SSE (the legacy chatqna lane)
 
 ```
 ChatQnA returns English response
   ↓
 Backend streams chunks (type: "chunk")
   ↓
-After "done" event, Backend calls translationService
+Backend calls translationService (the answer is complete)
   ↓
-Backend sends translation event (type: "translation")
+Backend sends the translation event (type: "translation")
+  ↓
+Backend sends the done event (type: "done")
   ↓
 Frontend/Mobile replaces content with translated text
 ```
 
 When `STREAMING_TRANSLATION_ENABLED=1`, the translation is streamed
-*during* generation (issue #829) instead of an English-then-flip pattern.
+*during* generation (issue #829) instead of an English-then-flip pattern: the
+translated units ride the `chunk` frames and NO `translation` frame is
+emitted. The flow above is the LEGACY chatqna lane; the default answering
+path is the agentic one, whose per-unit relay needs a GPU-backed translator
+and whose end-of-stream leg is GPU-only (skipped, `gpu_not_configured`,
+when no GPU translation API is configured — no `translation` frame then
+either).
 
 #### Environment variables
 
@@ -655,7 +663,7 @@ When `STREAMING_TRANSLATION_ENABLED=1`, the translation is streamed
 | `TRANSLATION_CACHE_HOST` | Redis host for cache | `localhost` |
 | `TRANSLATION_CACHE_PORT` | Redis port | `6379` |
 | `TRANSLATION_CACHE_PASSWORD` | Redis password | (none) |
-| `STREAMING_TRANSLATION_ENABLED` | Stream translation during generation | `0` |
+| `STREAMING_TRANSLATION_ENABLED` | Stream translation during generation | `1` |
 | `TRANSLATION_THREADS` | CPU thread pool size | `4` |
 | `TRANSLATION_BATCHES` | Parallel batches | `5` |
 

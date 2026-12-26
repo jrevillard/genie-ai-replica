@@ -48,7 +48,7 @@ job and missing from the other.
 
 ## The agent's GPU peer is a NAMED CIDR
 
-`render-agent-flags` carries `opea.gpu.allowedCIDRs={203.0.113.0/24}` —
+`render-base-flags` carries `opea.gpu.allowedCIDRs={203.0.113.0/24}` —
 the documentation range (RFC 5737), never a routable address. The
 agent's NetworkPolicy refuses a GPU peer it cannot NAME (a NetworkPolicy
 cannot express a hostname, so a DNS node host with no allowed CIDRs

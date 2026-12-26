@@ -1735,6 +1735,140 @@ def test_the_deepen_loop_names_a_release_line_it_could_not_fetch(tmp_path):
     ), proc.stdout + proc.stderr
 
 
+def test_the_deepen_loop_does_not_stop_when_the_merge_result_carries_the_line(
+    tmp_path,
+):
+    """The release-line stop must not red a pipeline the gate WOULD have
+    judged. In a checkout whose HEAD carries a second parent the gate's
+    release line is the merge result's FIRST parent — carried in the
+    checkout and grown by the deepening — so a failed target fetch does
+    NOT make the line unreachable.
+
+    The line here is cut (the deepening cannot mend it: the remote is
+    gone), so the gate keeps answering "read more history" and the loop
+    deepens; the target fetch fails on the way. The stop that names a
+    failed fetch must NOT fire — the line IS carried — and the loop ends
+    on the no-progress stop instead, which is the honest answer for a
+    checkout whose history cannot grow.
+    """
+    source = tmp_path / "merged-line-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(10):
+        _git(source, "commit", "-q", "--allow-empty", "-m",
+             f"main moves on {index}")
+    base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "change")
+    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = _shallow_checkout(
+        tmp_path, "merged-line-checkout", source,
+        [
+            # The change branch DEEPER than one: the merge base (the
+            # branch's parent, main's tip) has to be in the checkout for
+            # the merge to be a merge and not two unrelated histories.
+            ("+refs/heads/change:refs/remotes/origin/change", 2),
+            # The target branch under a ref of its OWN: the fixture is
+            # about the MERGE RESULT's first parent carrying the line,
+            # so the branch must not also be carried under a name the
+            # script's other carriers would answer for.
+            ("+refs/heads/main:refs/remotes/origin/target-main", 1),
+        ],
+        detach="refs/remotes/origin/target-main",
+    )
+    # The merge result: the checkout's HEAD carries a second parent, so
+    # the gate reads the release line from the FIRST parent.
+    _merge_result_checkout(checkout, "refs/remotes/origin/change")
+    # Every fetch updates the remote-tracking refs the remote's default
+    # refspec covers, so the target branch is carried under its own name
+    # as well — the fixture is about the MERGE RESULT's first parent
+    # carrying the line, so that other carrier is removed.
+    _git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
+    # The remote the target fetch needs is gone: the fetch fails, while
+    # the line stays carried by the merge result.
+    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "4000",
+    }, timeout=120)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    # The line IS carried: the stop that names a failed fetch must not
+    # have fired.
+    assert "could not read the release line, and the fetch that brings it failed" not in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
+    # The loop ended on the stop that fits this checkout: the history
+    # cannot grow.
+    assert "the deepening brought nothing new: the history cannot grow any more" in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
+
+
+def test_the_deepen_loop_does_not_stop_when_the_target_branch_is_carried_under_its_own_name(
+    tmp_path,
+):
+    """The release line is carried under MORE than one ref: the gate
+    reads the branch under its own name when the checkout carries it
+    there and the pipeline runs in the TARGET project (a fork's
+    same-named branch is a different branch, and the gate refuses it).
+
+    Here the target fetch fails while the branch stays carried under
+    its own name — the line is reachable, so the stop that names a
+    failed fetch must not fire. The target project is left UNSET, which
+    is how a local run reads: the pipeline's own project IS the
+    target's.
+    """
+    source = tmp_path / "own-name-line-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(10):
+        _git(source, "commit", "-q", "--allow-empty", "-m",
+             f"main moves on {index}")
+    base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "change")
+    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = _shallow_checkout(
+        tmp_path, "own-name-line-checkout", source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", 2),
+            ("+refs/heads/main:refs/remotes/origin/main", 1),
+        ],
+        detach="refs/remotes/origin/change",
+    )
+    # The remote the target fetch needs is gone: the fetch fails, while
+    # the branch stays carried under its own name.
+    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        # The target project is left UNSET: the pipeline's own project
+        # IS the target's, the way the gate reads it.
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "4000",
+    }, timeout=120)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "could not read the release line, and the fetch that brings it failed" not in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
+    assert "the deepening brought nothing new: the history cannot grow any more" in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
+
+
 def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
     """The ceiling alone is not a stop: the measured chain's natural
     length (main 1863, the PRD line 2179) sits BELOW the ceiling, so an

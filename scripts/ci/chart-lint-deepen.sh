@@ -12,16 +12,18 @@
 # or the loop runs out of ways to grow the history — then it fails
 # loudly.
 #
-# There are TWO stops, and they say different things:
+# There are THREE stops, and they say different things:
 #
 #   * THE BUDGET — CHART_HISTORY_MAX_DEPTH, an ABSOLUTE ceiling on the
 #     depth of the JUDGED chain (the one measured_depth() reads: the
-#     chain the GATE judges — in a merged-result checkout the merge
-#     result's first parent (the target tip the result was built from),
-#     elsewhere the target branch the job fetched as
-#     refs/remotes/origin/chart-target, and on a branch pipeline HEAD's
-#     first-parent chain). The budget is a CEILING, not a multiple of
-#     the step: the
+#     chain the GATE judges — a checkout whose HEAD carries a second
+#     parent judges the merge result's FIRST parent (the target tip
+#     the result was built from); otherwise the release line itself,
+#     carried under the ref the job fetched the target branch under
+#     (refs/remotes/origin/chart-target) or, in the target project,
+#     under its own name; and with no target branch named at all, the
+#     measurement falls back to HEAD's first-parent chain). The budget
+#     is a CEILING, not a multiple of the step: the
 #     step sequence doubles (50, 100, 200, ...) and the amount asked for
 #     is clipped to the budget left, so the last round lands ON the
 #     ceiling instead of overshooting it.
@@ -38,6 +40,16 @@
 #     the shared shallow boundary can grow a chain while the object
 #     count stands still (the commits were in the pack already), and it
 #     can shrink one chain's visible count while the other grows.
+#
+#   * THE RELEASE LINE UNREACHABLE — the line the gate compares with
+#     cannot be read AND the fetch that brings it failed. No depth
+#     brings a history that never arrives, so the loop stops at once
+#     and names the ACCESS, not the depth. The stop asks whether the
+#     line is CARRIED (the merge result's first parent, the ref the job
+#     fetched the target branch under, or — in the target project —
+#     the branch under its own name): a line the checkout carries is
+#     reachable, and the stop must not red a pipeline the gate would
+#     have judged.
 #
 # The knob has to cover the LONGEST RELEASE LINE, not just this
 # change's range: a release line whose history is cut cannot be judged
@@ -95,23 +107,43 @@ budget_exhausted() {
   report_fetch_failure
 }
 
+in_target_project() {
+  # Whether this pipeline runs in the merge request's TARGET project —
+  # so 'origin' IS the target project's remote. The gate reads it the
+  # same way: an UNSET target project means the pipeline's own project
+  # IS the target's (a local run has no fork), and a target project
+  # named and a project that is not it is the fork case — whatever the
+  # runner left unset.
+  local target_project="${CI_MERGE_REQUEST_PROJECT_PATH:-}"
+  if [ -z "$target_project" ]; then
+    return 0
+  fi
+  local project="${CI_PROJECT_PATH:-}"
+  [ -n "$project" ] && [ "$target_project" = "$project" ]
+}
+
 line_is_carried() {
   # Whether the checkout carries the line the GATE judges. The gate
   # reads: the ref the job's fetch block puts the target branch under;
-  # or — in a MERGED-RESULT checkout — the merge result's FIRST parent
-  # (the target tip the result was built from), which the checkout
-  # carries and the deepening grows; or — in the TARGET project — the
-  # branch under its own name. A fork's same-named branch is a
-  # DIFFERENT branch, and the gate refuses it.
+  # or — in a checkout whose HEAD carries a second parent — the merge
+  # result's FIRST parent (the target tip the result was built from),
+  # which the checkout carries and the deepening grows; or — in the
+  # TARGET project — the branch under its own name. A fork's
+  # same-named branch is a DIFFERENT branch, and the gate refuses it.
+  #
+  # The branch name is read from the ENVIRONMENT, not from the loop's
+  # own variable: the stop is evaluated before the loop's fetch block
+  # assigns that variable, and a value assigned later would be read as
+  # empty — the own-name carrier silently dropping out of the test.
   git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1 && return 0
   if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1 \
       && git rev-parse --verify --quiet "HEAD^1" >/dev/null 2>&1; then
     return 0
   fi
-  if [ "${CI_MERGE_REQUEST_PROJECT_PATH:-}" = "${CI_PROJECT_PATH:-}" ] \
-      && git rev-parse --verify --quiet \
-        "refs/remotes/origin/${target:-}" >/dev/null 2>&1; then
-    return 0
+  local name="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+  if [ -n "$name" ] && in_target_project; then
+    git rev-parse --verify --quiet "refs/remotes/origin/$name" >/dev/null 2>&1 \
+      && return 0
   fi
   return 1
 }

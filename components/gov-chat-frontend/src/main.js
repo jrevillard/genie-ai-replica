@@ -62,8 +62,8 @@ const initialLocale = detectInitialLocale(
   availableLocales
 );
 
-// Set the locale directly as a string (not as a ref)
-i18n.global.locale = initialLocale;
+// Composition API mode: i18n.global.locale is a writable ref — set .value.
+i18n.global.locale.value = initialLocale;
 document.documentElement.setAttribute('lang', initialLocale);
 
 // ThemeManager singleton handles initial theme detection and DOM application
@@ -93,7 +93,7 @@ app.use(VueApexCharts);
 
 // Create a global method for changing locale
 app.config.globalProperties.$setLocale = function (locale) {
-  i18n.global.locale = locale;
+  i18n.global.locale.value = locale;
   try {
     localStorage.setItem('userLocale', locale);
   } catch {

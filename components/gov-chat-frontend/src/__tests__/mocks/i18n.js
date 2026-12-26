@@ -4,11 +4,12 @@
 // store's t() helper) only need te/t; te returning false routes every
 // lookup to the caller's fallback string, which is what the store tests
 // assert against.
+// Composition API mode shape: i18n.global.locale is a ref (.value).
 const i18n = {
   global: {
     te: () => false,
     t: (key) => key,
-    locale: 'en'
+    locale: { value: 'en' }
   }
 };
 

@@ -8,14 +8,15 @@
 
 const { mount } = require('@vue/test-utils');
 const OkfLabGuideDialog = require('@/components/okf/editor/LabGuideDialog.vue').default;
-// translateMixin resolves through $i18n — seed it with the REAL en locale
-// (the ragas-guide.test.js harness pattern).
+// translateMixin resolves through the injected $tm global property — seed it
+// with the REAL en locale (the ragas-guide.test.js harness pattern).
 const en = require('@/i18n/locales/en.js').default;
+const { rawTm } = require('../../helpers/realI18n');
 
 function mountGuide() {
   return mount(OkfLabGuideDialog, {
     global: {
-      mocks: { $i18n: { locale: 'en', messages: { en } } },
+      mocks: { $tm: rawTm(en) },
       stubs: {
         DsDialog: { template: '<div><slot /></div>' },
         DsTabs: { template: '<div><slot /></div>' },

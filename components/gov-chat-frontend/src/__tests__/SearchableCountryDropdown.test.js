@@ -2,10 +2,7 @@
 
 const { mount } = require('@vue/test-utils');
 const SearchableCountryDropdown = require('@/components/SearchableCountryDropdown.vue').default;
-
-// Mock i18n
-const mockT = jest.fn((key) => key);
-const mockTe = jest.fn(() => false);
+const { rawTm } = require('./helpers/realI18n');
 
 function createWrapper(props = {}) {
   return mount(SearchableCountryDropdown, {
@@ -18,9 +15,7 @@ function createWrapper(props = {}) {
     },
     global: {
       mocks: {
-        $i18n: { t: mockT, te: mockTe, locale: 'en' },
-        $t: mockT,
-        $te: mockTe
+        $i18n: { locale: 'en' }
       }
     }
   });
@@ -98,6 +93,49 @@ describe('SearchableCountryDropdown', () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.displayCode).toBe('');
+    });
+  });
+
+  describe('translated country catalogue', () => {
+    it('loads the country names from the raw $tm message object', () => {
+      const wrapper = mount(SearchableCountryDropdown, {
+        global: {
+          mocks: {
+            $i18n: { locale: 'fr' },
+            $tm: rawTm({ countries: { FR: 'France', DE: 'Allemagne' } })
+          }
+        }
+      });
+
+      expect(wrapper.vm.allCountries).toEqual([
+        { code: 'DE', name: 'Allemagne' },
+        { code: 'FR', name: 'France' }
+      ]);
+      expect(wrapper.vm.getCountryNameByCode('DE')).toBe('Allemagne');
+    });
+
+    it.each([
+      ['an empty message object', () => ({})],
+      [
+        'a throwing lookup',
+        () => {
+          throw new Error('i18n unavailable');
+        }
+      ]
+    ])('falls back to the default country list for %s', (_name, $tm) => {
+      const wrapper = mount(SearchableCountryDropdown, {
+        global: {
+          mocks: {
+            $i18n: { locale: 'en' },
+            $tm
+          }
+        }
+      });
+
+      const defaults = wrapper.vm.getDefaultCountries();
+      expect(defaults.length).toBeGreaterThan(0);
+      expect(wrapper.vm.allCountries.map((c) => c.code).sort()).toEqual(defaults.map((c) => c.code).sort());
+      expect(wrapper.vm.allCountries.find((c) => c.code === 'DE')).toEqual({ code: 'DE', name: 'Germany' });
     });
   });
 });

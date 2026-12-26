@@ -19,11 +19,11 @@
  *
  * Locale awareness
  * ----------------
- * The mixin reads the active locale from `this.$i18n.locale` so a `$i18n.locale`
- * watcher in the parent (AdminDashboard does this) propagates correctly via
- * `$forceUpdate()`. If `$i18n` is missing (component mounted outside an app
- * context, e.g. in a unit test), the fallback is returned silently — same
- * behaviour as AdminDashboard.
+ * The mixin reads the raw message through `this.$tm(key)` — the Composition
+ * API mode global injection of the composer's raw lookup, which resolves the
+ * active locale and its fallback chain (en) itself. If `$tm` is missing
+ * (component mounted outside an app context, e.g. in a unit test), the
+ * fallback is returned silently — same behaviour as AdminDashboard.
  */
 export default {
   methods: {
@@ -40,7 +40,7 @@ export default {
      * @returns {string}
      */
     translate(key, fallback = '', named) {
-      if (!this.$i18n) {
+      if (typeof this.$tm !== 'function') {
         // Match AdminDashboard.translate — when i18n is unavailable we still
         // fall back to the key itself if no explicit fallback was supplied,
         // so missing strings are obvious in the UI rather than silently empty.
@@ -55,21 +55,16 @@ export default {
         // helper interpolates via .replace('{x}') afterwards, so compiled
         // output silently dropped their placeholders (live 2026-10-09: the
         // advisor scorecard rendered "positives / claimed · negatives /
-        // suppressed" with every slot gone, while jest — which has no $i18n
-        // and returns the fallback verbatim — stayed green). Walk the raw
-        // message tree instead: active locale first, then the 'en' tree.
-        const resolve = (msgs, path) =>
-          path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), msgs);
-        const messages = this.$i18n.messages;
-        const locale = this.$i18n.locale || 'en';
-        const hit = resolve(messages && messages[locale], key);
+        // suppressed" with every slot gone, while jest — which has no i18n
+        // and returns the fallback verbatim — stayed green). $tm returns the
+        // raw message for the active locale (Composition API mode) with the
+        // fallback chain applied.
+        const hit = this.$tm(key);
         if (typeof hit === 'string') return interpolateNamed(hit, named);
-        const en = resolve(messages && messages.en, key);
-        if (typeof en === 'string') return interpolateNamed(en, named);
         return interpolateNamed(fallback || key, named);
       } catch (e) {
         console.error(`[translateMixin] Translation error for key ${key}:`, e);
-        return fallback || key;
+        return interpolateNamed(fallback || key, named);
       }
     }
   }

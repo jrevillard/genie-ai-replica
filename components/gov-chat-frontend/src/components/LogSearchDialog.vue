@@ -276,7 +276,6 @@ export default {
   emits: ['close', 'search-results'],
   data() {
     return {
-      currentLocale: this.getCurrentLanguage(),
       searchParams: {
         term: '',
         level: '',
@@ -346,9 +345,9 @@ export default {
       }
     },
     translate(key, fallback = '') {
-      if (!this.$i18n) return fallback;
+      if (typeof this.$t !== 'function') return fallback;
       try {
-        const translation = this.$i18n.t(key, { locale: this.currentLocale });
+        const translation = this.$t(key);
         if (translation === key) {
           return fallback || key;
         }
@@ -357,19 +356,6 @@ export default {
         console.error('Translation error:', e);
         return fallback || key;
       }
-    },
-    getCurrentLanguage() {
-      if (this.$i18n && this.$i18n.locale) {
-        return this.$i18n.locale;
-      }
-      try {
-        const savedLocale = localStorage.getItem('userLocale');
-        if (savedLocale) {
-          return savedLocale;
-        }
-        // eslint-disable-next-line no-empty
-      } catch {}
-      return 'en';
     },
     formatDate(date) {
       return date.toISOString().split('T')[0];

@@ -89,7 +89,7 @@ export default {
     chartSeries() {
       return this.chartData.map((category) => ({
         ...category,
-        data: (category.data || []).map((point) => ({ ...point, x: translatePeriodLabel(point.x, this.$i18n) }))
+        data: (category.data || []).map((point) => ({ ...point, x: translatePeriodLabel(point.x, this.$t) }))
       }));
     }
   },
@@ -214,8 +214,7 @@ export default {
     translate(key, defaultValue) {
       if (this.isI18nReady) {
         try {
-          const locale = this.$i18n ? this.$i18n.locale : 'en';
-          const translation = this.$i18n.t(key, { locale: locale });
+          const translation = this.$t(key);
           if (translation === key) {
             return defaultValue;
           }

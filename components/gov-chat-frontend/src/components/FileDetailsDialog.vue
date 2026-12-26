@@ -1043,11 +1043,10 @@ export default {
       }
     },
     translate(key, fallback) {
-      if (this.$i18n && this.$i18n.t) {
-        // vue-i18n v10+ dropped the t(key, locale) locale-string overload;
+      if (typeof this.$t === 'function') {
         // currentLocale is synced from the active locale, so plain t(key)
-        // resolves the same message in the same locale.
-        const translation = this.$i18n.t(key);
+        // resolves the message in the active locale.
+        const translation = this.$t(key);
         if (translation === key) {
           return fallback || key;
         }

@@ -281,7 +281,6 @@ function createAdminDashboardWrapper(storeOverrides = {}, extraMocks = {}, extra
       plugins: [store],
       mocks: {
         $t: (key) => key,
-        $te: () => true,
         $i18n: { locale: 'en' },
         ...extraMocks
       },
@@ -493,7 +492,6 @@ describe('AdminDashboard', () => {
           plugins: [store],
           mocks: {
             $t: (key) => key,
-            $te: () => true,
             $i18n: { locale: 'en' }
           },
           stubs: {

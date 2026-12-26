@@ -39,8 +39,7 @@ function createLogSearchDialogWrapper() {
     attachTo: div,
     global: {
       mocks: {
-        $t: (key) => key,
-        $te: () => true
+        $t: (key) => key
       }
     },
     props: {}

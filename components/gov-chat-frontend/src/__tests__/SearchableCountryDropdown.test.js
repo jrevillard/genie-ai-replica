@@ -4,10 +4,6 @@ const { mount } = require('@vue/test-utils');
 const SearchableCountryDropdown = require('@/components/SearchableCountryDropdown.vue').default;
 const { rawTm } = require('./helpers/realI18n');
 
-// Mock i18n
-const mockT = jest.fn((key) => key);
-const mockTe = jest.fn(() => false);
-
 function createWrapper(props = {}) {
   return mount(SearchableCountryDropdown, {
     props: {
@@ -19,9 +15,7 @@ function createWrapper(props = {}) {
     },
     global: {
       mocks: {
-        $i18n: { t: mockT, te: mockTe, locale: 'en' },
-        $t: mockT,
-        $te: mockTe
+        $i18n: { locale: 'en' }
       }
     }
   });

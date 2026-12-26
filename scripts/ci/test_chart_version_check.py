@@ -1869,7 +1869,7 @@ def test_the_deepen_loop_does_not_stop_when_the_target_branch_is_carried_under_i
     ), proc.stdout + proc.stderr
 
 
-def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_own_ref(
+def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_job_ref(
     tmp_path,
 ):
     """The ref the job's fetch block WRITES is the FIRST carrier the

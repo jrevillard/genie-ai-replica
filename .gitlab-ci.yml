@@ -6016,10 +6016,12 @@ chart:lint:
     # (the target tip the result was built from); otherwise the release
     # line under the ref the job fetched the target branch under
     # (refs/remotes/origin/chart-target); and with no target branch
-    # named at all, the measurement falls back to HEAD's first-parent
+    # carried under that ref (no target branch named, or the ref
+    # absent), the measurement falls back to HEAD's first-parent
     # chain — the gate's THIRD carrier, the branch under its own name
     # in the target project, is the STOP's test, not the budget's
-    # measure; the OTHER chains a round deepens — a merge-request's source branch
+    # measure; the
+    # OTHER chains a round deepens — a merge-request's source branch
     # below the merge result — are NOT part of the measurement, so a
     # checkout can hold more than this number in total) — not a number
     # of commits to ADD. The gate
@@ -6736,9 +6738,11 @@ chart:lint:
           # NO origin fallback here: origin is the FORK in this branch, and
           # a branch of the same name in the fork is a DIFFERENT branch —
           # fetching it would put the fork's chain under the target's ref,
-          # and the gate reads that ref FIRST. The line is then simply not
-          # carried: the gate answers exit 3 ("read more history") and the
-          # deepen loop's own stop reds the job naming the cause.
+          # and the gate reads that ref FIRST. The fork's line is then not
+          # carried under that ref: the gate answers exit 3 ("read more
+          # history") and the deepen loop's own stop reds the job naming
+          # the cause. (A merge-result checkout still carries the line —
+          # its first parent is the target tip, and the gate judges that.)
           git fetch --quiet $depth "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
             || git fetch --quiet $depth "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
             || echo "warning: could not fetch the target branch $target from the target project — the release line is not carried, and the gate cannot compare this change with it"

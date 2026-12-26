@@ -20,9 +20,10 @@
 #     parent judges the merge result's FIRST parent (the target tip
 #     the result was built from); otherwise the release line under the
 #     ref the job fetched the target branch under
-#     (refs/remotes/origin/chart-target); and with no target branch
-#     named at all, the measurement falls back to HEAD's first-parent
-#     chain. The gate's THIRD carrier — the branch under its own name,
+#     (refs/remotes/origin/chart-target); and with no release line
+#     carried under that ref (no target branch named, or the ref
+#     absent), the measurement falls back to HEAD's first-parent chain.
+#     The gate's THIRD carrier — the branch under its own name,
 #     in the target project — is the STOP's test, not the budget's
 #     measure). The budget is a CEILING, not a multiple of the step: the
 #     step sequence doubles (50, 100, 200, ...) and the amount asked for
@@ -446,12 +447,13 @@ while :; do
       # NO origin fallback here: origin is the FORK in this branch, and a
       # branch of the same name in the fork is a DIFFERENT branch — it
       # would put the fork's chain under the ref the gate reads FIRST, and
-      # the gate would answer a verdict over the fork's line. The line
-      # stays uncarried UNDER THAT REF: the gate keeps asking for it,
-      # and the stop below reds the job naming the cause. (A
-      # merge-result checkout is the one shape that still carries the
-      # line: its first parent is the target tip, and the gate judges
-      # that.)
+      # the gate would answer a verdict over the fork's line. The FORK's
+      # line stays uncarried under the ref the gate reads FIRST; the
+      # TARGET line is carried there only by the fetch above, and when
+      # that fetch fails the gate keeps asking for it and the stop below
+      # reds the job naming the cause. (A merge-result checkout is the
+      # one shape that still carries the line: its first parent is the
+      # target tip, and the gate judges that.)
       #
       # A FAILED fetch is remembered: the stop would otherwise blame the
       # depth for a history that never arrives, and the operator would

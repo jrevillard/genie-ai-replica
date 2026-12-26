@@ -687,8 +687,84 @@ for value in '{"certbot_staging": "yes"}' '{"certbot_staging": ""}'; do
     fail "the validation play accepted a certbot_staging spelling it cannot interpret ($value) — the table and the row disagree"
 done
 
+# ---------------------------------------------------------------------------
+# 6. The canonical CHAT_STREAMING_ENABLED row (#3142): the backend disables
+#    SSE streaming only when the variable is the lowercase literal "false".
+#    Ansible renders a YAML boolean `false` as "False", so the row must emit
+#    the canonical lowercase spelling whatever the operator wrote (the
+#    certbot_staging bug class above). The row is extracted from env.j2 and
+#    rendered through a real ansible run.
+# ---------------------------------------------------------------------------
+python3 - "$ENVJ2" "$TMP" <<'PYEOF'
+import os, sys
+envj2, tmp = sys.argv[1], sys.argv[2]
+lines = open(envj2).read().split("\n")
+start = None
+for i, line in enumerate(lines):
+    if "{% if" in line and "chat_streaming_enabled" in line and not line.strip().startswith("#"):
+        start = i
+        break
+if start is None:
+    sys.exit("could not find the chat_streaming_enabled row in %s" % envj2)
+block = []
+for line in lines[start:]:
+    block.append(line)
+    if "{% endif %}" in line:
+        break
+else:
+    sys.exit("the chat_streaming_enabled row in %s has no closing endif" % envj2)
+with open(os.path.join(tmp, "streaming_row.j2"), "w") as fh:
+    fh.write("\n".join(block) + "\n")
+PYEOF
+
+cat > "$TMP/streaming-row.yml" <<YAML
+- name: GENIE.AI chat_streaming_enabled row render
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Render the extracted row
+      ansible.builtin.template:
+        src: $TMP/streaming_row.j2
+        dest: "{{ row_out }}"
+      vars:
+        row_out: "{{ row_out }}"
+YAML
+
+render_streaming() { # $1 = extra vars JSON (may be empty), $2 = output file
+  ansible-playbook -i localhost, "$TMP/streaming-row.yml" \
+    -e "row_out=$2" ${1:+-e "$1"} > "$TMP/streaming-row.log" 2>&1 ||
+    { tail -20 "$TMP/streaming-row.log" >&2; fail "the chat_streaming_enabled row render failed"; }
+}
+
+check_streaming() { # $1 = label, $2 = extra vars JSON, $3 = expected value ('' = row absent)
+  render_streaming "$2" "$TMP/streaming-row.out"
+  got=$(grep -c '^CHAT_STREAMING_ENABLED=' "$TMP/streaming-row.out" || true)
+  if [ "$3" = "" ]; then
+    [ "$got" = "0" ] ||
+      fail "the chat_streaming_enabled row rendered a value for $1 (expected absent)"
+    return
+  fi
+  [ "$got" = "1" ] ||
+    fail "the chat_streaming_enabled row rendered $got CHAT_STREAMING_ENABLED lines (expected 1) for $1"
+  value=$(sed -n 's/^CHAT_STREAMING_ENABLED=//p' "$TMP/streaming-row.out")
+  [ "$value" = "$3" ] ||
+    fail "the chat_streaming_enabled row rendered CHAT_STREAMING_ENABLED=$value for $1 (expected $3) — the backend compares against the lowercase literal, so anything else changes what the deployment does"
+}
+
+check_streaming "an unset flag" "" ""
+check_streaming "an unquoted boolean true" '{"chat_streaming_enabled": true}' "true"
+check_streaming "a quoted true" '{"chat_streaming_enabled": "true"}' "true"
+check_streaming "an unquoted integer 1" '{"chat_streaming_enabled": 1}' "true"
+check_streaming "a quoted 1" '{"chat_streaming_enabled": "1"}' "true"
+check_streaming "an unquoted boolean false" '{"chat_streaming_enabled": false}' "false"
+check_streaming "a quoted false" '{"chat_streaming_enabled": "false"}' "false"
+check_streaming "an unquoted integer 0" '{"chat_streaming_enabled": 0}' "false"
+check_streaming "a quoted 0" '{"chat_streaming_enabled": "0"}' "false"
+
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
 echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings."
+echo "OK: the chat_streaming_enabled row renders the canonical lowercase value under every spelling (booleans included);"

@@ -261,7 +261,7 @@ def endpoint_verify() -> bool:
 
     Same single-home rationale as :func:`endpoint_auth_headers`."""
     # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
-    return os.getenv("MODEL_SSL_SKIP_VERIFY", os.getenv("OPEA_SSL_SKIP_VERIFY", "")) != "1"
+    return (os.getenv("MODEL_SSL_SKIP_VERIFY") or os.getenv("OPEA_SSL_SKIP_VERIFY", "")) != "1"
 
 
 # The retriever's document summarizer, a ChatOpenAI with no fallback: its

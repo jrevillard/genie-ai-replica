@@ -24,8 +24,9 @@ answering path, and the switches around it are gone.
   The core agent stack (`agent-run-store-migrations`, `agent-service`,
   `retrieval-service`, `mock-scheduler`) is always-on, one replica, with no
   `agent` compose profile. Only the optional web-search pair (`searxng`,
-  `pii-service`) keeps its own gates. The umbrella chart keeps its
-  `agent.enabled` switch until chart wave #3144.
+  `pii-service`) keeps the `agent` profile (`pii-service` also `okf`),
+  activated by Ansible when `agent_web_search_enabled=1`. The umbrella chart
+  keeps its `agent.enabled` switch until chart wave #3144.
 - `GUARDRAIL_URL` in dataprep and the dataprep guardrail step.
 - The compose image variables of the retired family:
   `GENIE_AI_CHATQNA_SERVER_IMAGE`, `GENIE_AI_RETRIEVER_ARANGO_IMAGE`,
@@ -60,11 +61,12 @@ assertions and seeds the tool catalog.
 
 The legacy chatqna relay is retired: the agentic path is the only answering
 path. On Compose and Ansible, Phase 2 has landed (#3142) — `AGENT_ENABLED`
-and the `agent` compose profile are removed and the core agent stack is
-always-on (see the section above). On Kubernetes, `agent.enabled` (the
-umbrella chart) defaults to **1** and the chart **refuses** a render whose
-agent tier is off with the legacy family retired — "agent off, legacy
-retired"; the chart's switch and refusal stay until chart wave #3144.
+is removed and the core agent stack lost its `agent` compose profile (the
+optional `searxng`/`pii-service` pair keeps it) and is always-on (see the
+section above). On Kubernetes, `agent.enabled` (the umbrella chart) defaults
+to **1** and the chart **refuses** a render whose agent tier is off with the
+legacy family retired — "agent off, legacy retired"; the chart's switch and
+refusal stay until chart wave #3144.
 
 **What changes for a Compose deployment**
 
@@ -129,10 +131,12 @@ the two credentials and no sizing knobs.
   `agent-arango-secret`), the same way the other per-service ArangoDB
   credentials are provisioned — the chart's migration hook reads it, and the
   agent refuses to start without the store.
-- `agent.enabled=false` is REFUSED unless `opea.legacyQuery.enabled=true`:
-  the release would otherwise render a backend with no way to answer. The
-  legacy family is the temporary alternative, until the retirement's later
-  phase deletes it.
+- `agent.enabled=false` is still REFUSED by the chart unless
+  `opea.legacyQuery.enabled=true` (chart update tracked by #3144), but since
+  #3145 the BFF always calls the agent run API: enabling the legacy family
+  no longer restores chat. Treat `agent.enabled=false` as a transient
+  "serve nothing" posture only; the chart guard's message is stale until
+  #3144.
 - The tier's SIZING ships with the chart (`agent.server.env`,
   `services.backend.env`, `agent.runtime.id`), the way the admission lane's
   size already did. A deployment that sizes its own runs overrides them one
@@ -276,10 +280,13 @@ knob until it is set, exactly the missing-budget-knob posture.
   (`AGENT_RUN_RETENTION_DAYS`, default 90).
 
 A Kubernetes deployment that must not serve agent runs keeps
-`agent.enabled=false` and provisions nothing — transiently, since #3142
-removed the Compose/Ansible switch entirely and the chart's switch follows
-in #3144. The chart still REFUSES `agent.enabled=false` unless the legacy
-family is switched on: a release with no answering path is refused by name.
+`agent.enabled=false` and provisions nothing — a transient "serve nothing"
+posture: #3142 removed the Compose/Ansible switch entirely and the chart's
+switch follows in #3144. The chart still REFUSES `agent.enabled=false`
+unless `opea.legacyQuery.enabled=true`, but since #3145 the BFF always calls
+the agent run API, so enabling the legacy family no longer restores chat —
+the chart guard's "BFF would dial a chatqna Service" message is stale until
+#3144.
 
 Also on this slice: the chart refuses a render that serves the agent
 without the logs tier (`observability.logs.enabled`) — the run-event

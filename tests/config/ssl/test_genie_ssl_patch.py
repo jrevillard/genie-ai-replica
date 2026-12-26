@@ -75,17 +75,30 @@ class TestSSLBypass:
         ctx = ssl.create_default_context()
         assert ctx.verify_mode == ssl.CERT_NONE, "SSL should be bypassed when enabled"
 
-    def test_transitional_chart_spelling_still_skips_verify_in_a_fresh_process(self):
-        """OPEA_SSL_SKIP_VERIFY is the chart's spelling until #3144; a fresh process with only it set skips verify."""
+    def test_transitional_chart_spelling_fallback_and_precedence_in_a_fresh_process(
+        self,
+    ):
+        """OPEA_SSL_SKIP_VERIFY (chart until #3144) applies only when the new name is empty/unset."""
         import subprocess
 
-        code = (
-            "import os, ssl; os.environ.pop('MODEL_SSL_SKIP_VERIFY', None); "
-            "os.environ['OPEA_SSL_SKIP_VERIFY'] = '1'; "
-            f"exec(compile(open({GENIE_SSL_PATCH_PATH!r}).read(), 'genie_ssl_patch.py', 'exec')); "
-            "assert ssl.create_default_context().verify_mode == ssl.CERT_NONE"
-        )
-        subprocess.run([sys.executable, "-c", code], check=True)
+        cases = [
+            (None, "1", "ssl.CERT_NONE"),
+            ("", "1", "ssl.CERT_NONE"),
+            ("0", "1", "ssl.CERT_REQUIRED"),
+        ]
+        for new_value, old_value, expected in cases:
+            code = (
+                "import os, ssl\n"
+                f"new = {new_value!r}\n"
+                "if new is None:\n"
+                "    os.environ.pop('MODEL_SSL_SKIP_VERIFY', None)\n"
+                "else:\n"
+                "    os.environ['MODEL_SSL_SKIP_VERIFY'] = new\n"
+                f"os.environ['OPEA_SSL_SKIP_VERIFY'] = {old_value!r}\n"
+                f"exec(compile(open({GENIE_SSL_PATCH_PATH!r}).read(), 'genie_ssl_patch.py', 'exec'))\n"
+                f"assert ssl.create_default_context().verify_mode == {expected}\n"
+            )
+            subprocess.run([sys.executable, "-c", code], check=True)
 
     def test_ssl_skip_is_one_way(self):
         """Monkey-patch is process-wide and irreversible.

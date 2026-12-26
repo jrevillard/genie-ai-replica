@@ -3131,6 +3131,36 @@ class TestLoadWithDoclingRemote:
         mock_aiohttp_session.TCPConnector.assert_called_once_with(ssl=False)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("env", "expected_ssl"),
+        [
+            ({"OPEA_SSL_SKIP_VERIFY": "1"}, False),
+            ({"MODEL_SSL_SKIP_VERIFY": "0", "OPEA_SSL_SKIP_VERIFY": "1"}, True),
+            ({"MODEL_SSL_SKIP_VERIFY": "", "OPEA_SSL_SKIP_VERIFY": "1"}, False),
+        ],
+    )
+    async def test_ssl_skip_verify_reads_new_name_and_falls_back(
+        self, temp_file, mock_aiohttp_session, monkeypatch, env, expected_ssl
+    ):
+        """MODEL_SSL_SKIP_VERIFY wins; OPEA_SSL_SKIP_VERIFY (chart until #3144) is the fallback."""
+        from dataprep.genieai_dataprep_utils import _load_with_docling_remote
+
+        monkeypatch.delenv("MODEL_SSL_SKIP_VERIFY", raising=False)
+        monkeypatch.delenv("OPEA_SSL_SKIP_VERIFY", raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        with (
+            patch(
+                "dataprep.genieai_dataprep_utils.DOCLING_ENDPOINT",
+                "https://gpu:5001",
+            ),
+            patch("dataprep.genieai_dataprep_utils.DOCLING_ENDPOINT_TIMEOUT", 30),
+        ):
+            await _load_with_docling_remote(temp_file)
+
+        mock_aiohttp_session.TCPConnector.assert_called_once_with(ssl=expected_ssl)
+
+    @pytest.mark.asyncio
     async def test_api_key_injected_when_set(self, temp_file, mock_aiohttp_session):
         """When VLLM_API_KEY is set, ClientSession receives Authorization: Bearer header."""
         import os

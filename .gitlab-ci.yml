@@ -8207,7 +8207,7 @@ config:validate:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       # GitLab caps `rules:changes` at 50 patterns per rules:changes
-      # SECTION; this section carries 40, so a new gate's trigger may have to
+      # SECTION; this section carries 44, so a new gate's trigger may have to
       # REPLACE a broader one rather than add to it.
       changes:
         - "env"
@@ -8304,11 +8304,13 @@ config:validate:
         # not exclude — so a rename of it must run the gate as well.
         - "**/.dockerignore"
         # The .dockerignore parity gate
-        # (tests/config-validator/__tests__/dockerignore-parity.test.js) also
-        # reads each Dockerfile's COPY surface and the build contexts declared
-        # in this CI file: an image whose Dockerfile starts copying a new tree
-        # (or a new build job added without a .dockerignore) must run the gate
-        # in its own pipeline, not as a red main pipeline after the merge.
+        # (tests/config-validator/__tests__/dockerignore-parity.test.js) reads
+        # the build contexts declared in this CI file and every tracked
+        # .gitignore; the backend image surface gate
+        # (tests/config-validator/__tests__/backend-image-surface.test.js)
+        # reads the backend Dockerfile's COPY lines. A new build job (or a
+        # Dockerfile edit) must run both gates in its own pipeline, not as a
+        # red main pipeline after the merge.
         - "**/Dockerfile*"
         # The parity gate reads EVERY tracked .gitignore (root and nested), so
         # a change to a nested one must run it too — the root-only

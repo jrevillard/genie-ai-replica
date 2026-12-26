@@ -70,10 +70,17 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     expect(dockerignoreMatches(parsed, 'logs/a.txt')).toBe(true);
   });
 
-  test('a leading slash is preserved, so the pattern matches no relative path', () => {
+  test('a leading slash is stripped like ignorefile.ReadAll', () => {
     const parsed = rules('/google-credentials*.json\n');
-    expect(parsed[0].pattern).toBe('/google-credentials*.json');
-    expect(dockerignoreMatches(parsed, 'google-credentials.json')).toBe(false);
+    expect(parsed[0].pattern).toBe('google-credentials*.json');
+    expect(dockerignoreMatches(parsed, 'google-credentials.json')).toBe(true);
+    expect(dockerignoreMatches(parsed, 'a/google-credentials.json')).toBe(false);
+  });
+
+  test('a negated pattern is trimmed after the ! marker', () => {
+    const parsed = rules('**/*.log\n!  keep.log\n');
+    expect(parsed[1].pattern).toBe('keep.log');
+    expect(dockerignoreMatches(parsed, 'keep.log')).toBe(false);
   });
 });
 
@@ -130,7 +137,15 @@ describe('CI build context parsing', () => {
       "    DOCKERFILE: 'Dockerfile.beta'",
       'scan:alpha:',
       '  variables:',
-      '    IMAGE_NAME: "alpha"'
+      '    IMAGE_NAME: "alpha"',
+      'build:gamma:',
+      '  some:',
+      '    variables:',
+      '      INNER: "x"',
+      '  variables:',
+      '    IMAGE_NAME: "gamma"',
+      '    CONTEXT: "contexts/gamma/"',
+      '    DOCKERFILE: "contexts/gamma/Dockerfile"'
     ].join('\n');
     expect(parseGitlabCiBuildContexts(yaml)).toEqual([
       {
@@ -144,6 +159,12 @@ describe('CI build context parsing', () => {
         imageName: 'beta',
         context: '.',
         dockerfile: 'Dockerfile.beta'
+      },
+      {
+        name: 'build:gamma',
+        imageName: 'gamma',
+        context: 'contexts/gamma/',
+        dockerfile: 'contexts/gamma/Dockerfile'
       }
     ]);
   });
@@ -194,13 +215,60 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
     expect(report.gaps).toEqual([]);
     expect(report.candidatesChecked).toBeGreaterThan(0);
   });
+
+  test('a .dockerignore that matches only one sampled name is still a gap', () => {
+    const report = run({
+      '.gitignore': 'secret-*.txt\n',
+      '.dockerignore': '**/secret-x.txt\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.gaps.map((gap) => gap.path)).toContain('secret-yy.txt');
+    expect(report.gaps.map((gap) => gap.path)).toContain('nested/secret-yy.txt');
+  });
+
+  test('a path rule is checked for every sampled name', () => {
+    const report = run({
+      '.gitignore': 'data/*.bin\n',
+      '.dockerignore': 'data/x.bin\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.gaps.map((gap) => gap.path)).toEqual(['data/yy.bin']);
+  });
 });
 
 describe('the repository build contexts match the ignore rules', () => {
   const report = findParityGaps(ROOT);
 
+  // Pinned exactly: a new build job must be added here (and get a
+  // .dockerignore) rather than silently escaping the gate.
+  const EXPECTED_JOB_NAMES = [
+    'build:agent-service',
+    'build:agent-service-deep-agents',
+    'build:agent-service-pydantic',
+    'build:backend',
+    'build:chatqna-server',
+    'build:dataprep-arango',
+    'build:db-migrations',
+    'build:document-repository',
+    'build:embedding',
+    'build:frontend',
+    'build:keycloak-config',
+    'build:kong-config',
+    'build:mock-scheduler',
+    'build:nginx',
+    'build:okf-server',
+    'build:pii-service',
+    'build:postgres-init',
+    'build:ragas-service',
+    'build:reranker',
+    'build:retrieval-service',
+    'build:retriever-arango',
+    'build:tempo-proxy',
+    'build:textgen'
+  ];
+
   test('every CI-created image is discovered', () => {
-    expect(report.jobs.length).toBeGreaterThanOrEqual(20);
+    expect(report.jobs.map((job) => job.name).sort()).toEqual(EXPECTED_JOB_NAMES);
     const contexts = new Set(report.jobs.map((job) => job.context));
     expect(contexts).toContain('components/');
     expect(contexts).toContain('components/gov-chat-frontend/');

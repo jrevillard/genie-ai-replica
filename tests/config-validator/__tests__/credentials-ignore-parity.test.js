@@ -9,8 +9,11 @@
 //   - components/.dockerignore   — the backend, okf-server and
 //                                   document-repository images build from
 //                                   components/; a key file left in the tree
-//                                   would be baked into a layer and pushed to
-//                                   the registry;
+//                                   enters those build contexts (the backend
+//                                   image copies a narrow surface since
+//                                   #3180, the others still build from the
+//                                   shared context) and would be baked into a
+//                                   layer and pushed to the registry;
 //   - .dockerignore (root)       — the root-context images exclude
 //                                   components/ but RE-INCLUDE a few
 //                                   subtrees (Dockerfile.migrations,

@@ -1869,6 +1869,68 @@ def test_the_deepen_loop_does_not_stop_when_the_target_branch_is_carried_under_i
     ), proc.stdout + proc.stderr
 
 
+def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_own_ref(
+    tmp_path,
+):
+    """The ref the job's fetch block WRITES is the FIRST carrier the
+    gate reads: refs/remotes/origin/chart-target. A checkout that
+    carries the line there while the deepen loop's own fetch of it
+    fails is the COMMON shape — the job's fetch succeeded, the
+    deepening's did not — and the stop must not fire: the line is
+    reachable and the gate would have judged it.
+
+    The other two carriers are absent here on purpose (the checkout is
+    not a merge result, and the branch is not carried under its own
+    name), so this fixture pins the chart-target carrier on its own.
+    """
+    source = tmp_path / "job-ref-line-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(10):
+        _git(source, "commit", "-q", "--allow-empty", "-m",
+             f"main moves on {index}")
+    base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "change")
+    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
+    tip = _git(source, "rev-parse", "HEAD")
+    checkout = _shallow_checkout(
+        tmp_path, "job-ref-line-checkout", source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", 2),
+            # The ref the job's fetch block writes.
+            ("+refs/heads/main:refs/remotes/origin/chart-target", 1),
+        ],
+        detach="refs/remotes/origin/change",
+    )
+    # Every fetch updates the remote-tracking refs the remote's default
+    # refspec covers, so the branch would also be carried under its own
+    # name — the other carrier. It is removed, so this fixture pins the
+    # one the job's fetch block writes.
+    _git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
+    # The remote the deepen loop's fetch needs is gone: that fetch
+    # fails, while the line stays carried under the job's ref.
+    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
+    proc = _run_deepen_script(checkout, {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "4000",
+    }, timeout=120)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "could not read the release line, and the fetch that brings it failed" not in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
+    assert "the deepening brought nothing new: the history cannot grow any more" in (
+        proc.stdout + proc.stderr
+    ), proc.stdout + proc.stderr
+
+
 def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
     """The ceiling alone is not a stop: the measured chain's natural
     length (main 1863, the PRD line 2179) sits BELOW the ceiling, so an

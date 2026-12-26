@@ -6014,11 +6014,12 @@ chart:lint:
     # measures (the chain the GATE judges: a checkout whose HEAD
     # carries a second parent judges the merge result's FIRST parent
     # (the target tip the result was built from); otherwise the release
-    # line itself, carried under the ref the job fetched the target
-    # branch under (refs/remotes/origin/chart-target) or, in the target
-    # project, under its own name; and with no target branch named at
-    # all, the measurement falls back to HEAD's first-parent chain; the
-    # OTHER chains a round deepens — a merge-request's source branch
+    # line under the ref the job fetched the target branch under
+    # (refs/remotes/origin/chart-target); and with no target branch
+    # named at all, the measurement falls back to HEAD's first-parent
+    # chain — the gate's THIRD carrier, the branch under its own name
+    # in the target project, is the STOP's test, not the budget's
+    # measure; the OTHER chains a round deepens — a merge-request's source branch
     # below the merge result — are NOT part of the measurement, so a
     # checkout can hold more than this number in total) — not a number
     # of commits to ADD. The gate

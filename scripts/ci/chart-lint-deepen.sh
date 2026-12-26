@@ -18,12 +18,13 @@
 #     depth of the JUDGED chain (the one measured_depth() reads: the
 #     chain the GATE judges — a checkout whose HEAD carries a second
 #     parent judges the merge result's FIRST parent (the target tip
-#     the result was built from); otherwise the release line itself,
-#     carried under the ref the job fetched the target branch under
-#     (refs/remotes/origin/chart-target) or, in the target project,
-#     under its own name; and with no target branch named at all, the
-#     measurement falls back to HEAD's first-parent chain). The budget
-#     is a CEILING, not a multiple of the step: the
+#     the result was built from); otherwise the release line under the
+#     ref the job fetched the target branch under
+#     (refs/remotes/origin/chart-target); and with no target branch
+#     named at all, the measurement falls back to HEAD's first-parent
+#     chain. The gate's THIRD carrier — the branch under its own name,
+#     in the target project — is the STOP's test, not the budget's
+#     measure). The budget is a CEILING, not a multiple of the step: the
 #     step sequence doubles (50, 100, 200, ...) and the amount asked for
 #     is clipped to the budget left, so the last round lands ON the
 #     ceiling instead of overshooting it.
@@ -446,8 +447,11 @@ while :; do
       # branch of the same name in the fork is a DIFFERENT branch — it
       # would put the fork's chain under the ref the gate reads FIRST, and
       # the gate would answer a verdict over the fork's line. The line
-      # stays uncarried: the gate keeps asking, and the stop below reds
-      # the job naming the cause.
+      # stays uncarried UNDER THAT REF: the gate keeps asking for it,
+      # and the stop below reds the job naming the cause. (A
+      # merge-result checkout is the one shape that still carries the
+      # line: its first parent is the target tip, and the gate judges
+      # that.)
       #
       # A FAILED fetch is remembered: the stop would otherwise blame the
       # depth for a history that never arrives, and the operator would

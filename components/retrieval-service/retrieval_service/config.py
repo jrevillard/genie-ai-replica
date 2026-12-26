@@ -255,10 +255,14 @@ class ModelEndpointConfig:
     @classmethod
     def load(cls, env=None) -> "ModelEndpointConfig":
         source = os.environ if env is None else env
+        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        ssl_skip = str(source.get("MODEL_SSL_SKIP_VERIFY", ""))
+        if not ssl_skip:
+            ssl_skip = str(source.get("OPEA_SSL_SKIP_VERIFY", ""))
         return cls(
             tei_embedding_endpoint=str(source.get("TEI_EMBEDDING_ENDPOINT", "")),
             tei_reranking_endpoint=str(source.get("TEI_RERANKING_ENDPOINT", "")),
-            tls_verify=str(source.get("MODEL_SSL_SKIP_VERIFY", "")) != "1",
+            tls_verify=ssl_skip != "1",
             # The TEI gateway's bearer, when the venue auths it (the GPU
             # gateway route answers 401 without it; an internal TEI serving
             # no auth carries no credential and the header stays off).

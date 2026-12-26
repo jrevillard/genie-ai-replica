@@ -47,8 +47,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=14
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 2, "certbot_replicas": 3, "certbot_staging": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
+EXPECTED_EXPRESSIONS=15
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -478,10 +478,12 @@ fi
 
 # ---------------------------------------------------------------------------
 # 3. The compose-profile list: the okf profile must follow okf_enabled
-#    (in BOTH spellings, #2465), the opea profile must be absent when
-#    deploy_opea is 0 (in BOTH spellings — the unquoted 0 used to leave
-#    the profile ON), and the retired agent/legacy-query profiles must
-#    never render (the agent stack is always on, #3127 Phase 2).
+#    (in BOTH spellings, #2465), the agent profile must follow
+#    agent_web_search_enabled (the optional searxng / pii-service pair),
+#    the opea profile must be absent when deploy_opea is 0 (in BOTH
+#    spellings — the unquoted 0 used to leave the profile ON), and the
+#    retired legacy-query profile must never render (the legacy family is
+#    deleted, #3142).
 # ---------------------------------------------------------------------------
 cat > "$TMP/profile.yml" <<YAML
 - name: GENIE.AI compose-profile render
@@ -499,6 +501,7 @@ cat > "$TMP/profile.yml" <<YAML
       vars:
         okf_enabled: "{{ item.okf_enabled }}"
         deploy_opea: "{{ item.deploy_opea }}"
+        agent_web_search_enabled: "{{ item.agent_web_search_enabled | default('0') }}"
         profile_out: "{{ item.profile_out }}"
       loop: "{{ cases }}"
 YAML
@@ -510,12 +513,14 @@ cases = []
 for spelling in ("quoted", "unquoted"):
     def value(on):
         return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
-    for name, (okf_on, opea_on) in (("okf-on", (True, True)),
-                                     ("okf-off", (False, True)),
-                                     ("opea-off", (False, False))):
+    for name, (okf_on, opea_on, websearch_on) in (("okf-on", (True, True, False)),
+                                                   ("okf-off", (False, True, False)),
+                                                   ("opea-off", (False, False, False)),
+                                                   ("websearch-on", (False, True, True))):
         cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
                       "okf_enabled": value(okf_on),
                       "deploy_opea": value(opea_on),
+                      "agent_web_search_enabled": value(websearch_on),
                       "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
     json.dump({"cases": cases}, fh)
@@ -537,9 +542,21 @@ for case in opea-off-quoted opea-off-unquoted; do
   grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
     fail "the opea profile is present with deploy_opea=0 ($case)"
 done
+for case in websearch-on-quoted websearch-on-unquoted; do
+  grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
+    fail "the agent profile is missing with agent_web_search_enabled=1 ($case)"
+done
 for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt; do
-  grep -qE -- "--profile (agent|legacy-query)" "$file" &&
-    fail "a retired profile (agent/legacy-query) is present in $(basename "$file")"
+  base=$(basename "$file")
+  case "$base" in
+    profile-websearch-on-*) ;;
+    *)
+      grep -q -- "--profile agent" "$file" &&
+        fail "the agent profile is present with agent_web_search_enabled=0 ($base)"
+      ;;
+  esac
+  grep -q -- "--profile legacy-query" "$file" &&
+    fail "the retired legacy-query profile is present in $base"
 done
 
 # ---------------------------------------------------------------------------

@@ -32,10 +32,11 @@
 #     (VictoriaMetrics, VictoriaTraces, tempo-proxy, Grafana) in compose up;
 #     Swarm ignores profiles and uses ENABLE_OBSERVABILITY env var instead
 #     (default: 0 = disabled)
-#   - the agent stack (agent-service, retrieval-service, its run-store
+#   - the core agent stack (agent-service, retrieval-service, its run-store
 #     migrations and the mock scheduler) is always-on: the agentic path is
-#     the only answering path (#3127 Phase 2). It carries no profile and no
-#     activation switch.
+#     the only answering path (#3127 Phase 2, #3142). It carries no profile
+#     and no activation switch; the optional web-search pair (searxng,
+#     pii-service) keeps the `agent` profile.
 #   - the admin-logs substrate (VictoriaLogs + OTel Collector + otel-collector-init)
 #     is always-on — no profile label, starts by default in compose up and runs
 #     unconditionally in Swarm so admin endpoints stay functional regardless of
@@ -1048,6 +1049,8 @@ services:
       # endpoint (code default matches).
       - AGENT_UPSTREAM_TIMEOUT_MS=${AGENT_UPSTREAM_TIMEOUT_MS:-3600000}
       - AGENT_SERVICE_URL=${AGENT_SERVICE_URL:-http://agent-service:8010}
+      # SSE streaming switch (default enabled; only the literal 'false' disables it).
+      - CHAT_STREAMING_ENABLED=${CHAT_STREAMING_ENABLED:-}
       # The turns bounds reach the BFF TOO (the pre-trim in query-service
       # turnsBounds() reads them): an operator's tuned bound must reach BOTH
       # consumers, or the BFF silently pre-trims to the default while the

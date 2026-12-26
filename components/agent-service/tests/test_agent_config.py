@@ -65,6 +65,14 @@ def test_lane_slots_floor_is_one_even_when_misconfigured():
     assert config.lane_slots == 6
 
 
+def test_tls_verify_reads_the_new_name_and_falls_back_to_the_transitional_chart_name():
+    # The chart still renders OPEA_SSL_SKIP_VERIFY until #3144; the new name wins when set.
+    assert NoAgentConfig.load(env={}).tls_verify is True
+    assert NoAgentConfig.load(env={"MODEL_SSL_SKIP_VERIFY": "1"}).tls_verify is False
+    assert NoAgentConfig.load(env={"OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is False
+    assert NoAgentConfig.load(env={"MODEL_SSL_SKIP_VERIFY": "0", "OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is True
+
+
 def test_answer_translation_gate_and_endpoint():
     config = NoAgentConfig.load(env={"AGENT_ANSWER_TRANSLATION_ENABLED": "true"})
     assert config.answer_translation_enabled is True

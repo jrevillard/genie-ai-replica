@@ -60,6 +60,12 @@ def test_a_direct_vllm_endpoint_wins_over_the_compose_service(monkeypatch):
     assert PreparationConfig.load(env=compose_only).translation_endpoint == "http://translation:8000"
 
 
+def test_tls_verify_falls_back_to_the_transitional_chart_name():
+    # The chart still renders OPEA_SSL_SKIP_VERIFY until #3144; the new name wins when set.
+    assert PreparationConfig.load(env={"OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is False
+    assert PreparationConfig.load(env={"MODEL_SSL_SKIP_VERIFY": "0", "OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is True
+
+
 def test_deployed_env_names_set_their_knobs():
     env = {
         "VLLM_TRANSLATION_MODEL_ID": "google/translategemma",

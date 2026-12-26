@@ -1498,3 +1498,13 @@ class TestHubEmbedClientHardening:
         policy.harden_hub_embed_clients(emb, timeout=30.0)
         assert emb.client.timeout == 30.0
         assert emb.async_client.timeout == 30.0
+
+
+def test_endpoint_verify_reads_new_name_and_falls_back_to_transitional_chart_name(monkeypatch):
+    monkeypatch.delenv("MODEL_SSL_SKIP_VERIFY", raising=False)
+    monkeypatch.delenv("OPEA_SSL_SKIP_VERIFY", raising=False)
+    assert policy.endpoint_verify() is True
+    monkeypatch.setenv("OPEA_SSL_SKIP_VERIFY", "1")
+    assert policy.endpoint_verify() is False
+    monkeypatch.setenv("MODEL_SSL_SKIP_VERIFY", "0")
+    assert policy.endpoint_verify() is True

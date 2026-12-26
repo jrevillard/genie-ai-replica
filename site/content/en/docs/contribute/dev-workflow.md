@@ -30,7 +30,7 @@ reload** all work.
 ```bash
 cd components/gov-chat-backend
 npm install
-npm run dev          # nodemon index.js (hot-reloads on save)
+npm run dev          # nodemon src/host/main.js (hot-reloads on save)
 npm test             # full Jest suite
 npm run test:contract # route handlers only
 ```

@@ -71,13 +71,13 @@ yields no results (see [Reading a trace](#reading-a-trace) below).
 
 Created via the shared wrapper (never the global tracer). Key spans cover
 Express request handling, middleware, and ArangoDB queries (instrumented in
-`tracing-db.js`). Backend metrics are emitted by `metrics-middleware.js`:
+`components/gov-chat-backend/src/host/observability/db-tracing.js`). Backend metrics are emitted by `components/shared/lib/metrics-middleware.js`:
 
 | Instrument | Type | Attributes |
 |---|---|---|
 | `http_requests_total` | Counter | `http.method`, `http.status_code`, `http.route` (route template — no PII). |
 | `http_request_duration_seconds` | Histogram | Same as above, units in seconds. |
-| `log_record_dropped_total` | Counter | `reason` ∈ `{queue_full, otlp_unreachable, observability_disabled}` (cardinality-bounded enum from `metrics.js`). |
+| `log_record_dropped_total` | Counter | `reason` ∈ `{queue_full, otlp_unreachable, observability_disabled}` (cardinality-bounded enum from `components/shared/lib/metrics.js`). |
 
 ### Dataprep (Python/OPEA) — `with with_span(name, attributes={…}) as span:`
 
@@ -154,8 +154,8 @@ a fixed allow-list of PII keys (`user_id`, `email`, `query_text`,
 3. Confirm user ids and file ids are present (those are non-sensitive), but
    nothing labelled `token`, `password`, `email`, `query_text`, or
    `document_text` ever appears. If you see one, file an issue — the allow-list
-   in `components/gov-chat-backend/src/host/http/middleware/metrics-middleware.js` or the
-   regex in `shared/lib/tracing-pii.js` needs updating.
+   in `components/shared/lib/metrics-middleware.js` or the
+   regex in `components/shared/lib/tracing-pii.js` needs updating.
 
 ## Sampling
 

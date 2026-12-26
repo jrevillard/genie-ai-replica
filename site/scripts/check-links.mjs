@@ -418,6 +418,55 @@ const brokenAnchors = [];
 const brokenRelrefs = [];
 const redirected = [];
 const wrongHost = [];
+const sourcePathProblems = [];
+
+// ------------------------------------------------------------------ source paths
+
+// The docs point at source files by repository path (in prose, tables and
+// links).  A path that no longer exists — because the tree was refactored —
+// sends the reader to a file that is not in the repository; the link scan
+// below never sees it because it only resolves site-internal links.
+// Directories are accepted (a page may name a directory), a line pin is
+// checked against the file's line count.
+const REPO_ROOT = resolve(HERE, '..', '..');
+const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
+const SOURCE_PATH =
+  /((?:components\/gov-chat-backend|components\/shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)(?::(\d+)(?:-(\d+))?|#L(\d+)(?:-L?(\d+))?)?/g;
+const lineCountCache = new Map();
+
+function lineCount(file) {
+  if (!lineCountCache.has(file)) {
+    lineCountCache.set(file, readFileSync(file, 'utf8').split('\n').length);
+  }
+  return lineCountCache.get(file);
+}
+
+function checkSourcePaths(file, lineNo, text) {
+  for (const m of text.matchAll(SOURCE_PATH)) {
+    const raw = m[1].replace(/[.,;:]+$/, '');
+    if (hasPlaceholder(raw) || raw.includes('node_modules')) continue;
+    // `src/...` inside another component's path (e.g. gov-chat-frontend) is
+    // not a backend-relative path.
+    if (raw.startsWith('src/') && /[A-Za-z0-9_-]\/$/.test(text.slice(0, m.index))) continue;
+    const full = raw.startsWith('src/') ? join(BACKEND_ROOT, raw) : join(REPO_ROOT, raw);
+    if (!existsSync(full)) {
+      sourcePathProblems.push({ file: rel(file), line: lineNo, path: raw, reason: 'does not exist in the repository tree' });
+      continue;
+    }
+    const start = Number(m[2] ?? m[4]);
+    const end = Number(m[3] ?? m[5] ?? start);
+    if (!start || statSync(full).isDirectory()) continue;
+    const max = lineCount(full);
+    if (start < 1 || end > max) {
+      sourcePathProblems.push({
+        file: rel(file),
+        line: lineNo,
+        path: m[0],
+        reason: `line ${end} is past the end of ${raw} (${max} lines)`
+      });
+    }
+  }
+}
 
 // The repository is self-hosted: a link to it on gitlab.com answers 403.
 const WRONG_HOST_PREFIXES = ['http://gitlab.com/un/itu/', 'https://gitlab.com/un/itu/'];
@@ -505,6 +554,7 @@ for (const file of files) {
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].inFence) continue;
     let line = lines[i].text;
+    checkSourcePaths(file, i + 1, line);
 
     const spans = codeRanges(line);
     const inCode = (index) => spans.some(([from, to]) => index >= from && index < to);
@@ -610,7 +660,8 @@ const problems =
   redirected.length +
   slugViolations.length +
   wrongHost.length +
-  configViolations.length;
+  configViolations.length +
+  sourcePathProblems.length;
 
 if (problems === 0) {
   console.log(`check-links: OK — ${published.size} pages, ${aliasMap.size} aliases, no broken internal links.`);
@@ -674,6 +725,16 @@ if (broken.length) {
   console.error(`check-links: ${broken.length} broken internal link(s):\n`);
   for (const b of broken) {
     console.error(`  ${b.file}:${b.line}  [${b.kind}]  ${b.target}`);
+  }
+  console.error('');
+}
+
+if (sourcePathProblems.length) {
+  console.error(
+    `check-links: ${sourcePathProblems.length} source path(s) do not resolve against the repository tree:\n`
+  );
+  for (const s of sourcePathProblems) {
+    console.error(`  ${s.file}:${s.line}  ${s.path} — ${s.reason}`);
   }
   console.error('');
 }

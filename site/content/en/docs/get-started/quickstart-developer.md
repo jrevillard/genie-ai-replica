@@ -201,7 +201,7 @@ tree into the image — so any edit you save is picked up by the next
 A typical backend edit is a route handler:
 
 ```js
-// components/gov-chat-backend/routes/<name>-routes.js
+// components/gov-chat-backend/src/host/http/routers/<name>-routes.js
 router.get('/api/<your-endpoint>', (req, res) => {
   res.json({ /* your change */ });
 });
@@ -342,9 +342,9 @@ rebuild** before re-running tests: `docker compose build <service>
 
 If your change is **adding a route that didn't exist before** — not
 editing an existing handler — you also need to register the new file
-in the `ROUTE_CONFIGS` array in `components/gov-chat-backend/index.js`.
-Skipping this step will leave your route returning 404 even after a
-rebuild.
+in the `routeModules` map and the `ROUTE_CONFIGS` array in
+`components/gov-chat-backend/src/host/main.js`. Skipping this step will
+leave your route returning 404 even after a rebuild.
 
 > Path B is **specific to the backend service** and **only needed
 > when adding new routes**. Editing existing routes, services other
@@ -352,26 +352,30 @@ rebuild.
 
 ### B.1 — Create the route file
 
-Routes live in `components/gov-chat-backend/routes/<name>-routes.js` and
-each exports an `express.Router()`:
+Routes live in `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`
+and each exports a factory that takes the injected service and returns an
+`express.Router()`:
 
 ```js
-// components/gov-chat-backend/routes/dev-routes.js
+// components/gov-chat-backend/src/host/http/routers/dev-routes.js
 'use strict';
 const express = require('express');
-const router = express.Router();
 
-router.get('/api/dev/whoami', (req, res) => {
-  res.status(200).json({
-    status: 'ok',
-    serverTime: new Date().toISOString(),
-    uptimeSeconds: Math.round(process.uptime()),
-    nodeVersion: process.version,
-    git_sha: 'dev',
+module.exports = (devService) => {
+  const router = express.Router();
+
+  router.get('/whoami', (req, res) => {
+    res.status(200).json({
+      status: 'ok',
+      serverTime: new Date().toISOString(),
+      uptimeSeconds: Math.round(process.uptime()),
+      nodeVersion: process.version,
+      git_sha: 'dev',
+    });
   });
-});
 
-module.exports = router;
+  return router;
+};
 ```
 
 {{< callout type="tip" >}}
@@ -379,10 +383,22 @@ Use `@swagger` JSDoc above each handler — `swagger-jsdoc` picks it up and
 publishes it on `/api-docs`. See existing route files for the pattern.
 {{< /callout >}}
 
-### B.2 — Register in `ROUTE_CONFIGS`
+### B.2 — Register the route
+
+Add the router to the literal `routeModules` map (`src/host/main.js:603-615`):
 
 ```js
-// components/gov-chat-backend/index.js
+// components/gov-chat-backend/src/host/main.js
+const routeModules = {
+  // … existing entries …
+  'dev-routes': require('./http/routers/dev-routes'),
+};
+```
+
+Then add its mount to `ROUTE_CONFIGS` (`src/host/main.js:191-227`):
+
+```js
+// components/gov-chat-backend/src/host/main.js
 const ROUTE_CONFIGS = [
   // … existing entries …
   { file: 'dev-routes', paths: ['/api/dev'], serviceName: null },
@@ -414,8 +430,8 @@ run it from the component directory:
 cd components/gov-chat-backend && npx jest --testPathPatterns=dev-routes
 ```
 
-If you get 404, the most likely cause is missing the `ROUTE_CONFIGS`
-entry — `docker compose logs backend | grep "Mounting dev-routes"`
+If you get 404, the most likely cause is a missing `routeModules` or
+`ROUTE_CONFIGS` entry — `docker compose logs backend | grep "Mounting dev-routes"`
 should show your file mounted. If not, the route is registered but the
 prefix doesn't match.
 
@@ -436,7 +452,7 @@ prefix doesn't match.
   prefix when grepping.
 - **Shell into the running container** — `docker compose exec <service> sh`
   gives you a debug shell with the source tree mounted read-only at `/app`.
-  For backend: `node -e "require('./routes/dev-routes')"` to verify a route
+  For backend: `node -e "require('./src/host/http/routers/<name>-routes')"` to verify a route
   file parses.
 - **Reset one service** — `docker compose restart <service>` reuses the
   current image; `docker compose up -d --force-recreate <service>`
@@ -465,7 +481,7 @@ prefix doesn't match.
 | Edit does not appear at the endpoint | Skipped the rebuild — host source is **build-time** copy, not bind-mount | Re-run Steps 6–7 (`docker compose build <service> && docker compose up -d <service>`). |
 | `npm test` crashes with `MODULE_NOT_FOUND` (backend/frontend) or `ModuleNotFoundError` (dataprep) | Image built before a `package.json` / `requirements.txt` change landed on the host | Rebuild: `docker compose build <service> && docker compose up -d <service>`, then re-run the test. |
 | NGINX returns 502 / 503 | A dependency is not healthy (most often `keycloak-config` or `db-migrations` still running) | `docker compose ps` and wait for the one-shots to reach `exited (0)` and the rest to be `(healthy)`. |
-| `curl https://localhost/api/<endpoint>` returns 404 | Route not registered in `ROUTE_CONFIGS` (Path B), or path mismatch, or container was not rebuilt | Verify `index.js` has the new `ROUTE_CONFIGS` entry, the path matches, and you ran Steps 6–7. `docker compose logs backend \| grep "Mounting <file>-routes"`. |
+| `curl https://localhost/api/<endpoint>` returns 404 | Route not registered in `ROUTE_CONFIGS` (Path B), or path mismatch, or container was not rebuilt | Verify `src/host/main.js` has the new `routeModules` and `ROUTE_CONFIGS` entries, the path matches, and you ran Steps 6–7. `docker compose logs backend \| grep "Mounting <file>-routes"`. |
 | Port 80 / 443 already in use on the host | Another web server or leftover container | `sudo lsof -iTCP:80 -sTCP:LISTEN` to find the offender; stop it or remap `NGINX_HTTP_PORT`/`NGINX_HTTPS_PORT` in `.env`. |
 | Host edit picked up by the **wrong** service | You edited `components/shared/` (used by multiple images) and only rebuilt one | `grep -R "<file>" components/*/Dockerfile* genie-ai-overlay/*/Dockerfile*` to find dependents, rebuild each. |
 | `docker compose exec <service>` returns `Error response from daemon: Container ... is not running` | The service container crashed on boot | `docker compose logs <service>` — most often a missing `.env` secret or a syntax error. |

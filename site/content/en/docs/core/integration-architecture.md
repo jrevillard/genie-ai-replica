@@ -122,7 +122,7 @@ flowchart TB
 flow with [PKCE](https://oauth.net/2/pkce/) against Keycloak, handled
 client-side by `oidc-client-ts`.
 
-**Transport layer:** Axios HTTP client (`src/services/httpService.js`).
+**Transport layer:** Axios HTTP client (`components/gov-chat-frontend/src/adapters/http/axios-instance.js`).
 
 **Key integration details**
 
@@ -132,13 +132,13 @@ client-side by `oidc-client-ts`.
   plus two documented disk footprints of `oidc-client-ts UserManager` and
   the cross-tab renew handoff: the per-tab user store (`sessionStorage`) and
   the handoff entry `genie.renew.user` (`localStorage`) — see
-  `src/services/keycloakAuthService.js` and
+  `components/gov-chat-frontend/src/services/keycloakAuthService.js` and
   [Auth Flow](/docs/frontend/auth-flow/). The token is injected as
   `Authorization: Bearer <token>` on every request.
 - **CORS:** all requests go through Kong; CORS is configured at the gateway
   (`CORS_ALLOWED_ORIGINS`).
 
-#### Primary endpoints (Backend mounts — `ROUTE_CONFIGS` in `index.js`)
+#### Primary endpoints (Backend mounts — `ROUTE_CONFIGS` in `components/gov-chat-backend/src/host/main.js:191`)
 
 | Endpoint | Method | Purpose | Response type |
 |----------|--------|---------|---------------|
@@ -171,11 +171,13 @@ client-side by `oidc-client-ts`.
 
 **Service code**
 
-- Frontend: `src/services/chatbotService.js`, `src/services/httpService.js`,
-  `src/services/keycloakAuthService.js`, `src/services/chatHistoryService.js`.
-- Backend: `routes/query-routes.js` (`/api/queries/*`),
-  `routes/chat-history-routes.js` (`/api/chat/*` and `/api/chat-history/*`),
-  `routes/auth-routes.js` (`/api/auth/logout`).
+- Frontend: `components/gov-chat-frontend/src/services/chatbotService.js`,
+  `components/gov-chat-frontend/src/adapters/http/axios-instance.js`,
+  `components/gov-chat-frontend/src/services/keycloakAuthService.js`,
+  `components/gov-chat-frontend/src/services/chatHistoryService.js`.
+- Backend: `components/gov-chat-backend/src/host/http/routers/query-routes.js` (`/api/queries/*`),
+  `components/gov-chat-backend/src/host/http/routers/chat-history-routes.js` (`/api/chat/*` and `/api/chat-history/*`),
+  `components/gov-chat-backend/src/host/http/routers/auth-routes.js` (`/api/auth/logout`).
 
 ---
 
@@ -282,10 +284,10 @@ Raw `arangojs` is reserved for migrations (`scripts/migrations/*.js`).
 **Connection details**
 
 ```javascript
-// services/redis-cache-client.js — the shared factory every client on this
+// components/gov-chat-backend/src/adapters/redis/cache-client.js — the shared factory every client on this
 // instance uses, so they cannot drift apart
-// (path relative to components/gov-chat-backend/)
-const { createRedisCacheClient } = require('./services/redis-cache-client');
+// (path relative to components/gov-chat-backend/src/host/)
+const { createRedisCacheClient } = require('../adapters/redis/cache-client');
 const redis = createRedisCacheClient();
 ```
 
@@ -296,7 +298,7 @@ const redis = createRedisCacheClient();
 | Translation cache (Google Cloud / vLLM translations) | `TRANSLATION_CACHE=on`, `TRANSLATION_CACHE_HOST`, `TRANSLATION_CACHE_PORT`, `TRANSLATION_CACHE_PASSWORD` |
 | User-provisioning cache invalidation pub/sub | same `TRANSLATION_CACHE_*` variables |
 
-> **Sessions are NOT in Redis.** `services/session-service.js` stores user
+> **Sessions are NOT in Redis.** `components/gov-chat-backend/src/host/identity/session-service.js` stores user
 > sessions in ArangoDB (`sessions` collection). Redis holds only the
 > translation cache — keyed on
 > `translation:<md5(content)>:<sourceLang>:<targetLang>:<modelId>:<logicVersion>` —
@@ -311,7 +313,7 @@ const redis = createRedisCacheClient();
 
 **Protocol:** HTTP (REST API + SSE streaming).
 
-**Backend implementation:** Worker threads via `services/opea-worker.js`
+**Backend implementation:** Worker threads via `components/gov-chat-backend/src/adapters/opea/worker.js`
 (avoids blocking the Node.js event loop during LLM inference).
 
 **ChatQnA service:** Python FastAPI (`genie-ai-overlay/chatqna/genieai_chatqna.py`),
@@ -352,7 +354,7 @@ Response → Backend → Client (SSE chunks or JSON)
 }
 ```
 
-**Response (SSE events — `routes/query-routes.js`)**
+**Response (SSE events — `components/gov-chat-backend/src/host/http/routers/query-routes.js`)**
 
 ```javascript
 // Incremental LLM token
@@ -396,8 +398,9 @@ data: {"type":"error","message":"Error description"}
 
 **Service code**
 
-- Backend: `services/opea-worker.js`, `routes/query-routes.js`,
-  `services/query-service.js`.
+- Backend: `components/gov-chat-backend/src/adapters/opea/worker.js`,
+  `components/gov-chat-backend/src/host/http/routers/query-routes.js`,
+  `components/gov-chat-backend/src/host/chat/query-service.js`.
 - ChatQnA: `genie-ai-overlay/chatqna/genieai_chatqna.py`.
 
 ---
@@ -409,10 +412,10 @@ data: {"type":"error","message":"Error description"}
 **Purpose:** File upload, virus scanning (ClamAV), document metadata, label
 CRUD.
 
-**Mounted routes** (in `src/app.js`):
+**Mounted routes** (in `components/document-repository/src/app.js`):
 
-- `/api/files` → `routes/fileRoutes.js`
-- `/api/labels` → `routes/labelRoutes.js`
+- `/api/files` → `components/document-repository/src/routes/fileRoutes.js`
+- `/api/labels` → `components/document-repository/src/routes/labelRoutes.js`
 
 Kong routes `/api/files/*` and `/api/labels/*` directly to
 `document-repository:3001` — the backend is **not** in the path for these.
@@ -463,21 +466,20 @@ REST API).
 #### JWT validation flow
 
 ```javascript
-// middleware/keycloak-auth-middleware.js
+// components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js
 async function authenticate(req, res, next) {
   const token = extractBearerToken(req);
-  const decoded = await keycloakAuthService.verifyToken(token);
+  const decoded = await tokenVerifier.verify(token);
   // Token contains: sub, email, name, preferred_username, realm_access.roles
-  req.user = decoded;
-  req.userId = decoded.sub; // Keycloak subject
-  // Auto-provision user in ArangoDB (provisionUser)
-  await userProvisioningService.provisionUser(decoded);
+  const user = await userProvisioningService.provisionUser(decoded, { token, issuer: decoded.iss });
+  req.user = user;   // ArangoDB user document
+  req.claims = decoded; // Verified JWT payload
   next();
 }
 ```
 
 The backend validates the JWT signature against Keycloak's [JWKS](https://datatracker.ietf.org/doc/html/rfc7517)
-endpoint (`services/keycloak-auth-service.js`) and checks signature, expiry,
+endpoint (`components/shared/lib/keycloak-auth-service.js`) and checks signature, expiry,
 issuer, and audience.
 
 #### Token refresh
@@ -502,11 +504,11 @@ backend returns 404 — refresh is always client-side.
 
 **Service code**
 
-- Backend: `services/keycloak-auth-service.js`,
-  `services/keycloak-proxy-service.js`,
-  `middleware/keycloak-auth-middleware.js`,
-  `services/user-provisioning-service.js`.
-- Frontend: `src/services/keycloakAuthService.js`.
+- Backend: `components/shared/lib/keycloak-auth-service.js`,
+  `components/gov-chat-backend/src/host/identity/keycloak-proxy-service.js`,
+  `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`,
+  `components/gov-chat-backend/src/host/identity/user-provisioning-service.js`.
+- Frontend: `components/gov-chat-frontend/src/services/keycloakAuthService.js`.
 - Mobile: `lib/services/keycloak/keycloak_service.dart`.
 
 ---
@@ -599,13 +601,13 @@ curl -s http://kong:8001/routes | jq '.data[].paths'
 
 #### Two backends, one service
 
-The `services/translation-service.js` module exposes a single API and
+The `components/gov-chat-backend/src/host/chat/translation-service.js` module exposes a single API and
 dispatches to a pluggable backend chosen by `TRANSLATION_BACKEND`:
 
 | Backend | Use case | Source |
 |---|---|---|
-| `cpu` | Offline, sovereign — NLLB-200 (`Xenova/nllb-200-distilled-600M`) in-process | `services/translation/cpu-translate-backend.js` |
-| `gpu` | vLLM with the translation model (`VLLM_TRANSLATION_MODEL_ID`, default `google/gemma-3-4b-it`) | `services/translation/gpu-translate-backend.js` |
+| `cpu` | Offline, sovereign — NLLB-200 (`Xenova/nllb-200-distilled-600M`) in-process | `components/gov-chat-backend/src/adapters/cpu-translation/translation.js` |
+| `gpu` | vLLM with the translation model (`VLLM_TRANSLATION_MODEL_ID`, default `google/gemma-3-4b-it`) | `components/gov-chat-backend/src/adapters/vllm/translation.js` |
 | `auto` (default) | Probe the GPU, retrying with backoff inside a bounded readiness window, then fall back to the CPU | dispatcher |
 
 The actual translation model is `VLLM_TRANSLATION_MODEL_ID` (e.g.
@@ -617,7 +619,8 @@ recommended options.
 > That was the case in v1.x; the current production path is vLLM
 > (`TRANSLATION_BACKEND=gpu|auto`) for sovereignty. Google Cloud is not
 > part of the current code path; if you need it, run your own
-> `cpu-translate-backend` that calls the Google API.
+> `components/gov-chat-backend/src/adapters/cpu-translation/translation.js`
+> backend that calls the Google API.
 
 #### Backend endpoints
 
@@ -667,9 +670,9 @@ either).
 | `TRANSLATION_THREADS` | CPU thread pool size | `4` |
 | `TRANSLATION_BATCHES` | Parallel batches | `5` |
 
-**Service code:** `services/translation-service.js`,
-`services/translation/cpu-translate-backend.js`,
-`services/translation/gpu-translate-backend.js`.
+**Service code:** `components/gov-chat-backend/src/host/chat/translation-service.js`,
+`components/gov-chat-backend/src/adapters/cpu-translation/translation.js`,
+`components/gov-chat-backend/src/adapters/vllm/translation.js`.
 
 ---
 
@@ -1039,7 +1042,7 @@ inter-service traffic is unencrypted within the cluster.
 | Backend → Redis | Optional password | `TRANSLATION_CACHE_PASSWORD` |
 
 **JWT validation:** backend validates the JWT signature against the Keycloak
-JWKS endpoint (`services/keycloak-auth-service.js`); checks signature,
+JWKS endpoint (`components/shared/lib/keycloak-auth-service.js`); checks signature,
 expiry, issuer, audience.
 
 ### Authorization
@@ -1131,7 +1134,7 @@ unhealthy); active checks are configured but disabled by default.
 
 ### Backend error handling
 
-**Global error handler** (inline in `index.js`):
+**Global error handler** (inline in `components/gov-chat-backend/src/host/main.js:539`):
 
 ```javascript
 app.use((err, req, res, _next) => {
@@ -1146,7 +1149,7 @@ app.use((err, req, res, _next) => {
 });
 ```
 
-**OPEA worker error handling** (`services/opea-worker.js`):
+**OPEA worker error handling** (`components/gov-chat-backend/src/adapters/opea/worker.js`):
 
 ```javascript
 try {
@@ -1167,13 +1170,13 @@ try {
 | Kong → Backend | 60s (read) | Standard API calls |
 | Kong → Backend (stream) | 3600s (1h) | SSE long-running queries |
 | Backend → ChatQnA | 120s | LLM inference time |
-| Backend → Translation | 3600s (1h) | Long documents (translation-service.js: hardcoded 3600000ms) |
+| Backend → Translation | 3600s (1h) | Long documents (hardcoded at `components/gov-chat-backend/src/host/main.js:1110`) |
 | Backend → ArangoDB | 30s | Database queries |
 
 ### Retry logic
 
 **Backend → OPEA services:** no retry logic is implemented today. The
-OPEA worker (`components/gov-chat-backend/services/opea-worker.js`) uses a
+OPEA worker (`components/gov-chat-backend/src/adapters/opea/worker.js`) uses a
 hard 120s axios timeout (`timeout: 120000`). Add retries only when there
 is a real outage to mitigate.
 
@@ -1258,9 +1261,9 @@ logging keeps `docker logs` working too.
 **Metrics**
 
 - Kong: Prometheus metrics at `kong:8001/metrics` (internal only).
-- Backend: OTel SDK (`tracing.js`, `tracing-db.js`; PII redaction in
-  `shared/lib/tracing-pii.js`) +
-  Prometheus metrics (`metrics.js`).
+- Backend: OTel SDK (`components/gov-chat-backend/src/host/tracing.js`, `components/gov-chat-backend/src/host/observability/db-tracing.js`; PII redaction in
+  `components/shared/lib/tracing-pii.js`) +
+  Prometheus metrics (`components/shared/lib/metrics.js`).
 - OPEA services: OTel SDK (`genie-ai-overlay/tracing.py`) emitting per-RAG
   stage spans.
 

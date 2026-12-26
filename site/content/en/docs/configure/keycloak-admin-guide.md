@@ -24,7 +24,7 @@ Before following this guide, make sure:
 3. **You have the master admin password** — the value of `KEYCLOAK_ADMIN_PASSWORD` in your `.env`. The realm-level admin (`genie-admin`, from `GENIE_ADMIN_USERNAME` / `GENIE_ADMIN_PASSWORD`) is a *different* account; either works for the admin console.
 4. **You are operating on the `genie` realm**, not `master`. Switch via the top-left realm dropdown.
 
-> **Note on line numbers.** Several steps below cite line numbers in `components/gov-chat-backend/middleware/keycloak-auth-middleware.js`, `components/gov-chat-backend/services/user-provisioning-service.js`, and `configs/keycloak/genie-realm.yaml`. These are correct on the current `main` branch but will drift on future refactors. Anchor on the function name or block, not the line.
+> **Note on line numbers.** Several steps below cite line numbers in `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`, `components/gov-chat-backend/src/host/identity/user-provisioning-service.js`, and `configs/keycloak/genie-realm.yaml`. These are correct on the current `main` branch but will drift on future refactors. Anchor on the function name or block, not the line.
 
 ## Key terms
 
@@ -83,7 +83,7 @@ The admin console path is **Users** (left menu). The four lifecycle actions belo
 
 - In Keycloak: **Users** → search for the username — it appears in the list.
 - In ArangoDB: the user document is **not** created until first login (JIT provisioning runs on the first authenticated request, not at Keycloak user creation).
-- In the Auth flow: have the user sign in once via the GENIE.AI login page. On their first API request, `keycloak-auth-middleware.js:102` calls `userProvisioningService.provisionUser(decoded)`. To confirm: query ArangoDB `users` collection for the `{iss}#{sub}` composite key from their JWT, or call `GET /api/me` with their token and confirm a 200.
+- In the Auth flow: have the user sign in once via the GENIE.AI login page. On their first API request, `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:138` calls `userProvisioningService.provisionUser(decoded, { token, issuer: decoded.iss })`. To confirm: query ArangoDB `users` collection for the `{iss}#{sub}` composite key from their JWT, or call `GET /api/me` with their token and confirm a 200.
 
 ### 2.2 Modify a user
 
@@ -91,7 +91,7 @@ The admin console path is **Users** (left menu). The four lifecycle actions belo
 2. Edit fields on the **Details**, **Attributes**, **Email**, or other tabs.
 3. **Save**.
 
-Changes propagate to GENIE.AI on the user's next login: JIT provisioning rewrites the ArangoDB document on the first authenticated request. A cached provisioning result is revalidated against the token's claims before it is served, so an edit is not held back by the 60-second provisioning cache (`user-provisioning-service.js`).
+Changes propagate to GENIE.AI on the user's next login: JIT provisioning rewrites the ArangoDB document on the first authenticated request. A cached provisioning result is revalidated against the token's claims before it is served, so an edit is not held back by the 60-second provisioning cache (`components/gov-chat-backend/src/host/identity/user-provisioning-service.js`).
 
 ### 2.3 Disable a user
 
@@ -103,7 +103,7 @@ Keycloak will refuse to issue new tokens to the disabled user. Existing tokens r
 ### Verify it worked (disable)
 
 - In Keycloak: **Users** → search for the username → the row shows **Enabled = Off**.
-- On the next API call with the disabled user's old JWT: the backend returns `401 TOKEN_EXPIRED`, then calls `keycloakAuthService.checkUserStatusInKeycloak` (`keycloak-auth-middleware.js:132`) which sets `deleted: true` on the ArangoDB record and returns `403 FORBIDDEN — User account is deactivated`. Confirm via the ArangoDB API:
+- On the next API call with the disabled user's old JWT after expiry: the backend returns `401 TOKEN_EXPIRED` after calling the token verifier's `checkAccountStatus` (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:209`, delegated to `keycloakAuthService.checkUserStatusInKeycloak`) and marking the ArangoDB record deleted (`:218`). A still-valid JWT for that user is then refused with `403 FORBIDDEN — User account is deactivated` by the `user.deleted` check (`:149-155`). Confirm via the ArangoDB API:
   ```bash
   curl -sk -u "${ARANGO_USER}:${ARANGO_PASSWORD}" \
     "https://${ARANGO_HOST}:8529/_db/${ARANGO_DB}/_api/cursor" \
@@ -133,7 +133,7 @@ The `genie` realm exposes two realm roles today:
 
 | Role | Purpose | How it is used |
 |---|---|---|
-| `admin` | Full administrator | Grants access to admin-only API endpoints via the `requireAdmin` middleware (`keycloak-auth-middleware.js:178`). |
+| `admin` | Full administrator | Grants access to admin-only API endpoints via the `requireAdmin` middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:255`). |
 | `dataprep-service` | Dataprep ingestion service account | Authorizes `dataprep-service-client` to call `PATCH /api/files/:fileId/status` on the document-repository service. Not for human users. |
 
 Realm roles are defined in `configs/keycloak/genie-realm.yaml` (the `roles.realm` block) and are applied automatically by the `keycloak-config` service at first start. There is **no** `user` realm role today — assigning a role to a "standard" user means giving them `admin`. End users without an explicit role still authenticate and use GENIE.AI normally; the absence of a role only matters for routes protected by `requireAdmin`.
@@ -153,9 +153,9 @@ Realm roles are defined in `configs/keycloak/genie-realm.yaml` (the `roles.realm
 Role changes do not take effect on the user's currently-issued JWT. You **must ask the user to log out and log back in** (or wait for their token to expire — default 5 minutes, see `KEYCLOAK_ACCESS_TOKEN_LIFESPAN`). After re-login:
 
 1. Keycloak issues a fresh JWT with the updated `realm_access.roles` array.
-2. The backend's auth middleware (`keycloak-auth-middleware.js:97`) verifies the signature against JWKS.
-3. The backend's `requireAdmin` middleware (`keycloak-auth-middleware.js:178`) reads `req.claims.realm_access.roles` on every request — there is no in-memory role cache, so the new role is effective on the very next request.
-4. `userProvisioningService.provisionUser` (`user-provisioning-service.js:65`) upserts the role list into ArangoDB on the same request (the `roles` field at `user-provisioning-service.js:164`).
+2. The backend's auth middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:131`) verifies the signature against JWKS.
+3. The backend's `requireAdmin` middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:255`) reads `req.claims.realm_access.roles` on every request — there is no in-memory role cache, so the new role is effective on the very next request.
+4. `userProvisioningService.provisionUser` (`components/gov-chat-backend/src/host/identity/user-provisioning-service.js:494`) upserts the role list into ArangoDB on the same request (the `roles` field at `components/gov-chat-backend/src/host/identity/user-provisioning-service.js:160`).
 
 In short: ask the user to log out and back in. Until they do, their existing JWT still carries the old role list, and `requireAdmin` will reject them or admit them based on that stale list.
 
@@ -251,11 +251,11 @@ The auth middleware does **not** propagate the user identity via HTTP headers (`
 
 | Step | Where | File / line |
 |---|---|---|
-| Verify JWT signature | `keycloakAuthService.verifyToken` | `components/shared/lib/keycloak-auth-service.js` (re-exported by the backend) |
-| JIT-provision user in ArangoDB | `userProvisioningService.provisionUser` | `components/gov-chat-backend/services/user-provisioning-service.js:65` |
-| Attach ArangoDB user to request | `req.user = user` | `components/gov-chat-backend/middleware/keycloak-auth-middleware.js:122` |
-| Preserve JWT claims for downstream code | `req.claims = decoded` | `components/gov-chat-backend/middleware/keycloak-auth-middleware.js:125` |
-| Admin gate | `requireAdmin` reads `req.claims.realm_access.roles` | `components/gov-chat-backend/middleware/keycloak-auth-middleware.js:178` |
+| Verify JWT signature | `keycloakAuthService.verifyToken` | `components/shared/lib/keycloak-auth-service.js` (consumed via `components/gov-chat-backend/src/adapters/keycloak/token-verifier.js`) |
+| JIT-provision user in ArangoDB | `userProvisioningService.provisionUser` | `components/gov-chat-backend/src/host/identity/user-provisioning-service.js:494` |
+| Attach ArangoDB user to request | `req.user = user` | `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:158` |
+| Preserve JWT claims for downstream code | `req.claims = decoded` | `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:161` |
+| Admin gate | `requireAdmin` reads `req.claims.realm_access.roles` | `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:255` |
 
 Downstream route handlers read either `req.user` (ArangoDB doc) or `req.claims` (raw JWT payload) directly — no header forwarding is involved.
 
@@ -263,8 +263,8 @@ Downstream route handlers read either `req.user` (ArangoDB doc) or `req.claims` 
 
 | Capability | File | Reference |
 |---|---|---|
-| Token verification + claim attachment | `components/gov-chat-backend/middleware/keycloak-auth-middleware.js` | `authenticate` (line 65), `requireAdmin` (line 178) |
-| JWT→ArangoDB user upsert | `components/gov-chat-backend/services/user-provisioning-service.js` | `provisionUser` (line 65), role field (line 164) |
+| Token verification + claim attachment | `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js` | `authenticate` (line 90), `requireAdmin` (line 255) |
+| JWT→ArangoDB user upsert | `components/gov-chat-backend/src/host/identity/user-provisioning-service.js` | `provisionUser` (line 494), role field (line 160) |
 | Realm role definitions | `configs/keycloak/genie-realm.yaml` | `roles.realm` block (lines 33–45) |
 | Admin user (genie-admin) bootstrap | `configs/keycloak/genie-realm.yaml` | `users` block — admin user lines 48–86, service accounts lines 89–103 |
 | OIDC client wiring (genie-app, service accounts, mobile, Grafana) | `configs/keycloak/genie-realm.yaml` | `clients` block (lines 106–198) |
@@ -407,9 +407,9 @@ flowchart LR
     end
 
     subgraph step3["3. GENIE.AI backend"]
-        m3["keycloak-auth-middleware.js (authenticate):<br/>verify, attach req.claims"]
-        m4["keycloak-auth-middleware.js (requireAdmin):<br/>read req.claims.realm_access.roles"]
-        m5["user-provisioning-service.js:<br/>persist roles to ArangoDB"]
+        m3["src/host/http/middleware/keycloak-auth-middleware.js (authenticate):<br/>verify, attach req.claims"]
+        m4["src/host/http/middleware/keycloak-auth-middleware.js (requireAdmin):<br/>read req.claims.realm_access.roles"]
+        m5["src/host/identity/user-provisioning-service.js:<br/>persist roles to ArangoDB"]
         m3 --> m4 --> m5
     end
 
@@ -635,7 +635,7 @@ curl -sk -X PUT "https://${NGINX_PUBLIC_DOMAIN}/auth/admin/realms/genie/clients/
 |---|---|---|
 | Admin console returns 404 | NGINX is not routing `/auth` to Keycloak | Check `api-gateway-solution/nginx/conf/default.conf.template` for `location /auth/ { ... proxy_pass http://$kong_addr; }` (nginx → Kong → Keycloak chain); reload NGINX. |
 | `404 Not Found` on `https://<host>/auth/admin` | Keycloak container not healthy | `docker service logs genieai_keycloak --tail 50`; check `docker service ps genieai_keycloak`. |
-| User signs in but gets 403 on an admin endpoint | Role missing in JWT | Re-login (forces a fresh JWT); check **Role Mapping** tab in admin console; confirm `requireAdmin` middleware (`keycloak-auth-middleware.js:178`). |
+| User signs in but gets 403 on an admin endpoint | Role missing in JWT | Re-login (forces a fresh JWT); check **Role Mapping** tab in admin console; confirm `requireAdmin` middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:255`). |
 | Role change has no effect | User still on old JWT | Ask user to log out and back in, or wait `KEYCLOAK_ACCESS_TOKEN_LIFESPAN` seconds (default 300). |
 | User disabled but still using GENIE.AI | Existing JWT still valid | Revoke active sessions: **Users → Sessions → Logout**, or wait for token expiry. |
 | `genie-realm.yaml` import fails on keycloak-config restart | `configs/keycloak/genie-realm.yaml` has a syntax error | `docker service logs genieai_keycloak-config --tail 50`; the error message indicates which user/role/client. |

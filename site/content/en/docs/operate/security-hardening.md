@@ -61,12 +61,12 @@ the backend emits internally; for what reaches the browser, read
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | `max-age=31536000; includeSubDomains; preload` | [`security-headers.inc:11`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc) |
 | `Referrer-Policy` | `no-referrer` (Helmet default) | `no-referrer-when-downgrade` | [`security-headers.inc:14`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc) |
 | `Content-Security-Policy` | from `cspOptions` (see below) | `/` and `@frontend_spa` use `${CSP_CONNECT_SRC}`; `/api/`, `/api/queries/stream`, `/api-docs`, and `/grafana/` define their own CSPs (mostly `connect-src 'self'`) | [`default.conf.template:268`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L268) for `/`, `:185` for `/api/`, `:132` for `/api/queries/stream`, `:210` for `/api-docs`, `:247` for `/grafana/` |
-| `X-Powered-By` | **stripped** by `app.disable('x-powered-by')` | also `proxy_hide_header` | [`index.js:521`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L521) + [`default.conf.template:44`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L44) |
+| `X-Powered-By` | **stripped** by `app.disable('x-powered-by')` | also `proxy_hide_header` | [`src/host/main.js:244`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L244) + [`default.conf.template:44`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L44) |
 
 ## The sensitive-path blocker
 
 Mounted very early in the Express middleware chain
-([`components/gov-chat-backend/index.js:553`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L553))
+([`components/gov-chat-backend/src/host/main.js:276`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L276))
 — **before** the router, **before** Helmet, **before** body parsers — so a
 blocked request costs almost nothing:
 
@@ -132,7 +132,7 @@ docker service logs genieai_backend --since 1h 2>&1 | grep "SECURITY: Blocked"
 ## Helmet security headers + CSP
 
 The backend applies Helmet
-([`components/gov-chat-backend/index.js:591`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L591))
+([`components/gov-chat-backend/src/host/main.js:314`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L314))
 with three custom knobs:
 
 ```javascript
@@ -149,7 +149,7 @@ app.use(
 ```
 
 `cspOptions` is built mostly from hardcoded defaults in
-[`components/gov-chat-backend/index.js:386-401`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L386):
+[`components/gov-chat-backend/src/host/main.js:103`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L103):
 
 ```javascript
 const connectSrcUrls = (
@@ -188,7 +188,7 @@ for the full reference.
 ## `robots.txt` policy
 
 The backend serves a minimal `robots.txt`
-([`components/gov-chat-backend/index.js:732`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L732)):
+([`components/gov-chat-backend/src/host/main.js:482`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L482)):
 
 ```text
 User-agent: *
@@ -209,13 +209,13 @@ frontend (`/`, `/about`, etc.) and any public pages outside `/api/` and
 ## Static file serving
 
 The backend serves two static surfaces
-([`components/gov-chat-backend/index.js:667`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L667)
+([`components/gov-chat-backend/src/host/main.js:390`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L390)
 and
-[`components/gov-chat-backend/index.js:689`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L689)):
+[`components/gov-chat-backend/src/host/main.js:412`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L412)):
 
 | Surface | Path | What it actually serves | Auth |
 |---|---|---|---|
-| User profile files | `/Uploads` | Avatars / per-user uploads written by `user-profile-service.js` (imported at [`index.js:1065`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L1065)) — backed by the `backend_uploads` Docker named volume | none (no JWT middleware on this mount) |
+| User profile files | `/Uploads` | Avatars / per-user uploads written by `components/gov-chat-backend/src/host/identity/user-profile-service.js` (imported at [`src/host/main.js:795`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L795)) — backed by the `backend_uploads` Docker named volume | none (no JWT middleware on this mount) |
 | Frontend bundle (legacy) | `/dist` | `express.static('dist')` — **no-op in the deployed image**: the backend Dockerfile does not COPY any `dist/` directory. This is a dead-code fallback; production traffic is served by the dedicated `frontend` container on port 8090 behind Nginx. | none |
 
 ### `/Uploads` — defense-in-depth
@@ -290,8 +290,8 @@ The relevant code paths:
 |---|---|
 | Nginx | `/api/` proxied to Kong (no path manipulation). |
 | Kong | Route `/api/files` → service `document-repository` (port 3001). Strip path: false, preserve host: true. ([`kong_config.json`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json)) |
-| document-repository | `router.use(authenticateToken)` on every route. The `downloadFile` controller ([`fileController.js:501`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/document-repository/src/controllers/fileController.js#L501)) calls `res.sendFile(filePath)` after auth. |
-| JWT validation | Verifies signature, issuer, expiration via JWKS (`jose.jwtVerify` in [`keycloak-auth-middleware.js:110`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/document-repository/src/middlewares/keycloak-auth-middleware.js#L110)). |
+| document-repository | `router.use(authenticateToken)` on every route. The `downloadFile` controller ([`fileController.js:693`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/document-repository/src/controllers/fileController.js#L693)) calls `res.sendFile(filePath)` after auth. |
+| JWT validation | Verifies signature, issuer, expiration via JWKS (`jose.jwtVerify` in [`keycloak-auth-service.js:284`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/shared/lib/keycloak-auth-service.js#L284)). |
 
 There is no URL-signing layer. If a deployer wants short-lived or
 single-use URLs, that is a future enhancement, not a current
@@ -379,7 +379,7 @@ deliberately — `proxy_hide_header` in `default.conf.template`) or
 | `curl -I` shows Helmet defaults (`X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS without `; preload`) | Nginx is being bypassed (you are hitting the backend port 3000 directly) or a custom reverse proxy is forwarding Helmet headers instead of replacing them | All end-user traffic must go through Nginx (port 80/443 → Kong → backend). Never expose `:3000` outside the overlay network. If running a custom gateway, copy the `proxy_hide_header` and `add_header` block from [`default.conf.template`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template). |
 | Helmet is not setting HSTS | The browser is hitting the backend over HTTP, not HTTPS | HSTS only fires on HTTPS — verify Nginx terminates TLS and that the backend is reached via the HTTPS port. HSTS also requires the response status to be a `2xx` or `3xx` (it is not set on `404`). |
 | `X-Powered-By: Express` appears in the response headers | A reverse proxy is re-injecting the header | Disable `proxy_pass_header X-Powered-By` in Nginx or strip it with `proxy_hide_header X-Powered-By;` (this is already in the stock template — line 44). |
-| Anonymous request to `/api/files/<id>/download` returns `200` instead of `401` | `authenticateToken` middleware has been removed or `isPublicRoute` lists `/api/files` | Re-check `keycloak-auth-middleware.js`: `router.use(authenticateToken)` should be the first middleware on the doc-repo router. The test suite (`__tests__/keycloak-auth-middleware.test.js`) asserts `/api/files` is NOT public. |
+| Anonymous request to `/api/files/<id>/download` returns `200` instead of `401` | `authenticateToken` middleware has been removed or `isPublicRoute` lists `/api/files` | Re-check `components/document-repository/src/middlewares/keycloak-auth-middleware.js`: `router.use(authenticateToken)` should be the first middleware on the doc-repo router. The test suite (`__tests__/keycloak-auth-middleware.test.js`) asserts `/api/files` is NOT public. |
 | Direct container access to `http://<node>:3000/Uploads/<file>` returns `200` | Someone published the backend port on a Swarm node without the internal-only constraint | Restore the `internal: true` (or remove the published port) in `docker-compose.yaml`. The `genieai_network` is the only intended network for backend traffic. |
 
 ## Related

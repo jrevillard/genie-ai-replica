@@ -129,11 +129,11 @@ curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
 
 ## Wire-level contract (VictoriaLogs HTTP API)
 
-The backend's `shared/lib/melt/victorialogs-client.js` is the read-side client
+The backend's `components/shared/lib/melt/victorialogs-client.js` is the read-side client
 for the Logs tab. It speaks VL's `/select/logsql/query` and
-`/select/logsql/hits` endpoints. Ingestion goes through the OTel Collector
-(via `logger.emit(...)` in `components/shared/lib/victorialogs-transport.js`),
-not via a direct jsonline POST.
+`/select/logsql/hits` endpoints. Ingestion goes through the Docker fluentd
+driver to the OTel Collector (the backend logger writes to stdout only — see
+`components/shared/lib/logger.js:48-55`), not via a direct jsonline POST.
 
 - **VL base URL** — `VICTORIALOGS_URL` (Ansible default `http://victorialogs:9428`).
 - **VL image** — `victoriametrics/victoria-logs:v1.50.0` (`docker-compose.yaml:1834`).
@@ -180,12 +180,12 @@ controlled separately by `ENABLE_OBSERVABILITY` (see
 |---|---|---|
 | `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`) | Future-proof seam selector. Whitelisted by `tests/config-validator/` so a deployer can override the env file; the runtime constant is the actual current value. Today there is only one backend implementation. |
 | `VICTORIALOGS_URL` | `http://victorialogs:9428` (set by Ansible `env.j2:241`) | VL HTTP base URL. There is **no in-code default** — the `VictoriaLogsClient` constructor must receive `baseURL` (it gets `undefined` if you bypass Ansible and forget to inject this env var). |
-| `VICTORIALOGS_TENANT_ID` | `0:0` (read by `shared/lib/melt/victorialogs-client.js:105`) | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). |
+| `VICTORIALOGS_TENANT_ID` | `0:0` (read by `components/shared/lib/melt/victorialogs-client.js:144`) | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). |
 | `VL_QUERY_TIMEOUT_MS` | `30000` (hardcoded `docker-compose.yaml:580,648`) | axios timeout for VL `query` and `hits` methods. Raise for long scans. Lower for fast-fail dashboards. |
 | `ENABLE_OBSERVABILITY` | `0` (`docker-compose.yaml:592`) | Gate for the OTel SDK self-telemetry. The Logs tab itself stays functional regardless — VL + OTel Collector + LogsService do not depend on this flag. |
 
 > **Tunables worth knowing** (not env vars, but operator-facing knobs in
-> `components/gov-chat-backend/services/logs-service.js`):
+> `components/gov-chat-backend/src/host/admin/logs-service.js`):
 >
 > - VL health probe is **lazy** on first call: 3 retries × 5 s backoff
 >   (`HEALTH_PROBE_ATTEMPTS`, `HEALTH_PROBE_BACKOFF_MS` in
@@ -226,7 +226,7 @@ err.statusCode === 503
 err.body      === { error: 'vl_unreachable', message: '<human-readable>' }
 ```
 
-The global error middleware in `components/gov-chat-backend/index.js` reads
+The global error middleware in `components/gov-chat-backend/src/host/main.js:539` reads
 `err.statusCode` + `err.body` and renders them verbatim, so the API contract
 is `503 + {error: 'vl_unreachable', message}`.
 

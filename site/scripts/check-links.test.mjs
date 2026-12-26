@@ -310,3 +310,57 @@ test('rejects a site configuration the checker cannot model', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /uglyURLs/);
 });
+
+test('accepts a source path that exists in the backend tree', () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\nLogic lives in `components/gov-chat-backend/src/host/main.js:434`.\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test('rejects a source path that the tree no longer carries', () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\nRemoved: `components/gov-chat-backend/routes/user-routes.js`.\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /source path/);
+  assert.match(r.out, /gov-chat-backend\/routes\/user-routes\.js/);
+});
+
+test('rejects a source line pin past the end of the file', () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\nSee `components/gov-chat-backend/src/host/main.js:999999`.\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+});
+
+test('rejects a dead source path inside a GitLab blob link', () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/removed.js#L3)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /src\/host\/removed\.js/);
+});
+
+test('ignores source placeholders and paths inside fenced code blocks', () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\nCreate `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`.\n\n```\ncomponents/gov-chat-backend/src/host/example-only.js\n```\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});

@@ -58,7 +58,7 @@ flowchart TD
     Issue --> Store
 ```
 
-GENIE.AI always receives a standard Keycloak-issued OIDC token. The backend's auth middleware (`keycloak-auth-middleware.js`) is completely unaware of which external IdP was used — the JWT signature, claims, and roles look identical regardless.
+GENIE.AI always receives a standard Keycloak-issued OIDC token. The backend's auth middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`) is completely unaware of which external IdP was used — the JWT signature, claims, and roles look identical regardless.
 
 The frontend uses `oidc-client-ts` (`components/gov-chat-frontend/src/services/keycloakAuthService.js`) to perform the OIDC redirect dance. Its `/callback` route processes the authorization code. The backend has no equivalent callback endpoint; the `/api/auth/callback` path is reserved as a public-route opt-out for future use.
 
@@ -471,7 +471,7 @@ This is **expected** for IdP-only users — Keycloak does not grant a default re
 ### User signed in but the JWT is rejected by the backend (`401 TOKEN_INVALID`)
 
 - The IdP's clock and Keycloak's clock may be skewed. The backend's JWT verifier (`components/shared/lib/keycloak-auth-service.js`, the shared copy the backend re-exports) calls `jose.jwtVerify` **without a `clockTolerance`** — the jose default is `0` seconds, so even small skew produces an `iAT` / `nBF` / `exp` rejection. Check NTP sync on the gateway node and on the IdP host.
-- Keycloak may have rotated its signing keys. The backend caches the JWKS for 5 minutes (`JWKS_CACHE_TTL` in `keycloak-auth-service.js`); wait one cache cycle, or restart the backend (`docker service update --force genieai_backend`) to force an immediate re-fetch from `<issuer>/protocol/openid-connect/certs`.
+- Keycloak may have rotated its signing keys. The backend caches the JWKS for 5 minutes (`JWKS_CACHE_TTL` in `components/shared/lib/keycloak-auth-service.js:28`); wait one cache cycle, or restart the backend (`docker service update --force genieai_backend`) to force an immediate re-fetch from `<issuer>/protocol/openid-connect/certs`.
 - The IdP token's signature algorithm may not be supported by Keycloak. Keycloak's default is `RS256`. Change the realm's token signature algorithm under **Realm settings → Tokens → Access token signature algorithm** in the admin console.
 
 ### User not created in ArangoDB after external IdP login

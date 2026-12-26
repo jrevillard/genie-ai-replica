@@ -94,7 +94,7 @@ last_reviewed: YYYY-MM-DD
   [reference/env-vars/](/docs/reference/env-vars/) page; if a value differs
   there, fix the source rather than the doc.
 - **Invented endpoints** — only document endpoints that exist in
-  `components/gov-chat-backend/routes/*.js`.
+  `components/gov-chat-backend/src/host/http/routers/*.js`.
 - **Per-file path tables** without a "verified by" stamp — they rot fast.
 - **"Now it should work"** — every procedure ends with a runnable check.
 - **Component inventory ≠ component guide** — a flat list is not docs;

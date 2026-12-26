@@ -298,7 +298,7 @@ the corpus or the LLM is under-labelling.
 Operators curate the **service-category hierarchy** — the set of categories
 and services the deployment answers about — through the backend CRUD surface
 at `/api/service-categories` (see
-`components/gov-chat-backend/routes/service-category-routes.js`):
+`components/gov-chat-backend/src/host/http/routers/service-category-routes.js`):
 
 | Endpoint | Purpose | Auth |
 |---|---|---|

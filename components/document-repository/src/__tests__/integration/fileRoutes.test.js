@@ -83,20 +83,16 @@ jest.mock('axios', () => ({
 }));
 
 // Mock fs.promises
-jest.mock('fs', () => ({
-  existsSync: jest.fn(() => true),
-  mkdirSync: jest.fn(),
-  // The real fs carries ReadStream; `destroy` (compression's response-close
-  // path, reached since compression 1.8.2) does `stream instanceof
-  // fs.ReadStream`, and a mock without the class throws "Right-hand side of
-  // 'instanceof' is not an object". The class is never instantiated here —
-  // a response is not an fs read stream — so the mock stays faithful.
-  ReadStream: class ReadStream {},
-  promises: {
-    readFile: jest.fn(),
-    access: jest.fn()
-  }
-}));
+jest.mock('fs', () =>
+  require('../helpers/fsMock')({
+    existsSync: jest.fn(() => true),
+    mkdirSync: jest.fn(),
+    promises: {
+      readFile: jest.fn(),
+      access: jest.fn()
+    }
+  })
+);
 
 // Get the mocked fs.promises functions
 const { readFile, access } = require('fs').promises;

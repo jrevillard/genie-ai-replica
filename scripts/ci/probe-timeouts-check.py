@@ -50,9 +50,6 @@ import yaml
 WORKLOAD_KINDS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod")
 PROBES = ("readinessProbe", "livenessProbe", "startupProbe")
 
-# The GPU node host the CI renders use (charts/ci/README.md).
-GPU_NODE_HOST = "https://gpu.ci-render.local:444"
-
 # libyaml when it is there: this gate parses several chart-sized renders
 # and the pure Python loader is ~18x slower on them.
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -95,37 +92,31 @@ def surfaces(chart_path):
     """
     base = fixture_flags(chart_path, "render-base-flags")
     full = base + fixture_flags(chart_path, "render-full-flags")
-    agent = fixture_flags(chart_path, "render-agent-flags")
     return [
         ("base", base),
-        ("base, in-cluster GPU", base + ["--set=opea.gpu.mode=in-cluster"]),
-        ("full tier", full + [f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}"]),
+        # The in-cluster mode IS the OPEA tier's own model tier: the model
+        # Deployments it renders (vllm, tei, tei-reranker) live there, and
+        # the chart REFUSES the in-cluster mode with the OPEA tier off (the
+        # agent tier's endpoints would point at Services nothing creates).
+        # The base surface carries the agent tier by default, so this
+        # surface has to switch the OPEA tier on - the same pairing the
+        # CI's own in-cluster renders use.
+        (
+            "base, in-cluster GPU",
+            base + ["--set=opea.enabled=true", "--set=opea.gpu.mode=in-cluster"],
+        ),
+        ("full tier", full),
         (
             "full tier, in-cluster GPU",
             full + ["--set=opea.gpu.mode=in-cluster"],
         ),
         (
             "OKF pillar",
-            full + [f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}", "--set=okf.enabled=true"],
-        ),
-        (
-            "agent tier",
-            base
-            + agent
-            + [
-                "--set=agent.enabled=true",
-                f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}",
-            ],
+            full + ["--set=okf.enabled=true"],
         ),
         (
             "agent tier with web search",
-            base
-            + agent
-            + [
-                "--set=agent.enabled=true",
-                "--set=agent.webSearch.enabled=true",
-                f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}",
-            ],
+            base + ["--set=agent.webSearch.enabled=true"],
         ),
         (
             "prod profile",
@@ -134,7 +125,6 @@ def surfaces(chart_path):
                 "--set=clusterProfile=prod",
                 "--set=ingress.tls.enabled=true",
                 "--set=ingress.tls.issuerName=selfsigned",
-                f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}",
             ],
         ),
     ]

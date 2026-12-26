@@ -68,8 +68,12 @@ function wantsTranslation(targetLanguage) {
 function streamingTranslationEnabled() {
   // Unset = enabled: the documented deployment default is on (compose injects
   // `${STREAMING_TRANSLATION_ENABLED:-1}`), and a backend started outside
-  // compose must not silently serve English-only streams against it. Only an
-  // explicit `0`/`false` turns the stream translation off.
+  // compose must not silently serve English-only streams against it.
+  // The parse is a WHITELIST: only `1`/`true` turn the stream translation on,
+  // so any other value (`yes`, `on`, `2`) turns it OFF. The agent-service
+  // reads the same var with the tolerant vocabulary (a malformed value falls
+  // back to the default, on, with a warning), so the two halves read one
+  // malformed value opposite ways.
   return ['1', 'true'].includes((process.env.STREAMING_TRANSLATION_ENABLED || '1').toLowerCase());
 }
 

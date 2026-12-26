@@ -131,7 +131,6 @@ Action cards for operational tasks. Each card triggers a backend operation and r
 | ----------------- | ------------------------------- | ----------------------------------------------------------------------------- |
 | Backup            | `POST /api/database/backup`     | Modal shows: backup file path, size, completion timestamp, download link.     |
 | Optimize          | `POST /api/database/optimize`   | Modal shows: per-collection index report, before/after row counts.            |
-| Rollover Logs     | `POST /api/admin/logs/rollover` | Modal shows: rotated file count, archived file paths.                         |
 | Search Logs       | Opens `LogSearchDialog`         | Sub-flow — see Logs tab.                                                      |
 | Run Diagnostics   | `POST /api/admin/diagnostics`   | Modal shows: diagnostic report (CPU, memory, connection pools, slow queries). |
 | Run Security Scan | `POST /api/admin/security-scan` | Modal shows: scan report (findings by severity, file paths, recommendations). |
@@ -153,7 +152,7 @@ Action cards for operational tasks. Each card triggers a backend operation and r
 └──────────────────────────────────────────────────────┘
 ```
 
-Destructive operations (Rollover, Security Scan) require an additional `ConfirmDialog` before the request fires.
+Destructive operations (Security Scan) require an additional `ConfirmDialog` before the request fires.
 
 ## Tab: Logs (`logs`)
 

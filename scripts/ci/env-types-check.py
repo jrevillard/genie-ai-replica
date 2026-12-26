@@ -362,7 +362,7 @@ def main():
     failures += check(
         render(
             chart_path,
-            TYPE_OVERRIDES + ["--set=opea.gpu.nodeHost=https://gpu.ci-render.local:444"],
+            TYPE_OVERRIDES,
             with_full_tier=True,
         ),
         "full surface with type-breaking overrides",

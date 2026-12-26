@@ -151,7 +151,16 @@ under `open`, a scopeless caller sees the public base.
 default?*
 **Required**, on three conditions. One chart value, without a default when the agent is served,
 carries the image suffix and the runtime id; the render refuses its absence and a dissonant
-pair. The refusal also lands at startup — `/ready` fails until the runtime is resolved — because
+pair. **[Amended 2026-12-23, the retirement's Phase 1 (#3127): the chart SHIPS the base runtime
+as its default** — `agent.runtime.id` is `custom-minimal-loop`, the loop the base image serves.
+The retirement makes the agentic path the default answering path, and a chart whose default
+install refuses over the runtime would refuse to install at all — so the default names the
+runtime instead. The refusal itself is unchanged: the render still refuses an absent runtime
+and a dissonant pair, and the base image's build serves exactly the base loop, so the default
+pair AGREES by construction — the silence this decision removed (the image says one thing, the
+service another) cannot occur on the default install. A deployment that pulls a VARIANT image
+overrides both halves of the pair, as the venues do.] The refusal also lands at startup —
+`/ready` fails until the runtime is resolved — because
 the assembly is lazy today (`_build_orchestrator` builds off the loop on the first run, `app.py`) and the chart's readiness probe calls `/ready`,
 while the liveness and startup probes judge the process (`/health`) — a configuration refusal
 must leave the pod unready against the old, working revision, not restart-loop it (the runtime

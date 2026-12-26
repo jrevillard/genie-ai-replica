@@ -39,7 +39,11 @@ Three assertions, one per failure mode:
    render that EMPTIES a value the pods dial (the GPU endpoint, the
    collector address) is a broken release that installs cleanly. Every
    environment row present in BOTH the baseline and the cleared render
-   must keep a non-empty value.
+   must keep a non-empty value - UNLESS the block's own switch-off
+   posture empties it too: a cleared block degrades to the same
+   posture its `enabled: false` renders, and a row that empties in
+   BOTH is the tier's documented "not deployed" signal, not a silent
+   empty.
 3. NO LOST BLOCK. A block the sweep cannot assert on would be listed in
    EXEMPT, with the reason. The default is swept, so a NEW block is
    covered the day it is added.
@@ -118,12 +122,6 @@ EXEMPT = {
     "gateway-helm.config.envoyGateway": "same vendored unguarded deref (.Values.config.envoyGateway.provider.kubernetes) — see gateway-helm.config",
 }
 
-# The GPU node host is required by the external GPU mode and has no chart
-# default; the render must reach it or every orchestrator endpoint is
-# empty. The full surface needs it named.
-GPU_NODE_HOST = "https://gpu.ci-render.local:444"
-
-
 def fixture_flags(chart_path, name):
     """The shared CI render fixture, resolved next to the chart."""
     ci_dir = os.path.join(os.path.dirname(os.path.abspath(chart_path)), "ci")
@@ -168,7 +166,6 @@ def surfaces(chart_path):
     base = fixture_flags(chart_path, "render-base-flags")
     full_flags = fixture_flags(chart_path, "render-full-flags")
     full = base + full_flags
-    full.append(f"--set=opea.gpu.nodeHost={GPU_NODE_HOST}")
     full.append("--set=okf.enabled=true")
     incluster = base + full_flags
     incluster.append("--set=opea.gpu.mode=in-cluster")
@@ -200,6 +197,57 @@ def dict_blocks(values):
 
     walk(values, "")
     return blocks
+
+
+def off_posture_flag(values, block):
+    """The block's own switch-off, as a --set flag. None when it has none.
+
+    The chart's contract: a CLEARED block degrades to the derived
+    behaviour - "a block whose switch lives inside it turns that tier
+    off, the same meaning as `enabled: false`". So the switch-off
+    posture is the REFERENCE a cleared block is compared against, and a
+    row that empties when the block is cleared is the tier's own signal
+    (the pillar is off, the pod does not dial it) exactly when that
+    posture empties it too.
+
+    The switch is read from the VALUES TREE, never from a hand-listed
+    set of row names: a list cannot see a tier added later, and the
+    tiers are exactly what changes. A BOOLEAN switch yields the boolean
+    flag; a switch the schema does not type as boolean has no flag to
+    pass (see the branch below).
+    """
+    node = values
+    for part in block.split("."):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part)
+        if node is None:
+            return None
+    if not isinstance(node, dict):
+        return None
+    switch = node.get("enabled")
+    if isinstance(switch, bool):
+        return f"--set={block}.enabled=false"
+    # A STRING switch has no spelling to pass: the schema types every
+    # `enabled` leaf as boolean, and helm refuses the quoted spelling
+    # outright ("got string, want boolean") — so the flag would ask for a
+    # render that never happens.
+    return None
+
+
+def answering_path_flags(block):
+    """The extra flags a posture needs so the chart ACCEPTS it.
+
+    The chart refuses a render with no answering path ("agent off, legacy
+    retired"), so the agent tier's own switch-off posture is only a
+    posture the chart renders when the legacy family answers. Without the
+    flag the reference render is refused, the reference never exists, and
+    the switch-off comparison the sweep makes for this block can never be
+    made.
+    """
+    if block == "agent":
+        return ["--set=opea.legacyQuery.enabled=true"]
+    return []
 
 
 def render(chart_path, flags):
@@ -341,7 +389,15 @@ def main():
         base_rows = env_rows(base_docs)
         base_names = object_names(base_docs)
         for block in blocks:
-            rc, stderr, docs, text = render(chart_path, flags + [f"--set={block}=null"])
+            cleared_flags = flags + [f"--set={block}=null"]
+            # The agent tier cleared IS the tier off, and the chart
+            # refuses a render with no answering path ("agent off,
+            # legacy retired"). The legacy family is the temporary
+            # alternative, so the sweep renders THAT posture: the
+            # tier's own degradation stays asserted instead of
+            # turning into a named guard.
+            cleared_flags.extend(answering_path_flags(block))
+            rc, stderr, docs, text = render(chart_path, cleared_flags)
             if rc == 0:
                 rendered += 1
                 garbage = GARBAGE.search(text)
@@ -353,11 +409,46 @@ def main():
                     )
                 cleared_rows = env_rows(docs)
                 dropped = []
+                silent = []
                 for key, value in base_rows.items():
                     if key not in cleared_rows:
                         dropped.append((key, value))
                         continue
                     if value and not cleared_rows[key]:
+                        silent.append((key, value))
+                # A row that empties is a defect ONLY when the block's
+                # own switch-off posture keeps it filled. The chart's
+                # contract: a CLEARED block degrades to the derived
+                # behaviour - "a block whose switch lives inside it turns
+                # that tier off, the same meaning as `enabled: false`".
+                # A row that empties when the block is cleared is then
+                # the tier's OWN signal (the pillar is off, the pod does
+                # not dial it) - and the reference that says so is the
+                # block's switch-off posture, rendered here. Two
+                # renderings of one posture, spelled differently.
+                if silent:
+                    off_flag = off_posture_flag(values, block)
+                    off_flags = []
+                    if off_flag:
+                        off_flags.append(off_flag)
+                        off_flags.extend(answering_path_flags(block))
+                    off_rows = None
+                    if off_flags:
+                        off_rc, _off_err, off_docs, _off_text = render(
+                            chart_path, flags + off_flags
+                        )
+                        if off_rc == 0:
+                            off_rows = env_rows(off_docs)
+                    for key, value in silent:
+                        if off_rows is not None and off_rows.get(key) == "":
+                            # The switch-off posture EMPTIES it too: the
+                            # emptied value IS the tier's documented
+                            # "not deployed" signal. A row the
+                            # switch-off posture DROPS (the workload
+                            # disappears with it) is not that signal -
+                            # forgiving it would silence an emptying
+                            # that happened for an unrelated reason.
+                            continue
                         emptied.append(
                             "  [%s] %s: %s / %s / %s went from %r to an empty value"
                             % (label, block, key[0], key[1], key[2], value)

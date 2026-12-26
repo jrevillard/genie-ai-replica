@@ -297,8 +297,8 @@ npm install arangojs dotenv @google-cloud/translate inquirer yargs
 
 3. **Set Up Google Cloud Credentials**  
    * Create a Google Cloud service account with the 'Cloud Translation API User' role.  
-   * Download the JSON key file and add an apiKey field (generated from Google Cloud Console \> APIs & Services \> Credentials).  
-   * Save as google-credentials.json or specify a custom path via GOOGLE\_CREDENTIALS\_PATH.  
+   * Download the JSON key file (Google Cloud Console \> APIs & Services \> Credentials); it carries the service-account values, and the API key goes into the template's `apiKey` field (below).  
+   * Copy the tracked template `google-credentials.json.example` to `google-credentials.json` in this directory, paste the downloaded key file's contents over it (it carries every service-account value, `private_key` with its escaped newlines) and add your `apiKey` field. `google-credentials.json` is git-ignored and excluded from the build context — never commit it, and the script refuses a file that still holds a template placeholder in ANY field. A key kept under any other name must live OUTSIDE the repository: only the `google-credentials*.json` name set is excluded from both, so GOOGLE\_CREDENTIALS\_PATH then points at the file there.  
    * Enable the Cloud Translation API in Google Cloud Console.  
 4. **⚠️ BACKUP YOUR DATABASES** before running any scripts that modify data\!
 

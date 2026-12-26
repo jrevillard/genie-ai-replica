@@ -12,8 +12,9 @@
 /**
  * OKF_ENABLED pattern (see retrieval-config-client.js): the flag is read ONCE
  * at module load, dark-launch polarity — DISABLED when unset. Compose states
- * the variable for the whole stack (`AGENT_ENABLED=${AGENT_ENABLED:-0}`), and
- * any non-compose run without the entry stays parked instead of silently
+ * the variable for the whole stack (`AGENT_ENABLED=${AGENT_ENABLED:-1}` — the
+ * agentic path is the default answering path, #3127 Phase 1), and any
+ * non-compose run without the entry stays parked instead of silently
  * flipping the routing on. The value MUST be `0` or `1` (the deployment
  * contract the compose block and the env template document): any other value
  * — `true` included — parks the branch.

@@ -3700,19 +3700,21 @@ build:dataprep-arango:
     # needs at boot — plus the unstructured partition_html consumer chain
     # (the vendored comps markdown path resolves through it, and the
     # module-level deps of the partition/html package must resolve in an
-    # image that never imports unstructured during the pip install; NOTE
-    # the markdown RENDERING package is not in the slim lock, so
-    # partition_md itself is not smoke-covered here). `langchain_classic`
-    # (the distribution the comps patcher's rewrite targets, #3170) is
-    # imported directly, so a slim build whose lock lacks the 1.x family
-    # fails here; the two patched comps modules are smoke-covered by the
-    # Dockerfile's post-site-startup boot-surface smoke (they need the
-    # docarray shim in sys.modules first). The fat variant
-    # keeps its own list (pyspark, unstructured, graspologic, whisper —
-    # the heavy four of its lock).
+    # image that never imports unstructured during the pip install) and
+    # partition_md itself — the standard loader's Markdown path imports the
+    # `markdown` package at module level; the slim lock carries it since
+    # #3157 (the chain and the pin are in requirements-slim.in), and this
+    # import is what fails the build if it ever falls out again.
+    # `langchain_classic` (the distribution the comps patcher's rewrite
+    # targets, #3170) is imported directly, so a slim build whose lock
+    # lacks the 1.x family fails here; the two patched comps modules are
+    # smoke-covered by the Dockerfile's post-site-startup boot-surface
+    # smoke (they need the docarray shim in sys.modules first). The fat
+    # variant keeps its own list (pyspark, unstructured, graspologic,
+    # whisper — the heavy four of its lock).
     SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
     SLIM_EXTRA_PIP_ARGS: ""
-    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; import langchain_classic; from unstructured.partition.html import partition_html"
+    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community; import langchain_classic; from unstructured.partition.html import partition_html; from unstructured.partition.md import partition_md"
     # The JVM is pyspark's, and pyspark is only in the fat lock — the slim
     # lock has none, so it needs no JVM (194 MB).
     SLIM_INSTALL_JRE: "false"
@@ -6294,9 +6296,7 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
       --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
       --set agent.webSearch.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-full.yaml
     # The DEFAULT-render half of the branding contract (#3102), placed
     # here because it reads THIS render: no branding plumbing at all may
@@ -6341,7 +6341,6 @@ chart:lint:
       --set ingress.tls.issuerName=selfsigned
       --set observability.metrics.enabled=true
       --set observability.traces.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-prod.yaml
     # Same render with the in-cluster GPU tier: every orchestrator's
     # endpoint, model Deployment, NetworkPolicy port and model-cache PVC
@@ -6355,7 +6354,6 @@ chart:lint:
       $(cat charts/ci/render-full-flags)
       --set opea.gpu.mode=in-cluster
       --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
       > /tmp/rendered-incluster.yaml
     # The tool-calling pin on the in-cluster vLLM: asserted
     # STRUCTURALLY on the parsed Deployment args, mirroring the
@@ -6401,7 +6399,6 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
       --set observability.metrics.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-legacy-query-off.yaml
     # The standalone family posture (#2376): the legacy-query gate ON with
     # the tier OFF — the documented external-GPU rollback path
@@ -6413,7 +6410,6 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.legacyQuery.enabled=true
       --set observability.metrics.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-legacy-query-standalone.yaml
     - |
       python3 - <<'PY'
@@ -6540,23 +6536,17 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0
       > /tmp/rendered-tag-global.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set services.backend.image.tag=v1.9.8
       --set opea.chatqna.image.tag=v1.9.9
@@ -6571,8 +6561,6 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=pydantic-ai --set agent.runtime.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
@@ -6615,12 +6603,33 @@ chart:lint:
     # credentials is a silently weaker audit, so its branches run here too.
     - python3 -m pytest scripts/ci/test_arango_credential_check.py -q
     # The agent tier's own contract (scripts/ci/chart-agent-tier-check.py):
-    # the tier renders whole when it is on, renders nothing when it is off,
-    # and ONE switch drives both the workload and the backend's routing
-    # row. The half-activated deployment — the agent running while the
-    # BFF still answers with the legacy leg, or the reverse — is what the
-    # activation flag exists to prevent, and no other gate reads it.
-    - python3 scripts/ci/chart-agent-tier-check.py /tmp/rendered.yaml /tmp/rendered-full.yaml
+    # the tier renders whole when it is on, and ONE switch drives both the
+    # workload and the backend's routing row. The half-activated
+    # deployment — the agent running while the BFF still answers with the
+    # legacy leg, or the reverse — is what the activation flag exists to
+    # prevent, and no other gate reads it. The tier is ON by default, so
+    # its off posture is no longer a RENDER: it is the refusal "agent off,
+    # legacy retired" (the render guards cover that case) — the check
+    # reads every render it is given.
+    # Every render of this job carries the tier (it is the default
+    # answering path), and the surfaces where the tier's shape differs most
+    # are the ones the in-cluster renders exercise — the agent's model-peer
+    # rules only appear there. The gate reads all of them.
+    - >-
+      python3 scripts/ci/chart-agent-tier-check.py
+      /tmp/rendered.yaml
+      /tmp/rendered-full.yaml
+      /tmp/rendered-prod.yaml
+      /tmp/rendered-incluster.yaml
+      /tmp/rendered-incluster-override.yaml
+      /tmp/rendered-incluster-granite3.yaml
+      /tmp/rendered-okf-incluster.yaml
+      /tmp/rendered-legacy-query-off.yaml
+      /tmp/rendered-legacy-query-standalone.yaml
+      /tmp/rendered-tag-global.yaml
+      /tmp/rendered-tag-variant.yaml
+      /tmp/rendered-tag-pinned.yaml
+      /tmp/rendered-tag-mutable.yaml
     # The schema types every boolean leaf of values.yaml so a wrongly-typed
     # knob fails with the operator's path instead of "wrong type for value;
     # expected bool". This check keeps the two lists from drifting.
@@ -6879,8 +6888,6 @@ chart:contract:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set agent.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # Same strict parse the lint job runs: this render is this job's own
     # surface (agent on, OPEA and observability tiers off), and the steps
@@ -7097,8 +7104,6 @@ chart:parity:
       --set okf.enabled=true
       --set agent.enabled=true
       --set agent.webSearch.enabled=true
-      $(cat charts/ci/render-agent-flags)
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # --min-compared is the floor on variables actually compared (the
     # number the gate compares at each re-measure, with the OPEA, OKF and agent
@@ -7210,7 +7215,38 @@ chart:parity:
     # knob the parity sweep was not judging) under the same default on
     # both surfaces (+1), and the base tree measured 439 — the floor was
     # three below its own count. Re-measured on the render, not derived.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=440
+    # 440 → 459 (#3127 Phase 1): the agent tier's sizing moved into the
+    # DEPLOYMENT configuration on BOTH surfaces (the chart's
+    # agent.server.env / services.backend.env and the compose block's
+    # env rows), so the rows that used to be one-sided (the chart
+    # rendered them EMPTY and the compose left them unset) now carry the
+    # SAME value on both and compare EQUAL: the ten run-budget knobs,
+    # the runtime id and the backend's two translation allowances (+19
+    # rows leave the mayDiffer allowlist, of which thirteen are
+    # compared here — ten + one + two).
+    #
+    # The waiver said "the budget is the deployment's own choice" — that
+    # is no longer why those rows are unpoliced: both surfaces ship the
+    # SAME reference budget, so their DEFAULTS are comparable and the gate
+    # judges them. The CI fixture that masked them is GONE
+    # (charts/ci/render-agent-flags carried the sizing rows; the chart's
+    # own values carry them now, so the fixture had nothing left to
+    # override and was deleted — a fixture-set budget is exactly what the
+    # waiver used to hide). The gate now CATCHES a drift between the two surfaces'
+    # shipped budgets (mutation-tested: one compose-side value changed →
+    # "GAP agent-service.AGENT_RUN_MAX_STEPS"), which it did not before.
+    # The measurement moved with the change: the render measures 459.
+    # Re-measured on the render, not derived.
+    # 459 → 460 (#3127 Phase 1, the fix round): the deployment's DECLARED
+    # CORPUS (AGENT_AUTHORIZED_GRAPHS) left the mayDiffer allowlist. The
+    # waiver claimed the parity resolver cannot model Compose's nested
+    # default (${AGENT_AUTHORIZED_GRAPHS:-${ARANGO_GRAPH_NAME:-GRAPH}}) — it
+    # can, and resolves it to 'GRAPH' — and the chart derives the same
+    # value from the retriever's corpus graph, so the two compare EQUAL and
+    # the comparison is worth making: a drift between the two surfaces'
+    # corpus names is now caught instead of waived. Re-measured on the
+    # render (460 compared, 0 gaps), not derived.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=460
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the
@@ -7350,7 +7386,6 @@ chart:crd-validate:
         --set clusterProfile=prod \
         --set ingress.tls.enabled=true \
         --set ingress.tls.issuerName=selfsigned \
-        --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
         --set pluggable.storageClassName=ci-render \
         > /tmp/crd-validate-prod.yaml
       ./scripts/ci/validate-crds.sh /tmp/crd-validate.yaml /tmp/crd-validate-prod.yaml
@@ -7398,7 +7433,11 @@ chart:install:
     when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
   interruptible: true
   before_script:
-    - apk add --no-cache curl bash
+    # python3 + py3-yaml: the operator Secrets below are DERIVED from the
+    # chart's own values (a hand-written copy of them drifts the moment a
+    # secretName or a passwordKey is renamed), and the derivation is a
+    # YAML read.
+    - apk add --no-cache curl bash python3 py3-yaml
     # helm 3.16.3 — deliberately NOT the render gates' 4.3.0: this job
     # INSTALLS the chart, and the installer in production is
     # helm-controller, which is helm 3 (its releases are
@@ -7496,7 +7535,7 @@ chart:install:
     # a pod rather than the missing Secret. Throwaway values — this
     # cluster is deleted at the end of the job.
     - |
-      set -e
+      set -eo pipefail
       kubectl create namespace genieai --dry-run=client -o yaml | kubectl apply -f -
       kubectl create secret generic arango-root-secret -n genieai \
         --from-literal=username=root --from-literal=password=ci-arango-password
@@ -7518,6 +7557,44 @@ chart:install:
       kubectl create secret generic keycloak-convergence-credentials -n genieai \
         --from-literal=GENIE_ADMIN_PASSWORD=ci-admin-password \
         --from-literal=EMAIL_PASSWORD=ci-email-password
+      # The agent tier's two operator-provided credentials (the tier is
+      # ON in this render): the agent store's credential
+      # (AGENT_ARANGO_PASSWORD — the provisioning Job and the agent
+      # workload read it through a NON-optional secretKeyRef) and the
+      # retrieval-service's least-privilege corpus credential
+      # (RETRIEVAL_SERVICE_ARANGO_PASSWORD). Both are mounted the same
+      # way, so without them the pods land in CreateContainerConfigError
+      # and the install fails on the hooks with a message that names a
+      # pod rather than the missing Secret.
+      # The operator Secrets the release mounts, named by the chart's OWN
+      # values (data.arangodb.arangoCredentials.* and agent.store): a copy
+      # written out here drifts the moment a secretName or a passwordKey is
+      # renamed, and the install then fails on a non-optional secretKeyRef
+      # with a pod-level message instead of naming the missing Secret.
+      # Throwaway values — this cluster is deleted at the end of the job.
+      # `bash -e`, not a bare `bash`: a piped shell's exit status is that
+      # of its LAST command, so a failed secret creation in the middle
+      # (a name collision, an API error) would be swallowed and the step
+      # would stay green. The secrets created directly above this block
+      # fail the step the same way (the enclosing block's `set -eo
+      # pipefail`); the piped ones must not be the softer path.
+      python3 - <<'PY' | bash -e
+      import yaml
+      values = yaml.safe_load(open('charts/genieai-umbrella/values.yaml'))
+      credentials = values['data']['arangodb']['arangoCredentials']
+      for name, credential in credentials.items():
+          print('kubectl create secret generic %s -n genieai --from-literal=%s=ci-%s-password'
+                % (credential['secretName'], credential['passwordKey'], name))
+      store = values['agent']['store']
+      print('kubectl create secret generic %s -n genieai --from-literal=AGENT_ARANGO_PASSWORD=ci-agent-password'
+            % store['secretName'])
+      PY
+      # The GPU credential the agent tier's two workloads mount (the
+      # agent-service and the retrieval-service read the model endpoints
+      # through it — a NON-optional secretKeyRef, like the agent store's
+      # own credential above).
+      kubectl create secret generic vllm-api-key -n genieai \
+        --from-literal=VLLM_API_KEY=ci-gpu-key
     # The convergence Job reads the realm's client secrets and the admin
     # password from those Secrets — without these rows it exports empty
     # values and the realm is imported with clients whose secret nobody
@@ -8129,6 +8206,9 @@ config:validate:
         - api-gateway-solution/new-config/reports/jest-kong-config.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      # GitLab caps `rules:changes` at 50 patterns per rules:changes
+      # SECTION; this section carries 40, so a new gate's trigger may have to
+      # REPLACE a broader one rather than add to it.
       changes:
         - "env"
         - "env.*"
@@ -8143,8 +8223,12 @@ config:validate:
         # vendor-conditioned ansible path must therefore trigger the stage
         # that renders it.
         - "env.strixhalo"
-        - "genie-ai-overlay/retriever/**/*"
-        - "genie-ai-overlay/chatqna/**/*"
+        # The retriever env-coverage check reads the WHOLE overlay tree
+        # (the retriever path's source dirs under it), so the trigger is the
+        # whole tree: the two narrow ones below covered two subtrees of a
+        # root the gate scans, and an edit to the rest of the overlay ran
+        # no coverage check at all.
+        - "genie-ai-overlay/**/*"
         - "deploy/ansible/**/*"
         - "tests/config-validator/**/*"
         # The route-knob parity gate (tests/config-validator/__tests__/
@@ -8168,8 +8252,18 @@ config:validate:
         - "components/gov-chat-frontend/src/**/*"
         - "configs/keycloak/**/*"
         - "charts/genieai-assets/**/*"
-        - "site/content/en/docs/deploy/**/*"
         - "docs/**/*"
+        # The placeholder gate (tests/config-validator/__tests__/site-placeholder.test.js)
+        # reads the PROSE surfaces: site/content, docs, .claude/rules, and the
+        # two single-file ones at the root (the `env` template and the
+        # changelog). A page edited by a script can keep the script's own
+        # syntax (a literal joined to a constant), and the renderer publishes
+        # it verbatim — the page reads as unfinished text with no error
+        # anywhere. A change to any prose surface must run the gate in its OWN
+        # pipeline. ("env" and "env.*" are already listed above.)
+        - "site/content/**/*"
+        - ".claude/rules/**/*"
+        - "CHANGELOG.md"
         # The e2e handle gate (tests/config-validator/__tests__/e2e-handle-locators.test.js)
         # reads the specs: a spec that reintroduces a class locator must fail
         # the gate in the same pipeline, so a change under tests/e2e/ triggers
@@ -8194,6 +8288,22 @@ config:validate:
         - "**/*copy)*"
         - "**/Copy of *"
         - ".gitignore"
+        # The credentials-ignore parity gate
+        # (tests/config-validator/__tests__/credentials-ignore-parity.test.js)
+        # reads the three ignore copies — the git rule and both
+        # .dockerignore files — and asserts they carry the same glob. A
+        # change on any of the three must run the gate in its OWN pipeline:
+        # an MR that edits only a .dockerignore would otherwise merge
+        # without the gate ever executing, and the operator's key file
+        # would reach the image's build context unchecked. The glob is
+        # tree-shaped: it covers every tracked .dockerignore (the root
+        # one, the one under components/ that governs the backend build
+        # context, and the per-component ones, whose contexts cannot hold
+        # the key file at all). The tracked template is an INPUT to the
+        # gate too — it asserts the template keeps a name the rule does
+        # not exclude — so a rename of it must run the gate as well.
+        - "**/.dockerignore"
+        - "components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example"
         # The OPEA-free gate (tests/config-validator/__tests__/opea-free-gate.test.js)
         # scans the agent-path packages: an MR that introduces a `comps` import
         # or an OPEA build-time download in one of them must fail the gate in

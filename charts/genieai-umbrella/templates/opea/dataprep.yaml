@@ -63,7 +63,7 @@ Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
     (dict "name" "RETRIEVER_ARANGO_NUM_CENTROIDS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($opea.retriever | default dict) "retrieverArangoNumCentroids") "default" "1")))
     (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" (index ($opea.retriever | default dict) "retrieverArangoDistanceStrategy" | default "COSINE" | toString))
     (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" (index ($opea.retriever | default dict) "retrieverHybridBm25Analyzer" | default "text_en" | toString))
-    (dict "name" "ARANGO_GRAPH_NAME" "value" (index ($opea.retriever | default dict) "arangoGraphName" | default ($opeaDataprep.arangoGraphName | default "GRAPH") | toString))
+    (dict "name" "ARANGO_GRAPH_NAME" "value" (include "genieai-umbrella.corpusGraphName" .))
     (dict "name" "DATAPREP_MAX_CONCURRENT_BATCHES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepMaxConcurrentBatches "default" "20")))
     (dict "name" "DATAPREP_LLM_LABEL_BATCH_SIZE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepLlmLabelBatchSize "default" "4")))
     (dict "name" "DATAPREP_CHUNK_SIZE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepChunkSize "default" "500")))

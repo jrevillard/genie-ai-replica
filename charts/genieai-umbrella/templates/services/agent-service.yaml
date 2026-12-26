@@ -1,13 +1,13 @@
 {{- /*
   The agent service — the governed document-QA agent (the agentic tier).
 
-  Gated on agent.enabled, the same dark default the Compose file ships
-  (AGENT_ENABLED=0, replicas 0): the workload renders only when the tier
-  is switched on, and the backend's routing seam stays on the legacy leg
-  while it is off. ONE knob decides both (AD-9): the backend's
-  AGENT_ENABLED row is derived from the same flag, so the tier can never
-  be half-activated — the deployment where the agent runs and the BFF
-  still answers with the legacy leg, or the reverse.
+  Gated on agent.enabled — ON by default, the same default the Compose
+  file ships (AGENT_ENABLED=1): the workload renders whenever the tier
+  is switched on, and the backend's routing seam follows the same knob.
+  ONE knob decides both (AD-9): the backend's AGENT_ENABLED row is
+  derived from the same flag, so the tier can never be half-activated —
+  the deployment where the agent runs and the BFF still answers with the
+  legacy leg, or the reverse.
 
   Environment: transcribed from the Compose service block, with the same
   effective defaults — the parity gate pairs this service and compares
@@ -46,7 +46,6 @@
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $opeaRetriever := index $opea "retriever" | default dict -}}
 {{- $opeaChatqna := index $opea "chatqna" | default dict -}}
 {{- $opeaReranker := index $opea "reranker" | default dict -}}
 {{- $opeaEmbedding := index $opea "embedding" | default dict -}}
@@ -182,13 +181,37 @@
 {{- end -}}
 {{- /* The tier's mandatory knobs, enforced at render (issue #2348):
   the ten budget knobs the run surface reads fail-closed (a run against
-  a deployment missing one is answered 503 naming every missing knob) and
-  AGENT_AUTHORIZED_GRAPHS, the graph set the probe leg reads (the run
-  path carries the caller's authorized set per request). The template's
-  own rows render them EMPTY by design - the fail-closed contract leaves
-  the number to the operator - so an unset knob installs cleanly and the
-  operator discovers it from the 503. The render refuses instead, naming
-  every knob still missing after the operator's rows are applied. */ -}}
+  a deployment missing one is answered 503 naming every missing knob).
+  The template renders no row of its own for them: the chart's DEFAULT
+  map ships a REFERENCE sizing (agent.server.env), the way Compose ships
+  one, so a deployment that installs the tier answers without sizing its
+  runs. The map the pod gets is the MERGED one (the chart's default plus
+  the overlay's override), so an override wins the row and an EMPTIED
+  override clears it - and a deployment that clears a knob is refused
+  HERE, by name, instead of discovering the missing knob from the 503.
+
+  A knob that is NOT a number of at least 1 is refused here too: the run
+  surface reads every one of the ten with a positive-number check
+  (required_positive_int / required_positive_float), so a garbage value
+  is discovered on a pod that is ALREADY rolled out - the deployment
+  answers 503 instead of installing. The chart's check is the coarse one
+  (a number of at least 1: the integer readers refuse anything below
+  it, and a wall clock under a second is a nonsense budget); the runtime
+  keeps the exact per-knob type. The merged map is an UNTYPED map, so
+  this is the only place the shape can be checked at all.
+
+  The deployment's DECLARED CORPUS (AGENT_AUTHORIZED_GRAPHS, the
+  comma-separated graph set the probe leg reads) is NOT one of them: it
+  is DERIVED from the deployment's corpus graph - the same source as
+  ARANGO_GRAPH_NAME, and the SAME helper (genieai-umbrella.corpusGraphName)
+  the retriever, the dataprep and the backend read, so the declared
+  corpus cannot name a graph the deployment does not serve (the corpus the
+  legacy lane reads), and the operator's own row still wins (a deployment
+  that serves several graphs names them itself; the OKF repositories are
+  named per caller by the pillar's own authority and never belong in this
+  row). Compose derives it from ARANGO_GRAPH_NAME and the Ansible path
+  from arango_graph_name: the three surfaces agree on where the declared
+  corpus comes from, and none of them can drift from its own corpus. */ -}}
 {{- $mandatoryKnobs := list
     "AGENT_RUN_MAX_STEPS"
     "AGENT_RUN_MAX_MODEL_CALLS"
@@ -200,16 +223,31 @@
     "AGENT_TOOL_MAX_RESULTS"
     "AGENT_TOOL_MAX_RESULT_BYTES"
     "AGENT_VERDICT_JUDGE_TIMEOUT_MS"
-    "AGENT_AUTHORIZED_GRAPHS"
 -}}
-{{- $missingKnobs := list -}}
-{{- range $_ := $mandatoryKnobs -}}
-{{- if eq (trim (index $operatorRows . | default "")) "" -}}
-{{- $missingKnobs = append $missingKnobs . -}}
+{{- $knobProblems := include "genieai-umbrella.envKnobProblems" (dict "map" $operatorRows "knobs" $mandatoryKnobs) | fromJson -}}
+{{- if $knobProblems.missing -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $knobProblems.missing)) -}}
 {{- end -}}
+{{- if $knobProblems.invalid -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not whole numbers of at least 1 (agent.server.env): %s. The ten budget knobs are read fail-closed at run time and a knob that is not a whole number of at least 1 is refused THERE - on a pod that is already rolled out, so the deployment answers 503 instead of installing (the run surface's integer readers reject a decimal spelling outright). The chart's default map carries a reference sizing: set every knob to a whole number of at least 1." (join ", " $knobProblems.invalid)) -}}
 {{- end -}}
-{{- if $missingKnobs -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it - and AGENT_AUTHORIZED_GRAPHS names the comma-separated graph(s) the probe leg may read. Set them before the install." (join ", " $missingKnobs)) -}}
+{{- /* The in-cluster GPU mode needs the OPEA tier's own model workloads:
+  the endpoints it renders point at in-cluster Services (vllm, tei,
+  tei-reranker, vllm-translation) that the OPEA tier creates - and with
+  opea.enabled=false it creates none, so the agent would be served an
+  endpoint nothing answers, with no render-time error. The EXTERNAL mode
+  needs no such thing (the node host is the deployment's own remote
+  endpoint), so the refusal is the in-cluster combination only. */ -}}
+{{- if and (eq "in-cluster" $gpuMode) (not (eq true (index $opea "enabled"))) -}}
+{{- fail "agent.enabled is true with opea.gpu.mode=in-cluster and opea.enabled=false: the agent's model endpoints point at in-cluster Services (vllm, tei, tei-reranker, vllm-translation) that the OPEA tier renders - and it is off. Turn the OPEA tier on (opea.enabled=true), or use the external mode and name the node host (opea.gpu.nodeHost), which serves the same models from outside the cluster." -}}
+{{- end -}}
+{{- /* The declared corpus may not be EMPTIED. The chart derives it (the
+  retriever's corpus graph), but an operator's row wins the merge — so an
+  empty operator row would blank the declared corpus and push the refusal
+  to run time (every run answers 503 naming it). The other knobs refuse
+  at render; this one does too. */ -}}
+{{- if and (hasKey $operatorRows "AGENT_AUTHORIZED_GRAPHS") (eq (trim (index $operatorRows "AGENT_AUTHORIZED_GRAPHS" | default "")) "") -}}
+{{- fail "agent.server.env sets AGENT_AUTHORIZED_GRAPHS to an empty value: the deployment's DECLARED corpus cannot be empty (an empty corpus declares no graph, and every run is refused naming it). Take the chart's derived corpus (the retriever's corpus graph) by REMOVING the row from agent.server.env - helm 4 refuses a null on the command line with its own message, so remove the key from the values file or the overlay - or name the graph(s) this deployment serves." -}}
 {{- end -}}
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
   the adapter is fail-closed (the query passes the pii-service, only the
@@ -379,7 +417,7 @@
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($agentStore.database | default "genie-agent" | toString))
     (dict "name" "ARANGO_USERNAME" "value" ($agentStore.user | default "agent-service" | toString))
-    (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
+    (dict "name" "ARANGO_GRAPH_NAME" "value" (include "genieai-umbrella.corpusGraphName" .))
     (dict "name" "AGENT_DOCREPO_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "document-repository" "port" 80)))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
     (dict "name" "AGENT_OKF_URL" "value" $okfUrl)
@@ -395,25 +433,18 @@
 {{- /* The run-budget knobs — REQUIRED by the run surface and read
   fail-closed: a run request against a deployment that has not set one is
   answered 503 naming every missing knob (no numeric default exists in
-  the enforcement path). EMPTY by default, exactly as in Compose: an
-  unset budget must stop the run, and a numeric default here would pin
-  every deployment to a budget the operator never chose. */ -}}
+  the enforcement path). The chart's DEFAULT map (agent.server.env)
+  carries the reference sizing and the operator's row wins it — so the
+  ten knobs are stated ONCE, there, and the rows below are the ones the
+  map does NOT carry: the policy, the prompt and the turn bounds, the
+  declared corpus (derived, above), the repositories and the probe
+  bearer. */ -}}
 {{- $budgetEnv := list
-    (dict "name" "AGENT_RUN_MAX_STEPS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_MODEL_CALLS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_TOOL_CALLS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_TOTAL_TOKENS" "value" "")
-    (dict "name" "AGENT_RUN_MAX_EVIDENCE_BYTES" "value" "")
-    (dict "name" "AGENT_RUN_MAX_WALL_CLOCK_SECONDS" "value" "")
-    (dict "name" "AGENT_TOOL_TIMEOUT_MS" "value" "")
-    (dict "name" "AGENT_TOOL_MAX_RESULTS" "value" "")
-    (dict "name" "AGENT_TOOL_MAX_RESULT_BYTES" "value" "")
-    (dict "name" "AGENT_VERDICT_JUDGE_TIMEOUT_MS" "value" "")
     (dict "name" "AGENT_VERDICT_POLICY" "value" "")
     (dict "name" "AGENT_RUN_SYSTEM_PROMPT" "value" "")
     (dict "name" "AGENT_TURNS_MAX_MESSAGES" "value" "")
     (dict "name" "AGENT_TURNS_MAX_CHARS" "value" "")
-    (dict "name" "AGENT_AUTHORIZED_GRAPHS" "value" "")
+    (dict "name" "AGENT_AUTHORIZED_GRAPHS" "value" (include "genieai-umbrella.corpusGraphName" .))
     (dict "name" "AGENT_AUTHORIZED_REPOS" "value" "")
     (dict "name" "AGENT_PROBE_BEARER" "value" "")
 -}}

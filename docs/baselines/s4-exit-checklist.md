@@ -8,7 +8,7 @@
 
 ## Deployment envelope — where the agentic path runs
 
-The agentic path is delivered by **Docker Compose** (profile `agent`, replicas gated by `AGENT_ENABLED`), by **Ansible** (`agent_enabled` / `agent_service_url`) and — since chart 0.2.190 — by the **Helm chart** (`agent.enabled`, the governed document-QA agent as the chart's own tier). The chart's tier is dark by default, and ONE switch decides both the workload and the backend's routing row, so neither venue can run the agent while the BFF still answers with the legacy leg.
+The agentic path is delivered by **Docker Compose** (profile `agent`, replicas gated by `AGENT_ENABLED`), by **Ansible** (`agent_enabled` / `agent_service_url`) and — since chart 0.2.190 — by the **Helm chart** (`agent.enabled`, the governed document-QA agent as the chart's own tier). The chart's tier is ON by default (the retirement's Phase 1 made the agentic path the default answering path), and ONE switch decides both the workload and the backend's routing row, so neither venue can run the agent while the BFF still answers with the legacy leg.
 
 **The evidence below was NOT produced on the chart tier.** The E01/E02/W3 legs ran on the Compose/Ansible venue, and the Kubernetes runs in this checklist (the V08 rehearsal on the shared k3s dev cluster, the W3 campaign) were out-of-band, run-scoped workloads applied beside the chart and deleted with their run — evidence of the path, not of a chart delivery. The chart tier is validated by the chart's render gates (helm lint, kubeconform, the NetworkPolicy cross-check, the Compose↔chart parity gate, the agent-tier gate); it has not yet been installed on a cluster, and that install is the operator's next step.
 

@@ -6,7 +6,7 @@ section: "architecture"
 mode: explanation
 audience: developer, deployer
 persona: developer
-last_reviewed: 2026-10-31
+last_reviewed: 2026-12-24
 owner: "docs-stewards"
 aliases:
   - /docs/architecture/translation-pipeline/
@@ -202,7 +202,7 @@ model:
     template. ChatQnA falls back to the OPEA proxy only when
     `VLLM_TRANSLATION_ENDPOINT` is unset **and** `TRANSLATION_SERVICE_*`
     points at the microservice.
-- **The backend BFF** (`gpu-translate-backend.js`) targets the same vLLM
+- **The backend BFF** (`components/gov-chat-backend/src/adapters/vllm/translation.js`) targets the same vLLM
   in-cluster, and `VLLM_TRANSLATION_ENDPOINT` on a remote-GPU deployment.
 - **The supported-language registry** (`language-registry.json`) is a
   **single file**:
@@ -219,10 +219,14 @@ model:
 Remote-GPU deployments set `VLLM_TRANSLATION_ENDPOINT` on both chatqna and
 the backend; both then reach the same model through one address.
 
-Without a configured GPU API, the **backend BFF** falls back to local CPU
-translation with an in-process `Xenova/nllb-200-distilled-600M` (forced by
-`TRANSLATION_BACKEND=cpu`, attempted by the `auto` default): a different
-model family, no vLLM involved. When a GPU API **is** configured
+Without a NAMED GPU API (`GPU_NODE_HOST` or an explicit translation
+endpoint), the **backend BFF** follows the `auto` default: it probes the
+in-cluster translation worker, and when that answers inside the readiness
+window the resolved backend is the GPU one pointed at that worker — vLLM
+involved. The in-process `Xenova/nllb-200-distilled-600M` is the outcome when
+`TRANSLATION_BACKEND=cpu` (which is what the chart derives when no translation
+endpoint is configured, and then no probe runs at all) or when the probe finds
+no answer: a different model family. When a GPU API **is** configured
 (`GPU_NODE_HOST` or a `VLLM_TRANSLATION_ENDPOINT` of its own), the backend
 always uses it — `TRANSLATION_BACKEND` is not consulted, so `cpu` does not
 downgrade a GPU deployment. ChatQnA has no CPU fallback: its translation
@@ -236,7 +240,21 @@ for the backend selection matrix.
 The LLM answers in English; translation back to the user's language happens
 in one of two places, outside the RAG graph:
 
-- **Non-streaming (chatqna).** `_finalize_llm_response` translates the final
+- **Non-streaming (agentic — the default answering path).** The backend
+  translates the WHOLE answer after the run, through the agentic translation
+  leg. The target language comes from the request, and a language the
+  registry does not cover is refused UP FRONT: the request is answered
+  `400 UNSUPPORTED_LANGUAGE` before any answer exists — the refusal is
+  lane-independent: it happens before the lane is chosen. The answer's
+  metadata carries `answer_translation_status` (the leg's V05 outcome)
+  whenever the leg ran, and `translation_status` — `ok` when a translation
+  was delivered, `failed` when one broke — only when a translation was
+  actually attempted. The leg is GPU-only: with no GPU translation API
+  configured it is skipped (`gpu_not_configured`, which reports
+  `passthrough_english`), the metadata then carries no `translation_status`
+  at all, and the answer stays in English.
+- **Non-streaming (legacy chatqna lane).** `_finalize_llm_response`
+  translates the final
   English answer to the resolved language, in fixed-size chunks (~2000
   chars); the translation model's window caps the *output* budget, and an
   over-long chunk fails the request with HTTP 422 rather than degrading.
@@ -249,11 +267,18 @@ in one of two places, outside the RAG graph:
 - **Streaming (backend BFF).** With `STREAMING_TRANSLATION_ENABLED=1`, the
   backend buffers the English stream and translates complete units
   (sentence/paragraph boundaries) while the answer is being generated, with
-  markdown structure preserved by an AST-based translator. With the flag at
-  its default (`0`) the user still gets a translated answer: the backend
-  translates the complete English answer after the stream and emits it in a
-  single `translation` frame — the English-then-flip behaviour, not an
-  untranslated stream. Full behaviour, failure handling and
+  markdown structure preserved by an AST-based translator. The flag ships ON.
+  On the agentic path the per-unit relay needs a GPU-backed translator:
+  without one the units stay English and the finished answer is translated at
+  the end by the GPU-only agentic leg — which skips with `gpu_not_configured`
+  when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration), leaving the answer in English.
+  With the flag at `0` the per-unit relay is off and the finished answer is
+  translated at the end of the stream: on the legacy path by the
+  request-resolved translator (the CPU model only when the deployment
+  resolves it to `cpu`), on the agentic path by that same GPU-only leg. When that
+  translation ran, the answer travels in a single `translation` frame — the
+  English-then-flip behaviour; when the leg was skipped, no frame is emitted
+  and the delivered answer is the English text. Full behaviour, failure handling and
   troubleshooting:
   [Streaming translation]({{< relref "/docs/rag-pipeline/streaming-translation" >}}).
 

@@ -30,8 +30,12 @@
 #     — the BFF legacy relay's stack (issue #2359). The agentic path carries zero
 #     of them, so they are RETIRED from the default deployment: Swarm ignores
 #     profiles and uses DEPLOY_LEGACY_QUERY instead (default: 0 = not deployed).
-#     Rollback path: --profile legacy-query AND DEPLOY_LEGACY_QUERY=1 (compose),
-#     or DEPLOY_LEGACY_QUERY=1 (Swarm).
+#     Rollback path: --profile legacy-query AND DEPLOY_LEGACY_QUERY=1 AND
+#     AGENT_ENABLED=0 (compose), or DEPLOY_LEGACY_QUERY=1 AND AGENT_ENABLED=0
+#     (Swarm). The flag is PART of the rollback: the backend routes to the
+#     agentic branch first and only falls to the legacy relay when the flag
+#     is off, so the legacy stack alone would leave the deployment with no
+#     answering path (#3127 Phase 1).
 #   - Local GPU: --profile opea --profile gpu-models; Remote GPU: --profile opea only
 #   - GPU_MODEL_REPLICAS: set to 0 to skip GPU-heavy containers in Swarm (remote GPU node)
 #   - Orchestrator endpoints use ${VAR:-default} pattern; override from .env for remote GPU
@@ -41,7 +45,14 @@
 #     (default: 0 = disabled)
 #   - profiles: [agent] controls the agent-service in compose up;
 #     Swarm ignores profiles and uses AGENT_ENABLED env var instead
-#     (default: 0 = parked)
+#     (default: 1 = the agentic path is the default answering path;
+#     0 parks the tier)
+#     The profile is REQUIRED with the default: the backend routes to the
+#     agentic leg (AGENT_ENABLED defaults to 1) and the agent-service only
+#     runs under the profile, so `docker compose up -d` without it leaves a
+#     backend dialing a service nothing runs. Compose has no render step,
+#     so the chart's "no answering path" refusal has no counterpart here —
+#     the pairing is stated here, at the surface the operator reads.
 #   - the admin-logs substrate (VictoriaLogs + OTel Collector + otel-collector-init)
 #     is always-on — no profile label, starts by default in compose up and runs
 #     unconditionally in Swarm so admin endpoints stay functional regardless of
@@ -789,7 +800,14 @@ services:
       # profile, Swarm ignores it and honors this. A gateless one-shot would
       # run on every deploy, crash-loop on the empty AGENT_ARANGO_PASSWORD an
       # agent-disabled host renders, and paint a red task on every install.
-      replicas: ${AGENT_ENABLED:-0}
+      # The gate defaults to 1 (the agentic tier is the default answering
+      # path, #3127 Phase 1); AGENT_ENABLED=0 parks the whole tier.
+      # So the one-shot runs WITH the tier, and it needs the operator's
+      # AGENT_ARANGO_PASSWORD (the credential the agent service itself
+      # authenticates with): an empty one fails the task and names the
+      # knob - the same loud refusal the agent service carries, not a
+      # silent green over an unprovisioned store.
+      replicas: ${AGENT_ENABLED:-1}
       placement:
         constraints:
           - node.labels.genieai == true
@@ -972,22 +990,49 @@ services:
       # it bounds both the service-level race and the CPU backend's per-call wait.
       - TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS:-3600000}
       # Stream the target-language translation during chat (#829): stream the UI
-      # language while generating instead of English-only (the frontend never
-      # translates chat answers client-side, so with this off non-English UIs
-      # get English answers). Set 0 to disable.
+      # language while generating instead of translating the finished answer
+      # at the end of the stream (the frontend never translates chat answers
+      # client-side). On the agentic path the per-unit translation needs a
+      # GPU-backed translator, and the end-of-stream translation is GPU-only:
+      # it is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
+      # Set 0 to disable the per-unit path. The value must be "0" or "1": the
+      # BFF's parse is a WHITELIST (only 1/true turn its per-unit relay on)
+      # while the agent-service's read is TOLERANT (1/true on, 0/false off,
+      # anything else falls back to the default - on - with a warning), so any
+      # other value leaves the agent's deltas streaming while the BFF's relay
+      # is off.
       - STREAMING_TRANSLATION_ENABLED=${STREAMING_TRANSLATION_ENABLED:-1}
       # Agentic translation-leg allowances — REQUIRED on the
       # agentic path, read fail-closed by the BFF: a missing or unusable knob
       # means answer translation cannot be bounded and is skipped (the English
       # answer stays) with the knob named in an ERROR log and in the execution
-      # record — no numeric default exists anywhere. The leg bounds each vLLM
-      # call at the run's remaining allowance and at the request's remaining
-      # end-to-end deadline; docs/agent-budget-deadline-pairs.md. The leg
-      # serves the post-stream whole-answer paths (streaming translation off,
-      # and the non-streaming JSON entry); streamed unit translation stays on
-      # the request-resolved translator in iteration 1.
-      - AGENT_TRANSLATION_MAX_TOKENS=${AGENT_TRANSLATION_MAX_TOKENS:-}
-      - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-}
+      # record — no numeric default exists in the CODE. The leg bounds each
+      # vLLM call at the run's remaining allowance and at the request's
+      # remaining end-to-end deadline; docs/agent-budget-deadline-pairs.md. The
+      # leg serves the post-stream whole-answer paths (streaming translation
+      # off, and the non-streaming JSON entry); streamed unit translation
+      # stays on the request-resolved translator in iteration 1.
+      # The deployment's own budget rides HERE (#3127 Phase 1: the agentic
+      # path is the default answering path, so the deployment must carry a
+      # budget that works without an edit): the values the live venue runs
+      # with, sized from the leg's own reference values. Re-size from a
+      # measured long answer per docs/agent-budget-deadline-pairs.md.
+      # The allowance is the TURN's budget, not the translation's alone:
+      # the run's own usage is spent from it (the residual contract
+      # subtracts the run's terminal usage record), so it covers the run's
+      # own spend AND the translation's pass.
+      # TOKENS: the run's token cap (30000) plus the pass (the leg's own
+      # reference: 10000) = 40000 - the run's tokens are counted once.
+      # CALLS: the residual contract charges the run's calls as
+      # `model_calls + aux_model_calls`, and the run's fleet tally counts
+      # its auxiliary calls (the grounding judge, the preparation
+      # translation) in BOTH counters - so the run's charged calls are
+      # bounded by the fleet cap TWICE over (12 + 12 = 24), and the pass
+      # needs its own core count (10) on top: 24 + 10 = 34.
+      # An allowance below the run's own usage leaves the translation
+      # nothing to spend (the answer silently stays English).
+      - AGENT_TRANSLATION_MAX_TOKENS=${AGENT_TRANSLATION_MAX_TOKENS:-40000}
+      - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-34}
       # OPEA runtime patches for remote GPU node (SSL bypass)
       - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
       # GPU node API key for Authorization: Bearer (translation, vLLM calls)
@@ -1023,13 +1068,18 @@ services:
       # The BFF's agent leg (the branch is gated in code by
       # AGENT_ENABLED through the shared routing helper; these entries carry
       # the operator-visible knobs). AGENT_ENABLED must reach the backend
-      # explicitly (same no-passthrough rule as OKF_ENABLED above): flipping
-      # the flag only starts the agent-service (compose mode: pair it with
-      # the `agent` profile, the OKF_ENABLED rule above); without this entry
-      # the BFF branch stays parked silently. The flag is read once at backend
+      # explicitly (same no-passthrough rule as OKF_ENABLED above): the flag
+      # starts the agent-service too (compose mode: pair it with the `agent`
+      # profile, the OKF_ENABLED rule above); without this entry the BFF
+      # branch stays parked silently. The flag is read once at backend
       # start — a flip requires a backend recreate, not just an agent-service
       # start.
-      - AGENT_ENABLED=${AGENT_ENABLED:-0}
+      # The flag DEFAULTS to 1 (#3127 Phase 1): the agentic path is the
+      # default answering path and the legacy chatqna relay is retired.
+      # AGENT_ENABLED=0 parks the agentic branch — the deployment then has
+      # no answering path at all (the legacy family is dark by default and
+      # is deleted in #3127 Phase 2).
+      - AGENT_ENABLED=${AGENT_ENABLED:-1}
       # AGENT_UPSTREAM_TIMEOUT_MS is the
       # upstream timeout on POST /v1/runs; the run's deadline_ms derives from
       # it minus the named translation/finalization reserves, so the pair rule
@@ -1689,13 +1739,15 @@ services:
         delay: 5s
         max_attempts: 10
 
-  # GENIE.AI agent service — internal-only FastAPI service. Ships
-  # DARK (profile + replicas PAIR, the okf-server/certbot shape): the `agent`
-  # profile keeps it out of a plain `docker compose up -d`, AGENT_ENABLED
-  # decides the replica count, and it declares no host port and no gateway
-  # route, so nothing agentic is reachable until both gates are on (Swarm
-  # ignores profiles — there the replicas gate is the activation). The
-  # capability tools land in the following stories.
+  # GENIE.AI agent service — internal-only FastAPI service. The `agent`
+  # profile keeps it out of a plain `docker compose up -d` (the
+  # okf-server/certbot shape) and AGENT_ENABLED decides the replica count —
+  # it defaults to 1 (the agentic tier is the default answering path,
+  # #3127 Phase 1), so the PROFILE is the remaining gate under compose; on
+  # Swarm the profiles are ignored and the tier starts by default. It
+  # declares no host port and no gateway route, so nothing agentic is
+  # reachable until the profile is on. The capability tools land in the
+  # following stories.
   agent-service:
     profiles: [agent]
     logging: *fluent-logging
@@ -1718,17 +1770,22 @@ services:
       # The activation flag, one for the whole agentic stack. The
       # deployment gate is the deploy.replicas value below; the service
       # reports the value it sees in its readiness answer.
-      - AGENT_ENABLED=${AGENT_ENABLED:-0}
+      - AGENT_ENABLED=${AGENT_ENABLED:-1}
       # The runtime this deployment serves (AGENT_RUNTIME_ID): the knob is
-      # REQUIRED, and like the budget knobs above it ships NO default —
-      # the service resolves the runtime at startup and its readiness
-      # answer is a 503 naming the refusal until it resolves, so an unset
-      # value refuses the deployment instead of serving the base loop in
-      # silence. The value must name the runtime the IMAGE serves (the
-      # build target below ships the base image, whose runtime is the
-      # reference loop; a VARIANT image names its harness) — the .env
-      # template documents the pair, commented.
-      - AGENT_RUNTIME_ID=${AGENT_RUNTIME_ID:-}
+      # REQUIRED, and it now ships a DEFAULT — the reference loop, the
+      # runtime the base image below serves. THIS surface SUBSTITUTES the
+      # reference for an unset OR an emptied value (`${VAR:-reference}`), so
+      # the service never sees an empty runtime here; the refusal it
+      # answers with (the service resolves the runtime at startup and its
+      # readiness answer is a 503 naming the refusal until it resolves)
+      # belongs to the surfaces that DELIVER an empty value — the chart,
+      # which refuses an emptied row at render, and Ansible, which refuses
+      # an emptied runtime id at deploy time while the tier is on. The
+      # value must name the runtime the IMAGE serves (the build target
+      # below ships the base image, whose runtime is the reference loop; a
+      # VARIANT image names its harness) — the .env template documents the
+      # pair, commented.
+      - AGENT_RUNTIME_ID=${AGENT_RUNTIME_ID:-custom-minimal-loop}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # OpenTelemetry — the compose↔source pair: the
       # SDK in tracing.py is a no-op unless ENABLE_OBSERVABILITY=1 (the
@@ -1753,19 +1810,24 @@ services:
       # Run-budget knobs — REQUIRED for the run surface, read
       # fail-closed: a run request against a deployment that has not set
       # one is answered 503 naming every missing knob (no numeric default
-      # exists in the enforcement path). Empty default here = unset there.
+      # exists in the CODE's enforcement path).
       # Pair derivation (docs/agent-budget-deadline-pairs.md): AGENT_UPSTREAM_TIMEOUT_MS on the BFF leg
       # must be >= AGENT_RUN_MAX_WALL_CLOCK_SECONDS + the translation and
       # finalization reserves — docs/agent-budget-deadline-pairs.md.
-      - AGENT_RUN_MAX_STEPS=${AGENT_RUN_MAX_STEPS:-}
-      - AGENT_RUN_MAX_MODEL_CALLS=${AGENT_RUN_MAX_MODEL_CALLS:-}
-      - AGENT_RUN_MAX_TOOL_CALLS=${AGENT_RUN_MAX_TOOL_CALLS:-}
-      - AGENT_RUN_MAX_TOTAL_TOKENS=${AGENT_RUN_MAX_TOTAL_TOKENS:-}
-      - AGENT_RUN_MAX_EVIDENCE_BYTES=${AGENT_RUN_MAX_EVIDENCE_BYTES:-}
-      - AGENT_RUN_MAX_WALL_CLOCK_SECONDS=${AGENT_RUN_MAX_WALL_CLOCK_SECONDS:-}
-      - AGENT_TOOL_TIMEOUT_MS=${AGENT_TOOL_TIMEOUT_MS:-}
-      - AGENT_TOOL_MAX_RESULTS=${AGENT_TOOL_MAX_RESULTS:-}
-      - AGENT_TOOL_MAX_RESULT_BYTES=${AGENT_TOOL_MAX_RESULT_BYTES:-}
+      # The DEPLOYMENT carries the budget (#3127 Phase 1: the agentic path is
+      # the default answering path, so a deployment that does not size its
+      # own runs must still answer). The values are the ones the live venues
+      # run with; a deployment that sizes its runs differently overrides them
+      # here, one knob at a time.
+      - AGENT_RUN_MAX_STEPS=${AGENT_RUN_MAX_STEPS:-8}
+      - AGENT_RUN_MAX_MODEL_CALLS=${AGENT_RUN_MAX_MODEL_CALLS:-12}
+      - AGENT_RUN_MAX_TOOL_CALLS=${AGENT_RUN_MAX_TOOL_CALLS:-12}
+      - AGENT_RUN_MAX_TOTAL_TOKENS=${AGENT_RUN_MAX_TOTAL_TOKENS:-30000}
+      - AGENT_RUN_MAX_EVIDENCE_BYTES=${AGENT_RUN_MAX_EVIDENCE_BYTES:-200000}
+      - AGENT_RUN_MAX_WALL_CLOCK_SECONDS=${AGENT_RUN_MAX_WALL_CLOCK_SECONDS:-240}
+      - AGENT_TOOL_TIMEOUT_MS=${AGENT_TOOL_TIMEOUT_MS:-30000}
+      - AGENT_TOOL_MAX_RESULTS=${AGENT_TOOL_MAX_RESULTS:-10}
+      - AGENT_TOOL_MAX_RESULT_BYTES=${AGENT_TOOL_MAX_RESULT_BYTES:-50000}
       # The admission lane — the slot pool in the agent's OWN store
       # (ADR-017 D7): the GLOBAL bound on runs in flight, shared by every
       # replica (a saturated lane answers 429 with Retry-After). The
@@ -1783,25 +1845,33 @@ services:
       # answered 503 naming it). The path is where the file lands inside
       # the container; the mount below is where it comes from.
       #
-      # DEFAULTED, unlike the budget knobs beside it: those are empty by
-      # default because an unset budget must stop the run, while this one
-      # names the mount's own path — the file the compose block ITSELF
-      # mounts. The fail-closed part is the FILE (a missing or broken
-      # catalog is a 503 naming it), not the path.
+      # DEFAULTED, like the budget knobs beside it: the deployment carries
+      # the budget since #3127 Phase 1 (the agentic path is the default
+      # answering path), and this one names the mount's own path — the file
+      # the compose block ITSELF mounts. The fail-closed part is the FILE (a
+      # missing or broken catalog is a 503 naming it), not the path.
       - AGENT_TOOL_CATALOG_PATH=${AGENT_TOOL_CATALOG_PATH:-/app/config/tool-catalog.json}
       # Citation verification: the judge timeout is REQUIRED
-      # (fail-closed, empty default = unset = 503 naming the knob); the
+      # (fail-closed, an empty value = unset = 503 naming the knob); the
       # policy defaults to verdict-marked in the service (iteration 1 ships
       # only that value — any other is refused at the first run request
       # with the 503 that names the knob; the config is read lazily, so a
-      # mis-set policy still boots green until then).
-      - AGENT_VERDICT_JUDGE_TIMEOUT_MS=${AGENT_VERDICT_JUDGE_TIMEOUT_MS:-}
+      # mis-set policy still boots green until then). The timeout carries
+      # the deployment's budget, like the run-budget knobs above
+      # (#3127 Phase 1).
+      - AGENT_VERDICT_JUDGE_TIMEOUT_MS=${AGENT_VERDICT_JUDGE_TIMEOUT_MS:-30000}
       - AGENT_VERDICT_POLICY=${AGENT_VERDICT_POLICY:-}
       # The answer's delta stream (token-level, like the ChatQNA relay):
       # the DEPLOYMENT's one streaming switch — the same variable the
-      # BFF's translation relay reads, so the two legs of the answer path
-      # (the agent's deltas and the BFF's relay) flip together. Default
-      # on; an explicit "0" takes the whole-text seam back on BOTH legs.
+      # BFF's translation relay reads. The two readers do NOT share a
+      # vocabulary: the BFF's parse is a whitelist (only "1"/"true" turn
+      # its per-unit relay on, and any other value turns it off), while
+      # this service's read is tolerant ("1"/"true" on, "0"/"false" off,
+      # anything else falls back to the default — on — with a warning).
+      # So the deployment's value must be "0" or "1": any other value
+      # leaves the agent's deltas streaming while the BFF's relay is off.
+      # Default on; an explicit "0" takes the whole-text seam back on
+      # BOTH legs.
       - STREAMING_TRANSLATION_ENABLED=${STREAMING_TRANSLATION_ENABLED:-1}
       # Optional two-tier prompt override (empty = the governed default).
       - AGENT_RUN_SYSTEM_PROMPT=${AGENT_RUN_SYSTEM_PROMPT:-}
@@ -2038,10 +2108,10 @@ services:
     networks:
       - genieai_network
     deploy:
-      # The activation gate: 0 (the default) parks the service, 1 runs it.
+      # The activation gate: 1 (the default) runs the service, 0 parks it.
       # (Compose v2 honors this too, so both gates must agree to run one
       # replica.)
-      replicas: ${AGENT_ENABLED:-0}
+      replicas: ${AGENT_ENABLED:-1}
       placement:
         constraints:
           - node.labels.genieai == true
@@ -2157,10 +2227,10 @@ services:
     networks:
       - genieai_network
     deploy:
-      # The activation gate: 0 (the default) parks the service, 1 runs it.
+      # The activation gate: 1 (the default) runs the service, 0 parks it.
       # ONE gate for the tier (the same variable agent-service reads): the
       # corpus split (#2464) flips the tier to the service.
-      replicas: ${AGENT_ENABLED:-0}
+      replicas: ${AGENT_ENABLED:-1}
       placement:
         constraints:
           - node.labels.genieai == true
@@ -2225,11 +2295,13 @@ services:
     # an MCPServer over Streamable HTTP serving four in-memory tools — two
     # reads (list_slots, get_appointment — the catalog's scheduler entries)
     # and two writes the catalog does NOT declare yet (no approval path).
-    # INTERNAL only — genieai_network, no host port, no gateway route. DARK
-    # with the agent tier (the agent-service/searxng shape): the `agent`
+    # INTERNAL only — genieai_network, no host port, no gateway route. It
+    # FOLLOWS the agent tier (the agent-service/searxng shape): the `agent`
     # profile keeps it out of a plain `docker compose up -d`; AGENT_ENABLED
     # decides the replica count (Swarm ignores profiles — the replicas gate
-    # is the activation there). Consumed ONLY through the agent-service's
+    # is the activation there), and that flag is 1 by default — so the mock
+    # rides the tier's default posture and stays idle until a deployment
+    # names it. Consumed ONLY through the agent-service's
     # AGENT_MCP_SERVER_SCHEDULER_URL knob: unset, the agent never dials it
     # and the catalog's scheduler entries cost themselves (the loud ERROR
     # names the knob) — running unconsumed is the mock's honest idle.
@@ -2269,9 +2341,9 @@ services:
       - genieai_network
     deploy:
       # The activation gate: the agentic stack's own flag (the
-      # agent-service pair) — 0 (the default) parks the mock, 1 runs it.
+      # agent-service pair) — 1 (the default) runs the mock, 0 parks it.
       # Consumption stays the URL knob's decision (above).
-      replicas: ${AGENT_ENABLED:-0}
+      replicas: ${AGENT_ENABLED:-1}
       placement:
         constraints:
           - node.labels.genieai == true

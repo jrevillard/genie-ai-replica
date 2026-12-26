@@ -875,6 +875,14 @@ describe('Configuration Validation Suite', () => {
       KONG_NGINX_HTTP_PROXY_BUFFERS: '8 1m',
       KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE: '0'
     };
+    // The compose fallback must be nginx's own default (never empty: Kong
+    // 3.9.3 coerces an empty KONG_NGINX_* env var to boolean true at boot and
+    // crashes with "nginx_http_proxy_buffers is not a string: 'true'", #3160).
+    const PROXY_COMPOSE_FALLBACKS = {
+      KONG_NGINX_HTTP_PROXY_BUFFER_SIZE: '4k',
+      KONG_NGINX_HTTP_PROXY_BUFFERS: '8 4k',
+      KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE: '1024m'
+    };
 
     test('the code reads every topic-link sizing knob with the documented default', () => {
       const service = fs.readFileSync(
@@ -897,12 +905,16 @@ describe('Configuration Validation Suite', () => {
       }
     });
 
-    test('the proxy buffers are piped in the kong compose block with an empty default', () => {
+    test('the proxy buffers are piped in the kong compose block with nginx-default fallbacks', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const kongBlock = full.slice(full.indexOf('  kong:'), full.indexOf('  nginx:'));
+      const kongBlock = parseComposeServiceBlock(full, 'kong');
+      expect(kongBlock).not.toBeNull();
       for (const name of Object.keys(PROXY_KNOBS)) {
-        expect(kongBlock).toMatch(new RegExp(`- ${name}=\\$\\{${name}:-\\}`));
+        const fallback = PROXY_COMPOSE_FALLBACKS[name];
+        expect(fallback).toBeDefined();
+        expect(kongBlock).toContain(`- ${name}=\${${name}:-${fallback}}`);
       }
+      expect(kongBlock).not.toMatch(/KONG_NGINX_[A-Z0-9_]+=\$\{[A-Z0-9_]+:-\}/);
     });
 
     test('every sizing knob is documented in the env template with its recommended value', () => {

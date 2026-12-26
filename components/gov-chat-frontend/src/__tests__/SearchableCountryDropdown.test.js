@@ -142,8 +142,9 @@ describe('SearchableCountryDropdown', () => {
       });
 
       const defaults = wrapper.vm.getDefaultCountries();
+      expect(defaults.length).toBeGreaterThan(0);
       expect(wrapper.vm.allCountries.map((c) => c.code).sort()).toEqual(defaults.map((c) => c.code).sort());
-      expect(wrapper.vm.getCountryNameByCode('US')).toBeTruthy();
+      expect(wrapper.vm.allCountries.find((c) => c.code === 'DE')).toEqual({ code: 'DE', name: 'Germany' });
     });
   });
 });

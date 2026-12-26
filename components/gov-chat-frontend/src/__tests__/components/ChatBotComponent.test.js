@@ -1664,6 +1664,8 @@ describe('ChatBotComponent', () => {
       expect(pill.find('.ds-pill__label').text()).toContain('A very long service name');
       expect(pill.find('.ds-pill__suffix button').exists()).toBe(true);
       expect(pill.find('.ds-pill__label button').exists()).toBe(false);
+      // the full service name stays reachable when the label ellipsizes
+      expect(pill.attributes('title')).toContain('A very long service name');
     });
 
     it('handles missing or invalid quick help option gracefully', () => {

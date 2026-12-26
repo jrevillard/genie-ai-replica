@@ -73,6 +73,18 @@ describe('rule / allRules', () => {
     expect(selectors).toContain('.a, .b');
     expect(selectors).toContain('.nested');
   });
+
+  test('allRules returns leaf rules only — at-rule frames are containers', () => {
+    expect(allRules(style).map((r) => r.selector)).toEqual(['.a, .b', '.a--modifier', '.a:has(.b)', '.nested']);
+  });
+
+  test('rule finds a selector that is the FIRST rule inside an at-rule', () => {
+    const media = styleBlock(
+      '<style>@media (max-width: 600px) { .first { color: red; } .second { color: blue; } }</style>'
+    );
+    expect(rule(media, '.first')).toBe(' color: red; ');
+    expect(rule(media, '.second')).toBe(' color: blue; ');
+  });
 });
 
 describe('declarations / declares', () => {
@@ -90,5 +102,18 @@ describe('declarations / declares', () => {
     expect(declares(body, 'flex-wrap', 'wrap-reverse')).toBe(true);
     expect(declares(body, 'padding', '3px   10px')).toBe(true);
     expect(declarations(null, 'overflow')).toEqual([]);
+  });
+
+  test('declarations keeps semicolons inside parentheses and quoted strings', () => {
+    const value = ' background-image: url("data:image/svg+xml;charset=utf-8,<svg/>"); content: "a;b"; color: red ';
+    expect(declarations(value, 'background-image')).toEqual(['url("data:image/svg+xml;charset=utf-8,<svg/>")']);
+    expect(declarations(value, 'content')).toEqual(['"a;b"']);
+    expect(declarations(value, 'color')).toEqual(['red']);
+  });
+
+  test('declares resolves the EFFECTIVE (last) declaration', () => {
+    const overridden = ' max-width: 100%; max-width: none; ';
+    expect(declares(overridden, 'max-width', '100%')).toBe(false);
+    expect(declares(overridden, 'max-width', 'none')).toBe(true);
   });
 });

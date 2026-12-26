@@ -74,6 +74,12 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.find('.ds-pill__suffix').exists()).toBe(false);
   });
 
+  it('renders no label wrapper when the default slot is empty (suffix-only)', () => {
+    const wrapper = mount(DsPill, { slots: { suffix: '<button class="only-suffix">x</button>' } });
+    expect(wrapper.find('.ds-pill__label').exists()).toBe(false);
+    expect(Array.from(wrapper.element.children).map((c) => c.className)).toEqual(['ds-pill__suffix']);
+  });
+
   it('falls attributes through to the pill root', () => {
     // consumers target the pill's root with title/data-testid/data-state
     const wrapper = mount(DsPill, { attrs: { title: 'Full label', 'data-testid': 'chip-1' } });

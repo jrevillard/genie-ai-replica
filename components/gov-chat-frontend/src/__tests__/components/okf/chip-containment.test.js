@@ -57,6 +57,8 @@ const SOURCES = {
   headtest: path.join(OKF, 'editor/TestingLabDialog.vue'),
   qi: path.join(ADMIN, 'QueryInspector/QueryInspectorDetail.vue'),
   concepts: path.join(OKF, 'editor/ConceptList.vue'),
+  ragas: path.join(OKF, 'editor/RagasPanel.vue'),
+  chatbot: path.join(__dirname, '../../../components/ChatBotComponent.vue'),
   pill: path.join(DS, 'Pill.vue')
 };
 
@@ -74,33 +76,40 @@ function templateOf(key) {
   return templateOfSource(sourceOf(key));
 }
 
-/** The rule must declare `prop: value` as a whole declaration. */
+/** The rule's EFFECTIVE (last-wins) declaration of `prop` must equal `value`. */
 function expectDecl(body, prop, value) {
   expect(body).not.toBeNull();
-  expect(declarations(body, prop)).toContain(value);
+  const values = declarations(body, prop);
+  expect(values.length).toBeGreaterThan(0);
+  expect(values[values.length - 1]).toBe(value);
 }
 
 describe('DsPill owns the chip containment (#3196)', () => {
   const style = styleBlock('pill');
 
+  /** Every declaration of `prop` on `selector` across all of DsPill's rules:
+   *  a later duplicate or override is part of the list (CSS last-wins). */
+  const effective = (selector, prop) =>
+    allRules(style)
+      .filter((r) => r.selector.split(',').some((sel) => sel.trim().split(':')[0].trim() === selector))
+      .flatMap((r) => declarations(r.body, prop));
+
   it('.ds-pill caps the chip (max-width + the min-size zeroing overflow)', () => {
-    const body = rule(style, '.ds-pill');
-    expectDecl(body, 'max-width', '100%');
-    expectDecl(body, 'overflow', 'hidden');
+    expect(effective('.ds-pill', 'max-width')).toEqual(['100%']);
+    expect(effective('.ds-pill', 'overflow')).toEqual(['hidden']);
   });
 
   it('.ds-pill__label truncates the label with an ellipsis, on one line', () => {
-    const body = rule(style, '.ds-pill__label');
-    expectDecl(body, 'min-width', '0');
-    expectDecl(body, 'overflow', 'hidden');
-    expectDecl(body, 'text-overflow', 'ellipsis');
-    expectDecl(body, 'white-space', 'nowrap');
+    expect(effective('.ds-pill__label', 'min-width')).toEqual(['0']);
+    expect(effective('.ds-pill__label', 'overflow')).toEqual(['hidden']);
+    expect(effective('.ds-pill__label', 'text-overflow')).toEqual(['ellipsis']);
+    expect(effective('.ds-pill__label', 'white-space')).toEqual(['nowrap']);
   });
 
   it('.ds-pill__suffix stays unshrunk beside the ellipsizing label', () => {
-    const body = rule(style, '.ds-pill__suffix');
-    expectDecl(body, 'display', 'inline-flex');
-    expectDecl(body, 'flex-shrink', '0');
+    expect(effective('.ds-pill__suffix', 'display')).toEqual(['inline-flex']);
+    expect(effective('.ds-pill__suffix', 'gap')).toEqual(['var(--space-xs)']);
+    expect(effective('.ds-pill__suffix', 'flex-shrink')).toEqual(['0']);
   });
 
   it('the retired utility classes are gone from the theme and every component', () => {
@@ -229,7 +238,7 @@ describe('testing lab meta-inline cluster: the pill cluster wraps instead of ove
   });
 });
 
-describe('free-text truncating elements expose the full value on hover (#3176)', () => {
+describe('free-text truncating elements expose the full value on hover (#3176, #3196)', () => {
   it('each unbreakable-token truncation pairs its ellipsis with a title', () => {
     // the codebase convention: .okf-cl__origin and the PII pills pair the
     // ellipsis with :title — the elements this fix made truncate follow it
@@ -240,6 +249,16 @@ describe('free-text truncating elements expose the full value on hover (#3176)',
     // the claim chip renders claim · score — the title must carry both,
     // or a truncated score has no hover recovery
     expect(templateOf('headtest')).toMatch(/:title="`\$\{probePanel\.head\.claim/);
+  });
+
+  it('free-text pill labels expose the full value on hover now that every pill truncates (#3196)', () => {
+    // DsPill's `.ds-pill__label` ellipsizes every capped pill; these carry
+    // free-form text (server errors, service names, status strings) so their
+    // full value must stay reachable through a title.
+    expect(templateOf('headtest')).toContain(':title="row.error"');
+    expect(templateOf('headtest')).toContain(':title="row.failLabel"');
+    expect(templateOf('ragas')).toContain(':title="runOutcomeLabel(e)"');
+    expect(templateOf('chatbot')).toContain(':title="item.service"');
   });
 });
 

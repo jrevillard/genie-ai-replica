@@ -20,7 +20,7 @@ function styleBlocks(source) {
  * The component's style text as one normalized CSS string: comments stripped
  * (a comment may hold a brace, which would cut a rule's body short) and the
  * whitespace after a '}' collapsed so the rule that comes next is still
- * reachable by rule()'s lookbehind.
+ * reachable by allRules().
  */
 function styleBlock(source) {
   return styleBlocks(source)
@@ -35,28 +35,17 @@ function templateOf(source) {
   return start === -1 ? source : source.slice(0, start);
 }
 
-/**
- * The declarations of the rule whose selector list CONTAINS `selector` — a
- * modifier class (`.a--b`) never answers for its base, and a grouped selector
- * list (`.a, .b {`) answers for both. A pseudo-class suffix is not part of
- * the selector's identity: `.a:has(.b)` answers for `.a`.
- */
-function rule(style, selector) {
-  const re = /(?<=^|\})\s*([^{};]*?)\s*\{([^{}]*)\}/g;
-  let m;
-  while ((m = re.exec(style)) !== null) {
-    const selectors = m[1]
-      .split(',')
-      .map((s) => s.trim())
-      .map((s) => s.split(':')[0].trim());
-    if (selectors.includes(selector)) return m[2];
-  }
-  return null;
+/** The selector text immediately before a rule's opening brace; leading
+ *  at-statements (`@import ...;`) are not part of it. */
+function selectorBefore(text) {
+  const semi = text.lastIndexOf(';');
+  return (semi === -1 ? text : text.slice(semi + 1)).trim();
 }
 
 /**
- * Every rule in the style text, at any depth (a rule nested in a media query
- * is a rule too).
+ * Every style rule in the style text, at any depth (a rule nested in a media
+ * query is a rule too). At-rule frames (`@media`, `@supports`, ...) are
+ * containers only and are not returned.
  */
 function allRules(style) {
   const out = [];
@@ -65,15 +54,66 @@ function allRules(style) {
   for (let i = 0; i < style.length; i++) {
     const c = style[i];
     if (c === '{') {
-      stack.push({ selector: style.slice(selStart, i).trim(), bodyStart: i + 1 });
+      stack.push({ selector: selectorBefore(style.slice(selStart, i)), bodyStart: i + 1 });
       selStart = i + 1;
     } else if (c === '}') {
       const frame = stack.pop();
-      if (frame) out.push({ selector: frame.selector, body: style.slice(frame.bodyStart, i) });
+      if (frame && !frame.selector.startsWith('@')) {
+        out.push({ selector: frame.selector, body: style.slice(frame.bodyStart, i) });
+      }
       selStart = i + 1;
     }
   }
   return out;
+}
+
+/** The selector tokens of a selector list. A pseudo-class suffix is not part
+ *  of the selector's identity: `.a:has(.b)` answers for `.a`. */
+function selectorsOf(selectorList) {
+  return selectorList
+    .split(',')
+    .map((s) => s.trim())
+    .map((s) => s.split(':')[0].trim());
+}
+
+/**
+ * The declarations of the first rule whose selector list CONTAINS
+ * `selector` — a modifier class (`.a--b`) never answers for its base, and a
+ * grouped selector list (`.a, .b {`) answers for both. Resolved over
+ * allRules(), so a rule nested in an at-rule is found like any other.
+ */
+function rule(style, selector) {
+  const match = allRules(style).find((r) => selectorsOf(r.selector).includes(selector));
+  return match ? match.body : null;
+}
+
+/**
+ * The declaration parts of a rule body, split on top-level semicolons only:
+ * a semicolon inside a quoted string or inside parentheses (a data URI, a
+ * quoted value) does not end a declaration.
+ */
+function splitDeclarations(body) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === ';' && depth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
 }
 
 /**
@@ -85,7 +125,7 @@ function declarations(body, prop) {
   if (body == null) return [];
   const wanted = prop.toLowerCase();
   const out = [];
-  for (const part of body.split(';')) {
+  for (const part of splitDeclarations(body)) {
     const colon = part.indexOf(':');
     if (colon === -1) continue;
     if (part.slice(0, colon).trim().toLowerCase() === wanted) {
@@ -96,13 +136,15 @@ function declarations(body, prop) {
 }
 
 /**
- * True when a rule body declares `prop` with exactly `value` (whitespace
- * normalized): `flex-wrap: wrap` never matches `wrap-reverse` and
- * `overflow: hidden` never matches `overflow: hidden auto`.
+ * True when the EFFECTIVE (last-wins) declaration of `prop` in the rule body
+ * is exactly `value` (whitespace normalized): `flex-wrap: wrap` never matches
+ * `wrap-reverse`, `overflow: hidden` never matches `overflow: hidden auto`, and
+ * a later `max-width: none` defeats an earlier `max-width: 100%`.
  */
 function declares(body, prop, value) {
   const normalize = (s) => s.replace(/\s+/g, ' ').trim();
-  return declarations(body, prop).some((v) => normalize(v) === normalize(value));
+  const values = declarations(body, prop);
+  return values.length > 0 && normalize(values[values.length - 1]) === normalize(value);
 }
 
 module.exports = { styleBlocks, styleBlock, templateOf, rule, allRules, declarations, declares };

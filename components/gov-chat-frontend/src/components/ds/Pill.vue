@@ -1,6 +1,6 @@
 <template>
   <span class="ds-pill" :class="`ds-pill--${variant}`" :data-state="variant">
-    <span class="ds-pill__label"><slot /></span>
+    <span v-if="$slots.default" class="ds-pill__label"><slot /></span>
     <!-- trailing controls (icons, remove buttons) stay beside the label:
          inside it they would be clipped when the label ellipsizes. -->
     <span v-if="$slots.suffix" class="ds-pill__suffix"><slot name="suffix" /></span>

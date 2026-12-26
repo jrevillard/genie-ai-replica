@@ -535,6 +535,7 @@
                 v-if="runOutcome(e)"
                 :variant="runOutcome(e).ok ? 'success' : 'danger'"
                 class="okf-ragas__run-chip"
+                :title="runOutcomeLabel(e)"
               >
                 {{ runOutcomeLabel(e) }}
               </DsPill>

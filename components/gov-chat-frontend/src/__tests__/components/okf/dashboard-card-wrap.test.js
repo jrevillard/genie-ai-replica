@@ -44,7 +44,8 @@ const {
   templateOf: templateOfSource,
   rule,
   allRules: allRulesOf,
-  declarations
+  declarations,
+  declares
 } = require('../../helpers/cssSource');
 
 const COMPONENT = path.join(__dirname, '../../../components/okf/StudioDashboard.vue');
@@ -63,7 +64,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
   it('the meta row wraps, so a chip drops to its own line', () => {
     const meta = rule(style, '.okf-dashboard__card-row--meta');
     expect(meta).not.toBeNull();
-    expect(declarations(meta, 'flex-wrap')).toContain('wrap');
+    expect(declares(meta, 'flex-wrap', 'wrap')).toBe(true);
   });
 
   it('the NAME row does not wrap — its single truncating line is the card', () => {
@@ -75,14 +76,14 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
   it('the card row stays a flex container — the wrap needs one', () => {
     const row = rule(style, '.okf-dashboard__card-row');
     expect(row).not.toBeNull();
-    expect(declarations(row, 'display')).toContain('flex');
+    expect(declares(row, 'display', 'flex')).toBe(true);
   });
 
   it('the chip is capped to the card by DsPill, so a long chip label cannot overflow it', () => {
     const pill = rule(pillStyle, '.ds-pill');
     expect(pill).not.toBeNull();
-    expect(declarations(pill, 'max-width')).toContain('100%');
-    expect(declarations(pill, 'overflow')).toContain('hidden');
+    expect(declares(pill, 'max-width', '100%')).toBe(true);
+    expect(declares(pill, 'overflow', 'hidden')).toBe(true);
   });
 
   it('no scoped rule overrides the chip cap or the row display', () => {
@@ -113,9 +114,9 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
   it('the chip label truncates with an ellipsis instead of a mid-glyph clip', () => {
     const label = rule(pillStyle, '.ds-pill__label');
     expect(label).not.toBeNull();
-    expect(declarations(label, 'overflow')).toContain('hidden');
-    expect(declarations(label, 'text-overflow')).toContain('ellipsis');
-    expect(declarations(label, 'white-space')).toContain('nowrap');
+    expect(declares(label, 'overflow', 'hidden')).toBe(true);
+    expect(declares(label, 'text-overflow', 'ellipsis')).toBe(true);
+    expect(declares(label, 'white-space', 'nowrap')).toBe(true);
   });
 
   it('every chip is a DsPill carrying the marker class, with no consumer label wrapper', () => {

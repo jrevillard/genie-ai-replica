@@ -879,11 +879,11 @@
                   </DsPill>
                 </td>
                 <td>
-                  <DsPill v-if="row.error" variant="danger">{{ row.error }}</DsPill>
+                  <DsPill v-if="row.error" variant="danger" :title="row.error">{{ row.error }}</DsPill>
                   <DsPill v-else-if="row.pass === true" variant="success">
                     {{ translate('okf.testingLab.suites.pass', 'pass') }}
                   </DsPill>
-                  <DsPill v-else-if="row.pass === false" variant="danger">
+                  <DsPill v-else-if="row.pass === false" variant="danger" :title="row.failLabel">
                     {{ row.failLabel }}
                   </DsPill>
                   <DsPill v-else-if="lastRunSummary" variant="info">

@@ -617,6 +617,10 @@ describe('components declare the OTel packages their runtime tracing code requir
       "const viaBoundModule = boundModule('@opentelemetry/api-logs');",
       "const { require: fromCall } = require('module');",
       "const viaFromCall = fromCall('@opentelemetry/context-async-hooks');",
+      'const chained = require.bind(null).bind(null);',
+      "const viaChained = chained('@opentelemetry/sdk-logs');",
+      "const { 'require': literalKey } = module;",
+      "const viaLiteralKey = literalKey('@opentelemetry/sdk-trace-node');",
       'const dynamicAlias = load(name);'
     ].join('\n');
 
@@ -631,9 +635,11 @@ describe('components declare the OTel packages their runtime tracing code requir
       { specifier: '@opentelemetry/semantic-conventions', line: 10 },
       { specifier: '@opentelemetry/api-logs', line: 12 },
       { specifier: 'module', line: 13 },
-      { specifier: '@opentelemetry/context-async-hooks', line: 14 }
+      { specifier: '@opentelemetry/context-async-hooks', line: 14 },
+      { specifier: '@opentelemetry/sdk-logs', line: 16 },
+      { specifier: '@opentelemetry/sdk-trace-node', line: 18 }
     ]);
-    expect(dynamic).toEqual([15]);
+    expect(dynamic).toEqual([19]);
   });
 
   it('sharedLibTarget matches only anchored shared-lib specifiers', () => {
@@ -720,6 +726,18 @@ describe('components declare the OTel packages their runtime tracing code requir
     try {
       expect(() => readComponentLockfile({ name: 'temp-component', dir })).toThrow(
         'temp-component: missing package-lock.json'
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('the lockfile guard fails on an unsupported lockfile version', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genie-otel-lock-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 2, packages: {} }));
+      expect(() => readComponentLockfile({ name: 'temp-component', dir })).toThrow(
+        'temp-component: expected a lockfile v3 with a packages map (got v2)'
       );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

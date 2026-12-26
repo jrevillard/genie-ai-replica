@@ -322,9 +322,15 @@ const NON_RUNTIME_DIRS = new Set([
   'build'
 ]);
 const RUNTIME_EXTENSIONS = new Set(['.js', '.cjs', '.mjs']);
-const SHARED_LIB_ALIAS = /^(?:shared-lib|shared\/lib)(?:\/|$)/;
-const SHARED_LIB_REQUIRE = /(?:^|\/)(?:shared-lib|shared\/lib)(?:\/|$)/;
 const COMPONENT_SOURCE_PREFILTER = /@opentelemetry|shared-lib|shared\/lib/;
+
+// `shared-lib/...` (the Docker/Jest alias) or a relative path made only of
+// leading `./`/`../` segments followed by `shared-lib`/`shared/lib`. Anchored so
+// `./legacy/shared/lib/x` and `@scope/shared-lib` are not mistaken for it.
+function sharedLibTarget(specifier) {
+  const match = specifier.match(/^(?:\.\.?\/)*(?:shared-lib|shared\/lib)(?:\/(.*))?$/);
+  return match ? match[1] || 'index' : null;
+}
 
 function runtimeFiles(dir) {
   const out = [];
@@ -356,6 +362,34 @@ function extractModuleReferences(source, file = '<source>') {
       throw new Error(`${file}: cannot parse for dependency scan: ${error.message}`, { cause: error });
     }
   }
+  const requireNames = new Set(['require']);
+  const collectRequireAliases = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(collectRequireAliases);
+      return;
+    }
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init) {
+      if (node.init.type === 'Identifier' && requireNames.has(node.init.name)) {
+        requireNames.add(node.id.name);
+      }
+      if (
+        node.init.type === 'MemberExpression' &&
+        node.init.object.type === 'Identifier' &&
+        node.init.object.name === 'module' &&
+        node.init.property.type === 'Identifier' &&
+        node.init.property.name === 'require'
+      ) {
+        requireNames.add(node.id.name);
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'loc' || key === 'start' || key === 'end') continue;
+      if (value && typeof value === 'object') collectRequireAliases(value);
+    }
+  };
+  collectRequireAliases(ast);
+
   const references = [];
   const dynamic = [];
   const visit = (node) => {
@@ -366,15 +400,26 @@ function extractModuleReferences(source, file = '<source>') {
     }
     if (node.type === 'CallExpression') {
       const { callee } = node;
-      const isRequire = callee.type === 'Identifier' && callee.name === 'require';
-      const isRequireResolve =
+      let isRequire = false;
+      let argumentIndex = 0;
+      if (callee.type === 'Identifier' && requireNames.has(callee.name)) {
+        isRequire = true;
+      } else if (
         callee.type === 'MemberExpression' &&
         callee.object.type === 'Identifier' &&
-        callee.object.name === 'require' &&
-        callee.property.type === 'Identifier' &&
-        callee.property.name === 'resolve';
-      if (isRequire || isRequireResolve) {
-        const argument = node.arguments[0];
+        callee.property.type === 'Identifier'
+      ) {
+        if (callee.object.name === 'module' && callee.property.name === 'require') {
+          isRequire = true;
+        } else if (requireNames.has(callee.object.name) && callee.property.name === 'resolve') {
+          isRequire = true;
+        } else if (requireNames.has(callee.object.name) && callee.property.name === 'call') {
+          isRequire = true;
+          argumentIndex = 1;
+        }
+      }
+      if (isRequire) {
+        const argument = node.arguments[argumentIndex];
         if (argument && argument.type === 'Literal' && typeof argument.value === 'string') {
           references.push({ specifier: argument.value, line: node.loc.start.line });
         } else {
@@ -405,20 +450,17 @@ function extractModuleReferences(source, file = '<source>') {
 }
 
 function resolveComponentRequire(file, specifier) {
-  const isRelative = specifier.startsWith('.');
-  const isSharedAlias = SHARED_LIB_ALIAS.test(specifier);
-  if (!isRelative && !isSharedAlias) return null;
-  if (isRelative) {
+  if (specifier.startsWith('.')) {
     const direct = resolveRelative(file, specifier);
     if (direct) return direct;
   }
-  const match = specifier.match(/(?:^|\/)(?:shared-lib|shared\/lib)(?:\/(.*))?$/);
-  if (!match) return null;
-  return resolveRelative(path.join(SHARED_LIB, 'index.js'), `./${match[1] || 'index'}`);
+  const target = sharedLibTarget(specifier);
+  if (!target) return null;
+  return resolveRelative(path.join(SHARED_LIB, 'index.js'), `./${target}`);
 }
 
 function isTracingRelevant(specifier) {
-  return specifier.startsWith('@opentelemetry/') || SHARED_LIB_REQUIRE.test(specifier);
+  return specifier.startsWith('@opentelemetry/') || sharedLibTarget(specifier) !== null;
 }
 
 function componentTracingReferences(componentDir) {
@@ -442,7 +484,7 @@ function componentTracingReferences(componentDir) {
     const source = fs.readFileSync(file, 'utf8');
     if (!COMPONENT_SOURCE_PREFILTER.test(source)) continue;
     const parsed = extractModuleReferences(source, path.relative(REPO_ROOT, file));
-    if (parsed.references.some(({ specifier }) => isTracingRelevant(specifier))) {
+    if (parsed.references.some(({ specifier }) => isTracingRelevant(specifier)) || parsed.dynamic.length > 0) {
       enqueue(file, parsed);
     }
   }
@@ -459,7 +501,7 @@ function componentTracingReferences(componentDir) {
       }
       const resolved = resolveComponentRequire(file, specifier);
       if (!resolved) {
-        if (specifier.startsWith('.') || SHARED_LIB_ALIAS.test(specifier) || SHARED_LIB_REQUIRE.test(specifier)) {
+        if (specifier.startsWith('.') || sharedLibTarget(specifier) !== null) {
           unresolved.add(`${relativeFile} -> ${specifier}`);
         }
         continue;
@@ -481,7 +523,7 @@ const componentOtelManifests = fs
   .map((dir) => {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     const { packages, dynamic, unresolved } = componentTracingReferences(dir);
-    const declared = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.optionalDependencies || {})]);
+    const declared = new Set(Object.keys(pkg.dependencies || {}));
     const expected = [...packages.keys()].sort();
     const missing = expected.filter((name) => !declared.has(name));
     return { dir, name: pkg.name, required: packages, expected, missing, dynamic, unresolved };
@@ -506,6 +548,33 @@ describe('components declare the OTel packages their runtime tracing code requir
       { specifier: '@opentelemetry/sdk-node', line: 3 }
     ]);
     expect(dynamic).toEqual([4, 5, 6]);
+  });
+
+  it('extractModuleReferences follows require aliases and module.require', () => {
+    const source = [
+      'const load = require;',
+      "const viaAlias = load('@opentelemetry/api');",
+      "const viaModule = module.require('@opentelemetry/core');",
+      "const viaCall = require.call(null, '@opentelemetry/sdk-node');",
+      'const dynamicAlias = load(name);'
+    ].join('\n');
+
+    const { references, dynamic } = extractModuleReferences(source);
+
+    expect(references).toEqual([
+      { specifier: '@opentelemetry/api', line: 2 },
+      { specifier: '@opentelemetry/core', line: 3 },
+      { specifier: '@opentelemetry/sdk-node', line: 4 }
+    ]);
+    expect(dynamic).toEqual([5]);
+  });
+
+  it('sharedLibTarget matches only anchored shared-lib specifiers', () => {
+    expect(sharedLibTarget('shared-lib/tracing')).toBe('tracing');
+    expect(sharedLibTarget('../../shared/lib/tracing')).toBe('tracing');
+    expect(sharedLibTarget('../../shared-lib')).toBe('index');
+    expect(sharedLibTarget('./legacy/shared/lib/helper')).toBeNull();
+    expect(sharedLibTarget('@scope/shared-lib')).toBeNull();
   });
 
   it('discovers the tracing consumers and their OTel requirements', () => {
@@ -542,7 +611,7 @@ describe('components declare the OTel packages their runtime tracing code requir
     ]);
   });
 
-  it('declares every required @opentelemetry/* package in dependencies or optionalDependencies', () => {
+  it('declares every required @opentelemetry/* package in dependencies', () => {
     const undeclared = componentOtelManifests
       .filter((component) => component.missing.length > 0)
       .map((component) => ({ component: component.name, missing: component.missing }));
@@ -552,7 +621,9 @@ describe('components declare the OTel packages their runtime tracing code requir
   it('resolves a single version of each @opentelemetry/* package per component lockfile', () => {
     const duplicates = componentOtelManifests.flatMap((component) => {
       const lockPath = path.join(component.dir, 'package-lock.json');
-      if (!fs.existsSync(lockPath)) return [];
+      if (!fs.existsSync(lockPath)) {
+        throw new Error(`${component.name}: missing package-lock.json`);
+      }
       const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
       if (lock.lockfileVersion !== 3 || !lock.packages) {
         throw new Error(`${component.name}: expected a lockfile v3 with a packages map (got v${lock.lockfileVersion})`);

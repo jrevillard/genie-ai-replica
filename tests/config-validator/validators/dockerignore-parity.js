@@ -11,18 +11,20 @@
 // against the whole path, so a nested file needs the `**/` prefix.
 //
 // The parity is measured on concrete probe paths derived from every tracked
-// .gitignore rule and intersected with what each Dockerfile can COPY from its
-// build context:
+// .gitignore rule over the WHOLE build context (what Docker receives, not only
+// the files a Dockerfile happens to COPY):
 //   - git decides whether a probe is ignored (its own `check-ignore
 //     --no-index`, so negation rules and `**` semantics are git's answer,
 //     not a re-implementation);
 //   - Docker's matcher is a port of moby/patternmatcher
 //     v0.6.x `MatchesOrParentMatches` — the function the builder calls on
-//     each context file.
+//     each context file, fed by the pattern list `ignorefile.ReadAll` builds.
 //
-// The probe for a name rule is placed directly under the COPY source AND one
-// directory deeper, so a context rooted at the top but copying a subtree
-// cannot pass by ignoring only the root-level name.
+// Each positive rule yields two distinct concrete probes (so a .dockerignore
+// rule that matches only one sampled substitution still fails), and every
+// probe is placed at the rule's base AND one directory deeper (so a
+// slashless git pattern cannot pass by ignoring only one depth). A context
+// without an effective .dockerignore is always a gap.
 
 const fs = require('fs');
 const path = require('path');
@@ -132,19 +134,24 @@ function dockerPatternMatches(compiled, filePath) {
   }
 }
 
-// Parse a .dockerignore file into ordered rules. The builder cleans each
-// pattern (trailing slashes included) before compiling it.
+// Parse a .dockerignore file into ordered rules, mirroring
+// moby/patternmatcher/ignorefile.ReadAll + PatternMatcher.New: trim the line,
+// drop comments, strip the `!` prefix (trimming the remainder), clean the
+// pattern, then drop ONE leading slash (Docker treats `/foo/bar` as
+// `foo/bar`). A file's first-line UTF-8 BOM is stripped like ReadAll does.
 function parseDockerignore(content) {
   const rules = [];
-  for (const raw of content.split('\n')) {
-    let p = raw.trim();
+  const lines = content.split('\n');
+  for (let index = 0; index < lines.length; index += 1) {
+    let p = lines[index].replace(/^\uFEFF/, '').trim();
     if (!p || p.startsWith('#')) continue;
     let negated = false;
     if (p.startsWith('!')) {
       negated = true;
-      p = p.slice(1);
+      p = p.slice(1).trim();
     }
-    const cleaned = cleanPath(p);
+    let cleaned = cleanPath(p);
+    if (cleaned.length > 1 && cleaned.startsWith('/')) cleaned = cleaned.slice(1);
     rules.push({
       negated,
       pattern: cleaned,
@@ -222,13 +229,10 @@ function parseGitlabCiBuildContexts(content) {
 
     if (!current) continue;
 
-    if (variablesIndent === null) {
-      if (/^variables:\s*(?:#.*)?$/.test(trimmed)) variablesIndent = indent;
-      continue;
-    }
-
-    if (indent <= variablesIndent) {
-      variablesIndent = null;
+    if (variablesIndent === null || indent <= variablesIndent) {
+      // A `variables:` block may start here (including the job-level one
+      // right after a nested block at a deeper indent).
+      variablesIndent = /^variables:\s*(?:#.*)?$/.test(trimmed) ? indent : null;
       continue;
     }
 
@@ -311,16 +315,28 @@ function effectiveDockerignore(context, dockerfile) {
 
 // --- gitignore probes -----------------------------------------------------
 
-function sampleFromPattern(pattern) {
-  return pattern
-    .replace(/\[([^\]]+)\]/g, (_m, chars) => chars[0])
-    .replace(/\?/g, 'x')
-    .replace(/\*/g, 'x');
+// Two distinct concrete names for a pattern: variant 0 substitutes `x` for
+// `*`/`?` and the first character of a class, variant 1 substitutes `yy` and
+// the last character. If a .dockerignore pattern matches only variant 0, the
+// gate still sees variant 1 as uncovered.
+function samplesFromPattern(pattern) {
+  const sample = (variant) =>
+    pattern
+      .replace(/\[([^\]]+)\]/g, (_m, chars) => {
+        const source = chars.startsWith('!') || chars.startsWith('^') ? chars.slice(1) : chars;
+        if (!source) return 'x';
+        return variant === 0 ? source[0] : source[source.length - 1];
+      })
+      .replace(/\?/g, () => (variant === 0 ? 'x' : 'yy'))
+      .replace(/\*/g, () => (variant === 0 ? 'x' : 'yy'));
+  const first = sample(0);
+  const second = sample(1);
+  return first === second ? [first] : [first, second];
 }
 
-// One probe per positive rule of a .gitignore file. Negation rules are kept
-// by git's own matcher and need no probe: a positive rule's sample is
-// confirmed ignored by `git check-ignore` before it is used.
+// One probe per sample of each positive rule of a .gitignore file. Negation
+// rules are kept by git's own matcher and need no probe: a positive rule's
+// sample is confirmed ignored by `git check-ignore` before it is used.
 function probesForGitignore(base, content) {
   const probes = [];
   for (const raw of content.split('\n')) {
@@ -333,22 +349,27 @@ function probesForGitignore(base, content) {
     const rest = pattern.startsWith('**/') ? pattern.slice(3) : pattern;
 
     if (!rest) continue;
+    const samples = samplesFromPattern(rest);
     if (!rest.includes('/')) {
-      probes.push({
-        base,
-        pattern: raw.trim(),
-        kind: 'name',
-        name: sampleFromPattern(rest),
-        isDir
-      });
+      for (const name of samples) {
+        probes.push({
+          base,
+          pattern: raw.trim(),
+          kind: 'name',
+          name,
+          isDir
+        });
+      }
     } else {
-      probes.push({
-        base,
-        pattern: raw.trim(),
-        kind: 'path',
-        path: sampleFromPattern(rest),
-        isDir
-      });
+      for (const probePath of samples) {
+        probes.push({
+          base,
+          pattern: raw.trim(),
+          kind: 'path',
+          path: probePath,
+          isDir
+        });
+      }
     }
   }
   return probes;
@@ -438,6 +459,7 @@ function candidatesForContext(context, gitignores) {
       } else {
         const probePath = probe.isDir ? `${probe.path}/probe` : probe.path;
         add(joinRepo(base, probePath));
+        add(joinRepo(base, `nested/${probePath}`));
       }
     }
   }

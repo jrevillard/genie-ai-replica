@@ -46,10 +46,17 @@ describe('the backend image COPY surface (#3180)', () => {
     }
   });
 
-  test('the runtime stage gets src and services from the builder and copies nothing else from the context', () => {
-    expect(runtimeLines).toContain('COPY --from=builder /app/src ./src');
-    expect(runtimeLines).toContain('COPY --from=builder /app/services ./services');
-    const contextCopies = runtimeLines.filter((line) => /^COPY\s/.test(line) && !line.startsWith('COPY --from='));
-    expect(contextCopies).toEqual(['COPY gov-chat-backend/docker-entrypoint.sh /docker-entrypoint.sh']);
+  test('the runtime stage copies exactly the required artifacts', () => {
+    const runtimeCopies = runtimeLines.filter((line) => /^COPY\s/.test(line));
+    expect(runtimeCopies).toEqual([
+      'COPY --from=builder /app/package*.json ./',
+      'COPY --from=builder /app/node_modules ./node_modules',
+      'COPY --from=builder /app/shared-lib ./shared-lib',
+      'COPY --from=builder /app/Uploads ./Uploads',
+      'COPY --from=builder /tmp/geonames/cities500.txt /app/geo-data/cities500.txt',
+      'COPY --from=builder /app/src ./src',
+      'COPY --from=builder /app/services ./services',
+      'COPY gov-chat-backend/docker-entrypoint.sh /docker-entrypoint.sh'
+    ]);
   });
 });

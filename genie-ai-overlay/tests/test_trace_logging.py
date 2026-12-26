@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 International Telecommunication Union (ITU)
 
+import copy
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -213,19 +214,38 @@ import json
 class TestSilenceUvicornAccessLog:
     """Tests for tracing.silence_uvicorn_access_log()."""
 
+    @pytest.fixture(autouse=True)
+    def _restore_uvicorn_access_config(self, monkeypatch):
+        """Isolate the process-global uvicorn config that silence_uvicorn_access_log() mutates."""
+        try:
+            import uvicorn.config
+        except ImportError:
+            yield
+            return
+        monkeypatch.setattr(uvicorn.config, "LOGGING_CONFIG", copy.deepcopy(uvicorn.config.LOGGING_CONFIG))
+        access_logger = logging.getLogger("uvicorn.access")
+        monkeypatch.setattr(access_logger, "level", access_logger.level)
+        yield
+
     def test_empties_uvicorn_access_handlers(self):
         """After call, uvicorn.access logger has no handlers (uvicorn silenced)."""
         try:
             import uvicorn.config
         except ImportError:
             pytest.skip("uvicorn not installed")
-        # Restore baseline if a prior test patched it
-        uvicorn.config.LOGGING_CONFIG.setdefault("loggers", {}).setdefault("uvicorn.access", {"handlers": ["access"]})
-        assert "access" in uvicorn.config.LOGGING_CONFIG["loggers"]["uvicorn.access"].get("handlers", [])
+        # Start from an explicit baseline: other tests/modules may already have silenced it
+        uvicorn.config.LOGGING_CONFIG.setdefault("loggers", {})["uvicorn.access"] = {
+            "handlers": ["access"],
+            "level": "INFO",
+            "propagate": False,
+        }
 
         tracing.silence_uvicorn_access_log()
 
-        assert uvicorn.config.LOGGING_CONFIG["loggers"]["uvicorn.access"]["handlers"] == []
+        access = uvicorn.config.LOGGING_CONFIG["loggers"]["uvicorn.access"]
+        assert access["handlers"] == []
+        assert access["propagate"] is False
+        assert access["level"] == 100
 
     def test_idempotent(self):
         """Calling twice doesn't break (no exception)."""

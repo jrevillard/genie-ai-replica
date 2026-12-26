@@ -8,9 +8,12 @@
 // require time, inside the request-path middleware (#3175).
 //
 // The contract: every bare package required by a module reachable from the
-// barrel is declared in components/shared/lib/package.json (dependencies,
-// optionalDependencies or peerDependencies). Deep-imported consumer-provided
-// entrypoints (tracing.js's OTel packages) are tracked separately in #3205.
+// barrel, or by a deep-import entrypoint, is declared in
+// components/shared/lib/package.json (dependencies, optionalDependencies or
+// peerDependencies). The OTel SDK packages tracing.js requires are
+// consumer-provided optional peers (#3205): shared/lib is consumed by relative
+// path, so the component that boots tracing.js owns the SDK installation, and
+// shared/lib's own `npm ci` does not install the SDK tree.
 
 const fs = require('fs');
 const path = require('path');
@@ -81,16 +84,16 @@ function resolveRelative(fromFile, specifier) {
   }
 }
 
-// Walk the barrel's require graph: every local module it reaches, every bare
-// package they require, every local require that failed to resolve and every
-// dynamic require (a silently unresolved edge would stop the scan early and
-// leave its packages unchecked).
-function scanBarrelGraph() {
+// Walk a require graph from its entry files: every local module they reach,
+// every bare package they require, every local require that failed to resolve
+// and every dynamic require (a silently unresolved edge would stop the scan
+// early and leave its packages unchecked).
+function scanGraph(roots) {
   const files = new Set();
   const packages = new Map();
   const unresolved = [];
   const dynamic = [];
-  const queue = [BARREL];
+  const queue = [...roots];
   while (queue.length) {
     const file = queue.shift();
     if (files.has(file)) continue;
@@ -121,13 +124,50 @@ function scanBarrelGraph() {
   return { files, packages, unresolved, dynamic };
 }
 
-const { files, packages, unresolved, dynamic } = scanBarrelGraph();
+// Every runtime module shared/lib ships. The barrel's graph covers what
+// `require('../shared-lib')` reaches; components also deep-import modules by
+// path (e.g. okf-server/src/host/main.js -> shared-lib/tracing), so the scan
+// must cover those entrypoints too (#3205). Test trees and the linter's config
+// are not runtime modules. Discovered from disk so a new module requiring a
+// package is covered without editing this test.
+function shippedRuntimeFiles() {
+  const skippedDirs = new Set(['node_modules', '__tests__', 'tests', 'coverage', 'dist', 'reports', '.git']);
+  const eslintConfig = path.join(SHARED_LIB, 'eslint.config.js');
+  const out = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!skippedDirs.has(entry.name)) walk(full);
+      } else if (entry.name.endsWith('.js') && full !== eslintConfig) {
+        out.push(full);
+      }
+    }
+  };
+  walk(SHARED_LIB);
+  return out.sort();
+}
+
+const barrelGraph = scanGraph([BARREL]);
+const deepImportRoots = shippedRuntimeFiles().filter((file) => !barrelGraph.files.has(file));
+const deepGraph = scanGraph(deepImportRoots);
+
+const { files, unresolved, dynamic } = barrelGraph;
 const manifest = JSON.parse(fs.readFileSync(path.join(SHARED_LIB, 'package.json'), 'utf8'));
 const declared = new Set([
   ...Object.keys(manifest.dependencies || {}),
   ...Object.keys(manifest.optionalDependencies || {}),
   ...Object.keys(manifest.peerDependencies || {})
 ]);
+
+function undeclaredIn(graph) {
+  return [...graph.packages.entries()]
+    .filter(([name]) => !declared.has(name))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, requiredBy]) => ({ package: name, requiredBy }));
+}
+
+const requiredFilesIn = (graph, name) => graph.packages.get(name).map((where) => where.split(':')[0]);
 
 describe('shared/lib declares the packages its barrel requires', () => {
   it('extractRequires reads every require expression and ignores comments and strings', () => {
@@ -162,18 +202,96 @@ describe('shared/lib declares the packages its barrel requires', () => {
     expect(files.has(path.join(SHARED_LIB, 'melt', 'victorialogs-client.js'))).toBe(true);
     expect(files.has(path.join(SHARED_LIB, 'db-connection-service.js'))).toBe(true);
 
-    const requiredFiles = (name) => packages.get(name).map((where) => where.split(':')[0]);
+    const requiredFiles = (name) => requiredFilesIn(barrelGraph, name);
     expect(requiredFiles('express-rate-limit')).toEqual(['security-middleware.js']);
     expect(requiredFiles('geoip-lite')).toEqual(['security-middleware.js']);
     expect(requiredFiles('validator')).toEqual(['security-middleware.js']);
   });
 
   it('declares every bare package required by a module reachable from the barrel', () => {
-    const undeclared = [...packages.entries()]
-      .filter(([name]) => !declared.has(name))
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, requiredBy]) => ({ package: name, requiredBy }));
+    expect(undeclaredIn(barrelGraph)).toEqual([]);
+  });
+});
 
-    expect(undeclared).toEqual([]);
+describe('shared/lib declares the packages its deep-import entrypoints require', () => {
+  it('discovers the deep-import entrypoints, including tracing.js', () => {
+    // A silently empty scan would pass the contract test below.
+    expect(deepGraph.unresolved).toEqual([]);
+    expect(deepGraph.dynamic).toEqual([]);
+    expect(deepImportRoots).toContain(path.join(SHARED_LIB, 'tracing.js'));
+    expect(deepImportRoots).toContain(path.join(SHARED_LIB, 'metrics.js'));
+    expect(deepImportRoots).toContain(path.join(SHARED_LIB, 'keycloak-auth-service.js'));
+
+    const requiredFiles = (name) => requiredFilesIn(deepGraph, name);
+    expect(requiredFiles('@opentelemetry/sdk-node')).toEqual(['tracing.js']);
+    expect(requiredFiles('@opentelemetry/auto-instrumentations-node')).toEqual(['tracing.js']);
+  });
+
+  it('declares every bare package required by a deep-import entrypoint', () => {
+    expect(undeclaredIn(deepGraph)).toEqual([]);
+  });
+});
+
+// The OTel SDK packages tracing.js requires are consumer-provided: shared/lib is
+// consumed by relative path (Docker COPY shared-lib + npm ci at the component
+// root), so the component that boots tracing.js owns the SDK installation.
+// Declaring them as optional peerDependencies states the contract without making
+// shared/lib's own `npm ci` install the SDK tree (#3205).
+const CONSUMER_PROVIDED_OTEL = [
+  '@opentelemetry/auto-instrumentations-node',
+  '@opentelemetry/exporter-metrics-otlp-http',
+  '@opentelemetry/exporter-trace-otlp-http',
+  '@opentelemetry/resources',
+  '@opentelemetry/sdk-metrics',
+  '@opentelemetry/sdk-node',
+  '@opentelemetry/sdk-trace-base',
+  '@opentelemetry/semantic-conventions'
+];
+
+const tracingGraph = scanGraph([path.join(SHARED_LIB, 'tracing.js')]);
+const requiredOtelByTracing = [...tracingGraph.packages.keys()]
+  .filter((name) => name.startsWith('@opentelemetry/'))
+  .sort();
+const sortedConsumerProvidedOtel = [...CONSUMER_PROVIDED_OTEL].sort();
+const directDependencies = Object.keys(manifest.dependencies || {});
+
+describe('the OTel packages tracing.js requires are declared consumer-provided peers', () => {
+  it('classifies every OTel package tracing.js requires as a direct dependency or a consumer-provided peer', () => {
+    // Both directions: a listed peer that tracing.js stopped requiring must
+    // leave the list, and a new OTel require cannot slip into `dependencies`
+    // (or an undeclared list) unnoticed.
+    expect(requiredOtelByTracing.filter((name) => directDependencies.includes(name))).toEqual([
+      '@opentelemetry/api',
+      '@opentelemetry/core'
+    ]);
+    expect(requiredOtelByTracing.filter((name) => !directDependencies.includes(name))).toEqual(
+      sortedConsumerProvidedOtel
+    );
+  });
+
+  it('declares them as optional peerDependencies, not dependencies', () => {
+    // A consumer-provided package in `dependencies` or `optionalDependencies`
+    // would be installed by shared/lib's own npm ci — a second SDK copy that also
+    // drags npm audit findings into shared/lib. A non-optional peer would install
+    // the same way.
+    const expected = {
+      peer: true,
+      optionalPeer: true,
+      dependency: false,
+      optionalDependency: false
+    };
+    const misdeclared = CONSUMER_PROVIDED_OTEL.flatMap((name) => {
+      const actual = {
+        peer: Object.hasOwn(manifest.peerDependencies || {}, name),
+        optionalPeer: manifest.peerDependenciesMeta?.[name]?.optional === true,
+        dependency: Object.hasOwn(manifest.dependencies || {}, name),
+        optionalDependency: Object.hasOwn(manifest.optionalDependencies || {}, name)
+      };
+      return Object.keys(expected)
+        .filter((field) => actual[field] !== expected[field])
+        .map((field) => ({ package: name, field, expected: expected[field], actual: actual[field] }));
+    });
+
+    expect(misdeclared).toEqual([]);
   });
 });

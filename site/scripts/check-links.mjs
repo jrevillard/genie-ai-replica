@@ -30,7 +30,7 @@
  * Finally it rejects a link to the project on the wrong GitLab host: the
  * repository is self-hosted, and a `gitlab.com` link to it answers 403.
  *
- * Usage:  node scripts/check-links.mjs [--fix] [--config <file>] [contentDir]
+ * Usage:  node scripts/check-links.mjs [--fix] [--config <file>] [--repo-root <dir>] [contentDir]
  * Exit code 0 = all links resolve to a published URL, 1 = problems found.
  *
  * --fix rewrites every internal link to the canonical published URL of its
@@ -58,7 +58,7 @@ function optionValue(name) {
 
 const positionals = [];
 for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--config') {
+  if (args[i] === '--config' || args[i] === '--repo-root') {
     i += 1;
     continue;
   }
@@ -428,7 +428,7 @@ const sourcePathProblems = [];
 // below never sees it because it only resolves site-internal links.
 // Directories are accepted (a page may name a directory), a line pin is
 // checked against the file's line count.
-const REPO_ROOT = resolve(HERE, '..', '..');
+const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
 const SOURCE_PATH =
   /((?:components\/gov-chat-backend|components\/shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)(?::(\d+)(?:-(\d+))?|#L(\d+)(?:-L?(\d+))?)?/g;
@@ -436,7 +436,9 @@ const lineCountCache = new Map();
 
 function lineCount(file) {
   if (!lineCountCache.has(file)) {
-    lineCountCache.set(file, readFileSync(file, 'utf8').split('\n').length);
+    const text = readFileSync(file, 'utf8');
+    const lines = text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+    lineCountCache.set(file, lines);
   }
   return lineCountCache.get(file);
 }
@@ -444,25 +446,38 @@ function lineCount(file) {
 function checkSourcePaths(file, lineNo, text) {
   for (const m of text.matchAll(SOURCE_PATH)) {
     const raw = m[1].replace(/[.,;:]+$/, '');
-    if (hasPlaceholder(raw) || raw.includes('node_modules')) continue;
+    // The regex stops at the first placeholder character, so look at the
+    // character right after the match too (`.../ghost/<name>-routes.js`).
+    const following = text[m.index + m[0].length] ?? '';
+    if (hasPlaceholder(raw) || hasPlaceholder(following) || raw.includes('node_modules')) continue;
     // `src/...` inside another component's path (e.g. gov-chat-frontend) is
     // not a backend-relative path.
     if (raw.startsWith('src/') && /[A-Za-z0-9_-]\/$/.test(text.slice(0, m.index))) continue;
     const full = raw.startsWith('src/') ? join(BACKEND_ROOT, raw) : join(REPO_ROOT, raw);
     if (!existsSync(full)) {
-      sourcePathProblems.push({ file: rel(file), line: lineNo, path: raw, reason: 'does not exist in the repository tree' });
+      sourcePathProblems.push({
+        file: rel(file),
+        line: lineNo,
+        path: raw,
+        reason: 'does not exist in the repository tree'
+      });
       continue;
     }
-    const start = Number(m[2] ?? m[4]);
-    const end = Number(m[3] ?? m[5] ?? start);
-    if (!start || statSync(full).isDirectory()) continue;
+    const pinStart = m[2] ?? m[4];
+    if (pinStart === undefined || statSync(full).isDirectory()) continue;
+    const start = Number(pinStart);
+    const end = Number(m[3] ?? m[5] ?? pinStart);
     const max = lineCount(full);
-    if (start < 1 || end > max) {
+    let reason = null;
+    if (start < 1) reason = `line ${start} is before the start of ${raw}`;
+    else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
+    else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
+    if (reason) {
       sourcePathProblems.push({
         file: rel(file),
         line: lineNo,
         path: m[0],
-        reason: `line ${end} is past the end of ${raw} (${max} lines)`
+        reason
       });
     }
   }

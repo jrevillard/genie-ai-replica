@@ -24,12 +24,13 @@
 #     depth of the JUDGED chain (the one measured_depth() reads: the
 #     chain the GATE judges — a checkout whose HEAD carries a second
 #     parent judges the merge result's FIRST parent (the target tip
-#     the result was built from); otherwise the release line itself,
-#     carried under the ref the job fetched the target branch under
-#     (refs/remotes/origin/chart-target) or, in the target project,
-#     under its own name; and with no target branch named at all, the
-#     measurement falls back to HEAD's first-parent chain). The budget
-#     is a CEILING, not a multiple of the step: the
+#     the result was built from); otherwise the release line under the
+#     ref the job fetched the target branch under
+#     (refs/remotes/origin/chart-target); and with no target branch
+#     named at all, the measurement falls back to HEAD's first-parent
+#     chain. The gate's THIRD carrier — the branch under its own name,
+#     in the target project — is the STOP's test, not the budget's
+#     measure). The budget is a CEILING, not a multiple of the step: the
 #     step sequence doubles (50, 100, 200, ...) and the amount asked for
 #     is clipped to the budget left, so the last round lands ON the
 #     ceiling instead of overshooting it.

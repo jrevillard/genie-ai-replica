@@ -151,7 +151,9 @@ branch of the same name is a DIFFERENT line: the job fetches the target
 branch from the target project (as `refs/remotes/origin/chart-target`),
 never from the fork, and the gate refuses to compare a change with the
 fork's states. A fork pipeline whose target fetch fails answers exit 3
-and says so — the line is not carried, not judged.
+and says so — the fork's line is not carried under that ref, not judged
+(a merge-result checkout still carries the line: its first parent is the
+target tip, and the gate judges that).
 
 The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
 absolute ceiling on the depth of the JUDGED chain (the counter measures
@@ -159,8 +161,9 @@ the chain the GATE judges — a checkout whose HEAD carries a second
 parent judges the merge result's first parent (the target tip the
 result was built from); otherwise the release line under the ref the
 job fetched the target branch under
-(`refs/remotes/origin/chart-target`); and with no target branch named
-at all, the measurement falls back to HEAD's first-parent chain — the
+(`refs/remotes/origin/chart-target`); and with no release line carried
+under that ref (no target branch named, or the ref absent), the
+measurement falls back to HEAD's first-parent chain — the
 gate's THIRD carrier, the branch under its own name in the target
 project, is the STOP's test, not the budget's measure; the other chains
 a round deepens — a merge-request's source branch below the merge

@@ -121,16 +121,13 @@ measured_depth() {
 #     each candidate's fork point to resolve against the branch's own
 #     (deepened) chain, and 50 covers that window;
 #   * THIS checkout's own chain: the merge result is not one of
-#     refs/heads/*, so the fetches above do NOT un-graft it. This fetch
-#     may legitimately fail (a merge request from a fork: origin is the
-#     fork and CI_COMMIT_SHA is the merge result minted in the target
-#     project — "not our ref"); it is therefore allowed to fail, and
-#     the gate itself FAILS with the remedy when the history it needs
-#     is missing.
+#     refs/heads/*, so the fetches above do not bring the merge result's
+#     second-parent (source) chain. This fetch may legitimately fail (a
+#     merge request from a fork: origin is the fork and CI_COMMIT_SHA is
+#     the merge result minted in the target project — "not our ref"); it
+#     is therefore allowed to fail, and the gate itself FAILS with the
+#     remedy when the history it needs is missing.
 #
-# Every fetch records its own outcome: a fetch that FAILED is a cause a
-# raised knob cannot mend (the history never arrives), so the budget
-# stop names the failed fetch instead of blaming the depth alone.
 # Every fetch records its own outcome in fetch_failure (keyed by chain):
 # a fetch that FAILED is warned on immediately and summarized before every
 # exit that can follow a fetch; at the budget stop it is named as a cause
@@ -182,6 +179,10 @@ warn_fetch_failures() {
   fi
 }
 
+# The fetch helpers below carry no applicability guard of their own: they
+# are called only through fetch_within_budget (and fetch_plan), which
+# checks the chain's predicate and caps the request to the remaining
+# history budget before calling them.
 fetch_target() {
   local depth="$1"
   local target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"

@@ -91,10 +91,13 @@ def _orphan_repo(path, commits=1):
 
 def _filler_commits(repo, count):
     """Append `count` empty commits to the current branch in ONE git
-    process (fast-import), so deep fixtures do not pay a process per commit."""
+    process (fast-import), so deep fixtures do not pay a process per commit.
+    Their timestamps stay below the base commit's, so a later `_commit_step`
+    (which uses the current clock) still sorts newest for the gate's
+    fork-point candidate ordering."""
     branch = _git(repo, "symbolic-ref", "HEAD")
     base = _git(repo, "rev-parse", "HEAD")
-    since = int(_git(repo, "log", "-1", "--format=%ct", "HEAD")) + 1
+    since = int(_git(repo, "log", "-1", "--format=%ct", "HEAD")) - count
     stream = []
     for index in range(count):
         message = f"filler {index}\n".encode()

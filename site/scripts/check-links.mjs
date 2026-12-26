@@ -431,8 +431,22 @@ const sourcePathProblems = [];
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
 const SOURCE_PATH =
-  /((?:components\/gov-chat-backend|components\/shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)(?::(\d+)(?:-(\d+))?|#L(\d+)(?:-L?(\d+))?)?/g;
+  /((?:components\/gov-chat-backend|components\/shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)((?::\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
 const lineCountCache = new Map();
+
+function parsePins(spec) {
+  if (spec.startsWith('#')) {
+    const match = /^#L(\d+)(?:-L?(\d+))?$/.exec(spec);
+    return match ? [[Number(match[1]), Number(match[2] ?? match[1])]] : [];
+  }
+  return spec
+    .slice(1)
+    .split(',')
+    .map((part) => {
+      const [start, end] = part.split('-');
+      return [Number(start), Number(end ?? start)];
+    });
+}
 
 function lineCount(file) {
   if (!lineCountCache.has(file)) {
@@ -463,22 +477,22 @@ function checkSourcePaths(file, lineNo, text) {
       });
       continue;
     }
-    const pinStart = m[2] ?? m[4];
-    if (pinStart === undefined || statSync(full).isDirectory()) continue;
-    const start = Number(pinStart);
-    const end = Number(m[3] ?? m[5] ?? pinStart);
+    const pinSpec = m[2];
+    if (pinSpec === undefined || statSync(full).isDirectory()) continue;
     const max = lineCount(full);
-    let reason = null;
-    if (start < 1) reason = `line ${start} is before the start of ${raw}`;
-    else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
-    else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
-    if (reason) {
-      sourcePathProblems.push({
-        file: rel(file),
-        line: lineNo,
-        path: m[0],
-        reason
-      });
+    for (const [start, end] of parsePins(pinSpec)) {
+      let reason = null;
+      if (start < 1) reason = `line ${start} is before the start of ${raw}`;
+      else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
+      else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
+      if (reason) {
+        sourcePathProblems.push({
+          file: rel(file),
+          line: lineNo,
+          path: m[0],
+          reason
+        });
+      }
     }
   }
 }

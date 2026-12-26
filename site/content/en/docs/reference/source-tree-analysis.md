@@ -92,6 +92,8 @@ components/gov-chat-frontend/
 ├── src/                        # Main application source
 │   ├── __tests__/              # Unit tests
 │   │   └── store/              # Store module tests
+│   ├── adapters/               # Transport adapters
+│   │   └── http/               # Axios instance, API client, base URL
 │   ├── assets/                 # Images, fonts, static resources
 │   ├── components/             # Reusable Vue components
 │   │   ├── ds/                 # Design System components
@@ -143,7 +145,6 @@ components/gov-chat-frontend/
 │   │       ├── bn.js              # Bengali
 │   │       └── id.js              # Indonesian
 │   ├── services/                  # API service layer
-│   │   ├── httpService.js         # Axios instance with interceptors
 │   │   ├── keycloakAuthService.js # Keycloak OIDC integration
 │   │   ├── chatbotService.js      # Chat API client
 │   │   ├── fileService.js         # File upload/download
@@ -188,7 +189,7 @@ components/gov-chat-frontend/
 
 ### Key Integration Points
 
-- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `src/services/httpService.js`)
+- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `components/gov-chat-frontend/src/adapters/http/axios-instance.js`)
 - **Keycloak:** OIDC authentication flow (`src/services/keycloakAuthService.js`)
 - **i18n:** Translations synced with backend ArangoDB collections
 - **ArangoDB:** Direct vector search for service categories (via backend proxy)
@@ -620,7 +621,7 @@ flowchart TB
 1. **Frontend/Mobile:** Redirects to Keycloak (`/auth/*` via NGINX)
 2. **Keycloak:** OIDC authentication, issues JWT token
 3. **Frontend/Mobile:** Stores token, sends via `Authorization: Bearer` header
-4. **Backend:** Validates token via `components/shared/lib/keycloak-auth-service.js` (Keycloak introspection endpoint)
+4. **Backend:** Validates token via `components/shared/lib/keycloak-auth-service.js` (OIDC discovery + JWKS, `jose.jwtVerify`)
 5. **OPEA ChatQnA:** Validates token via `keycloak_token_validator.py`
 6. **Session Management:** Backend stores session data in ArangoDB collections (`sessions`, `userSessions`, `sessionQueries`) via `components/gov-chat-backend/src/host/identity/session-service.js` — Redis is NOT used for sessions
 

@@ -202,7 +202,7 @@ A typical backend edit is a route handler:
 
 ```js
 // components/gov-chat-backend/src/host/http/routers/<name>-routes.js
-router.get('/api/<your-endpoint>', (req, res) => {
+router.get('/<your-endpoint>', (req, res) => {
   res.json({ /* your change */ });
 });
 ```

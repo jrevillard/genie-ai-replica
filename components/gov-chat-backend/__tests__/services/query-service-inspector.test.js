@@ -70,7 +70,6 @@ beforeEach(() => {
     queryService = require('../../src/host/chat/query-service');
     // The composition root injects the connectors in production; the suite
     // injects the real adapters here, over the mock db.
-    queryService.setLlmChat(require('../../src/adapters/opea/llm-chat'));
     queryService.setScopeCatalog(
       require('../../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => mockDb })
     );

@@ -48,15 +48,11 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   // (see the LEGACY_ALLOWLIST note). Each edge is removed by the migration
   // slice that moves its target.
   'src/host/chat/query-service.js -> services/agent-json-result',
-  'src/host/chat/query-service.js -> services/agent-routing',
   'src/host/chat/query-service.js -> services/agent-run-contract',
   'src/host/http/routers/chat-history-routes.js -> services/agent-run-contract',
   'src/host/http/routers/query-routes.js -> services/agent-frame-writer',
   'src/host/http/routers/query-routes.js -> services/agent-json-result',
-  'src/host/http/routers/query-routes.js -> services/agent-routing',
-  'src/host/http/routers/query-routes.js -> services/agent-run-contract',
-  'src/host/http/routers/query-routes.js -> services/translation/stream-unit-relay',
-  'src/host/http/routers/query-routes.js -> services/translation/whole-answer'
+  'src/host/http/routers/query-routes.js -> services/agent-run-contract'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
@@ -75,7 +71,6 @@ const KNOWN_ADAPTER_PACKAGES = {
   'adapters/keycloak': ['shared-lib'],
   'adapters/local-fs': ['fs', 'path'],
   'adapters/okf': ['axios'],
-  'adapters/opea': ['axios', 'http', 'https', 'path', 'worker_threads'],
   'adapters/open-meteo': ['axios'],
   'adapters/redis': ['ioredis', 'shared-lib'],
   'adapters/self-probe': ['axios'],

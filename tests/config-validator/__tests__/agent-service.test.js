@@ -1,8 +1,8 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// The agent service must stay deployable, switchable and
-// parked by default. These gates are STATIC repository checks - they inspect
-// the sources, they never start the stack.
+// The agent service is always part of the deployment (#3127 Phase 1,
+// #3142). These gates are STATIC repository checks - they inspect the
+// sources, they never start the stack.
 
 'use strict';
 
@@ -96,31 +96,30 @@ describe('agent service (story 1.3)', () => {
     expect(block).toMatch(/GENIE_AI_AGENT_SERVER_IMAGE_TAG:-/);
   });
 
-  test('the activation flag gates the service and defaults to ON', () => {
+  test('the service is always-on: no agent profile, no AGENT_ENABLED switch', () => {
     const contracts = parseComposeServiceContracts(COMPOSE_PATH);
     const contract = contracts.find((entry) => entry.service === 'agent-service');
 
     expect(contract).toBeDefined();
-    // Profile + replicas pair — the okf-server/certbot shape; the
-    // rationale lives on the compose block itself. The flag defaults to 1
-    // (#3127 Phase 1): the agentic path is the default answering path, so
-    // the PROFILE is the remaining gate (the operator's footprint choice).
-    expect(contract.profiles).toEqual(['agent']);
-    expect(contract.replicas).toBe('${AGENT_ENABLED:-1}');
-    expect(contract.envVars).toContain('AGENT_ENABLED');
+    // #3142: the agent stack is part of the default deployment, with no
+    // profile and no activation flag (the okf profile is the only remaining
+    // opt-in for its own services).
+    expect(contract.profiles).toEqual([]);
+    expect(contract.replicas).toBe('1');
+    expect(contract.envVars).not.toContain('AGENT_ENABLED');
+    expect(block).not.toContain('AGENT_ENABLED');
   });
 });
 
 describe('the agent service is documented and wired', () => {
-  test('the env template documents the activation flag', () => {
+  test('the env template documents no AGENT_ENABLED switch', () => {
     const env = parseEnvTemplate(ENV_PATH);
     const documented = env.documented.find((entry) => entry.name === 'AGENT_ENABLED');
 
-    expect(documented).toBeDefined();
-    expect(documented.value).toBe('1');
+    expect(documented).toBeUndefined();
   });
 
-  test('the ansible deployment carries the image and the flag', () => {
+  test('the ansible deployment carries the image and no activation flag', () => {
     const images = parseGenieAiImageNames(SHARED_FACTS_PATH);
     expect(images).toContain('genie-ai-agent-server');
 
@@ -131,10 +130,10 @@ describe('the agent service is documented and wired', () => {
     expect(agent.tagVar).toBe('GENIE_AI_AGENT_SERVER_IMAGE_TAG');
 
     const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
-    expect(envJ2).toMatch(/AGENT_ENABLED=\{\{ agent_enabled \| default\('0'\) \| string \| trim \}\}/);
+    expect(envJ2).not.toMatch(/AGENT_ENABLED/);
 
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
-    expect(groupVars).toMatch(/^agent_enabled: "0"$/m);
+    expect(groupVars).not.toMatch(/^agent_enabled:/m);
   });
 
   test('the CI triplet, the lint lane and the test lane exist', () => {
@@ -380,15 +379,15 @@ describe('agentic activation wiring on the BFF container', () => {
     envDocumented = parseEnvTemplate(ENV_PATH).documented;
   });
 
-  test('the backend container receives AGENT_ENABLED and AGENT_SERVICE_URL', () => {
+  test('the backend container receives AGENT_SERVICE_URL and no AGENT_ENABLED switch', () => {
     // Guards the wiring the shared query routing helper needs: a variable
     // absent from the service's environment block is unreachable by the
-    // container, so an unwired flag leaves the BFF serving legacy while the
-    // agent service runs. The exact defaults are pinned below — the flag
-    // default must route to the agentic branch ('1', #3127 Phase 1) and the
-    // URL default must name the documented topology.
-    expect(backendEnvVars).toEqual(expect.arrayContaining(['AGENT_ENABLED', 'AGENT_SERVICE_URL']));
-    expect(backendBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-1\}/);
+    // container. #3142: the agentic path is the only answering path, so
+    // no activation flag remains and the URL default names the documented
+    // topology.
+    expect(backendEnvVars).toContain('AGENT_SERVICE_URL');
+    expect(backendEnvVars).not.toContain('AGENT_ENABLED');
+    expect(backendBlock).not.toMatch(/- AGENT_ENABLED=/);
     expect(backendBlock).toMatch(/- AGENT_SERVICE_URL=\$\{AGENT_SERVICE_URL:-http:\/\/agent-service:8010\}/);
   });
 
@@ -446,8 +445,9 @@ describe('the agent tool catalog is declared, mounted and seeded', () => {
     const task = taskMatch[0];
     const varsMatch = task.match(/vars:\n(?:(?!- name:)[\s\S])*/);
     expect(varsMatch).not.toBeNull();
-    expect(varsMatch[0]).toMatch(/_deploy_files_agent: "[^"]*configs\/agent\/tool-catalog\.json[^"]*"/);
-    expect(varsMatch[0]).toMatch(/agent_enabled \| default\('0'\) \| string \| trim\) == '1'/);
+    expect(varsMatch[0]).toMatch(/_deploy_files_agent: \[\{'src': 'configs\/agent\/tool-catalog\.json'/);
+    // #3142: the catalog is always seeded — no activation switch.
+    expect(varsMatch[0]).not.toMatch(/agent_enabled/);
     expect(task).toMatch(/union\(_deploy_files_agent \| default\(\[\]\)\)/);
   });
 
@@ -642,14 +642,12 @@ describe('the mock-scheduler sidecar and the agent MCP knob', () => {
     groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
   });
 
-  test('the mock-scheduler service ships dark, internal and hardened', () => {
+  test('the mock-scheduler service is always-on, internal and hardened', () => {
     expect(mockBlock).not.toBeNull();
-    // The agent-tier dark pair (the agent-service/searxng shape): the
-    // profile keeps it out of a plain compose up; AGENT_ENABLED decides the
-    // replica count (Swarm ignores profiles). Consumption is the URL knob's
-    // decision, not the service's presence.
-    expect(mockContract.profiles).toEqual(['agent']);
-    expect(mockContract.replicas).toBe('${AGENT_ENABLED:-1}');
+    // #3142: no profile, no activation switch — one replica by default.
+    // Consumption is the URL knob's decision, not the service's presence.
+    expect(mockContract.profiles).toEqual([]);
+    expect(mockContract.replicas).toBe('1');
     // Internal only: no host port, no gateway route.
     expect(mockBlock).not.toMatch(/^\s*ports:/m);
     // Least privilege, the file's convention for every Python sidecar.
@@ -960,7 +958,7 @@ describe('the reference budget ships the same sizing on every deployment channel
   });
 });
 
-describe('one flag decides the compose agentic stack', () => {
+describe('the compose agentic stack is always-on', () => {
   let composeText;
   let contracts;
 
@@ -969,18 +967,12 @@ describe('one flag decides the compose agentic stack', () => {
     contracts = parseComposeServiceContracts(COMPOSE_PATH);
   });
 
-  test('the compose file states the pairing the flag needs', () => {
+  test('the compose file header states the agentic path is the default', () => {
     // The chart refuses a release with no answering path; Compose has no
     // render step, so the counterpart is the compose file's own header —
-    // the surface the operator reads. The header states that the agent
-    // profile is REQUIRED with the flag on (the backend routes to the
-    // agentic leg, the agent-service runs only under the profile), and
-    // this case keeps that statement there.
-    // The header is the file's LEADING COMMENT BLOCK, read as such and
-    // not as a line count: the statement must be where the operator reads
-    // it, but the block's length is not a contract — a header that grows
-    // must not fail the suite, and a statement that moves out of the
-    // header must.
+    // the surface the operator reads. #3142 removed the AGENT_ENABLED
+    // switch: the header must not advertise a profile or flag that no
+    // longer exists.
     const headerLines = [];
     for (const line of composeText.split('\n')) {
       if (line.trim() === '' || line.trimStart().startsWith('#')) {
@@ -990,26 +982,23 @@ describe('one flag decides the compose agentic stack', () => {
       break;
     }
     const header = headerLines.join('\n');
-    expect(header).toContain('profiles: [agent]');
-    expect(header).toContain('AGENT_ENABLED');
-    expect(header).toMatch(/profile is REQUIRED with the default/);
+    expect(header).not.toContain('AGENT_ENABLED');
+    expect(header).not.toContain('profiles: [agent]');
+    expect(header).not.toMatch(/legacy-query/);
+    expect(header).toMatch(/agent/i);
   });
 
-  test('the compose flag decides the service row, the store provisioning and the corpus service', () => {
-    // One flag for the whole tier. The service's OWN readiness row
-    // reports the value it sees (a row left at 0 makes a RUNNING agent
-    // report "not enabled"), the run-store one-shot's replicas decide
-    // whether the store is ever provisioned (at 0 the agent never starts),
-    // and the retrieval service's replicas decide whether the corpus
-    // exists. A row left behind at 0 parks one leg of a tier the
-    // deployment believes is on.
+  test('the agent stack services run one replica with no profile or flag', () => {
+    // #3142: the compose half-activation defect is gone — every core agent
+    // service is part of the default deployment at one replica, with no
+    // profile and no AGENT_ENABLED reference anywhere in their blocks.
     const agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
-    expect(agentBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-1\}/);
-    const runStore = contracts.find((entry) => entry.service === 'agent-run-store-migrations');
-    expect(runStore).toBeDefined();
-    expect(runStore.replicas).toBe('${AGENT_ENABLED:-1}');
-    const retrieval = contracts.find((entry) => entry.service === 'retrieval-service');
-    expect(retrieval).toBeDefined();
-    expect(retrieval.replicas).toBe('${AGENT_ENABLED:-1}');
+    expect(agentBlock).not.toMatch(/AGENT_ENABLED/);
+    for (const name of ['agent-run-store-migrations', 'agent-service', 'retrieval-service', 'mock-scheduler']) {
+      const service = contracts.find((entry) => entry.service === name);
+      expect({ name, defined: Boolean(service) }).toEqual({ name, defined: true });
+      expect({ name, profiles: service.profiles }).toEqual({ name, profiles: [] });
+      expect({ name, replicas: service.replicas }).toEqual({ name, replicas: '1' });
+    }
   });
 });

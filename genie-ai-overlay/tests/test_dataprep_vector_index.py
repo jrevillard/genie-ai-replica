@@ -559,7 +559,6 @@ class TestEnsureVectorIndexHook:
         async def fake_load_and_chunk(self, *a, **kw):
             return [{"text": "hi"}]
 
-        async def fake_run_guardrail(self, chunks):
             return {"success": True, "message": "ok"}
 
         # Both phases return (value, degraded); this test is about the vector
@@ -582,7 +581,6 @@ class TestEnsureVectorIndexHook:
         monkeypatch.setattr(dp_module.GenieArangoDataprep, "_write_ingestion_log", fake_write_ingestion_log)
         monkeypatch.setattr(dp_module.GenieArangoDataprep, "_fetch_all_labels", fake_fetch_all_labels)
         monkeypatch.setattr(dp_module.GenieArangoDataprep, "_load_and_chunk", fake_load_and_chunk)
-        monkeypatch.setattr(dp_module.GenieArangoDataprep, "_run_guardrail", fake_run_guardrail)
         monkeypatch.setattr(dp_module.GenieArangoDataprep, "_apply_contextualization", fake_apply_contextualization)
         monkeypatch.setattr(dp_module.GenieArangoDataprep, "_apply_labels", fake_apply_labels)
         # Module-level helper: patch on the module so the inline await routes here.

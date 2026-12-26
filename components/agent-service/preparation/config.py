@@ -149,5 +149,5 @@ class PreparationConfig:
             # carries only the GPU-node key.
             bearer=source.get("OPENAI_API_KEY") or source.get("VLLM_API_KEY"),
             probe_bearer=source.get("VLLM_API_KEY"),
-            tls_verify=str(source.get("OPEA_SSL_SKIP_VERIFY", "")) != "1",
+            tls_verify=str(source.get("MODEL_SSL_SKIP_VERIFY", "")) != "1",
         )

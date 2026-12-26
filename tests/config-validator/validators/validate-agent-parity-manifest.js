@@ -58,7 +58,6 @@ const AGENT_ADAPTERS_ENV_FILE = 'components/agent-service/capabilities/adapters/
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
 const BACKEND_COMPOSE_SERVICE = 'backend';
-const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
 const RETRIEVAL_COMPOSE_SERVICE = 'retrieval-service';
 
 /** The env-read receiver grammar, ONE vocabulary every read regex is
@@ -427,22 +426,14 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     }
   }
 
-  // Gate (a), retriever-consumer halves. A non-waived row whose consumers
-  // include "retriever" must reach BOTH compose blocks that read it: the
-  // legacy retriever lane (#2429's forwarding is ratcheted: deleting the
-  // row from both surfaces would otherwise stay green everywhere, the
-  // config-parity-check floor only noticing single-surface loss) and the
-  // retrieval service the corpus split moved the family to. Waived
-  // retriever-consumer rows (FETCH_K, the traversal family…) are the
-  // legacy lane's OWN knobs and legitimately ride its block: the
-  // no-green-wash prohibition is about the AGENT surface a waiver
-  // protects, not these.
-  // ONE forwarding check, three calls. The halves differ in two declared
-  // ways and nothing else: the CONSUMER whose rows the block must carry,
-  // and whether a WAIVED row is exempt (the retriever's own knobs ride
-  // the legacy block legitimately; the backend's waiver means "the agent
-  // service does not read it" and does NOT exempt the backend surface).
-  // The class rows carry `consumers: []` and land in the consumer check.
+  // Gate (a), retriever-consumer half. A non-waived row whose consumers
+  // include "retriever" must reach the retrieval-service compose block the
+  // corpus split moved the family to. The legacy retriever lane is gone
+  // (#3127 Phase 2a). ONE forwarding check, three calls: the halves differ
+  // in the CONSUMER whose rows the block must carry and whether a WAIVED
+  // row is exempt (the backend's waiver means "the agent service does not
+  // read it" and does NOT exempt the backend surface). The class rows carry
+  // `consumers: []` and land in the consumer check.
   const forwardHalf = (service, mapForm, consumer, { skipWaived = true } = {}) => {
     const block = parseComposeServiceBlock(composeText, service);
     if (block === null) {
@@ -467,7 +458,6 @@ function validateAgentParityManifest(root = REPO_ROOT) {
       }
     }
   };
-  forwardHalf(RETRIEVER_COMPOSE_SERVICE, true, 'retriever');
   forwardHalf(RETRIEVAL_COMPOSE_SERVICE, false, 'retriever');
 
   // Gate (a), the backend-consumer half. A row whose consumers include

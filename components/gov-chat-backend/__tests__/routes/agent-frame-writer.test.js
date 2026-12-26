@@ -1,18 +1,12 @@
 'use strict';
 
 // The BFF frame writer: the I/O matrix as executable checks,
-// following the query-routes.test.js mocking pattern. AGENT_ENABLED=1 is set
-// BEFORE the app module loads (the routing helper reads it once at module
-// load), so every test here exercises the AGENTIC branch of
-// POST /api/queries/stream; the legacy suite (query-routes.test.js, flag
-// off) pins the byte-identical legacy path.
+// following the query-routes.test.js mocking pattern. Every test here
+// exercises the AGENTIC branch of POST /api/queries/stream.
 
 require('../setup-env');
 const { EXECUTION_VERSIONS } = require('../fixtures/agent-run-attribution');
 
-process.env.AGENT_ENABLED = '1';
-process.env.OPEA_STREAMING = 'true';
-process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 delete process.env.AGENT_SERVICE_URL;
 delete process.env.STREAMING_TRANSLATION_ENABLED;
 
@@ -157,7 +151,6 @@ beforeAll(() => {
 });
 afterAll(() => {
   process.exit = originalExit;
-  delete process.env.AGENT_ENABLED;
 });
 
 const { createApp } = require('../../src/host/main');
@@ -241,7 +234,6 @@ beforeEach(() => {
     requested_repos: [],
     requested_labels: []
   }));
-  process.env.OPEA_STREAMING = 'true';
   process.env.STREAMING_TRANSLATION_ENABLED = '0';
 });
 
@@ -429,10 +421,7 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       'q1',
       'Hello world.',
       expect.any(Number),
-      expect.objectContaining({ grounding_status: 'grounded', is_grounded: true, agent_run: metadata.agent_run }),
-      // Merged reality: the agentic finalize carries the
-      // branch-driven sticky-set skip as the trailing options argument.
-      expect.anything()
+      expect.objectContaining({ grounding_status: 'grounded', is_grounded: true, agent_run: metadata.agent_run })
     );
   });
 
@@ -1437,8 +1426,7 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       'q1',
       'an answer',
       expect.any(Number),
-      expect.objectContaining({ abstained: null, abstention_reason: null }),
-      expect.anything()
+      expect.objectContaining({ abstained: null, abstention_reason: null })
     );
     expect(frames.find((f) => f.type === 'metadata').is_grounded).toBe(false);
     // No verdict → the retirement STILL holds (deliberate update, quality
@@ -1547,8 +1535,7 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
         abstention_reason: 'degraded_availability,no_successful_retrieval',
         grounding_status: 'unverified',
         is_grounded: false
-      }),
-      expect.anything()
+      })
     );
   });
 
@@ -2195,9 +2182,7 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
       'q1',
       'First sentence. Second one.',
       expect.any(Number),
-      expect.any(Object),
-      // The agentic finalize's trailing options argument ({skipRoutedGraphs}).
-      expect.anything()
+      expect.any(Object)
     );
   });
 
@@ -2707,9 +2692,7 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
         // terminaled (`answer_interrupted` already marks interrupted-ness;
         // the completed terminal derives `abstained` from the verdict).
         abstained: null
-      }),
-      // The agentic finalize's trailing options argument ({skipRoutedGraphs}).
-      expect.anything()
+      })
     );
     // No frames after the disconnect.
     expect(res.writes.some((w) => w.includes('"type":"done"'))).toBe(false);
@@ -2793,8 +2776,7 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
           // fields, never a continuation, never a decided fact.
           pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id })
         })
-      }),
-      expect.anything()
+      })
     );
   });
 
@@ -2847,9 +2829,7 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
         // (ADR-017 D5, #2409), not a block fact.
         agent_run: expect.objectContaining({ run_id: 'run-abc' }),
         answer_interrupted: true
-      }),
-      // The agentic finalize's trailing options argument ({skipRoutedGraphs}).
-      expect.anything()
+      })
     );
     // The verdict frame was never written — the client was gone.
     expect(res.writes.some((w) => w.includes('"type":"agent_verdict"'))).toBe(false);
@@ -3363,8 +3343,7 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
       'q1',
       expect.any(String),
       expect.any(Number),
-      expect.objectContaining({ translation_status: 'ok' }),
-      expect.anything()
+      expect.objectContaining({ translation_status: 'ok' })
     );
   });
 
@@ -3402,8 +3381,7 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
       'q1',
       expect.any(String),
       expect.any(Number),
-      expect.objectContaining({ translation_status: 'failed' }),
-      expect.anything()
+      expect.objectContaining({ translation_status: 'failed' })
     );
   });
 });

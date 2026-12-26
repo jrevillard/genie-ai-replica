@@ -35,37 +35,46 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/concept-meta-service', () => ({
-  upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
-    action: 'updated',
-    doc: { repo_id, ...parsed, ...opts }
-  })),
-  countByIndexStatus: jest.fn(mockCountByIndexStatusFromStore)
+jest.mock('../src/domain/concept-meta/service', () => ({
+  createConceptMetaService: () => ({
+    upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
+      action: 'updated',
+      doc: { repo_id, ...parsed, ...opts }
+    })),
+    countByIndexStatus: jest.fn(mockCountByIndexStatusFromStore)
+  })
 }));
-jest.mock('../services/graph-lifecycle-service', () => ({
-  promoteGraph: jest.fn(async (repo) => 'OKF_' + (repo.repo_id || 'test') + '_v1'),
-  graphExists: jest.fn(async () => true)
+jest.mock('../src/domain/graph-lifecycle/service', () => ({
+  createGraphLifecycleService: () => ({
+    promoteGraph: jest.fn(async (repo) => 'OKF_' + (repo.repo_id || 'test') + '_v1'),
+    graphExists: jest.fn(async () => true)
+  }),
+  GraphLifecycleError: class GraphLifecycleError extends Error {}
 }));
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 200 })) }
-}));
-jest.mock('../src/host/config', () => ({
-  documentRepository: { url: 'http://document-repository:3001' },
-  dataprep: { url: 'http://dataprep-arango-service:5000', ingestPath: '/v1/dataprep/ingest_file' },
-  internal: { secret: '' }
-}));
-jest.mock('../services/edge-service', () => ({
-  writeRepoConceptEdges: jest.fn(async () => ({ written: 0, dropped: [] }))
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 200 })) }
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
+const composition = require('../src/host/composition');
 const worker = require('../src/host/workers/ingestWorker');
-const conceptMeta = require('../services/concept-meta-service');
-const { authedAxios } = require('../services/service-token');
-const edgeService = require('../services/edge-service');
+const conceptMeta = composition.conceptMetaService;
+const { authedAxios } = composition.serviceToken;
+const edgeService = { writeRepoConceptEdges: jest.fn(async () => ({ written: 0, dropped: [] })) };
+
+// By default this suite stubs the settle (its own contract lives in the
+// lifecycle suites); the settle reconciliation describe opts into the real
+// implementation so it exercises the reconcile → settle flow.
+const lifecycleService = composition.lifecycleService;
+const realSettleIngest = lifecycleService._settleIngest;
+lifecycleService._settleIngest = jest.fn(async () => ({}));
 
 const REPO = '99999999-9999-4999-8999-999999999999';
 /** The claim value the mocked stamp returns (the server-stamped
@@ -957,7 +966,7 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
   // kick creates it; resetting then would nuke sibling lanes' claims),
   // the FUSED conditional record write (#14), and the no-op happy path.
   test('graph missing WITH recorded progress → reset fires: fused conditional write, drain proceeds', async () => {
-    const graphLifecycle = require('../services/graph-lifecycle-service');
+    const graphLifecycle = require('../src/host/composition').graphLifecycleService;
     graphLifecycle.graphExists.mockResolvedValueOnce(false);
     mockDb._stores.okf_repositories = {
       [REPO]: {
@@ -1003,7 +1012,7 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     // fragment would surface only as the caught warn 'reset meta rows
     // failed' — the reset would silently re-queue a row another replica is
     // draining.
-    const graphLifecycle = require('../services/graph-lifecycle-service');
+    const graphLifecycle = require('../src/host/composition').graphLifecycleService;
     graphLifecycle.graphExists.mockResolvedValueOnce(false);
     mockDb._stores.okf_repositories = {
       [REPO]: {
@@ -1033,7 +1042,7 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
   });
 
   test('graph missing WITHOUT progress (fresh drain) → NO reset — the review #2 routine-path fix', async () => {
-    const graphLifecycle = require('../services/graph-lifecycle-service');
+    const graphLifecycle = require('../src/host/composition').graphLifecycleService;
     // ONCE only — a mockResolvedValue here would poison every later test in
     // this file (clearAllMocks strips calls, not implementations).
     graphLifecycle.graphExists.mockResolvedValueOnce(false);
@@ -1650,7 +1659,7 @@ describe('claim-time park re-probe (review fix #8 — expired park must not retr
   // mockResolvedValue from an earlier describe would flip graphMissing and
   // silently skip the probe block).
   beforeEach(() => {
-    require('../services/graph-lifecycle-service').graphExists.mockResolvedValue(true);
+    require('../src/host/composition').graphLifecycleService.graphExists.mockResolvedValue(true);
   });
 
   const PARKED = () => ({
@@ -2056,9 +2065,6 @@ describe('directive (David, 2026-09-04): failures reach the ingestion log; orpha
   });
 });
 // ── P0 wedge (David, 2026-09-09): partial failure must settle, never stall ──
-jest.mock('../services/lifecycle-service', () => ({
-  _settleIngest: jest.fn(async () => ({}))
-}));
 
 describe('ingestWorker._refreshRagIngestion — the wedge contract', () => {
   const RW = '99999999-9999-4999-8999-999999999991';
@@ -2086,7 +2092,7 @@ describe('ingestWorker._refreshRagIngestion — the wedge contract', () => {
       rag_ingestion: { status: 'draining', requested_at: '2026-09-12T06:23:05.841Z', failed_concepts: [] }
     });
     await worker._refreshRagIngestion(mockDb, RW);
-    const { _settleIngest } = require('../services/lifecycle-service');
+    const { _settleIngest } = require('../src/host/composition').lifecycleService;
     expect(_settleIngest).toHaveBeenCalledTimes(1);
     // Failure clarity (David, 2026-09-09), contract moved 2026-09-13: the
     // TERMINAL rag_ingestion record (failed_concepts, human error, recovery)
@@ -2188,15 +2194,10 @@ describe('settle reconciliation (2026-09-13 wedge fix: www-gov-uk-full-crawl 31h
   const RID_B = 'aaaaaaa2-0000-4000-8000-000000000002';
 
   beforeEach(() => {
-    // The file-scope jest.mock (the wedge-contract describe above) stubs
-    // _settleIngest as a no-op spy — these tests exercise the REAL
-    // reconcile → settle flow, so delegate the stub to the actual
-    // implementation (its own deps stay the file's mocks: promoteGraph,
-    // audit, concept-meta live counts). clearAllMocks never strips a
-    // mockImplementation, so set it here where it only affects THIS describe.
-    require('../services/lifecycle-service')._settleIngest.mockImplementation(
-      jest.requireActual('../services/lifecycle-service')._settleIngest
-    );
+    // Exercise the real reconcile → settle flow (the module-level stub is
+    // swapped back for the real implementation here). clearAllMocks never
+    // strips an assignment, so set it once per test in this describe.
+    lifecycleService._settleIngest = realSettleIngest;
     // The wedge-contract test reassigns countByIndexStatus to a positional
     // stub — restore the store reader so these tests count LIVE rows.
     conceptMeta.countByIndexStatus = jest.fn(mockCountByIndexStatusFromStore);

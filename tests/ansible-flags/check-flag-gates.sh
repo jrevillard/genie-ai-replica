@@ -2,12 +2,11 @@
 # check-flag-gates.sh — the coercion gate for the deployment's profile/flag
 # gates. The playbook and the .env template compare their flags against a
 # STRING literal ("0"/"1"), so an operator who writes the value UNQUOTED in
-# group_vars (agent_enabled: 1) hands the gate an INTEGER — and Jinja does
+# group_vars (okf_enabled: 1) hands the gate an INTEGER — and Jinja does
 # not coerce an int to a string for equality (`1 == '1'` is False). The gate
-# then takes the wrong branch SILENTLY: the agent profile is dropped (the
-# deployment runs green and serves no agent tier), the observability profile
-# with it, the opea/legacy-query/letsencrypt profiles come ON when they
-# should be off, and the agent's unservable-search-mode refusal never fires.
+# then takes the wrong branch SILENTLY: the observability profile is
+# dropped, the opea/letsencrypt profiles come ON when they should be off,
+# and the agent's unservable-search-mode refusal never fires.
 #
 # This script closes that class the way check-command-render.sh closes the
 # probe/heal command class: it EXTRACTS the gate expressions from deploy.yml
@@ -48,8 +47,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=22
-EXPECTED_PER_FLAG='{"agent_enabled": 6, "agent_web_search_enabled": 2, "certbot_replicas": 3, "certbot_staging": 1, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
+EXPECTED_EXPRESSIONS=14
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 2, "certbot_replicas": 3, "certbot_staging": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -478,11 +477,11 @@ then
 fi
 
 # ---------------------------------------------------------------------------
-# 3. The compose-profile list: the agent profile must be present when
-#    agent_enabled is 1 (in BOTH spellings) and absent when it is 0, the
-#    okf profile must follow okf_enabled the same way (#2465), and the
-#    opea profile must be absent when deploy_opea is 0 (in BOTH
-#    spellings — the unquoted 0 used to leave the profile ON).
+# 3. The compose-profile list: the okf profile must follow okf_enabled
+#    (in BOTH spellings, #2465), the opea profile must be absent when
+#    deploy_opea is 0 (in BOTH spellings — the unquoted 0 used to leave
+#    the profile ON), and the retired agent/legacy-query profiles must
+#    never render (the agent stack is always on, #3127 Phase 2).
 # ---------------------------------------------------------------------------
 cat > "$TMP/profile.yml" <<YAML
 - name: GENIE.AI compose-profile render
@@ -490,7 +489,6 @@ cat > "$TMP/profile.yml" <<YAML
   connection: local
   gather_facts: false
   vars:
-    deploy_legacy_query: "0"
     certbot_replicas: "0"
     enable_observability: "0"
   tasks:
@@ -499,7 +497,6 @@ cat > "$TMP/profile.yml" <<YAML
         src: $TMP/profiles.j2
         dest: "{{ profile_out }}"
       vars:
-        agent_enabled: "{{ item.agent_enabled }}"
         okf_enabled: "{{ item.okf_enabled }}"
         deploy_opea: "{{ item.deploy_opea }}"
         profile_out: "{{ item.profile_out }}"
@@ -513,13 +510,10 @@ cases = []
 for spelling in ("quoted", "unquoted"):
     def value(on):
         return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
-    for name, (agent_on, okf_on, opea_on) in (("agent-on", (True, False, True)),
-                                              ("agent-off", (False, False, True)),
-                                              ("okf-on", (False, True, True)),
-                                              ("okf-off", (False, False, True)),
-                                              ("opea-off", (False, False, False))):
+    for name, (okf_on, opea_on) in (("okf-on", (True, True)),
+                                     ("okf-off", (False, True)),
+                                     ("opea-off", (False, False))):
         cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
-                      "agent_enabled": value(agent_on),
                       "okf_enabled": value(okf_on),
                       "deploy_opea": value(opea_on),
                       "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
@@ -531,14 +525,6 @@ ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" 
   > "$TMP/profile.log" 2>&1 ||
   { tail -20 "$TMP/profile.log" >&2; fail "profile render failed"; }
 
-for case in agent-on-quoted agent-on-unquoted; do
-  grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
-    fail "the agent profile is missing with agent_enabled=1 ($case)"
-done
-for case in agent-off-quoted agent-off-unquoted; do
-  grep -q -- "--profile agent" "$TMP/profile-$case.txt" &&
-    fail "the agent profile is present with agent_enabled=0 ($case)"
-done
 for case in okf-on-quoted okf-on-unquoted; do
   grep -q -- "--profile okf" "$TMP/profile-$case.txt" ||
     fail "the okf profile is missing with okf_enabled=1 ($case)"
@@ -551,26 +537,30 @@ for case in opea-off-quoted opea-off-unquoted; do
   grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
     fail "the opea profile is present with deploy_opea=0 ($case)"
 done
+for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt; do
+  grep -qE -- "--profile (agent|legacy-query)" "$file" &&
+    fail "a retired profile (agent/legacy-query) is present in $(basename "$file")"
+done
 
 # ---------------------------------------------------------------------------
 # 4. The loud refusal: the validation play must ACCEPT the unquoted
 #    integer (the value is interpretable), accept an UNSET flag, and REFUSE
 #    a value no gate can interpret — naming the flag, not just failing.
 # ---------------------------------------------------------------------------
-RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": "yes"}' \
+RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"okf_enabled": "yes"}' \
   > "$TMP/garbage.log" 2>&1 || RC=$?
 [ "$RC" -ne 0 ] || fail "the validation play accepted a value no gate can interpret"
-grep -q "agent_enabled" "$TMP/garbage.log" ||
+grep -q "okf_enabled" "$TMP/garbage.log" ||
   { tail -20 "$TMP/garbage.log" >&2; fail "the refusal does not name the offending flag"; }
 
 # An EMPTY value is a value no gate can read either: the two gate families
 # would disagree about it (the count gates read it as "on", the .env rows
 # as "absent"), so it is refused like any other unreadable value.
-RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": ""}' \
+RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"okf_enabled": ""}' \
   > "$TMP/empty.log" 2>&1 || RC=$?
 [ "$RC" -ne 0 ] || fail "the validation play accepted an EMPTY flag value"
 
-ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": 1, "deploy_opea": 1}' \
+ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"okf_enabled": 1, "deploy_opea": 1}' \
   > "$TMP/unquoted.log" 2>&1 ||
   { tail -20 "$TMP/unquoted.log" >&2; fail "the validation play refused an interpretable unquoted integer"; }
 
@@ -681,7 +671,6 @@ for value in '{"certbot_staging": "yes"}' '{"certbot_staging": ""}'; do
 done
 
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
-echo "OK: the compose-profile list renders the agent profile iff agent_enabled=1 (both spellings);"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"

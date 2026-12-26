@@ -328,59 +328,35 @@ if (!compose.available) {
   );
 }
 
-// The family membership's data home is the chart's opea.legacyQuery.components
-// (#2376): the compose `legacy-query` profile ships the SAME family, so the
-// gates derive their list from the chart values through the per-component
-// compose-name projection below. A component added to or removed from
-// values.yaml fails the keys==components assertion and forces this projection
-// to be updated in the same change, instead of drifting silently. textgen and
-// guardrail ride with the family in compose but have no chart orchestrator
-// node (guardrail is disabled outright), so they stay an explicit
-// compose-only list. TOP LEVEL, deliberately: the two membership assertions
-// are static parses of values.yaml and docker-compose.yaml — they need no
-// compose binary and must run on every machine, unlike the render assertions
-// inside describeCompose below.
-const chartValues = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'charts/genieai-umbrella/values.yaml'), 'utf8'));
-// A missing data home must fail with the contract named, not a TypeError
-// about properties of undefined (the key is exactly what a follow-up
-// refactor might rename — #2376).
-const COMPONENTS = chartValues?.opea?.legacyQuery?.components;
-if (!Array.isArray(COMPONENTS)) {
-  throw new Error(
-    'opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this gate derives its family list from (#2376)'
-  );
-}
-const COMPONENT_TO_COMPOSE_SERVICES = {
-  chatqna: ['chatqna-xeon-backend-server', 'chatqna-xeon-ui-server', 'chatqna-xeon-nginx-server'],
-  retriever: ['retriever-arango-service'],
-  embedding: ['embedding'],
-  reranker: ['reranker'],
-  translation: ['translation']
-};
-const COMPOSE_ONLY_FAMILY = ['textgen', 'guardrail'];
-const unmapped = COMPONENTS.filter((c) => !(c in COMPONENT_TO_COMPOSE_SERVICES));
-if (unmapped.length > 0) {
-  throw new Error(
-    `opea.legacyQuery.components names ${unmapped.join(', ')} with no compose-name projection in COMPONENT_TO_COMPOSE_SERVICES - extend the mapping in this file (#2376)`
-  );
-}
-const LEGACY_FAMILY = [...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]), ...COMPOSE_ONLY_FAMILY];
+// #3142: the compose legacy-query family is deleted. The chart's
+// opea.legacyQuery values are still carried by the Helm chart until #3144;
+// compose no longer knows the profile or any of its nine services. Static
+// parses of docker-compose.yaml run on every machine, even without a
+// compose binary (describeCompose is skipped there).
+const RETIRED_LEGACY_SERVICES = [
+  'textgen',
+  'translation',
+  'guardrail',
+  'embedding',
+  'reranker',
+  'retriever-arango-service',
+  'chatqna-xeon-backend-server',
+  'chatqna-xeon-ui-server',
+  'chatqna-xeon-nginx-server'
+];
 
-test('the compose family mapping tracks the chart data home (#2376)', () => {
-  expect([...COMPONENTS].sort()).toEqual(Object.keys(COMPONENT_TO_COMPOSE_SERVICES).sort());
-});
-
-// The reciprocal direction (#2376): the mapping is checked against the
-// FILE, not only through the render — a compose service rename, a dropped
-// family service or a newly added one fails here with both sets named,
-// instead of the render assertions drifting on a stale mapping.
-test('the compose legacy-query profile membership tracks the mapping (#2376)', () => {
+test('no compose service carries the retired legacy-query profile or name (#3142)', () => {
   const composeFile = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.yaml'), 'utf8'));
   const profileMembers = Object.entries(composeFile.services)
     .filter(([, cfg]) => (cfg.profiles || []).includes('legacy-query'))
-    .map(([name]) => name)
-    .sort();
-  expect(profileMembers).toEqual([...LEGACY_FAMILY].sort());
+    .map(([name]) => name);
+  expect(profileMembers).toEqual([]);
+  for (const name of RETIRED_LEGACY_SERVICES) {
+    expect({ service: name, present: composeFile.services[name] !== undefined }).toEqual({
+      service: name,
+      present: false
+    });
+  }
 });
 
 describeCompose('ROCm compose render gate (single file set, vendor as values)', () => {
@@ -392,13 +368,13 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
   beforeAll(() => {
     // The ROCm shapes: the base files, the Strix Halo env, the rocm-models
     // profile. Nothing else — there is no overlay to merge anymore.
-    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'], {
+    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
       json: true
     });
     gpu = runComposeConfig(['docker-compose.gpu.yaml'], ['rocm-models'], { json: true });
     // The NVIDIA shapes: the SAME files, no Strix Halo env, no rocm-models
     // profile. These are the renders every existing NVIDIA deployment gets.
-    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf', 'legacy-query'], {
+    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf'], {
       json: true,
       envFile: null,
       env: {
@@ -437,66 +413,19 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     });
   });
 
-  describe('the opea / legacy-query profile split (#2359)', () => {
-    // The agentic path carries zero legacy-query services, so the `opea`
-    // profile must express "ingestion-only" on its own: `--profile opea`
-    // brings dataprep and NOTHING of the chatqna family. The family stays
-    // renderable through its own profile (the BFF legacy relay's rollback
-    // path), and the GPU-tier services stay on their own profiles — joining
-    // them to `opea` would start local vllm/tei containers on a remote-GPU
-    // compose deployment (a documented topology) and would pierce the ROCm
-    // pair's NVIDIA firewall (the rocm-models profile IS the firewall).
-    let legacy;
-
-    beforeAll(() => {
-      legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
-    });
-
-    // LEGACY_FAMILY and its derivation live at the top level, above
-    // describeCompose: the two membership assertions are static parses
-    // that run without the compose binary.
-
-    test('the opea profile alone renders dataprep and none of the legacy family', () => {
+  describe('the opea profile renders ingestion only (#2359, #3142)', () => {
+    // The agentic path carries zero legacy-query services, and #3142 removed
+    // the family altogether: `--profile opea` brings dataprep and NOTHING of
+    // the retired chatqna family (none of its services exist any more).
+    test('the opea profile alone renders dataprep and none of the retired family', () => {
       const ingestionOnly = runComposeConfig(['docker-compose.yaml'], ['opea'], { json: true });
       expect(ingestionOnly.status).toBe(0);
       const services = JSON.parse(ingestionOnly.stdout).services;
       expect(services['dataprep-arango-service']).toBeDefined();
-      for (const name of LEGACY_FAMILY) {
+      for (const name of RETIRED_LEGACY_SERVICES) {
         expect({ service: name, inOpeaRender: services[name] !== undefined }).toEqual({
           service: name,
           inOpeaRender: false
-        });
-      }
-    });
-
-    test('the legacy-query profile renders exactly the retired family', () => {
-      expect(legacy.status).toBe(0);
-      const services = JSON.parse(legacy.stdout).services;
-      for (const name of LEGACY_FAMILY) {
-        expect({ service: name, inLegacyRender: services[name] !== undefined }).toEqual({
-          service: name,
-          inLegacyRender: true
-        });
-      }
-      expect(services['dataprep-arango-service']).toBeUndefined();
-    });
-
-    test('the retired family defaults to zero replicas (retired, not deleted)', () => {
-      // DEPLOY_LEGACY_QUERY defaults to 0: the rollback path is the explicit
-      // opt-in, on both surfaces (Swarm ignores profiles — the replica gate
-      // IS its activation). A silent default of 1 would keep booting chatqna
-      // on every deployment that never heard of the split.
-      const services = JSON.parse(legacy.stdout).services;
-      for (const name of [
-        'textgen',
-        'embedding',
-        'reranker',
-        'retriever-arango-service',
-        'chatqna-xeon-backend-server'
-      ]) {
-        expect({ service: name, replicas: services[name].deploy.replicas }).toEqual({
-          service: name,
-          replicas: 0
         });
       }
     });
@@ -816,15 +745,11 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // the endpoint the Docker logging driver delivers every container's
       // stdout to. Activating rocm-models must not change that (the old
       // overlay once dropped it with a `ports: !override []`).
-      const withProfile = runComposeConfig(
-        ['docker-compose.yaml'],
-        ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'],
-        {
-          json: true,
-          envFile: null,
-          env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
-        }
-      );
+      const withProfile = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
+        json: true,
+        envFile: null,
+        env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
+      });
       const basePorts = JSON.parse(singleNvidia.stdout).services['otel-collector'].ports ?? null;
       const profiledPorts = JSON.parse(withProfile.stdout).services['otel-collector'].ports ?? null;
       expect({ service: 'otel-collector', ports: profiledPorts }).toEqual({

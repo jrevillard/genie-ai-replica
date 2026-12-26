@@ -2,7 +2,7 @@
 
 """Tests for GenieArangoDataprep extraction, chunking, labeling, and ingestion.
 
-Covers _load_and_chunk, _run_guardrail, _label_with_llm, _label_with_embedding,
+Covers _load_and_chunk, _label_with_llm, _label_with_embedding,
 _label_with_bm25, _apply_labels, ingest_file_with_guardrail, retract_file, and
 utility methods with fully mocked ArangoDB, LangChain, aiohttp, and OpenAI deps.
 """
@@ -2042,7 +2042,6 @@ class TestIngestFileWithGuardrail:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["Healthcare"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["chunk1", "chunk2"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             # Not degraded: this test is about graph insertion, and with no vLLM
             # reachable the real _apply_contextualization reports its own
             # client-init failure as a degradation, which would flip the status
@@ -2092,7 +2091,6 @@ class TestIngestFileWithGuardrail:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["Healthcare"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["chunk1", "chunk2"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp,
                 "_apply_contextualization",
@@ -2177,7 +2175,6 @@ class TestIngestFileWithGuardrail:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["Healthcare"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["chunk1"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp,
                 "_apply_contextualization",
@@ -2249,25 +2246,6 @@ class TestIngestFileWithGuardrail:
         assert "Killed" in status_calls
 
     @pytest.mark.asyncio
-    async def test_guardrail_violation_blocks_ingestion(self):
-        """Guardrail failure -> raises, auto-retracts."""
-        dp = create_dataprep()
-        inp = create_mock_ingest_input()
-
-        with (  # noqa: SIM117
-            patch.object(dp, "_update_doc_status", new_callable=AsyncMock),
-            patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
-            patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["A"]),
-            patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["chunk1"]),
-            patch.object(
-                dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": False, "message": "Blocked"}
-            ),
-            patch.object(dp, "retract_file", new_callable=AsyncMock),
-        ):
-            with pytest.raises(Exception, match="Guardrail Violation"):
-                await dp.ingest_file_with_guardrail(inp, lock_file=None)
-
-    @pytest.mark.asyncio
     async def test_lock_released_in_finally(self):
         """Lock file is released even on error."""
         dp = create_dataprep()
@@ -2302,7 +2280,6 @@ class TestIngestFileWithGuardrail:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["A"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["chunk1"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp,
                 "_apply_labels",
@@ -2348,7 +2325,6 @@ class TestIngestFileWithGuardrail:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["A"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["chunk1", "chunk2"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp,
                 "_apply_labels",
@@ -2387,7 +2363,6 @@ class TestIngestFileWithGuardrail:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["A"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["c1", "c2", "c3"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp,
                 "_apply_labels",
@@ -3070,64 +3045,6 @@ class TestFinalizeChunkLabels:
         assert labels == ["Schools", "Clinics", "Hospitals"]
 
 
-class TestRunGuardrail:
-    """Tests for _run_guardrail()."""
-
-    @pytest.mark.asyncio
-    async def test_returns_success_when_disabled(self):
-        dp = create_dataprep()
-
-        with patch.object(dp_module, "GUARDRAIL_ENABLED", False):
-            result = await dp._run_guardrail(["chunk1", "chunk2"])
-
-        assert result == {"success": True}
-
-    @pytest.mark.asyncio
-    async def test_returns_failure_when_blocked(self):
-        dp = create_dataprep()
-
-        resp_ctx = _mock_aiohttp_response(status=200, json_data={"text": "different"})
-        session = _mock_aiohttp_session("post", resp_ctx)
-
-        with (
-            patch.object(dp_module, "GUARDRAIL_ENABLED", True),
-            patch.object(dp_module, "GUARDRAIL_URL", "http://guardrail:9090/v1/guardrails"),
-            patch.object(dp_module, "aiohttp") as mock_aiohttp,
-        ):
-            mock_aiohttp.ClientTimeout.return_value = MagicMock()
-            mock_aiohttp.ClientSession.return_value = session
-            result = await dp._run_guardrail(["chunk1"])
-
-        assert result["success"] is False
-        assert "Blocked" in result["message"]
-
-    @pytest.mark.asyncio
-    async def test_partial_failure_returns_first_blocked(self):
-        """Guardrail passes first chunk, blocks second — fails fast with chunk index."""
-        dp = create_dataprep()
-
-        resp_pass = _mock_aiohttp_response(status=200, json_data={"text": "chunk1"})
-        resp_block = _mock_aiohttp_response(status=200, json_data={"text": "filtered"})
-
-        session = MagicMock()
-        post_mock = session.post
-        post_mock.side_effect = [resp_pass, resp_block]
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-
-        with (
-            patch.object(dp_module, "GUARDRAIL_ENABLED", True),
-            patch.object(dp_module, "GUARDRAIL_URL", "http://guardrail:9090/v1/guardrails"),
-            patch.object(dp_module, "aiohttp") as mock_aiohttp,
-        ):
-            mock_aiohttp.ClientTimeout.return_value = MagicMock()
-            mock_aiohttp.ClientSession.return_value = session
-            result = await dp._run_guardrail(["chunk1", "chunk2"])
-
-        assert result["success"] is False
-        assert result["chunk_index"] == 1
-
-
 # ---------------------------------------------------------------------------
 # TestLoadWithDoclingRemote
 # ---------------------------------------------------------------------------
@@ -3170,12 +3087,12 @@ class TestLoadWithDoclingRemote:
 
     @pytest.mark.asyncio
     async def test_ssl_verify_enabled_by_default(self, temp_file, mock_aiohttp_session):
-        """When OPEA_SSL_SKIP_VERIFY is unset, TCPConnector(ssl=True)."""
+        """When MODEL_SSL_SKIP_VERIFY is unset, TCPConnector(ssl=True)."""
         import os
 
         from dataprep.genieai_dataprep_utils import _load_with_docling_remote
 
-        old = os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
+        old = os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
         try:
             with (
                 patch(
@@ -3187,18 +3104,18 @@ class TestLoadWithDoclingRemote:
                 await _load_with_docling_remote(temp_file)
         finally:
             if old is not None:
-                os.environ["OPEA_SSL_SKIP_VERIFY"] = old
+                os.environ["MODEL_SSL_SKIP_VERIFY"] = old
 
         mock_aiohttp_session.TCPConnector.assert_called_once_with(ssl=True)
 
     @pytest.mark.asyncio
     async def test_ssl_skip_verify_when_env_set(self, temp_file, mock_aiohttp_session):
-        """When OPEA_SSL_SKIP_VERIFY=1, TCPConnector(ssl=False)."""
+        """When MODEL_SSL_SKIP_VERIFY=1, TCPConnector(ssl=False)."""
         import os
 
         from dataprep.genieai_dataprep_utils import _load_with_docling_remote
 
-        os.environ["OPEA_SSL_SKIP_VERIFY"] = "1"
+        os.environ["MODEL_SSL_SKIP_VERIFY"] = "1"
         try:
             with (
                 patch(
@@ -3209,7 +3126,7 @@ class TestLoadWithDoclingRemote:
             ):
                 await _load_with_docling_remote(temp_file)
         finally:
-            os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
+            os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
 
         mock_aiohttp_session.TCPConnector.assert_called_once_with(ssl=False)
 
@@ -3221,7 +3138,7 @@ class TestLoadWithDoclingRemote:
         from dataprep.genieai_dataprep_utils import _load_with_docling_remote
 
         os.environ["VLLM_API_KEY"] = "test-key"
-        os.environ["OPEA_SSL_SKIP_VERIFY"] = "1"
+        os.environ["MODEL_SSL_SKIP_VERIFY"] = "1"
         try:
             with (
                 patch(
@@ -3233,7 +3150,7 @@ class TestLoadWithDoclingRemote:
                 await _load_with_docling_remote(temp_file)
         finally:
             os.environ.pop("VLLM_API_KEY", None)
-            os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
+            os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
 
         _, kwargs = mock_aiohttp_session.ClientSession.call_args
         assert kwargs["headers"] == {"Authorization": "Bearer test-key"}
@@ -3246,7 +3163,7 @@ class TestLoadWithDoclingRemote:
         from dataprep.genieai_dataprep_utils import _load_with_docling_remote
 
         old_key = os.environ.pop("VLLM_API_KEY", None)
-        os.environ["OPEA_SSL_SKIP_VERIFY"] = "1"
+        os.environ["MODEL_SSL_SKIP_VERIFY"] = "1"
         try:
             with (
                 patch(
@@ -3259,7 +3176,7 @@ class TestLoadWithDoclingRemote:
         finally:
             if old_key is not None:
                 os.environ["VLLM_API_KEY"] = old_key
-            os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
+            os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
 
         _, kwargs = mock_aiohttp_session.ClientSession.call_args
         assert kwargs["headers"] == {}
@@ -4601,7 +4518,6 @@ class TestContextualRetrieval:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["L"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=original),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(dp, "_apply_contextualization", new=AsyncMock(side_effect=fake_context)),
             patch.object(dp, "_apply_labels", new=AsyncMock(side_effect=fake_labels)),
             patch.object(dp, "_process_batch", new=AsyncMock(side_effect=fake_process_batch)),
@@ -4638,7 +4554,6 @@ class TestContextualRetrieval:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["L"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=original),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(dp, "_apply_labels", new=AsyncMock(side_effect=fake_labels)),
             patch.object(dp, "_process_batch", new=AsyncMock(side_effect=fake_process_batch)),
             patch.object(dp_module, "Document", _recordable_doc),
@@ -4807,7 +4722,6 @@ class TestContextualRetrieval:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["L"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=original),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(dp, "_apply_contextualization", new=AsyncMock(side_effect=fake_context)),
             patch.object(dp, "_apply_labels", new=AsyncMock(side_effect=fake_labels)),
             patch.object(dp, "_process_batch", new=AsyncMock(side_effect=fake_process_batch)),
@@ -5272,7 +5186,6 @@ class TestAclLabelPreserveE2E:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["Healthcare"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["chunk1"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             # Pass-through: contextualization returns chunks unchanged so the
             # labeling input is the raw chunk (CONTEXTUAL_LABEL_RAW default).
             patch.object(dp, "_apply_contextualization", new_callable=AsyncMock, return_value=(["chunk1"], [])),
@@ -5322,7 +5235,6 @@ class TestAclLabelPreserveE2E:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["L"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["c1", "c2"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp,
                 "_apply_labels",
@@ -5360,7 +5272,6 @@ class TestAclLabelPreserveE2E:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["L"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["c1"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp, "_apply_labels", new_callable=AsyncMock, return_value=([{"text": "c1", "labels": ["L"]}], [])
             ),
@@ -5402,7 +5313,6 @@ class TestAclLabelPreserveE2E:
             patch.object(dp, "_write_ingestion_log", new_callable=AsyncMock),
             patch.object(dp, "_fetch_all_labels", new_callable=AsyncMock, return_value=["L"]),
             patch.object(dp, "_load_and_chunk", new_callable=AsyncMock, return_value=["c1", "c2", "c3", "c4"]),
-            patch.object(dp, "_run_guardrail", new_callable=AsyncMock, return_value={"success": True}),
             patch.object(
                 dp,
                 "_apply_labels",

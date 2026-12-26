@@ -6,11 +6,10 @@ const { parseEnvTemplate } = require('./parse-env');
  *
  * Why this exists
  * ---------------
- * The three model-serving images (the reranker, the retriever, the
- * dataprep) are the only ones that carry a VARIANT: the slim build, the
- * one without the CUDA stack. The suffix rides on the version tag, so the
- * tag of those three images is composed — version + suffix — while every
- * other image's tag is the version alone.
+ * The dataprep model-serving image is the only remaining one that carries a
+ * VARIANT: the slim build, the one without the CUDA stack. The suffix rides
+ * on the version tag, so the tag of that image is composed — version +
+ * suffix — while every other image's tag is the version alone.
  *
  * Docker Compose resolves an `.env` reference against the values DEFINED
  * ABOVE it in the same file. A suffix composed INTO the `.env`'s own
@@ -26,23 +25,18 @@ const { parseEnvTemplate } = require('./parse-env');
  * per-service tag line for those three: a line there would SHADOW the
  * composition and restore the trap.
  *
- * A per-image pin for one of the three is a line the OPERATOR adds to
- * their `.env` (`GENIE_AI_RERANKER_IMAGE_TAG=v2.1.0`): it names the exact
- * tag and never receives the suffix.
+ * A per-image pin is a line the OPERATOR adds to their `.env`
+ * (`GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG=v2.1.0`): it names the exact tag and
+ * never receives the suffix.
  *
  * What is checked
  * ---------------
- *  * the compose image expression of each of the three: the per-service
- *    pin is the OUTER fallback and the suffix sits INSIDE it (a pin
- *    wins outright and takes no suffix);
- *  * the env template: no per-service image-tag line for those three.
+ *  * the compose image expression: the per-service pin is the OUTER fallback
+ *    and the suffix sits INSIDE it (a pin wins outright and takes no suffix);
+ *  * the env template: no per-service image-tag line for that image.
  */
 
-const MODEL_SERVING = [
-  { envName: 'GENIE_AI_RERANKER', repository: 'genie-ai-reranker' },
-  { envName: 'GENIE_AI_DATAPREP_ARANGO', repository: 'genie-ai-dataprep-arango' },
-  { envName: 'GENIE_AI_RETRIEVER_ARANGO', repository: 'genie-ai-retriever-arango' }
-];
+const MODEL_SERVING = [{ envName: 'GENIE_AI_DATAPREP_ARANGO', repository: 'genie-ai-dataprep-arango' }];
 
 const SUFFIX_VARIABLE = 'GENIE_AI_OPEA_IMAGE_TAG_SUFFIX';
 
@@ -142,15 +136,15 @@ function findShadowedVariant(composePath, envTemplatePath) {
       });
     }
 
-    // The env template must declare NO per-service tag for those three:
+    // The env template must declare NO per-service tag for that image:
     // such a line shadows the composition and the fat build comes back.
     if (assigned.has(pin)) {
       findings.push({
         where: `env (${pin})`,
         problem:
-          'the template declares a per-service image tag for a model-serving image — ' +
+          'the template declares a per-service image tag for the model-serving image — ' +
           'it shadows the version and the variant, so the fat build is pulled ' +
-          'silently. A pin for these three is a line the OPERATOR adds.'
+          'silently. A pin is a line the OPERATOR adds.'
       });
     }
   }

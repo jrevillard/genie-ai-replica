@@ -147,7 +147,7 @@ def test_endpoint_config_tls_and_bearer():
         {
             "TEI_EMBEDDING_ENDPOINT": "http://tei.test/embed",
             "TEI_RERANKING_ENDPOINT": "http://tei-reranker.test",
-            "OPEA_SSL_SKIP_VERIFY": "1",
+            "MODEL_SSL_SKIP_VERIFY": "1",
             "VLLM_API_KEY": "gw-key",
         }
     )

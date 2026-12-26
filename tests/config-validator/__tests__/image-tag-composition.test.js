@@ -15,7 +15,7 @@ const ENV_TEMPLATE = path.join(ROOT, 'env');
 // thing to do — got the FAT image, with no warning: the 4.9 GB image whose
 // disk pressure evicted a pod (issue #2000). The composition therefore
 // lives in docker-compose.yaml, and the env template declares no
-// per-service tag for those three (such a line would shadow it).
+// per-service tag for those (such a line would shadow it).
 
 describe('image tag composition gate: the repository', () => {
   test('the variant suffix is composed where an .env cannot shadow it', () => {
@@ -42,11 +42,9 @@ describe('image tag composition gate: the checks', () => {
     expect(imageExpression(images, 'genie-ai-other')).toBeNull();
   });
 
-  test('the three model-serving images are the ones the gate watches', () => {
-    expect(MODEL_SERVING.map((entry) => entry.repository)).toEqual([
-      'genie-ai-reranker',
-      'genie-ai-dataprep-arango',
-      'genie-ai-retriever-arango'
-    ]);
+  test('the model-serving image the gate watches is genie-ai-dataprep-arango', () => {
+    // #3142 retired the compose reranker and retriever-arango services; only
+    // the dataprep image remains an OPEA model-serving image in compose.
+    expect(MODEL_SERVING.map((entry) => entry.repository)).toEqual(['genie-ai-dataprep-arango']);
   });
 });

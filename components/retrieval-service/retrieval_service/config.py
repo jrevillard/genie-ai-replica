@@ -243,7 +243,7 @@ class ModelEndpointConfig:
     serves (the recorded value ends in ``/embed``). ``TEI_RERANKING_ENDPOINT``
     is the reranker's TEI base URL — the ``/rerank`` call appends the path.
     ``tls_verify`` reads the venue's own TLS convention
-    (``OPEA_SSL_SKIP_VERIFY=1`` — the knob every other client of the
+    (``MODEL_SSL_SKIP_VERIFY=1`` — the knob every other client of the
     self-signed GPU gateway honors); the verifying default stays the default.
     """
 
@@ -258,7 +258,7 @@ class ModelEndpointConfig:
         return cls(
             tei_embedding_endpoint=str(source.get("TEI_EMBEDDING_ENDPOINT", "")),
             tei_reranking_endpoint=str(source.get("TEI_RERANKING_ENDPOINT", "")),
-            tls_verify=str(source.get("OPEA_SSL_SKIP_VERIFY", "")) != "1",
+            tls_verify=str(source.get("MODEL_SSL_SKIP_VERIFY", "")) != "1",
             # The TEI gateway's bearer, when the venue auths it (the GPU
             # gateway route answers 401 without it; an internal TEI serving
             # no auth carries no credential and the header stays off).

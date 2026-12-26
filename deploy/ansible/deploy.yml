@@ -32,14 +32,13 @@
 # spelling — `| string | trim` before every comparison — and this play
 # refuses a value that spelling cannot interpret BEFORE any gate runs.
 # An operator who writes the value UNQUOTED in group_vars
-# (agent_enabled: 1) hands the gate an INTEGER, and Jinja does not
+# (okf_enabled: 1) hands the gate an INTEGER, and Jinja does not
 # coerce an int to a string for equality (`1 == '1'` is False): a bare
 # comparison against the string literal then takes the wrong branch
-# SILENTLY — the agent profile is dropped (the deployment runs green and
-# serves no agent tier), the observability profile is dropped with it,
-# the opea/legacy-query profiles come ON when they should be off, and
-# the agent's unservable-search-mode refusal never fires. A value no
-# gate can read must stop the deployment, not park a tier in silence.
+# SILENTLY — the observability profile is dropped, the opea profile comes ON
+# when it should be off, or an unservable-search-mode refusal never fires. A
+# value no gate can read must stop the deployment, not park a tier in
+# silence.
 - name: GENIE.AI - Validate the deployment profile flags
   hosts: all
   gather_facts: false
@@ -55,9 +54,6 @@
     # A count (gated `!= '0'`): a non-negative integer — the replica
     # count the compose side reads.
     profile_flag_domains:
-      agent_enabled:
-        pattern: '^(0|1)$'
-        accepted: '0 (off) or 1 (on)'
       agent_web_search_enabled:
         pattern: '^(0|1)$'
         accepted: '0 (off) or 1 (on)'
@@ -68,9 +64,6 @@
         pattern: '^(0|1)$'
         accepted: '0 (off) or 1 (on)'
       deploy_opea:
-        pattern: '^[0-9]+$'
-        accepted: 'a non-negative integer (0 = not deployed)'
-      deploy_legacy_query:
         pattern: '^[0-9]+$'
         accepted: 'a non-negative integer (0 = not deployed)'
       certbot_replicas:
@@ -377,11 +370,11 @@
         # otel-collector is always-on — config bind-mount ships in every deploy; grafana dashboards stay gated.
         _deploy_files_obs: [{'src': 'configs/otel/otel-collector-config.yaml', 'dest': '{{ deploy_dir }}/configs/otel/otel-collector-config.yaml'}]
         _deploy_files_certbot: "{{ [{'src': 'api-gateway-solution/certbot/entrypoint.sh', 'dest': deploy_dir + '/api-gateway-solution/certbot/entrypoint.sh', 'mode': '0755'}] if (certbot_replicas | default('0') | string | trim) != '0' else [] }}"
-        # The tool catalog — the agent's deployment file. Seeded only when
-        # the agent service is enabled: the bind mount's source has to
-        # exist on the node (swarmkit silently creates a missing bind
-        # source ROOT-owned, and the service then reads a directory).
-        _deploy_files_agent: "{{ [{'src': 'configs/agent/tool-catalog.json', 'dest': deploy_dir + '/configs/agent/tool-catalog.json'}] if (agent_enabled | default('0') | string | trim) == '1' else [] }}"
+        # The tool catalog — the agent's deployment file. The agent stack is
+        # always on: the bind mount's source has to exist on the node
+        # (swarmkit silently creates a missing bind source ROOT-owned, and
+        # the service then reads a directory).
+        _deploy_files_agent: [{'src': 'configs/agent/tool-catalog.json', 'dest': '{{ deploy_dir }}/configs/agent/tool-catalog.json'}]
         # The searxng settings — the agent's web-search deployment file. The
         # JSON API rides THIS file; seeded only when web search is enabled
         # (the bind mount's source has to exist on the node — swarmkit
@@ -760,12 +753,10 @@
           - kc_dataprep_client_secret is defined and kc_dataprep_client_secret | length > 0
           - kc_mobile_client_id is defined and kc_mobile_client_id | length > 0
           - kc_mobile_redirect_scheme is defined and kc_mobile_redirect_scheme | length > 0
-          # The agent's own store credential (ADR-017 D2): required only when
-          # the agent runs - its absence is a crash-looping one-shot and, until
-          # the store is provisioned, corpus reads that come back empty (the
-          # agent's own store demand stays dark unless the deployment declares
-          # AGENT_MEMORY_ENABLED=1) - not a boot failure of the whole stack.
-          - (agent_enabled | default('0') | string | trim) != '1' or (agent_arango_password | default('') | length > 0)
+          # The agent's own store credential (ADR-017 D2): the agent stack is
+          # always on, so its absence is a crash-looping one-shot and, until
+          # the store is provisioned, corpus reads that come back empty.
+          - agent_arango_password is defined and agent_arango_password | length > 0
         fail_msg: >-
           Missing required vault variable(s).
           Edit the vault file for your environment (group_vars/&lt;env&gt;.vault) and set all secrets:
@@ -774,7 +765,7 @@
           kong_db_password, keycloak_admin_password, genie_admin_password, genie_admin_email,
           keycloak_db_password, keycloak_client_secret, keycloak_proxy_client_secret,
           kc_dataprep_client_secret, kc_mobile_client_id, kc_mobile_redirect_scheme,
-          agent_arango_password (when agent_enabled=1).
+          agent_arango_password.
         quiet: true
 
     - name: Initialize shared facts (registry URL, image tag)
@@ -822,9 +813,7 @@
       # adapter, which uppercases the filter strategy before comparing it.
       # default(..., true) fires on an EMPTY value too — the shipped
       # compose row `${VAR:-default}` resolves it the same way, and an
-      # empty knob is not a refusal the deployment should stop for. The
-      # whole task is agent-only (when:), the way the completion check
-      # below is: with the tier off there is nothing to refuse.
+      # empty knob is not a refusal the deployment should stop for.
       ansible.builtin.assert:
         that:
           - retriever_arango_search_mode | default('vector', true) == 'vector'
@@ -832,19 +821,15 @@
           - retriever_arango_distance_strategy | default('COSINE', true) | trim | upper in ['COSINE', 'EUCLIDEAN_DISTANCE']
           - retriever_arango_filter_strategy | default('OR', true) | trim | upper in ['AND', 'OR']
         fail_msg: >-
-          The agent tier is enabled (agent_enabled=1) with a retrieval knob the
-          agent lane cannot serve. The agent's recorded retrieval surface serves
-          vector / chunk / COSINE / AND|OR only, and its adapter refuses every
-          other value at load: the agent-service boots and every agentic run is
-          refused with a 503 naming the knob. The knobs are
-          RETRIEVER_ARANGO_SEARCH_MODE, RETRIEVER_ARANGO_SEARCH_START,
+          The agent lane cannot serve a retrieval knob value. The agent's
+          retrieval surface serves vector / chunk / COSINE / AND|OR only, and
+          its adapter refuses every other value at load: the agent-service boots
+          and every agentic run is refused with a 503 naming the knob. The knobs
+          are RETRIEVER_ARANGO_SEARCH_MODE, RETRIEVER_ARANGO_SEARCH_START,
           RETRIEVER_ARANGO_DISTANCE_STRATEGY and RETRIEVER_ARANGO_FILTER_STRATEGY
           (the failing one is named in the condition above). Set the knob to the
-          value above — the search-mode row is the legacy lane's own, and the
-          agent lane already runs hybrid retrieval by default while
-          RETRIEVER_HYBRID_RETRIEVAL_ENABLED is on — or switch the agent tier off.
+          value above.
         quiet: true
-      when: (agent_enabled | default('0') | string | trim) == '1'
 
     - name: Refuse an agent runtime id the deployment does not name (#2507)
       # The chart refuses an empty runtime at render (agent.runtime.id); this
@@ -855,8 +840,7 @@
       # the deploy itself runs green. The VALUE is the deployment's own
       # choice (the image it pulls names the runtime it serves: the base
       # image's reference loop, or a variant's harness), so only the EMPTY
-      # value is refused here. The whole task is agent-only (when:): with the
-      # tier off there is nothing to refuse.
+      # value is refused here.
       ansible.builtin.assert:
         that:
           # default(..., true) — the boolean fires on an EMPTY/null value too:
@@ -865,16 +849,14 @@
           # carries the same second argument for the same reason).
           - (agent_runtime_id | default('', true) | string | trim) | length > 0
         fail_msg: >-
-          The agent tier is enabled (agent_enabled=1) but agent_runtime_id is
-          empty. The deployment must name the runtime it serves: the service
-          resolves the runtime at startup, so an unset value leaves its
-          readiness answer a 503 naming the refusal and every agentic run
-          refused, while the deploy itself runs green. Set agent_runtime_id
-          in group_vars/<env>/vars.yml — the value must match the IMAGE the
-          deployment pulls (custom-minimal-loop / pydantic-ai /
-          deep-agents) — or switch the agent tier off.
+          agent_runtime_id is empty. The deployment must name the runtime it
+          serves: the service resolves the runtime at startup, so an unset
+          value leaves its readiness answer a 503 naming the refusal and every
+          agentic run refused, while the deploy itself runs green. Set
+          agent_runtime_id in group_vars/<env>/vars.yml — the value must match
+          the IMAGE the deployment pulls (custom-minimal-loop / pydantic-ai /
+          deep-agents).
         quiet: true
-      when: (agent_enabled | default('0') | string | trim) == '1'
 
     - name: Generate .env file from template
       ansible.builtin.template:
@@ -885,22 +867,15 @@
 
     - name: Build docker compose profiles list
       ansible.builtin.set_fact:
-        # The AGENT and OKF profiles (#2437, #2465): `docker compose
-        # config` DROPS a profile-gated service unless the profile is
-        # active, so without the flag the whole agent tier
-        # (agent-service, its run-store one-shot, searxng, pii-service,
-        # mock-scheduler) or OKF tier (okf-server, ragas-service) never
-        # reaches the resolved compose file the stack deploys — the
-        # deployment runs green and serves no such tier at all. Gated on
-        # the deployment's own `agent_enabled` / `okf_enabled` (default
-        # "0"), like every profile above: a deployment that never opts
-        # in keeps today's service list.
+        # The optional profiles (#2437, #2465): `docker compose config`
+        # DROPS a profile-gated service unless the profile is active, so
+        # without the flag the OKF tier (okf-server, ragas-service) never
+        # reaches the resolved compose file the stack deploys. The core agent
+        # stack is always-on and needs no profile.
         _compose_profiles: >-
           {% if (deploy_opea | default('1') | string | trim) != '0' %}--profile opea {% endif %}
-          {% if (deploy_legacy_query | default('0') | string | trim) != '0' %}--profile legacy-query {% endif %}
           {% if (certbot_replicas | default('0') | string | trim) != '0' %}--profile letsencrypt {% endif %}
           {% if (enable_observability | default('0') | string | trim) == '1' %}--profile observability {% endif %}
-          {% if (agent_enabled | default('0') | string | trim) == '1' %}--profile agent {% endif %}
           {% if (okf_enabled | default('0') | string | trim) == '1' %}--profile okf {% endif %}
 
     - name: Validate compose configuration
@@ -1107,7 +1082,6 @@
       until: agent_run_store_tasks.stdout | default('') is search('Complete')
       retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
       delay: 30
-      when: (agent_enabled | default('0') | string | trim) == '1'
 
     - name: Verify the per-service-users one-shot completed successfully (#2457)
       # Same shape as the agent run-store check above: the replica gate

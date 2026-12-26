@@ -145,7 +145,6 @@ function ragasSuiteService() {
       fetchClient: fetchClient(),
       logger,
       withSpan,
-      createHash: nodeCrypto.createHash,
       nodeCrypto,
       frontmatterService: frontmatterService(),
       modelCache: vllmModelCacheSvc(),

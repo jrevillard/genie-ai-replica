@@ -461,7 +461,7 @@ async function withServer() {
   programQuery(mockDb);
   dbService.getConnection.mockResolvedValue(mockDb);
   dbService.getDb.mockResolvedValue(mockDb);
-  const fresh = require('../services/crawl-conversion-service');
+  const fresh = require('../src/host/composition').crawlConversionService;
   return { fresh, mockDb };
 }
 
@@ -650,9 +650,11 @@ describe('the read-path self-heal (#2554)', () => {
     // turn a GET into a 500 — the repository is already fetched, and the
     // strand is closed by the next read or by the sweep either way.
     jest.resetModules();
-    jest.doMock('../services/crawl-conversion-service', () => ({
-      healStrandedConversions: jest.fn(async () => {
-        throw new Error('the heal blew up');
+    jest.doMock('../src/domain/crawl-conversion/service', () => ({
+      createCrawlConversionService: () => ({
+        healStrandedConversions: jest.fn(async () => {
+          throw new Error('the heal blew up');
+        })
       })
     }));
     try {
@@ -662,7 +664,7 @@ describe('the read-path self-heal (#2554)', () => {
       programQuery(mockDb);
       dbService.getConnection.mockResolvedValue(mockDb);
       dbService.getDb.mockResolvedValue(mockDb);
-      const repoService = require('../services/repository-service');
+      const repoService = require('../src/host/composition').repoService;
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
 
       const repo = await repoService.getById('r1', { lean: true });
@@ -670,7 +672,7 @@ describe('the read-path self-heal (#2554)', () => {
       expect(repo.repo_id).toBe('r1');
       expect(repo.conversion.status).toBe('queued'); // untouched
     } finally {
-      jest.dontMock('../services/crawl-conversion-service');
+      jest.dontMock('../src/domain/crawl-conversion/service');
     }
   });
 
@@ -678,7 +680,7 @@ describe('the read-path self-heal (#2554)', () => {
     // The read path is the one the Studio's Building card polls.
     const { mockDb } = await withServer();
     seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
-    const repoService = require('../services/repository-service');
+    const repoService = require('../src/host/composition').repoService;
 
     const repo = await repoService.getById('r1', { lean: true });
 

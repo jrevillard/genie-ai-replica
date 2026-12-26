@@ -1,8 +1,8 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // The agentic answer-translation leg is wired, its
-// REQUIRED knobs are present, and the OPEA translation image stays out of
-// the agentic path. These gates are STATIC repository checks - they
+// REQUIRED knobs are present, and no OPEA translation service remains in
+// the deployment (#3142). These gates are STATIC repository checks - they
 // inspect the sources, they never start the stack.
 
 'use strict';
@@ -11,7 +11,6 @@ const fs = require('fs');
 const path = require('path');
 const {
   parseComposeServiceContracts,
-  parseComposeImages,
   parseComposeServiceBlock,
   composeAgentRow
 } = require('../validators/parse-compose');
@@ -99,17 +98,12 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     }
   });
 
-  test('the OPEA translation image stays profile-gated on the legacy-query profile', () => {
-    const translation = contracts.find((entry) => entry.service === 'translation');
-    expect(translation).toBeDefined();
-    expect(translation.profiles).toEqual(['legacy-query']);
-  });
-
-  test('the OPEA translation service is the opea/translation image', () => {
-    const images = parseComposeImages(COMPOSE_PATH);
-    const translation = images.find((entry) => entry.service === 'translation');
-    expect(translation).toBeDefined();
-    expect(translation.image).toMatch(/^opea\/translation:/);
+  test('the OPEA translation service and legacy-query profile are gone', () => {
+    // #3142 retired the compose legacy-query family; no service carries the
+    // profile and no translation service exists.
+    expect(composeText).not.toMatch(/^\s+translation:/m);
+    expect(composeText).not.toMatch(/legacy-query/);
+    expect(contracts.find((entry) => entry.service === 'translation')).toBeUndefined();
   });
 
   test('the backend block never references the OPEA translation service', () => {

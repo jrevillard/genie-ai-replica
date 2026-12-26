@@ -35,7 +35,7 @@ cannot establish its identity leaves a JSON failure record and exits 1
 
 Environment: the probe's model knobs (``VLLM_LLM_ENDPOINT`` or
 ``VLLM_ENDPOINT``, ``VLLM_LLM_MODEL_ID``, ``VLLM_API_KEY``,
-``OPEA_SSL_SKIP_VERIFY`` — the reads ``agent.config`` already makes)
+``MODEL_SSL_SKIP_VERIFY`` — the reads ``agent.config`` already makes)
 plus ``AGENT_VERIFICATION_VENUE`` (the venue label, the V06 harness's
 knob) plus the web source's trio (``AGENT_WEB_SEARCH_ENABLED=1``,
 ``PII_SERVICE_URL``, ``AGENT_SEARXNG_URL``). The pii URL is also read by

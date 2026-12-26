@@ -4,20 +4,10 @@ const { parsePositiveInt } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
 const { NotFoundError, ValidationError } = require('../../domain/errors');
 const { pickUserText } = require('../../domain/chat/pick-user-text');
-const { pickLanguage } = require('../../domain/chat/pick-language');
-const { resolveCarrierLimit, CARRIER_MAX_GRAPHS_DEFAULT } = require('../../domain/chat/carrier-limit');
-const { isAgentPathEnabled, agentRunUrl } = require('../../../services/agent-routing');
 const { runAgentJsonTurn } = require('../../../services/agent-json-result');
 const { clientFacingMetadata, RELAY_OUTCOMES } = require('../../../services/agent-run-contract');
-const api = require('@opentelemetry/api');
-
-// The carrier cap's one-shot pin log (#2081 F5a): logged ONCE per process when
-// the deployment pins a non-default limit. A per-query INFO would be
-// steady-state noise that trains operators to ignore the carrier signals.
-let carrierPinLogged = false;
 const retrievalConfigClient = require('./retrieval-config-client');
 const { PORT_MEMBERS: CONVERSATION_STORE_MEMBERS } = require('../../ports/conversation-store');
-const { PORT_MEMBERS: LLM_CHAT_MEMBERS } = require('../../ports/llm-chat');
 const { PORT_MEMBERS: QUERY_DISCOVERY_MEMBERS } = require('../../ports/query-discovery');
 const { PORT_MEMBERS: QUERY_EDGES_MEMBERS } = require('../../ports/query-edges');
 const { PORT_MEMBERS: QUERY_STORE_MEMBERS } = require('../../ports/query-store');
@@ -145,43 +135,9 @@ function agentPauseError(statusCode, code, message) {
   return error;
 }
 
-// The OPEA upstream is deployment configuration. Compose and the Helm chart
-// both set OPEA_HOST; the fallback is the Compose service name so an unset
-// variable points at the documented topology rather than a hostname that
-// only ever resolved on one developer's machine.
-const DEFAULT_OPEA_HOST = 'chatqna-xeon-backend-server';
-const DEFAULT_OPEA_PORT = '8888';
-
-function opeaChatQnaUrl() {
-  return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
-}
-
-// The agentic branch's flag and target come from the shared routing module —
-// the ONLY place in the component that reads AGENT_ENABLED (its own suite
-// pins the single-read invariant). This adapter is the decision shape both
-// entries consume: a deployment that flips the flag cannot end up with one
-// path agentic and the other legacy. The agentic target is the agent
-// service — it can never be the chatqna/OPEA URL, a guarantee a test
-// carries behaviorally (no grep can see the BFF runtime call graph).
-function resolveQueryRoute() {
-  if (isAgentPathEnabled()) {
-    return { agentic: true, url: agentRunUrl() };
-  }
-  return { agentic: false, url: opeaChatQnaUrl() };
-}
-
-// The refusal attached to this adapter (503 AGENTIC_PATH_NOT_SERVED
-// while the JSON agentic path "did not exist yet") is gone: the agentic
-// serving path exists — createQuery's agentic branch below consumes the flag
-// decision before the legacy leg, so an activated flag is served, never
-// refused. (The streaming entry's agentic branch is served by the frame
-// writer in the route handler; the entry itself stays branch-neutral.)
 class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
-    // The llm-chat port's connector is injected by the composition root
-    // (main.js) via setLlmChat.
-    this.llmChat = null;
     this.db = null;
     this.scopeCatalog = null;
     this.queryDiscovery = null;
@@ -193,15 +149,6 @@ class QueryService {
     this.chatHistoryService = null; // Will be set via dependency injection
     this.initialized = false;
     logger.info('QueryService constructor called');
-  }
-
-  /**
-   * Inject the llm-chat connector (the composition root does this).
-   * @param {Object} connector - the opea llm-chat adapter
-   */
-  setLlmChat(connector) {
-    assertPort(connector, 'llm-chat', LLM_CHAT_MEMBERS);
-    this.llmChat = connector;
   }
 
   /**
@@ -369,9 +316,6 @@ class QueryService {
       if (missing.length > 0) {
         throw new Error(`QueryService: connectors were not injected: ${missing.join(', ')}`);
       }
-      if (!this.llmChat) {
-        throw new Error('QueryService: llm-chat connector was not injected');
-      }
 
       // The sticky lookup's compound index (#2434) is created by the
       // migrate tier (scripts/provision/ddl/backend.js), never here: a
@@ -413,259 +357,16 @@ class QueryService {
   }
 
   /**
-   * Ask the configured llm-chat connector for an answer.
-   * @param {string} url - The OPEA endpoint URL
-   * @param {Object} payload - The request payload
-   * @param {Object|null} headers - Caller identity and trace headers to forward
-   * @returns {Promise<Object>} The connector result { response, metadata, responseTime }
-   */
-  runOPEAWorker(url, payload, headers = null) {
-    // The llm-chat port's connector (worker thread mechanics live in
-    // src/adapters/opea/llm-chat.js, injected in the constructor).
-    return this.llmChat.chat({ url, payload, headers });
-  }
-
-  /**
-   * Generates a mock OPEA response for testing purposes.
-   * @param {Object} queryData - The incoming query data.
-   * @returns {Object} A mock response object { response, metadata }.
-   */
-  getMockOpeaResponse(queryData) {
-    logger.info('[DEBUG] Generating mock OPEA response for test mode.');
-    const { categoryLabel, serviceLabels } = queryData.context;
-    const lastMessage = queryData.messages[queryData.messages.length - 1].content.toLowerCase();
-
-    let response = `This is a general mock response. You asked about "${lastMessage}" within the context of "${categoryLabel}".`;
-    const metadata = {
-      source_documents: [],
-      confidence_score: Math.random() * (0.98 - 0.85) + 0.85
-    };
-
-    // Main theme response based on categoryLabel
-    switch (categoryLabel) {
-      case 'Identity & Civil Registration':
-        response = `This is a mock response regarding **Identity & Civil Registration**. This category covers services like applying for National IDs, passports, and birth certificates. What specific service do you need help with?`;
-        break;
-      case 'Taxes & Revenue':
-        response = `This is a mock response for **Taxes & Revenue**. You can get assistance with filing returns, paying taxes, or getting a tax compliance certificate. Please specify what you need.`;
-        break;
-      case 'Business & Trade':
-        response = `This is a mock response for **Business & Trade**. We can help with business registration, permits, and licenses. How can I assist you today?`;
-        break;
-      case 'Healthcare & Social Services':
-        response = `This is a mock response for **Healthcare & Social Services**. This includes finding hospitals, information on national health insurance, and other social programs.`;
-        break;
-      case 'Education & Learning':
-        response = `This is a mock response for **Education & Learning**. You can find information on public schools, higher education loans, and curriculum details here.`;
-        break;
-      case 'Transportation & Mobility':
-        response = `This is a mock response for **Transport & Licenses**. This covers driver's licenses, vehicle registration, and public transport information.`;
-        break;
-      case 'Housing & Urban Development':
-        response = `This is a mock response for **Housing & Urban Development**. Information about affordable housing programs, land rates, and building permits can be found here.`;
-        break;
-      case 'Employment & Labor Services':
-        response = `This is a mock response for **Employment & Labor Services**. We can provide information on job searching, labor laws, and workplace safety.`;
-        break;
-      case 'General':
-        response = `This is a general mock response as no specific category was selected. I can answer questions about a wide range of government services. What would you like to know?`;
-        break;
-    }
-
-    // Add documents based on serviceLabels
-    if (serviceLabels && serviceLabels.length > 0) {
-      serviceLabels.forEach((label) => {
-        if (label.toLowerCase().includes('id')) {
-          metadata.source_documents.push({
-            document_id: `doc_id_${Math.floor(Math.random() * 1000)}`,
-            url: 'http://example.com/docs/id_application_form.pdf',
-            text: 'Official form for National ID card application.',
-            categoryLabel: categoryLabel || 'Identity & Civil Registration',
-            serviceLabels: [label],
-            score: 0.95
-          });
-        }
-        if (label.toLowerCase().includes('birth registration')) {
-          metadata.source_documents.push({
-            document_id: `doc_birth_${Math.floor(Math.random() * 1000)}`,
-            url: 'http://example.com/docs/birth_registration_guide',
-            text: 'A step-by-step guide on registering a birth.',
-            categoryLabel: categoryLabel || 'Identity & Civil Registration',
-            serviceLabels: [label],
-            score: 0.98
-          });
-        }
-        if (label.toLowerCase().includes('passport')) {
-          metadata.source_documents.push({
-            document_id: `doc_passport_${Math.floor(Math.random() * 1000)}`,
-            url: 'http://example.com/docs/passport_application',
-            text: 'Link to the national portal for passport applications.',
-            categoryLabel: categoryLabel || 'Identity & Civil Registration',
-            serviceLabels: [label],
-            score: 0.93
-          });
-        }
-        if (label.toLowerCase().includes('tax')) {
-          metadata.source_documents.push({
-            document_id: `doc_tax_${Math.floor(Math.random() * 1000)}`,
-            url: 'http://example.com/docs/tax_payment_options',
-            text: 'Information on various methods to pay your taxes.',
-            categoryLabel: categoryLabel || 'Taxes & Revenue',
-            serviceLabels: [label],
-            score: 0.91
-          });
-        }
-        if (label.toLowerCase().includes('business')) {
-          metadata.source_documents.push({
-            document_id: `doc_biz_${Math.floor(Math.random() * 1000)}`,
-            url: 'http://example.com/docs/business_registration_requirements',
-            text: 'Checklist of requirements for starting a new business.',
-            categoryLabel: categoryLabel || 'Business & Trade',
-            serviceLabels: [label],
-            score: 0.96
-          });
-        }
-      });
-    }
-
-    // If no specific documents were added but we have labels, add a generic one.
-    if (metadata.source_documents.length === 0 && serviceLabels && serviceLabels.length > 0) {
-      metadata.source_documents.push({
-        document_id: `doc_generic_${Math.floor(Math.random() * 1000)}`,
-        url: 'http://example.com/docs/general_info',
-        text: `General information document related to your query about ${serviceLabels.join(', ')}.`,
-        categoryLabel: categoryLabel || 'General',
-        serviceLabels: serviceLabels,
-        score: 0.85
-      });
-    }
-
-    return { response, metadata };
-  }
-
-  /**
-   * Parse a raw SSE line from ChatQnA's align_generator output.
-   * ChatQnA outputs Python repr() of bytes: data: b'text'\n\n
-   * @param {string} line - Raw SSE data line (without "data: " prefix)
-   * @returns {Object} Parsed event: { type: 'chunk'|'done'|'error', content?|raw? } or,
-   *   for chatqna metadata events, { type: 'metadata', ...known fields } plus every
-   *   other key chatqna sent (the known-field set is normalized/defaulted; unknown
-   *   diagnostic fields pass through unchanged)
-   */
-  parseChatQnASSELine(line) {
-    const trimmed = line.trim();
-    if (trimmed === '[DONE]') {
-      return { type: 'done' };
-    }
-    // chatqna metadata event: a raw JSON object (NOT a Python-repr token chunk).
-    // Carries the reranker-grounded source documents, confidence, and is_grounded flag.
-    if (trimmed.startsWith('{')) {
-      try {
-        const obj = JSON.parse(trimmed);
-        if (obj && obj.type === 'metadata') {
-          const parsed = {
-            type: 'metadata',
-            source_documents: obj.source_documents ?? [],
-            confidence_score: obj.confidence_score ?? 0,
-            // Raw retrieval confidence (rank-weighted) and LLM self-grade, for
-            // admin/eval (QueryInspector). confidence_score above is the
-            // citizen-facing value (LLM self-grade when enabled, else retrieval).
-            retrieval_confidence_score: obj.retrieval_confidence_score ?? null,
-            // Why the answer is missing, when it is: chatqna abstains with a
-            // machine-readable reason (e.g. "reranker_input_too_long"), and the
-            // generic is_grounded=false alone cannot tell an ingestion-side
-            // abstention from an ordinary low-confidence one.
-            abstained: obj.abstained ?? false,
-            abstention_reason: obj.abstention_reason ?? null,
-            // The labels the retrieval filtered on (chatqna computes them with
-            // the pipeline's own rule). The Query Inspector names the scope
-            // behind an abstention from them; dropping them here would leave
-            // every streamed query without a scope. Absent means the pipeline
-            // never reported a scope — null, so the Inspector's dash says "not
-            // recorded", not "Unfiltered" (an empty list is a reported empty
-            // scope and means exactly that).
-            filter_labels: Array.isArray(obj.filter_labels) ? obj.filter_labels : null,
-            is_grounded: obj.is_grounded ?? false
-          };
-          // Passthrough of chatqna's own metadata keys: a diagnostic field not
-          // on the known list above must reach the streamed path too — the
-          // JSON path forwards metadata verbatim, and a field-by-field rebuild
-          // here made the two paths disagree (retrieval_confidence_score,
-          // self_confidence and query_translation_status were each lost this
-          // way until a backend edit). Known fields are already on `parsed`
-          // with their defaults/normalization; this copies only the rest.
-          //
-          // The copy is by PRESENCE, not by value: a key chatqna sent keeps
-          // its value verbatim (explicit null included), a key it omitted
-          // stays absent. self_confidence relies on that distinction — chatqna
-          // emits it only when LLM_SELF_CONFIDENCE_ENABLED and an explicit
-          // null when the sentinel was omitted or malformed; the inspector
-          // renders its block on hasOwnProperty and its "no sentinel" state on
-          // a null value, so defaulting "feature off" to null would make the
-          // two indistinguishable. query_translation_status (what the history
-          // translator fed the embedder — "translated", "passthrough_english",
-          // "passthrough_unknown_language", "fallback_timeout" or
-          // "fallback_error", the response-side counterpart of the
-          // rag.translation.query_status span attribute) relies on it too: an
-          // older chatqna without the key stays mock/test-friendly.
-          //
-          // `__proto__` is excluded: JSON.parse yields it as an own property,
-          // but ordinary assignment routes through the inherited setter and
-          // would replace `parsed`'s prototype instead of copying the value.
-          for (const [key, value] of Object.entries(obj)) {
-            if (key === '__proto__') continue;
-            if (!Object.prototype.hasOwnProperty.call(parsed, key)) {
-              parsed[key] = value;
-            }
-          }
-          return parsed;
-        }
-      } catch {
-        // Not valid JSON — fall through to token-chunk handling.
-      }
-    }
-    // Match Python repr: b'...' or b"..."
-    const match = trimmed.match(/^b(['"])(.*)\1$/s);
-    if (match) {
-      const quote = match[1];
-      let content = match[2];
-      // Decode Python repr escape sequences.
-      // Order matters: \\ must be handled before \x to avoid consuming escaped backslashes.
-      // Use placeholder for \\ so \x doesn't match the second backslash in \\xHH.
-      const BS = '\x00BS\x00';
-      content = content
-        .replace(/\\\\/g, BS)
-        .replace(/(?:\\x([0-9a-fA-F]{2}))+/g, (m) => {
-          const hex = m.replace(/\\x/g, '');
-          return Buffer.from(hex, 'hex').toString('utf8');
-        })
-        .replace(/\\n/g, '\n')
-        .replace(/\\t/g, '\t')
-        .replace(/\\r/g, '\r')
-        .replace(quote === "'" ? /\\'/g : /\\"/g, quote === '"' ? '"' : "'")
-        .replace(new RegExp(BS, 'g'), '\\')
-        // eslint-disable-next-line no-control-regex -- intentional: strip control chars from LLM output
-        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
-      return { type: 'chunk', content };
-    }
-    return { type: 'error', raw: trimmed };
-  }
-
-  /**
-   * Initialize a streaming query — validate, save to DB, build OPEA payload.
-   * Returns early without calling ChatQnA (caller handles the stream).
+   * Initialize a streaming query — validate and save to DB.
+   * Returns early without calling the agent service (the caller runs the turn).
    * @param {Object} queryData - Query data from the request
-   * @param {Object} authHeaders - Auth headers to forward to OPEA
-   * @param {Object} [opts] - `{ skipFanoutCarrier, resumedFrom }`: the agentic
-   *   entry passes skipFanoutCarrier true — the frame writer resolves the SAME
-   *   posture once for its CallerContext assembly, so the carrier attach (a
-   *   second upstream read of a posture it would not use) is skipped there.
-   *   The legacy entry keeps the attach. `resumedFrom` is the origin
-   *   `queries` doc key of a resumed segment (ADR-017 D16) — passed by the
-   *   decision endpoint only, never read from the request body.
-   * @returns {Promise<Object>} { queryId, opeaUrl, opeaPayload, authHeaders, queryData }
+   * @param {Object} authHeaders - Auth headers to forward to the agent service
+   * @param {Object} [opts] - `{ resumedFrom }`: the origin `queries` doc key of a
+   *   resumed segment (ADR-017 D16) — passed by the decision endpoint only,
+   *   never read from the request body.
+   * @returns {Promise<Object>} { queryId, authHeaders, queryData }
    */
-  async initStreamQuery(queryData, authHeaders, { skipFanoutCarrier = false, resumedFrom } = {}) {
+  async initStreamQuery(queryData, authHeaders, { resumedFrom } = {}) {
     logger.info('QueryService.init_stream_query_start');
 
     // Validation (reuse same logic as createQuery)
@@ -742,71 +443,32 @@ class QueryService {
     const queryId = query._key;
     logger.info('QueryService.stream_query_created', { queryId });
 
-    // Build OPEA payload with stream: true. The URL is the legacy chatqna
-    // target: the streaming entry's agentic branch is served by the frame
-    // writer in the route handler and never consumes it, while the legacy
-    // branch relays through it unchanged.
-    const opeaUrl = opeaChatQnaUrl();
-    let opeaPayload;
-    if (backendMode === 'single-message') {
-      opeaPayload = { messages: queryText, stream: true };
-    } else {
-      opeaPayload = {
-        messages: queryData.messages,
-        context: {
-          categoryLabel: queryData.context.categoryLabel,
-          // The legacy PLURAL spelling rides along when the caller used
-          // it: the chatqna contract accepts both, and a scope the
-          // request declared must never die at this boundary.
-          categoryLabels: queryData.context.categoryLabels,
-          serviceLabels: queryData.context.serviceLabels,
-          language: pickLanguage(queryData.context, logger)
-        },
-        stream: true
-      };
-    }
-
-    // Resolve the OKF retrieval posture + the caller's authorized
-    // graph set and attach the fan-out carrier to the payload context.
-    // Fail-closed: any resolver problem (except a 401, which propagates — the
-    // request itself is invalid) degrades to the legacy carrier, i.e. the
-    // payload stays byte-identical to pre-1.1. The agentic entry skips it:
-    // the frame writer resolves the same posture once.
-    if (!skipFanoutCarrier) {
-      await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData);
-    }
-
-    return { queryId, opeaUrl, opeaPayload, authHeaders, queryData };
+    return { queryId, authHeaders, queryData };
   }
 
   /**
    * Resolve the fan-out posture: the
    * deployment's retrieval mode, the server's `engaged` flag, and (when
    * engaged) the caller's authorized OKF graph set plus the session's sticky
-   * set. ONE home for the resolution, consumed by BOTH consumers that need
-   * it: `_attachFanoutCarrier` (the chatqna payload) and the agent
-   * `CallerContext` assembly — one resolution per request, no
-   * double upstream calls, no drift between the two views.
+   * set. ONE home for the resolution, consumed by the agent `CallerContext`
+   * assembly — one resolution per request, no double upstream calls.
    *
    * The okf-server is the source of truth: the `engaged` flag is the
    * AUTHORITATIVE engagement gate (mode ∈ {okf_only, hybrid} AND ≥1 serving
    * graph for this caller, computed server-side) and is never re-computed
    * here.
    *
-   * Errors propagate: the caller decides the fail-closed direction (the
-   * carrier degrades to the legacy payload; a 401 always propagates — the
-   * request itself is invalid).
+   * Errors propagate: the caller decides the fail-closed direction (a 401
+   * always propagates — the request itself is invalid).
    *
    * @param {Object} authHeaders - {authorization: 'Bearer ...'} of the caller.
    * @param {Object} opts - { queryId, correlationId, queryData }. The first
    *   two are the frame's fields for correlation; `queryData` is the
    *   caller's validated request object, and it is the ONE home the sticky
-   *   binding reads `sessionId`/`userId` from (the carrier's shape) — a
-   *   per-field signature let a caller thread one without the other and
-   *   silently null-bind the lookup (#2082, #2874, #2974). A caller that
-   *   owns the correlation id (the carrier generates one before the
-   *   resolution, so its fail-closed catch can still log it) passes it in;
-   *   absent, one is generated here.
+   *   binding reads `sessionId`/`userId` from — a per-field signature let a
+   *   caller thread one without the other and silently null-bind the lookup
+   *   (#2082, #2874, #2974). A caller that owns the correlation id passes it
+   *   in; absent, one is generated here.
    * @returns {Promise<Object>} The posture:
    *   `{ available, mode, engaged, warnings, postureUnknown,
    *      postureFromLastKnownGood, authorizedGraphs, authz, stickyGraphs,
@@ -818,15 +480,12 @@ class QueryService {
    *   its last successful upstream read) rather than from a local default.
    */
   async resolveFanoutPosture(authHeaders, { queryId, correlationId = null, queryData = {} } = {}) {
-    // The legacy graph the GRAPH-injection rule prepends — one computation
-    // for both returns of this resolution (and the one `_fanoutGraphSet`
-    // reads back — the carrier's `_fanoutGraphSet` and the agent's
-    // `_agentGraphSet` both derive from it).
+    // The legacy graph the GRAPH-injection rule uses — one computation for
+    // both returns of this resolution.
     const legacyGraph = process.env.ARANGO_GRAPH_NAME || 'GRAPH';
     // The sticky binding's two halves, read from the ONE validated object
-    // both entry points hold (the carrier's shape): a caller cannot thread
-    // one without the other, so the half-binding miss class (#2082, #2874)
-    // has no way back in.
+    // both entry points hold: a caller cannot thread one without the other,
+    // so the half-binding miss class (#2082, #2874) has no way back in.
     const sessionId = queryData?.sessionId || null;
     const userId = queryData?.userId || null;
     const bearer = authHeaders?.authorization;
@@ -894,8 +553,7 @@ class QueryService {
       });
     }
 
-    // Per-call authz — only when the server engaged the fan-out (the carrier
-    // is empty regardless when engaged is false).
+    // Per-call authz — only when the server engaged the fan-out.
     // The sticky lookup (below) needs engaged+sessionId+userId and
     // is INDEPENDENT of the authz call, so both start together: one fewer
     // sequential ArangoDB round-trip per engaged chat query (review
@@ -930,12 +588,9 @@ class QueryService {
     }
 
     // Sticky conversation-continuity set: the routed graphs that
-    // produced previous answers in THIS conversation. The retriever searches
-    // them unconditionally (they bypass affinity qualification), which keeps
-    // signal-free follow-ups ("why are they missing from the table?") locked
-    // to the conversation's subject. Authorization still wins: the sticky
-    // set is intersected with the carrier's authorized graphs and the legacy
-    // graph is never sticky (the legacy leg is outside routing entirely).
+    // produced previous answers in THIS conversation. Authorization still
+    // wins: the sticky set is intersected with the authorized graphs and the
+    // legacy graph is never sticky.
     if (stickyPromise) {
       stickyGraphs = await stickyPromise;
     }
@@ -956,52 +611,18 @@ class QueryService {
   }
 
   /**
-   * The authorized graph set a fan-out posture authorizes, by mode (the
-   * GRAPH-injection rule — one home, shared by the payload carrier and the
-   * agent `CallerContext` so the two views cannot drift):
-   *   - hybrid AND engaged → the legacy graph FIRST, then the OKF graphs;
-   *   - okf_only AND engaged → the OKF graphs only — NEVER the legacy graph;
-   *   - engaged false (either mode) → empty (the legacy free-form corpus is
-   *     what still answers a hybrid caller);
-   *   - legacy (or unknown) mode → empty.
-   * @param {Object|null} posture - A resolveFanoutPosture result.
-   * @returns {string[]}
-   */
-  _fanoutGraphSet(posture) {
-    const engaged = posture?.engaged === true;
-    const mode = posture?.mode;
-    const authorized = Array.isArray(posture?.authorizedGraphs) ? posture.authorizedGraphs : [];
-    const legacyGraph = posture?.legacyGraph || process.env.ARANGO_GRAPH_NAME || 'GRAPH';
-    if (mode === 'hybrid') {
-      return engaged ? [...new Set([legacyGraph, ...authorized])] : [];
-    }
-    if (mode === 'okf_only') {
-      return engaged ? [...new Set(authorized)] : [];
-    }
-    return [];
-  }
-
-  /**
-   * The graph set the AGENT may search — the search SCOPE, which is NOT the
-   * carrier's payload set.
+   * The graph set the AGENT may search — the search SCOPE.
    *
-   * The two views answer different questions and an empty answer means
-   * opposite things:
-   *   - the carrier's set (`_fanoutGraphSet`) says which OKF graphs the
-   *     chatqna payload carries. EMPTY means "the carrier adds nothing" —
-   *     the legacy retriever searches the legacy free-form corpus anyway;
-   *   - the agent's set says which graphs the agent may search. EMPTY means
-   *     the request names NO corpus, and the agent refuses it: an empty
-   *     request is an empty intersection, and an empty intersection is a
-   *     refusal (ADR agentic-017 D9/D15 — an unreadable scope is never a
-   *     wider one). The okf_only posture's not-engaged state is that
-   *     refusal, by design: with no serving repo there is no corpus to
-   *     name.
+   * An EMPTY set means the request names NO corpus, and the agent refuses
+   * it: an empty request is an empty intersection, and an empty intersection
+   * is a refusal (ADR agentic-017 D9/D15 — an unreadable scope is never a
+   * wider one). The okf_only posture's not-engaged state is that refusal, by
+   * design: with no serving repo there is no corpus to name.
    *
    * The rule, by mode (the deployment's own scope rule — the legacy corpus
    * is in scope unless the mode excludes it):
    *   - legacy (or unknown) mode → the legacy graph: the legacy corpus IS
-   *     the corpus of that deployment, and the legacy path answers from it;
+   *     the corpus of that deployment;
    *   - hybrid → the legacy graph, plus the OKF graphs when the fan-out is
    *     engaged;
    *   - okf_only → the OKF graphs only, NEVER the legacy graph — and nothing
@@ -1067,11 +688,8 @@ class QueryService {
    * the agent to search, and the ceiling the agent's own derived scope is
    * narrowed by (ADR agentic-017 D9, ADR agentic-018 T12).
    *
-   * Built from the SHARED posture resolution (no second upstream read), so
-   * the request and the carrier's set are read from ONE posture — but they
-   * are not the same thing: the carrier's set says which OKF graphs the
-   * chatqna payload carries, this one says what the agent may be asked to
-   * search. The agent derives the caller's own scope at its ingress and
+   * Built from the SHARED posture resolution (no second upstream read).
+   * The agent derives the caller's own scope at its ingress and
    * intersects it with this request; the request never grants anything.
    *   - `requested_graph_names` — the graphs the request names
    *     (`_agentGraphSet`);
@@ -1120,149 +738,6 @@ class QueryService {
   }
 
   /**
-   * Attach the multi-graph fan-out carrier to the
-   * chatqna payload context.
-   *
-   * The posture comes from the shared `resolveFanoutPosture` (the
-   * payload rules are unchanged and byte-identical). The
-   * carrier rules:
-   *   - mode == 'hybrid' AND engaged → `authorized_graph_names` = legacy graph
-   *     (process.env.ARANGO_GRAPH_NAME) FIRST, then the authz-resolver's OKF
-   *     graphs (the GRAPH-injection rule — legacy first, OKF after).
-   *   - mode == 'okf_only' → NEVER prepend the legacy graph; the legacy
-   *     free-form corpus is NEVER queried (engaged or not) — signalled to
-   *     chatqna via `exclude_legacy: true`.
-   *   - engaged == false AND mode == 'hybrid' → empty `authorized_graph_names`
-   *     (the retriever stays on the legacy path).
-   *   - engaged == false AND mode == 'okf_only' → empty carrier AND
-   *     `exclude_legacy: true` — the retriever REFUSES the legacy free-form
-   *     corpus (zero hits; okf_only never falls back to legacy).
-   *   - mode == 'legacy' (or never resolved) → NOTHING is added — the payload
-   *     is byte-identical to pre-1.1 (the D8 invariant).
-   * @param {Object} opeaPayload - The payload to mutate (context carrier).
-   * @param {Object} authHeaders - {authorization: 'Bearer ...'} of the caller.
-   * @param {string} queryId - For log correlation.
-   * @returns {Promise<Object>} The same payload (mutated in place).
-   */
-  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData = {}) {
-    // #2082 review round — the caller's whole queryData rides in, so a new
-    // carrier-relevant field can never be half-threaded: it is handed whole
-    // to resolveFanoutPosture, whose sticky binding reads sessionId/userId
-    // from it in ONE home (the loose-optional signature let createQuery
-    // miss the userId and silently kill non-stream sticky).
-    const context = opeaPayload && opeaPayload.context;
-    // single-message mode has no context object — nothing to carry.
-    if (!context) {
-      logger.info('QueryService.fanout_carrier_skipped_no_context', { queryId });
-      return opeaPayload;
-    }
-    const bearer = authHeaders?.authorization;
-    if (!bearer) {
-      // No bearer → the authz endpoints are unreachable for this caller;
-      // legacy path (chatqna still authenticates the stream itself).
-      logger.info('QueryService.fanout_carrier_skipped_no_bearer', { queryId });
-      return opeaPayload;
-    }
-    // The correlation id is generated BEFORE the resolution: the fail-closed
-    // catch below must still be able to log a real one (the extraction had it
-    // generating inside, so an early failure logged null).
-    const correlationId = crypto.randomUUID();
-    try {
-      const posture = await this.resolveFanoutPosture(authHeaders, { queryId, correlationId, queryData });
-      const { mode, engaged, warnings, postureUnknown, authorizedGraphs, stickyGraphs, legacyGraph } = posture;
-
-      if (mode === 'hybrid' || mode === 'okf_only') {
-        context.mode = mode;
-        // ONE assembly for both OKF modes (#2081 F5a/F6): the carrier is
-        // capped (env OKF_CARRIER_MAX_GRAPHS, default 4096) so a crawl-scale
-        // deployment authorized for thousands of graphs hands chatqna a
-        // bounded payload. The cap is the SOURCE-side bound; chatqna and the
-        // retriever clamp their own copies (defense in depth). Head-clamp
-        // keeps the legacy graph (it rides FIRST in hybrid).
-        // The set comes from the shared `_fanoutGraphSet` (the GRAPH-injection
-        // rule), so the carrier and the agent CallerContext cannot drift.
-        const limit = resolveCarrierLimit(process.env.OKF_CARRIER_MAX_GRAPHS);
-        if (limit !== CARRIER_MAX_GRAPHS_DEFAULT && !carrierPinLogged) {
-          carrierPinLogged = true;
-          logger.info('QueryService.carrier_limit_pinned', { limit });
-        }
-        const composed = this._fanoutGraphSet(posture);
-        const authorizedCapped = composed.slice(0, limit);
-        context.authorized_graph_names = authorizedCapped;
-        if (mode === 'okf_only') {
-          // okf_only LITERALLY means OKF only — the legacy free-form corpus
-          // is NEVER queried, regardless of engaged (resolved Open Question,
-          // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
-          context.exclude_legacy = true;
-        }
-        // Story 1.3 / #2081 F6 — the sticky set is intersected with the
-        // CAPPED carrier (a sticky graph past the cap window is not in the
-        // carrier the retriever will honor — attaching it would make the
-        // routing diagnostics overstate the continuity set), and the legacy
-        // graph is never sticky (the retriever searches sticky graphs
-        // UNCONDITIONALLY, so a sticky legacy name would defeat okf_only's
-        // own exclude_legacy; in hybrid the legacy leg is always searched
-        // anyway and never sticks).
-        const stickyCleared = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
-        const stickyClean = stickyCleared.filter((g) => authorizedCapped.includes(g));
-        if (engaged && stickyClean.length) {
-          context.sticky_graph_names = stickyClean;
-          logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
-        }
-        if (authorizedCapped.length < composed.length || stickyClean.length < stickyCleared.length) {
-          // ONE emission per query when the CAP bit (authorization drops are
-          // not clamping): the original/final counts tell the operator how
-          // much was dropped and how to size OKF_CARRIER_MAX_GRAPHS.
-          logger.warn('QueryService.carrier_clamped', {
-            queryId,
-            correlationId,
-            limit,
-            authorized_original: composed.length,
-            authorized_final: authorizedCapped.length,
-            sticky_original: stickyCleared.length,
-            sticky_final: stickyClean.length
-          });
-        }
-        // A REAL hybrid zero-serving response needs no warning (normal
-        // free-form-only operation, per the okf-server's own engagement
-        // comment); a degraded hybrid posture is covered by the single
-        // posture_unknown emission above.
-        if (mode === 'okf_only' && !engaged && !postureUnknown) {
-          // Structured telemetry for the admin dashboard (NOT surfaced to the
-          // user chat): a REAL okf_only zero-serving response (the upstream
-          // answered: the deployment genuinely serves zero graphs). A locally
-          // synthesized composition already warned as posture_unknown above —
-          // this branch must not double-warn it.
-          logger.warn('QueryService.fanout_warning', {
-            queryId,
-            correlationId,
-            fanout: { warning: 'okf_only_zero_serving', mode, engaged },
-            server_warnings: warnings
-          });
-        }
-      } else {
-        // legacy (or an unknown mode) — add NOTHING; the payload stays
-        // byte-identical to pre-1.1. The unreadable-posture warning is the
-        // single emission above.
-        logger.info('QueryService.fanout_carrier_empty_legacy', { queryId, correlationId, mode, engaged });
-      }
-      return opeaPayload;
-    } catch (err) {
-      if (err?.statusCode === 401) {
-        // BEARER_TOKEN_EXPIRED — the request is invalid; never silently fall
-        // back to the legacy path.
-        throw err;
-      }
-      logger.error('QueryService.fanout_carrier_failed_fail_closed', {
-        queryId,
-        correlationId,
-        error: err?.message
-      });
-      return opeaPayload; // fail-closed: legacy payload (no carrier keys added)
-    }
-  }
-
-  /**
    * Load the sticky (conversation-continuity) graph set for a
    * session: the routed graphs persisted on the most recent query of this
    * session that carries one. Single indexed-enough lookup; empty when the
@@ -1282,64 +757,13 @@ class QueryService {
   }
 
   /**
-   * Derive the routed-graph set from a finalized answer's source
-   * documents: distinct graph_name values, legacy graph excluded (it is
-   * always searched anyway and must never stick). Persisted on the query
-   * document; the NEXT query in the session reads it as its sticky set.
-   * @param {Object} metadata - Finalized metadata (source_documents)
-   * @returns {string[]} Distinct OKF graph names (possibly empty)
-   */
-  _deriveRoutedGraphs(metadata) {
-    const legacyGraph = process.env.ARANGO_GRAPH_NAME || 'GRAPH';
-    const docs = Array.isArray(metadata?.source_documents) ? metadata.source_documents : [];
-    return [...new Set(docs.map((d) => d?.graph_name).filter((g) => typeof g === 'string' && g && g !== legacyGraph))];
-  }
-
-  /**
-   * Persist the routed-graph set on a finalized query (ONE
-   * helper for all three finalize paths). An EMPTY set is persisted too:
-   * that is what lets _loadStickyGraphs reset a session's stickiness when
-   * routing moves on (see the load-side note).
-   *
-   * The AGENTIC finalize paths pass `skipRoutedGraphs`: the
-   * agent citation envelope carries no `graph_name` by contract
-   * (capabilities/citations.py drops it deliberately), so an agentic answer
-   * cannot name routed graphs — it leaves the stickiness untouched instead
-   * of falsely resetting it (the `okfRoutedGraphs` key stays unset on the
-   * update payload). The skip is BRANCH-DRIVEN, never sniffed off the
-   * metadata: the rollback self-healing finalizes a legacy turn
-   * over agentic-shaped metadata and MUST persist the empty set (the flag
-   * flipped off — stale stickiness must not glue the legacy path). Carrying
-   * graph_name through the envelope is a decision owned
-   * agent-side; until then the agentic entries pass the skip, everything
-   * else persists — including an empty set.
-   * @param {Object} updateData - The update payload being assembled
-   * @param {Object} metadata - Finalized metadata (source_documents)
-   * @param {string} queryId - Correlation for logs
-   * @param {Object} [options] - `{skipRoutedGraphs}` — the agentic finalize
-   *   paths' explicit skip (see above).
-   */
-  _persistRoutedGraphs(updateData, metadata, queryId, { skipRoutedGraphs = false } = {}) {
-    if (skipRoutedGraphs) {
-      logger.info('QueryService.sticky_routed_graphs_skipped_agentic', { queryId });
-      return;
-    }
-    const routedGraphs = this._deriveRoutedGraphs(metadata);
-    updateData.okfRoutedGraphs = routedGraphs;
-    logger.info('QueryService.sticky_routed_graphs_persisted', { queryId, routedGraphs });
-  }
-
-  /**
    * Finalize a streaming query — update DB with response and metadata.
    * @param {string} queryId - The query ID
    * @param {string} responseText - The full accumulated response text
    * @param {number} responseTime - Response time in milliseconds
    * @param {Object} metadata - Metadata object (source_documents, confidence_score)
-   * @param {Object} [options] - `{skipRoutedGraphs}` — the agentic terminal's
-   *   skip (see _persistRoutedGraphs); the legacy finalize never passes it,
-   *   so rollback-era legacy answers keep their self-healing empty-set reset.
    */
-  async finalizeStreamQuery(queryId, responseText, responseTime, metadata, { skipRoutedGraphs = false } = {}) {
+  async finalizeStreamQuery(queryId, responseText, responseTime, metadata) {
     logger.info('QueryService.finalize_stream_query_start', { queryId });
 
     const updateData = {
@@ -1350,8 +774,6 @@ class QueryService {
       isAnswered: isAnsweredMetadata(metadata),
       metadata
     };
-    // Story 1.3 — persist the routed set (empty persists too: it RESETS stickiness).
-    this._persistRoutedGraphs(updateData, metadata, queryId, { skipRoutedGraphs });
     const updatedQuery = await this.queryStore.updateQuery(queryId, updateData);
 
     // Record analytics
@@ -1542,13 +964,12 @@ class QueryService {
   /**
    * Create a new query
    * @param {Object} queryData - Query data
-   * @param {Object|null} headers - `{authorization}` for the OPEA call and
-   *   (agentic branch) the posture resolution.
-   * @param {Object} [options] - The agentic branch's translation
-   *   input `{targetLanguage}` — the route resolves it (the same resolution
-   *   that refuses an unsupported language); the whole-answer translation
-   *   itself runs through the agentic translation leg inside the turn. The
-   *   legacy branch (chatqna translates server-side) passes none.
+   * @param {Object|null} headers - `{authorization}` for the posture
+   *   resolution.
+   * @param {Object} [options] - The translation input `{targetLanguage}` —
+   *   the route resolves it (the same resolution that refuses an unsupported
+   *   language); the whole-answer translation itself runs through the agentic
+   *   translation leg inside the turn.
    * @returns {Promise<Object>} The created query
    */
   async createQuery(queryData, headers = null, options = {}) {
@@ -1617,16 +1038,6 @@ class QueryService {
       }
       logger.info('[DEBUG] All validations passed successfully.');
 
-      // The routing decision — the shared routing module's flag, read at
-      // the same pre-record position the streaming entry's branch reads it
-      // (one flag source, two entries, no disagreement). Flag off: the
-      // value is the LEGACY chatqna target, consumed by the legacy branch
-      // below (test-mode outranks the flag — the mock branch is the honest
-      // one there). Flag on: resolveQueryRoute() answers the AGENT url at
-      // this line, so the value is DEAD — the agentic branch below serves
-      // the run before the legacy leg is ever reached.
-      const opeaUrl = resolveQueryRoute().url;
-
       // Derive text from the last message for backward compatibility and analytics
       const queryText = pickUserText(queryData.messages, queryData.userQuestion, logger);
       if (!queryText) {
@@ -1667,152 +1078,34 @@ class QueryService {
       const queryId = query._key;
       logger.info('QueryService.query_created', { queryId });
 
-      let opeaResponseContent = null;
-      let opeaMetadata = null;
-      let opeaResponseTime = 0;
-      let persistedQuery = null;
-      const opeaStartTime = Date.now();
-      // The additive JSON latch: `translationFailed: true` rides
-      // the 201 body ONLY when the whole-answer translation failed (the
-      // sibling of the streaming `done.translationFailed` flag). Legacy
-      // branches never set it, so the flag-off return stays byte-identical.
-      let jsonTranslationFailed = false;
-      // The paused render (the same additive discipline): the `paused` +
-      // `pause` keys ride the 201 body ONLY on a turn the agent paused —
-      // the payload the JSON consumer rendered, forwarded unchanged.
-      let jsonPausedPayload = null;
-      // Whether THIS request was served by the agentic branch (the tail's
-      // routed-graph skip is branch-driven, never sniffed off the metadata).
-      let agenticTurn = false;
+      const turnStartTime = Date.now();
+      logger.info('QueryService.create_query_agentic_branch', { queryId });
+      const turn = await runAgentJsonTurn({
+        queryService: this,
+        queryData,
+        queryId,
+        headers,
+        targetLanguage: options.targetLanguage,
+        // The turn starts AFTER the doc mint — the anchor the persisted
+        // responseTime reads from.
+        turnStartTime
+      });
+      const agentResponse = turn.response;
+      const agentMetadata = turn.metadata;
+      const agentResponseTime = turn.responseTime;
+      const jsonTranslationFailed = turn.translationFailed === true;
+      const jsonPausedPayload = turn.paused ? turn.pause : null;
 
-      // *** START: TEST MODE LOGIC ***
-      // The guarded agentic branch sits FIRST (the routing
-      // helper is the only way the non-streaming entry is exposed):
-      // the agent leg consumes the seam stream (posture resolved ONCE here —
-      // the fan-out carrier below stays inside the legacy OPEA branch, so it
-      // never runs twice), aggregates the answer and the result flows into
-      // the ONE persist/analytics/return tail below. A genuine failure is a
-      // thrown typed error — the tail never runs, the doc stays unanswered.
-      // TEST MODE outranks the flag: a test-mode deployment stays
-      // deterministic whatever AGENT_ENABLED says (the mock is the whole
-      // point of the mode), and the routing helper stays the only
-      // AGENT_ENABLED read.
-      if (isAgentPathEnabled() && backendMode !== 'test-mode') {
-        logger.info('QueryService.create_query_agentic_branch', { queryId });
-        const turn = await runAgentJsonTurn({
-          queryService: this,
-          queryData,
-          queryId,
-          headers,
-          targetLanguage: options.targetLanguage,
-          // The turn starts AFTER the doc mint — the same anchor the legacy
-          // branch's worker-leg responseTime reads, so the persisted
-          // responseTime means the same thing on both sides of the flag.
-          turnStartTime: opeaStartTime
-        });
-        opeaResponseContent = turn.response;
-        opeaMetadata = turn.metadata;
-        opeaResponseTime = turn.responseTime;
-        jsonTranslationFailed = turn.translationFailed === true;
-        jsonPausedPayload = turn.paused ? turn.pause : null;
-        // This branch produced the answer: its finalize must not touch the
-        // sticky routed-graph set (branch-driven skip — see
-        // _persistRoutedGraphs; never sniffed off the metadata).
-        agenticTurn = true;
-      } else if (backendMode === 'test-mode') {
-        logger.info('[DEBUG] TEST MODE ACTIVATED. Bypassing OPEA call.');
-        const mockData = this.getMockOpeaResponse(queryData);
-        opeaResponseContent = mockData.response;
-        opeaMetadata = mockData.metadata;
-        opeaResponseTime = Date.now() - opeaStartTime + Math.floor(Math.random() * 200); // Simulate network delay
-
-        logger.info(`[DEBUG] Mock response generated in ${opeaResponseTime}ms.`);
-        logger.info(`[DEBUG] Mock Metadata: ${JSON.stringify(opeaMetadata, null, 2)}`);
-      } else {
-        // *** EXISTING OPEA CALL LOGIC (NOW USING WORKER THREAD) ***
-        // opeaUrl comes from the routing decision taken above (this branch
-        // only runs when the flag is off or test-mode outranks it).
-
-        let opeaPayload;
-        if (backendMode === 'single-message') {
-          logger.info('[DEBUG] Backend mode is "single-message". Extracting last message for OPEA.');
-          const lastMessage = queryData.messages[queryData.messages.length - 1];
-          const queryText = lastMessage ? lastMessage.content : '';
-
-          if (!queryText) {
-            throw new Error('Could not extract last message content for single-message mode.');
-          }
-
-          opeaPayload = {
-            messages: queryText,
-            stream: false,
-            context: {
-              language: pickLanguage(queryData.context, logger)
-            }
-          };
-        } else {
-          logger.info('[DEBUG] Backend mode is "conversation-with-labels". Formatting payload with full context.');
-          opeaPayload = {
-            messages: queryData.messages,
-            context: {
-              categoryLabel: queryData.context.categoryLabel,
-              // Same rule as the stream path: the plural spelling rides
-              // along when the caller used it.
-              categoryLabels: queryData.context.categoryLabels,
-              serviceLabels: queryData.context.serviceLabels,
-              language: pickLanguage(queryData.context, logger)
-            },
-            stream: false
-          };
-        }
-
-        // Attach the fan-out carrier exactly as the stream path
-        // does (initStreamQuery): okf_only must not leak into the legacy
-        // corpus and hybrid must fan out on this route too. Same 401
-        // propagation / no-bearer-skip / fail-closed semantics.
-        await this._attachFanoutCarrier(opeaPayload, headers, queryId, queryData);
-
-        logger.info('[DEBUG] Sending request to OPEA via Worker Thread...');
-
-        // Inject traceparent from active OTel context so OPEA services join the distributed trace
-        const traceHeaders = {};
-        api.propagation.inject(api.context.active(), traceHeaders);
-        const workerHeaders = { ...headers, ...traceHeaders };
-
-        const workerResult = await this.runOPEAWorker(opeaUrl, opeaPayload, workerHeaders);
-
-        opeaResponseTime = workerResult.responseTime;
-        opeaResponseContent = workerResult.response;
-        opeaMetadata = workerResult.metadata;
-
-        logger.info(`[DEBUG] Worker thread returned result in ${opeaResponseTime}ms.`);
-        logger.info(`[DEBUG] OPEA Metadata: ${JSON.stringify(opeaMetadata, null, 2)}`);
-      }
-
-      // ONE persist/analytics/return tail for every branch
-      // (agentic, test-mode, legacy OPEA): the doc the mint above created is
-      // completed with the branch's answer + the assembled metadata (the
-      // `agent_run` block rides into the doc on the agentic branch), the
-      // sticky routed-graph set persists with it, analytics
-      // records the completed doc, and the SAME queryId is returned —
-      // continuity by construction, not by convention.
       const updateData = {
-        response: opeaResponseContent,
-        responseTime: opeaResponseTime,
+        response: agentResponse,
+        responseTime: agentResponseTime,
         // The finalize's rule (the stream lane's twin): a paused turn is not
         // an answered one, and neither is an interrupted one (see
         // isAnsweredMetadata).
-        isAnswered: isAnsweredMetadata(opeaMetadata),
-        metadata: opeaMetadata
+        isAnswered: isAnsweredMetadata(agentMetadata),
+        metadata: agentMetadata
       };
-      // Sticky persistence (empty persists too: RESETS stickiness).
-      this._persistRoutedGraphs(
-        updateData,
-        opeaMetadata,
-        queryId,
-        agenticTurn ? { skipRoutedGraphs: true } : undefined
-      );
-      persistedQuery = await this.queryStore.updateQuery(queryId, updateData);
+      const persistedQuery = await this.queryStore.updateQuery(queryId, updateData);
 
       // Record the query in analytics
       if (this.analyticsService) {
@@ -1823,29 +1116,28 @@ class QueryService {
       logger.info('QueryService.create_query_complete', {
         queryId,
         mode: backendMode,
-        responseTime: opeaResponseTime,
+        responseTime: agentResponseTime,
         totalDuration
       });
 
       const result = {
         queryId,
-        response: opeaResponseContent,
+        response: agentResponse,
         // The body's metadata is the CLIENT projection: the persisted doc
         // took the display block above (the continuation itself and its
         // single-use fact live in the agent's own store now, keyed by
-        // pause_id — ADR-017 D3); a metadata without
-        // a pause rides back as the same reference (the legacy branches'
-        // bytes unchanged).
-        metadata: clientFacingMetadata(opeaMetadata),
-        responseTime: opeaResponseTime
+        // pause_id — ADR-017 D3); a metadata without a pause rides back as
+        // the same reference.
+        metadata: clientFacingMetadata(agentMetadata),
+        responseTime: agentResponseTime
       };
       if (jsonTranslationFailed) {
-        // Additive only: the legacy branches never carry the key.
+        // Additive only: present when the whole-answer translation failed.
         result.translationFailed = true;
       }
       if (jsonPausedPayload) {
         // Additive only, the translationFailed sibling: the paused render
-        // keys ride beside the legacy shape, and the response is empty (a
+        // keys ride beside the answer shape, and the response is empty (a
         // paused turn is not an answer). The producer's return carries the
         // FULL block (the one persisted copy's twin); the display-safe
         // projection is applied HERE, at the egress. ONE projection, ONE
@@ -2782,7 +2074,3 @@ module.exports.pickUserText = pickUserText;
 module.exports.buildConversationTurns = buildConversationTurns;
 module.exports.turnsBounds = turnsBounds;
 module.exports.agentRunTurns = agentRunTurns;
-// Attached for unit-test access (query-service.test.js: the routing suite).
-// Pure helper, no instance state — the production branch points are the two
-// request entries, which read it internally.
-module.exports.resolveQueryRoute = resolveQueryRoute;

@@ -47,10 +47,10 @@
 //
 // The WHATIF mode replays (the Lab's original philosophy — see
 // head-test-service): retrieval is replayed against the same Arango _SOURCE
-// collections + TEI + rerank the retriever uses, and the answer follows the
-// chatqna system-prompt contract. The SERVE mode (the default since
-// 2026-10-23, the agent run API since #2460) measures the SERVED pipeline
-// instead. fidelity knobs are recorded on the run.
+// collections + TEI + rerank the retriever uses, and the answer leg runs
+// in-process. The SERVE mode (the default since 2026-10-23, the agent run
+// API since #2460) measures the SERVED pipeline instead. fidelity knobs are
+// recorded on the run.
 //
 // Sidecar absence degrades honestly: RAGAS_UNAVAILABLE (503) per route —
 // the same contract as the Keycloak access-control 503.
@@ -99,7 +99,6 @@ function createRagasSuite({
   fetchClient,
   logger,
   withSpan,
-  createHash,
   nodeCrypto,
   frontmatterService,
   modelCache,
@@ -216,8 +215,7 @@ function createRagasSuite({
     lambda_mult: parseFloat(env.RETRIEVER_ARANGO_LAMBDA_MULT || '0.5'),
     strategy: env.RERANKING_STRATEGY || 'slice',
     top_n: parseInt(env.RERANKER_TOP_N || '3', 10),
-    threshold: parseFloat(env.RERANKING_THRESHOLD || '0.75'),
-    enforce_abstention: (env.CHATQNA_ENFORCE_ABSTENTION || 'true') !== 'false'
+    threshold: parseFloat(env.RERANKING_THRESHOLD || '0.75')
   });
 
   // An abstention is NOT an answered row, even when the refusal carries text
@@ -261,33 +259,6 @@ function createRagasSuite({
     context_utilization: 0.5,
     noise_sensitivity: 0.4 // fail ABOVE (lower is better)
   };
-
-  // The answer leg's system prompt: the chatqna serving contract when the
-  // deployment pins one (CHATQNA_SYSTEM_PROMPT is forwarded to okf-server in
-  // compose for exactly this), else the VERBATIM genieai_chatqna built-in
-  // default. The benchmark must answer the way the deployed chat answers —
-  // a condensed paraphrase produced terse extractive answers ("101,746")
-  // that RAGAS answer_relevancy structurally punishes (reverse question
-  // generation from a bare number is generic), scoring factually-perfect
-  // rows red while the real chat answered the same question well
-  // (live-measured 2026-10-19: terse 0.415 vs chat-shaped 1.00 on the same
-  // question + contexts + judge). The sha is recorded on the run so
-  // answer-leg drift is visible.
-  function ANSWER_SYSTEM_PROMPT() {
-    return (
-      env.CHATQNA_SYSTEM_PROMPT ||
-      'You are a friendly and polite information assistant.\n\n' +
-        'Your task is to answer the user’s latest question using only the content provided from the knowledge base.\n\n' +
-        '**Instructions:**\n' +
-        '- Do not invent or assume information\n' +
-        '- If the answer is not in the provided content, inform the user that the information is unavailable\n' +
-        '- Use the user’s name, gender, age, preferences, and chat history to tailor and personalise your responses\n' +
-        '- Keep answers informative but concise; provide detailed explanations\n' +
-        '  only when necessary or explicitly requested\n\n' +
-        'In line with the above instructions, generate a reply to the user’s latest\n' +
-        'message in the chat history based on the relevant content provided.'
-    );
-  }
 
   // The abstention patterns are matched as SUBSTRINGS, so a bare
   // 'knowledge base' flagged any legitimate answer that mentioned the
@@ -885,11 +856,8 @@ function createRagasSuite({
     };
   }
 
-  /** The answer leg: the chatqna serving shape (relevant content + the user's
-   * question + the chat system contract) with a JSON envelope for the
-   * {answer, abstained} flags. The user message deliberately mirrors how
-   * genieai_chatqna presents context to the model — benchmark fidelity to the
-   * deployed chat IS the point (see ANSWER_SYSTEM_PROMPT above). */
+  /** The answer leg (whatif replay): relevant content + the user's question
+   * with a JSON envelope for the {answer, abstained} flags. */
   async function generateAnswer(query, contexts) {
     const contextBlock = contexts.map((c, i) => `[${i + 1}] ${c}`).join('\n\n');
     const user =
@@ -899,10 +867,7 @@ function createRagasSuite({
       '{"answer": "<your reply to the user>", "abstained": <true|false>}\n' +
       'Set abstained=true only when the relevant content does not contain the answer.';
     const resp = await frontmatterService.vllmChatCompletions(
-      [
-        { role: 'system', content: ANSWER_SYSTEM_PROMPT() },
-        { role: 'user', content: user }
-      ],
+      [{ role: 'user', content: user }],
       // 'ragas_answers' (David 2026-10-20): the answer leg measures the
       // DEPLOYED answerer by default — it follows an ACTIVE model config only
       // when that config is explicitly checked for benchmark answers. When it
@@ -948,11 +913,11 @@ function createRagasSuite({
     const deploymentChat = async () => ({
       source: 'deployment-chat',
       config: null,
-      // The model CHATQNA would answer with — its compose pin maps ONLY the
-      // VLLM_LLM_MODEL_ID spelling (chatqna never receives the raw spelling;
-      // okf-server does, but this label must mirror chatqna, not okf), else
-      // it discovers the served id. The okf-side fused pin must not name the
-      // serve-mode model.
+      // The model the serving tier answers with — its compose pin maps ONLY
+      // the VLLM_LLM_MODEL_ID spelling (okf-server also receives the raw
+      // VLLM_MODEL_ID, but this label must mirror the serving tier, not okf),
+      // else it discovers the served id. The okf-side fused pin must not name
+      // the serve-mode model.
       model:
         modelCache.envPinLLMSpelling() ||
         (await modelCache.deploymentServedModelId({ timeoutMs: SOFT_PROBE_BUDGET_MS })) ||
@@ -3210,8 +3175,8 @@ function createRagasSuite({
                   source: 'agent production prompt (the run API answers English; the BFF translates)'
                 }
               : {
-                  system_prompt_sha: sha256(ANSWER_SYSTEM_PROMPT()),
-                  source: env.CHATQNA_SYSTEM_PROMPT ? 'CHATQNA_SYSTEM_PROMPT' : 'builtin-default'
+                  system_prompt_sha: null,
+                  source: 'okf-server whatif replay (no system prompt)'
                 },
             judge: {
               // The sidecar's own answer names the judge that scored THIS
@@ -3253,13 +3218,6 @@ function createRagasSuite({
       opts.lastProgress = body;
     }
     if (typeof opts.reportProgress === 'function') await opts.reportProgress(progress);
-  }
-
-  function sha256(s) {
-    return createHash('sha256')
-      .update(String(s || ''))
-      .digest('hex')
-      .slice(0, 16);
   }
 
   /**
@@ -4049,7 +4007,7 @@ function createRagasSuite({
           stage = 'llm';
           recommendation = serveMode
             ? 'the answer drifts from the retrieved context — tighten the served prompt grounding (AGENT_RUN_SYSTEM_PROMPT on agent-service) or reassess the model minimums'
-            : 'the answer drifts from the retrieved context — tighten CHATQNA_SYSTEM_PROMPT grounding (on okf-server, the replay answer leg) or reassess the model minimums';
+            : 'the answer drifts from the retrieved context — the whatif replay has no prompt override; reassess the model minimums';
         }
       } else if (failed.includes('answer_relevancy') && r.abstained) {
         stage = 'abstention';
@@ -4538,25 +4496,21 @@ function createRagasSuite({
     }
 
     // ---- R3: the grounding contract of the answer leg ------------------------
+    // Only the serve path has a prompt knob (AGENT_RUN_SYSTEM_PROMPT); the
+    // whatif replay sends no system prompt and has no override.
     const llmRows = rows.filter((r) => r.stage === 'llm' && failedAny(r, ['faithfulness']));
-    if (llmRows.length) {
+    if (llmRows.length && !isWhatif) {
       const abst = facts.abstentions || 0;
       const chars = facts.mean_answer_chars;
       out.push({
         id: 'grounding-prompt',
-        component: isWhatif ? 'okf-server (benchmark replay)' : 'agent-service (answer leg)',
+        component: 'agent-service (answer leg)',
         changes: [
-          isWhatif
-            ? {
-                env: 'CHATQNA_SYSTEM_PROMPT',
-                to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
-                note: 'the whatif replay answers IN okf-server (generateAnswer reads this env) — it replaces the builtin default wholesale, so start from it, do not append blind'
-              }
-            : {
-                env: 'AGENT_RUN_SYSTEM_PROMPT',
-                to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
-                note: 'unset, the agent serves its governed production prompt — an override REPLACES it wholesale, so carry the governed mandates into the override'
-              }
+          {
+            env: 'AGENT_RUN_SYSTEM_PROMPT',
+            to: '<current deployment prompt> + an attribution clause: "Use only facts stated in the provided context; if an element of the question is not covered by the context, say it is not covered rather than inferring."',
+            note: 'unset, the agent serves its governed production prompt — an override REPLACES it wholesale, so carry the governed mandates into the override'
+          }
         ],
         rows: llmRows.map((r) => r.id),
         targets: ['faithfulness', 'factual_correctness'],
@@ -4572,14 +4526,9 @@ function createRagasSuite({
           'questions — answer_relevancy and coverage pay for faithfulness. This is why the entry is gated ' +
           'on run_facts: with 0 abstentions the run can afford it; a run already abstaining should NOT ' +
           'tighten further (see the abstention entry).',
-        apply: isWhatif
-          ? 'Set CHATQNA_SYSTEM_PROMPT on okf-server (the whatif replay answers in-process through ' +
-            'ANSWER_SYSTEM_PROMPT, which reads this env; compose forwards it, the chart pins it empty on ' +
-            'Kubernetes) and recreate okf-server. Change ONE clause per ' +
-            'iteration; a prompt is a config surface with a continuum of settings, not a switch.'
-          : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment (the config-B-only CHATQNA_SYSTEM_PROMPT ' +
-            'never reaches the serving path) and recreate it. Change ONE clause per iteration; a prompt is a ' +
-            'config surface with a continuum of settings, not a switch.',
+        apply:
+          'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment and recreate it. Change ONE clause ' +
+          'per iteration; a prompt is a config surface with a continuum of settings, not a switch.',
         verify:
           'Re-run the suite: the llm-stage faithfulness failures should fall. Watch the abstention count and ' +
           'mean answer length in run_facts of the NEW run — if abstentions appear or answers shrink ' +
@@ -4594,25 +4543,17 @@ function createRagasSuite({
       // 'abstention'). Reading r.abstained here would always be undefined.
       (r) => r.stage === 'abstention'
     );
-    if (abstentionRows.length && (facts.abstentions || 0) > 0) {
+    if (abstentionRows.length && (facts.abstentions || 0) > 0 && !isWhatif) {
       out.push({
         id: 'abstention-contract',
-        component: isWhatif ? 'okf-server (benchmark replay)' : 'agent-service (answer leg)',
-        changes: isWhatif
-          ? [
-              {
-                env: 'CHATQNA_SYSTEM_PROMPT',
-                to: '<current deployment prompt> + a softened abstention clause — answer when the context supports any part of the question',
-                note: 'the replay abstention is okf-server code (the sentinel + the model JSON flag) — the answer prompt is the only lever'
-              }
-            ]
-          : [
-              {
-                env: 'AGENT_RUN_SYSTEM_PROMPT',
-                to: '<current deployment prompt> + a softened abstention clause — answer when the context supports any part of the question',
-                note: 'the serve abstention verdict is governed code — only the prompt text is tunable'
-              }
-            ],
+        component: 'agent-service (answer leg)',
+        changes: [
+          {
+            env: 'AGENT_RUN_SYSTEM_PROMPT',
+            to: '<current deployment prompt> + a softened abstention clause — answer when the context supports any part of the question',
+            note: 'the serve abstention verdict is governed code — only the prompt text is tunable'
+          }
+        ],
         rows: abstentionRows.map((r) => r.id),
         targets: ['answer_relevancy', 'context_utilization'],
         why:
@@ -4624,13 +4565,9 @@ function createRagasSuite({
           'questions the context genuinely cannot support — faithfulness and factual_correctness pay, and ' +
           'in a public-sector deployment an unsupported answer costs more than a decline. Loosen toward ' +
           '"answer the supported parts", never toward "always answer".',
-        apply: isWhatif
-          ? 'Set CHATQNA_SYSTEM_PROMPT on okf-server with a softened abstention clause and recreate okf-server — ' +
-            'the replay abstention is okf-server code (matchAbstention + the model JSON flag), so the prompt ' +
-            'clause is the only lever. (Compose forwards the var; the chart pins it empty on Kubernetes.)'
-          : 'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment with a softened abstention clause and ' +
-            'recreate it (the config-B-only CHATQNA_* family never reaches the serving path). The verdict ' +
-            'governance itself is code, not config — the prompt clause is the only lever.',
+        apply:
+          'Set AGENT_RUN_SYSTEM_PROMPT on the agent-service deployment with a softened abstention clause and ' +
+          'recreate it. The verdict governance itself is code, not config — the prompt clause is the only lever.',
         verify:
           'Re-run the suite: the abstention stage count should fall while faithfulness holds. If faithfulness ' +
           'failures appear on newly-answered rows, the loosening went too far.'
@@ -5072,8 +5009,8 @@ function createRagasSuite({
               // whose stage is "corpus".
               'Propose content_curation ONLY for rows whose stage is "corpus"; ' +
               'for "vector-recall" and "reranker" propose a knob change instead. ' +
-              // David 2026-10-24: the advisor prescribed "tighten
-              // CHATQNA_SYSTEM_PROMPT grounding" on ~30 rows of a run
+              // David 2026-10-24: the advisor prescribed "tighten the
+              // answer-prompt grounding" on ~30 rows of a run
               // whose answers were already grounded, and never saw that
               // the prompt had pushed abstentions up and answers 44%
               // shorter. The run-level facts are in the payload below —

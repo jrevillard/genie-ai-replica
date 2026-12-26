@@ -155,7 +155,7 @@ COPY components/gov-chat-backend/src/domain/translation/language-maps/language-r
 RUN chown -R user:user /app
 
 # Step F: Install the SSL bypass runtime patch via a .pth site-init hook
-# (no-op unless OPEA_SSL_SKIP_VERIFY=1). The installer derives the site-packages
+# (no-op unless MODEL_SSL_SKIP_VERIFY=1). The installer derives the site-packages
 # path from the running interpreter, so no hardcoded python3.x path is needed.
 # (chatqna never had the docarray rename, so no shim is installed here.)
 COPY --chmod=0755 genie-ai-overlay/build-patches/install_site_startup.sh /app/install_site_startup.sh

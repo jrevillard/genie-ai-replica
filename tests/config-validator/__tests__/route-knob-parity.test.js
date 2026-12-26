@@ -133,15 +133,15 @@ describe("#2061 — the Lab's route knobs and the retriever's authority do not d
       });
     });
 
-    test("the RETRIEVER's own compose default drifting away is caught", () => {
-      // The Lab mirrors config.py; if the retriever's compose row drifts,
-      // the Lab would mirror a number the retriever does not run.
+    test("the chart retriever's own template default drifting away is caught", () => {
+      // The Lab mirrors config.py; if the chart retriever's inline default
+      // drifts, the Lab would mirror a number the retriever does not run.
       const files = repoFiles();
-      files[COMPOSE_FILE] = files[COMPOSE_FILE].replace(
-        'RETRIEVER_ROUTE_HEAD_FLOOR: ${RETRIEVER_ROUTE_HEAD_FLOOR:-0.55}',
-        'RETRIEVER_ROUTE_HEAD_FLOOR: ${RETRIEVER_ROUTE_HEAD_FLOOR:-0.60}'
+      files[CHART_RETRIEVER_FILE] = files[CHART_RETRIEVER_FILE].replace(
+        '"name" "RETRIEVER_ROUTE_HEAD_FLOOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteHeadFloor "default" "0.55"))',
+        '"name" "RETRIEVER_ROUTE_HEAD_FLOOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteHeadFloor "default" "0.60"))'
       );
-      withTree('route-knob-retriever-compose-', files, (root) => {
+      withTree('route-knob-retriever-chart-', files, (root) => {
         const { errors } = validateRouteKnobParity(root);
         expect(errors.some((e) => e.includes('RETRIEVER_ROUTE_HEAD_FLOOR') && e.includes('0.6'))).toBe(true);
       });

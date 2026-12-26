@@ -5,13 +5,11 @@
 //
 // Two static contracts, both read off deploy/ansible/deploy.yml:
 //
-//   1. the compose profile list carries the `agent` profile, gated on the
-//      deployment's own `agent_enabled` (default "0" — today's behavior is
-//      unchanged), and the `okf` profile, gated on `okf_enabled` (#2465).
+//   1. the compose profile list carries no retired `agent` or `legacy-query`
+//      profile (the agent tier is always-on since #3127 Phase 1 / #3142) and
+//      the `okf` profile, gated on `okf_enabled` (#2465).
 //      `docker compose config` DROPS a profile-gated service
-//      unless the profile is active, so without the flag the whole agent
-//      tier (agent-service, its run-store one-shot, searxng, pii-service)
-//      silently never reaches the resolved compose file the stack deploys;
+//      unless the profile is active, so the okf profile must stay gated;
 //   2. the post-deploy replica gate exempts the agent's run-store one-shot —
 //      a one-shot that completed sits at 0/1 forever, which the gate reads
 //      as an unhealthy service and never converges.
@@ -70,13 +68,10 @@ describe('the Ansible agent-tier contract', () => {
     expect(names.some((name) => name.includes('Refuse the retrieval knobs'))).toBe(true);
   });
 
-  it('builds the compose profile list with the agent profile gated on agent_enabled', () => {
-    expect(composeProfilesBlock).toContain('--profile agent');
-    // The gate is the deployment's own var, defaulted off: a deployment
-    // that never opts in keeps today's service list.
-    expect(composeProfilesBlock).toMatch(
-      /agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/
-    );
+  it('builds the compose profile list without the retired agent and legacy-query profiles', () => {
+    expect(composeProfilesBlock).not.toContain('--profile agent');
+    expect(composeProfilesBlock).not.toContain('--profile legacy-query');
+    expect(composeProfilesBlock).not.toMatch(/agent_enabled/);
   });
 
   it('builds the compose profile list with the okf profile gated on okf_enabled (#2465)', () => {
@@ -134,9 +129,9 @@ describe('the Ansible agent-tier contract', () => {
     const assertTasks = code.split(/^ {4}- name:/m).slice(1);
     const refusal = assertTasks.find((task) => task.includes('retriever_arango_search_mode'));
     expect(refusal).toBeDefined();
-    // The whole task is agent-only: the gate rides a `when:`, the way the
-    // completion check does.
-    expect(refusal).toMatch(/when:\s*\(agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\)\s*==\s*'1'/);
+    // The refusal is unconditional: the agent lane is always part of the
+    // deployment, so no `when:` switch gates the assert.
+    expect(refusal).not.toMatch(/^\s*when:/m);
     const conditions = refusal.split('\n').filter((line) => line.trim().startsWith('- '));
     for (const knob of REFUSED_KNOBS) {
       const parsed = surface.get(knob.name);

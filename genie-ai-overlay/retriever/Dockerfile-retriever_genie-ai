@@ -146,7 +146,7 @@ RUN useradd -ms /bin/bash user && \
     chown -R user:user /app /home/user
 
 # Step G: Install the SSL bypass runtime patch via a .pth site-init hook
-# (no-op unless OPEA_SSL_SKIP_VERIFY=1). The installer derives the site-packages
+# (no-op unless MODEL_SSL_SKIP_VERIFY=1). The installer derives the site-packages
 # path from the running interpreter, so no hardcoded python3.x path is needed.
 # docarray_alias_shim.py (Step D) is picked up automatically when present.
 COPY --chmod=0755 genie-ai-overlay/build-patches/install_site_startup.sh /app/install_site_startup.sh

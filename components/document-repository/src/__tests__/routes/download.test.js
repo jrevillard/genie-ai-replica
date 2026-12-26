@@ -92,14 +92,16 @@ jest.mock('../../middlewares/fileUpload', () => ({
 jest.mock('archiver', () => jest.fn(() => ({ pipe: jest.fn(), file: jest.fn(), finalize: jest.fn() })));
 
 // Mock fs so the controller's _getFileAndPath can succeed
-jest.mock('fs', () => ({
-  existsSync: jest.fn(() => true),
-  mkdirSync: jest.fn(),
-  promises: {
-    access: jest.fn(),
-    readFile: jest.fn()
-  }
-}));
+jest.mock('fs', () =>
+  require('../helpers/fsMock')({
+    existsSync: jest.fn(() => true),
+    mkdirSync: jest.fn(),
+    promises: {
+      access: jest.fn(),
+      readFile: jest.fn()
+    }
+  })
+);
 
 const path = require('path');
 const fs = require('fs').promises;

@@ -48,18 +48,7 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   // The host move's own edges onto the unmigrated services area — the
   // ratchet shrinks as the deferred-leaf wave dissolves them.
   'src/host/http/controllers/authz-resolver-controller.js -> services/authz-resolver-service',
-  'src/host/composition.js -> services/authz-resolver-service',
-  // The ingest worker's edges onto the interim service shims (the merged
-  // tree keeps the shims as the wiring layer the worker's suite mocks —
-  // #2711 carry-over). They shrink when the worker composes from the
-  // barrel like the rest of the host.
-  'src/host/workers/ingestWorker.js -> services/arango-errors',
-  'src/host/workers/ingestWorker.js -> services/audit-service',
-  'src/host/workers/ingestWorker.js -> services/concept-meta-service',
-  'src/host/workers/ingestWorker.js -> services/graph-lifecycle-service',
-  'src/host/workers/ingestWorker.js -> services/lifecycle-service',
-  'src/host/workers/ingestWorker.js -> services/safe-frontmatter',
-  'src/host/workers/ingestWorker.js -> services/service-token'
+  'src/host/composition.js -> services/authz-resolver-service'
 ];
 // Non-literal loads (variable/template specifiers, aliased require,
 // createRequire, Module._load, computed import()) that exist under src today,
@@ -1531,19 +1520,12 @@ describe('architecture: import boundaries', () => {
   });
 
   test('S1: the services/ barrel edges are exactly the wired shim set', () => {
-    // #3072 review: the crawl-conversion and service-token shims resolve
-    // through the composition barrel — ONE instance per process (the token
-    // cache, the conversion registry and the semaphore are process state a
-    // second instance would fork). (The ragas-suite shim was deleted with
-    // its dead legacy controller — #3133; the head-suite/head-test shims
-    // went with the #3140 coverage wave — nothing imported them, the live
-    // composed instances ride the composition barrel directly.)
-    expect(gate.serviceBarrelEdges()).toEqual([
-      'services/authz-resolver-service.js',
-      'services/concept-ceiling.js',
-      'services/crawl-conversion-service.js',
-      'services/service-token.js'
-    ]);
+    // Only the deferred authz-resolver shim remains in services/ and
+    // resolves through the composition barrel. (The flat service shims were
+    // deleted in #3145; the ragas-suite shim went with its dead legacy
+    // controller — #3133; the head-suite/head-test shims went with the #3140
+    // coverage wave.)
+    expect(gate.serviceBarrelEdges()).toEqual(['services/authz-resolver-service.js']);
     const dir = fixture({
       'services/other.js': "require('../src/host/composition');\n",
       'services/with-ext.js': "require('../src/host/composition.js');\n"

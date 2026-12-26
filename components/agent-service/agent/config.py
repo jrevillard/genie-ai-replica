@@ -273,7 +273,7 @@ class NoAgentConfig:
             # carries only the GPU-node key.
             bearer=source.get("OPENAI_API_KEY") or source.get("VLLM_API_KEY"),
             probe_bearer=source.get("VLLM_API_KEY"),
-            tls_verify=str(source.get("OPEA_SSL_SKIP_VERIFY", "")) != "1",
+            tls_verify=str(source.get("MODEL_SSL_SKIP_VERIFY", "")) != "1",
             probe_timeout_seconds=_env_float(source, "MODEL_PROBE_TIMEOUT_SECONDS", 10.0),
             detect_ttl_seconds=_env_int(source, "MODEL_DETECT_TTL", 60),
             answer_translation_enabled=_env_flag(source, "AGENT_ANSWER_TRANSLATION_ENABLED", "false"),

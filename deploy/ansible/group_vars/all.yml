@@ -72,21 +72,14 @@ compose_file: docker-compose.yaml
 # genuinely broken stack still fails the gate — just slower.
 deploy_stabilization_timeout: 4200
 deploy_opea: "1"
-# Legacy-query tier (issue #2359): the chatqna family the BFF legacy relay
-# (AGENT_ENABLED=0) answers through. The agentic path does not use it, so it is
-# retired from the default deployment — override to "1" to restore the legacy
-# relay (compose: also adds the --profile legacy-query flag).
-deploy_legacy_query: "0"
 enable_observability: "0"
 # OKF feature flag (2026-10-21): 0 parks the OKF stack (containers, Kong
 # route, UI). Deployments running OKF (el-salvador, the local build) override
 # to "1" in their group_vars.
 okf_enabled: "0"
-# Agentic feature flag (Epic 1): 0 parks the agent service (zero replicas, no
-# host port, no gateway route) — the agentic path stays unreachable. A
-# deployment that wants the service running overrides this to "1".
-agent_enabled: "0"
-# The runtime the agent service serves — REQUIRED once agent_enabled is "1",
+# The agent stack is always on (#3127 Phase 2: the agentic path is the only
+# answering path). There is no activation flag.
+# The runtime the agent service serves — REQUIRED,
 # and like the run-budget knobs beside it it now ships the reference value
 # (the base image's runtime; empty = unset = a refusal): the service resolves
 # the runtime at startup (its readiness answer is a 503 naming the refusal
@@ -96,10 +89,10 @@ agent_enabled: "0"
 # image, whose runtime is the reference loop. The values are the code's
 # registry (custom-minimal-loop / pydantic-ai / deep-agents).
 agent_runtime_id: "custom-minimal-loop"
-# The BFF's agentic routing target (read when agent_enabled is "1"); default
-# matches the compose service name on the documented port.
+# The BFF's agentic routing target; default matches the compose service name
+# on the documented port.
 agent_service_url: "http://agent-service:8010"
-# Agentic run-surface knobs — REQUIRED once agent_enabled is "1", read
+# Agentic run-surface knobs — REQUIRED, read
 # fail-closed by the BFF and the agent service: a run against a deployment
 # that has set one of them EMPTY is answered 503 naming the missing knob (no
 # numeric default exists in the CODE's enforcement path). The DEPLOYMENT
@@ -184,8 +177,8 @@ agent_audit_key: ""
 agent_run_retention_days: "90"
 # The agent run store's least-privilege user password (ADR-017 D2): the
 # migrate tier creates the 'agent-service' ArangoDB user with it and only
-# the agent service authenticates with it. REQUIRED when the agent runs
-# (agent_enabled=1) - set a per-venue random value.
+# the agent service authenticates with it. REQUIRED - set a per-venue random
+# value.
 agent_arango_password: ""
 # Per-service ArangoDB user passwords (#2457, ADR agentic-018 T15): the
 # migrate tier's provision-service-users one-shot creates one user per
@@ -294,8 +287,8 @@ vllm_api_key: ""
 
 # OPEA runtime patches (set in group_vars/<env>/vars.yml when needed)
 # These are independent of gpu_node_host. For example:
-#   - Remote GPU node with Let's Encrypt: no need to set opea_ssl_skip_verify
-#   - Remote GPU node with self-signed cert: set opea_ssl_skip_verify = "1"
+#   - Remote GPU node with Let's Encrypt: no need to set model_ssl_skip_verify
+#   - Remote GPU node with self-signed cert: set model_ssl_skip_verify = "1"
 # REQUIRED, not implied, when gpu_node_host is set AND gpu_self_signed_certs is
 # true (which is this file's default): the GPU node's certificate is then
 # self-signed by construction, and OPEA-side verification is opt-in. Before the
@@ -304,7 +297,7 @@ vllm_api_key: ""
 # first model call with CERTIFICATE_VERIFY_FAILED. Set "1" there. It is NOT
 # derived automatically from the two variables above: silently turning off
 # certificate verification is not a decision a template should make.
-opea_ssl_skip_verify: ""
+model_ssl_skip_verify: ""
 
 # Keycloak SSL verification (independent of OPEA settings)
 # Set to "1" when Keycloak uses a self-signed certificate.

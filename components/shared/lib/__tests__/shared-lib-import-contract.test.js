@@ -249,10 +249,10 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
   it('the specifier pattern still MATCHES the shipped imports', () => {
     // The scan's own discovery is a regex — and a regex that matches nothing
     // leaves the whole gate green while it scans nothing. So the match count
-    // is pinned: today 228 specifiers (62 bare barrel, 166 deep) across the
-    // three components, and every component must contribute. A formatting
-    // change that hides the specifiers (spaces inside the call) would
-    // otherwise silently un-scan them.
+    // is pinned: today 170 specifiers across the three components, and every
+    // component must contribute. A formatting change that hides the
+    // specifiers (spaces inside the call) would otherwise silently un-scan
+    // them.
     const perComponent = {};
     let total = 0;
     for (const { component, file } of imageFiles) {
@@ -264,9 +264,9 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
     // The component set is the DERIVED model: a fourth image carrying
     // shared/lib joins the scan without this test being edited (#2891).
     expect(Object.keys(perComponent).sort()).toEqual(Object.keys(IMAGE_MODEL).sort());
-    // The floor: the shipped tree carries 228 specifiers; a drop of more
+    // The floor: the shipped tree carries 170 specifiers; a drop of more
     // than a handful means the pattern stopped matching something.
-    expect(total).toBeGreaterThanOrEqual(200);
+    expect(total).toBeGreaterThanOrEqual(165);
     for (const component of Object.keys(IMAGE_MODEL)) {
       expect(perComponent[component]).toBeGreaterThan(0);
     }

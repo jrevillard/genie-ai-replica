@@ -2,11 +2,9 @@
 
 require('../setup-env');
 
-// The shared routing helper. The helper is the ONLY place
-// in the component that reads AGENT_ENABLED (the single-read invariant is
-// pinned by the source scan below), and its read happens ONCE at module load
-// (the OKF_ENABLED pattern): a test that wants a different flag value
-// re-requires the module under jest.isolateModules with the env set first.
+// The agent-service endpoint helper. The agent is the only answering path:
+// there is no AGENT_ENABLED switch anywhere in the component (the source scan
+// below pins that it stays deleted).
 
 const fs = require('fs');
 const path = require('path');
@@ -18,51 +16,6 @@ function requireRouting() {
   });
   return mod;
 }
-
-describe('isAgentPathEnabled', () => {
-  const originalValue = process.env.AGENT_ENABLED;
-
-  afterEach(() => {
-    if (originalValue === undefined) {
-      delete process.env.AGENT_ENABLED;
-    } else {
-      process.env.AGENT_ENABLED = originalValue;
-    }
-  });
-
-  it('is OFF when the flag is unset (dark-launch polarity — unset means parked)', () => {
-    delete process.env.AGENT_ENABLED;
-    const { isAgentPathEnabled } = requireRouting();
-    expect(isAgentPathEnabled()).toBe(false);
-  });
-
-  it('is ON only for the exact value 1', () => {
-    process.env.AGENT_ENABLED = '1';
-    expect(requireRouting().isAgentPathEnabled()).toBe(true);
-  });
-
-  it('accepts a padded 1 (trimmed, like the OKF_ENABLED read)', () => {
-    process.env.AGENT_ENABLED = ' 1 ';
-    expect(requireRouting().isAgentPathEnabled()).toBe(true);
-  });
-
-  it('is OFF for 0, empty and every non-01 value (true included — the contract is 0/1)', () => {
-    for (const value of ['0', '', 'true', 'false', 'yes', '01', '2']) {
-      process.env.AGENT_ENABLED = value;
-      expect(requireRouting().isAgentPathEnabled()).toBe(false);
-    }
-  });
-
-  it('reads the flag ONCE at module load (a later env change does not flip a loaded module)', () => {
-    process.env.AGENT_ENABLED = '0';
-    const { isAgentPathEnabled } = requireRouting();
-    expect(isAgentPathEnabled()).toBe(false);
-    process.env.AGENT_ENABLED = '1';
-    // The loaded module keeps its load-time answer — the branch decision is
-    // fixed per process, not per request.
-    expect(isAgentPathEnabled()).toBe(false);
-  });
-});
 
 describe('agentRunUrl', () => {
   const originalValue = process.env.AGENT_SERVICE_URL;
@@ -104,9 +57,14 @@ describe('agentRunUrl', () => {
     process.env.AGENT_SERVICE_URL = 'http://agent-svc:9999/v1/runs/';
     expect(requireRouting().agentRunUrl()).toBe('http://agent-svc:9999/v1/runs');
   });
+
+  it('exports no activation switch — the agent is the only answering path', () => {
+    const mod = requireRouting();
+    expect(mod.isAgentPathEnabled).toBeUndefined();
+  });
 });
 
-describe('the single-read invariant (story 2.4 — the helper is the only AGENT_ENABLED read)', () => {
+describe('the no-flag invariant (there is no AGENT_ENABLED switch)', () => {
   const COMPONENT_ROOT = path.join(__dirname, '..', '..', '..');
 
   function componentSources(dir) {
@@ -130,13 +88,10 @@ describe('the single-read invariant (story 2.4 — the helper is the only AGENT_
     return out;
   }
 
-  it('no shipped component source reads process.env.AGENT_ENABLED outside agent-routing.js', () => {
+  it('no shipped JS component source reads process.env.AGENT_ENABLED', () => {
     const offenders = componentSources(COMPONENT_ROOT)
-      .map((file) => ({ file, source: fs.readFileSync(file, 'utf8') }))
-      .filter(
-        ({ file, source }) => path.basename(file) !== 'agent-routing.js' && source.includes('process.env.AGENT_ENABLED')
-      )
-      .map(({ file }) => path.relative(COMPONENT_ROOT, file));
+      .filter((file) => !file.endsWith('.py') && fs.readFileSync(file, 'utf8').includes('process.env.AGENT_ENABLED'))
+      .map((file) => path.relative(COMPONENT_ROOT, file));
 
     expect(offenders).toEqual([]);
   });

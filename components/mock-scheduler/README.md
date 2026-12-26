@@ -14,10 +14,9 @@ python server.py --host 0.0.0.0 --port 8090   # these are the defaults
 ```
 
 The MCP endpoint is `/mcp` (Streamable HTTP). Compose ships the service
-(the `agent` profile, `AGENT_ENABLED` replica gate on Swarm) — the agent
-consumes it through the `AGENT_MCP_SERVER_SCHEDULER_URL` env knob (default
-empty: unset, the agent never dials it and the catalog's scheduler entries
-cost themselves).
+(always-on since #3142) — the agent consumes it through the
+`AGENT_MCP_SERVER_SCHEDULER_URL` env knob (default empty: unset, the agent
+never dials it and the catalog's scheduler entries cost themselves).
 
 ## The tools
 

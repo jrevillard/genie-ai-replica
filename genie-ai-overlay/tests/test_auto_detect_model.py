@@ -36,9 +36,9 @@ class TestModelCacheProbe:
     """Tests for core.model_cache._probe function."""
 
     def test_returns_model_id_on_success_with_ssl_skip(self, monkeypatch):
-        """When OPEA_SSL_SKIP_VERIFY=1, probe uses verify=False (self-signed certs)."""
+        """When MODEL_SSL_SKIP_VERIFY=1, probe uses verify=False (self-signed certs)."""
         monkeypatch.setenv("VLLM_API_KEY", "test-key")
-        monkeypatch.setenv("OPEA_SSL_SKIP_VERIFY", "1")
+        monkeypatch.setenv("MODEL_SSL_SKIP_VERIFY", "1")
 
         mock_resp = MagicMock()
         mock_resp.json.return_value = {"data": [{"id": "ibm-granite/granite-3.3-2b-instruct"}]}
@@ -53,9 +53,9 @@ class TestModelCacheProbe:
         assert call_kwargs.kwargs["headers"]["Authorization"] == "Bearer test-key"
 
     def test_returns_model_id_on_success_with_ca_certs(self, monkeypatch):
-        """Without OPEA_SSL_SKIP_VERIFY, probe uses verify=True (CA-signed certs)."""
+        """Without MODEL_SSL_SKIP_VERIFY, probe uses verify=True (CA-signed certs)."""
         monkeypatch.setenv("VLLM_API_KEY", "test-key")
-        monkeypatch.delenv("OPEA_SSL_SKIP_VERIFY", raising=False)
+        monkeypatch.delenv("MODEL_SSL_SKIP_VERIFY", raising=False)
 
         mock_resp = MagicMock()
         mock_resp.json.return_value = {"data": [{"id": "ibm-granite/granite-3.3-2b-instruct"}]}

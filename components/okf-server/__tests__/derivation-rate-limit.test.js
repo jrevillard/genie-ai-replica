@@ -28,7 +28,9 @@
 // to disabled. The measured ceiling is the ADR agentic-018 T13 venue
 // run's to take; the default only bounds abuse.
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../services/authz-resolver-service', () => ({
   resolveGraphSet: jest.fn().mockResolvedValue({ graphs: [] })
 }));

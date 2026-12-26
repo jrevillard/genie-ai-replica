@@ -100,37 +100,31 @@ function deriveDeadlineMs(timeoutMs) {
 // service's `source_documents` rows forwarded verbatim.
 
 /**
- * The legacy empty-stream metadata shape — "chatqna (or the agent) never
- * answered" encoded per field, following the parser convention in
- * query-service.js (parseChatQnASSELine). ONE factory for every agentic
- * finalize path (stream terminal, disconnect partial save, non-streaming
- * JSON completion), so the call sites cannot drift into storing different
- * key sets for the same kind of query.
+ * The empty-stream metadata shape — "the agent never answered" encoded per
+ * field, following the BFF's metadata parser convention. ONE factory for every
+ * agentic finalize path (stream terminal, disconnect partial save,
+ * non-streaming JSON completion), so the call sites cannot drift into storing
+ * different key sets for the same kind of query.
  *
  * "Not recorded" is encoded per field:
  * - Presence-keyed fields (self_confidence, answer_translation_status) stay
  *   ABSENT. The Inspector renders the self-confidence block on
  *   hasOwnProperty, so an explicit null here would claim "feature was on,
- *   no sentinel" on a turn chatqna never answered; absence reads as
+ *   no sentinel" on a turn that was never answered; absence reads as
  *   "never reported" — the same meaning absence carries on the streamed
  *   path. `answer_translation_status` is the agentic lanes' persisted key
  *   (the translation leg's answer-side V05 status, query-routes.js /
- *   agent-json-result.js); `query_translation_status` stays the LEGACY
- *   lane's query-side fact (what the history translator fed the embedder)
- *   and never appears on an agentic doc under that name — the agentic
- *   doc's own query-side fact rides the usage record instead
- *   (`agent_run.usage_record.preparation_status`, the run's first search
- *   query's preparation status). "chatqna never answered" itself is
- *   what `abstained: null` below marks: no streamed path ever sets it to
- *   null.
+ *   agent-json-result.js); `query_translation_status` belongs to the
+ *   retired legacy lane and never appears on an agentic doc under that
+ *   name — the agentic doc's own query-side fact rides the usage record
+ *   instead (`agent_run.usage_record.preparation_status`, the run's first
+ *   search query's preparation status). "never answered" itself is what
+ *   `abstained: null` below marks: no streamed path ever sets it to null.
  * - Value-keyed fields carry the explicit null (or the value default) the
  *   parser normalizes them to: `abstained` is null here, not false — false
- *   would mean "chatqna answered and chose not to abstain" (a clean
- *   low-confidence miss), this is "we never got an answer", and a post-hoc
- *   AQL counting abstentions has to be able to tell them.
- *
- * (Moved here from routes/query-routes.js: the non-streaming
- * JSON consumer assembles the same base shape and a second copy would drift.)
+ *   would mean "answered and chose not to abstain" (a clean low-confidence
+ *   miss), this is "we never got an answer", and a post-hoc AQL counting
+ *   abstentions has to be able to tell them.
  *
  * @returns {Object}
  */
@@ -185,21 +179,19 @@ function agentPauseBlock(payload) {
 /**
  * Assemble the metadata object one agentic turn persists and streams.
  *
- * Base: the legacy empty-stream shape (`emptyStreamMetadata()` — abstained
- * null, filter_labels null), so an agentic doc is indistinguishable in shape
- * from a legacy one — with ONE deliberate override: `abstained`
- * normalizes to `false`, the legacy answered vocabulary. An agentic turn is
- * an ANSWER (its insufficiency, when any, lives in grounding_status / the
- * marking), and the legacy `null` means "chatqna never answered" — an
- * agentic turn must never read as that in abstention analytics. The
- * non-streaming JSON consumer re-derives `abstained` from the verdict on top
- * of this base (the V05 vocabulary: a verdict-bearing answered run
- * is false unless the insufficiency was required; NO verdict restores null —
- * "decision never reported"). The verdict overlays the additive grounding
- * fields and the citation set; a run WITHOUT a verdict event defaults to
- * `unverified` — never a confident default. The `agent_run` block (run_id +
- * the terminal usage record when one arrived) rides additively on the wire
- * and into the persisted doc — the version-record persistence.
+ * Base: the empty-stream shape (`emptyStreamMetadata()` — abstained null,
+ * filter_labels null) — with ONE deliberate override: `abstained` normalizes
+ * to `false`. An agentic turn is an ANSWER (its insufficiency, when any,
+ * lives in grounding_status / the marking), and the base `null` means "never
+ * answered" — an agentic turn must never read as that in abstention
+ * analytics. The non-streaming JSON consumer re-derives `abstained` from the
+ * verdict on top of this base (the V05 vocabulary: a verdict-bearing answered
+ * run is false unless the insufficiency was required; NO verdict restores
+ * null — "decision never reported"). The verdict overlays the additive
+ * grounding fields and the citation set; a run WITHOUT a verdict event
+ * defaults to `unverified` — never a confident default. The `agent_run` block
+ * (run_id + the terminal usage record when one arrived) rides additively on
+ * the wire and into the persisted doc — the version-record persistence.
  *
  * The base factory defaults to THIS module's own `emptyStreamMetadata` — the
  * one home: a caller cannot inject a divergent base shape (the streaming
@@ -257,10 +249,7 @@ function assembleAgentMetadata({
   // run whose verdict never arrived (this assembly is agent-only, so the
   // override at the assembly root covers both branches — never a
   // per-branch special case). Null is the file's own "never reported"
-  // encoding (self_confidence stays absent for the same reason). The
-  // LEGACY empty-stream shape is untouched: its consumer (the chatqna
-  // relay) overwrites the field with the measured number whenever chatqna
-  // actually reports one.
+  // encoding (self_confidence stays absent for the same reason).
   metadata.confidence_score = null;
   if (verdict) {
     metadata.grounding_status = verdict.grounding_status;
@@ -419,10 +408,7 @@ function seamRunOutcome(event, usageRecord) {
 
 // The event-less stream's pinned message (#2570): ONE home for every lane
 // that ends a stream with no answer. Its consumers are the streaming frame
-// writer and the non-streaming JSON consumer (the agent seam) AND the
-// legacy chatqna stream-end error in query-routes.js (the CHATQNA_STREAM_ERROR
-// frame) - the wording is deliberately shared across protocols, so a reword
-// here changes the legacy lane's text too.
+// writer and the non-streaming JSON consumer (the agent seam).
 const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
 
 // The spoke-but-cut stream's pinned message (#2905): ONE home for the client
@@ -433,19 +419,7 @@ const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
 // the raw transport text, the timeout sentence or the close wording
 // depending on which entry served it and which socket event carried the
 // news. The raw transport text stays in each handler's own log event.
-// Unlike SEAM_NO_ANSWER_MESSAGE this wording is the agent lanes' own — the
-// legacy chatqna lane does not consume it.
 const SEAM_SPOKE_CUT_MESSAGE = 'the agent stream terminated';
-
-// The legacy spoke-cut stream's pinned message (#2941): ONE home for the
-// client wording of a legacy chatqna stream that DELIVERED part of an answer
-// and was cut before its terminal. Its consumer is the legacy lane's
-// streamFailureMessage in query-routes.js — the same one-home discipline the
-// no-answer sentence above applies to it (that sentence already travels
-// through this module). The wording is deliberately NOT
-// SEAM_SPOKE_CUT_MESSAGE: the agent lanes' cut sentence names the agent
-// stream, the legacy lane's names the upstream.
-const LEGACY_SPOKE_CUT_MESSAGE = 'the upstream stream terminated';
 
 // The client-facing wordings for the PRE-STREAM transport failures (#2907):
 // the raw transport text is the BFF's own upstream diagnostic (it can name
@@ -703,7 +677,6 @@ module.exports = {
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_SPOKE_CUT_MESSAGE,
-  LEGACY_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
   agentServiceCatchAllMessage,

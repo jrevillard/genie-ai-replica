@@ -1,20 +1,17 @@
 'use strict';
 
 // The non-streaming JSON path's I/O matrix as executable
-// checks. AGENT_ENABLED=1 is set BEFORE any module loads (the routing helper
-// reads it once at module load), so every test here exercises the AGENTIC
-// branch of POST /api/queries through the REAL endpoint: the route wiring,
-// the REAL createQuery agentic branch, the REAL seam consumer
-// (runAgentJsonTurn) and the ONE persist/analytics tail — with the query
-// service's DB collections injected as mocks and axios (the /v1/runs leg)
-// scripted per test. The legacy suite (query-routes.test.js, flag off) pins
-// the byte-identical legacy path; the streaming suite
-// (agent-frame-writer.test.js) pins the other entry of the same contract.
+// checks. Every test here exercises the AGENTIC branch of POST /api/queries
+// through the REAL endpoint: the route wiring, the REAL createQuery agentic
+// branch, the REAL seam consumer (runAgentJsonTurn) and the ONE
+// persist/analytics tail — with the query service's DB collections injected
+// as mocks and axios (the /v1/runs leg) scripted per test. The streaming
+// suite (agent-frame-writer.test.js) pins the other entry of the same
+// contract.
 
 require('../setup-env');
 const { EXECUTION_VERSIONS } = require('../fixtures/agent-run-attribution');
 
-process.env.AGENT_ENABLED = '1';
 delete process.env.AGENT_SERVICE_URL;
 delete process.env.STREAMING_TRANSLATION_ENABLED;
 
@@ -126,7 +123,6 @@ beforeAll(() => {
 });
 afterAll(() => {
   process.exit = originalExit;
-  delete process.env.AGENT_ENABLED;
 });
 
 const { createApp } = require('../../src/host/main');
@@ -466,21 +462,6 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(response.status).toBe(201);
     expect(response.body.response).toBe('an answer');
     expect(logger.warn).not.toHaveBeenCalledWith('AgentJsonResult.seam_parse_error', expect.anything());
-  });
-
-  it('a test-mode deployment stays deterministic whatever the flag says (mock outranks the agent)', async () => {
-    process.env.CONTEXT_OPTION = 'test-mode';
-    try {
-      const response = await postQuery();
-
-      // The mock branch served: no agent leg, no /v1/runs call.
-      expect(axios.post).not.toHaveBeenCalled();
-      expect(response.status).toBe(201);
-      expect(response.body.response).toContain('mock response');
-      expect(collections.update).toHaveBeenCalledWith('q1', expect.objectContaining({ isAnswered: true }));
-    } finally {
-      delete process.env.CONTEXT_OPTION;
-    }
   });
 
   it('flushes the trailing unterminated seam line before the terminal (the frame-writer remainder idiom)', async () => {

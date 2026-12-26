@@ -164,7 +164,7 @@ describeRender('ROCm env.j2 render gate', () => {
 
   test('the ROCm shapes force the TLS skip the self-signed node needs', () => {
     // Without it every model call to the node fails a certificate check.
-    expect(variable(local, 'OPEA_SSL_SKIP_VERIFY')).toBe('1');
-    expect(variable(remote, 'OPEA_SSL_SKIP_VERIFY')).toBe('1');
+    expect(variable(local, 'MODEL_SSL_SKIP_VERIFY')).toBe('1');
+    expect(variable(remote, 'MODEL_SSL_SKIP_VERIFY')).toBe('1');
   });
 });

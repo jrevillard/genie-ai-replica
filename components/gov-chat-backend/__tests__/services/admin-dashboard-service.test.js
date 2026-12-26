@@ -689,29 +689,32 @@ describe('AdminDashboardService', () => {
 
     it('queries the FULL fleet — the Compose-label names Python services carry under ENABLE_OBSERVABILITY=0 (#1151)', async () => {
       // With the OTel SDK off, no service.name is set at source and the
-      // fluentd label forwards the COMPOSE BLOCK NAME (chatqna-xeon-
-      // backend-server, dataprep-arango-service, retriever-arango-service).
-      // A debug query listing only backend/genieai-* misses ~60% of the
-      // fleet exactly when diagnosing an OPEA-side failure.
+      // fluentd label forwards the COMPOSE BLOCK NAME (dataprep-arango-
+      // service, retrieval-service). A debug query listing only
+      // backend/genieai-* misses ~60% of the fleet exactly when diagnosing an
+      // agent-side failure.
       await adminDashboardService.debugYesterdayLogs();
       const q = mockVlClient.query.mock.calls[0][0].q;
       // Per-family pins use the names the pipeline ACTUALLY stamps — the
       // Compose BLOCK names under ENABLE_OBSERVABILITY=0 (verified against
       // docker-compose.yaml): prefix-wildcards only where the block names
-      // carry the prefix (chatqna-xeon-*, dataprep-arango-*), EXACT names
-      // where they do not (embedding and textgen are bare block names —
-      // 'embedding-*' matches nothing).
-      expect(q).toContain('chatqna-*');
+      // carry the prefix (dataprep-arango-*, vllm-*), EXACT names where they
+      // do not (translation and tei are bare block names — 'tei-*' matches
+      // nothing).
       expect(q).toContain('dataprep-*');
-      expect(q).toContain('retriever-*');
-      expect(q).toContain(' embedding');
-      expect(q).toContain(' textgen');
+      expect(q).toContain('vllm-*');
+      expect(q).toContain(' tei');
+      expect(q).toContain(' translation');
       expect(q).toContain('redis-cache');
       expect(q).toContain('clamav');
       expect(q).toContain('arango-vector-db');
       expect(q).toContain('okf-server');
-      expect(q).not.toContain('embedding-*');
-      expect(q).not.toContain('textgen-*');
+      expect(q).not.toContain('chatqna-*');
+      expect(q).not.toContain('retriever-*');
+      expect(q).not.toContain(' reranker');
+      expect(q).not.toContain(' embedding');
+      expect(q).not.toContain(' textgen');
+      expect(q).not.toContain(' guardrail');
     });
 
     it('marks the answer truncated when the response hits the limit cap (#1151)', async () => {

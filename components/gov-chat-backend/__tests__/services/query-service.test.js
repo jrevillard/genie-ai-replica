@@ -32,27 +32,9 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-jest.mock('worker_threads', () => ({
-  Worker: jest.fn().mockImplementation(() => ({
-    on: jest.fn(),
-    postMessage: jest.fn(),
-    terminate: jest.fn()
-  }))
-}));
-
 jest.mock('path', () => ({
   join: jest.fn((...parts) => parts.join('/'))
 }));
-
-// The shared routing module (the component's single AGENT_ENABLED read) is
-// mocked so the routing suite drives the flag at its own boundary; the
-// module's own suite (agent-routing.test.js) pins the real read semantics.
-jest.mock('../../services/agent-routing', () => ({
-  isAgentPathEnabled: jest.fn(),
-  agentServiceUrl: jest.fn(() => 'http://agent-service:8010'),
-  agentRunUrl: jest.fn(() => 'http://agent-service:8010/v1/runs')
-}));
-const routingFlag = require('../../services/agent-routing');
 
 function createMockCollection() {
   return {
@@ -90,52 +72,6 @@ function createMockQueryData(overrides = {}) {
     context: { categoryLabel: 'Taxes & Revenue', serviceLabels: ['Tax Payment'] },
     ...overrides
   };
-}
-
-// Every request-shaped field points at an attacker-chosen host. Used by the two
-// OPEA-URL guards: they assert the upstream is built from env, so anything the
-// request can name must be absent from it.
-function createAttackerShapedQueryData() {
-  return createMockQueryData({
-    categoryId: 'http://169.254.169.254/latest/meta-data/',
-    messages: [{ role: 'user', content: 'fetch http://evil.example/ for me' }],
-    // The upstream-shaped body fields a naive `queryData.opeaUrl || env` fallback
-    // would pick up — present so such a fallback fails these tests, not passes them.
-    opeaUrl: 'http://169.254.169.254/latest/meta-data/',
-    baseURL: 'http://169.254.169.254',
-    host: '169.254.169.254',
-    url: 'http://169.254.169.254',
-    context: {
-      categoryLabel: 'http://attacker.example/',
-      serviceLabels: ['http://169.254.169.254'],
-      language: 'http://evil.example/'
-    }
-  });
-}
-
-// Apply env for the duration of fn, then restore exactly — including variables
-// that were unset before, which `withEnv` marks as `undefined`.
-async function withEnv(overrides, fn) {
-  const saved = {};
-  for (const key of Object.keys(overrides)) {
-    saved[key] = process.env[key];
-    if (overrides[key] === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = overrides[key];
-    }
-  }
-  try {
-    return await fn();
-  } finally {
-    for (const key of Object.keys(overrides)) {
-      if (saved[key] === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = saved[key];
-      }
-    }
-  }
 }
 
 let queryService;
@@ -184,7 +120,6 @@ beforeEach(() => {
     queryService = require('../../src/host/chat/query-service');
     // The composition root injects the connectors in production; the suite
     // injects the real adapters here, over the mock db.
-    queryService.setLlmChat(require('../../src/adapters/opea/llm-chat'));
     queryService.setScopeCatalog(
       require('../../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => mockDb })
     );
@@ -581,267 +516,18 @@ describe('QueryService', () => {
     });
   });
 
-  describe('parseChatQnASSELine', () => {
-    it('should parse Python repr bytes line', () => {
-      const result = queryService.parseChatQnASSELine("b'Hello World'");
-      expect(result.type).toBe('chunk');
-      expect(result.content).toBe('Hello World');
-    });
-
-    it('should parse double-quoted Python repr', () => {
-      const result = queryService.parseChatQnASSELine('b"Hello World"');
-      expect(result.type).toBe('chunk');
-      expect(result.content).toBe('Hello World');
-    });
-
-    it('should return done for [DONE]', () => {
-      const result = queryService.parseChatQnASSELine('[DONE]');
-      expect(result.type).toBe('done');
-    });
-
-    it('should return error for unparseable lines', () => {
-      const result = queryService.parseChatQnASSELine('some random text');
-      expect(result.type).toBe('error');
-      expect(result.raw).toBe('some random text');
-    });
-
-    it('should decode escape sequences', () => {
-      const result = queryService.parseChatQnASSELine("b'Hello\\nWorld'");
-      expect(result.type).toBe('chunk');
-      expect(result.content).toBe('Hello\nWorld');
-    });
-
-    it('should decode hex escape sequences', () => {
-      const result = queryService.parseChatQnASSELine("b'\\xc3\\xa9'");
-      expect(result.type).toBe('chunk');
-      expect(result.content).toBe('é');
-    });
-
-    it('should handle escaped backslash before hex', () => {
-      const result = queryService.parseChatQnASSELine("b'\\\\xc3'");
-      expect(result.type).toBe('chunk');
-      expect(result.content).toBe('\\xc3');
-    });
-
-    it('should parse chatqna metadata JSON event', () => {
-      const meta = {
-        type: 'metadata',
-        source_documents: [{ document_id: 'f1', score: 0.95 }],
-        confidence_score: 0.9,
-        is_grounded: true
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      expect(result.type).toBe('metadata');
-      expect(result.is_grounded).toBe(true);
-      expect(result.confidence_score).toBe(0.9);
-      expect(result.source_documents).toHaveLength(1);
-      // Retrieval confidence defaults to null when chatqna omits it.
-      expect(result.retrieval_confidence_score).toBeNull();
-      // self_confidence is presence-keyed and must stay absent here: chatqna
-      // omits the key when the feature is off, and sets it to null when the
-      // feature is on but the sentinel was missing. The inspector renders on
-      // hasOwnProperty and its "no sentinel" state on a null value.
-      expect(result).not.toHaveProperty('self_confidence');
-    });
-
-    it('should pass through retrieval_confidence_score and self_confidence', () => {
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        // Citizen-facing value (LLM self-grade when feature on, fallback retrieval).
-        confidence_score: 0.82,
-        retrieval_confidence_score: 0.91,
-        self_confidence: 0.82,
-        is_grounded: true
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      expect(result.confidence_score).toBe(0.82);
-      expect(result.retrieval_confidence_score).toBe(0.91);
-      expect(result.self_confidence).toBe(0.82);
-    });
-
-    it('should pass through query_translation_status on the metadata event', () => {
-      // What the history translator fed the embedder: dropping
-      // it here would hide a degraded translation from the streamed path.
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        confidence_score: 0.5,
-        is_grounded: true,
-        query_translation_status: 'fallback_timeout'
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      expect(result.type).toBe('metadata');
-      expect(result.query_translation_status).toBe('fallback_timeout');
-    });
-
-    it('should leave query_translation_status absent when chatqna omits it', () => {
-      const meta = { type: 'metadata', source_documents: [], confidence_score: 0.5, is_grounded: true };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      expect(result).not.toHaveProperty('query_translation_status');
-    });
-
-    it('should default abstention fields when chatqna omits them', () => {
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        confidence_score: 0.5,
-        retrieval_confidence_score: 0.5,
-        is_grounded: false
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      // Normalised here rather than letting undefined reach the route: the
-      // streamed relay forwards this object whole, so a missing key would be a
-      // missing key in ArangoDB and in every AQL filter built on it.
-      expect(result.abstained).toBe(false);
-      expect(result.abstention_reason).toBeNull();
-    });
-
-    it('should pass through abstained and abstention_reason', () => {
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        confidence_score: 0,
-        retrieval_confidence_score: 0,
-        is_grounded: false,
-        abstained: true,
-        abstention_reason: 'reranker_input_too_long'
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      expect(result.abstained).toBe(true);
-      expect(result.abstention_reason).toBe('reranker_input_too_long');
-    });
-
-    it('should pass through the filter labels the retrieval filtered on', () => {
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        confidence_score: 0,
-        retrieval_confidence_score: 0,
-        is_grounded: false,
-        abstained: true,
-        abstention_reason: 'no_documents_retrieved',
-        filter_labels: ['Tax Payment', 'Taxes']
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      // The Query Inspector names the scope behind an abstention from these
-      // labels. The parser rebuilds the event from a whitelist, so a field
-      // missing from it is dropped here and the scope is empty for every
-      // streamed query.
-      expect(result.filter_labels).toEqual(['Tax Payment', 'Taxes']);
-    });
-
-    it('should store null filter labels when chatqna omits them', () => {
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        confidence_score: 0.5,
-        retrieval_confidence_score: 0.5,
-        is_grounded: false
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      // Absent means the pipeline never reported a scope (a chatqna too old
-      // to carry the field) — NOT "unfiltered": an empty list is reserved for
-      // a metadata event that reported an empty scope, so the Inspector can
-      // tell the dash (not recorded) from Unfiltered.
-      expect(result.filter_labels).toBeNull();
-    });
-
-    it('should pass through a metadata field the parser does not whitelist', () => {
-      // A chatqna diagnostic field that is not on the parser's known list must
-      // still reach the streamed path: the JSON path forwards metadata
-      // verbatim, so a field-by-field rebuild makes the two paths disagree
-      // until someone edits the backend (three fields were lost this way).
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        confidence_score: 0.5,
-        is_grounded: true,
-        some_future_diagnostic: { v: 1 }
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      expect(result.some_future_diagnostic).toEqual({ v: 1 });
-    });
-
-    it('should not let a __proto__ key mutate the parsed object prototype', () => {
-      // JSON.parse surfaces a __proto__ key as an own property of the source
-      // object, but ordinary assignment would route through the inherited
-      // setter and replace the parsed object's prototype instead of copying.
-      // Built as a raw string: an object literal with a __proto__ key would
-      // set the literal's own prototype instead of producing the key.
-      const meta = '{"type":"metadata","__proto__":{"polluted":1},"is_grounded":true}';
-      const result = queryService.parseChatQnASSELine(meta);
-      expect(result.type).toBe('metadata');
-      expect(result.is_grounded).toBe(true);
-      expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
-      expect(result).not.toHaveProperty('polluted');
-    });
-
-    it('should preserve explicit null self_confidence (sentinel missing)', () => {
-      const meta = {
-        type: 'metadata',
-        source_documents: [],
-        confidence_score: 0.5,
-        retrieval_confidence_score: 0.5,
-        self_confidence: null,
-        is_grounded: true
-      };
-      const result = queryService.parseChatQnASSELine(JSON.stringify(meta));
-      // hasOwnProperty guard: explicit null must round-trip as null, not be dropped.
-      expect(result.self_confidence).toBeNull();
-      expect(result.retrieval_confidence_score).toBe(0.5);
-    });
-
-    it('should treat non-metadata JSON object as error', () => {
-      // A JSON object without type:metadata must not be mistaken for metadata.
-      const result = queryService.parseChatQnASSELine(JSON.stringify({ type: 'chunk', content: 'x' }));
-      expect(result.type).toBe('error');
-    });
-  });
-
-  describe('getMockOpeaResponse', () => {
-    it('should return response and metadata', () => {
-      const queryData = createMockQueryData();
-      const result = queryService.getMockOpeaResponse(queryData);
-      expect(result).toHaveProperty('response');
-      expect(result).toHaveProperty('metadata');
-      expect(result.metadata).toHaveProperty('source_documents');
-      expect(result.metadata).toHaveProperty('confidence_score');
-    });
-
-    it('should return category-specific response for Taxes & Revenue', () => {
-      const queryData = createMockQueryData({
-        context: { categoryLabel: 'Taxes & Revenue', serviceLabels: [] }
-      });
-      const result = queryService.getMockOpeaResponse(queryData);
-      expect(result.response).toContain('Taxes & Revenue');
-    });
-
-    it('should return general response when category is General', () => {
-      const queryData = createMockQueryData({
-        context: { categoryLabel: 'General', serviceLabels: [] }
-      });
-      const result = queryService.getMockOpeaResponse(queryData);
-      expect(result.response).toContain('general mock response');
-    });
-
-    it('should add source documents based on serviceLabels', () => {
-      const queryData = createMockQueryData({
-        context: { categoryLabel: 'Identity & Civil Registration', serviceLabels: ['National ID'] }
-      });
-      const result = queryService.getMockOpeaResponse(queryData);
-      expect(result.metadata.source_documents.length).toBeGreaterThan(0);
-    });
-
-    it('should add generic document when no specific label matches', () => {
-      const queryData = createMockQueryData({
-        context: { categoryLabel: 'General', serviceLabels: ['Some Service'] }
-      });
-      const result = queryService.getMockOpeaResponse(queryData);
-      expect(result.metadata.source_documents.length).toBeGreaterThan(0);
-      expect(result.metadata.source_documents[0].document_id).toContain('doc_generic_');
-    });
-  });
+  function agentOkResponse(text = 'Hello world.') {
+    return {
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'q' }, { seq: 0 }),
+        envelope('text_message_content', { text }, { seq: 1 }),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    };
+  }
 
   describe('createQuery', () => {
     it('should throw when userId is missing', async () => {
@@ -864,7 +550,9 @@ describe('QueryService', () => {
 
     it('should synthesize messages from legacy text field', async () => {
       const data = { userId: 'u1', sessionId: 's1', text: 'hello', context: null };
-      process.env.CONTEXT_OPTION = 'test-mode';
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      jest.spyOn(queryService, 'resolveFanoutPosture').mockResolvedValue(legacyPosture());
+      axios.post.mockResolvedValue(agentOkResponse());
       mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'q1' });
       mockQueriesCollection.update.mockResolvedValueOnce({ new: { _key: 'q1', isAnswered: true } });
       const result = await queryService.createQuery(data);
@@ -874,11 +562,12 @@ describe('QueryService', () => {
         })
       );
       expect(result).toBeDefined();
-      delete process.env.CONTEXT_OPTION;
     });
 
     it('should keep a missing category label as null — no phantom filter', async () => {
-      process.env.CONTEXT_OPTION = 'test-mode';
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      jest.spyOn(queryService, 'resolveFanoutPosture').mockResolvedValue(legacyPosture());
+      axios.post.mockResolvedValue(agentOkResponse());
       const data = createMockQueryData();
       delete data.context;
       mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'q1' });
@@ -892,21 +581,18 @@ describe('QueryService', () => {
           context: { categoryLabel: null, serviceLabels: [] }
         })
       );
-      delete process.env.CONTEXT_OPTION;
     });
 
-    it('should use mock response in test-mode', async () => {
-      process.env.CONTEXT_OPTION = 'test-mode';
+    it('completes the minted doc through the agent tail and records analytics', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      jest.spyOn(queryService, 'resolveFanoutPosture').mockResolvedValue(legacyPosture());
+      axios.post.mockResolvedValue(agentOkResponse('Hello world.'));
       const data = createMockQueryData();
       mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'q1' });
       mockQueriesCollection.update.mockResolvedValueOnce({ new: { _key: 'q1', isAnswered: true } });
       const result = await queryService.createQuery(data);
-      expect(result).toBeDefined();
       expect(result.queryId).toBe('q1');
-      expect(result.response).toBeDefined();
-      // The ONE persist/analytics tail serves the legacy
-      // branches too: the minted doc is COMPLETED (isAnswered, the branch's
-      // metadata) and analytics records the completed document.
+      expect(result.response).toBe('Hello world.');
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
         expect.objectContaining({
@@ -918,13 +604,12 @@ describe('QueryService', () => {
         { returnNew: true }
       );
       expect(mockAnalyticsService.recordQuery).toHaveBeenCalledTimes(1);
-      delete process.env.CONTEXT_OPTION;
     });
 
-    // Same regression as initStreamQuery test above — proves the bug fix in
-    // the non-streaming path too.
     it('saves text=userQuestion (visible text) when messages tail is the hidden persona prompt', async () => {
-      process.env.CONTEXT_OPTION = 'test-mode';
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      jest.spyOn(queryService, 'resolveFanoutPosture').mockResolvedValue(legacyPosture());
+      axios.post.mockResolvedValue(agentOkResponse());
       const data = {
         userId: 'u1',
         sessionId: 's1',
@@ -942,60 +627,19 @@ describe('QueryService', () => {
       expect(mockQueriesCollection.save).toHaveBeenCalledWith(
         expect.objectContaining({ text: 'Quiero instrucciones para sembrar maíz' })
       );
-      delete process.env.CONTEXT_OPTION;
-    });
-
-    // The worker path builds its own copy of the OPEA URL triple — same risk as
-    // initStreamQuery, no `nosemgrep` on it, so nothing but this test holds it.
-    it('builds the worker-path OPEA URL from deployment config only, ignoring request data', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      const workerSpy = jest
-        .spyOn(queryService, 'runOPEAWorker')
-        .mockResolvedValue({ responseTime: 12, response: 'answer', metadata: null });
-
-      try {
-        await withEnv({ OPEA_HOST: 'chatqna.internal', OPEA_PORT: '8899', CONTEXT_OPTION: undefined }, () =>
-          queryService.createQuery(createAttackerShapedQueryData())
-        );
-
-        expect(workerSpy).toHaveBeenCalledTimes(1);
-        expect(workerSpy).toHaveBeenCalledWith(
-          'http://chatqna.internal:8899/v1/chatqna',
-          expect.objectContaining({ messages: [{ role: 'user', content: 'fetch http://evil.example/ for me' }] }),
-          expect.any(Object)
-        );
-      } finally {
-        workerSpy.mockRestore();
-      }
-    });
-
-    it('falls back to the documented OPEA service name on the worker path too', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      const workerSpy = jest
-        .spyOn(queryService, 'runOPEAWorker')
-        .mockResolvedValue({ responseTime: 12, response: 'answer', metadata: null });
-
-      try {
-        await withEnv({ OPEA_HOST: undefined, OPEA_PORT: undefined, CONTEXT_OPTION: undefined }, () =>
-          queryService.createQuery(createAttackerShapedQueryData())
-        );
-
-        expect(workerSpy.mock.calls[0][0]).toBe('http://chatqna-xeon-backend-server:8888/v1/chatqna');
-      } finally {
-        workerSpy.mockRestore();
-      }
     });
   });
 
   describe('initStreamQuery', () => {
-    it('should save query and return OPEA payload', async () => {
+    it('saves the query doc and returns the query id, auth headers and query data', async () => {
       const data = createMockQueryData();
       mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const result = await queryService.initStreamQuery(data, {});
+      const result = await queryService.initStreamQuery(data, { authorization: 'Bearer x' });
       expect(result.queryId).toBe('stream-1');
-      expect(result).toHaveProperty('opeaUrl');
-      expect(result).toHaveProperty('opeaPayload');
-      expect(result.opeaPayload.stream).toBe(true);
+      expect(result.authHeaders).toEqual({ authorization: 'Bearer x' });
+      expect(result.queryData).toBe(data);
+      expect(result).not.toHaveProperty('opeaUrl');
+      expect(result).not.toHaveProperty('opeaPayload');
     });
 
     it('persists the request plan on the queries doc beside the question', async () => {
@@ -1089,61 +733,6 @@ describe('QueryService', () => {
       expect(result.queryId).toBe('stream-1');
     });
 
-    it('reads a bare serviceLabels string as ONE label, never as an empty scope', async () => {
-      // A client that sends `serviceLabels: 'Tomato'` names a scope. Dropping
-      // it would send the query out with NO filter at all: the corpus would
-      // answer from outside the scope the client declared.
-      const data = createMockQueryData({ context: { categoryLabel: null, serviceLabels: 'Tomato' } });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-
-      const result = await queryService.initStreamQuery(data, {});
-
-      expect(result.opeaPayload.context.serviceLabels).toEqual(['Tomato']);
-    });
-
-    it('forwards the legacy plural categoryLabels instead of dropping the scope', async () => {
-      // The upstream OPEA field is the PLURAL list. A caller using that
-      // spelling declared a category scope: keeping it only in the query
-      // record while the wire carries categoryLabel: null answers from the
-      // whole corpus while the caller believes it asked a scoped question.
-      const data = createMockQueryData({
-        context: { categoryLabel: null, categoryLabels: ['Taxes & Revenue'], serviceLabels: [] }
-      });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-
-      const result = await queryService.initStreamQuery(data, {});
-
-      expect(result.opeaPayload.context.categoryLabel).toBeNull();
-      expect(result.opeaPayload.context.categoryLabels).toEqual(['Taxes & Revenue']);
-    });
-
-    it('reads a bare plural categoryLabels string as ONE label', async () => {
-      // The same rule the singular spellings follow: a bare string is ONE
-      // label, never a sequence of characters and never an empty scope.
-      const data = createMockQueryData({
-        context: { categoryLabel: null, categoryLabels: 'Taxes & Revenue', serviceLabels: [] }
-      });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-
-      const result = await queryService.initStreamQuery(data, {});
-
-      expect(result.opeaPayload.context.categoryLabels).toEqual(['Taxes & Revenue']);
-    });
-
-    it('sends no categoryLabels key when the caller used the singular', async () => {
-      // The singular is this API's contract; the plural rides along only
-      // when the caller sent it. An always-present empty key would make
-      // the wire claim a plural spelling nobody used.
-      const data = createMockQueryData({
-        context: { categoryLabel: 'Crops', serviceLabels: [] }
-      });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-
-      const result = await queryService.initStreamQuery(data, {});
-
-      expect(result.opeaPayload.context.categoryLabels).toBeUndefined();
-    });
-
     it('falls back to the document nameEN when no EN translation row exists', async () => {
       // An entity imported outside the write path carries nameEN with no
       // translation document: its queries still get their category link
@@ -1155,13 +744,11 @@ describe('QueryService', () => {
         .mockResolvedValueOnce(createMockCursor(['cat-2'])) // the nameEN fallback: found
         .mockResolvedValueOnce(createMockCursor([])); // the services lookup: nothing
 
-      const result = await queryService.initStreamQuery(data, {});
+      await queryService.initStreamQuery(data, {});
 
       // The query document keeps its category link...
       const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
       expect(savedDoc.categoryId).toBe('cat-2');
-      // ...and the wire still carries exactly what the client sent.
-      expect(result.opeaPayload.context.categoryLabel).toBe('Crops');
     });
 
     it('falls back to the service nameEN for the LINK when no EN translation row exists', async () => {
@@ -1244,59 +831,6 @@ describe('QueryService', () => {
       expect(serviceQuery.strings.join('?')).not.toContain('nameEN');
     });
 
-    it('should preserve null categoryLabel (no "General" default) when categoryLabel is null', async () => {
-      const data = createMockQueryData({ context: { categoryLabel: null, serviceLabels: ['Tomato'] } });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const result = await queryService.initStreamQuery(data, {});
-      expect(result.opeaPayload.context.categoryLabel).toBeNull();
-      expect(result.opeaPayload.context.serviceLabels).toEqual(['Tomato']);
-    });
-
-    it('should default missing context to null categoryLabel (not "General")', async () => {
-      const data = createMockQueryData({ context: undefined });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const result = await queryService.initStreamQuery(data, {});
-      expect(result.opeaPayload.context.categoryLabel).toBeNull();
-    });
-
-    it('should pass through a valid categoryLabel unchanged', async () => {
-      const data = createMockQueryData({ context: { categoryLabel: 'Crops', serviceLabels: [] } });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const result = await queryService.initStreamQuery(data, {});
-      expect(result.opeaPayload.context.categoryLabel).toBe('Crops');
-    });
-
-    it('should forward the language to OPEA in its canonical form', async () => {
-      // The canonical form is the one the language maps are keyed in: trimmed
-      // and lower-case. The query routes normalize the same field the same
-      // way, so one request carries one spelling of one language.
-      const data = createMockQueryData({
-        context: { categoryLabel: 'Crops', serviceLabels: [], language: 'FR' }
-      });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const result = await queryService.initStreamQuery(data, {});
-      expect(result.opeaPayload.context.language).toBe('fr');
-    });
-
-    it('should drop a language that is not a language instead of forwarding it', async () => {
-      // The language travels to OPEA, which validates it against its own
-      // language map. A value that is not a string, and a blank one, are
-      // dropped here rather than handed over for OPEA to reject.
-      const blank = createMockQueryData({
-        context: { categoryLabel: 'Crops', serviceLabels: [], language: '   ' }
-      });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const blankResult = await queryService.initStreamQuery(blank, {});
-      expect(blankResult.opeaPayload.context.language).toBeUndefined();
-
-      const notAString = createMockQueryData({
-        context: { categoryLabel: 'Crops', serviceLabels: [], language: { code: 'fr' } }
-      });
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const result = await queryService.initStreamQuery(notAString, {});
-      expect(result.opeaPayload.context.language).toBeUndefined();
-    });
-
     // Regression test for the Query Inspector empty-text bug: when the frontend
     // sends the dual-prompt shape (messages ends with a hidden persona prompt +
     // empty assistant placeholder + a separate `userQuestion` field), the saved
@@ -1321,41 +855,6 @@ describe('QueryService', () => {
       expect(mockQueriesCollection.save).toHaveBeenCalledWith(
         expect.objectContaining({ text: 'Quiero instrucciones paso a paso para sembrar maíz' })
       );
-    });
-
-    // The `nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf` annotations on
-    // the axios.post call sites in routes/query-routes.js stand on THIS
-    // invariant: the OPEA upstream is deployment configuration, never request
-    // data. The scanner cannot verify it — the taint reaches `opeaUrl` through
-    // initStreamQuery's return object, whose sibling field `opeaPayload` IS
-    // request-derived. If a client ever gains control over the upstream, this
-    // test goes red and the suppression has to come off with the dismissal.
-    it('builds the OPEA URL from deployment config only, ignoring request data', async () => {
-      // Cursors, not a bare mock: categoryLabel / serviceLabels are attacker-shaped
-      // here on purpose, and the resolution branch swallows its own errors — an
-      // unmocked cursor would make this test depend on a caught TypeError.
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-
-      const data = createAttackerShapedQueryData();
-
-      const result = await withEnv({ OPEA_HOST: 'chatqna.internal', OPEA_PORT: '8899' }, () =>
-        queryService.initStreamQuery(data, {})
-      );
-
-      expect(result.opeaUrl).toBe('http://chatqna.internal:8899/v1/chatqna');
-    });
-
-    // Both call sites used to carry their own copy of the default, so each
-    // path is checked: a fallback that names a host nobody can resolve sends
-    // the query into a connection error instead of the ChatQnA service.
-    it('falls back to the documented OPEA service name when OPEA_HOST is unset', async () => {
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-default' });
-
-      const result = await withEnv({ OPEA_HOST: undefined, OPEA_PORT: undefined }, () =>
-        queryService.initStreamQuery(createMockQueryData(), {})
-      );
-
-      expect(result.opeaUrl).toBe('http://chatqna-xeon-backend-server:8888/v1/chatqna');
     });
   });
 
@@ -1435,24 +934,14 @@ describe('QueryService', () => {
       );
     });
 
-    it('an agentic answer leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {
-      // The agent citation envelope carries no graph_name by
-      // contract, so an agentic finalize cannot name routed graphs. The
-      // branch-driven skip (`{skipRoutedGraphs: true}`) is what leaves the
-      // sticky set untouched — the DEFAULT finalize now persists the
-      // rollback self-healing pinned above, so the option is the
-      // pin's substance.
-      await queryService.finalizeStreamQuery(
-        'q1',
-        'answer',
-        100,
-        {
-          grounding_status: 'grounded',
-          source_documents: [{ document_id: 'doc_a', url: '' }],
-          agent_run: { run_id: 'run-abc' }
-        },
-        { skipRoutedGraphs: true }
-      );
+    it('leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {
+      // The agent citation envelope carries no graph_name by contract, so the
+      // finalize never derives a routed-graph set.
+      await queryService.finalizeStreamQuery('q1', 'answer', 100, {
+        grounding_status: 'grounded',
+        source_documents: [{ document_id: 'doc_a', url: '', graph_name: 'OKF_some_graph' }],
+        agent_run: { run_id: 'run-abc' }
+      });
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
         expect.objectContaining({ response: 'answer', isAnswered: true }),
@@ -2206,24 +1695,6 @@ describe('QueryService', () => {
       expect(result.queryId).toBe('stream-1');
     });
 
-    it('warns when the language is not a string, without logging what it was', async () => {
-      const { logger } = require('../../shared-lib');
-      const data = {
-        userId: 'u1',
-        sessionId: 's1',
-        messages: [{ role: 'user', content: 'test' }],
-        context: { serviceLabels: [], language: 42 }
-      };
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
-      const result = await queryService.initStreamQuery(data, {});
-      expect(result.opeaPayload.context.language).toBeUndefined();
-      expect(logger.warn).toHaveBeenCalledWith('pickLanguage.ignored_non_string_language', expect.anything());
-      // The value the caller sent is never written to the log: it is the
-      // thing the warning is about, and a log line is not a safe place for
-      // it.
-      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('42');
-    });
-
     it('should handle category resolution error gracefully', async () => {
       const data = createMockQueryData();
       mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
@@ -2475,146 +1946,10 @@ describe('QueryService', () => {
   });
 });
 
-describe('query routing — one flag, both entries', () => {
-  beforeEach(async () => {
-    await queryService.init();
-    routingFlag.isAgentPathEnabled.mockReturnValue(false);
-    routingFlag.agentRunUrl.mockReturnValue('http://agent-service:8010/v1/runs');
-  });
-
-  const LEGACY_URL = 'http://chatqna-xeon-backend-server:8888/v1/chatqna';
-
-  it('flag off: the streaming entry is branch-neutral and returns the legacy target', async () => {
-    // The streaming entry does NOT read the flag itself — its agentic branch
-    // is served by the frame writer in the route handler. The entry serves
-    // both branches: flag off or on, it validates, persists and returns the
-    // legacy chatqna target for the legacy relay.
-    routingFlag.isAgentPathEnabled.mockReturnValue(true);
-    mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'route-1' });
-    const result = await queryService.initStreamQuery(createMockQueryData(), {});
-    expect(result.opeaUrl).toBe(LEGACY_URL);
-    expect(mockQueriesCollection.save).toHaveBeenCalled();
-  });
-
-  it('flag off: the non-stream entry routes legacy and the worker receives the helper target', async () => {
-    await withEnv({ CONTEXT_OPTION: undefined }, async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      const workerSpy = jest
-        .spyOn(queryService, 'runOPEAWorker')
-        .mockResolvedValue({ responseTime: 5, response: 'answer', metadata: null });
-      try {
-        await queryService.createQuery(createMockQueryData());
-        expect(workerSpy.mock.calls[0][0]).toBe(LEGACY_URL);
-        // The worker URL is the routing helper's own decision — one
-        // construction source, no per-entry drift.
-        expect(workerSpy.mock.calls[0][0]).toBe(queryService.resolveQueryRoute().url);
-      } finally {
-        workerSpy.mockRestore();
-      }
-    });
-  });
-
-  it('flag off: the legacy target still honors the deployment overrides', async () => {
-    await withEnv({ OPEA_HOST: 'chatqna.internal', OPEA_PORT: '8899', CONTEXT_OPTION: undefined }, async () => {
-      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'route-2' });
-      const result = await queryService.initStreamQuery(createMockQueryData(), {});
-      expect(result.opeaUrl).toBe('http://chatqna.internal:8899/v1/chatqna');
-    });
-  });
-
-  // Rollback continuity: a new turn in an agentic-era
-  // conversation (earlier turns finalized under the flag) must answer through
-  // the legacy pipeline into the SAME-SHAPED queries doc, reading and writing
-  // no agent-specific state.
-  it('rollback continuity: the legacy entry mints the same-shaped doc, no agent field read or written', async () => {
-    routingFlag.isAgentPathEnabled.mockReturnValue(false);
-    mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'route-3' });
-    const result = await queryService.initStreamQuery(createMockQueryData(), {});
-    expect(result.opeaUrl).toBe(LEGACY_URL);
-    const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
-    expect(savedDoc).toEqual(expect.objectContaining({ userId: 'user-1', sessionId: 'session-1', isAnswered: false }));
-    expect(savedDoc).toEqual(
-      expect.not.objectContaining({
-        agentRun: expect.anything(),
-        agent_run: expect.anything(),
-        routingPath: expect.anything()
-      })
-    );
-  });
-
-  it('rollback continuity: the legacy finalize over an agentic-shaped turn persists the empty routed set (self-healing)', async () => {
-    // The agentic citation rows carry no graph_name, so the routed-set
-    // derivation reads [] — a known limitation.
-    // The legacy finalize itself needs no agent-specific state: it persists
-    // over the doc and the analytics record reads it whole.
-    routingFlag.isAgentPathEnabled.mockReturnValue(false);
-    mockQueriesCollection.document.mockResolvedValueOnce({
-      _key: 'route-4',
-      metadata: { agent_run: { run_id: 'run-9' }, abstained: false, grounding_status: 'unverified' },
-      okfRoutedGraphs: []
-    });
-    await queryService.finalizeStreamQuery('route-4', 'legacy answer', 42, {
-      source_documents: [
-        {
-          document_id: 'conc_1',
-          document_name: 'conc 1',
-          url: '',
-          source: 'okf-concept',
-          concept_id: 'conc_1',
-          repo_id: 'r-1',
-          bundle_version: 2,
-          score: 0.8
-        }
-      ],
-      confidence_score: 0,
-      is_grounded: false,
-      abstained: false,
-      agent_run: { run_id: 'run-9' }
-    });
-    expect(mockQueriesCollection.update).toHaveBeenCalledWith(
-      'route-4',
-      expect.objectContaining({
-        isAnswered: true,
-        response: 'legacy answer',
-        okfRoutedGraphs: []
-      }),
-      { returnNew: true }
-    );
-    expect(mockAnalyticsService.recordQuery).toHaveBeenCalledTimes(1);
-  });
-
-  it('resolveQueryRoute: the flag on resolves the agent service, never the chatqna/OPEA URL', async () => {
-    // The behavioral never-OPEA assertion (the CI dependency gate cannot see
-    // the BFF runtime call graph, so no grep enforces this). The agentic
-    // branch is structurally incapable of producing the chatqna URL: it
-    // returns only what the shared routing module names as the agent target,
-    // whatever the legacy leg's own OPEA_HOST/OPEA_PORT configuration says.
-    routingFlag.isAgentPathEnabled.mockReturnValue(true);
-    routingFlag.agentRunUrl.mockReturnValue('http://agent.internal:9999/v1/runs');
-    const route = queryService.resolveQueryRoute();
-    expect(route.agentic).toBe(true);
-    expect(route.url).toBe('http://agent.internal:9999/v1/runs');
-    expect(route.url.includes('/v1/chatqna')).toBe(false);
-  });
-
-  it('resolveQueryRoute: the flag off resolves the legacy chatqna target', () => {
-    routingFlag.isAgentPathEnabled.mockReturnValue(false);
-    expect(queryService.resolveQueryRoute()).toEqual({ agentic: false, url: LEGACY_URL });
-  });
-
-  it('flag on: the non-stream entry serves the agentic branch — the run leg, never the legacy worker', async () => {
-    // The JSON entry IS the agentic serving path the old refusal once guarded the
-    // absence of: an activated flag now routes the JSON entry through the
-    // agentic branch (mint → runAgentJsonTurn → the ONE tail) — queryId
-    // continuity holds, the legacy worker never runs, and the run request
-    // targets the agent service the routing helper names.
-    routingFlag.isAgentPathEnabled.mockReturnValue(true);
-    routingFlag.agentRunUrl.mockReturnValue('http://agent-service:8010/v1/runs');
+describe('the non-stream entry serves the agentic branch', () => {
+  it('mints the doc and completes it through the run leg, never the legacy worker', async () => {
     mockDb.query.mockResolvedValue(createMockCursor([]));
     jest.spyOn(queryService, 'resolveFanoutPosture').mockResolvedValue(legacyPosture());
-    const workerSpy = jest
-      .spyOn(queryService, 'runOPEAWorker')
-      .mockResolvedValue({ responseTime: 5, response: 'answer', metadata: null });
     axios.post.mockResolvedValue({
       status: 200,
       headers: {},
@@ -2625,42 +1960,20 @@ describe('query routing — one flag, both entries', () => {
         { usage_record: USAGE_RECORD }
       ])
     });
-    try {
-      const result = await queryService.createQuery(createMockQueryData());
-      expect(workerSpy).not.toHaveBeenCalled();
-      expect(axios.post).toHaveBeenCalledTimes(1);
-      expect(axios.post.mock.calls[0][0]).toBe('http://agent-service:8010/v1/runs');
-      expect(result.response).toBe('Hello world.');
-      // The doc was minted first and completed through the ONE tail.
-      expect(mockQueriesCollection.save).toHaveBeenCalled();
-      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
-        'query-1',
-        expect.objectContaining({ isAnswered: true, response: 'Hello world.' }),
-        { returnNew: true }
-      );
-    } finally {
-      workerSpy.mockRestore();
-    }
-  });
-
-  it('flag on: test-mode serves the mock — the mock bypass outranks the flag on the JSON entry', async () => {
-    // Precedence: the mock branch is the honest one under
-    // test-mode (its own gate), so a mocked answer never presents
-    // itself as an agent answer — it IS the mock branch, deterministically.
-    routingFlag.isAgentPathEnabled.mockReturnValue(true);
-    mockDb.query.mockResolvedValue(createMockCursor([]));
-    await withEnv({ CONTEXT_OPTION: 'test-mode' }, async () => {
-      const result = await queryService.createQuery(createMockQueryData(), null);
-      expect(result.response).toContain('mock response');
-      expect(axios.post).not.toHaveBeenCalled();
-    });
+    const result = await queryService.createQuery(createMockQueryData());
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(axios.post.mock.calls[0][0]).toBe('http://agent-service:8010/v1/runs');
+    expect(result.response).toBe('Hello world.');
+    // The doc was minted first and completed through the ONE tail.
+    expect(mockQueriesCollection.save).toHaveBeenCalled();
     expect(mockQueriesCollection.update).toHaveBeenCalledWith(
       'query-1',
-      expect.objectContaining({ isAnswered: true }),
+      expect.objectContaining({ isAnswered: true, response: 'Hello world.' }),
       { returnNew: true }
     );
   });
 });
+
 // ============================================================
 // The agent CallerContext builder: the REAL method (the graph-set
 // rule is one home shared with the fan-out carrier; the repos mapping
@@ -2934,5 +2247,37 @@ describe('the posture resolution → the agent scope (the producer seam)', () =>
 
     expect(posture.available).toBe(false);
     expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual([]);
+  });
+
+  it('an unknown posture emits ONE fanout_warning carrying posture_unknown', async () => {
+    const { logger } = require('../../shared-lib');
+    jest.spyOn(retrievalConfigClient, 'getRetrievalConfig').mockResolvedValue({
+      config: { mode: 'legacy' },
+      source: 'bff-fail-closed-default',
+      synthesis_reason: 'upstream_unreachable',
+      engaged: false,
+      serving_graph_count: 0,
+      serving_graphs: [],
+      warnings: []
+    });
+    await queryService.resolveFanoutPosture({ authorization: 'Bearer x' }, { queryId: 'q5' });
+    const warnings = logger.warn.mock.calls.filter(([message]) => message === 'QueryService.fanout_warning');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0][1].fanout.warning).toBe('posture_unknown');
+  });
+
+  it('a readable posture emits no fanout_warning', async () => {
+    const { logger } = require('../../shared-lib');
+    jest.spyOn(retrievalConfigClient, 'getRetrievalConfig').mockResolvedValue({
+      config: { mode: 'legacy' },
+      source: 'database',
+      engaged: false,
+      serving_graph_count: 0,
+      serving_graphs: [],
+      warnings: []
+    });
+    await queryService.resolveFanoutPosture({ authorization: 'Bearer x' }, { queryId: 'q6' });
+    const warnings = logger.warn.mock.calls.filter(([message]) => message === 'QueryService.fanout_warning');
+    expect(warnings).toHaveLength(0);
   });
 });

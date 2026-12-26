@@ -897,7 +897,6 @@ async function initializeServices() {
     services.analyticsService.setAnalyticsStore(
       require('../adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => defaultDbConnection })
     );
-    services.queryService.setLlmChat(require('../adapters/opea/llm-chat'));
     services.translationService.setAdapterDeps({
       createRedisCacheClient: require('../adapters/redis/cache-client').createRedisCacheClient,
       CpuTranslateBackend: require('../adapters/cpu-translation/translation'),

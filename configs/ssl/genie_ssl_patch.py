@@ -5,7 +5,7 @@ Installed via the zz_genie_startup.pth site-init hook (by build-patches/install_
 to run before any library imports.
 
 Handles two concerns for remote GPU node communication:
-  1. SSL bypass (self-signed certs): OPEA_SSL_SKIP_VERIFY=1
+  1. SSL bypass (self-signed certs): MODEL_SSL_SKIP_VERIFY=1
   2. Auth header injection: VLLM_API_KEY → Authorization: Bearer on aiohttp and requests calls
 
 When both env vars are unset, this module is a no-op.
@@ -15,7 +15,7 @@ WARNING: Only enable in trusted network environments.
 
 import os
 
-_SSL_SKIP = os.getenv("OPEA_SSL_SKIP_VERIFY", "") == "1"
+_SSL_SKIP = os.getenv("MODEL_SSL_SKIP_VERIFY", "") == "1"
 _VLLM_API_KEY = os.getenv("VLLM_API_KEY", "")
 
 
@@ -99,7 +99,7 @@ if _VLLM_API_KEY:
         _orig_req_request = req_lib.Session.request
 
         def _patched_req_request(self, method, url, **kwargs):
-            # Certificate verification follows OPEA_SSL_SKIP_VERIFY, matching the
+            # Certificate verification follows MODEL_SSL_SKIP_VERIFY, matching the
             # TLS block above, and is NOT implied by the presence of a
             # VLLM_API_KEY. Setting that key authenticates the call to the GPU
             # node; it says nothing about whether the certificate that node

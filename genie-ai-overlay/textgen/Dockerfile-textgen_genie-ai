@@ -1,6 +1,6 @@
 # GENIE.AI — Textgen wrapper (extends upstream OPEA image)
 # Adds genie_ssl_patch.py for SSL bypass (remote GPU node support).
-# Only active when OPEA_SSL_SKIP_VERIFY=1 env var is set.
+# Only active when MODEL_SSL_SKIP_VERIFY=1 env var is set.
 # The patch is installed via a .pth site-init hook at a build-derived
 # site-packages path (install_site_startup.sh) — no hardcoded python3.x path.
 

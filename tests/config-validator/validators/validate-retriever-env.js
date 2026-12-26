@@ -9,23 +9,25 @@ const { parseEnvTemplateVarNames, readFileOrThrow, stripCommentLines } = require
  * environment.
  *
  * The deployment (docker-compose.yaml, deploy/ansible/templates/env.j2) and
- * the code that reads the knobs (genie-ai-overlay/retriever,
- * genie-ai-overlay/chatqna) must agree on the name of every knob. When the
- * two drift apart, the deployment sets a variable no service reads: the
- * operator changes it, the service ignores it, and nothing reports the
- * mismatch. The label-filter strategy knob was inert for that reason.
+ * the code that reads the knobs (components/retrieval-service) must agree on
+ * the name of every knob. When the two drift apart, the deployment sets a
+ * variable no service reads: the operator changes it, the service ignores
+ * it, and nothing reports the mismatch. The label-filter strategy knob was
+ * inert for that reason.
  */
 const RETRIEVER_ENV_PREFIX = 'RETRIEVER_';
 
 /**
  * The services on the retrieval path, each with the compose service that
- * runs it: the retriever itself and the orchestrator that forwards the
- * query parameters to it. A knob a service reads from its environment must
- * reach that service's container.
+ * runs it and the source directory (relative to the repository root) that
+ * reads its environment. A knob a service reads must reach that service's
+ * container.
  */
 const RETRIEVAL_PATH = [
-  { composeService: 'retriever-arango-service', sourceDir: 'retriever' },
-  { composeService: 'chatqna-xeon-backend-server', sourceDir: 'chatqna' }
+  {
+    composeService: 'retrieval-service',
+    sourceDir: path.join('components', 'retrieval-service', 'retrieval_service')
+  }
 ];
 
 /**
@@ -40,7 +42,7 @@ const FRAMEWORK_VARS = new Set(['RETRIEVER_TYPE']);
  * os.environ["X"] when the statement is not an assignment.
  */
 const PYTHON_ENV_READ =
-  /os\.getenv\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\.get\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\[\s*['"]([A-Z0-9_]+)['"]\s*\](?!\s*=)/g;
+  /os\.getenv\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\.get\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\[\s*['"]([A-Z0-9_]+)['"]\s*\](?!\s*=)|(?:source|env)\.get\(\s*['"]([A-Z0-9_]+)['"]/g;
 
 /** Directories of the overlay that hold tests, not production code. */
 const NON_PRODUCTION_DIRS = new Set(['tests', 'contracts', '__pycache__']);
@@ -83,25 +85,25 @@ function collectPythonFiles(dir) {
  * Collect the knob names the retrieval services read, with the service each
  * name is read by.
  *
- * @param {string} overlayDir - The genie-ai-overlay directory
+ * @param {string} repoRoot - The repository root directory
  * @returns {Map<string, {file: string, readers: Set<string>}>} Each knob name, with a file reading it and the compose services whose sources read it
  */
-function parseOverlayEnvReads(overlayDir) {
+function parseSourceEnvReads(repoRoot) {
   const reads = new Map();
   for (const { composeService, sourceDir } of RETRIEVAL_PATH) {
-    const dir = path.join(overlayDir, sourceDir);
+    const dir = path.join(repoRoot, sourceDir);
     if (!fs.existsSync(dir)) {
       continue;
     }
     for (const file of collectPythonFiles(dir)) {
       const content = readPythonWithoutComments(file);
       for (const match of content.matchAll(PYTHON_ENV_READ)) {
-        const name = match[1] || match[2] || match[3];
+        const name = match[1] || match[2] || match[3] || match[4];
         if (!name.startsWith(RETRIEVER_ENV_PREFIX)) {
           continue;
         }
         if (!reads.has(name)) {
-          reads.set(name, { file: path.relative(overlayDir, file), readers: new Set() });
+          reads.set(name, { file: path.relative(repoRoot, file), readers: new Set() });
         }
         reads.get(name).readers.add(composeService);
       }
@@ -113,10 +115,10 @@ function parseOverlayEnvReads(overlayDir) {
 /**
  * Check that the deployment and the retrieval services agree on every knob.
  *
- * @param {{ composeFile: string, ansibleEnvFile: string, envTemplateFile: string, overlayDir: string }} input - The files to check
+ * @param {{ composeFile: string, ansibleEnvFile: string, envTemplateFile: string, repoRoot: string }} input - The files to check
  * @returns {{ errors: string[], deliveredToRetriever: Set<string>, codeNames: Set<string> }}
  */
-function validateRetrieverEnvCoverage({ composeFile, ansibleEnvFile, envTemplateFile, overlayDir }) {
+function validateRetrieverEnvCoverage({ composeFile, ansibleEnvFile, envTemplateFile, repoRoot }) {
   const errors = [];
 
   const contracts = parseComposeServiceContracts(composeFile);
@@ -124,8 +126,7 @@ function validateRetrieverEnvCoverage({ composeFile, ansibleEnvFile, envTemplate
   for (const contract of contracts) {
     delivered.set(contract.service, new Set(contract.envVars));
   }
-  const retrieverEntry = RETRIEVAL_PATH.find((entry) => entry.sourceDir === 'retriever');
-  const retrieverDelivery = delivered.get(retrieverEntry.composeService) || new Set();
+  const retrieverDelivery = delivered.get(RETRIEVAL_PATH[0].composeService) || new Set();
   const deliveredAnywhere = new Set(contracts.flatMap((contract) => contract.envVars));
 
   // The Ansible template renders the variables it configures; the env
@@ -138,7 +139,7 @@ function validateRetrieverEnvCoverage({ composeFile, ansibleEnvFile, envTemplate
     }
   }
 
-  const reads = parseOverlayEnvReads(overlayDir);
+  const reads = parseSourceEnvReads(repoRoot);
 
   for (const { composeService } of RETRIEVAL_PATH) {
     for (const name of delivered.get(composeService) || []) {

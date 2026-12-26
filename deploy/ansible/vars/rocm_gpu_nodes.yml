@@ -61,7 +61,7 @@ gpu_vendor: rocm
 #   rocm_gpu_node_local: true   — the GPU node IS this host (single-server
 #     ROCm venue: the app stack shares the machine with the GPU-node
 #     stack). Renders SECTION 18B in the app .env: co-located endpoints
-#     (https://<ansible_host>:<port>/...), the forced OPEA_SSL_SKIP_VERIFY=1
+#     (https://<ansible_host>:<port>/...), the forced MODEL_SSL_SKIP_VERIFY=1
 #     (the node cert is self-signed) and the Task-14 reranker trio. The
 #     app host must ALSO be in the swarm_managers group, so this file
 #     applies to it.

@@ -5,18 +5,16 @@ const { extractCommittableUnit } = require('../../src/domain/translation/stream-
 const { languageForLog } = require('../../src/domain/translation/language-log');
 const { writeSSEFrame } = require('../../src/domain/sse-frame');
 
-// The streaming-translation unit relay, extracted from the
-// query-routes streaming handler. ONE home, consumed by both
-// paths — the legacy chatqna relay and the agentic frame writer — so the
-// translation behaves as today on both: complete units (sentence/paragraph
+// The streaming-translation unit relay of the streaming handler.
+// Consumed by the agentic frame writer: complete units (sentence/paragraph
 // boundaries) are committed to the translator while the stream runs, and a
 // failed unit latches the relay so the answer stays in English for its
 // remainder with the failure reported on `done`.
 //
-// The relay owns the state the legacy handler kept inline: the EN buffer
-// (`pendingEn`), the ordered translation chain, and the failure latch. The
-// extraction is verbatim — the legacy SSE translation suite
-// (__tests__/routes/query-routes.test.js "SSE translation") pins equivalence.
+// The relay owns the EN buffer (`pendingEn`), the ordered translation chain
+// and the failure latch. The SSE translation suite
+// (__tests__/routes/query-routes.test.js "SSE translation") pins its
+// behaviour.
 
 /**
  * Build a unit relay for one streaming response.

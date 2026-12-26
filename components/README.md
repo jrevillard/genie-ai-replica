@@ -160,9 +160,9 @@ All services communicate via the Docker network defined in the root `docker-comp
 2. Check file size limits in document-repository configuration
 3. Ensure sufficient disk space
 
-**OPEA integration issues**:
-1. Verify OPEA services are deployed: `docker service ls`
-2. Check OPEA_HOST and OPEA_PORT in `.env`
+**Agent service issues**:
+1. Verify the agent stack is running: `docker service ls`
+2. Check AGENT_SERVICE_URL in `.env`
 3. Ensure all services are on the same Docker network
 
 ### Per-Service Documentation

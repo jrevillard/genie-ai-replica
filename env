@@ -143,15 +143,6 @@ HUGGING_FACE_HUB_TOKEN=
 #
 # DEPLOY_OPEA=1
 
-# DEPLOY_LEGACY_QUERY controls the legacy-query services (chatqna x3, retriever,
-# the embedding/reranker wrappers, textgen, translation, guardrail) — the stack
-# the BFF legacy relay (AGENT_ENABLED=0) answers through. The agentic path does
-# not use them, so they are RETIRED from the default deployment (issue #2359).
-# DEPLOY_LEGACY_QUERY=0 -> legacy-query services skipped (default)
-# DEPLOY_LEGACY_QUERY=1 -> deployed (compose also needs --profile legacy-query)
-#
-# DEPLOY_LEGACY_QUERY=0
-
 # =============================================================================
 # SECTION 4: AI/ML MODEL CONFIGURATION
 # =============================================================================
@@ -228,10 +219,6 @@ HUGGING_FACE_HUB_TOKEN=
 # window, the CPU model if it does not; `cpu` takes the CPU model directly;
 # `gpu` skips the probe and requires the GPU.
 # TRANSLATION_BACKEND=auto
-
-# Embedding service API endpoint path
-# Default: /v1/embeddings (OpenAI-compatible, used by OPEA embedding microservice)
-# EMBEDDING_SERVER_ENDPOINT=
 
 # Embedding model for vector search
 # Default: BAAI/bge-large-en-v1.5  (1024-dim, set in docker-compose.yaml)
@@ -995,27 +982,19 @@ HUGGING_FACE_HUB_TOKEN=
 #   Compose: yes (empty passthrough). Ansible: guarded.
 
 # =============================================================================
-# SECTION 8: LLM PROMPTS & FLAGS (OPTIONAL)
+# SECTION 8: LLM PROMPTS (OPTIONAL)
 # =============================================================================
-# Default prompts and flags are built into the Python code.
+# Default prompts are built into the Python code.
 # Override here ONLY for deployment-specific customization.
 #
 # **Prompts** (text instructions for AI):
-#   - CHATQNA_SYSTEM_PROMPT: Main system prompt for chat behavior. ALSO shapes
-#     the OKF RAGAS benchmark answer leg (forwarded to okf-server) — the
-#     benchmark scores the answerer the deployment's users actually get.
-#   - CHATQNA_ABSTENTION_INSTRUCTIONS: Instructions for when to refuse answering
 #   - LABEL_SELECTOR_SYSTEM_PROMPT: Prompt for automatic document labeling
-#
-# **Flags** (behavior toggles):
-#   - CHATQNA_ENFORCE_ABSTENTION: Whether to enforce abstention (default: true)
+#   - CONTEXTUAL_RETRIEVAL_PROMPT: Per-chunk doc-context generation prompt
+#     (Contextual Retrieval; contains a {document_context} placeholder)
 #
 # To customize: Uncomment and set values below. To change built-in defaults,
-# edit the Python code in genie-ai-overlay/chatqna/ or genie-ai-overlay/dataprep/
+# edit genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py.
 
-# CHATQNA_SYSTEM_PROMPT="You are a helpful assistant..."
-# CHATQNA_ABSTENTION_INSTRUCTIONS="If no information found in the context..."
-# CHATQNA_ENFORCE_ABSTENTION="false"
 # LABEL_SELECTOR_SYSTEM_PROMPT="Categorize this document..."
 # CONTEXTUAL_RETRIEVAL_PROMPT="..."    # per-chunk doc-context generation prompt
 #                                      #   (Contextual Retrieval; contains a
@@ -1500,8 +1479,7 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # SECTION 9C: SSE STREAMING (OPTIONAL)
 # =============================================================================
 # Defaults in code — uncomment to override.
-# OPEA_STREAMING=false
-# CHATQNA_STREAM_TIMEOUT=300000
+# CHAT_STREAMING_ENABLED=false
 
 # =============================================================================
 # SECTION 10: GPU-SPECIFIC CONFIGURATION
@@ -1574,27 +1552,10 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   COMPOSE_PROFILES=opea,okf      # in this env file
 # OKF_ENABLED=1
 #
-# --- AGENT feature flag ---------------------------------------------------------
-# AGENT_ENABLED switches the agentic tier (components/agent-service) — the
-# default ANSWERING PATH since #3127 Phase 1 (the legacy chatqna relay is
-# retired):
-#   1 (default) — the service runs (internal only; the capability tools land
-#                 in the knobs that follow).
-#   0           — the service runs ZERO replicas and declares no host port and
-#                 no gateway route, so nothing agentic is reachable. The
-#                 deployment then has NO answering path (the legacy family is
-#                 dark by default and is deleted in #3127 Phase 2).
-# MUST be 0 or 1, not true/false. Ansible: agent_enabled in group_vars.
-#
-# COMPOSE PROFILE PAIRING (compose mode): the agent-service sits behind the
-# `agent` compose profile (same shape as OKF_ENABLED above). Docker Swarm
-# ignores profiles — the replicas gate is enough there — but plain
-# `docker compose up -d` does NOT: with AGENT_ENABLED=1 and no `agent`
-# profile the service never starts. Pair them, either:
-#   docker compose --profile agent up -d
-# or (persistent, survives bare `docker compose up`):
-#   COMPOSE_PROFILES=agent         # in this env file
-# AGENT_ENABLED=1
+# --- AGENT stack (always on) ----------------------------------------------------
+# The agent stack (agent-service, retrieval-service, its run-store migrations
+# and the mock scheduler) is ALWAYS ON since #3127 Phase 2: the agentic path
+# is the only answering path and carries no profile and no activation switch.
 #
 # The runtime the agent service serves (AGENT_RUNTIME_ID) — the deployment
 # MUST name it, but a default now ships: the BASE image's runtime, below.
@@ -1626,9 +1587,8 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # path, so a deployment that does not size its own runs must still
 # answer). The values below are the ones the live venues run with; size
 # them from a measured run per docs/agent-budget-deadline-pairs.md. The
-# one-replica deployment contract (AGENT_ENABLED 0/1) makes the admission
-# lane's flock slot pool the global bound; a saturated lane answers 429
-# with Retry-After. Pair rule for the BFF's agent leg:
+# admission lane's flock slot pool is the global bound; a saturated lane
+# answers 429 with Retry-After. Pair rule for the BFF's agent leg:
 # AGENT_UPSTREAM_TIMEOUT_MS must
 # be >= AGENT_RUN_MAX_WALL_CLOCK_SECONDS + the translation and
 # finalization reserves — docs/agent-budget-deadline-pairs.md.
@@ -1735,10 +1695,9 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # The store's schema is the deployment's, not the agent's (ADR-017 D2):
 # the agent-run-store-migrations one-shot creates the database, the
 # collection and its indexes, and the agent REFUSES to start its run
-# surface when they are missing - it never creates schema itself. On
-# Compose, enabling this needs the `agent` profile so the one-shot runs
-# (the same --profile agent / COMPOSE_PROFILES=agent pairing AGENT_ENABLED
-# documents above). Every other knob carries a shipped default in the service:
+# surface when they are missing - it never creates schema itself. The
+# agent-run-store-migrations one-shot runs with the always-on agent stack.
+# Every other knob carries a shipped default in the service:
 # the memory TTL (seconds — nobody-recalled episodes expire), the cap on one
 # user's timeline (a scope cannot grow without bound), the recalled item
 # count injected beside the turns, the injected block's byte bound, one
@@ -1789,7 +1748,7 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #     never asked for) and runs the searxng service (on the ansible path it
 #     also drives the PII_SERVICE_ENABLED derivation below); 0 (the default)
 #     declares no web source and parks searxng. Compose mode: pair with the
-#     `agent` profile, like AGENT_ENABLED above.
+#     `agent` profile so searxng starts.
 #   PII_SERVICE_ENABLED — 1 runs the pii-service, 0 (the default) parks it.
 #     On the ansible path the render derives it (okf_enabled OR
 #     agent_web_search_enabled), so an ansible deployment sets nothing here.
@@ -1925,7 +1884,7 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # MODEL_PROBE_TIMEOUT_SECONDS=
 # OPENAI_API_KEY=
 # VLLM_API_KEY=
-# OPEA_SSL_SKIP_VERIFY=
+# MODEL_SSL_SKIP_VERIFY=
 # Agentic translation-leg allowances — REQUIRED on the agentic
 # path, read fail-closed by the BFF: a missing or unusable knob means answer
 # translation cannot be bounded and is skipped (the English answer stays)
@@ -1957,18 +1916,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_TRANSLATION_MAX_CALLS=34
 #
 # BFF agent-leg knobs — read by the backend when it proxies an
-# agentic request (the branch is gated by AGENT_ENABLED through the shared
-# routing helper; with the flag off these are never read. NOTE: AGENT_ENABLED
-# reaches the backend through an explicit compose entry — flipping the flag
-# needs a backend recreate too, the value is read once at start).
-# AGENT_UPSTREAM_TIMEOUT_MS is the BFF's upstream timeout on the agent leg
-# (POST /v1/runs). The run's deadline_ms derives from it minus the named
-# translation/finalization reserves (deadline_ms = timeout − 30000 − 5000),
-# so the pair rule above — timeout >= deadline + reserves — holds whenever
-# the timeout exceeds the reserves; a configured timeout at or below
+# agentic request (the agentic path is the only answering path, #3127
+# Phase 2). AGENT_UPSTREAM_TIMEOUT_MS is the BFF's upstream timeout on the
+# agent leg (POST /v1/runs). The run's deadline_ms derives from it minus the
+# named translation/finalization reserves (deadline_ms = timeout − 30000 −
+# 5000), so the pair rule above — timeout >= deadline + reserves — holds
+# whenever the timeout exceeds the reserves; a configured timeout at or below
 # reserves + floor (≤ 36000 ms) is absorbed: one warning names the knob and
-# the default applies. Default 3600000 (1 h; independent of the legacy
-# CHATQNA_STREAM_TIMEOUT, which templates at 300000).
+# the default applies. Default 3600000 (1 h).
 # docs/agent-budget-deadline-pairs.md.
 # AGENT_UPSTREAM_TIMEOUT_MS=3600000
 # The agent-service internal endpoint the BFF POSTs /v1/runs to (the code
@@ -2091,16 +2046,14 @@ GENIE_AI_REGISTRY=registry.gitlab.com/international-telecommunications-union/gen
 #   one release, then removed.
 GENIE_AI_IMAGE_TAG=main
 #
-# GENIE_AI_OPEA_IMAGE_TAG_SUFFIX — the tag SUFFIX for the OPEA tier's
-#   model-serving images (the reranker, the retriever and the dataprep):
+# GENIE_AI_OPEA_IMAGE_TAG_SUFFIX — the tag SUFFIX for the dataprep image:
 #     ""      = the default build (the one that ships the model stack)
 #     "-slim" = the slim build — no torch, no CUDA wheels, no local weights
 #               (issue #2000), for a node whose model calls all go to an
 #               external GPU API. The slim dataprep delegates the document
 #               conversion to a remote docling-serve: see DOCLING_ENDPOINT.
-#   It applies to those THREE images and to nothing else: the CI publishes a
-#   slim build for exactly those three, so there is no slim variant of the
-#   others to select.
+#   It applies to the dataprep image only: the CI publishes a slim build for
+#   exactly that image, so there is no slim variant of the others to select.
 #   The suffix COMPOSES onto the version tag: the version it is applied to
 #   must be a tag the CI publishes a slim build of (the branch tag, a
 #   release tag). It does not compose the immutable sha-pinned form
@@ -2120,8 +2073,6 @@ GENIE_AI_BACKEND_IMAGE=registry.gitlab.com/international-telecommunications-unio
 GENIE_AI_BACKEND_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_DOCUMENT_REPOSITORY_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-document-repository
 GENIE_AI_DOCUMENT_REPOSITORY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
-GENIE_AI_CHATQNA_SERVER_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-chatqna-server
-GENIE_AI_CHATQNA_SERVER_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_DATAPREP_ARANGO_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-dataprep-arango
 #
 # The three model-serving images carry NO per-service tag line on purpose:
@@ -2136,38 +2087,6 @@ GENIE_AI_DATAPREP_ARANGO_IMAGE=registry.gitlab.com/international-telecommunicati
 # receives the variant suffix:
 #   GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG=v2.1.0
 
-GENIE_AI_RETRIEVER_ARANGO_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-retriever-arango
-#
-# The three model-serving images carry NO per-service tag line on purpose:
-# the compose file composes their tag itself — the version, plus the
-# variant suffix when it is set — so the suffix works wherever this file
-# declares it (compose resolves an .env reference against the values
-# DEFINED ABOVE it, so a suffix line the template composes INTO these
-# lines would only work in one place in the file).
-#
-# To pin ONE of them to an exact tag (a canary, a hotfix, an air-gapped
-# mirror), add your own line below — a pin names the EXACT tag and never
-# receives the variant suffix:
-#   GENIE_AI_RETRIEVER_ARANGO_IMAGE_TAG=v2.1.0
-
-GENIE_AI_RERANKER_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-reranker
-#
-# The three model-serving images carry NO per-service tag line on purpose:
-# the compose file composes their tag itself — the version, plus the
-# variant suffix when it is set — so the suffix works wherever this file
-# declares it (compose resolves an .env reference against the values
-# DEFINED ABOVE it, so a suffix line the template composes INTO these
-# lines would only work in one place in the file).
-#
-# To pin ONE of them to an exact tag (a canary, a hotfix, an air-gapped
-# mirror), add your own line below — a pin names the EXACT tag and never
-# receives the variant suffix:
-#   GENIE_AI_RERANKER_IMAGE_TAG=v2.1.0
-
-GENIE_AI_EMBEDDING_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-embedding
-GENIE_AI_EMBEDDING_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
-GENIE_AI_TEXTGEN_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-textgen
-GENIE_AI_TEXTGEN_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_POSTGRES_INIT_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-postgres-init
 GENIE_AI_POSTGRES_INIT_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_KEYCLOAK_CONFIG_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-keycloak-config
@@ -2319,18 +2238,18 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #     NODE_EXTRA_CA_CERTS=/path/to/gpu-node.crt      (Node.js)
 #     REQUESTS_CA_BUNDLE=/path/to/gpu-node.crt         (Python)
 #
-# OPEA_SSL_SKIP_VERIFY=0
-#   Set to 1 to disable SSL certificate verification in OPEA Python services
-#   (embedding, reranker, textgen, chatqna, retriever, dataprep). Required when
-#   the remote GPU node uses a self-signed certificate. Baked into Docker images
-#   via genie_ssl_patch.py — no volume mounts needed. Default: 0 (verify certs).
-#   When using Let's Encrypt or a recognized CA, leave at 0 (default).
+# MODEL_SSL_SKIP_VERIFY=0
+#   Set to 1 to disable SSL certificate verification in the model-calling
+#   services (agent-service, retrieval-service, dataprep, backend). Required
+#   when the remote GPU node uses a self-signed certificate. Baked into Docker
+#   images via genie_ssl_patch.py — no volume mounts needed. Default: 0 (verify
+#   certs). When using Let's Encrypt or a recognized CA, leave at 0 (default).
 #   BREAKING: this used to be implied by setting VLLM_API_KEY, so a deployment
 #   with a self-signed GPU cert that never set it here worked anyway. It is now
 #   explicit and no longer inferred. If GPU_NODE_HOST is set and the GPU node's
-#   certificate is self-signed, set OPEA_SSL_SKIP_VERIFY=1 — otherwise the
+#   certificate is self-signed, set MODEL_SSL_SKIP_VERIFY=1 — otherwise the
 #   deployment succeeds and every call to a model fails with
-#   CERTIFICATE_VERIFY_FAILED. Under Ansible it is `opea_ssl_skip_verify: "1"`
+#   CERTIFICATE_VERIFY_FAILED. Under Ansible it is `model_ssl_skip_verify: "1"`
 #   in group_vars/<env>/vars.yml; it is NOT derived automatically, because
 #   silently disabling certificate verification is not a decision a template
 #   should make on your behalf.
@@ -2339,7 +2258,7 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   Set to 1 to disable SSL certificate verification for dataprep's Keycloak
 #   service account token fetch (aiohttp connector in keycloak_service_account.py).
 #   Required when Keycloak is behind NGINX with a self-signed certificate.
-#   Independent of OPEA_SSL_SKIP_VERIFY. Default: 0 (verify certs).
+#   Independent of MODEL_SSL_SKIP_VERIFY. Default: 0 (verify certs).
 #   Only affects dataprep-arango-service. Backend and chatqna use NODE_TLS_REJECT_UNAUTHORIZED
 #   for NGINX TLS verification instead.
 
@@ -2800,12 +2719,6 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   waves, ~3x faster retrieval leg. Global in-flight ceiling is
 #   OKF_RAGAS_RUN_CONCURRENCY x this value — raise on an idle GPU, lower to
 #   1 when the benchmark shares the GPU with live chat traffic.
-# OKF_RAGAS_SERVE_URL=http://agent-service:8010/v1/runs
-#   Default: the agent run API (the SEAM stream, ADR agentic-018 step 12).
-#   SERVE mode (the benchmark default) posts each question to this URL - the
-#   same run API a citizen question takes through the BFF - and measures the
-#   served answer, citations and verdict. Only a 'whatif' run (knob
-#   experiments) ignores it.
 # OKF_RAGAS_ANSWER_MAX_TOKENS=5000
 #   Default: 5000. The answer leg's INITIAL token budget. It was hardcoded
 #   to 800, and a reasoning-capable model burns 400-700 tokens BEFORE

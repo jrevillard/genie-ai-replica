@@ -24,11 +24,11 @@ const CONNECTOR_ASSERTS = [
 // docker-compose.yaml’s service BLOCK names (what the fluentd label forwards
 // when no OTel SDK sets service.name, ENABLE_OBSERVABILITY=0) plus the
 // SDK-side names (genieai-*). Prefix wildcards ONLY where the block names
-// carry the prefix (chatqna-xeon-*, dataprep-arango-*, vllm-*); bare block
-// names otherwise (embedding and textgen are exact — “embedding-*” matches
-// nothing). One-shots (*-init, *-config, certbot) deliberately excluded.
+// carry the prefix (dataprep-arango-*, vllm-*); bare block names otherwise
+// (translation is exact). One-shots (*-init, *-config, certbot)
+// deliberately excluded.
 const VL_FLEET_SERVICES =
-  'backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR frontend OR okf-server OR pii-service OR ragas-service OR clamav OR arango-vector-db OR redis-cache OR embedding OR textgen OR tei OR tei_reranker OR vllm-* OR translation OR guardrail OR keycloak OR kong OR postgres OR nginx OR otel-collector OR victoriametrics OR victorialogs OR victoriatraces OR tempo-proxy OR grafana';
+  'backend OR document-repository OR genieai-* OR dataprep-* OR frontend OR okf-server OR pii-service OR ragas-service OR clamav OR arango-vector-db OR redis-cache OR tei OR tei_reranker OR vllm-* OR translation OR keycloak OR kong OR postgres OR nginx OR otel-collector OR victoriametrics OR victorialogs OR victoriatraces OR tempo-proxy OR grafana';
 
 class AdminDashboardService {
   constructor({

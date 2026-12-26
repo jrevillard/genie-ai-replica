@@ -37,7 +37,7 @@ def reload_with_env(ssl_skip="", vllm_api_key=""):
         if "genie_ssl_patch" in mod_name:
             del sys.modules[mod_name]
     # Set env vars before import
-    os.environ["OPEA_SSL_SKIP_VERIFY"] = ssl_skip
+    os.environ["MODEL_SSL_SKIP_VERIFY"] = ssl_skip
     os.environ.pop("VLLM_API_KEY", None)
     if vllm_api_key:
         os.environ["VLLM_API_KEY"] = vllm_api_key
@@ -62,7 +62,7 @@ class TestSSLBypass:
         reload_with_env(ssl_skip="0")
 
     def teardown_method(self):
-        os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
+        os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
 
     def test_ssl_verify_by_default(self):
         """Default: SSL verification is ON (CERT_REQUIRED)."""
@@ -70,14 +70,14 @@ class TestSSLBypass:
         assert ctx.verify_mode == ssl.CERT_REQUIRED, "SSL should be verified by default"
 
     def test_ssl_skip_when_enabled(self):
-        """OPEA_SSL_SKIP_VERIFY=1: SSL verification is OFF (CERT_NONE)."""
+        """MODEL_SSL_SKIP_VERIFY=1: SSL verification is OFF (CERT_NONE)."""
         reload_with_env(ssl_skip="1")
         ctx = ssl.create_default_context()
         assert ctx.verify_mode == ssl.CERT_NONE, "SSL should be bypassed when enabled"
 
     def test_ssl_skip_is_one_way(self):
         """Monkey-patch is process-wide and irreversible.
-        Once OPEA_SSL_SKIP_VERIFY=1 is loaded, setting it to 0 does NOT
+        Once MODEL_SSL_SKIP_VERIFY=1 is loaded, setting it to 0 does NOT
         restore verification — the service must be restarted."""
         reload_with_env(ssl_skip="1")
         assert ssl.create_default_context().verify_mode == ssl.CERT_NONE
@@ -102,7 +102,7 @@ class TestRequestsAuthInjection:
 
     def teardown_method(self):
         os.environ.pop("VLLM_API_KEY", None)
-        os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
+        os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
 
     def test_requests_post_injects_auth(self):
         """VLLM_API_KEY set: requests.Session.request injects Authorization header."""
@@ -180,7 +180,7 @@ class TestRequestsAuthInjection:
         assert call_kwargs["headers"]["Authorization"] != "Bearer test-secret-key"
 
     def test_requests_auth_with_ssl_skip(self):
-        """Both VLLM_API_KEY and OPEA_SSL_SKIP_VERIFY: auth AND verify=False injected."""
+        """Both VLLM_API_KEY and MODEL_SSL_SKIP_VERIFY: auth AND verify=False injected."""
         import requests
 
         mock_request = MagicMock(return_value=MagicMock(status_code=200))
@@ -202,7 +202,7 @@ class TestRequestsAuthInjection:
         """A VLLM_API_KEY alone must not disable certificate verification.
 
         This is every remote-GPU deployment: the key is set to authenticate to
-        the GPU node, and OPEA_SSL_SKIP_VERIFY is left off because the node's
+        the GPU node, and MODEL_SSL_SKIP_VERIFY is left off because the node's
         certificate is properly issued. Authentication and certificate
         validation are independent decisions, so setting a key to *gain* the
         first must not cost the second on any other requests call in the
@@ -229,7 +229,7 @@ class TestRequestsAuthInjection:
             "auth is still injected"
         )
         assert call_kwargs.get("verify") is not False, (
-            "verify=False must not be injected when OPEA_SSL_SKIP_VERIFY is off — "
+            "verify=False must not be injected when MODEL_SSL_SKIP_VERIFY is off — "
             "the patch would be disabling TLS verification for unrelated in-cluster calls"
         )
 
@@ -249,7 +249,7 @@ class TestAiohttpAuthInjection:
 
     def teardown_method(self):
         os.environ.pop("VLLM_API_KEY", None)
-        os.environ.pop("OPEA_SSL_SKIP_VERIFY", None)
+        os.environ.pop("MODEL_SSL_SKIP_VERIFY", None)
 
     def test_aiohttp_post_injects_auth(self):
         """VLLM_API_KEY set: aiohttp.ClientSession.post injects Authorization header."""

@@ -65,7 +65,6 @@ function make(over = {}) {
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
     withSpan: async (name, fn) => fn({ setAttribute: jest.fn() }),
     isArangoNotFound,
-    createHash: require('node:crypto').createHash,
     nodeCrypto: require('node:crypto'),
     frontmatterService: { vllmChatCompletions: jest.fn(), teiEmbed: jest.fn() },
     modelCache: {},

@@ -70,7 +70,7 @@ def test_deployed_env_names_set_their_knobs():
         "MODEL_DETECT_TTL": "30",
         "OPENAI_API_KEY": "sk-data",
         "VLLM_API_KEY": "sk-probe",
-        "OPEA_SSL_SKIP_VERIFY": "1",
+        "MODEL_SSL_SKIP_VERIFY": "1",
     }
     config = PreparationConfig.load(env=env)
 

@@ -163,7 +163,7 @@ async def _load_with_docling_remote(doc_path: str) -> str:
     with open(doc_path, "rb") as f:
         file_bytes = f.read()
 
-    _skip_ssl = os.getenv("OPEA_SSL_SKIP_VERIFY", "") == "1"
+    _skip_ssl = os.getenv("MODEL_SSL_SKIP_VERIFY", "") == "1"
     connector = aiohttp.TCPConnector(ssl=not _skip_ssl)
     timeout = aiohttp.ClientTimeout(total=DOCLING_ENDPOINT_TIMEOUT)
     headers = {}

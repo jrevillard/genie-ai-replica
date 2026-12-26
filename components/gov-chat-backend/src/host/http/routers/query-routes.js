@@ -1,30 +1,18 @@
 const express = require('express');
 const router = express.Router();
-const axios = require('axios');
-const http = require('http');
-const https = require('https');
-const { trace } = require('@opentelemetry/api');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
-const { logger, spanAttrs, tracingBaggage } = require('../../../../shared-lib');
+const { logger } = require('../../../../shared-lib');
 const translationService = require('../../chat/translation-service');
-const { createStreamUnitRelay } = require('../../../../services/translation/stream-unit-relay');
 const { languageForLog } = require('../../../domain/translation/language-log');
 const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../../../domain/translation/unsupported-language');
-const { translateWholeAnswer } = require('../../../../services/translation/whole-answer');
-const { isAgentPathEnabled } = require('../../../../services/agent-routing');
 const { proxyAgentRun } = require('../../../../services/agent-frame-writer');
 const { AgentJsonTurnError } = require('../../../../services/agent-json-result');
 const {
   emptyStreamMetadata,
   clientFacingMetadata,
-  SEAM_NO_ANSWER_MESSAGE,
-  LEGACY_SPOKE_CUT_MESSAGE
+  SEAM_NO_ANSWER_MESSAGE
 } = require('../../../../services/agent-run-contract');
-const {
-  normalizeRequestedLanguage,
-  wantsTranslation,
-  streamingTranslationEnabled
-} = require('../../../domain/translation/language-request');
+const { normalizeRequestedLanguage, wantsTranslation } = require('../../../domain/translation/language-request');
 const { writeSSEFrame } = require('../../../domain/sse-frame');
 const { parsePositiveInt } = require('../../../../shared-lib');
 const { NotFoundError, isClientError } = require('../../../domain/errors');
@@ -116,11 +104,10 @@ function languageRefusalOrNull(error, targetLanguage) {
  * Refuses a request for a language the deployment cannot answer in — without
  * preparing a translator.
  *
- * This is the language check of the non-streaming entry, both branches: the
- * legacy branch's answer is translated by the chatqna service server-side,
- * and the agentic branch's whole-answer translation runs through the agentic
- * translation leg inside the turn — neither consumes a request-resolved
- * translator, so preparing one here would build one the path never uses.
+ * This is the language check of the non-streaming entry: its whole-answer
+ * translation runs through the agentic translation leg inside the turn, so it
+ * does not consume a request-resolved translator and preparing one here would
+ * build one the path never uses.
  *
  * @param {string} targetLanguage - The normalized language the caller asked for.
  * @returns {Promise<object|null>} The body to refuse with, or null when the
@@ -141,49 +128,14 @@ async function refuseUnsupportedLanguage(targetLanguage) {
   }
 }
 
-// Metadata persisted when chatqna never sent a metadata event (stream error,
-// or the answer ended before the envelope). One factory, so the two call sites
-// cannot drift into storing different key sets for the same kind of query.
+// Metadata persisted when the agent stream sent no metadata event (stream
+// error, or the answer ended before the envelope). One factory, so the two
+// call sites cannot drift into storing different key sets for the same kind
+// of query.
 // The factory's ONE home is the shared agent-run contract module
 // (services/agent-run-contract.js) — the non-streaming JSON consumer
 // assembles the same base shape, so the definition moved there and this file
 // imports it. The field conventions are documented beside the definition.
-
-// The partial-save metadata: the captured fields (or the empty-stream base
-// when nothing arrived) plus the interrupted marker — one composition, both
-// close paths and the end-without-completion-frame branch read it (ADR
-// agentic-003).
-const interruptedMetadata = (captured) => ({ ...(captured || emptyStreamMetadata()), answer_interrupted: true });
-
-// The client's sentence for a broken legacy chatqna stream.
-//
-// The raw transport text (socket hang up, proxy wording, socket paths) is an
-// operator diagnostic: it stays in the log and never reaches the client. The
-// discriminator is what the CLIENT HOLDS, not how the stream ended — the same
-// shape #2887 gave the agent seam:
-//   - the client holds no answer → the shared no-answer sentence, the one this
-//     lane's clean-end path already answers;
-//   - the client holds part of an answer → the upstream died mid-answer: it
-//     is told the stream terminated, never how the socket died, and never
-//     that nothing arrived.
-const streamFailureMessage = (clientHoldsAnswer) =>
-  clientHoldsAnswer ? LEGACY_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE;
-
-// Did any answer text reach the CLIENT? The stream-error handler and the
-// setup-error catch (#2938) ask the same question over the same bindings —
-// one home for the discrimination (the fact itself is explained where the
-// relay is built, below).
-const clientHoldsAnswer = (relay, sourceText) => (relay ? relay.hasDeliveredContent() : sourceText !== '');
-
-// Did the UPSTREAM answer (an HTTP response), as opposed to failing on the
-// wire or before the call? Only an answer keeps its own prose on the wire
-// (the recorded V02 contract: a 422 becomes an SSE error frame carrying the
-// upstream's status).
-//
-// The test is AXIOS-SPECIFIC on purpose: the database's own errors carry a
-// `response` too (arangojs's ArangoError carries the response body), and
-// their text is an internal diagnostic like any other.
-const upstreamAnswered = (error) => Boolean(error?.isAxiosError && error?.response);
 
 module.exports = (queryService) => {
   // Apply authentication middleware to all routes
@@ -412,16 +364,14 @@ module.exports = (queryService) => {
    */
   router.post('/stream', async (req, res) => {
     // True end-to-end latency: measured from ROUTE ENTRY (request receipt) to
-    // stream completion — including fan-out posture resolution, embedding,
-    // retrieval, rerank and queueing. It was previously set after chatqna's
-    // response headers arrived, which reported only the token-stream tail and
-    // under-reported a 97s request as ~5s (live-caught 2026-10-06).
+    // stream completion — including fan-out posture resolution, retrieval,
+    // rerank and queueing.
     const streamStartTime = Date.now();
-    const streamingEnabled = process.env.OPEA_STREAMING !== 'false';
+    const streamingEnabled = process.env.CHAT_STREAMING_ENABLED !== 'false';
     if (!streamingEnabled) {
       return res.status(501).json({
         error: 'STREAMING_DISABLED',
-        message: 'SSE streaming is disabled. Set OPEA_STREAMING=true to enable.'
+        message: 'SSE streaming is disabled. Set CHAT_STREAMING_ENABLED=true to enable.'
       });
     }
 
@@ -431,8 +381,6 @@ module.exports = (queryService) => {
     }
 
     const queryData = { ...req.body, userId };
-    let opeaController = null;
-    let keepalive = null;
 
     // The language the client asked for, resolved once: the same resolution
     // decides whether the request is refused and translates the answer.
@@ -442,393 +390,39 @@ module.exports = (queryService) => {
       return res.status(400).json(refusal);
     }
 
-    // Stream state the setup-error catch reads — declared BEFORE the try so
-    // a failure that escapes the block answers the delivered-content
-    // discrimination over the same bindings the stream-error handler uses
-    // (#2938). The agentic branch returns before either is assigned: the
-    // frame writer owns its own frame state, so the catch there sees the
-    // initial values — a client holding nothing.
-    let fullResponseText = '';
-    let streamRelay = null;
-
     try {
-      // The agentic entry resolves the fan-out posture ONCE, in
-      // the frame writer (the CallerContext assembly): initStreamQuery skips
-      // the carrier there, so the posture is never read twice for one
-      // request. The legacy entry keeps the carrier attach, unchanged.
-      const agenticBranch = isAgentPathEnabled();
-      const { queryId, opeaUrl, opeaPayload, authHeaders } = await queryService.initStreamQuery(
+      // The agent entry resolves the fan-out posture ONCE, in the frame
+      // writer (the CallerContext assembly).
+      const { queryId, authHeaders } = await queryService.initStreamQuery(queryData, {
+        authorization: req.headers.authorization
+      });
+
+      await proxyAgentRun({
+        res,
+        queryService,
+        queryId,
         queryData,
-        { authorization: req.headers.authorization },
-        agenticBranch ? { skipFanoutCarrier: true } : undefined
-      );
-
-      // The guarded agentic branch. The shared routing helper is
-      // the ONLY way the agentic endpoint is exposed: when the flag is
-      // off, the legacy chatqna relay below serves byte-identically. The
-      // branch sits AFTER initStreamQuery — the `queries` doc exists with the
-      // legacy shape and the same queryId completes it at finalize (queryId
-      // continuity) — and BEFORE any SSE byte: the frame writer answers a
-      // saturated lane (429) or an unconfigured run surface (503) as plain
-      // JSON. handleStreamDone below is REUSED verbatim as the agentic
-      // terminal, so the terminal order is preserved by construction.
-      if (agenticBranch) {
-        await proxyAgentRun({
-          res,
-          queryService,
-          queryId,
-          queryData,
-          authHeaders,
-          targetLanguage,
-          translator,
-          streamStartTime,
-          handleStreamDone
-        });
-        return;
-      }
-
-      // Stream state the disconnect listener reads — declared BEFORE the
-      // listener registration and before the chatqna await: a client that
-      // leaves during the connect / time-to-first-byte window must find the
-      // listener already armed, with no temporal-dead-zone bindings behind it.
-      const doneState = { handled: false };
-      // Metadata emitted by chatqna in-stream (reranker-grounded source docs + is_grounded),
-      // forwarded to the client instead of running a separate backend-side retrieval.
-      let capturedMetadata = null;
-      opeaController = new AbortController();
-
-      // Client disconnect. `req.on('close')` does not fire here — express.json()
-      // consumes the request body before the route handler runs, so `req` has
-      // already emitted 'close' by the time the first `await` resolves; the
-      // signal is `res.on('close')`. The dead `req` listener this replaces
-      // carried exactly the cleanup below (now on the living
-      // object, armed BEFORE the upstream call so the connect window is
-      // covered); `close` fires on EVERY response end, so the
-      // `doneState.handled` guard keeps a normally completed stream from being
-      // re-finalized as a partial save, and the stream-error branch marks
-      // itself handled to keep the error contract (error frame then end — no
-      // metadata, no done).
-      res.on('close', () => {
-        cleanupKeepalive();
-        if (doneState.handled) return;
-        doneState.handled = true;
-        if (opeaController && !opeaController.signal.aborted) {
-          opeaController.abort();
-          logger.info('QueryService.stream_client_disconnected', { queryId });
-          if (fullResponseText) {
-            // The partial save carries the `answer_interrupted` honesty
-            // marker — the same marker the agentic
-            // disconnect path writes: one finalize, one honesty contract,
-            // both paths.
-            queryService
-              .finalizeStreamQuery(
-                queryId,
-                fullResponseText,
-                Date.now() - streamStartTime,
-                interruptedMetadata(capturedMetadata),
-                // The options object rides only when the skip is set (the
-                // legacy terminal's same arity rule). No metadata frame
-                // arrived: the save cannot name the session's routed
-                // graphs, and persisting the derived empty set would RESET
-                // a stickiness the session already earned — the sticky set
-                // is left untouched instead. A captured metadata frame
-                // carries the real set and persists (empty-set resets stay
-                // honest for answers chatqna actually routed).
-                ...(capturedMetadata ? [] : [{ skipRoutedGraphs: true }])
-              )
-              .catch((err) => logger.error('QueryService.partial_save_failed', { queryId, error: err.message }));
-          }
-        }
+        authHeaders,
+        targetLanguage,
+        translator,
+        streamStartTime,
+        handleStreamDone
       });
-
-      // SSE response headers
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no'
-      });
-
-      const streamTimeout = parseInt(process.env.CHATQNA_STREAM_TIMEOUT, 10) || 3600000;
-
-      // Stamp the correlation id on the span covering THIS handler — the server
-      // span for the incoming request — so a trace whose chatqna side never got
-      // far enough to stamp anything is still joinable to the stored query.
-      // getActiveSpan() is the right handle: the Express span is active for the
-      // whole handler. When queryId is absent nothing is written; an absent
-      // correlation id stays distinguishable from an empty one.
-      if (queryId) {
-        const activeSpan = trace.getActiveSpan();
-        if (activeSpan && activeSpan.isRecording()) {
-          activeSpan.setAttribute(spanAttrs.QUERY_ID_KEY, queryId);
-        }
-      }
-
-      // One options object for both branches below. Duplicating it made the two
-      // paths able to drift apart silently — the same request would carry
-      // different headers depending on whether a query id happened to exist.
-      const opeaRequestOptions = {
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authHeaders?.authorization && {
-            Authorization: authHeaders.authorization
-          })
-        },
-        responseType: 'stream',
-        timeout: streamTimeout,
-        signal: opeaController.signal,
-        httpAgent: new http.Agent({ keepAlive: true }),
-        httpsAgent: new https.Agent({ keepAlive: true })
-      };
-
-      // Carry the query id into the trace so a trace joins to the stored query
-      // document. When queryId is absent the request simply carries no baggage
-      // and every service leaves the attribute unset — never a placeholder.
-      //
-      // The OPEA upstream is deployment configuration (OPEA_HOST/OPEA_PORT), never
-      // request data. The SSRF rule cannot see that: the taint reaches opeaUrl
-      // through initStreamQuery's return object, whose sibling field opeaPayload
-      // IS request-derived, and a tainted call result is tracked whole. The
-      // invariant is pinned by a test in __tests__/services/query-service.test.js.
-      const opeaResponse = queryId
-        ? await tracingBaggage.withBaggage(spanAttrs.QUERY_ID_KEY, queryId, () =>
-            // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf
-            axios.post(opeaUrl, opeaPayload, opeaRequestOptions)
-          )
-        : await axios.post(opeaUrl, opeaPayload, opeaRequestOptions); // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf
-
-      const stream = opeaResponse.data;
-      // Decode across chunk boundaries: a raw chunk coerced on its own
-      // splits multi-byte characters into U+FFFD in the forwarded answer
-      // (#2781).
-      stream.setEncoding('utf8');
-      let buffer = '';
-
-      function cleanupKeepalive() {
-        if (keepalive !== null) {
-          clearInterval(keepalive);
-          keepalive = null;
-        }
-      }
-
-      // Streaming translation: when enabled and the UI language is not
-      // English, buffer the EN answer and stream-translate complete units (sentence/
-      // paragraph boundaries) so the user sees the target language WHILE streaming,
-      // instead of an English stream that flips at the end. The unit machinery
-      // (buffer, ordered chain, failure latch) lives in the shared relay module
-      // — one home, consumed by this path and by the agentic frame writer.
-      // The language was resolved above, before the stream opened: the
-      // translator behind it works in the language the caller asked for.
-      const useStreamingTranslation = streamingTranslationEnabled() && wantsTranslation(targetLanguage);
-      streamRelay = useStreamingTranslation
-        ? createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal: opeaController.signal })
-        : null;
-
-      const doHandleStreamDone = async (skipRoutedGraphs = false) => {
-        if (doneState.handled || res.writableEnded) return;
-        doneState.handled = true;
-        // Only the skipRoutedGraphs KEY rides conditionally (the arity
-        // rule the legacy terminal's call and its mocks pin) — the options
-        // object itself always rides.
-        const skipOpt = skipRoutedGraphs ? { skipRoutedGraphs: true } : {};
-        try {
-          if (streamRelay) {
-            // Degraded or not: flush() orders every queued unit BEFORE the
-            // terminal and returns the failure latch AFTER the flush — the
-            // value `alreadyFailedTranslation` rides on `done` with.
-            const alreadyFailedTranslation = await streamRelay.flush();
-            await handleStreamDone(queryId, fullResponseText, streamStartTime, res, capturedMetadata, {
-              targetLanguage,
-              translator,
-              skipPostStreamTranslation: true,
-              alreadyFailedTranslation,
-              ...skipOpt
-            });
-          } else {
-            // The post-stream translation runs here, and the client may be
-            // gone by the time it answers.
-            await handleStreamDone(queryId, fullResponseText, streamStartTime, res, capturedMetadata, {
-              targetLanguage,
-              translator,
-              ...skipOpt
-            });
-          }
-        } catch (error) {
-          // The promise is not left dangling: a rejection nobody handles takes
-          // the process down, and the answer the client has is already
-          // complete.
-          logger.error('QueryService.stream_done_failed', { queryId, error: error.message });
-        }
-      };
-
-      stream.on('data', (chunk) => {
-        buffer += chunk.toString();
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || !trimmed.startsWith('data: ')) continue;
-
-          const dataContent = trimmed.slice(6);
-          const parsed = queryService.parseChatQnASSELine(dataContent);
-
-          if (parsed.type === 'chunk') {
-            fullResponseText += parsed.content;
-            if (streamRelay) {
-              // Buffer EN; commit complete units to the translator at
-              // boundaries (the relay owns the buffer, the ordered chain and
-              // the failure latch).
-              streamRelay.onChunk(parsed.content);
-            } else {
-              writeSSEFrame(res, { type: 'chunk', content: parsed.content });
-            }
-          } else if (parsed.type === 'metadata') {
-            // Forward the parser's object whole (minus the event discriminator).
-            // parseChatQnASSELine owns normalisation and defaulting; restating
-            // the field list here meant a diagnostic field chatqna added would
-            // be parsed and then silently dropped at this line — which is how
-            // retrieval_confidence_score and self_confidence were lost.
-            // self_confidence in particular is presence-keyed, and spreading
-            // preserves that: absent when LLM_SELF_CONFIDENCE_ENABLED is off,
-            // null when the feature is on but the sentinel was malformed.
-            const metadata = { ...parsed };
-            delete metadata.type;
-            capturedMetadata = metadata;
-          } else if (parsed.type === 'done') {
-            doHandleStreamDone();
-          } else if (parsed.type === 'error') {
-            // V05 §9 item 3, DISPOSITION (accept-with-owner, 2026-12-01):
-            // an upstream error LINE is swallowed on purpose — the client
-            // sees no error frame, and when a done follows, the query
-            // finalizes with whatever accumulated (pinned by the SSE
-            // swallow test in query-routes.test.js). When the swallowed
-            // line was the stream's ONLY content and no done follows, the
-            // end handler below answers its own 502 contract and does NOT
-            // finalize — the empty answer is nothing to finalize.
-            // Forwarding the line as an error frame is a separate decision
-            // (operator): it would change the legacy chat path's wire
-            // behaviour mid-campaign.
-            logger.warn('QueryService.sse_parse_error', { raw: parsed.raw });
-          }
-        }
-      });
-
-      stream.on('error', (error) => {
-        cleanupKeepalive();
-        // The leg is dead: the abort fires the relay's signal so the
-        // in-flight streaming translation stops spending model calls on the
-        // dead response (#2940). The upstream request is already failed —
-        // the abort is its terminal state, not a new failure.
-        if (opeaController && !opeaController.signal.aborted) {
-          opeaController.abort();
-        }
-        logger.error('QueryService.opea_stream_error', { error: error.message, queryId });
-        // The raw transport text stays in the log above (the operator's
-        // diagnostic); the client answers the lane's user-facing vocabulary —
-        // the shared no-answer sentence when it holds no answer, the
-        // terminated sentence when it holds part of one.
-        // Did any answer text reach the CLIENT? The two paths answer the
-        // question differently: without the relay every chunk is written as it
-        // arrives, so the answer text IS what the client holds; with the relay
-        // the English source is buffered until a unit boundary completes, so
-        // the upstream can have spoken while the client holds nothing (the
-        // buffered text is dropped when the stream breaks before the flush).
-        // The broken stream's sentence turns on this fact, never on what the
-        // upstream said.
-        const message = streamFailureMessage(clientHoldsAnswer(streamRelay, fullResponseText));
-        if (!res.headersSent) {
-          // The deployed order writes the SSE headers before the upstream
-          // call, so the response is already an SSE stream here; the branch
-          // is the guard for a future reorder, and it answers the same
-          // sentence.
-          res.status(502).json({ error: 'CHATQNA_STREAM_ERROR', message });
-        } else {
-          // Marked handled: the error frame IS the terminal (error frame then
-          // end — no metadata, no done), and the `res.on('close')` listener
-          // above must not turn the already-errored stream into a partial
-          // save.
-          doneState.handled = true;
-          writeSSEFrame(res, { type: 'error', message, code: 'CHATQNA_STREAM_ERROR' });
-          res.end();
-        }
-      });
-
-      stream.on('end', () => {
-        if (fullResponseText && res.writableEnded === false) {
-          // The stream ended without a `done` frame (a truncated upstream —
-          // generator abort, proxy trim): this finalize is a partial save and
-          // carries the same `answer_interrupted` honesty marker as the
-          // close paths. A `done` frame already handled
-          // leaves the metadata untouched — the marker must never leak into
-          // a normally completed answer.
-          // The sticky-graph decision reads the CAPTURED state — before the
-          // interruption marker replaces a missing metadata frame with a
-          // truthy object — so a truncated stream that never saw a metadata
-          // frame leaves the session's routed-graph stickiness untouched, the
-          // same arity rule the `res.on('close')` path applies.
-          const hadCapturedMetadata = capturedMetadata !== null;
-          if (!doneState.handled) {
-            capturedMetadata = interruptedMetadata(capturedMetadata);
-          }
-          doHandleStreamDone(!hadCapturedMetadata);
-        } else if (!doneState.handled && res.writableEnded === false) {
-          // An upstream answer can end without a single content frame (error or
-          // metadata frames only). The client still needs the response end —
-          // leaving the stream open would hold the request slot and write
-          // keepalive comments forever. The upstream ended cleanly with NO
-          // chunk and NO `done` frame: the terminal never ran, so the error
-          // contract ends it honestly — the same shape the stream-error path
-          // uses (error frame, then end; no metadata, no done). The doc stays
-          // unanswered: an empty answer is nothing to finalize.
-          doneState.handled = true;
-          writeSSEFrame(res, {
-            type: 'error',
-            message: SEAM_NO_ANSWER_MESSAGE,
-            code: 'CHATQNA_STREAM_ERROR'
-          });
-          res.end();
-        }
-      });
-
-      keepalive = setInterval(() => {
-        if (res.writableEnded) {
-          cleanupKeepalive();
-          return;
-        }
-        res.write(': keepalive\n\n');
-      }, 15000);
     } catch (error) {
-      if (keepalive !== null) clearInterval(keepalive);
       logger.error('QueryService.stream_setup_error', { error: error.message });
       if (res.writableEnded || res.destroyed) {
-        // The client is already gone (e.g. it disconnected during the chatqna
-        // connect window and the close listener aborted the leg): the answer
-        // would be written to a destroyed socket — an error nobody reads.
+        // The client is already gone: the answer would be written to a
+        // destroyed socket — an error nobody reads.
         return;
       }
-      // The upstream ANSWERED (chatqna refused the turn): the recorded
-      // V02 contract has the client see the upstream's status prose — a
-      // 422 becomes an SSE error frame with it. Every other failure
-      // (transport, setup, the database) never reaches the client with
-      // its raw text: the lane's user-facing sentence answers. The
-      // sentence turns on what the CLIENT HOLDS — the same discrimination
-      // the stream-error handler applies (#2938). The discrimination here
-      // is honest only for the legacy bindings: the awaited agentic run
-      // (proxyAgentRun) streams SSE frames inside this try but owns its
-      // own frame state, so an escape from it answers the no-answer
-      // sentence — the frame writer already answers its own delivered /
-      // nothing wording on its paths, and its rethrow reaching this catch
-      // is the net, not the wording's owner.
-      const message = upstreamAnswered(error)
-        ? error.message
-        : streamFailureMessage(clientHoldsAnswer(streamRelay, fullResponseText));
-
+      // The awaited run (proxyAgentRun) owns its own frame state and its own
+      // wording on every path it handles; an escape reaching this catch
+      // answers the no-answer sentence. A caller error keeps its own message.
+      const message = SEAM_NO_ANSWER_MESSAGE;
       if (!res.headersSent) {
         if (error.statusCode === 401) {
           // An expired/invalid bearer caught during fan-out
-          // resolution propagates as 401 — never silently degraded to the
-          // legacy path (the request itself is invalid).
+          // resolution propagates as 401.
           res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
         } else if (error.statusCode && error.code) {
           // Typed-error passthrough, the repo's general contract: the error
@@ -837,7 +431,7 @@ module.exports = (queryService) => {
           // unexpected-fault class below.
           res.status(error.statusCode).json({ error: error.code, message: error.message });
         } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
-          res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'ChatQnA service unavailable or timed out' });
+          res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'Agent service unavailable or timed out' });
         } else if (respondTypedError(res, error, 'QueryService.stream_client_error')) {
           // A CALLER error (the 400 of an invalid request): it names what
           // the caller must fix. It is not an internal diagnostic and never
@@ -847,8 +441,7 @@ module.exports = (queryService) => {
           res.status(500).json({ error: 'STREAM_ERROR', message });
         }
       } else {
-        // The same contract on the SSE frame: the upstream's answer keeps its
-        // recorded prose, every other failure answers the lane's vocabulary.
+        // The same contract on the SSE frame.
         writeSSEFrame(res, { type: 'error', message, code: 'STREAM_ERROR' });
         res.end();
       }
@@ -1097,7 +690,6 @@ module.exports = (queryService) => {
     capturedMetadata,
     {
       targetLanguage = '',
-      translator = null,
       skipPostStreamTranslation = false,
       alreadyFailedTranslation = false,
       translateFullAnswer = null,
@@ -1109,12 +701,7 @@ module.exports = (queryService) => {
       // translation_status's discriminator below — NOT the skip flag: a
       // paused turn skips the post-stream translation too, but nothing was
       // delivered, so no status may be claimed.
-      streamingUnitsDelivered = false,
-      skipRoutedGraphs = false,
-      // The agentic lane (the frame writer's terminal): it records the
-      // answer-translation outcome in the persisted metadata, the noagent
-      // lane's vocabulary. The legacy lane keeps its deployed shape.
-      agenticLane = false
+      streamingUnitsDelivered = false
     } = {}
   ) {
     if (res.writableEnded || res.destroyed) return;
@@ -1125,37 +712,31 @@ module.exports = (queryService) => {
     let translationFailed = alreadyFailedTranslation;
 
     const responseTime = Date.now() - startTime;
-    // Source documents + grounding come from chatqna's in-stream metadata event
+    // Source documents + grounding come from the agent stream's metadata event
     // (reranker verdict + is_grounded), not from a backend-side retrieval.
     const metadata = capturedMetadata || emptyStreamMetadata();
 
     // A translation was asked for and the answer was not already delivered in
     // the target language: the whole answer is translated here. On the
-    // agentic non-relay terminal the AGENTIC LEG executes it (the caller
-    // passes `translateFullAnswer` — GPU-only, residual-budget bounded); the
-    // legacy terminal keeps the request-resolved translator. The translate →
-    // empty-check → catch core is the shared whole-answer helper (legacy) /
-    // the leg's outcome mapping (agentic); the frame write and the logging
-    // stay here (delivery-mode specific).
+    // non-relay terminal the AGENTIC LEG executes it (the caller passes
+    // `translateFullAnswer` — GPU-only, residual-budget bounded); the translate
+    // → empty-check → catch core is the leg's outcome mapping; the frame write
+    // and the logging stay here.
     const translationExpected = wantsTranslation(targetLanguage);
     const translateNow = !skipPostStreamTranslation && translationExpected && Boolean(fullResponseText);
 
-    // The answer-translation outcome, presence-keyed (the noagent lane's
-    // vocabulary): 'ok' when a translation was delivered, 'failed' when one
-    // was attempted and failed, absent when none was asked for. The agentic
-    // lane records it, so a restored conversation derives the same fact the
-    // live stream carried. The legacy lane's metadata keeps its deployed
-    // shape.
+    // The answer-translation outcome, presence-keyed: 'ok' when a translation
+    // was delivered, 'failed' when one was attempted and failed, absent when
+    // none was asked for. Recorded so a restored conversation derives the same
+    // fact the live stream carried.
     //
     // The RELAY path knows its outcome here (the translated units were the
     // delivery, or a unit failed); the leg path's outcome lands with its
     // result below.
-    if (agenticLane) {
-      if (alreadyFailedTranslation) {
-        metadata.translation_status = 'failed';
-      } else if (streamingUnitsDelivered && translationExpected && /\S/.test(fullResponseText)) {
-        metadata.translation_status = 'ok';
-      }
+    if (alreadyFailedTranslation) {
+      metadata.translation_status = 'failed';
+    } else if (streamingUnitsDelivered && translationExpected && /\S/.test(fullResponseText)) {
+      metadata.translation_status = 'ok';
     }
 
     // The metadata frame comes FIRST: the sources, the confidence and the
@@ -1173,25 +754,19 @@ module.exports = (queryService) => {
     res.write(`data: ${JSON.stringify({ type: 'metadata', ...clientFacingMetadata(metadata), responseTime })}\n\n`);
 
     if (translateNow) {
-      // Both delivery cores are fail-soft — translateWholeAnswer (legacy) by
-      // its own contract, the leg's bound translator by the leg module's
-      // never-raises helper — so no caller-side guard lives here: the English
-      // text stands on any failure and the failure travels on `done`.
-      const result = translateFullAnswer
-        ? await translateFullAnswer(fullResponseText)
-        : await translateWholeAnswer(translator, fullResponseText);
+      // The leg's bound translator is fail-soft (its never-raises helper), so
+      // no caller-side guard lives here: the English text stands on any failure
+      // and the failure travels on `done`.
+      const result = await translateFullAnswer(fullResponseText);
       if (result.accounting) {
         // The leg's accounting is the observable record of WHY the answer is
         // in its language, and the V05 status rides the DONE frame (the live
-        // carrier) and the persisted doc (the durable one). Its presence
-        // alone discriminates the leg path: the legacy core never returns one.
+        // carrier) and the persisted doc (the durable one).
         logger.info('QueryService.agentic_translation_accounting', { queryId, accounting: result.accounting });
         // The ANSWER-side status under its own key: `query_translation_status`
-        // is the legacy lane's persisted key for the QUERY-side fact (what
-        // the history translator fed the embedder), and the two must never
-        // share a name in the stored docs. The done frame's live carrier
-        // keeps its key (agentic-only: the legacy done frame never carries a
-        // translation status).
+        // is the persisted key for the QUERY-side fact (what the history
+        // translator fed the embedder), and the two must never share a name in
+        // the stored docs.
         metadata.answer_translation_status = result.queryTranslationStatus;
         // The leg's own spend (ADR-017 D5, #2409): the datum the leg
         // module now returns in its accounting, persisted at the metadata
@@ -1201,12 +776,10 @@ module.exports = (queryService) => {
           metadata.translation_usage = result.accounting.leg_usage;
         }
       }
-      if (agenticLane) {
-        if (result.failed) {
-          metadata.translation_status = 'failed';
-        } else if (result.text) {
-          metadata.translation_status = 'ok';
-        }
+      if (result.failed) {
+        metadata.translation_status = 'failed';
+      } else if (result.text) {
+        metadata.translation_status = 'ok';
       }
       if (result.failed) {
         const reason = result.error
@@ -1240,16 +813,7 @@ module.exports = (queryService) => {
     }
 
     try {
-      // The options object rides only when the skip is set — the legacy
-      // terminal's call keeps its exact legacy arity (the flag-off surface
-      // stays byte-parity, mocks included).
-      await queryService.finalizeStreamQuery(
-        queryId,
-        fullResponseText,
-        responseTime,
-        metadata,
-        ...(skipRoutedGraphs ? [{ skipRoutedGraphs }] : [])
-      );
+      await queryService.finalizeStreamQuery(queryId, fullResponseText, responseTime, metadata);
     } catch (error) {
       logger.error('QueryService.stream_finalize_failed', { queryId, error: error.message });
     }
@@ -1265,12 +829,9 @@ module.exports = (queryService) => {
     // The V05 status rides the DONE frame when the leg produced one: the
     // metadata frame was written before the translation settled (the sources
     // must not wait for it), so the done frame is the client's live carrier.
-    // Only the agentic lane runs the leg; the persisted status lives under
-    // `answer_translation_status` (the lane's own key — `query_translation_status`
-    // stays the legacy lane's query-side fact). The legacy done frame stays
-    // byte-identical.
+    // The persisted status lives under `answer_translation_status`.
     const doneFrame = { type: 'done', queryId, translationFailed };
-    if (agenticLane && metadata.answer_translation_status) {
+    if (metadata.answer_translation_status) {
       doneFrame.queryTranslationStatus = metadata.answer_translation_status;
     }
     res.write(`data: ${JSON.stringify(doneFrame)}\n\n`);
@@ -1391,24 +952,20 @@ module.exports = (queryService) => {
       }
       const queryData = { ...req.body, userId };
       const targetLanguage = requestedTargetLanguage(queryData);
-      // The guarded agentic branch decides the language
-      // resolution. BOTH entries only check the language here (an
-      // unsupported one is refused): the agentic JSON path translates the
-      // WHOLE ANSWER post-run through the agentic translation leg (see
-      // runAgentJsonTurn), and the legacy path's answer is translated by the
-      // chatqna service server-side — a request-resolved translator would be
-      // one neither path uses. The routing helper is the ONLY way the agentic
-      // entry is exposed.
+      // Both entries only check the language here (an unsupported one is
+      // refused): the JSON path translates the WHOLE ANSWER post-run through
+      // the agentic translation leg (see runAgentJsonTurn), so a
+      // request-resolved translator would be one the path never uses.
       const refusal = await refuseUnsupportedLanguage(targetLanguage);
       if (refusal) {
         return res.status(400).json(refusal);
       }
-      const agenticEntry = isAgentPathEnabled();
       logger.info(`Creating query for user ${userId}`);
-      // ONE call: the options exist only on the agentic entry (undefined = no
-      // options — the flag-off call reads exactly as before).
-      const options = agenticEntry ? { targetLanguage } : undefined;
-      const query = await queryService.createQuery(queryData, { authorization: req.headers.authorization }, options);
+      const query = await queryService.createQuery(
+        queryData,
+        { authorization: req.headers.authorization },
+        { targetLanguage }
+      );
       res.status(201).json(query);
     } catch (error) {
       // A caller error is an expected outcome, not a fault: the admin

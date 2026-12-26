@@ -257,10 +257,10 @@ def endpoint_auth_headers() -> dict:
 
 
 def endpoint_verify() -> bool:
-    """TLS verify flag honoring OPEA_SSL_SKIP_VERIFY (self-signed GPU certs).
+    """TLS verify flag honoring MODEL_SSL_SKIP_VERIFY (self-signed GPU certs).
 
     Same single-home rationale as :func:`endpoint_auth_headers`."""
-    return os.getenv("OPEA_SSL_SKIP_VERIFY", "") != "1"
+    return os.getenv("MODEL_SSL_SKIP_VERIFY", "") != "1"
 
 
 # The retriever's document summarizer, a ChatOpenAI with no fallback: its

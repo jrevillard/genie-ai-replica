@@ -22,13 +22,11 @@
       "compose": "backend",
       "chart": "backend",
       "mayDiffer": {
-        "AGENT_ENABLED": "the chart's activation flag IS the agent tier's own switch (`agent.enabled`) - ONE knob decides the whole tier (AD-9): the agent workload renders only when it is on, and the backend's routing row is DERIVED from it, so the deployment can never be half-activated. Compose carries the same flag as an environment variable; on this surface the switch is the tier's values key, so the rendered value follows the tier, not the operator's env file.",
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
         "ARANGO_PASSWORD": "carried by the arango-root-secret Secret the operator provides",
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
         "KEYCLOAK_URL": "the backend resolves JWKS in-cluster; Compose reaches Keycloak through the public origin",
-        "OPEA_HOST": "in-cluster Service DNS instead of the Compose service name",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
         "TRANSLATION_BACKEND": "the chart names a translation API, and the application treats a named API as mandatory; Compose leaves the choice to the startup probe",
         "TRANSLATION_CACHE_HOST": "in-cluster Service DNS instead of the Compose service name",
@@ -50,7 +48,6 @@
       },
       "codeDefault": {
         "KEYCLOAK_ADDITIONAL_REALMS": "empty in Compose; the backend parses an unset value as an empty JSON array, so leaving it unset is the same result",
-        "OPEA_SSL_SKIP_VERIFY": "empty in Compose; the code treats an unset value as 'verify', and the chart's NODE_TLS_REJECT_UNAUTHORIZED=1 says the same thing for the Node client",
         "KEYCLOAK_DISCOVERY_TIMEOUT_MS": "the shared OIDC verifier applies its own 5000ms discovery budget when the variable is unset, and Compose leaves it unset too — both surfaces run the same default",
         "KEYCLOAK_EXPECTED_ISSUER": "the variable pins a strict issuer only when set; on this service it is unset on both surfaces, so the verifier accepts the discovery issuer plus the KEYCLOAK_PUBLIC_URL / KEYCLOAK_BROWSER_ISSUER aliases",
         "KEYCLOAK_DISCOVERY_URL": "Compose leaves it empty and the shared verifier falls back to KEYCLOAK_URL, which the chart sets to the in-cluster Keycloak Service. The realm's hostname is PINNED to the public origin, so the discovery document fetched in-cluster publishes the PUBLIC issuer: the browser's tokens and the verifier's document agree without an alias. A deployment whose discovery host must differ from KEYCLOAK_URL sets it through the service's `env` map (services.<service>.env)."
@@ -67,21 +64,21 @@
           "via": "envFrom"
         }
       },
-      "composeOnly": {}
+      "composeOnly": {
+        "MODEL_SSL_SKIP_VERIFY": "Compose renamed this knob to MODEL_SSL_SKIP_VERIFY (#3142) while the chart still renders OPEA_SSL_SKIP_VERIFY until the chart wave (#3144): the chart does not name the new variable yet, and its old-name value carries the same TLS decision"
+      }
     },
     "agent-service": {
       "compose": "agent-service",
       "chart": "agent-service",
       "mayDiffer": {
         "AGENT_DOCREPO_URL": "the chart points the agent's document port at the in-cluster document-repository Service the chart renders; Compose leaves the base URL to the operator's env file",
-        "AGENT_ENABLED": "the chart's activation flag IS the tier's switch (`agent.enabled`) - ONE knob for the whole tier (AD-9): the workload renders only when it is on, and the backend's routing row is derived from the same switch, so the deployment can never be half-activated. Compose carries the same flag as an environment variable; the two surfaces agree on the semantics and differ only in where the switch lives",
         "AGENT_OKF_URL": "the chart renders the okf-server Service address when the OKF tier is on (the same knob the backend and the frontend read) and leaves it empty when the pillar is off - the flag and the address agree by construction. Compose leaves the URL to the operator's env file",
         "ARANGO_DB": "the agent's OWN run store database (ADR-017 D2): the chart renders agent.store.database (default genie-agent) - the database the migrate-tier hook Job provisions - and Compose names the same default through AGENT_ARANGO_DB. A dedicated store on both surfaces, never the corpus database",
         "ARANGO_USERNAME": "the agent's least-privilege ArangoDB user (ADR-017 D2): the chart renders agent.store.user (default agent-service) - the user the migrate tier creates - and Compose names the same default through AGENT_ARANGO_USERNAME. Never root",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
         "OKF_ENABLED": "the chart states the OKF pillar's posture from its own tier switch (okf.enabled) - the same posture the backend, the frontend and the OKF tier read; Compose carries the same variable",
-        "OPEA_SSL_SKIP_VERIFY": "the chart states the flag (0 = verify) where Compose leaves it unset: the agent's TLS decision compares the variable against '1', so an unset value and '0' are the same decision - but a stated value is what an operator reads in the rendered pod",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
         "TRANSLATION_SERVICE_HOST_IP": "the chart's translation model is the OPEA tier's own in-cluster Service (vllm-translation); Compose names vllm-translation-guardrail. The pair is the LEGACY compose-shaped fallback and stays INERT on both surfaces - VLLM_TRANSLATION_ENDPOINT (the derived endpoint) takes precedence over it",
         "VLLM_ENDPOINT": "the chart reaches the LLM through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
@@ -94,7 +91,8 @@
         "KEYCLOAK_INTERNAL_URL": "the chart ALWAYS fills the in-cluster Keycloak Service address (the /auth context included) because the #2369 run ingress fetches the realm JWKS from it on a cold cache; Compose passes the deployment's own KEYCLOAK_INTERNAL_URL empty by default and the fetch host falls back to the Compose service DNS http://keycloak:8080 (auth.py _internal_base). The #1636 issuer set accepts both hosts of the same deployment, so the mint side and the fetch side stay consistent either way"
       },
       "composeOnly": {
-        "PII_SERVICE_ENABLED": "the chart's agent carries no such row: the sidecar's deployment gate is expressed on the chart by its own values (the pii-service deploys when the OKF pillar or the agent's web search is on), and the agent's env already carries OKF_ENABLED and AGENT_WEB_SEARCH_ENABLED, so the pack's gate fallback reads the chart's facts directly. Compose adds the row so an EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the pack with it - a divergence that REMAINS for the WORKLOAD only: on the chart no explicit 0 can park the pii-service, while the agent still reads an operator-set row in agent.server.env and parks the pack with it (#2772 fixed the union wiring, not this row's absence)"
+        "PII_SERVICE_ENABLED": "the chart's agent carries no such row: the sidecar's deployment gate is expressed on the chart by its own values (the pii-service deploys when the OKF pillar or the agent's web search is on), and the agent's env already carries OKF_ENABLED and AGENT_WEB_SEARCH_ENABLED, so the pack's gate fallback reads the chart's facts directly. Compose adds the row so an EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the pack with it - a divergence that REMAINS for the WORKLOAD only: on the chart no explicit 0 can park the pii-service, while the agent still reads an operator-set row in agent.server.env and parks the pack with it (#2772 fixed the union wiring, not this row's absence)",
+        "MODEL_SSL_SKIP_VERIFY": "Compose renamed this knob to MODEL_SSL_SKIP_VERIFY (#3142) while the chart still renders OPEA_SSL_SKIP_VERIFY until the chart wave (#3144): the chart does not name the new variable yet, and its old-name value carries the same TLS decision"
       },
       "notRead": {},
       "codeDefault": {},
@@ -157,7 +155,7 @@
         "GPU_NODE_HOST": "the chart names the GPU node it was configured with; Compose leaves it empty unless the remote-GPU topology is used",
         "KEYCLOAK_URL": "the chart pins the public issuer, which is what the token's iss claim carries; Compose reaches Keycloak through the same public origin",
         "MEGA_SERVICE_HOST_IP": "in-cluster Service DNS instead of the Compose service name",
-        "OPEA_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
+        "MODEL_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
         "RETRIEVER_SERVICE_HOST_IP": "in-cluster Service DNS instead of the Compose service name",
         "TRANSLATION_SERVICE_HOST_IP": "in-cluster Service DNS instead of the Compose service name",
@@ -202,7 +200,6 @@
         "HUGGINGFACEHUB_API_TOKEN": "aliased to the `vllm-api-key` Secret's `VLLM_API_KEY` key (the OPEA name for the same credential; HF_TOKEN sits beside it on the same Secret)",
         "KC_DATAPREP_CLIENT_SECRET": "carried by the kc-dataprep-client-secret Secret the operator provides",
         "KEYCLOAK_URL": "the service authenticates in-cluster; Compose reaches Keycloak through the public origin",
-        "OPEA_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
         "TEI_EMBEDDING_ENDPOINT": "the chart points at the OPEA tier's endpoint (in-cluster Service or GPU node); Compose at its own TEI service",
         "VLLM_API_KEY": "carried by the vllm-api-key Secret the operator provides",
@@ -214,7 +211,8 @@
         "EMBEDDING_BACKEND": "the ROCm GPU-tier backend switch: it only points somewhere on a deployment that runs the compose profile-pooled vLLM embedding instance (docker-compose.yaml `rocm-models`, vllm-embedding); on the chart the TEI service is the serving backend and there is no in-cluster pooling Service to point at. The ROCm k8s profile is deferred by docs/helm-k8s-rocm-handoff.md (§Task-14 addendum), which prescribes landing the four-workload chart shape WITH these switches, not before — a switch wired without its workload would render a value naming a nonexistent Service",
         "EMBEDDING_VLLM_ENDPOINT": "the address of the compose-overlay vLLM embedding instance; no in-cluster Service of that name exists until the deferred ROCm chart profile lands (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
         "MODEL_EMBEDDING_TIMEOUT_SECONDS": "the shared embedding HTTP budget that ships with the GPU embedding backend: Compose restates the code default (600, core/model_http_policy.py) so an operator tuning the GPU-tier budget can see and move it; the chart omits the row, which resolves through the same code default — identical behavior on both surfaces, documented difference",
-        "VLLM_EMBEDDING_MODEL_ID": "the model name the compose-overlay embedding instance serves (paired with its --served-model-name); meaningless until that instance exists in-cluster — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)"
+        "VLLM_EMBEDDING_MODEL_ID": "the model name the compose-overlay embedding instance serves (paired with its --served-model-name); meaningless until that instance exists in-cluster — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
+        "MODEL_SSL_SKIP_VERIFY": "Compose renamed this knob to MODEL_SSL_SKIP_VERIFY (#3142) while the chart still renders OPEA_SSL_SKIP_VERIFY until the chart wave (#3144): the chart does not name the new variable yet, and its old-name value carries the same TLS decision"
       },
       "codeDefault": {
         "CONTEXTUAL_RETRIEVAL_PROMPT": "empty in Compose; the code falls back to its built-in prompt when the variable is unset, and the chart has its own knob (opea.dataprep.contextualRetrievalPrompt)",
@@ -239,7 +237,7 @@
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
         "GPU_NODE_HOST": "the chart names the GPU node it was configured with; Compose leaves it empty unless the remote-GPU topology is used",
         "HF_TOKEN": "carried by the vllm-api-key Secret the operator provides",
-        "OPEA_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
+        "MODEL_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
         "TEI_EMBEDDING_ENDPOINT": "the chart points at the OPEA tier's endpoint (in-cluster Service or GPU node); Compose at its own TEI service",
         "VLLM_API_KEY": "carried by the vllm-api-key Secret the operator provides",
@@ -265,7 +263,7 @@
       "mayDiffer": {
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
         "HF_TOKEN": "carried by the vllm-api-key Secret the operator provides",
-        "OPEA_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
+        "MODEL_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
         "TEI_RERANKING_ENDPOINT": "the chart points at the OPEA tier's endpoint (in-cluster Service or GPU node); Compose at its own TEI service",
         "VLLM_API_KEY": "carried by the vllm-api-key Secret the operator provides"
@@ -284,7 +282,7 @@
       "mayDiffer": {
         "EMBEDDING_MODEL_ENDPOINT": "the chart points at the OPEA tier's endpoint (in-cluster Service or GPU node); Compose at its own TEI service",
         "HF_TOKEN": "carried by the vllm-api-key Secret the operator provides",
-        "OPEA_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
+        "MODEL_SSL_SKIP_VERIFY": "the GPU node serves a self-signed certificate in the external topology, so verification is skipped there",
         "TEI_EMBEDDING_ENDPOINT": "the chart points at the OPEA tier's endpoint (in-cluster Service or GPU node); Compose at its own TEI service",
         "VLLM_API_KEY": "carried by the vllm-api-key Secret the operator provides"
       }
@@ -532,8 +530,11 @@
         "OKF_IDENTITY_JOIN_URL": "the chart derives the batched endpoint from the okf-server Service it renders when the pillar is on (the same by-construction agreement the agent's AGENT_OKF_URL row carries); Compose leaves the URL to the operator's env file",
         "OKF_IDENTITY_CLIENT_SECRET": "the chart reads the okf-identity-secret Secret (optional; the enrichment stays skipped until an overlay materializes it); Compose resolves it from the deployment env",
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
-        "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
-        "OPEA_SSL_SKIP_VERIFY": "the chart states the flag (0 = verify) where Compose leaves it unset: the TLS decision compares the variable against '1', so an unset value and '0' are the same decision - but a stated value is what an operator reads in the rendered pod"
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name"
+      },
+      "composeOnly": {
+        "MODEL_SSL_SKIP_VERIFY": "Compose renamed this knob to MODEL_SSL_SKIP_VERIFY (#3142) while the chart still renders OPEA_SSL_SKIP_VERIFY until the chart wave (#3144): the chart does not name the new variable yet, and its old-name value carries the same TLS decision",
+        "RETRIEVER_ARANGO_USE_APPROX_SEARCH": "Compose forwards RETRIEVER_ARANGO_USE_APPROX_SEARCH so a deployment's true reaches the service's startup refusal; the chart's retrieval-service template does not carry the row (the retriever template does) and the served mode is exact search"
       }
     }
   },
@@ -572,6 +573,6 @@
     "victorialogs-init": "one-shot chown of the VictoriaLogs data volume to uid 65534 — the chart's log store is a vmoperator VMSingle custom resource whose storage the operator owns",
     "vllm-embedding": "the ROCm GPU-tier's fourth vLLM instance (pooling for the bge-large-en-v1.5 embedder on gfx1151, where the TEI image cannot run); Compose gates it behind the `rocm-models` profile, so it is absent from the NVIDIA render entirely. The chart deploys the OPEA tier's embedding model through values (paired as `tei`/`textgen`-style Deployments) and carries no ROCm pooling variant — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
     "vllm-reranker": "the ROCm GPU-tier's vLLM reranker instance (serving bge-reranker-v2-m3 as a Cohere-shaped /v1/rerank on gfx1151, where the TEI image cannot run); Compose gates it behind the `rocm-models` profile, so it is absent from the NVIDIA render entirely. The chart's reranking model is the OPEA tier's TEI Deployment (paired as `tei_reranker`) and carries no ROCm pooling variant — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
-    "mock-scheduler": "the chart does not install the mock scheduler — it is the demo MCP upstream of the errand pipeline (ADR agentic-005 §5), delivered on the Compose surface only and dark behind AGENT_ENABLED exactly like the agent-service itself; the chart templates the agent tier (0.2.190) but no MCP upstream - the mock scheduler is a demo dependency, not part of the tier"
+    "mock-scheduler": "the chart does not install the mock scheduler — it is the demo MCP upstream of the errand pipeline (ADR agentic-005 §5), delivered on the Compose surface only; the chart templates the agent tier (0.2.190) but no MCP upstream - the mock scheduler is a demo dependency, not part of the tier"
   }
 }

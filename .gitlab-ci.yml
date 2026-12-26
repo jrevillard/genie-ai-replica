@@ -5685,7 +5685,7 @@ test:sitecustomize:
         - "test-sitecustomize-"
   script:
     - mkdir -p reports
-    - OPEA_SSL_SKIP_VERIFY=1 pytest tests/config/ssl/test_genie_ssl_patch.py -v --junitxml=reports/pytest-sitecustomize.xml --cov=configs.ssl.genie_ssl_patch --cov-report=term --cov-report=xml:reports/coverage.xml
+    - MODEL_SSL_SKIP_VERIFY=1 pytest tests/config/ssl/test_genie_ssl_patch.py -v --junitxml=reports/pytest-sitecustomize.xml --cov=configs.ssl.genie_ssl_patch --cov-report=term --cov-report=xml:reports/coverage.xml
   coverage: '/^TOTAL\s+\S+\s+\S+\s+(\d+)%/'
   artifacts:
     when: always
@@ -7246,7 +7246,13 @@ chart:parity:
     # the comparison is worth making: a drift between the two surfaces'
     # corpus names is now caught instead of waived. Re-measured on the
     # render (460 compared, 0 gaps), not derived.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=460
+    # 460 → 343 (#3142 / #3145): the compose legacy-query family (five paired
+    # services: chatqna, embedding, reranker, retriever, translation) was
+    # deleted, along with AGENT_ENABLED and the OPEA_HOST rows, and the SSL
+    # knob was renamed to MODEL_SSL_SKIP_VERIFY (composeOnly until the chart
+    # wave #3144 renames its side). Re-measured on the chart:parity render:
+    # 343 compared, 0 gaps.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=343
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

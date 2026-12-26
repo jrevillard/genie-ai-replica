@@ -7,7 +7,7 @@ This repository contains the backend services that power the GENIE.AI RAG (Retri
 - [Overview](#overview)
 - [Application Architecture](#application-architecture)
 - [Bootstrap Process](#bootstrap-process)
-- [OPEA Integration](#opea-integration)
+- [Agent Run Integration](#agent-run-integration)
 - [Service Architecture](#service-architecture)
 - [Controllers & Middleware](#controllers--middleware)
 - [Shared Libraries](#shared-libraries)
@@ -274,61 +274,38 @@ for (const config of routeConfigs) {
 }
 ```
 
-## OPEA Integration
+## Agent Run Integration
 
-GENIE.AI leverages OPEA (Open Platform for Enterprise AI) as the core AI engine for LLM processing.
+The BFF answers chat through the agent-service run API (`POST /v1/runs`).
+`AGENT_SERVICE_URL` (default `http://agent-service:8010`) names the service;
+the legacy OPEA ChatQnA relay, its worker and its SSE relay were removed
+(#3145).
 
-### OPEA Request Flow Diagram
+### Agent Run Request Flow Diagram
 
 ```mermaid
 sequenceDiagram
     participant Client
     participant QueryService
-    participant KnowledgeBase
-    participant OPEA
-    participant LLM
+    participant AgentService
     participant Database
-    
+
     Client->>QueryService: User Query
     QueryService->>Database: Store Query Record
-    QueryService->>KnowledgeBase: Retrieve Context
-    Note over KnowledgeBase: Vector similarity search
-    KnowledgeBase-->>QueryService: Relevant Documents
-    
-    QueryService->>QueryService: Assemble Prompt
-    Note over QueryService: Query + Context + Instructions
-    
-    QueryService->>OPEA: POST /v1/chatqna
-    Note over QueryService,OPEA: {messages: "enhanced_prompt", stream: false}
-    
-    OPEA->>LLM: Process Enhanced Query
-    LLM-->>OPEA: Generated Response
-    OPEA-->>QueryService: Response Content
-    
+    QueryService->>AgentService: POST /v1/runs
+    AgentService-->>QueryService: Run stream (frames)
     QueryService->>Database: Update Query with Response
     QueryService->>Database: Record Analytics
     QueryService-->>Client: Final Response
-    
+
     Note over Client,Database: End-to-end RAG pipeline complete
 ```
 
-### OPEA Configuration
+### Configuration
 
-```javascript
-// OPEA Service Configuration
-const opeaHost = process.env.OPEA_HOST || 'e2e-109-198';
-const opeaPort = process.env.OPEA_PORT || '8888';
-const opeaUrl = `http://${opeaHost}:${opeaPort}/v1/chatqna`;
-
-// OPEA Request Implementation
-const opeaPayload = {
-  messages: enhancedPrompt,  // User query + retrieved context
-  stream: false
-};
-
-const opeaResponse = await axios.post(opeaUrl, opeaPayload);
-const responseContent = opeaResponse.data.choices[0].message.content;
-```
+- `AGENT_SERVICE_URL` — base URL of the agent-service (`http://agent-service:8010` by default).
+- `CHAT_STREAMING_ENABLED` — set to `"false"` to disable SSE streaming (default enabled).
+- `AGENT_UPSTREAM_TIMEOUT_MS` — upstream deadline for an agent run (default `3600000`).
 
 ## Service Architecture
 

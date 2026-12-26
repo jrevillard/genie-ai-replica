@@ -30,13 +30,13 @@ jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn((_n, fn) => fn({ setAttribute: jest.fn() }))
 }));
 
-const conv = require('../services/crawl-conversion-service');
+const conv = require('../src/host/composition').crawlConversionService;
 // NOTE: db-connection-service is NOT required at the top on purpose — the
 // withMockedDb helper below re-requires it INSIDE a resetModules() fresh
 // registry (configuring a top-level instance would be a silent no-op; see
 // the comment there). A top-level require would be unused.
 
-const SERVICES = path.join(__dirname, '..', 'services');
+const DOMAIN = path.join(__dirname, '..', 'src', 'domain');
 
 /** Statuses that mean "this conversion finished, one way or another". */
 const COMPLETION_STATUSES = ['done', 'failed'];
@@ -53,7 +53,7 @@ const NON_TERMINAL_STATUSES = {
   documents: ['queued', 'converting', 'cross-linking', 'classifying', 'linking-topics']
 };
 
-const readSource = (name) => fs.readFileSync(path.join(SERVICES, name), 'utf8');
+const readSource = (...parts) => fs.readFileSync(path.join(DOMAIN, ...parts), 'utf8');
 
 describe('conversion sweep vocabulary', () => {
   beforeEach(() => {
@@ -93,17 +93,10 @@ describe('conversion sweep vocabulary', () => {
    */
   describe('writer coverage', () => {
     it('every documented in-flight status is still emitted by a writer', () => {
-      // MR 4j: the crawl writer moved to the hexagon domain — the guard reads
-      // BOTH addresses (the intent is unchanged: the writers still emit every
-      // documented in-flight status).
-      // The writers live in the hexagon (MR 4l, #2711) and the producer shim
-      // still exists on this branch: BOTH addresses are read (the intent is
-      // unchanged — every documented in-flight status still emitted).
+      // The writers live in the hexagon (MR 4j/4l, #2711).
       const sources = [
-        readSource('crawl-conversion-service.js'),
-        readSource('producer-service.js'),
-        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'crawl-conversion', 'service.js'), 'utf8'),
-        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8')
+        readSource('crawl-conversion', 'service.js'),
+        readSource('producer-documents', 'service.js')
       ].join('\n');
       const missing = [];
       for (const list of Object.values(NON_TERMINAL_STATUSES)) {
@@ -119,12 +112,7 @@ describe('conversion sweep vocabulary', () => {
       // Named explicitly, not derived: these four are the regression. If a future
       // refactor renames one, this test fails and forces a deliberate decision
       // rather than letting the vocabulary drift apart unnoticed.
-      // The DOMAIN file is the writer home; the producer shim still exists on
-      // this branch, so both are read (the intent unchanged: every documented
-      // in-flight status still emitted).
-      const producer =
-        readSource('producer-service.js') +
-        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8');
+      const producer = readSource('producer-documents', 'service.js');
       for (const s of ['converting', 'cross-linking', 'classifying', 'linking-topics']) {
         expect(new RegExp(`status:\\s*'${s}'`).test(producer)).toBe(true);
       }
@@ -146,7 +134,7 @@ describe('conversion sweep vocabulary', () => {
       const freshDbService = require('../shared-lib/db-connection-service');
       freshDbService.getConnection.mockResolvedValue(db);
       freshDbService.getDb.mockResolvedValue(db);
-      const fresh = require('../services/crawl-conversion-service');
+      const fresh = require('../src/host/composition').crawlConversionService;
       await fresh.sweepInterruptedOnce();
       return fresh;
     };

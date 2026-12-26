@@ -19,23 +19,12 @@
 #     docker compose up ignores them entirely
 #   - depends_on is for compose up ordering; Swarm ignores it
 #   - restart: is for compose up; Swarm uses deploy.restart_policy
-#   - profiles: [opea] controls the OPEA ingestion services (dataprep — the one
-#     service BOTH the agentic and the legacy paths share) in compose up; Swarm
-#     ignores profiles and keeps DEPLOY_OPEA as the gate (it also gates the
-#     GPU-tier replica counts, as it always did)
+#   - profiles: [opea] controls the OPEA ingestion services (dataprep — the
+#     ingestion service the agentic path uses) in compose up; Swarm ignores
+#     profiles and keeps DEPLOY_OPEA as the gate (it also gates the GPU-tier
+#     replica counts, as it always did)
 #   - profiles: [gpu-models] controls GPU-heavy services (vllm, tei, tei_reranker,
 #     vllm-translation-guardrail); compose up with --profile gpu-models starts them
-#   - profiles: [legacy-query] controls the legacy-query services (chatqna x3,
-#     retriever, the embedding/reranker wrappers, textgen, translation, guardrail)
-#     — the BFF legacy relay's stack (issue #2359). The agentic path carries zero
-#     of them, so they are RETIRED from the default deployment: Swarm ignores
-#     profiles and uses DEPLOY_LEGACY_QUERY instead (default: 0 = not deployed).
-#     Rollback path: --profile legacy-query AND DEPLOY_LEGACY_QUERY=1 AND
-#     AGENT_ENABLED=0 (compose), or DEPLOY_LEGACY_QUERY=1 AND AGENT_ENABLED=0
-#     (Swarm). The flag is PART of the rollback: the backend routes to the
-#     agentic branch first and only falls to the legacy relay when the flag
-#     is off, so the legacy stack alone would leave the deployment with no
-#     answering path (#3127 Phase 1).
 #   - Local GPU: --profile opea --profile gpu-models; Remote GPU: --profile opea only
 #   - GPU_MODEL_REPLICAS: set to 0 to skip GPU-heavy containers in Swarm (remote GPU node)
 #   - Orchestrator endpoints use ${VAR:-default} pattern; override from .env for remote GPU
@@ -43,16 +32,10 @@
 #     (VictoriaMetrics, VictoriaTraces, tempo-proxy, Grafana) in compose up;
 #     Swarm ignores profiles and uses ENABLE_OBSERVABILITY env var instead
 #     (default: 0 = disabled)
-#   - profiles: [agent] controls the agent-service in compose up;
-#     Swarm ignores profiles and uses AGENT_ENABLED env var instead
-#     (default: 1 = the agentic path is the default answering path;
-#     0 parks the tier)
-#     The profile is REQUIRED with the default: the backend routes to the
-#     agentic leg (AGENT_ENABLED defaults to 1) and the agent-service only
-#     runs under the profile, so `docker compose up -d` without it leaves a
-#     backend dialing a service nothing runs. Compose has no render step,
-#     so the chart's "no answering path" refusal has no counterpart here —
-#     the pairing is stated here, at the surface the operator reads.
+#   - the agent stack (agent-service, retrieval-service, its run-store
+#     migrations and the mock scheduler) is always-on: the agentic path is
+#     the only answering path (#3127 Phase 2). It carries no profile and no
+#     activation switch.
 #   - the admin-logs substrate (VictoriaLogs + OTel Collector + otel-collector-init)
 #     is always-on — no profile label, starts by default in compose up and runs
 #     unconditionally in Swarm so admin endpoints stay functional regardless of
@@ -771,7 +754,6 @@ services:
     # ADR-017 D19). The agent service NEVER creates
     # schema itself — why this one-shot exists; the demand-and-refuse
     # contract lives on the agent-service depends_on comment below.
-    profiles: [agent]
     cap_drop:
       - ALL
     security_opt:
@@ -796,18 +778,12 @@ services:
       - ARANGO_PASSWORD=${ARANGO_PASSWORD}
       - AGENT_ARANGO_PASSWORD=${AGENT_ARANGO_PASSWORD}
     deploy:
-      # The activation gate, paired with the profile: Compose honors the
-      # profile, Swarm ignores it and honors this. A gateless one-shot would
-      # run on every deploy, crash-loop on the empty AGENT_ARANGO_PASSWORD an
-      # agent-disabled host renders, and paint a red task on every install.
-      # The gate defaults to 1 (the agentic tier is the default answering
-      # path, #3127 Phase 1); AGENT_ENABLED=0 parks the whole tier.
-      # So the one-shot runs WITH the tier, and it needs the operator's
-      # AGENT_ARANGO_PASSWORD (the credential the agent service itself
-      # authenticates with): an empty one fails the task and names the
-      # knob - the same loud refusal the agent service carries, not a
+      # The one-shot runs with the always-on agent stack and needs the
+      # operator's AGENT_ARANGO_PASSWORD (the credential the agent service
+      # itself authenticates with): an empty one fails the task and names
+      # the knob - the same loud refusal the agent service carries, not a
       # silent green over an unprovisioned store.
-      replicas: ${AGENT_ENABLED:-1}
+      replicas: 1
       placement:
         constraints:
           - node.labels.genieai == true
@@ -1033,8 +1009,8 @@ services:
       # nothing to spend (the answer silently stays English).
       - AGENT_TRANSLATION_MAX_TOKENS=${AGENT_TRANSLATION_MAX_TOKENS:-40000}
       - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-34}
-      # OPEA runtime patches for remote GPU node (SSL bypass)
-      - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
+      # Model runtime TLS verification skip for remote GPU node (SSL bypass)
+      - MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}
       # GPU node API key for Authorization: Bearer (translation, vLLM calls)
       - VLLM_API_KEY=${VLLM_API_KEY:-}
       # Email configuration (same fallback form as the Keycloak services
@@ -1046,8 +1022,6 @@ services:
       - EMAIL_USER=${EMAIL_USER:-}
       - EMAIL_PASSWORD=${EMAIL_PASSWORD:-}
       - EMAIL_FROM=${EMAIL_FROM:-}
-      # OPEA AI/ML service (the code default is the same service name)
-      - OPEA_HOST=${OPEA_HOST:-chatqna-xeon-backend-server}
       # okf-server internal endpoint for the
       # retrieval posture + per-caller authz graph resolution. Code default
       # matches (http://okf-server:3002); the entry exists so an operator can
@@ -1065,21 +1039,7 @@ services:
       # authz-resolver's SERVING_TTL_MS — override only for latency tuning.
       - OKF_RETRIEVAL_CONFIG_TTL_MS=${OKF_RETRIEVAL_CONFIG_TTL_MS:-30000}
       - OKF_RETRIEVAL_CONFIG_TIMEOUT_MS=${OKF_RETRIEVAL_CONFIG_TIMEOUT_MS:-3000}
-      # The BFF's agent leg (the branch is gated in code by
-      # AGENT_ENABLED through the shared routing helper; these entries carry
-      # the operator-visible knobs). AGENT_ENABLED must reach the backend
-      # explicitly (same no-passthrough rule as OKF_ENABLED above): the flag
-      # starts the agent-service too (compose mode: pair it with the `agent`
-      # profile, the OKF_ENABLED rule above); without this entry the BFF
-      # branch stays parked silently. The flag is read once at backend
-      # start — a flip requires a backend recreate, not just an agent-service
-      # start.
-      # The flag DEFAULTS to 1 (#3127 Phase 1): the agentic path is the
-      # default answering path and the legacy chatqna relay is retired.
-      # AGENT_ENABLED=0 parks the agentic branch — the deployment then has
-      # no answering path at all (the legacy family is dark by default and
-      # is deleted in #3127 Phase 2).
-      - AGENT_ENABLED=${AGENT_ENABLED:-1}
+      # The BFF's agent leg (the only answering path, #3127 Phase 2).
       # AGENT_UPSTREAM_TIMEOUT_MS is the
       # upstream timeout on POST /v1/runs; the run's deadline_ms derives from
       # it minus the named translation/finalization reserves, so the pair rule
@@ -1395,10 +1355,6 @@ services:
       # (~3x faster retrieval leg). Global in-flight ceiling is
       # OKF_RAGAS_RUN_CONCURRENCY x this value.
       - OKF_RAGAS_RERANK_CONCURRENCY=${OKF_RAGAS_RERANK_CONCURRENCY:-3}
-      # SERVE mode (the default): the benchmark answers via the SAME agent
-      # run API a citizen question takes through the BFF (#2460). 'whatif'
-      # runs ignore this and replay retrieval in-process.
-      - OKF_RAGAS_SERVE_URL=${OKF_RAGAS_SERVE_URL:-http://agent-service:8010/v1/runs}
       # Declared serve posture, forwarded so every run doc can RECORD the
       # retrieval configuration it measured (fidelity.retrieval.posture).
       # retrieval-service remains the AUTHORITATIVE reader — okf-server only
@@ -1417,7 +1373,6 @@ services:
       - RERANKING_STRATEGY=${RERANKING_STRATEGY:-slice}
       - RERANKER_TOP_N=${RERANKER_TOP_N:-3}
       - RERANKING_THRESHOLD=${RERANKING_THRESHOLD:-0.75}
-      - CHATQNA_ENFORCE_ABSTENTION=${CHATQNA_ENFORCE_ABSTENTION:-true}
       # The answer leg's INITIAL token budget. It was hardcoded to 800, and a
       # reasoning-capable model burns 400-700 tokens before writing a word --
       # every answer hit the length cap, was thrown away, and was re-called at
@@ -1430,10 +1385,6 @@ services:
       # Cancel is the user's call (David 2026-10-18).
       - OKF_RAGAS_LONG_TIMEOUT_MS=${OKF_RAGAS_LONG_TIMEOUT_MS:-3600000}
       - OKF_RAGAS_JOB_POLL_MS=${OKF_RAGAS_JOB_POLL_MS:-3000}
-      # The benchmark answer leg serves with the deployment's chat contract:
-      # a pinned CHATQNA_SYSTEM_PROMPT must reach okf-server too, or the
-      # run scores a different answerer than the one users get (2026-10-19).
-      - CHATQNA_SYSTEM_PROMPT=${CHATQNA_SYSTEM_PROMPT:-}
       - OKF_CURATION_TIMEOUT_MS=${OKF_CURATION_TIMEOUT_MS:-}
       - OKF_CURATION_LANES=${OKF_CURATION_LANES:-}
       # Whole-corpus TOPIC-LINK AUTHORING. The import wizard runs
@@ -1739,17 +1690,10 @@ services:
         delay: 5s
         max_attempts: 10
 
-  # GENIE.AI agent service — internal-only FastAPI service. The `agent`
-  # profile keeps it out of a plain `docker compose up -d` (the
-  # okf-server/certbot shape) and AGENT_ENABLED decides the replica count —
-  # it defaults to 1 (the agentic tier is the default answering path,
-  # #3127 Phase 1), so the PROFILE is the remaining gate under compose; on
-  # Swarm the profiles are ignored and the tier starts by default. It
-  # declares no host port and no gateway route, so nothing agentic is
-  # reachable until the profile is on. The capability tools land in the
-  # following stories.
+  # GENIE.AI agent service — internal-only FastAPI service. It runs with the
+  # always-on agent stack (#3127 Phase 2: the agentic path is the only
+  # answering path). It declares no host port and no gateway route.
   agent-service:
-    profiles: [agent]
     logging: *fluent-logging
     # The stop grace covers ONE TURN (ADR-018): a French turn held its
     # admission slot 47 s against docker's 10 s default stop timeout, so
@@ -1767,10 +1711,6 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
     environment:
-      # The activation flag, one for the whole agentic stack. The
-      # deployment gate is the deploy.replicas value below; the service
-      # reports the value it sees in its readiness answer.
-      - AGENT_ENABLED=${AGENT_ENABLED:-1}
       # The runtime this deployment serves (AGENT_RUNTIME_ID): the knob is
       # REQUIRED, and it now ships a DEFAULT — the reference loop, the
       # runtime the base image below serves. THIS surface SUBSTITUTES the
@@ -2054,7 +1994,7 @@ services:
       - MODEL_PROBE_TIMEOUT_SECONDS=${MODEL_PROBE_TIMEOUT_SECONDS:-10}
       - OPENAI_API_KEY=${VLLM_API_KEY:-}
       - VLLM_API_KEY=${VLLM_API_KEY:-}
-      - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
+      - MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}
       # The confidence-time calibration pair stays the agent's (the
       # retrieval-service carries no confidence consumer); the rest of the
       # family is the service's deployment configuration (ADR agentic-018
@@ -2111,7 +2051,7 @@ services:
       # The activation gate: 1 (the default) runs the service, 0 parks it.
       # (Compose v2 honors this too, so both gates must agree to run one
       # replica.)
-      replicas: ${AGENT_ENABLED:-1}
+      replicas: 1
       placement:
         constraints:
           - node.labels.genieai == true
@@ -2131,7 +2071,6 @@ services:
     # The agent-service is its caller (#2464, the corpus split): the agent
     # reads the corpus behind this service through /v1/retrieve and
     # /v1/read. The legacy retriever keeps serving the legacy line.
-    profiles: [agent]
     logging: *fluent-logging
     # least-privilege hardening (same convention as the other Python
     # sidecars): no capabilities at all — uvicorn binds a high port and
@@ -2163,7 +2102,7 @@ services:
       # the legacy retriever carry, so one .env line moves all three.
       - TEI_EMBEDDING_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}
       - TEI_RERANKING_ENDPOINT=${RERANKER_SERVICE_URL:-http://tei_reranker:80}
-      - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
+      - MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}
       - OPENAI_API_KEY=${VLLM_API_KEY:-}
       - VLLM_API_KEY=${VLLM_API_KEY:-}
       # The embedding model the deployment serves — the SAME fact the
@@ -2181,13 +2120,16 @@ services:
       - OKF_IDENTITY_CLIENT_SECRET=${OKF_IDENTITY_CLIENT_SECRET:-}
       - OKF_KEYCLOAK_TOKEN_URL=${OKF_KEYCLOAK_TOKEN_URL:-}
       # The retrieval/rerank knob family — the SAME names, with the SAME
-      # defaults, the legacy query path reads. Only the stages the service
-      # carries are forwarded: the traversal, fan-out, routing and
-      # summarizer knobs stay the legacy lane's own.
+      # defaults, the parity manifest pins. Only the stages the service
+      # carries are forwarded: traversal, fan-out, routing and summarizer
+      # knobs are not part of retrieval-service. The approximate-search flip
+      # is forwarded so the deployment's spelling reaches the service's
+      # startup refusal instead of being an unknown-knob no-op.
       - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}
       - RETRIEVER_ARANGO_SEARCH_START=${RETRIEVER_ARANGO_SEARCH_START:-chunk}
       - RETRIEVER_ARANGO_DISTANCE_STRATEGY=${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
       - RETRIEVER_ARANGO_FILTER_STRATEGY=${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}
+      - RETRIEVER_ARANGO_USE_APPROX_SEARCH=${RETRIEVER_ARANGO_USE_APPROX_SEARCH:-false}
       - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}
       - RETRIEVER_ARANGO_SCORE_THRESHOLD=${RETRIEVER_ARANGO_SCORE_THRESHOLD:-0.2}
       - RETRIEVER_HYBRID_RETRIEVAL_ENABLED=${RETRIEVER_HYBRID_RETRIEVAL_ENABLED:-true}
@@ -2227,10 +2169,8 @@ services:
     networks:
       - genieai_network
     deploy:
-      # The activation gate: 1 (the default) runs the service, 0 parks it.
-      # ONE gate for the tier (the same variable agent-service reads): the
-      # corpus split (#2464) flips the tier to the service.
-      replicas: ${AGENT_ENABLED:-1}
+      # Always-on with the agent stack (#3127 Phase 2).
+      replicas: 1
       placement:
         constraints:
           - node.labels.genieai == true
@@ -2242,13 +2182,13 @@ services:
   searxng:
     # The meta-search backend of the agent's web_search tool (ADR agentic-008:
     # SearXNG as an unmodified upstream image, consumed over its HTTP API).
-    # INTERNAL only — genieai_network, no host port, no gateway route. DARK
-    # (the okf-server/certbot/agent-service shape): the `agent` profile keeps
-    # it out of a plain `docker compose up -d`, AGENT_WEB_SEARCH_ENABLED
-    # decides the replica count (Swarm ignores profiles — the replicas gate
-    # is the activation there). The JSON API is DISABLED upstream by
-    # default: the mounted settings file below is the shipped minimal
-    # override that adds the `json` format.
+    # INTERNAL only — genieai_network, no host port, no gateway route. The
+    # optional web_search feature: the `agent` profile keeps it out of a plain
+    # `docker compose up -d` unless the deployment pairs the profile,
+    # AGENT_WEB_SEARCH_ENABLED decides the replica count (Swarm ignores
+    # profiles — the replicas gate is the activation there). The JSON API is
+    # DISABLED upstream by default: the mounted settings file below is the
+    # shipped minimal override that adds the `json` format.
     profiles: [agent]
     image: searxng/searxng:2026.11.23-a7163d091
     logging: *fluent-logging
@@ -2295,17 +2235,12 @@ services:
     # an MCPServer over Streamable HTTP serving four in-memory tools — two
     # reads (list_slots, get_appointment — the catalog's scheduler entries)
     # and two writes the catalog does NOT declare yet (no approval path).
-    # INTERNAL only — genieai_network, no host port, no gateway route. It
-    # FOLLOWS the agent tier (the agent-service/searxng shape): the `agent`
-    # profile keeps it out of a plain `docker compose up -d`; AGENT_ENABLED
-    # decides the replica count (Swarm ignores profiles — the replicas gate
-    # is the activation there), and that flag is 1 by default — so the mock
-    # rides the tier's default posture and stays idle until a deployment
-    # names it. Consumed ONLY through the agent-service's
+    # INTERNAL only — genieai_network, no host port, no gateway route. It runs
+    # with the always-on agent stack (#3127 Phase 2) and stays idle until a
+    # deployment names it. Consumed ONLY through the agent-service's
     # AGENT_MCP_SERVER_SCHEDULER_URL knob: unset, the agent never dials it
     # and the catalog's scheduler entries cost themselves (the loud ERROR
     # names the knob) — running unconsumed is the mock's honest idle.
-    profiles: [agent]
     logging: *fluent-logging
     # least-privilege hardening (same convention as the other Python
     # sidecars): no capabilities at all — uvicorn binds a high port and
@@ -2343,7 +2278,7 @@ services:
       # The activation gate: the agentic stack's own flag (the
       # agent-service pair) — 1 (the default) runs the mock, 0 parks it.
       # Consumption stays the URL knob's decision (above).
-      replicas: ${AGENT_ENABLED:-1}
+      replicas: 1
       placement:
         constraints:
           - node.labels.genieai == true
@@ -2821,45 +2756,6 @@ services:
         delay: 10s
         max_attempts: 30
 
-  textgen:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    restart: unless-stopped
-    build:
-      context: .
-      dockerfile: genie-ai-overlay/textgen/Dockerfile-textgen_genie-ai
-    image: ${GENIE_AI_TEXTGEN_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-textgen}:${GENIE_AI_TEXTGEN_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
-    environment:
-      - LLM_ENDPOINT=${VLLM_ENDPOINT:-http://vllm:8000}
-      - LLM_MODEL_ID=${VLLM_LLM_MODEL_ID:-ibm-granite/granite-4.1-8b}
-      - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-0}
-
-    # Internal only
-    # ports:
-    #   - "9000:9000"
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:9000/health', timeout=3)\" || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    deploy:
-      replicas: ${DEPLOY_LEGACY_QUERY:-0}
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
   vllm-translation-guardrail:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:
@@ -2918,76 +2814,6 @@ services:
         delay: 10s
         max_attempts: 30
 
-  translation:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    restart: unless-stopped
-    image: opea/translation:1.3
-    environment:
-      - LLM_ENDPOINT=${VLLM_TRANSLATION_ENDPOINT:-http://vllm-translation-guardrail:9031}
-      - LLM_MODEL_ID=${VLLM_TRANSLATION_MODEL_ID:-google/gemma-3-4b-it}
-    # Internal only
-    # ports:
-    #   - "8888:8888"
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8888/health', timeout=3)\" || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    deploy:
-      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
-  guardrail:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    restart: unless-stopped
-    image: opea/guardrails:1.5
-    environment:
-      - LLM_ENDPOINT=${VLLM_TRANSLATION_ENDPOINT:-http://vllm-translation-guardrail:9031}
-      - LLM_MODEL_ID=${VLLM_TRANSLATION_MODEL_ID:-google/gemma-3-4b-it}
-      - SAFETY_GUARD_MODEL_ID=${VLLM_TRANSLATION_MODEL_ID:-google/gemma-3-4b-it}
-      - GUARDRAILS_COMPONENT_NAME=OPEA_LLM_GUARD
-    # Internal only
-    # ports:
-    #   - "${GUARDRAIL_SERVICE_PORT}:${GUARDRAIL_SERVICE_PORT}"
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:9090/health', timeout=3)\" || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    deploy:
-      replicas: 0
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
   tei:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:
@@ -3018,48 +2844,6 @@ services:
       - genieai_network
     deploy:
       replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
-  embedding:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    restart: unless-stopped
-    build:
-      context: .
-      dockerfile: genie-ai-overlay/embedding/Dockerfile-embedding_genie-ai
-    image: ${GENIE_AI_EMBEDDING_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-embedding}:${GENIE_AI_EMBEDDING_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
-    environment:
-      - EMBEDDING_MODEL_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}
-      - TEI_EMBEDDING_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}
-      - EMBEDDING_MODEL_ID=${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
-      - HF_TOKEN=${VLLM_API_KEY:-}
-      - VLLM_API_KEY=${VLLM_API_KEY:-}
-      - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-0}
-
-    # Internal only
-    # ports:
-    #   - "6000:6000"
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:6000/health', timeout=3)\" || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    deploy:
-      replicas: ${DEPLOY_LEGACY_QUERY:-0}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -3221,84 +3005,6 @@ services:
         delay: 10s
         max_attempts: 30
 
-  reranker:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    restart: unless-stopped
-    build:
-      context: .
-      dockerfile: genie-ai-overlay/reranker/Dockerfile-reranker_genie-ai
-    image: ${GENIE_AI_RERANKER_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-reranker}:${GENIE_AI_RERANKER_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}${GENIE_AI_OPEA_IMAGE_TAG_SUFFIX:-}}
-    environment:
-      - TEI_RERANKING_ENDPOINT=${RERANKER_SERVICE_URL:-http://tei_reranker:80}
-      - RERANK_COMPONENT_NAME=GENIE_TEI_RERANKING
-      # Rerank backend switch (Task-14 mirror of EMBEDDING_BACKEND): tei is
-      # the default everywhere; an operator flips to vllm + names the vLLM
-      # instance to reroute /v1/rerank. Without these passthroughs the env
-      # vars would never reach this container (compose env files only reach
-      # containers when interpolated into environment:) and setting them
-      # would silently no-op (code review, 2026-11-18).
-      - RERANKER_BACKEND=${RERANKER_BACKEND:-tei}
-      - RERANKER_VLLM_ENDPOINT=${RERANKER_VLLM_ENDPOINT:-}
-      - RERANKER_VLLM_MODEL=${RERANKER_VLLM_MODEL:-${VLLM_RERANKER_MODEL_ID:-}}
-      # The window the vLLM reranker instance is started with
-      # (--max_model_len). The client enforces the input-length contract
-      # against it — vLLM truncates an over-long input instead of refusing
-      # it, so the wrapper measures the pair itself. Same source as the
-      # instance's own flag (vllm-reranker above): client and server agree
-      # by construction. The TEI backend never reads it.
-      - RERANKER_VLLM_MAX_MODEL_LEN=${RERANKER_VLLM_MAX_MODEL_LEN:-${VLLM_RERANKER_MAX_MODEL_LEN:-8192}}
-      - HF_TOKEN=${VLLM_API_KEY:-}
-      - VLLM_API_KEY=${VLLM_API_KEY:-}
-      - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-0}
-      # OpenTelemetry — SDK is no-op when ENABLE_OBSERVABILITY != 1
-      - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
-      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
-      # Log level threshold for the OTel Python LoggingHandler installed in
-      # setup_logging(). Mirror LOG_LEVEL above (Node side via logger.js).
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      # Adaptive utility-cost selection (read at reranker startup; only used
-      # when RERANKING_STRATEGY=adaptive)
-      - NOVELTY_SIGMOID_A=${NOVELTY_SIGMOID_A:-20.0}
-      - NOVELTY_SIGMOID_B=${NOVELTY_SIGMOID_B:-0.25}
-      - CONTEXT_DECAY_FACTOR=${CONTEXT_DECAY_FACTOR:-0.0025}
-      - MIN_VALUE_THRESHOLD=${MIN_VALUE_THRESHOLD:--1.0}
-      # Shared model-endpoint HTTP budgets (core/model_http_policy.py). This
-      # service's environment block is a sequence, so the form is KEY=VALUE.
-      - MODEL_RERANK_TIMEOUT_SECONDS=${MODEL_RERANK_TIMEOUT_SECONDS:-300}
-      - MODEL_CONNECT_TIMEOUT_SECONDS=${MODEL_CONNECT_TIMEOUT_SECONDS:-30}
-      # The window-discovery probe's budget — the reranker reads it
-      # (core/model_cache.py) while discovering the served window, so the
-      # knob has to REACH this container: an operator moving it for the
-      # retriever must move it for the reranker too (the deck-wide claim the
-      # knob makes, denied by the wiring).
-      - MODEL_PROBE_TIMEOUT_SECONDS=${MODEL_PROBE_TIMEOUT_SECONDS:-10}
-    # Internal only
-    # ports:
-    #   - "6100:8000"
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    deploy:
-      replicas: ${DEPLOY_LEGACY_QUERY:-0}
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
   dataprep-arango-service:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:
@@ -3306,8 +3012,8 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    # The one OPEA service BOTH paths share (ingestion) — it stays on the opea
-    # profile while the legacy-query family moves to its own profile (#2359).
+    # profiles: [opea] controls the OPEA ingestion services (dataprep) in
+    # compose up; Swarm ignores profiles and keeps DEPLOY_OPEA as the gate.
     profiles: [opea]
     depends_on:
       arango-vector-db:
@@ -3400,7 +3106,6 @@ services:
       # --served-model-name ${VLLM_EMBEDDING_MODEL_ID}; the client must send
       # the SAME name or it 404s per request. resolved_embed_model reads this.
       VLLM_EMBEDDING_MODEL_ID: ${VLLM_EMBEDDING_MODEL_ID:-}
-      GUARDRAIL_URL: http://guardrail:9090/v1/guardrails
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
@@ -3520,7 +3225,7 @@ services:
       CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}
       CONTEXTUAL_LABEL_RAW: ${CONTEXTUAL_LABEL_RAW:-true}
       VLLM_API_KEY: ${VLLM_API_KEY:-}
-      OPEA_SSL_SKIP_VERIFY: ${OPEA_SSL_SKIP_VERIFY:-0}
+      MODEL_SSL_SKIP_VERIFY: ${MODEL_SSL_SKIP_VERIFY:-0}
       # Required by OPEA arangodb _initialize_embeddings() to use remote TEI
       # endpoint instead of downloading a local model (default: BAAI/bge-large-en-v1.5).
       # Without this, TEI_EMBEDDING_ENDPOINT is set but HUGGINGFACEHUB_API_TOKEN
@@ -3589,444 +3294,6 @@ services:
         delay: 10s
         max_attempts: 30
 
-  retriever-arango-service:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    depends_on:
-      arango-vector-db:
-        condition: service_healthy
-      provision-service-users:
-        condition: service_completed_successfully
-    restart: unless-stopped
-    build:
-      context: .
-      dockerfile: genie-ai-overlay/retriever/Dockerfile-retriever_genie-ai
-    image: ${GENIE_AI_RETRIEVER_ARANGO_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-retriever-arango}:${GENIE_AI_RETRIEVER_ARANGO_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}${GENIE_AI_OPEA_IMAGE_TAG_SUFFIX:-}}
-    # Internal only
-    # ports:
-    #   - "7025:7025"
-    environment:
-      # ArangoDB connection
-      ARANGO_URL: http://arango-vector-db:8529
-      ARANGO_DB: ${ARANGO_DB:-genie-ai}
-      # The retriever reads ARANGO_USERNAME (genie-ai-overlay/retriever/config.py).
-      # Same user as retrieval-service, so the SAME user and password
-      # variables - one identity, never two variables that must be kept equal.
-      ARANGO_USERNAME: ${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
-      ARANGO_PASSWORD: ${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
-      ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
-      # Vector search tuning
-      RETRIEVER_COMPONENT_NAME: GENIE_RETRIEVER_ARANGODB
-      # Retriever query params — INERT in production: chatqna forwards each of
-      # these (k, fetch_k, score_threshold, lambda_mult, search_start, traversal_*)
-      # in the HTTP request body, so this env block is only reached on direct
-      # retriever API calls that bypass chatqna (debugging/probes). Keep defaults
-      # identical to the chatqna block to avoid silent drift. The label-filter
-      # strategy is not one of them: no request field carries it, so the retriever
-      # reads it from this block.
-      RETRIEVER_ARANGO_K: ${RETRIEVER_ARANGO_K:-20}
-      RETRIEVER_ARANGO_FETCH_K: ${RETRIEVER_ARANGO_FETCH_K:-30}
-      RETRIEVER_ARANGO_SCORE_THRESHOLD: ${RETRIEVER_ARANGO_SCORE_THRESHOLD:-0.2}
-      RETRIEVER_ARANGO_DISTANCE_THRESHOLD: ${RETRIEVER_ARANGO_DISTANCE_THRESHOLD:-1}
-      RETRIEVER_ARANGO_LAMBDA_MULT: ${RETRIEVER_ARANGO_LAMBDA_MULT:-0.5}
-      # Fan-out spine knobs (ADR-039 option-d): defaults mirror retriever/config.py —
-      # opt-in via RETRIEVER_FANOUT_ENABLED, legacy byte-identical when disabled.
-      RETRIEVER_FANOUT_ENABLED: ${RETRIEVER_FANOUT_ENABLED:-true}
-      RETRIEVER_FANOUT_MAX_GRAPHS: ${RETRIEVER_FANOUT_MAX_GRAPHS:-5}
-      RETRIEVER_FANOUT_PER_GRAPH_TIMEOUT_MS: ${RETRIEVER_FANOUT_PER_GRAPH_TIMEOUT_MS:-8000}
-      RETRIEVER_FANOUT_CANDIDATE_CAP_PER_GRAPH: ${RETRIEVER_FANOUT_CANDIDATE_CAP_PER_GRAPH:-50}
-      RETRIEVER_FANOUT_CANDIDATE_CAP_GLOBAL: ${RETRIEVER_FANOUT_CANDIDATE_CAP_GLOBAL:-200}
-      RETRIEVER_FANOUT_SPINE_MAX_HOPS: ${RETRIEVER_FANOUT_SPINE_MAX_HOPS:-2}
-      RETRIEVER_FANOUT_EXTRACTED_HOP_CAP: ${RETRIEVER_FANOUT_EXTRACTED_HOP_CAP:-1}
-      # Query-affinity routing knobs (ADR-039): defaults mirror retriever/config.py.
-      RETRIEVER_ROUTE_ENABLED: ${RETRIEVER_ROUTE_ENABLED:-true}
-      RETRIEVER_ROUTE_TOP_K: ${RETRIEVER_ROUTE_TOP_K:-40}
-      RETRIEVER_ROUTE_MIN_CHUNKS: ${RETRIEVER_ROUTE_MIN_CHUNKS:-3}
-      RETRIEVER_ROUTE_PROBE_TIMEOUT_MS: ${RETRIEVER_ROUTE_PROBE_TIMEOUT_MS:-2000}
-      RETRIEVER_ROUTE_RETRY: ${RETRIEVER_ROUTE_RETRY:-1}
-      RETRIEVER_ARANGO_SEARCH_START: ${RETRIEVER_ARANGO_SEARCH_START:-chunk}
-      RETRIEVER_ARANGO_SEARCH_MODE: ${RETRIEVER_ARANGO_SEARCH_MODE:-vector}
-      RETRIEVER_ARANGO_USE_APPROX_SEARCH: ${RETRIEVER_ARANGO_USE_APPROX_SEARCH:-false}
-      # Log level threshold for the OTel Python LoggingHandler installed in
-      # setup_logging(). Mirror LOG_LEVEL above (Node side via logger.js).
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      RETRIEVER_ARANGO_DISTANCE_STRATEGY: ${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
-      RETRIEVER_ARANGO_NUM_CENTROIDS: ${RETRIEVER_ARANGO_NUM_CENTROIDS:-1}
-      RETRIEVER_HYBRID_RETRIEVAL_ENABLED: ${RETRIEVER_HYBRID_RETRIEVAL_ENABLED:-true}
-      RETRIEVER_HYBRID_RRF_K: ${RETRIEVER_HYBRID_RRF_K:-60}
-      RETRIEVER_HYBRID_BM25_CANDIDATES: ${RETRIEVER_HYBRID_BM25_CANDIDATES:-50}
-      RETRIEVER_HYBRID_DENSE_WEIGHT: ${RETRIEVER_HYBRID_DENSE_WEIGHT:-1.0}
-      RETRIEVER_HYBRID_LEXICAL_WEIGHT: ${RETRIEVER_HYBRID_LEXICAL_WEIGHT:-1.0}
-      RETRIEVER_HYBRID_BM25_ANALYZER: ${RETRIEVER_HYBRID_BM25_ANALYZER:-text_en}
-      RETRIEVER_ARANGO_FILTER_STRATEGY: ${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}
-      # Reranker strategy — "adaptive" makes the retriever fetch chunk embeddings
-      # for the adaptive reranker (keep aligned with chatqna's RERANKING_STRATEGY).
-      RERANKING_STRATEGY: ${RERANKING_STRATEGY:-slice}
-      # Query-instruction contract: the retriever prefixes each query
-      # embedding with the instruction its model's card specifies. Both
-      # rows derive from the embedding tier's own model id — the same
-      # derivation the agent block carries — so one EMBEDDING_MODEL_ID
-      # moves every consumer of the query-instruction contract.
-      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
-      EMBEDDING_QUERY_INSTRUCTIONS: ${EMBEDDING_QUERY_INSTRUCTIONS:-}
-      RETRIEVER_SUMMARIZER_ENABLED: ${RETRIEVER_SUMMARIZER_ENABLED:-false}
-      # OKF routing head — graph affinity + the forbidden/noise gate
-      # (read only by the retriever's graph routing; knob semantics + calibration
-      # in genie-ai-overlay/retriever/config.py; rollback: WEIGHT=0.0).
-      RETRIEVER_ROUTE_HEAD_WEIGHT: ${RETRIEVER_ROUTE_HEAD_WEIGHT:-1.0}
-      RETRIEVER_ROUTE_HEAD_MARGIN: ${RETRIEVER_ROUTE_HEAD_MARGIN:-0.01}
-      RETRIEVER_ROUTE_HEAD_FLOOR: ${RETRIEVER_ROUTE_HEAD_FLOOR:-0.55}
-      RETRIEVER_ROUTE_FORBIDDEN_TAG_MAX: ${RETRIEVER_ROUTE_FORBIDDEN_TAG_MAX:-0.55}
-      RETRIEVER_ROUTE_HEADS_SUPERSEDE: ${RETRIEVER_ROUTE_HEADS_SUPERSEDE:-true}
-      # Graph traversal
-      RETRIEVER_ARANGO_TRAVERSAL_ENABLED: ${RETRIEVER_ARANGO_TRAVERSAL_ENABLED:-true}
-      RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH: ${RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH:-2}
-      RETRIEVER_ARANGO_TRAVERSAL_MAX_RETURNED: ${RETRIEVER_ARANGO_TRAVERSAL_MAX_RETURNED:-5}
-      RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD: ${RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD:-0.7}
-      RETRIEVER_ARANGO_TRAVERSAL_CONCURRENT_BATCHES: ${RETRIEVER_ARANGO_TRAVERSAL_CONCURRENT_BATCHES:-10}
-      # 1-8g-l — traversal bounds: skip the graph traversal above this many
-      # <GRAPH>_LINKS_TO edges (the fused vector results stand alone) and cap
-      # per-hop edge visits inside the AQL. Live: Indonesia History (1.05M
-      # edges) starved every chat answer inside the 8s leg budget.
-      RETRIEVER_ARANGO_TRAVERSAL_MAX_LINKS: ${RETRIEVER_ARANGO_TRAVERSAL_MAX_LINKS:-300000}
-      RETRIEVER_ARANGO_TRAVERSAL_MAX_EDGES_PER_NODE: ${RETRIEVER_ARANGO_TRAVERSAL_MAX_EDGES_PER_NODE:-2000}
-      # AI services endpoints
-      VLLM_ENDPOINT: ${VLLM_ENDPOINT:-http://vllm:8000}
-      # Empty by default: the summarizer's model id is DISCOVERED per call.
-      # With RETRIEVER_SUMMARIZER_ENABLED=false (the shipped default) the
-      # service starts immediately with summarization disabled. Set
-      # VLLM_LLM_MODEL_ID to pin a name and skip discovery.
-      VLLM_MODEL_ID: ${VLLM_LLM_MODEL_ID:-}
-      TEI_EMBEDDING_ENDPOINT: ${EMBEDDING_SERVICE_URL:-http://tei:80}
-      HF_TOKEN: ${VLLM_API_KEY:-}
-      VLLM_API_KEY: ${VLLM_API_KEY:-}
-      OPEA_SSL_SKIP_VERIFY: ${OPEA_SSL_SKIP_VERIFY:-0}
-      # Config-gated embedding backend (Task-14 mirror): tei stays the default
-      # on every platform — this block alone changes nothing. The vllm branch
-      # activates only when a deployment sets BOTH values (see env.strixhalo,
-      # the Strix Halo ROCm venue where the TEI image cannot run on the GPU);
-      # unknown values fall back to tei.
-      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-tei}
-      EMBEDDING_VLLM_ENDPOINT: ${EMBEDDING_VLLM_ENDPOINT:-}
-      # Paired model name — same rationale as dataprep's row above (N1).
-      VLLM_EMBEDDING_MODEL_ID: ${VLLM_EMBEDDING_MODEL_ID:-}
-      # OpenTelemetry — SDK is no-op when ENABLE_OBSERVABILITY != 1
-      ENABLE_OBSERVABILITY: ${ENABLE_OBSERVABILITY:-0}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
-
-      # Shared model-endpoint HTTP budgets (core/model_http_policy.py).
-      # Only the shared name is injected here. VLLM_TIMEOUT is the retriever's
-      # historical alias for the same budget (config.py resolves one to the
-      # other), so injecting both would put two names for one value in
-      # `docker exec ... env` and let an operator edit the one this service
-      # never reads. The vendored comps client that reads VLLM_TIMEOUT
-      # directly is the dataprep graph transformer, which does not run in this
-      # image.
-      MODEL_LLM_TIMEOUT_SECONDS: ${MODEL_LLM_TIMEOUT_SECONDS:-180}
-      MODEL_PROBE_TIMEOUT_SECONDS: ${MODEL_PROBE_TIMEOUT_SECONDS:-10}
-      MODEL_DETECT_TTL: ${MODEL_DETECT_TTL:-60}
-      MODEL_LLM_MAX_RETRIES: ${MODEL_LLM_MAX_RETRIES:-2}
-      MODEL_EMBEDDING_TIMEOUT_SECONDS: ${MODEL_EMBEDDING_TIMEOUT_SECONDS:-600}
-      # #1381: bounds the huggingface_hub clients under the TEI-branch
-      # HuggingFaceEndpointEmbeddings — the retriever's own OpenAI-branch
-      # embedding budget above does not reach this client, whose default was
-      # (and whose constructor cannot take) a timeout; see
-      # core/model_http_policy.py::HUB_EMBED_TIMEOUT_SECONDS.
-      MODEL_HUB_EMBED_TIMEOUT_SECONDS: ${MODEL_HUB_EMBED_TIMEOUT_SECONDS:-600}
-      # 600 is a NEW ceiling, not the openai default kept — langchain-openai
-      # forwards request_timeout (default None), so this client was unbounded.
-      # Not tightened the way the LLM budgets are: the summarizer has no
-      # fallback path, so its timeout becomes a 500 on the chat request.
-      # MODEL_LLM_TIMEOUT_SECONDS above reaches only the API-key probe, which
-      # needs OPENAI_API_KEY — a variable this service is not given, so on
-      # every shipped topology that line is parsed and then unused here.
-      MODEL_SUMMARIZER_TIMEOUT_SECONDS: ${MODEL_SUMMARIZER_TIMEOUT_SECONDS:-600}
-      # #2412 (ADR-017 D12) — the CAP-1 identity join rides the okf-server
-      # batch endpoint with the deployment service credential (client-
-      # credentials grant). ALL FOUR unset (the shipped default) = the
-      # enrichment skips with one warn: chunk citations lose repo_id/
-      # bundle_version, the leg never breaks. The client is NEVER a user:
-      # its service account carries the okf read scope (okf:*:*:read or an
-      # explicit repo list) provisioned in the realm; the endpoint's
-      # per-row gate stack is the real fence.
-      OKF_IDENTITY_JOIN_URL: ${OKF_IDENTITY_JOIN_URL:-}
-      OKF_IDENTITY_CLIENT_ID: ${OKF_IDENTITY_CLIENT_ID:-}
-      OKF_IDENTITY_CLIENT_SECRET: ${OKF_IDENTITY_CLIENT_SECRET:-}
-      OKF_KEYCLOAK_TOKEN_URL: ${OKF_KEYCLOAK_TOKEN_URL:-}
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:7000/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    deploy:
-      replicas: ${DEPLOY_LEGACY_QUERY:-0}
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
-  chatqna-xeon-backend-server:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    depends_on:
-      embedding:
-        condition: service_healthy
-      reranker:
-        condition: service_healthy
-    restart: unless-stopped
-    build:
-      context: .
-      dockerfile: genie-ai-overlay/chatqna/Dockerfile-chatqna_genie-ai
-    image: ${GENIE_AI_CHATQNA_SERVER_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-chatqna-server}:${GENIE_AI_CHATQNA_SERVER_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
-    working_dir: /app/ChatQnA
-    # Internal OPEA service - no host port needed
-    # ports:
-    #   - "${OPEA_PORT}:${OPEA_PORT}"
-    environment:
-      CHATQNA_TYPE: ${CHATQNA_TYPE:-ChatQnA}
-      VLLM_API_KEY: ${VLLM_API_KEY:-}
-      # The model the chat orchestrator REQUESTS. It must be the model
-      # the vLLM server serves (VLLM_LLM_MODEL_ID, the --served-model-name
-      # of the vllm service below): the chatqna code's own default is a
-      # different model, and vLLM answers a request for an unknown model
-      # with 404 — every chat request fails. The chart sets the same
-      # variable from opea.models.llm.modelId.
-      LLM_MODEL: ${VLLM_LLM_MODEL_ID:-ibm-granite/granite-4.1-8b}
-      # Control-plane budget for the backend / document-repository calls on the
-      # chat path (core/model_http_policy.py).
-      MODEL_CONTROL_PLANE_TIMEOUT_SECONDS: ${MODEL_CONTROL_PLANE_TIMEOUT_SECONDS:-30}
-      MODEL_CONNECT_TIMEOUT_SECONDS: ${MODEL_CONNECT_TIMEOUT_SECONDS:-30}
-      # The model-id probe behind the TTL cache, shared with the retriever and
-      # dataprep (same knob, same 10 s; the failure consequences differ — see
-      # their blocks). Here, with no pinned name, a probe failure propagates:
-      # the request fails closed (503) until the endpoint answers.
-      MODEL_PROBE_TIMEOUT_SECONDS: ${MODEL_PROBE_TIMEOUT_SECONDS:-10}
-      MODEL_DETECT_TTL: ${MODEL_DETECT_TTL:-60}
-      MEGA_SERVICE_HOST_IP: chatqna-xeon-backend-server
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      EMBEDDING_SERVER_HOST_IP: embedding
-      EMBEDDING_SERVER_PORT: 6000
-      EMBEDDING_SERVER_ENDPOINT: ${EMBEDDING_SERVER_ENDPOINT:-/v1/embeddings}
-      # The QUERY encoder's base URL, when the deployment runs the query
-      # encoding on a GPU pooling instance (ROCm). chatqna derives the RAG
-      # graph's embedding node from it — same variable the retriever's and
-      # dataprep's vLLM branch read, and the same {base}/v1/embeddings route.
-      # EMPTY BY DEFAULT: with it unset, chatqna keeps the base's embedding
-      # microservice (which fronts TEI) exactly as before — the NVIDIA path
-      # is byte-identical.
-      EMBEDDING_VLLM_ENDPOINT: ${EMBEDDING_VLLM_ENDPOINT:-}
-      # The backend switch, the same knob the retriever's and the dataprep's
-      # clients read: the query encoder moves to the GPU pooling instance
-      # only when this says vllm AND the endpoint above is set — the query
-      # must be encoded by the backend that encoded the corpus.
-      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-tei}
-      # The model name the GPU pooling instance SERVES (the compose var that
-      # feeds its --served-model-name). The query request must send the same
-      # name or the instance 404s per request — and the name must match the
-      # one the corpus was embedded with, or the query vector lands in
-      # another space. The same resolver the retriever's and dataprep's
-      # clients use (EMBEDDING_MODEL_ID -> VLLM_EMBEDDING_MODEL_ID ->
-      # default), so all three agree. Unset on the NVIDIA path: the query
-      # goes to the TEI microservice, which needs no model name.
-      VLLM_EMBEDDING_MODEL_ID: ${VLLM_EMBEDDING_MODEL_ID:-}
-      # The embedding request's own timeout — the same knob the retriever's
-      # and the dataprep's clients read (the shared resolver in
-      # core/embedding_backend.py reads it). A knob a service reads must
-      # reach its container, or an operator can move it for one consumer and
-      # not the other.
-      MODEL_EMBEDDING_TIMEOUT_SECONDS: ${MODEL_EMBEDDING_TIMEOUT_SECONDS:-600}
-      RETRIEVER_SERVICE_HOST_IP: retriever-arango-service
-      RETRIEVER_SERVICE_PORT: 7000
-      RERANK_SERVER_HOST_IP: reranker
-      RERANK_SERVER_PORT: 8000
-      # chatqna reads these and forwards them in the reranker request; they must live
-      # on chatqna (the orchestrator), not only on the reranker service.
-      RERANKING_STRATEGY: ${RERANKING_STRATEGY:-slice}
-      RERANKING_THRESHOLD: ${RERANKING_THRESHOLD:-0.75}
-      RERANKER_TOP_N: ${RERANKER_TOP_N:-3}
-      # Retriever query params (forwarded to retriever via the HTTP request body).
-      # chatqna is the AUTHORITATIVE source — in production it always sends these,
-      # so the retriever service's own RETRIEVER_ARANGO_* env vars are inert for
-      # them (OPEA-vendored fallback, only reached on direct retriever API calls
-      # that bypass chatqna). The label-filter strategy is the exception: chatqna
-      # sends no strategy, so the retriever reads it from its own environment,
-      # and it exists in the retriever block only. Defaults of the forwarded
-      # params are intentionally kept identical in both blocks to avoid silent
-      # drift; tune here and the retriever block tracks them.
-      RETRIEVER_ARANGO_K: ${RETRIEVER_ARANGO_K:-20}
-      RETRIEVER_ARANGO_FETCH_K: ${RETRIEVER_ARANGO_FETCH_K:-30}
-      RETRIEVER_ARANGO_SCORE_THRESHOLD: ${RETRIEVER_ARANGO_SCORE_THRESHOLD:-0.2}
-      RETRIEVER_ARANGO_DISTANCE_THRESHOLD: ${RETRIEVER_ARANGO_DISTANCE_THRESHOLD:-1}
-      RETRIEVER_ARANGO_LAMBDA_MULT: ${RETRIEVER_ARANGO_LAMBDA_MULT:-0.5}
-      RETRIEVER_ARANGO_SEARCH_START: ${RETRIEVER_ARANGO_SEARCH_START:-chunk}
-      RETRIEVER_ARANGO_TRAVERSAL_ENABLED: ${RETRIEVER_ARANGO_TRAVERSAL_ENABLED:-true}
-      RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH: ${RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH:-2}
-      RETRIEVER_ARANGO_TRAVERSAL_MAX_RETURNED: ${RETRIEVER_ARANGO_TRAVERSAL_MAX_RETURNED:-5}
-      RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD: ${RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD:-0.7}
-      LLM_SERVER_HOST_IP: vllm
-      LLM_SERVER_PORT: 8000
-      VLLM_LLM_ENDPOINT: ${VLLM_ENDPOINT:-}
-      VLLM_TRANSLATION_ENDPOINT: ${VLLM_TRANSLATION_ENDPOINT:-}
-      # Escape hatch for endpoints whose /v1/models is unreachable while
-      # generation works (ACL'd proxies): empty by default, so discovery
-      # stays the source of truth; a pinned name bypasses the probe.
-      VLLM_MODEL_ID: ${VLLM_LLM_MODEL_ID:-}
-      GUARDRAIL_SERVICE_HOST_IP: guardrail
-      GUARDRAIL_SERVICE_PORT: 9090
-      TRANSLATION_SERVICE_HOST_IP: vllm-translation-guardrail
-      TRANSLATION_SERVICE_PORT: 9031
-      DOC_REPO_URL: http://document-repository:3001
-      BACKEND_SERVICE_URL: http://backend:3000
-      KEYCLOAK_URL: https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
-      # Split-URL OIDC (local builds): internal Keycloak for the JWKS fetch when
-      # the public URL is unreachable from the container. Empty default — cloud
-      # uses KEYCLOAK_URL unchanged.
-      KEYCLOAK_INTERNAL_URL: ${KEYCLOAK_INTERNAL_URL:-}
-      KC_REALM: ${KEYCLOAK_REALM:-genie}
-      KC_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-genie-app}
-      CHATQNA_SYSTEM_PROMPT: ${CHATQNA_SYSTEM_PROMPT:-}
-      CHATQNA_ENFORCE_ABSTENTION: ${CHATQNA_ENFORCE_ABSTENTION:-true}
-      # Context-window discovery: the two semantic knobs MUST default to EMPTY
-      # here — a non-empty compose default would count as a deployer-set value
-      # and silently override discovery (see the env template section for
-      # MAX_MODEL_LEN_TEXTGEN).
-      MAX_MODEL_LEN_TEXTGEN: ${MAX_MODEL_LEN_TEXTGEN:-}
-      MAX_TRANSLATION_CHARS: ${MAX_TRANSLATION_CHARS:-}
-      # Confidence scoring — rank-weighted aggregate of calibrated reranker scores.
-      CONFIDENCE_RANK_DECAY: ${CONFIDENCE_RANK_DECAY:-0.5}
-      RERANKER_SCORE_CALIBRATION: ${RERANKER_SCORE_CALIBRATION:-none}
-      RERANKER_SCORE_TEMPERATURE: ${RERANKER_SCORE_TEMPERATURE:-1.0}
-      # Opt-in LLM self-grade (off by default; surface only after eval calibration).
-      LLM_SELF_CONFIDENCE_ENABLED: ${LLM_SELF_CONFIDENCE_ENABLED:-0}
-      OPENAI_API_KEY: ${VLLM_API_KEY:-}
-      # Multi-turn vector-space blending (issue #833). Default OFF (no-op).
-      MULTI_TURN_BLEND_ENABLED: ${MULTI_TURN_BLEND_ENABLED:-false}
-      MULTI_TURN_BLEND_ALPHA: ${MULTI_TURN_BLEND_ALPHA:-0.7}
-      MULTI_TURN_HISTORY_TURNS: ${MULTI_TURN_HISTORY_TURNS:-1}
-      MULTI_TURN_MODE: ${MULTI_TURN_MODE:-blend}
-      MULTI_TURN_CONDENSE_HISTORY_TURNS: ${MULTI_TURN_CONDENSE_HISTORY_TURNS:-8}
-      MULTI_TURN_CONDENSE_MAX_TOKENS: ${MULTI_TURN_CONDENSE_MAX_TOKENS:-256}
-      MULTI_TURN_CONDENSE_TIMEOUT_SECONDS: ${MULTI_TURN_CONDENSE_TIMEOUT_SECONDS:-5.0}
-      MULTI_TURN_CONDENSE_SYSTEM_PROMPT: ${MULTI_TURN_CONDENSE_SYSTEM_PROMPT:-}
-      OPEA_SSL_SKIP_VERIFY: ${OPEA_SSL_SKIP_VERIFY:-0}
-      # OpenTelemetry — SDK is no-op when ENABLE_OBSERVABILITY != 1
-      ENABLE_OBSERVABILITY: ${ENABLE_OBSERVABILITY:-0}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
-
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8888/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    deploy:
-      replicas: ${DEPLOY_LEGACY_QUERY:-0}
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
-  # OPEA UI/Nginx - disabled by default via profiles: [legacy-query] (compose up) / replicas: 0 (both modes).
-  # Activate for legacy-query debugging: compose up --profile legacy-query (with DEPLOY_LEGACY_QUERY=1)
-  # / Swarm: DEPLOY_LEGACY_QUERY=1 and change replicas to 1.
-  chatqna-xeon-ui-server:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    restart: "no"
-    image: opea/chatqna-ui:1.5
-    # Internal OPEA service - no host port needed
-    # ports:
-    #   - "${FRONTEND_SERVICE_PORT}:${FRONTEND_SERVICE_PORT}"
-    environment:
-      UPLOAD_FILE_BASE_URL: http://dataprep-arango-service:5000/v1/dataprep/ingest
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "timeout 5 bash -c 'echo > /dev/tcp/localhost/5173' || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
-    deploy:
-      replicas: 0
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
-  chatqna-xeon-nginx-server:
-    # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - SETGID
-      - SETUID
-    security_opt:
-      - no-new-privileges:true
-    logging: *fluent-logging
-    profiles: [legacy-query]
-    restart: "no"
-    image: opea/nginx:1.5
-    # Internal OPEA service - no host port needed
-    # ports:
-    #   - "${NGINX_PORT}:${NGINX_PORT}"
-    environment:
-      FRONTEND_SERVICE_IP: chatqna-xeon-ui-server
-      FRONTEND_SERVICE_PORT: 5173
-      BACKEND_SERVICE_NAME: chatqna-xeon-backend-server
-      BACKEND_SERVICE_IP: chatqna-xeon-backend-server
-      BACKEND_SERVICE_PORT: 8888
-      DATAPREP_SERVICE_IP: dataprep-arango-service
-      DATAPREP_SERVICE_PORT: 5000
-    networks:
-      - genieai_network
-    healthcheck:
-      test: ["CMD-SHELL", "timeout 5 bash -c 'echo > /dev/tcp/localhost/80' || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-    deploy:
-      replicas: 0
-      placement:
-        constraints:
-          - node.labels.gpu == true
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 30
-
-  # PostgreSQL initialization (creates dedicated databases and users for each service)
   postgres-init:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:

@@ -738,13 +738,6 @@ async def _runtime_off_loop() -> RequestOrchestrator:
 
 @asynccontextmanager
 async def lifespan(app: fastapi.FastAPI):
-    # The flag is logged, not enforced here: the deployment gate is the
-    # Compose `deploy.replicas` value (one flag for the whole stack).
-    # The run surface carries its own fail-closed reads.
-    logger.info(
-        "agent service started (AGENT_ENABLED=%s)",
-        os.getenv("AGENT_ENABLED", "0"),
-    )
     # The runtime the deployment serves, RESOLVED here and not at the first
     # run: the chart's readiness probe calls /ready, so a deployment that
     # names no runtime — or names one this image cannot carry — must be
@@ -822,7 +815,7 @@ async def ready():
             {"error": "runtime_unresolved", "message": _RUNTIME_REFUSAL},
             status_code=503,
         )
-    return {"status": "ready", "agent_enabled": os.getenv("AGENT_ENABLED", "0") == "1"}
+    return {"status": "ready"}
 
 
 def _sse_frame(event: AgentEvent) -> str:

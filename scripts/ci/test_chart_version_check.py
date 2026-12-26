@@ -1735,23 +1735,11 @@ def test_the_deepen_loop_names_a_release_line_it_could_not_fetch(tmp_path):
     ), proc.stdout + proc.stderr
 
 
-def test_the_deepen_loop_does_not_stop_when_the_merge_result_carries_the_line(
-    tmp_path,
-):
-    """The release-line stop must not red a pipeline the gate WOULD have
-    judged. In a checkout whose HEAD carries a second parent the gate's
-    release line is the merge result's FIRST parent — carried in the
-    checkout and grown by the deepening — so a failed target fetch does
-    NOT make the line unreachable.
-
-    The line here is cut (the deepening cannot mend it: the remote is
-    gone), so the gate keeps answering "read more history" and the loop
-    deepens; the target fetch fails on the way. The stop that names a
-    failed fetch must NOT fire — the line IS carried — and the loop ends
-    on the no-progress stop instead, which is the honest answer for a
-    checkout whose history cannot grow.
-    """
-    source = tmp_path / "merged-line-source"
+def _merge_request_line_source(tmp_path, name):
+    """A source repository shaped like the merge request the deepen loop
+    reads: a default branch with a short history, and a feature branch
+    off it carrying the change's chart commit."""
+    source = tmp_path / name
     source.mkdir()
     _init_repo(source)
     for index in range(10):
@@ -1761,6 +1749,55 @@ def test_the_deepen_loop_does_not_stop_when_the_merge_result_carries_the_line(
     _git(source, "checkout", "-q", "-b", "change")
     _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
     tip = _git(source, "rev-parse", "HEAD")
+    return source, base, tip
+
+
+def _unreachable_origin(checkout):
+    """The remote the deepen loop's fetch needs is gone: every fetch it
+    makes now fails, so nothing it does can move the history."""
+    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
+
+
+def _merge_request_env(base, tip, **overrides):
+    """The environment a merge-request pipeline carries. An override of
+    None REMOVES a variable (a fixture that needs the target project
+    left unset)."""
+    env = {
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_BRANCH": "change",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "4000",
+    }
+    for key, value in overrides.items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
+    return env
+
+
+def test_the_deepen_loop_does_not_stop_when_the_merge_result_carries_the_line(
+    tmp_path,
+):
+    """A checkout whose HEAD carries a second parent carries the release
+    line in the merge result's FIRST parent — the target tip the result
+    was built from — and the gate judges that. So a failed target fetch
+    does NOT make the line unreachable, and the stop that names a failed
+    fetch must not fire: the line IS carried, whatever the gate's answer
+    (here the gate cannot judge either — the line is cut — and the loop
+    ends on the no-progress stop, the history cannot grow).
+
+    The other two carriers are absent on purpose: the branch is not
+    carried under its own name, so this fixture pins the merge-result
+    carrier alone.
+    """
+    source, base, tip = _merge_request_line_source(tmp_path, "merged-line-source")
     checkout = _shallow_checkout(
         tmp_path, "merged-line-checkout", source,
         [
@@ -1781,24 +1818,15 @@ def test_the_deepen_loop_does_not_stop_when_the_merge_result_carries_the_line(
     _merge_result_checkout(checkout, "refs/remotes/origin/change")
     # Every fetch updates the remote-tracking refs the remote's default
     # refspec covers, so the target branch is carried under its own name
-    # as well — the fixture is about the MERGE RESULT's first parent
-    # carrying the line, so that other carrier is removed.
+    # as well — the other carrier. It is removed, so this fixture pins
+    # the one the merge result carries.
     _git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
-    # The remote the target fetch needs is gone: the fetch fails, while
+    # The remote the target fetch needs is gone: that fetch fails, while
     # the line stays carried by the merge result.
-    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "4000",
-    }, timeout=120)
+    _unreachable_origin(checkout)
+    proc = _run_deepen_script(
+        checkout, _merge_request_env(base, tip), timeout=120
+    )
     assert proc.returncode == 1, proc.stdout + proc.stderr
     # The line IS carried: the stop that names a failed fetch must not
     # have fired.
@@ -1820,22 +1848,13 @@ def test_the_deepen_loop_does_not_stop_when_the_target_branch_is_carried_under_i
     there and the pipeline runs in the TARGET project (a fork's
     same-named branch is a different branch, and the gate refuses it).
 
-    Here the target fetch fails while the branch stays carried under
-    its own name — the line is reachable, so the stop that names a
-    failed fetch must not fire. The target project is left UNSET, which
-    is how a local run reads: the pipeline's own project IS the
-    target's.
+    Here the target fetch fails while the branch stays carried under its
+    own name — the line is reachable, so the stop that names a failed
+    fetch must not fire: the line IS carried, whatever the gate's answer.
+    The target project is left UNSET, which is how a local run reads:
+    the pipeline's own project IS the target's.
     """
-    source = tmp_path / "own-name-line-source"
-    source.mkdir()
-    _init_repo(source)
-    for index in range(10):
-        _git(source, "commit", "-q", "--allow-empty", "-m",
-             f"main moves on {index}")
-    base = _git(source, "rev-parse", "HEAD")
-    _git(source, "checkout", "-q", "-b", "change")
-    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
-    tip = _git(source, "rev-parse", "HEAD")
+    source, base, tip = _merge_request_line_source(tmp_path, "own-name-line-source")
     checkout = _shallow_checkout(
         tmp_path, "own-name-line-checkout", source,
         [
@@ -1844,22 +1863,14 @@ def test_the_deepen_loop_does_not_stop_when_the_target_branch_is_carried_under_i
         ],
         detach="refs/remotes/origin/change",
     )
-    # The remote the target fetch needs is gone: the fetch fails, while
+    # The remote the target fetch needs is gone: that fetch fails, while
     # the branch stays carried under its own name.
-    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        # The target project is left UNSET: the pipeline's own project
-        # IS the target's, the way the gate reads it.
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "4000",
-    }, timeout=120)
+    _unreachable_origin(checkout)
+    proc = _run_deepen_script(
+        checkout,
+        _merge_request_env(base, tip, CI_MERGE_REQUEST_PROJECT_PATH=None),
+        timeout=120,
+    )
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "could not read the release line, and the fetch that brings it failed" not in (
         proc.stdout + proc.stderr
@@ -1874,25 +1885,16 @@ def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_j
 ):
     """The ref the job's fetch block WRITES is the FIRST carrier the
     gate reads: refs/remotes/origin/chart-target. A checkout that
-    carries the line there while the deepen loop's own fetch of it
-    fails is the COMMON shape — the job's fetch succeeded, the
-    deepening's did not — and the stop must not fire: the line is
-    reachable and the gate would have judged it.
+    carries the line there while the deepen loop's own fetch of it fails
+    is the COMMON shape — the job's fetch succeeded, the deepening's did
+    not — so the stop that names a failed fetch must not fire: the line
+    IS carried, whatever the gate's answer.
 
     The other two carriers are absent here on purpose (the checkout is
     not a merge result, and the branch is not carried under its own
     name), so this fixture pins the chart-target carrier on its own.
     """
-    source = tmp_path / "job-ref-line-source"
-    source.mkdir()
-    _init_repo(source)
-    for index in range(10):
-        _git(source, "commit", "-q", "--allow-empty", "-m",
-             f"main moves on {index}")
-    base = _git(source, "rev-parse", "HEAD")
-    _git(source, "checkout", "-q", "-b", "change")
-    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
-    tip = _git(source, "rev-parse", "HEAD")
+    source, base, tip = _merge_request_line_source(tmp_path, "job-ref-line-source")
     checkout = _shallow_checkout(
         tmp_path, "job-ref-line-checkout", source,
         [
@@ -1909,19 +1911,10 @@ def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_j
     _git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
     # The remote the deepen loop's fetch needs is gone: that fetch
     # fails, while the line stays carried under the job's ref.
-    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "4000",
-    }, timeout=120)
+    _unreachable_origin(checkout)
+    proc = _run_deepen_script(
+        checkout, _merge_request_env(base, tip), timeout=120
+    )
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "could not read the release line, and the fetch that brings it failed" not in (
         proc.stdout + proc.stderr

@@ -125,36 +125,39 @@ in_target_project() {
 }
 
 line_is_carried() {
-  # Whether the checkout carries the line the GATE judges. The gate
-  # reads: the ref the job's fetch block puts the target branch under;
-  # or — in a checkout whose HEAD carries a second parent — the merge
-  # result's FIRST parent (the target tip the result was built from),
-  # which the checkout carries and the deepening grows; or — in the
-  # TARGET project — the branch under its own name. A fork's
-  # same-named branch is a DIFFERENT branch, and the gate refuses it.
+  # Whether the checkout carries the line the GATE judges — the gate's
+  # own rule, in the gate's own order: a checkout whose HEAD carries a
+  # second parent judges the merge result's FIRST parent (the target
+  # tip the result was built from), which the checkout carries and the
+  # deepening grows; otherwise the line is read under the ref the job's
+  # fetch block writes, or — in the TARGET project — under its own
+  # name. A fork's same-named branch is a DIFFERENT branch, and the
+  # gate refuses it.
   #
-  # The branch name is read from the ENVIRONMENT, not from the loop's
-  # own variable: the stop is evaluated before the loop's fetch block
-  # assigns that variable, and a value assigned later would be read as
-  # empty — the own-name carrier silently dropping out of the test.
-  git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1 && return 0
-  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1 \
-      && git rev-parse --verify --quiet "HEAD^1" >/dev/null 2>&1; then
+  # The rule lives in the GATE (chart-version-check.py: target_branch_tip
+  # () and the merged_result test) and is restated here, in shell: the
+  # two copies are the drift this change's own review found (they read
+  # the name and the merge result differently). A gate that PUBLISHED
+  # the line it reads would settle it once — that is #3199.
+  if is_merge_result; then
     return 0
   fi
-  local name="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-  if [ -n "$name" ] && in_target_project; then
-    git rev-parse --verify --quiet "refs/remotes/origin/$name" >/dev/null 2>&1 \
-      && return 0
+  if [ -z "$target" ]; then
+    return 1
+  fi
+  ref_exists "$CHART_TARGET_REF" && return 0
+  if in_target_project && ref_exists "refs/remotes/origin/$target"; then
+    return 0
   fi
   return 1
 }
 
 release_line_unreachable() {
   echo "the chart version gate could not read the release line, and the fetch that brings it failed: no depth of history will answer this change." >&2
-  echo "  ${TARGET_FETCH_FAILURE} The line lives in the TARGET project, and this checkout cannot reach it; the gate needs the states that line holds to compare the version this change lands with the versions the line already spends." >&2
+  echo "  The line lives in the TARGET project, and this checkout cannot reach it; the gate needs the states that line holds to compare the version this change lands with the versions the line already spends." >&2
   echo "  The change's own range may be out of reach too, but the line is what the gate compares with, and no round can bring it." >&2
   echo "  The fix is the access, not the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend a fetch that fails." >&2
+  report_fetch_failure
 }
 
 history_cannot_grow() {
@@ -194,6 +197,25 @@ history_objects() {
 # under — the release line the gate must have whole.
 CHART_TARGET_REF="refs/remotes/origin/chart-target"
 
+# The merge request's TARGET branch name — the line the change is
+# released on. Declared ONCE, here: the stop's carrier test reads it
+# before the loop's fetch block would assign it, and a value assigned
+# later reads as empty (the own-name carrier dropping out of the test
+# without a word).
+target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+
+ref_exists() {
+  # Whether the checkout carries a ref. The gate has the same probe
+  # (chart-version-check.py's ref_exists).
+  git rev-parse --verify --quiet "$1" >/dev/null 2>&1
+}
+
+is_merge_result() {
+  # Whether HEAD carries a second parent — the merge-result shape the
+  # gate reads the release line from (the merge result's FIRST parent).
+  ref_exists "HEAD^2"
+}
+
 chain_length() {
   # The first-parent commits a ref's chain shows — the length the
   # deepening moves. -1 when the ref cannot be read: a measurement that
@@ -218,11 +240,10 @@ release_chain_length() {
   # every branch tip — so a fetch that brought nothing shows up as a
   # chain that stands still.
   local ref
-  if git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
+  if ref_exists "$CHART_TARGET_REF"; then
     ref="$CHART_TARGET_REF"
   elif [ -n "${CI_DEFAULT_BRANCH:-}" ] \
-      && git rev-parse --verify --quiet \
-        "refs/remotes/origin/$CI_DEFAULT_BRANCH" >/dev/null 2>&1; then
+      && ref_exists "refs/remotes/origin/$CI_DEFAULT_BRANCH"; then
     ref="refs/remotes/origin/$CI_DEFAULT_BRANCH"
   else
     ref="HEAD"
@@ -234,7 +255,7 @@ source_chain_length() {
   # This checkout's own chain: the merge result's second parent (the
   # source branch) when the checkout is a merge result, else HEAD.
   local ref="HEAD"
-  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1; then
+  if is_merge_result; then
     ref="HEAD^2"
   fi
   chain_length "$ref"
@@ -302,10 +323,9 @@ judged_chain() {
   # reaches the parent — the budget message then names the fallback
   # ("HEAD") while quoting the release line's depth.
   local ref="HEAD"
-  if git rev-parse --verify --quiet "HEAD^2" >/dev/null 2>&1; then
+  if is_merge_result; then
     ref="HEAD^1"
-  elif [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] \
-      && git rev-parse --verify --quiet "$CHART_TARGET_REF" >/dev/null 2>&1; then
+  elif [ -n "$target" ] && ref_exists "$CHART_TARGET_REF"; then
     ref="$CHART_TARGET_REF"
   fi
   echo "$ref"
@@ -365,6 +385,21 @@ while :; do
   if [ "$status_u" -ne 3 ] && [ "$status_i" -ne 3 ]; then
     exit 0
   fi
+  # The release line cannot be read AND the fetch that brings it failed:
+  # the gate's verdict needs the line's states, and no round can bring
+  # them (the source's own history stops at the fork point). Every
+  # further round would deepen the source and download history that
+  # cannot answer the question — the budget's whole depth, in a case
+  # the loop already knows the cause of since round one.
+  #
+  # The stop asks whether the line is CARRIED, not whether one ref
+  # exists: a checkout whose HEAD carries a second parent carries the
+  # line in its first parent, and the gate judges that (see
+  # line_is_carried).
+  if [ -n "${TARGET_FETCH_FAILURE:-}" ] && ! line_is_carried; then
+    release_line_unreachable
+    exit 1
+  fi
   # The counter follows what the fetches APPLIED — measured, not
   # accumulated (see the header). A counter that read less than the job
   # fetched would let the bound pass while the history grew past it; one
@@ -393,16 +428,6 @@ while :; do
   # A missing measurement is not a measurement: when any of the three
   # cannot be read, nothing is compared and the stop stays with the
   # budget — the safe direction.
-  # The release line cannot be read AND the fetch that brings it failed:
-  # the gate's verdict needs the line's states, and no round can bring
-  # them (the source's own history stops at the fork point). Every
-  # further round would deepen the source and download history that
-  # cannot answer the question — the budget's whole depth, in a case
-  # the loop already knows the cause of since round one.
-  if [ -n "${TARGET_FETCH_FAILURE:-}" ] && ! line_is_carried; then
-    release_line_unreachable
-    exit 1
-  fi
   signature="$(progress_signature)"
   case "$signature" in
     *-1*) ;;
@@ -436,14 +461,13 @@ while :; do
   # and this checkout's own chain (the merge result's second parent, or
   # the pushed commit on a default-branch pipeline). Deepening a chain
   # the block never fetched would move no history the gate reads.
-  target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
   if [ -n "$target" ]; then
     refspec="+refs/heads/$target:$CHART_TARGET_REF"
     # The same order the fetch block used: the target project first when
     # the pipeline runs in a fork (origin is the fork there, and its
     # branch of the same name is a different branch), origin otherwise.
     TARGET_FETCH_FAILURE=""
-    if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+    if ! in_target_project; then
       # NO origin fallback here: origin is the FORK in this branch, and a
       # branch of the same name in the fork is a DIFFERENT branch — it
       # would put the fork's chain under the ref the gate reads FIRST, and

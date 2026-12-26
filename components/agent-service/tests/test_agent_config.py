@@ -70,6 +70,7 @@ def test_tls_verify_reads_the_new_name_and_falls_back_to_the_transitional_chart_
     assert NoAgentConfig.load(env={}).tls_verify is True
     assert NoAgentConfig.load(env={"MODEL_SSL_SKIP_VERIFY": "1"}).tls_verify is False
     assert NoAgentConfig.load(env={"OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is False
+    assert NoAgentConfig.load(env={"MODEL_SSL_SKIP_VERIFY": "", "OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is False
     assert NoAgentConfig.load(env={"MODEL_SSL_SKIP_VERIFY": "0", "OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is True
 
 

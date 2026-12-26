@@ -65,7 +65,9 @@ class ModelEndpointConfig:
 
     ``tls_verify`` reads the venue's own TLS convention
     (``MODEL_SSL_SKIP_VERIFY=1`` - the knob every other client of the
-    self-signed GPU gateway honors); the verifying default stays the default.
+    self-signed GPU gateway honors; the transitional chart spelling
+    ``OPEA_SSL_SKIP_VERIFY`` is honored as a fallback until #3144); the
+    verifying default stays the default.
     The endpoints and the bearer this class used to carry belong to the
     services that call the models now (retrieval-service for the corpus
     models, the agent's own ``VllmModelConfig`` for generation).

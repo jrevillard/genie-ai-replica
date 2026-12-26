@@ -164,7 +164,7 @@ async def _load_with_docling_remote(doc_path: str) -> str:
         file_bytes = f.read()
 
     # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
-    _skip_ssl = os.getenv("MODEL_SSL_SKIP_VERIFY", os.getenv("OPEA_SSL_SKIP_VERIFY", "")) == "1"
+    _skip_ssl = (os.getenv("MODEL_SSL_SKIP_VERIFY") or os.getenv("OPEA_SSL_SKIP_VERIFY", "")) == "1"
     connector = aiohttp.TCPConnector(ssl=not _skip_ssl)
     timeout = aiohttp.ClientTimeout(total=DOCLING_ENDPOINT_TIMEOUT)
     headers = {}

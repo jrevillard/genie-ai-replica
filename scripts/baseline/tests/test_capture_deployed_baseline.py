@@ -1745,3 +1745,41 @@ def test_a_missing_chart_source_file_leaves_the_source_incomplete(missing, monke
     monkeypatch.setattr(capture.os.path, "exists", without_it)
     assert capture.chart_source_complete() is False
 
+
+
+@pytest.mark.parametrize(
+    ("env", "expected_insecure"),
+    [
+        ({"OPEA_SSL_SKIP_VERIFY": "1"}, True),
+        ({"MODEL_SSL_SKIP_VERIFY": "1"}, True),
+        ({"MODEL_SSL_SKIP_VERIFY": "0", "OPEA_SSL_SKIP_VERIFY": "1"}, False),
+        ({"MODEL_SSL_SKIP_VERIFY": "", "OPEA_SSL_SKIP_VERIFY": "1"}, True),
+        ({"MODEL_SSL_SKIP_VERIFY": "0"}, False),
+    ],
+)
+def test_capture_models_tls_skip_reads_new_name_and_falls_back_to_chart_spelling(
+    monkeypatch, env, expected_insecure
+):
+    """MODEL_SSL_SKIP_VERIFY wins; OPEA_SSL_SKIP_VERIFY (chart until #3144) is the fallback."""
+    monkeypatch.setattr(
+        capture, "cluster_secret", lambda namespace, name, key: "test-key"
+    )
+    seen = {}
+
+    def fake_http_json(url, api_key=None, timeout=30, insecure=False):
+        seen[url] = insecure
+        if url.endswith("/info"):
+            return {"model_id": "m"}
+        return {"data": [{"id": "m"}]}
+
+    monkeypatch.setattr(capture, "http_json", fake_http_json)
+    capture.capture_models(
+        "genieai",
+        {
+            "chatqna": {
+                "VLLM_LLM_ENDPOINT": "http://gpu.example/llm",
+                **env,
+            }
+        },
+    )
+    assert seen["http://gpu.example/llm/v1/models"] is expected_insecure

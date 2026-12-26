@@ -16,4 +16,5 @@ def test_tls_verify_defaults_on_and_reads_the_venue_skip_knob():
     assert ModelEndpointConfig.load({"MODEL_SSL_SKIP_VERIFY": "1"}).tls_verify is False
     assert ModelEndpointConfig.load({"MODEL_SSL_SKIP_VERIFY": "0"}).tls_verify is True
     assert ModelEndpointConfig.load({"OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is False
+    assert ModelEndpointConfig.load({"MODEL_SSL_SKIP_VERIFY": "", "OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is False
     assert ModelEndpointConfig.load({"MODEL_SSL_SKIP_VERIFY": "0", "OPEA_SSL_SKIP_VERIFY": "1"}).tls_verify is True

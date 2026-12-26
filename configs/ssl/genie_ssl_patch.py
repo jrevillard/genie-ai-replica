@@ -17,8 +17,8 @@ import os
 
 # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
 _SSL_SKIP = (
-    os.getenv("MODEL_SSL_SKIP_VERIFY", os.getenv("OPEA_SSL_SKIP_VERIFY", "")) == "1"
-)
+    os.getenv("MODEL_SSL_SKIP_VERIFY") or os.getenv("OPEA_SSL_SKIP_VERIFY", "")
+) == "1"
 _VLLM_API_KEY = os.getenv("VLLM_API_KEY", "")
 
 

@@ -1654,7 +1654,8 @@ def http_json(url, api_key=None, timeout=30, insecure=False):
     if insecure:
         # The GPU node serves a certificate signed by an internal CA the
         # pods' trust store does not carry; the deployment declares
-        # MODEL_SSL_SKIP_VERIFY=1 and drops NODE_TLS_REJECT_UNAUTHORIZED for
+        # MODEL_SSL_SKIP_VERIFY=1 (or the transitional chart spelling
+        # OPEA_SSL_SKIP_VERIFY) and drops NODE_TLS_REJECT_UNAUTHORIZED for
         # the same reason. The capture mirrors the posture of the workload
         # that declares the endpoint - and only for that endpoint.
         context = ssl.create_default_context()
@@ -1698,10 +1699,9 @@ def capture_models(namespace, env_by_component):
 
     def insecure_for(component):
         env = env_by_component.get(component, {})
-        return (
-            env.get("MODEL_SSL_SKIP_VERIFY") == "1"
-            or env.get("NODE_TLS_REJECT_UNAUTHORIZED") == "0"
-        )
+        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        ssl_skip = env.get("MODEL_SSL_SKIP_VERIFY") or env.get("OPEA_SSL_SKIP_VERIFY")
+        return ssl_skip == "1" or env.get("NODE_TLS_REJECT_UNAUTHORIZED") == "0"
 
     probes = {
         "embedding": endpoint_for("retriever", "TEI_EMBEDDING_ENDPOINT"),

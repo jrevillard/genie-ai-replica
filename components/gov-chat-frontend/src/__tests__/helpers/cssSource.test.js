@@ -116,6 +116,14 @@ describe('rule / allRules', () => {
     expect(rule(style2, '.a')).toBe(' content: "{"; max-width: 100%; ');
     expect(rule(style2, '.b')).toBe(' max-width: none; ');
   });
+
+  test('braces and comment-like text inside an unquoted url() are not CSS structure', () => {
+    const style2 = styleBlock(
+      '<style>.a { background: url(data:image/svg+xml,<svg>{/*x*/}</svg>); max-width: 100%; } .b { max-width: none; }</style>'
+    );
+    expect(declarations(rule(style2, '.a'), 'max-width')).toEqual(['100%']);
+    expect(allRules(style2).map((r) => r.selector)).toEqual(['.a', '.b']);
+  });
 });
 
 describe('declarations / declares', () => {

@@ -1,3 +1,4 @@
+import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import DsPill from '@/components/ds/Pill.vue';
 
@@ -42,7 +43,7 @@ describe('DsPill (AC8)', () => {
   it('wraps the slot in a single label element', () => {
     // #3196 — the label is the element that carries the ellipsis inside the
     // capped pill; the root must hold exactly that one child so the cap
-    // (max-width/overflow) applies to the label's whole line.
+    // (max-width: 100%; min-width: 0) applies to the label's whole line.
     const wrapper = mount(DsPill, { slots: { default: 'Active' } });
     const label = wrapper.find('.ds-pill__label');
     expect(label.exists()).toBe(true);
@@ -106,5 +107,21 @@ describe('DsPill (AC8)', () => {
     });
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
     expect(wrapper.find('span[title]').attributes('title')).toBe('Full detail');
+  });
+
+  it('keeps the fallback title current when a slotted child updates its own text', async () => {
+    const Counter = {
+      template: '<span>{{ n }}</span>',
+      data() {
+        return { n: 'one' };
+      }
+    };
+    const wrapper = mount(DsPill, { slots: { default: Counter } });
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('one');
+    wrapper.findComponent(Counter).vm.n = 'two';
+    await nextTick();
+    expect(wrapper.find('.ds-pill__label').text()).toBe('two');
+    await nextTick();
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('two');
   });
 });

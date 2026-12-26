@@ -16,7 +16,33 @@ function styleBlocks(source) {
   return Array.from(source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]);
 }
 
-/** Remove CSS comments without touching comment-like text inside quotes. */
+/** True when `css` carries an unquoted `url(` token at `i` (start of the
+ *  identifier, not the tail of a longer one). */
+function isUrlOpen(css, i) {
+  if (i > 0 && /[A-Za-z0-9_-]/.test(css[i - 1])) return false;
+  return css.slice(i, i + 4).toLowerCase() === 'url(';
+}
+
+/** Index just past the closing paren of the `url(` token opening at `start`,
+ *  honouring quotes and escapes inside it. */
+function urlEnd(css, start) {
+  let quote = null;
+  for (let i = start + 4; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === ')') return i + 1;
+  }
+  return css.length;
+}
+
+/** Remove CSS comments without touching comment-like text inside quotes or
+ *  url() tokens (an unquoted url may carry braces, quotes and comment-like
+ *  characters that are part of the URL, not CSS structure). */
 function stripComments(css) {
   let out = '';
   let quote = null;
@@ -32,7 +58,11 @@ function stripComments(css) {
       }
       continue;
     }
-    if (c === '"' || c === "'") {
+    if (isUrlOpen(css, i)) {
+      const end = urlEnd(css, i);
+      out += css.slice(i, end);
+      i = end - 1;
+    } else if (c === '"' || c === "'") {
       quote = c;
       out += c;
     } else if (c === '/' && css[i + 1] === '*') {
@@ -93,7 +123,9 @@ function allRules(style) {
       else if (c === quote) quote = null;
       continue;
     }
-    if (c === '"' || c === "'") {
+    if (isUrlOpen(css, i)) {
+      i = urlEnd(css, i) - 1;
+    } else if (c === '"' || c === "'") {
       quote = c;
     } else if (c === '{') {
       stack.push({ selector: selectorBefore(css.slice(selStart, i)), bodyStart: i + 1 });

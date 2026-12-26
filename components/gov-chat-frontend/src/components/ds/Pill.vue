@@ -21,9 +21,21 @@ export default {
   },
   mounted() {
     this.syncLabelTitle();
+    // A slotted child can update its own text without re-rendering DsPill;
+    // observe the label subtree so the fallback title stays current.
+    if (typeof MutationObserver !== 'undefined') {
+      this.labelObserver = new MutationObserver(() => this.syncLabelTitle());
+      this.labelObserver.observe(this.$el, { childList: true, subtree: true, characterData: true });
+    }
   },
   updated() {
     this.syncLabelTitle();
+  },
+  beforeUnmount() {
+    if (this.labelObserver) {
+      this.labelObserver.disconnect();
+      this.labelObserver = null;
+    }
   },
   methods: {
     /** #3196 — the label ellipsizes when the pill is capped, so its full text

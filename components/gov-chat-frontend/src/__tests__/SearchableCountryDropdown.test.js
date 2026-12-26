@@ -2,6 +2,7 @@
 
 const { mount } = require('@vue/test-utils');
 const SearchableCountryDropdown = require('@/components/SearchableCountryDropdown.vue').default;
+const { rawTm } = require('./helpers/realI18n');
 
 // Mock i18n
 const mockT = jest.fn((key) => key);
@@ -107,9 +108,7 @@ describe('SearchableCountryDropdown', () => {
         global: {
           mocks: {
             $i18n: { locale: 'fr' },
-            $t: (key) => key,
-            $te: () => false,
-            $tm: (key) => (key === 'countries' ? { FR: 'France', DE: 'Allemagne' } : {})
+            $tm: rawTm({ countries: { FR: 'France', DE: 'Allemagne' } })
           }
         }
       });
@@ -134,8 +133,6 @@ describe('SearchableCountryDropdown', () => {
         global: {
           mocks: {
             $i18n: { locale: 'en' },
-            $t: (key) => key,
-            $te: () => false,
             $tm
           }
         }

@@ -20,6 +20,7 @@ import AdminDashboard from '@/components/AdminDashboard.vue';
 import ArtifactsView from '@/components/okf/ArtifactsView.vue';
 import enCatalogue from '@/i18n/locales/en';
 import frCatalogue from '@/i18n/locales/fr';
+import { createAppI18n } from '@/i18n/instance';
 
 jest.mock('@/services/documentFileService', () => ({
   __esModule: true,
@@ -37,26 +38,17 @@ const LABELS = {
   fr: { Pending: 'En attente', Ingesting: 'Ingestion en cours', Ingested: 'Ingéré' }
 };
 
-function deepGet(obj, path) {
-  return path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
-}
-
-/** A translation stand-in with vue-i18n's semantics: `t` returns the KEY when
- *  the catalogue has no message, so the callers' own fallback path runs.
- *  `tm` is the Composition API mode raw-message lookup (injected $tm). */
+/** A real Composition vue-i18n instance over the catalogue: `t` returns the
+ *  KEY when the catalogue has no message, so the callers' own fallback path
+ *  runs. Exposes the injected `$i18n` locale field plus the `$t`/`$tm`
+ *  methods. */
 function makeI18n(locale, catalogue) {
+  const instance = createAppI18n({ en: enCatalogue, [locale]: catalogue });
+  instance.global.locale.value = locale;
   return {
     locale,
-    t: (key) => {
-      const v = deepGet(catalogue, key);
-      return typeof v === 'string' ? v : key;
-    },
-    tm: (key) => {
-      const v = deepGet(catalogue, key);
-      if (typeof v === 'string') return v;
-      const en = deepGet(enCatalogue, key);
-      return typeof en === 'string' ? en : {};
-    }
+    t: (...args) => instance.global.t(...args),
+    tm: (key) => instance.global.tm(key)
   };
 }
 

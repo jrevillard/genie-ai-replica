@@ -75,7 +75,7 @@ function mountGuide(props = {}) {
   return mount(RagasGuideDialog, {
     props: { visible: true, ...props },
     global: {
-      mocks: { $i18n: { locale: 'en' }, $tm: rawTm(en) },
+      mocks: { $tm: rawTm(en) },
       stubs: {
         DsDialog: { template: '<div class="dialog-stub"><slot /></div>' },
         DsTabs: { template: '<div class="tabs-stub"><slot /></div>' },

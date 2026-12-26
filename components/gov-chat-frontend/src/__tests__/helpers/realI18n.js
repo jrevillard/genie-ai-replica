@@ -69,23 +69,12 @@ function realI18nMocks(i18n) {
 }
 
 /**
- * The shipped en catalogue, raw.
- */
-function enMessages() {
-  return { en: require('../../i18n/locales/en.js').default };
-}
-
-/**
- * A `$tm` global-property mock resolving a raw message tree by dotted path
- * — the shape translateMixin reads in Composition API mode.
+ * A `$tm` global-property mock backed by a real Composition instance over the
+ * given message tree — the shape translateMixin reads.
  */
 function rawTm(messages) {
-  const resolve = (msgs, path) =>
-    path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), msgs);
-  return (key) => {
-    const hit = resolve(messages, key);
-    return hit === undefined ? {} : hit;
-  };
+  const instance = createAppI18n({ en: messages });
+  return (key) => instance.global.tm(key);
 }
 
-module.exports = { createRealEnI18n, realI18nMock, realI18nGlobals, realI18nMocks, enMessages, rawTm };
+module.exports = { createRealEnI18n, realI18nMock, realI18nGlobals, realI18nMocks, rawTm };

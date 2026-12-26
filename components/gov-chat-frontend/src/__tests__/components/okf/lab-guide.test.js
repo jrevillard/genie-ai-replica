@@ -16,7 +16,7 @@ const { rawTm } = require('../../helpers/realI18n');
 function mountGuide() {
   return mount(OkfLabGuideDialog, {
     global: {
-      mocks: { $i18n: { locale: 'en' }, $tm: rawTm(en) },
+      mocks: { $tm: rawTm(en) },
       stubs: {
         DsDialog: { template: '<div><slot /></div>' },
         DsTabs: { template: '<div><slot /></div>' },

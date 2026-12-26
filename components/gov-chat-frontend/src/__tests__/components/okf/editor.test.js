@@ -411,7 +411,6 @@ describe('OkfDedupPanel (#2232 — detect, preview, prune before publish)', () =
       global: {
         mocks: {
           $store: store,
-          $i18n: { locale: 'en' },
           $tm: rawTm({ okf: { labErrors: { dedupFailed: 'The scan failed.' } } })
         },
         stubs: { teleport: true }

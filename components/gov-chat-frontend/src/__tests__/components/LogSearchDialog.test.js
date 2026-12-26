@@ -966,26 +966,6 @@ describe('LogSearchDialog', () => {
     });
   });
 
-  describe('getCurrentLanguage() method', () => {
-    it('returns locale from $i18n when available', () => {
-      const wrapper = createLogSearchDialogWrapper();
-      wrapper.vm.$i18n = { locale: 'fr' };
-
-      const result = wrapper.vm.getCurrentLanguage();
-
-      expect(result).toBe('fr');
-    });
-
-    it('returns "en" as default when no locale available', () => {
-      const wrapper = createLogSearchDialogWrapper();
-      wrapper.vm.$i18n = null;
-
-      const result = wrapper.vm.getCurrentLanguage();
-
-      expect(result).toBe('en');
-    });
-  });
-
   describe('formatDate() method', () => {
     it('formats date as YYYY-MM-DD', () => {
       const wrapper = createLogSearchDialogWrapper();

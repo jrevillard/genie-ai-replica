@@ -6600,7 +6600,7 @@ describe('ChatBotComponent', () => {
 // the brand name in its own element.
 // ---------------------------------------------------------------------------
 
-const { createI18n } = require('vue-i18n');
+const { createAppI18n } = require('../../i18n/instance');
 
 function createChatBotWrapperWithI18n(
   messages = {
@@ -6612,13 +6612,7 @@ function createChatBotWrapperWithI18n(
   }
 ) {
   const store = createChatBotStore();
-  const i18n = createI18n({
-    legacy: false,
-    globalInjection: true,
-    locale: 'en',
-    fallbackLocale: 'en',
-    messages
-  });
+  const i18n = createAppI18n(messages);
   return mount(ChatBotComponent, {
     global: {
       plugins: [store, i18n],

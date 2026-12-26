@@ -3260,8 +3260,7 @@ function browserLocale() {
     // .value (main.js writes i18n.global.locale.value). Reading the root
     // .locale yields undefined and the gate would close forever
     // (the review-round 1 finding).
-    const locale = i18nInstance.global && i18nInstance.global.locale;
-    return (locale && locale.value) || 'en';
+    return i18nInstance?.global?.locale?.value || 'en';
   } catch {
     return 'en';
   }

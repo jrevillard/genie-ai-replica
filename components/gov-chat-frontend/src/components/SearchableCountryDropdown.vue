@@ -233,29 +233,19 @@ export default {
     },
     loadCountries() {
       try {
-        let loadedCountries = [];
-
         // Try to get translations if i18n is available. The `countries`
         // catalogue entry is an OBJECT: $te() reports false for object
         // messages and $t() returns the key string, so the raw lookup $tm is
         // the only one that yields the object.
         const translatedCountries = typeof this.$tm === 'function' ? this.$tm('countries') : null;
-
-        if (
-          translatedCountries &&
-          typeof translatedCountries === 'object' &&
-          Object.keys(translatedCountries).length > 0
-        ) {
-          loadedCountries = Object.keys(translatedCountries).map((code) => ({
-            code,
-            name: translatedCountries[code]
-          }));
-        } else {
-          loadedCountries = this.getDefaultCountries();
-        }
+        const codes =
+          translatedCountries && typeof translatedCountries === 'object' ? Object.keys(translatedCountries) : [];
+        const loadedCountries = codes.length
+          ? codes.map((code) => ({ code, name: translatedCountries[code] }))
+          : this.getDefaultCountries();
 
         // Sort countries by name with safe locale fallback
-        const locale = this.$i18n && this.$i18n.locale ? this.$i18n.locale : 'en';
+        const locale = this.$i18n?.locale || 'en';
 
         try {
           loadedCountries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase(), locale));

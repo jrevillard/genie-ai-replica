@@ -2046,13 +2046,9 @@ describe('#80805 — poll-envelope messages render translated, server detail ver
     // call sites left the suite green while users saw 'okf.labErrors.…'. The
     // honest wiring test installs the REAL i18n plugin and asserts the
     // TRANSLATED sentence: it dies on every unwired mutation.
-    const { createI18n } = require('vue-i18n');
-    const i18n = createI18n({
-      legacy: false,
-      globalInjection: true,
-      locale: 'en',
-      fallbackLocale: 'en',
-      messages: { en: { okf: { labErrors: { suiteRunFailed: 'The suite run blew up (translated).' } } } }
+    const { createAppI18n } = require('../../../i18n/instance');
+    const i18n = createAppI18n({
+      en: { okf: { labErrors: { suiteRunFailed: 'The suite run blew up (translated).' } } }
     });
     const w = mount(OkfTestingLabDialog, {
       global: {

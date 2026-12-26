@@ -114,7 +114,6 @@ describe('OperationWaitOverlay', () => {
     const w2 = mount(OperationWaitOverlay, {
       global: {
         mocks: {
-          $i18n: { locale: 'en' },
           $tm: rawTm({ okf: { labErrors: { dedupNoJobId: 'The scan did not start.' } } })
         },
         stubs: {
@@ -140,7 +139,6 @@ describe('OperationWaitOverlay', () => {
     const w2 = mount(OperationWaitOverlay, {
       global: {
         mocks: {
-          $i18n: { locale: 'en' },
           $tm: rawTm({ okf: { opwait: { ops: { conceptList: 'KONZEPTE-LADEN' } } } })
         },
         stubs: {

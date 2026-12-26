@@ -63,7 +63,7 @@ function mountWizard(draft, store) {
     props: { draft },
     global: {
       plugins: [store],
-      mocks: { $i18n: { locale: 'en' }, $t: (k) => k, $tm: rawTm(en) },
+      mocks: { $tm: rawTm(en) },
       stubs: STUBS
     }
   });

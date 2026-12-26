@@ -15,6 +15,7 @@
  * locale strings is no longer needed.
  */
 import translateMixin from '../../mixins/translateMixin';
+import { createAppI18n } from '../../i18n/instance';
 
 const TREE = {
   en: {
@@ -34,22 +35,15 @@ const TREE = {
   }
 };
 
-function resolve(tree, path) {
-  return path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), tree);
-}
-
-function tmFor(locale, messages = TREE) {
-  return (key) => {
-    const hit = resolve(messages[locale], key);
-    if (hit !== undefined) return hit;
-    return resolve(messages.en, key) ?? {};
-  };
-}
-
-function makeHarness({ locale = 'en', messages = TREE, $tm } = {}) {
+function makeHarness({ locale = 'en', $tm } = {}) {
+  if (!$tm) {
+    const i18n = createAppI18n(TREE);
+    i18n.global.locale.value = locale;
+    $tm = (key) => i18n.global.tm(key);
+  }
   return {
     ...translateMixin.methods,
-    $tm: $tm || tmFor(locale, messages)
+    $tm
   };
 }
 
@@ -88,7 +82,7 @@ describe('translateMixin', () => {
     expect(harness.translate('okf.studio.title')).toBe('okf.studio.title');
   });
 
-  it('never throws — catches and logs lookup errors then returns the fallback', () => {
+  it('never throws — catches and logs lookup errors then returns the interpolated fallback', () => {
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     const harness = makeHarness({
       $tm: () => {

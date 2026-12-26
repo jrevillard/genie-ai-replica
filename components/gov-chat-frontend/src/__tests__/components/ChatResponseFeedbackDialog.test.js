@@ -6,14 +6,13 @@
 // dialog with a real Composition instance over the shipped en catalogue.
 import { mount } from '@vue/test-utils';
 import ChatResponseFeedbackDialog from '@/components/ChatResponseFeedbackDialog.vue';
-import { createRealEnI18n, realI18nMocks } from '../helpers/realI18n';
+import { realI18nMocks } from '../helpers/realI18n';
 
-function mountDialog() {
-  const instance = createRealEnI18n();
+function mountDialog(mocks = realI18nMocks()) {
   return mount(ChatResponseFeedbackDialog, {
     props: { visible: true, message: { content: 'Hello' } },
     global: {
-      mocks: realI18nMocks(instance),
+      mocks,
       stubs: { DsButton: { template: '<button><slot /></button>' } }
     }
   });
@@ -27,8 +26,7 @@ describe('ChatResponseFeedbackDialog rating labels', () => {
   });
 
   it('falls back to "Rating N" when the key does not resolve', () => {
-    const wrapper = mountDialog();
-    wrapper.vm.$t = (key) => key;
+    const wrapper = mountDialog({ $t: (key) => key });
     expect(wrapper.vm.getRatingLabel(3)).toBe('Rating 3');
   });
 });

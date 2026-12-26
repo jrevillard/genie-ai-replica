@@ -221,7 +221,6 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
       global: {
         plugins: [store],
         mocks: {
-          $i18n: { locale: 'en' },
           $tm: rawTm({ okf: { labErrors: { dedupFailed: 'The scan failed.' } } })
         }
       }

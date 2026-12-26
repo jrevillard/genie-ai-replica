@@ -82,6 +82,17 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     expect(parsed[1].pattern).toBe('keep.log');
     expect(dockerignoreMatches(parsed, 'keep.log')).toBe(false);
   });
+
+  test('a BOM is stripped only on the first line and # is a comment only in column 1', () => {
+    const parsed = rules('\uFEFF# first comment\n# second comment\n**/a\n');
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].pattern).toBe('**/a');
+    expect(parseDockerignore('  #not-a-comment\n').map((rule) => rule.pattern)).toEqual(['#not-a-comment']);
+  });
+
+  test('a lone ! is rejected like PatternMatcher.New', () => {
+    expect(() => parseDockerignore('!\n')).toThrow('illegal exclusion pattern: "!"');
+  });
 });
 
 describe('Dockerfile COPY source parsing', () => {
@@ -141,7 +152,8 @@ describe('CI build context parsing', () => {
       'build:gamma:',
       '  some:',
       '    variables:',
-      '      INNER: "x"',
+      '      CONTEXT: "wrong/"',
+      '      DOCKERFILE: "WrongDockerfile"',
       '  variables:',
       '    IMAGE_NAME: "gamma"',
       '    CONTEXT: "contexts/gamma/"',
@@ -202,7 +214,11 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
       '.dockerignore': '**/other\n',
       '.gitlab-ci.yml': ci
     });
-    expect(report.gaps.map((gap) => gap.path).sort()).toEqual(['nested/secret.txt', 'secret.txt']);
+    expect(report.gaps.map((gap) => gap.path).sort()).toEqual([
+      'deep/nested/secret.txt',
+      'nested/secret.txt',
+      'secret.txt'
+    ]);
     expect(report.gaps.every((gap) => gap.dockerignore === '.dockerignore')).toBe(true);
   });
 
@@ -233,6 +249,28 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
       '.gitlab-ci.yml': ci
     });
     expect(report.gaps.map((gap) => gap.path)).toEqual(['data/yy.bin']);
+  });
+
+  test('negated character classes and escaped wildcards still yield probes git confirms', () => {
+    const report = run({
+      '.gitignore': '[!a-z].txt\n\\*.log\n',
+      '.dockerignore': '**/other\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.uncoveredProbes).toEqual([]);
+    const paths = report.gaps.map((gap) => gap.path);
+    expect(paths).toContain('0.txt');
+    expect(paths).toContain('1.txt');
+    expect(paths).toContain('*.log');
+  });
+
+  test('a name rule is checked at more than two depths', () => {
+    const report = run({
+      '.gitignore': 'secret.txt\n',
+      '.dockerignore': 'secret.txt\nnested/secret.txt\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.gaps.map((gap) => gap.path)).toEqual(['deep/nested/secret.txt']);
   });
 });
 
@@ -269,6 +307,8 @@ describe('the repository build contexts match the ignore rules', () => {
 
   test('every CI-created image is discovered', () => {
     expect(report.jobs.map((job) => job.name).sort()).toEqual(EXPECTED_JOB_NAMES);
+    const declaredContexts = (fs.readFileSync(CI_FILE, 'utf8').match(/^\s+CONTEXT:/gm) || []).length;
+    expect(report.jobs.length).toBe(declaredContexts);
     const contexts = new Set(report.jobs.map((job) => job.context));
     expect(contexts).toContain('components/');
     expect(contexts).toContain('components/gov-chat-frontend/');
@@ -280,8 +320,9 @@ describe('the repository build contexts match the ignore rules', () => {
   });
 
   test('the parity check is not vacuous', () => {
-    expect(report.probes.length).toBeGreaterThan(50);
-    expect(report.candidatesChecked).toBeGreaterThan(100);
+    expect(report.probes.length).toBe(689);
+    expect(report.uncoveredProbes).toEqual([]);
+    expect(report.candidatesChecked).toBeGreaterThanOrEqual(report.probes.length);
   });
 
   test('the repository carries the credentials rule', () => {

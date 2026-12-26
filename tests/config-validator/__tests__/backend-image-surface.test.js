@@ -23,11 +23,18 @@ const DOCKERFILE = path.join(ROOT, 'components/gov-chat-backend/Dockerfile');
 describe('the backend image COPY surface (#3180)', () => {
   const content = fs.readFileSync(DOCKERFILE, 'utf8');
   const sources = parseDockerfileCopySources(content).map((entry) => entry.source);
-  const runtimeStage = content.slice(content.lastIndexOf('\nFROM '));
+  const runtimeStart = content.search(/^FROM\s+\S+\s+AS\s+runtime\s*$/m);
+  const runtimeStage = runtimeStart === -1 ? '' : content.slice(runtimeStart);
   const runtimeLines = runtimeStage
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+
+  test('the final stage is the named runtime stage', () => {
+    expect(runtimeStart).toBeGreaterThan(-1);
+    expect(content.match(/^FROM\s/gm)).toHaveLength(2);
+    expect(content.lastIndexOf('\nFROM ')).toBe(runtimeStart - 1);
+  });
 
   test('copies exactly the runtime sources and the build-time assets', () => {
     expect([...sources].sort()).toEqual([

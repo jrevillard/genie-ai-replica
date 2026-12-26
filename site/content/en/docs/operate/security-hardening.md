@@ -291,7 +291,7 @@ The relevant code paths:
 | Nginx | `/api/` proxied to Kong (no path manipulation). |
 | Kong | Route `/api/files` → service `document-repository` (port 3001). Strip path: false, preserve host: true. ([`kong_config.json`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json)) |
 | document-repository | `router.use(authenticateToken)` on every route. The `downloadFile` controller ([`fileController.js:693`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/document-repository/src/controllers/fileController.js#L693)) calls `res.sendFile(filePath)` after auth. |
-| JWT validation | Verifies signature, issuer, expiration via JWKS (`jose.jwtVerify` in [`keycloak-auth-service.js:830`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/shared/lib/keycloak-auth-service.js#L830); candidate-key fallback at [`keycloak-auth-service.js:284`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/shared/lib/keycloak-auth-service.js#L284)). |
+| JWT validation | Verifies signature, issuer, expiration via JWKS (`jose.jwtVerify` in [`keycloak-auth-service.js:284`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/shared/lib/keycloak-auth-service.js#L284)). |
 
 There is no URL-signing layer. If a deployer wants short-lived or
 single-use URLs, that is a future enhancement, not a current

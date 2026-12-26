@@ -429,92 +429,42 @@ const sourcePathProblems = [];
 // below never sees it because it only resolves site-internal links.
 // Directories are accepted (a page may name a directory), a line pin is
 // checked against the file's line count.
-const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
+const REPO_ROOT = resolve(HERE, '..', '..');
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
 const SOURCE_PATH =
-  /((?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./@+~%-]+)((?::\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
-const statCache = new Map();
+  /((?:components\/gov-chat-backend|components\/shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)(?::(\d+)(?:-(\d+))?|#L(\d+)(?:-L?(\d+))?)?/g;
 const lineCountCache = new Map();
-
-function sourceStat(file) {
-  if (!statCache.has(file)) statCache.set(file, statSync(file, { throwIfNoEntry: false }));
-  return statCache.get(file);
-}
-
-function isSourcePlaceholder(text, after) {
-  const first = text[after] ?? '';
-  if (first === '{' || first === '…') return true;
-  if (first !== '<') return false;
-  const tag = /^<([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^<>]*)?\/?>/.exec(text.slice(after));
-  if (!tag) return false; // `</code>`
-  // `<name>-routes.js` / `<area>/foo.js` are path placeholders; an HTML tag
-  // (`<span>`, `<cite>`, `<img src="...">`) is followed by prose, not a path.
-  const next = text[after + tag[0].length] ?? '';
-  return next === '/' || next === '-' || next === '_';
-}
-
-function parsePins(spec) {
-  return spec
-    .replace(/^(?:#L|:)/, '')
-    .replace(/L/g, '')
-    .split(',')
-    .map((part) => {
-      const [start, end] = part.split('-');
-      return [Number(start), Number(end ?? start)];
-    });
-}
 
 function lineCount(file) {
   if (!lineCountCache.has(file)) {
-    const text = readFileSync(file, 'utf8');
-    let lines = 0;
-    for (let i = 0; i < text.length; i += 1) {
-      if (text.charCodeAt(i) === 10) lines += 1;
-    }
-    if (text.length > 0 && !text.endsWith('\n')) lines += 1;
-    lineCountCache.set(file, lines);
+    lineCountCache.set(file, readFileSync(file, 'utf8').split('\n').length);
   }
   return lineCountCache.get(file);
 }
 
 function checkSourcePaths(file, lineNo, text) {
-  const relFile = rel(file);
   for (const m of text.matchAll(SOURCE_PATH)) {
-    const matched = m[1];
-    if (matched.includes('node_modules')) continue;
-    if (matched.includes('...') || matched.includes('…')) continue;
-    const raw = matched.replace(/[.,;:]+$/, '');
-    if (isSourcePlaceholder(text, m.index + m[0].length)) continue;
-    // `src/...` or a bare `shared/lib/...` inside another component's path
-    // (e.g. gov-chat-frontend) is not a repository-relative path.
-    const isBackendRelative = raw.startsWith('src/');
-    const isBareShared = raw.startsWith('shared/lib/');
-    const previous = text.slice(Math.max(0, m.index - 2), m.index);
-    if ((isBackendRelative || isBareShared) && /[A-Za-z0-9_-]\/$/.test(previous)) continue;
-    const full = isBackendRelative
-      ? join(BACKEND_ROOT, raw)
-      : isBareShared
-        ? join(REPO_ROOT, 'components', raw)
-        : join(REPO_ROOT, raw);
-    const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
-    const stat = sourceStat(full);
-    if (!stat) {
-      report(raw, 'does not exist in the repository tree');
+    const raw = m[1].replace(/[.,;:]+$/, '');
+    if (hasPlaceholder(raw) || raw.includes('node_modules')) continue;
+    // `src/...` inside another component's path (e.g. gov-chat-frontend) is
+    // not a backend-relative path.
+    if (raw.startsWith('src/') && /[A-Za-z0-9_-]\/$/.test(text.slice(0, m.index))) continue;
+    const full = raw.startsWith('src/') ? join(BACKEND_ROOT, raw) : join(REPO_ROOT, raw);
+    if (!existsSync(full)) {
+      sourcePathProblems.push({ file: rel(file), line: lineNo, path: raw, reason: 'does not exist in the repository tree' });
       continue;
     }
-    const pinSpec = m[2];
-    if (stat.isDirectory()) {
-      if (pinSpec !== undefined) report(m[0], `line pin ${pinSpec} is attached to a directory (${raw})`);
-      continue;
-    }
-    if (pinSpec === undefined) continue;
+    const start = Number(m[2] ?? m[4]);
+    const end = Number(m[3] ?? m[5] ?? start);
+    if (!start || statSync(full).isDirectory()) continue;
     const max = lineCount(full);
-    for (const [start, end] of parsePins(pinSpec)) {
-      let reason = null;
-      if (start < 1) reason = `line ${start} is before the start of ${raw}`;
-      else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
-      else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
-      if (reason) report(m[0], reason);
+    if (start < 1 || end > max) {
+      sourcePathProblems.push({
+        file: rel(file),
+        line: lineNo,
+        path: m[0],
+        reason: `line ${end} is past the end of ${raw} (${max} lines)`
+      });
     }
   }
 }

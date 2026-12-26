@@ -212,7 +212,7 @@ function createApp() {
   return app;
 }
 
-// __tests__/routes/chat.test.js
+// __tests__/integration/chat.test.js
 const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 

@@ -261,7 +261,7 @@ components/gov-chat-backend/
 - **Keycloak:** OIDC authentication middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`), shared verifier (`components/shared/lib/keycloak-auth-service.js`), Admin API proxy (`components/gov-chat-backend/src/host/identity/keycloak-proxy-service.js`)
 - **ArangoDB:** Adapters under `components/gov-chat-backend/src/adapters/arangodb/`, wired by `components/gov-chat-backend/src/host/main.js`
 - **Redis:** Translation cache and user-provisioning invalidation pub/sub (`components/gov-chat-backend/src/adapters/redis/cache-client.js`) — not used for sessions or general caching
-- **Agent service:** Chat query orchestration (`components/gov-chat-backend/src/host/chat/query-service.js` → `components/gov-chat-backend/services/agent-frame-writer.js` / `components/gov-chat-backend/services/agent-json-result.js` → `components/agent-service/`)
+- **OPEA ChatQnA:** Chat query orchestration (`components/gov-chat-backend/src/host/chat/query-service.js` → `components/gov-chat-backend/src/adapters/opea/llm-chat.js` → `components/gov-chat-backend/src/adapters/opea/worker.js` → `genie-ai-overlay/chatqna/`)
 - **Document Repository:** File upload proxy (`components/gov-chat-backend/src/host/admin/security-scan-service.js` → `components/document-repository/`)
 - **Translation Service:** Translation backend proxy (`components/gov-chat-backend/src/host/chat/translation-service.js` → `components/gov-chat-backend/src/adapters/cpu-translation/translation.js` / `components/gov-chat-backend/src/adapters/vllm/translation.js`)
 
@@ -621,7 +621,7 @@ flowchart TB
 1. **Frontend/Mobile:** Redirects to Keycloak (`/auth/*` via NGINX)
 2. **Keycloak:** OIDC authentication, issues JWT token
 3. **Frontend/Mobile:** Stores token, sends via `Authorization: Bearer` header
-4. **Backend:** Validates token via `components/shared/lib/keycloak-auth-service.js` (OIDC discovery + JWKS, `jose.jwtVerify`)
+4. **Backend:** Validates token via `components/shared/lib/keycloak-auth-service.js` (Keycloak introspection endpoint)
 5. **OPEA ChatQnA:** Validates token via `keycloak_token_validator.py`
 6. **Session Management:** Backend stores session data in ArangoDB collections (`sessions`, `userSessions`, `sessionQueries`) via `components/gov-chat-backend/src/host/identity/session-service.js` — Redis is NOT used for sessions
 

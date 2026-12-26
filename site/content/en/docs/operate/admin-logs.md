@@ -132,9 +132,8 @@ curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
 The backend's `components/shared/lib/melt/victorialogs-client.js` is the read-side client
 for the Logs tab. It speaks VL's `/select/logsql/query` and
 `/select/logsql/hits` endpoints. Ingestion goes through the Docker fluentd
-driver to the OTel Collector (the backend logger writes to the console only — stdout, with
-`error` records on stderr — see `components/shared/lib/logger.js:51-58`, `stderrLevels` at `:56`),
-not via a direct jsonline POST.
+driver to the OTel Collector (the backend logger writes to stdout only — see
+`components/shared/lib/logger.js:48-55`), not via a direct jsonline POST.
 
 - **VL base URL** — `VICTORIALOGS_URL` (Ansible default `http://victorialogs:9428`).
 - **VL image** — `victoriametrics/victoria-logs:v1.50.0` (`docker-compose.yaml:1834`).

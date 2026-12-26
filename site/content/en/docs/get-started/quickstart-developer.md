@@ -202,7 +202,7 @@ A typical backend edit is a route handler:
 
 ```js
 // components/gov-chat-backend/src/host/http/routers/<name>-routes.js
-router.get('/<your-endpoint>', (req, res) => {
+router.get('/api/<your-endpoint>', (req, res) => {
   res.json({ /* your change */ });
 });
 ```
@@ -352,11 +352,9 @@ leave your route returning 404 even after a rebuild.
 
 ### B.1 — Create the route file
 
-Routes live in `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`.
-New route modules export a factory that takes the injected service and returns an
-`express.Router()` (existing exceptions are special-cased in
-`components/gov-chat-backend/src/host/main.js:638-642`: `admin-routes.js` takes
-two services and `auth-routes.js` exports a plain router):
+Routes live in `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`
+and each exports a factory that takes the injected service and returns an
+`express.Router()`:
 
 ```js
 // components/gov-chat-backend/src/host/http/routers/dev-routes.js
@@ -423,13 +421,6 @@ Re-run Steps 6–9:
 ```bash
 docker compose build backend && docker compose up -d backend
 curl -sk https://localhost/api/dev/whoami | jq .
-```
-
-If you added a test for the route (`__tests__/routes/dev-routes.test.js`),
-run it from the component directory:
-
-```bash
-cd components/gov-chat-backend && npx jest --testPathPatterns=dev-routes
 ```
 
 If you get 404, the most likely cause is a missing `routeModules` or

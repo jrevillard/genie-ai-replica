@@ -105,14 +105,16 @@
         <div class="context-items" data-testid="context-items">
           <DsPill v-for="(item, index) in selectedContextItems" :key="index">
             <span>{{ item.service }}</span>
-            <DsButton
-              variant="ghost"
-              :small="true"
-              :aria-label="translate('chatbot.removeItem')"
-              @click="removeContextItem(index)"
-            >
-              ✕
-            </DsButton>
+            <template #suffix>
+              <DsButton
+                variant="ghost"
+                :small="true"
+                :aria-label="translate('chatbot.removeItem')"
+                @click="removeContextItem(index)"
+              >
+                ✕
+              </DsButton>
+            </template>
           </DsPill>
         </div>
       </div>

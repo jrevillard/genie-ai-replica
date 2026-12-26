@@ -1,6 +1,9 @@
 <template>
   <span class="ds-pill" :class="`ds-pill--${variant}`" :data-state="variant">
     <span class="ds-pill__label"><slot /></span>
+    <!-- trailing controls (icons, remove buttons) stay beside the label:
+         inside it they would be clipped when the label ellipsizes. -->
+    <span v-if="$slots.suffix" class="ds-pill__suffix"><slot name="suffix" /></span>
   </span>
 </template>
 
@@ -47,6 +50,16 @@ export default {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Trailing controls (icons, remove buttons) sit beside the ellipsizing
+   label, never inside it: they keep the pill's flex gap and centering and
+   stay visible when the label truncates. */
+.ds-pill__suffix {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-shrink: 0;
 }
 
 .ds-pill--accent {

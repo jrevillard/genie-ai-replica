@@ -18,6 +18,7 @@ const { installFrameStub, runFrames, restoreFrameStub } = require('../helpers/ra
 // FOR this definition, so findAllComponents(DsButton) locates the stub
 // instances and their props without un-stubbing anything.
 const DsButton = require('../../components/ds/Button.vue').default;
+const DsPill = require('../../components/ds/Pill.vue').default;
 
 // ---------------------------------------------------------------------------
 // Service mocks (closure-based refs for per-test control)
@@ -1644,6 +1645,25 @@ describe('ChatBotComponent', () => {
       const secondLength = vm.selectedContextItems.length;
 
       expect(firstLength).toBe(secondLength);
+    });
+
+    it('the context chip keeps the remove button in the DsPill suffix, outside the ellipsizing label', async () => {
+      // #3196 — the label clips when the pill is capped; a remove button inside
+      // it would be hidden for a long service name.
+      const wrapper = createChatBotWrapper({}, { extraStubs: { DsPill } });
+      wrapper.vm.selectQuickHelpOption({
+        service: 'A very long service name that would definitely overflow a narrow sidebar',
+        visibleText: 'ask',
+        hiddenPrompt: 'prompt',
+        category: 'general',
+        id: 'suffix-slot-test'
+      });
+      await wrapper.vm.$nextTick();
+      const pill = wrapper.find('.context-items .ds-pill');
+      expect(pill.exists()).toBe(true);
+      expect(pill.find('.ds-pill__label').text()).toContain('A very long service name');
+      expect(pill.find('.ds-pill__suffix button').exists()).toBe(true);
+      expect(pill.find('.ds-pill__label button').exists()).toBe(false);
     });
 
     it('handles missing or invalid quick help option gracefully', () => {

@@ -789,6 +789,12 @@ describe('OkfRepoEditorShell — lifecycle strip', () => {
     expect(wrapper.text()).toContain('READ ONLY');
     expect(wrapper.text()).toContain('OKF_kenya-government-services_v2');
     expect(wrapper.findComponent(OkfRepoEditor).props('readOnly')).toBe(true);
+    // #3196 — the Serving pill's info icon rides the suffix slot, beside the
+    // ellipsizing label, never inside it (where it would be clipped).
+    const servingPill = wrapper.findAll('.ds-pill').find((p) => p.find('.ds-pill__label').text() === 'Serving');
+    expect(servingPill).toBeTruthy();
+    expect(servingPill.find('.ds-pill__suffix .ds-infotip').exists()).toBe(true);
+    expect(servingPill.find('.ds-pill__label .ds-infotip').exists()).toBe(false);
   });
 
   it('non-serving repo: no READ ONLY pill, editor is writable', async () => {

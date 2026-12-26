@@ -41,6 +41,7 @@ const {
   styleBlock: styleBlockOf,
   templateOf: templateOfSource,
   rule,
+  allRules,
   declarations
 } = require('../../helpers/cssSource');
 
@@ -96,6 +97,12 @@ describe('DsPill owns the chip containment (#3196)', () => {
     expectDecl(body, 'white-space', 'nowrap');
   });
 
+  it('.ds-pill__suffix stays unshrunk beside the ellipsizing label', () => {
+    const body = rule(style, '.ds-pill__suffix');
+    expectDecl(body, 'display', 'inline-flex');
+    expectDecl(body, 'flex-shrink', '0');
+  });
+
   it('the retired utility classes are gone from the theme and every component', () => {
     // Every consumer relies on the built-in containment now: a surface still
     // hand-rolling the mechanism (or the theme still shipping it) means two
@@ -120,9 +127,9 @@ describe('DsPill owns the chip containment (#3196)', () => {
 
 // name, row selector, template file — the chip's cap and the label's
 // truncation are DsPill's own now, asserted once above.
-// FILE_PILL_CENSUS pins the EXACT per-file <DsPill count: every pill is
-// capped, so a surface that swaps a chip for a bare element must fail even
-// when a sibling surface in the same file still renders one.
+// FILE_PILL_CENSUS is a file-level tripwire, not a per-surface assertion:
+// every DsPill is capped, so a file that swaps its chips for bare elements
+// drops its count. The per-surface contract is the row wrap below.
 const FILE_PILL_CENSUS = {
   access: 3,
   autocorrect: 1,
@@ -191,7 +198,22 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
     expectDecl(rule(style, s.row), 'flex-wrap', 'wrap');
   });
 
-  it('the template renders its chips through DsPill, which owns the cap', () => {
+  it('the row wrap is declared by exactly one rule and no other rule overrides it', () => {
+    // rule() returns the FIRST matching rule; a later duplicate on the same
+    // selector (a media query, a second declaration) would win in the browser
+    // while the first-match check above stayed green. Resolve every rule on
+    // the row: the pinned declarations are each declared exactly once.
+    const rowRules = allRules(style).filter((r) =>
+      r.selector.split(',').some((sel) => sel.trim().split(':')[0].trim() === s.row)
+    );
+    expect(rowRules.filter((r) => declarations(r.body, 'display').length > 0).length).toBe(1);
+    expect(rowRules.filter((r) => declarations(r.body, 'flex-wrap').length > 0).length).toBe(1);
+    expect(rowRules.flatMap((r) => declarations(r.body, 'flex-wrap'))).toEqual(['wrap']);
+  });
+
+  it('the file renders its chips through DsPill, which owns the cap', () => {
+    // file-level census (see FILE_PILL_CENSUS): a surface file that swaps its
+    // chips for bare elements drops its count.
     const count = (template.match(/<DsPill\b/g) || []).length;
     expect(count).toBe(FILE_PILL_CENSUS[s.file]);
   });

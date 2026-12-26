@@ -51,13 +51,27 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.element.children[0]).toBe(label.element);
   });
 
-  it('keeps markup slots inside the label (icons, remove buttons)', () => {
+  it('renders the suffix slot beside the label, never inside it', () => {
+    // #3196 — trailing controls (icons, remove buttons) stay visible when the
+    // capped label ellipsizes, so they sit outside the clipping label as a
+    // sibling flex item of the pill root.
     const wrapper = mount(DsPill, {
-      slots: { default: '<span class="chip-text">svc</span><button class="chip-remove">x</button>' }
+      slots: {
+        default: '<span class="chip-text">a very long service name</span>',
+        suffix: '<button class="chip-remove">x</button>'
+      }
     });
-    const label = wrapper.find('.ds-pill__label');
-    expect(label.find('.chip-text').text()).toBe('svc');
-    expect(label.find('.chip-remove').exists()).toBe(true);
+    expect(wrapper.find('.ds-pill__label .chip-text').text()).toBe('a very long service name');
+    expect(wrapper.find('.ds-pill__label .chip-remove').exists()).toBe(false);
+    expect(wrapper.find('.ds-pill__suffix .chip-remove').exists()).toBe(true);
+    // label and suffix are the pill root's children, so its flex gap and
+    // align-items: center apply between them
+    expect(Array.from(wrapper.element.children).map((c) => c.className)).toEqual(['ds-pill__label', 'ds-pill__suffix']);
+  });
+
+  it('renders no suffix wrapper when no suffix slot is given', () => {
+    const wrapper = mount(DsPill, { slots: { default: 'Active' } });
+    expect(wrapper.find('.ds-pill__suffix').exists()).toBe(false);
   });
 
   it('falls attributes through to the pill root', () => {

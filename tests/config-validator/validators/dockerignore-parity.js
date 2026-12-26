@@ -22,8 +22,8 @@
 //
 // Each positive rule yields two distinct concrete probes (so a .dockerignore
 // rule that matches only one sampled substitution still fails), and every
-// probe is placed at the rule's base AND one directory deeper (so a
-// slashless git pattern cannot pass by ignoring only one depth). A context
+// probe is placed at the rule's base and two nested depths (so a slashless
+// git pattern cannot pass by ignoring only one or two levels). A context
 // without an effective .dockerignore is always a gap.
 
 const fs = require('fs');
@@ -135,23 +135,31 @@ function dockerPatternMatches(compiled, filePath) {
 }
 
 // Parse a .dockerignore file into ordered rules, mirroring
-// moby/patternmatcher/ignorefile.ReadAll + PatternMatcher.New: trim the line,
-// drop comments, strip the `!` prefix (trimming the remainder), clean the
-// pattern, then drop ONE leading slash (Docker treats `/foo/bar` as
-// `foo/bar`). A file's first-line UTF-8 BOM is stripped like ReadAll does.
+// moby/patternmatcher/ignorefile.ReadAll + PatternMatcher.New: strip a
+// first-line UTF-8 BOM, drop comments (checked on the raw line, before
+// trimming), trim the line, strip the `!` prefix (trimming the remainder),
+// clean the pattern, drop ONE leading slash, then trim again like
+// PatternMatcher.New does. Docker treats `/foo/bar` as `foo/bar`.
 function parseDockerignore(content) {
   const rules = [];
   const lines = content.split('\n');
   for (let index = 0; index < lines.length; index += 1) {
-    let p = lines[index].replace(/^\uFEFF/, '').trim();
-    if (!p || p.startsWith('#')) continue;
+    let line = lines[index].replace(/\r$/, '');
+    if (index === 0) line = line.replace(/^\uFEFF/, '');
+    if (line.startsWith('#')) continue;
+    let p = line.trim();
+    if (!p) continue;
     let negated = false;
     if (p.startsWith('!')) {
       negated = true;
       p = p.slice(1).trim();
     }
+    if (negated && !p) {
+      throw new Error('illegal exclusion pattern: "!"');
+    }
     let cleaned = cleanPath(p);
     if (cleaned.length > 1 && cleaned.startsWith('/')) cleaned = cleaned.slice(1);
+    cleaned = cleaned.trim();
     rules.push({
       negated,
       pattern: cleaned,
@@ -201,6 +209,7 @@ const stripInlineComment = (value) =>
 function parseGitlabCiBuildContexts(content) {
   const jobs = [];
   let current = null;
+  let jobIndent = null;
   let variablesIndent = null;
 
   const flush = () => {
@@ -223,16 +232,23 @@ function parseGitlabCiBuildContexts(content) {
       flush();
       const jobMatch = trimmed.match(/^([\w:.-]+):\s*(?:&[\w-]+)?\s*(?:#.*)?$/);
       current = jobMatch ? { name: jobMatch[1], variables: {} } : null;
+      jobIndent = null;
       variablesIndent = null;
       continue;
     }
 
     if (!current) continue;
+    if (jobIndent === null) jobIndent = indent;
 
-    if (variablesIndent === null || indent <= variablesIndent) {
-      // A `variables:` block may start here (including the job-level one
-      // right after a nested block at a deeper indent).
-      variablesIndent = /^variables:\s*(?:#.*)?$/.test(trimmed) ? indent : null;
+    // Only the job's direct child `variables:` block counts; a nested
+    // mapping's own `variables:` key is not the job's variable set.
+    if (indent === jobIndent && /^variables:\s*(?:#.*)?$/.test(trimmed)) {
+      variablesIndent = indent;
+      continue;
+    }
+    if (variablesIndent === null) continue;
+    if (indent <= variablesIndent) {
+      variablesIndent = null;
       continue;
     }
 
@@ -315,20 +331,77 @@ function effectiveDockerignore(context, dockerfile) {
 
 // --- gitignore probes -----------------------------------------------------
 
+function classContains(body, ch) {
+  let i = 0;
+  while (i < body.length) {
+    if (i + 2 < body.length && body[i + 1] === '-') {
+      if (ch >= body[i] && ch <= body[i + 2]) return true;
+      i += 3;
+    } else {
+      if (ch === body[i]) return true;
+      i += 1;
+    }
+  }
+  return false;
+}
+
+function sampleClass(chars, variant) {
+  const negated = chars.startsWith('!') || chars.startsWith('^');
+  const body = negated ? chars.slice(1) : chars;
+  if (negated) {
+    const allowed = ['a', 'b', 'c', 'x', 'y', 'z', '0', '1', '9', '_', '-'].filter((ch) => !classContains(body, ch));
+    if (!allowed.length) return 'x';
+    return allowed[Math.min(variant, allowed.length - 1)];
+  }
+  if (!body) return 'x';
+  return variant === 0 ? body[0] : body[body.length - 1];
+}
+
 // Two distinct concrete names for a pattern: variant 0 substitutes `x` for
-// `*`/`?` and the first character of a class, variant 1 substitutes `yy` and
-// the last character. If a .dockerignore pattern matches only variant 0, the
-// gate still sees variant 1 as uncovered.
+// `*`, `x` for `?` and the first character of a class; variant 1 substitutes
+// `yy` for `*`, `y` for `?` and the last character of a class (for a negated
+// class, a character outside it). Escaped characters stay literal. If a
+// .dockerignore pattern matches only variant 0, the gate still sees variant 1
+// as uncovered.
 function samplesFromPattern(pattern) {
-  const sample = (variant) =>
-    pattern
-      .replace(/\[([^\]]+)\]/g, (_m, chars) => {
-        const source = chars.startsWith('!') || chars.startsWith('^') ? chars.slice(1) : chars;
-        if (!source) return 'x';
-        return variant === 0 ? source[0] : source[source.length - 1];
-      })
-      .replace(/\?/g, () => (variant === 0 ? 'x' : 'yy'))
-      .replace(/\*/g, () => (variant === 0 ? 'x' : 'yy'));
+  const sample = (variant) => {
+    let out = '';
+    let i = 0;
+    while (i < pattern.length) {
+      const ch = pattern[i];
+      if (ch === '\\' && i + 1 < pattern.length) {
+        out += pattern[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '[') {
+        let end = i + 1;
+        let chars = '';
+        if (pattern[end] === '!' || pattern[end] === '^') {
+          chars += pattern[end];
+          end += 1;
+        }
+        if (pattern[end] === ']') {
+          chars += pattern[end];
+          end += 1;
+        }
+        while (end < pattern.length && pattern[end] !== ']') {
+          chars += pattern[end];
+          end += 1;
+        }
+        if (end < pattern.length && pattern[end] === ']') {
+          out += sampleClass(chars, variant);
+          i = end + 1;
+          continue;
+        }
+      }
+      if (ch === '?') out += variant === 0 ? 'x' : 'y';
+      else if (ch === '*') out += variant === 0 ? 'x' : 'yy';
+      else out += ch;
+      i += 1;
+    }
+    return out;
+  };
   const first = sample(0);
   const second = sample(1);
   return first === second ? [first] : [first, second];
@@ -342,7 +415,7 @@ function probesForGitignore(base, content) {
   for (const raw of content.split('\n')) {
     let line = raw.trim();
     if (!line || line.startsWith('#') || line.startsWith('!')) continue;
-    if (line.startsWith('\\')) line = line.slice(1);
+    if (/^\\[#!]/.test(line)) line = line.slice(1);
     const isDir = line.endsWith('/');
     let pattern = line.replace(/\/+$/, '');
     pattern = pattern.replace(/^\/+/, '');
@@ -400,15 +473,17 @@ const relativeTo = (from, to) => {
 // Source-of-truth git decision for a batch of repo-relative paths: only
 // matches from a tracked .gitignore file count (a machine-local exclude or
 // global excludes file is not part of the repository contract). A negation
-// match (`!pattern`) means the path is NOT ignored.
-function gitIgnoredPaths(root, repoPaths) {
+// match (`!pattern`) means the path is NOT ignored. `-z` keeps paths
+// NUL-delimited (no C-quoting), records are
+// source\0line\0pattern\0path\0.
+function gitIgnoredPaths(root, repoPaths, trackedGitignores = new Set()) {
   const unique = [...new Set(repoPaths)].sort();
   const ignored = new Map();
   if (!unique.length) return ignored;
 
-  const result = spawnSync('git', ['check-ignore', '--no-index', '-v', '--stdin'], {
+  const result = spawnSync('git', ['check-ignore', '--no-index', '-v', '-z', '--stdin'], {
     cwd: root,
-    input: `${unique.join('\n')}\n`,
+    input: `${unique.join('\0')}\0`,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024
   });
@@ -417,12 +492,12 @@ function gitIgnoredPaths(root, repoPaths) {
     throw new Error(`git check-ignore failed (status ${result.status}): ${result.stderr}`);
   }
 
-  for (const line of result.stdout.split('\n')) {
-    if (!line) continue;
-    const match = line.match(/^(.*?):(\d+):(.*)\t(.*)$/);
-    if (!match) continue;
-    const [, source, , pattern, filePath] = match;
-    if (!/(^|\/)\.gitignore$/.test(source)) continue;
+  const fields = result.stdout.split('\0');
+  for (let i = 0; i + 3 < fields.length; i += 4) {
+    const source = fields[i];
+    const pattern = fields[i + 2];
+    const filePath = fields[i + 3];
+    if (!trackedGitignores.has(source)) continue;
     if (pattern.startsWith('!')) continue;
     ignored.set(filePath, { source, pattern });
   }
@@ -438,12 +513,18 @@ function candidatesForContext(context, gitignores) {
   const contextRoot = cleanPath(context) === '.' ? '' : cleanPath(context);
   const candidates = new Map();
 
-  const add = (repoPath) => {
+  const add = (repoPath, probe) => {
     if (!isAncestor(contextRoot, repoPath)) return;
-    candidates.set(repoPath, {
-      repoPath,
-      dockerPath: relativeTo(contextRoot, repoPath)
-    });
+    const existing = candidates.get(repoPath);
+    if (existing) {
+      existing.probes.push(probe);
+    } else {
+      candidates.set(repoPath, {
+        repoPath,
+        dockerPath: relativeTo(contextRoot, repoPath),
+        probes: [probe]
+      });
+    }
   };
 
   for (const { base, probes } of gitignores) {
@@ -454,12 +535,14 @@ function candidatesForContext(context, gitignores) {
         else if (isAncestor(contextRoot, base)) probeRoot = base;
         if (probeRoot === null) continue;
         const probeName = probe.isDir ? `${probe.name}/probe` : probe.name;
-        add(joinRepo(probeRoot, probeName));
-        add(joinRepo(probeRoot, `nested/${probeName}`));
+        for (const prefix of ['', 'nested/', 'deep/nested/']) {
+          add(joinRepo(probeRoot, `${prefix}${probeName}`), probe);
+        }
       } else {
         const probePath = probe.isDir ? `${probe.path}/probe` : probe.path;
-        add(joinRepo(base, probePath));
-        add(joinRepo(base, `nested/${probePath}`));
+        for (const prefix of ['', 'nested/', 'deep/nested/']) {
+          add(joinRepo(base, `${prefix}${probePath}`), probe);
+        }
       }
     }
   }
@@ -498,21 +581,33 @@ function findParityGaps(root) {
     });
   const probes = gitignores.flatMap((entry) => entry.probes);
 
+  const trackedGitignores = new Set(trackedFiles.filter((file) => path.posix.basename(file) === '.gitignore'));
+
   const perJob = jobs.map((job) => {
     const context = cleanPath(job.context) === '.' ? '' : cleanPath(job.context);
     const candidates = candidatesForContext(context, gitignores);
     // A tracked-but-gitignored file (force-added, or ignored after the fact) is
     // also in the context: real paths catch whatever a probe did not sample.
+    const known = new Set(candidates.map((c) => c.repoPath));
     for (const file of trackedFiles) {
-      if (isAncestor(context, file) && !candidates.some((c) => c.repoPath === file)) {
-        candidates.push({ repoPath: file, dockerPath: relativeTo(context, file) });
+      if (isAncestor(context, file) && !known.has(file)) {
+        candidates.push({ repoPath: file, dockerPath: relativeTo(context, file), probes: [] });
       }
     }
     return { job, context, candidates };
   });
 
   const allRepoPaths = perJob.flatMap((entry) => entry.candidates.map((c) => c.repoPath));
-  const ignored = gitIgnoredPaths(root, allRepoPaths);
+  const ignored = gitIgnoredPaths(root, allRepoPaths, trackedGitignores);
+  const coveredProbes = new Set();
+  for (const { candidates } of perJob) {
+    for (const candidate of candidates) {
+      if (ignored.has(candidate.repoPath)) {
+        for (const probe of candidate.probes) coveredProbes.add(probe);
+      }
+    }
+  }
+  const uncoveredProbes = probes.filter((probe) => !coveredProbes.has(probe));
 
   const dockerignoreCache = new Map();
   const gaps = [];
@@ -563,7 +658,7 @@ function findParityGaps(root) {
     }
   }
 
-  return { jobs, gaps, candidatesChecked, probes };
+  return { jobs, gaps, candidatesChecked, probes, uncoveredProbes };
 }
 
 module.exports = {

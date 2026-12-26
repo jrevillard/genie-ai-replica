@@ -66,7 +66,7 @@ checker cannot model (`permalinks`, `uglyURLs`, a non-default anchor style,
 more than one language), and on a source path in prose that does not exist in
 the repository tree (`components/gov-chat-backend/...`,
 `components/shared/lib/...`, backend-relative `src/{host,domain,adapters,ports}/...`)
-or on a line pin past the end of the file. `--repo-root <dir>` overrides the
+or on an invalid line pin (`0`, a reversed range, or a line past the end of the file). `--repo-root <dir>` overrides the
 repository root the source-path check resolves against (used by the tests).
 
 ```bash

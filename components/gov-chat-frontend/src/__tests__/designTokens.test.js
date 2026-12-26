@@ -22,6 +22,8 @@
 const fs = require('fs');
 const path = require('path');
 
+const { styleBlocks } = require('./helpers/cssSource');
+
 const SRC = path.resolve(__dirname, '..');
 // The global token definitions moved to the runtime-config location (main's
 // theme rework, 2026-10): public/config/theme-variables.css is the file the
@@ -56,11 +58,6 @@ const SOURCES = new Map();
 function sourceOf(file) {
   if (!SOURCES.has(file)) SOURCES.set(file, fs.readFileSync(file, 'utf8'));
   return SOURCES.get(file);
-}
-
-/** The <style> blocks of one component source. */
-function styleBlocks(src) {
-  return Array.from(src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]);
 }
 
 // --- DS conformance (#2977) ------------------------------------------------

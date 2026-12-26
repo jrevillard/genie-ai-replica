@@ -1,6 +1,6 @@
 <template>
   <span class="ds-pill" :class="`ds-pill--${variant}`" :data-state="variant">
-    <slot />
+    <span class="ds-pill__label"><slot /></span>
   </span>
 </template>
 
@@ -32,6 +32,21 @@ export default {
   gap: var(--space-xs);
   white-space: nowrap;
   line-height: 1.4;
+  /* #3196 — the chip owns its containment. A nowrap inline-flex root with
+     no cap is pushed past its container in any flex row that cannot wrap;
+     the overflow is the load-bearing half (it zeroes the chip's automatic
+     minimum size, so the nowrap label can shrink), the max-width is the
+     hard limit on top. */
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* The ellipsis needs its own element inside the capped chip. */
+.ds-pill__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ds-pill--accent {

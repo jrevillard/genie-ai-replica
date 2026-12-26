@@ -196,7 +196,7 @@
     <section v-if="resolutions.length > 0" class="okf-pii__resolved">
       <header class="okf-pii__resolved-head">
         {{ translate('okf.pii.resolved.title', 'Processed in this file') }}
-        <DsPill variant="success" class="ds-pill-contain">{{ resolutions.length }}</DsPill>
+        <DsPill variant="success">{{ resolutions.length }}</DsPill>
       </header>
       <ol class="okf-pii__list">
         <li v-for="(r, i) in resolutions" :key="'r' + i" class="okf-pii__item okf-pii__item--resolved">

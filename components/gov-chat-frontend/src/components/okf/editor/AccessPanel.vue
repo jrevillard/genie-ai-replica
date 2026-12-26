@@ -26,12 +26,12 @@
   <section class="okf-access" :aria-label="translate('okf.editor.access.label', 'Repository access')">
     <header class="okf-access__head">
       <h4>{{ translate('okf.editor.access.title', 'Access Control') }}</h4>
-      <DsPill :variant="model.restricted ? 'danger' : 'success'" class="ds-pill-contain">
-        <span class="ds-pill-truncate">{{
+      <DsPill :variant="model.restricted ? 'danger' : 'success'">
+        {{
           model.restricted
             ? translate('okf.editor.access.restricted', 'Restricted')
             : translate('okf.editor.access.openForAll', 'Open for all users')
-        }}</span>
+        }}
       </DsPill>
     </header>
 
@@ -221,10 +221,8 @@
               <span class="okf-access__picker-username">{{ u.username }}</span>
               <span class="okf-access__picker-name">{{ u.name || '' }}</span>
               <span class="okf-access__picker-email">{{ u.email || '' }}</span>
-              <DsPill v-if="u.has_access" variant="success" class="ds-pill-contain">
-                <span class="ds-pill-truncate">
-                  {{ translate('okf.editor.access.pickerHasAccess', 'has access') }}
-                </span>
+              <DsPill v-if="u.has_access" variant="success">
+                {{ translate('okf.editor.access.pickerHasAccess', 'has access') }}
               </DsPill>
               <!-- David (2026-10-17): "cannot remove grants once users have
                    access" — the picker is where the steward GRANTED, so it

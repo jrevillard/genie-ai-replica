@@ -188,7 +188,7 @@ export default {
         // suite keys the trend row's test handle on it (E2E-TESTING.md) —
         // a handle must not be built from the locale's display text.
         periodKey: item.label,
-        label: translatePeriodLabel(item.label, this.$i18n)
+        label: translatePeriodLabel(item.label, this.$t)
       }));
     },
     // Compute change percentage for indicator

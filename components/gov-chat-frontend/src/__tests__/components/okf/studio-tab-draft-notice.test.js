@@ -15,7 +15,7 @@
  */
 
 const { buildStore, mountTab } = require('../../helpers/studioTab');
-const { realI18nMessagesMock } = require('../../helpers/realI18n');
+const { realI18nMocks } = require('../../helpers/realI18n');
 const en = require('@/i18n/locales/en.js').default;
 
 beforeEach(() => {
@@ -24,7 +24,7 @@ beforeEach(() => {
 
 it('a healthy session renders NO degraded-draft notice', async () => {
   const { store } = buildStore();
-  const wrapper = mountTab(store, { i18n: realI18nMessagesMock() });
+  const wrapper = mountTab(store, { mocks: realI18nMocks() });
   await wrapper.vm.$nextTick();
   expect(wrapper.find('.okf-studio-tab__draft-notice').exists()).toBe(false);
   wrapper.unmount();
@@ -32,7 +32,7 @@ it('a healthy session renders NO degraded-draft notice', async () => {
 
 it('#1056: the NOT_READY latch surfaces the degraded-draft notice on the tab', async () => {
   const { store } = buildStore();
-  const wrapper = mountTab(store, { i18n: realI18nMessagesMock() });
+  const wrapper = mountTab(store, { mocks: realI18nMocks() });
   await wrapper.vm.$nextTick();
   store.commit('okf/setDraftsUnavailable');
   await wrapper.vm.$nextTick();
@@ -62,7 +62,7 @@ it('#1056: the inline fallback and the shipped copy say the same thing', async (
   // They drifted once already — the new copy landed under the WRONG key and
   // the shipped sentence never changed.
   const { store } = buildStore();
-  const withI18n = mountTab(store, { i18n: realI18nMessagesMock() });
+  const withI18n = mountTab(store, { mocks: realI18nMocks() });
   await withI18n.vm.$nextTick();
   store.commit('okf/setDraftsUnavailable');
   await withI18n.vm.$nextTick();

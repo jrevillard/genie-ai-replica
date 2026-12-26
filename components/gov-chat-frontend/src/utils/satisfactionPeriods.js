@@ -15,14 +15,14 @@ const LABEL_PATH_PREFIX = 'analytics.timePeriods.';
  * Translate a satisfaction period key into its display text. A value that is
  * not a period key is returned unchanged.
  * @param {String} key - Period key (e.g. 'week2') or a plain label
- * @param {Object} i18n - vue-i18n instance
+ * @param {Function} translate - translation function (e.g. the injected $t)
  * @returns {String} The translated label
  */
-export function periodLabel(key, i18n) {
-  if (!i18n || typeof i18n.t !== 'function') {
+export function periodLabel(key, translate) {
+  if (typeof translate !== 'function') {
     return key;
   }
   const path = `${LABEL_PATH_PREFIX}${key}`;
-  const translation = i18n.t(path);
+  const translation = translate(path);
   return translation === path ? key : translation;
 }

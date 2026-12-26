@@ -373,17 +373,12 @@ describe('QueryInspectorList', () => {
     // named-params dict reaches t() as its third argument. Round 22: the
     // list no longer DELEGATES to $parent (that chain broke whenever a
     // wrapper sat between it and AdminDashboard — the English-fallback
-    // leak) — it uses translateMixin, whose translate calls this.$i18n.t
+    // leak) — it uses translateMixin, whose translate reads the injected $tm
     // exactly like AdminDashboard's. So the honest wiring test installs the
     // real i18n plugin and asserts the INTERPOLATED sentence.
-    const { createI18n } = require('vue-i18n');
-    const i18n = createI18n({
-      legacy: true,
-      locale: 'en',
-      fallbackLocale: 'en',
-      messages: {
-        en: { admin: { queryInspector: { pageInfo: 'Page {current} of {total} ({count} total)' } } }
-      }
+    const { createAppI18n } = require('../../i18n/instance');
+    const i18n = createAppI18n({
+      en: { admin: { queryInspector: { pageInfo: 'Page {current} of {total} ({count} total)' } } }
     });
     const Parent = {
       components: { QueryInspectorList },

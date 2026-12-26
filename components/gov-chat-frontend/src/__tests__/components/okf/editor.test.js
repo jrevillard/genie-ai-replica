@@ -7,6 +7,7 @@
 
 const { mount, flushPromises } = require('@vue/test-utils');
 const { gateStoreDispatch } = require('../../helpers/gatedStore');
+const { rawTm } = require('../../helpers/realI18n');
 
 // The split done-toast goes through the event bus — mocked so the wiring
 // pin can assert the SUBSTITUTED string (no literal placeholders).
@@ -410,7 +411,7 @@ describe('OkfDedupPanel (#2232 — detect, preview, prune before publish)', () =
       global: {
         mocks: {
           $store: store,
-          $i18n: { locale: 'en', messages: { en: { okf: { labErrors: { dedupFailed: 'The scan failed.' } } } } }
+          $tm: rawTm({ okf: { labErrors: { dedupFailed: 'The scan failed.' } } })
         },
         stubs: { teleport: true }
       },

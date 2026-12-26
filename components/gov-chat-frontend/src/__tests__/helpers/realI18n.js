@@ -9,55 +9,72 @@
  * (locale, legacy flag, delegation shape), and a drift silently stopped
  * mirroring the real path — the exact failure these pins exist to catch.
  * A FRESH instance per call keeps suites isolated.
+ *
+ * The app runs in Composition API mode (legacy: false, globalInjection:
+ * true): components translate through the injected `$t` / `$tm` global
+ * properties, and `$i18n` carries only the reactive locale fields.
  */
 
-const { createI18n } = require('vue-i18n');
+const { createAppI18n } = require('../../i18n/instance');
 
-/** A real legacy-mode vue-i18n instance over the shipped en.js catalogue. */
+/** A real Composition API mode vue-i18n instance over the shipped en.js catalogue. */
 function createRealEnI18n() {
   const en = require('../../i18n/locales/en.js').default;
-  return createI18n({
-    legacy: true,
-    locale: 'en',
-    fallbackLocale: 'en',
-    messages: { en }
-  });
+  return createAppI18n({ en });
 }
 
 /**
- * The `$i18n` component mock whose t() delegates to the real instance —
- * the shape the suites mount with (createAdminDashboardWrapper({}, {
- * $i18n: realI18nMock() })). Pass an instance only to share one build.
+ * The `$i18n` component mock mirroring the injected Composition shape:
+ * locale / fallbackLocale / availableLocales are live views over the real
+ * instance. Pass an instance only to share one build.
  */
 function realI18nMock(i18n) {
   const instance = i18n || createRealEnI18n();
   return {
-    locale: 'en',
-    t: (...args) => instance.global.t(...args)
+    get locale() {
+      return instance.global.locale.value;
+    },
+    set locale(value) {
+      instance.global.locale.value = value;
+    },
+    get fallbackLocale() {
+      return instance.global.fallbackLocale.value;
+    },
+    get availableLocales() {
+      return instance.global.availableLocales;
+    }
   };
 }
 
 /**
- * The shipped en catalogue, raw — what translateMixin walks
- * (`messages[locale][key]`). A `$i18n` mock WITHOUT `messages` makes every
- * translate() call fall back to the component's inline default, so a suite
- * that wants to assert the SHIPPED copy needs this shape.
+ * The injected `$t` and `$tm` global property mocks backed by the real
+ * Composition instance.
  */
-function enMessages() {
-  return { en: require('../../i18n/locales/en.js').default };
-}
-
-/**
- * A `$i18n` mock carrying the raw catalogue next to the delegating t() —
- * for components that resolve strings through translateMixin.
- */
-function realI18nMessagesMock(i18n) {
+function realI18nGlobals(i18n) {
   const instance = i18n || createRealEnI18n();
   return {
-    locale: 'en',
-    t: (...args) => instance.global.t(...args),
-    messages: enMessages()
+    $t: (...args) => instance.global.t(...args),
+    $tm: (key) => instance.global.tm(key)
   };
 }
 
-module.exports = { createRealEnI18n, realI18nMock, enMessages, realI18nMessagesMock };
+/**
+ * Ready-to-spread VTU `mocks` for the real Composition path: `$i18n`
+ * (locale fields only) plus the `$t` / `$tm` global properties, all backed
+ * by one real instance over the shipped en catalogue.
+ */
+function realI18nMocks(i18n) {
+  const instance = i18n || createRealEnI18n();
+  return { $i18n: realI18nMock(instance), ...realI18nGlobals(instance) };
+}
+
+/**
+ * A `$tm` global-property mock backed by a real Composition instance over the
+ * given message tree — the shape translateMixin reads.
+ */
+function rawTm(messages) {
+  const instance = createAppI18n({ en: messages });
+  return (key) => instance.global.tm(key);
+}
+
+module.exports = { createRealEnI18n, realI18nMock, realI18nGlobals, realI18nMocks, rawTm };

@@ -3249,17 +3249,18 @@ let documentOpener;
 // #2594 — the browser's client-direct translation (the FAQ call shape).
 let okfTranslationService;
 let i18nInstance;
-/** The selected UI locale, read from the app's i18n instance (legacy mode —
- * a plain string). Tests and bare stores without i18n get 'en', which the
- * service's gate turns into a no-op. */
+/** The selected UI locale, read from the app's i18n instance (composition
+ * mode: i18n.global.locale is a writable ref). Tests and bare stores without
+ * i18n get 'en', which the service's gate turns into a no-op. */
 function browserLocale() {
   try {
     if (!i18nInstance) i18nInstance = require('../../i18n').default;
-    // vue-i18n 9: the createI18n() object carries NO top-level locale — the
-    // active locale lives on .global (the legacy composer; main.js reads and
-    // writes i18n.global.locale). Reading the root .locale yields undefined
-    // and the gate would close forever (the review-round 1 finding).
-    return (i18nInstance.global && i18nInstance.global.locale) || 'en';
+    // The createI18n() object carries NO top-level locale — the active locale
+    // lives on .global, and in Composition API mode it is a ref read through
+    // .value (main.js writes i18n.global.locale.value). Reading the root
+    // .locale yields undefined and the gate would close forever
+    // (the review-round 1 finding).
+    return i18nInstance?.global?.locale?.value || 'en';
   } catch {
     return 'en';
   }

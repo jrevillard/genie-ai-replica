@@ -20,6 +20,7 @@ import AdminDashboard from '@/components/AdminDashboard.vue';
 import ArtifactsView from '@/components/okf/ArtifactsView.vue';
 import enCatalogue from '@/i18n/locales/en';
 import frCatalogue from '@/i18n/locales/fr';
+import { createAppI18n } from '@/i18n/instance';
 
 jest.mock('@/services/documentFileService', () => ({
   __esModule: true,
@@ -37,29 +38,29 @@ const LABELS = {
   fr: { Pending: 'En attente', Ingesting: 'Ingestion en cours', Ingested: 'Ingéré' }
 };
 
-function deepGet(obj, path) {
-  return path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
-}
-
-/** An $i18n stand-in with vue-i18n's semantics: `t` returns the KEY when
- *  the catalogue has no message, so the callers' own fallback path runs. */
+/** A real Composition vue-i18n instance over the catalogue: `t` falls back to
+ *  the `en` locale and then returns the KEY when no message exists, so the
+ *  callers' own fallback path runs. Exposes the injected `$i18n` locale field
+ *  plus the `$t`/`$tm` methods. */
 function makeI18n(locale, catalogue) {
+  const instance = createAppI18n({ en: enCatalogue, [locale]: catalogue });
+  instance.global.locale.value = locale;
   return {
     locale,
-    messages: { en: enCatalogue, [locale]: catalogue },
-    t: (key) => {
-      const v = deepGet(catalogue, key);
-      return typeof v === 'string' ? v : key;
-    }
+    t: (...args) => instance.global.t(...args),
+    tm: (key) => instance.global.tm(key)
   };
 }
 
 function mountArtifacts(locale, catalogue) {
+  const i18n = makeI18n(locale, catalogue);
   return mount(ArtifactsView, {
     global: {
       plugins: [createStore({ modules: {} })],
       mocks: {
-        $i18n: makeI18n(locale, catalogue),
+        $i18n: i18n,
+        $t: i18n.t,
+        $tm: i18n.tm,
         $route: { query: {} },
         $router: { push: jest.fn().mockResolvedValue() }
       }
@@ -73,9 +74,10 @@ function dashboardCtx(locale, catalogue) {
   const i18n = makeI18n(locale, catalogue);
   return {
     $i18n: i18n,
+    $t: i18n.t,
     currentLocale: locale,
     translate: (key, fallback, named) =>
-      AdminDashboard.methods.translate.call({ $i18n: i18n, currentLocale: locale }, key, fallback, named)
+      AdminDashboard.methods.translate.call({ $i18n: i18n, $t: i18n.t, currentLocale: locale }, key, fallback, named)
   };
 }
 

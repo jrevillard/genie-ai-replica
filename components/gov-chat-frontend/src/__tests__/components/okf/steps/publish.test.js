@@ -17,7 +17,7 @@ const { mount } = require('@vue/test-utils');
 const Vuex = require('vuex');
 const OkfStepPublish = require('@/components/okf/steps/Publish.vue').default;
 const en = require('@/i18n/locales/en.js').default;
-const { realI18nMessagesMock } = require('../../../helpers/realI18n');
+const { realI18nMocks } = require('../../../helpers/realI18n');
 
 const mockFetchMetrics = jest.fn();
 const mockGetFrontmatter = jest.fn();
@@ -65,7 +65,7 @@ function mountPublish(repo, options = {}) {
   };
   // The REAL English locale tree: the assertions then cover the copy that
   // ships, not the inline translate() fallback.
-  if (options.i18n !== false) global.mocks = { $i18n: realI18nMessagesMock() };
+  if (options.i18n !== false) global.mocks = realI18nMocks();
   return mount(OkfStepPublish, { props: { draft: { repo_id: 'r1', name: 'R' }, expert: false }, global });
 }
 

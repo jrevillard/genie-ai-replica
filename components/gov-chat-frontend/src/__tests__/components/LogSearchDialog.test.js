@@ -39,9 +39,7 @@ function createLogSearchDialogWrapper() {
     attachTo: div,
     global: {
       mocks: {
-        $t: (key) => key,
-        $te: () => true,
-        $i18n: { locale: 'en' }
+        $t: (key) => key
       }
     },
     props: {}
@@ -938,9 +936,9 @@ describe('LogSearchDialog', () => {
   // Additional method coverage
   // -------------------------------------------------------------------------
   describe('translate() method', () => {
-    it('returns fallback when $i18n is not available', () => {
+    it('returns fallback when $t is not available', () => {
       const wrapper = createLogSearchDialogWrapper();
-      wrapper.vm.$i18n = null;
+      wrapper.vm.$t = null;
 
       const result = wrapper.vm.translate('key.path', 'Fallback Text');
 
@@ -949,7 +947,7 @@ describe('LogSearchDialog', () => {
 
     it('returns key when translation returns same key (missing translation)', () => {
       const wrapper = createLogSearchDialogWrapper();
-      wrapper.vm.$i18n = { t: jest.fn((key) => key) };
+      wrapper.vm.$t = jest.fn((key) => key);
 
       const result = wrapper.vm.translate('missing.key', 'Default');
 
@@ -958,31 +956,11 @@ describe('LogSearchDialog', () => {
 
     it('returns translation when available', () => {
       const wrapper = createLogSearchDialogWrapper();
-      wrapper.vm.$i18n = { t: jest.fn((_key) => 'Translated Text') };
+      wrapper.vm.$t = jest.fn((_key) => 'Translated Text');
 
       const result = wrapper.vm.translate('valid.key', 'Default');
 
       expect(result).toBe('Translated Text');
-    });
-  });
-
-  describe('getCurrentLanguage() method', () => {
-    it('returns locale from $i18n when available', () => {
-      const wrapper = createLogSearchDialogWrapper();
-      wrapper.vm.$i18n = { locale: 'fr' };
-
-      const result = wrapper.vm.getCurrentLanguage();
-
-      expect(result).toBe('fr');
-    });
-
-    it('returns "en" as default when no locale available', () => {
-      const wrapper = createLogSearchDialogWrapper();
-      wrapper.vm.$i18n = null;
-
-      const result = wrapper.vm.getCurrentLanguage();
-
-      expect(result).toBe('en');
     });
   });
 

@@ -105,12 +105,6 @@ export default {
     }
   },
   emits: ['close'],
-  data() {
-    return {
-      // Current locale for translations
-      currentLocale: this.getCurrentLanguage()
-    };
-  },
   computed: {
     title() {
       const operationTitles = {
@@ -128,10 +122,9 @@ export default {
   methods: {
     // Translation method - copied from AdminDashboard for consistency
     translate(key, fallback = '') {
-      if (!this.$i18n) return fallback;
+      if (typeof this.$t !== 'function') return fallback;
       try {
-        // Force the correct locale
-        const translation = this.$i18n.t(key, { locale: this.currentLocale });
+        const translation = this.$t(key);
         if (translation === key) {
           return fallback || key;
         }
@@ -140,27 +133,6 @@ export default {
         console.error('Translation error:', e);
         return fallback || key;
       }
-    },
-
-    // Get current language from i18n or localStorage - also copied from AdminDashboard
-    getCurrentLanguage() {
-      // First try to get from i18n instance
-      if (this.$i18n && this.$i18n.locale) {
-        return this.$i18n.locale;
-      }
-
-      // Fallback to localStorage
-      try {
-        const savedLocale = localStorage.getItem('userLocale');
-        if (savedLocale) {
-          return savedLocale;
-        }
-      } catch {
-        // Silently fall through to default
-      }
-
-      // Default to English if nothing else works
-      return 'en';
     }
   }
 };

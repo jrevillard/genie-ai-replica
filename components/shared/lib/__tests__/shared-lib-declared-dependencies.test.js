@@ -16,6 +16,7 @@
 // shared/lib's own `npm ci` does not install the SDK tree.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { createRequire, isBuiltin } = require('module');
 const acorn = require('acorn');
@@ -369,18 +370,44 @@ function extractModuleReferences(source, file = '<source>') {
       node.forEach(collectRequireAliases);
       return;
     }
-    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init) {
-      if (node.init.type === 'Identifier' && requireNames.has(node.init.name)) {
-        requireNames.add(node.id.name);
-      }
-      if (
-        node.init.type === 'MemberExpression' &&
-        node.init.object.type === 'Identifier' &&
-        node.init.object.name === 'module' &&
-        node.init.property.type === 'Identifier' &&
-        node.init.property.name === 'require'
-      ) {
-        requireNames.add(node.id.name);
+    if (node.type === 'VariableDeclarator' && node.init) {
+      if (node.id.type === 'Identifier') {
+        const init = node.init;
+        const isRequireInit =
+          (init.type === 'Identifier' && requireNames.has(init.name)) ||
+          (init.type === 'MemberExpression' &&
+            init.object.type === 'Identifier' &&
+            init.property.type === 'Identifier' &&
+            ((init.object.name === 'module' && init.property.name === 'require') ||
+              (requireNames.has(init.object.name) &&
+                (init.property.name === 'resolve' || init.property.name === 'bind')))) ||
+          (init.type === 'CallExpression' &&
+            init.callee.type === 'MemberExpression' &&
+            init.callee.object.type === 'Identifier' &&
+            requireNames.has(init.callee.object.name) &&
+            init.callee.property.type === 'Identifier' &&
+            init.callee.property.name === 'bind');
+        if (isRequireInit) requireNames.add(node.id.name);
+      } else if (node.id.type === 'ObjectPattern') {
+        const fromModule =
+          (node.init.type === 'Identifier' && node.init.name === 'module') ||
+          (node.init.type === 'CallExpression' &&
+            node.init.callee.type === 'Identifier' &&
+            requireNames.has(node.init.callee.name) &&
+            node.init.arguments[0]?.type === 'Literal' &&
+            node.init.arguments[0].value === 'module');
+        if (fromModule) {
+          for (const property of node.id.properties) {
+            if (
+              property.type === 'Property' &&
+              property.key.type === 'Identifier' &&
+              property.key.name === 'require' &&
+              property.value.type === 'Identifier'
+            ) {
+              requireNames.add(property.value.name);
+            }
+          }
+        }
       }
     }
     for (const [key, value] of Object.entries(node)) {
@@ -550,12 +577,18 @@ describe('components declare the OTel packages their runtime tracing code requir
     expect(dynamic).toEqual([4, 5, 6]);
   });
 
-  it('extractModuleReferences follows require aliases and module.require', () => {
+  it('extractModuleReferences follows aliased and destructured require loaders', () => {
     const source = [
       'const load = require;',
       "const viaAlias = load('@opentelemetry/api');",
       "const viaModule = module.require('@opentelemetry/core');",
       "const viaCall = require.call(null, '@opentelemetry/sdk-node');",
+      'const { require: destructured } = module;',
+      "const viaDestructured = destructured('@opentelemetry/resources');",
+      'const bound = require.bind(null);',
+      "const viaBind = bound('@opentelemetry/sdk-metrics');",
+      'const resolveAlias = require.resolve;',
+      "const viaResolveAlias = resolveAlias('@opentelemetry/semantic-conventions');",
       'const dynamicAlias = load(name);'
     ].join('\n');
 
@@ -564,9 +597,12 @@ describe('components declare the OTel packages their runtime tracing code requir
     expect(references).toEqual([
       { specifier: '@opentelemetry/api', line: 2 },
       { specifier: '@opentelemetry/core', line: 3 },
-      { specifier: '@opentelemetry/sdk-node', line: 4 }
+      { specifier: '@opentelemetry/sdk-node', line: 4 },
+      { specifier: '@opentelemetry/resources', line: 6 },
+      { specifier: '@opentelemetry/sdk-metrics', line: 8 },
+      { specifier: '@opentelemetry/semantic-conventions', line: 10 }
     ]);
-    expect(dynamic).toEqual([5]);
+    expect(dynamic).toEqual([11]);
   });
 
   it('sharedLibTarget matches only anchored shared-lib specifiers', () => {
@@ -575,6 +611,19 @@ describe('components declare the OTel packages their runtime tracing code requir
     expect(sharedLibTarget('../../shared-lib')).toBe('index');
     expect(sharedLibTarget('./legacy/shared/lib/helper')).toBeNull();
     expect(sharedLibTarget('@scope/shared-lib')).toBeNull();
+  });
+
+  it('componentTracingReferences includes prefilter-matched files with a dynamic loader', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genie-otel-guard-'));
+    try {
+      const file = path.join(dir, 'dynamic-only.js');
+      fs.writeFileSync(file, "const name = '@opentelemetry/sdk-node';\nrequire(name);\n");
+      const result = componentTracingReferences(dir);
+      expect(result.packages.size).toBe(0);
+      expect(result.dynamic).toEqual([`${path.relative(REPO_ROOT, file)}:2`]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('discovers the tracing consumers and their OTel requirements', () => {

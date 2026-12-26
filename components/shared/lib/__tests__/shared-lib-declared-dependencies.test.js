@@ -295,3 +295,129 @@ describe('the OTel packages tracing.js requires are declared consumer-provided p
     expect(misdeclared).toEqual([]);
   });
 });
+
+// shared/lib is consumed by relative path in the repo and through the
+// `shared-lib/` alias in the image (components/CLAUDE.md). The component that boots
+// tracing owns the OTel SDK installation: every package required by its tracing
+// code, or by shared/lib/tracing.js on its behalf, must be a direct dependency of
+// that component. A package that resolves only through a transitive hoist dies
+// with MODULE_NOT_FOUND at startup when a dependency refresh drops it, while every
+// unit suite stays green (#3206).
+const COMPONENTS_DIR = path.resolve(SHARED_LIB, '..', '..');
+const REPO_ROOT = path.resolve(COMPONENTS_DIR, '..');
+const NON_RUNTIME_DIRS = new Set([
+  'node_modules',
+  '__tests__',
+  'tests',
+  'test',
+  'test-fixtures',
+  'coverage',
+  'dist',
+  'reports',
+  '.git',
+  'scripts',
+  'design',
+  'docs',
+  'public',
+  'build'
+]);
+const RUNTIME_EXTENSIONS = new Set(['.js', '.cjs', '.mjs']);
+const OTEL_OR_TRACING_REQUIRE = /@opentelemetry\/|(?:shared-lib|shared\/lib)\/tracing(?:\.js)?['"]/;
+
+function runtimeFiles(dir) {
+  const out = [];
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!NON_RUNTIME_DIRS.has(entry.name)) walk(full);
+      } else if (RUNTIME_EXTENSIONS.has(path.extname(entry.name))) {
+        out.push(full);
+      }
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function resolveComponentRequire(file, specifier) {
+  const isRelative = specifier.startsWith('.');
+  const isSharedAlias =
+    specifier === 'shared-lib' ||
+    specifier.startsWith('shared-lib/') ||
+    specifier === 'shared/lib' ||
+    specifier.startsWith('shared/lib/');
+  if (!isRelative && !isSharedAlias) return null;
+  if (isRelative) {
+    const direct = resolveRelative(file, specifier);
+    if (direct) return direct;
+  }
+  const match = specifier.match(/(?:^|\/)(?:shared-lib|shared\/lib)(?:\/(.*))?$/);
+  if (!match) return null;
+  return resolveRelative(path.join(SHARED_LIB, 'index.js'), `./${match[1] || 'index'}`);
+}
+
+function requiredOtelPackagesForComponent(componentDir) {
+  const roots = runtimeFiles(componentDir).filter((file) =>
+    OTEL_OR_TRACING_REQUIRE.test(fs.readFileSync(file, 'utf8'))
+  );
+  const visited = new Set(roots);
+  const queue = [...roots];
+  const packages = new Map();
+  while (queue.length) {
+    const file = queue.shift();
+    const source = fs.readFileSync(file, 'utf8');
+    const { requires } = extractRequires(source, path.relative(REPO_ROOT, file));
+    for (const { specifier, line } of requires) {
+      if (specifier.startsWith('@opentelemetry/')) {
+        const name = packageName(specifier);
+        if (!packages.has(name)) packages.set(name, []);
+        packages.get(name).push(`${path.relative(REPO_ROOT, file)}:${line}`);
+        continue;
+      }
+      const resolved = resolveComponentRequire(file, specifier);
+      if (resolved && RUNTIME_EXTENSIONS.has(path.extname(resolved)) && !visited.has(resolved)) {
+        visited.add(resolved);
+        queue.push(resolved);
+      }
+    }
+  }
+  return packages;
+}
+
+const componentOtelManifests = fs
+  .readdirSync(COMPONENTS_DIR, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => path.join(COMPONENTS_DIR, entry.name))
+  .filter((dir) => fs.existsSync(path.join(dir, 'package.json')))
+  .map((dir) => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const required = requiredOtelPackagesForComponent(dir);
+    const declared = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.optionalDependencies || {})]);
+    const expected = [...required.keys()].sort();
+    const missing = expected.filter((name) => !declared.has(name));
+    return { dir, name: pkg.name, required, expected, missing };
+  });
+
+describe('components declare the OTel packages their runtime tracing code requires', () => {
+  it('discovers the tracing consumers and their OTel requirements', () => {
+    // A silently empty scan would pass the contract test below.
+    const okf = componentOtelManifests.find((component) => path.basename(component.dir) === 'okf-server');
+    expect(okf).toBeDefined();
+    expect(okf.expected).toEqual(expect.arrayContaining(requiredOtelByTracing));
+    expect(okf.required.get('@opentelemetry/sdk-trace-base')).toContain('components/shared/lib/tracing.js:49');
+
+    const backend = componentOtelManifests.find((component) => path.basename(component.dir) === 'gov-chat-backend');
+    expect(backend).toBeDefined();
+    expect(backend.expected).toContain('@opentelemetry/exporter-metrics-otlp-http');
+    expect(backend.expected).toContain('@opentelemetry/sdk-trace-base');
+    expect(backend.expected).toContain('@opentelemetry/core');
+  });
+
+  it('declares every required @opentelemetry/* package in dependencies or optionalDependencies', () => {
+    const undeclared = componentOtelManifests
+      .filter((component) => component.missing.length > 0)
+      .map((component) => ({ component: component.name, missing: component.missing }));
+    expect(undeclared).toEqual([]);
+  });
+});

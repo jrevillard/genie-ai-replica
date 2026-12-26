@@ -225,6 +225,7 @@ class TestSilenceUvicornAccessLog:
         monkeypatch.setattr(uvicorn.config, "LOGGING_CONFIG", copy.deepcopy(uvicorn.config.LOGGING_CONFIG))
         access_logger = logging.getLogger("uvicorn.access")
         monkeypatch.setattr(access_logger, "level", access_logger.level)
+        access_logger.setLevel(logging.INFO)
         yield
 
     def test_empties_uvicorn_access_handlers(self):
@@ -233,11 +234,12 @@ class TestSilenceUvicornAccessLog:
             import uvicorn.config
         except ImportError:
             pytest.skip("uvicorn not installed")
-        # Start from an explicit baseline: other tests/modules may already have silenced it
+        # Start from an explicit baseline: other tests/modules may already have silenced it.
+        # propagate is deliberately True so the assertion detects the silencing mutation.
         uvicorn.config.LOGGING_CONFIG.setdefault("loggers", {})["uvicorn.access"] = {
             "handlers": ["access"],
             "level": "INFO",
-            "propagate": False,
+            "propagate": True,
         }
 
         tracing.silence_uvicorn_access_log()
@@ -246,6 +248,7 @@ class TestSilenceUvicornAccessLog:
         assert access["handlers"] == []
         assert access["propagate"] is False
         assert access["level"] == 100
+        assert logging.getLogger("uvicorn.access").level == 100
 
     def test_idempotent(self):
         """Calling twice doesn't break (no exception)."""

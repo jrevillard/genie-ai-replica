@@ -12,7 +12,7 @@ const { reactive } = require('vue');
 const { createAuthenticatedState } = require('../fixtures/store-state');
 // The real en locale — the wording the notification must end up showing.
 const enChatbot = require('../../i18n/locales/en.js').default.chatbot;
-const { realI18nMock } = require('../helpers/realI18n');
+const { realI18nGlobals } = require('../helpers/realI18n');
 const { installFrameStub, runFrames, restoreFrameStub } = require('../helpers/rafFrameStub');
 // The REAL primitive definition — the stub the file mounts under is created
 // FOR this definition, so findAllComponents(DsButton) locates the stub
@@ -687,7 +687,7 @@ describe('ChatBotComponent', () => {
     });
 
     it('an unsupported-language refusal names the reason and offers no Retry', async () => {
-      const wrapper = createChatBotWrapper({}, { t: realI18nMock().t });
+      const wrapper = createChatBotWrapper({}, { t: realI18nGlobals().$t });
       const vm = wrapper.vm;
       vm.newMessage = 'Question in a refused language';
       await vm.sendMessage();
@@ -7655,7 +7655,7 @@ describe('W9 browse affordance (answer cards)', () => {
     // keys that RESOLVE, so this mount's $t is the real vue-i18n instance
     // over the shipped en file (the shared rig, not a hand-rolled resolver).
     const enAgent = enChatbot.agentActivity;
-    const tCatalogue = realI18nMock().t;
+    const tCatalogue = realI18nGlobals().$t;
 
     function mountStreaming({ t = null } = {}) {
       const wrapper = createChatBotWrapper({}, { t });
@@ -8060,7 +8060,7 @@ describe('W9 browse affordance (answer cards)', () => {
   // -----------------------------------------------------------------------
   describe('the agent pause card', () => {
     const enPause = enChatbot.agentPause;
-    const tCatalogue = realI18nMock().t;
+    const tCatalogue = realI18nGlobals().$t;
 
     // This describe lives outside the top-level beforeEach's scope (it
     // hangs off the W9 describe, which registers none): the decision

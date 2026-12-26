@@ -120,5 +120,30 @@ describe('SearchableCountryDropdown', () => {
       ]);
       expect(wrapper.vm.getCountryNameByCode('DE')).toBe('Allemagne');
     });
+
+    it.each([
+      ['an empty message object', () => ({})],
+      [
+        'a throwing lookup',
+        () => {
+          throw new Error('i18n unavailable');
+        }
+      ]
+    ])('falls back to the default country list for %s', (_name, $tm) => {
+      const wrapper = mount(SearchableCountryDropdown, {
+        global: {
+          mocks: {
+            $i18n: { locale: 'en' },
+            $t: (key) => key,
+            $te: () => false,
+            $tm
+          }
+        }
+      });
+
+      const defaults = wrapper.vm.getDefaultCountries();
+      expect(wrapper.vm.allCountries.map((c) => c.code).sort()).toEqual(defaults.map((c) => c.code).sort());
+      expect(wrapper.vm.getCountryNameByCode('US')).toBeTruthy();
+    });
   });
 });

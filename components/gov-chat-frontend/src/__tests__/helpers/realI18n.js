@@ -15,24 +15,18 @@
  * properties, and `$i18n` carries only the reactive locale fields.
  */
 
-const { createI18n } = require('vue-i18n');
+const { createAppI18n } = require('../../i18n/instance');
 
 /** A real Composition API mode vue-i18n instance over the shipped en.js catalogue. */
 function createRealEnI18n() {
   const en = require('../../i18n/locales/en.js').default;
-  return createI18n({
-    legacy: false,
-    globalInjection: true,
-    locale: 'en',
-    fallbackLocale: 'en',
-    messages: { en }
-  });
+  return createAppI18n({ en });
 }
 
 /**
  * The `$i18n` component mock mirroring the injected Composition shape:
  * locale / fallbackLocale / availableLocales are live views over the real
- * instance, and t() delegates to it. Pass an instance only to share one build.
+ * instance. Pass an instance only to share one build.
  */
 function realI18nMock(i18n) {
   const instance = i18n || createRealEnI18n();
@@ -48,8 +42,7 @@ function realI18nMock(i18n) {
     },
     get availableLocales() {
       return instance.global.availableLocales;
-    },
-    t: (...args) => instance.global.t(...args)
+    }
   };
 }
 

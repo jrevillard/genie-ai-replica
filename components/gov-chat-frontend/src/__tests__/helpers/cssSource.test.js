@@ -34,12 +34,23 @@ describe('styleBlocks / styleBlock / templateOf', () => {
     expect(style).toContain('.c { color: green; }');
   });
 
-  test('templateOf returns the source before the first style block', () => {
-    expect(templateOf(source)).toBe('<template><p class="x">hello</p></template>\n');
+  test('templateOf returns the top-level template element only', () => {
+    expect(templateOf(source)).toBe('<template><p class="x">hello</p></template>');
   });
 
-  test('templateOf returns the whole source when there is no style block', () => {
-    expect(templateOf('<template><p /></template>')).toBe('<template><p /></template>');
+  test('templateOf excludes the script, so script strings cannot satisfy a template gate', () => {
+    const withScript = '<template><p /></template>\n<script>\nconst s = ":title=\\"row.error\\"";\n</script>\n';
+    expect(templateOf(withScript)).toBe('<template><p /></template>');
+  });
+
+  test('templateOf returns the whole source when there is no template or style block', () => {
+    expect(templateOf('.a { color: red; }')).toBe('.a { color: red; }');
+  });
+
+  test('styleBlock keeps comment-like text inside quoted strings', () => {
+    const style = styleBlock(`<style>.a { content: "/* not a comment */"; color: red; }</style>`);
+    expect(style).toContain('"/* not a comment */"');
+    expect(style).toContain('color: red;');
   });
 });
 
@@ -84,6 +95,26 @@ describe('rule / allRules', () => {
     );
     expect(rule(media, '.first')).toBe(' color: red; ');
     expect(rule(media, '.second')).toBe(' color: blue; ');
+  });
+
+  test('rule prefers an exact selector over a pseudo-state rule with the same identity', () => {
+    const style2 = styleBlock('<style>.foo:hover { max-width: 100%; } .foo { max-width: none; }</style>');
+    expect(rule(style2, '.foo')).toBe(' max-width: none; ');
+    expect(rule(style2, '.foo:hover')).toBe(' max-width: 100%; ');
+  });
+
+  test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
+    const style2 = styleBlock('<style>.a:is(.x, .y) { color: red; } .b, .c:not(.d, .e) { color: blue; }</style>');
+    expect(rule(style2, '.a')).toBe(' color: red; ');
+    expect(rule(style2, '.b')).toBe(' color: blue; ');
+    expect(rule(style2, '.c')).toBe(' color: blue; ');
+    expect(rule(style2, '.y')).toBeNull();
+  });
+
+  test('braces inside quoted values do not open or close a rule', () => {
+    const style2 = styleBlock('<style>.a { content: "{"; max-width: 100%; } .b { max-width: none; }</style>');
+    expect(rule(style2, '.a')).toBe(' content: "{"; max-width: 100%; ');
+    expect(rule(style2, '.b')).toBe(' max-width: none; ');
   });
 });
 

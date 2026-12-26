@@ -19,8 +19,8 @@
  *      (it keeps its single truncating line, so a card's height does not
  *      change for the cards the defect never touched);
  *   2. the chip is capped to the card — since #3196 the cap is DsPill's own
- *      (`max-width: 100%; overflow: hidden` on `.ds-pill`), so this gate
- *      pins that the chip IS a DsPill and that no scoped rule overrides the
+ *      (`max-width: 100%; min-width: 0` on `.ds-pill`), so this gate pins
+ *      that the chip IS a DsPill and that no scoped rule overrides the
  *      capped properties;
  *   3. the chip's label truncates with an ellipsis instead of a mid-glyph
  *      clip — since #3196 that is DsPill's `.ds-pill__label`, and the
@@ -83,7 +83,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     const pill = rule(pillStyle, '.ds-pill');
     expect(pill).not.toBeNull();
     expect(declares(pill, 'max-width', '100%')).toBe(true);
-    expect(declares(pill, 'overflow', 'hidden')).toBe(true);
+    expect(declares(pill, 'min-width', '0')).toBe(true);
   });
 
   it('no scoped rule overrides the chip cap or the row display', () => {

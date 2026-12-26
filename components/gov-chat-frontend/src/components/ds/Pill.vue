@@ -1,6 +1,6 @@
 <template>
   <span class="ds-pill" :class="`ds-pill--${variant}`" :data-state="variant">
-    <span v-if="$slots.default" class="ds-pill__label"><slot /></span>
+    <span v-if="$slots.default" ref="label" class="ds-pill__label"><slot /></span>
     <!-- trailing controls (icons, remove buttons) stay beside the label:
          inside it they would be clipped when the label ellipsizes. -->
     <span v-if="$slots.suffix" class="ds-pill__suffix"><slot name="suffix" /></span>
@@ -17,6 +17,27 @@ export default {
       type: String,
       default: 'accent',
       validator: (v) => VARIANTS.includes(v)
+    }
+  },
+  mounted() {
+    this.syncLabelTitle();
+  },
+  updated() {
+    this.syncLabelTitle();
+  },
+  methods: {
+    /** #3196 — the label ellipsizes when the pill is capped, so its full text
+     *  must stay reachable on hover. A title supplied by the consumer (on the
+     *  pill root or on a slotted element) is kept; otherwise the label mirrors
+     *  its text as a native tooltip. */
+    syncLabelTitle() {
+      const label = this.$refs.label;
+      if (!label) return;
+      label.removeAttribute('title');
+      const hasExplicitTitle = Boolean(this.$attrs.title) || Boolean(this.$el.querySelector('[title]'));
+      if (hasExplicitTitle) return;
+      const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
+      if (text) label.setAttribute('title', text);
     }
   }
 };
@@ -35,13 +56,12 @@ export default {
   gap: var(--space-xs);
   white-space: nowrap;
   line-height: 1.4;
-  /* #3196 — the chip owns its containment. A nowrap inline-flex root with
-     no cap is pushed past its container in any flex row that cannot wrap;
-     the overflow is the load-bearing half (it zeroes the chip's automatic
-     minimum size, so the nowrap label can shrink), the max-width is the
-     hard limit on top. */
+  /* #3196 — the chip owns its containment. The label ellipsizes inside the
+     cap; the root itself does not clip (a root overflow: hidden cuts the
+     focus ring of the controls in the suffix slot) and min-width: 0 lets
+     the pill shrink inside a flex row. */
   max-width: 100%;
-  overflow: hidden;
+  min-width: 0;
 }
 
 /* The ellipsis needs its own element inside the capped chip. */

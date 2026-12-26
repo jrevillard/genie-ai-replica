@@ -46,9 +46,13 @@
       @saved="onPanelSaved"
     />
     <p v-if="fmDirty" class="okf-step-curate2__unsaved" data-test-id="okf-curate-unsaved-tags">
-      <DsPill variant="warning">{{
-        translate('okf.steps.curate.unsavedTags', 'Unsaved tag changes — click Save tags before continuing.')
-      }}</DsPill>
+      <DsPill
+        variant="warning"
+        :title="translate('okf.steps.curate.unsavedTags', 'Unsaved tag changes — click Save tags before continuing.')"
+        >{{
+          translate('okf.steps.curate.unsavedTags', 'Unsaved tag changes — click Save tags before continuing.')
+        }}</DsPill
+      >
     </p>
     <OkfRepoEditor
       v-if="repoId"

@@ -9,9 +9,10 @@
  * altitudes:
  *
  *   - the chip's half is OWNED BY DsPill (#3196): `.ds-pill` caps the chip
- *     to its container (`max-width: 100%; overflow: hidden`) and the template
- *     wraps the slot in `.ds-pill__label` carrying the ellipsis. Every DsPill
- *     is contained without the consumer opting in; the #3176 utility classes
+ *     to its container (`max-width: 100%`) and the template wraps the slot in
+ *     `.ds-pill__label` carrying the ellipsis; trailing controls ride the
+ *     optional `.ds-pill__suffix` slot beside the label. Every DsPill is
+ *     contained without the consumer opting in; the #3176 utility classes
  *     (`.ds-pill-contain` / `.ds-pill-truncate`) are retired and this gate
  *     asserts no surface still depends on them. The gate pins DsPill's
  *     declarations ONCE, and pins per surface that the row carries its wrap
@@ -58,6 +59,9 @@ const SOURCES = {
   qi: path.join(ADMIN, 'QueryInspector/QueryInspectorDetail.vue'),
   concepts: path.join(OKF, 'editor/ConceptList.vue'),
   ragas: path.join(OKF, 'editor/RagasPanel.vue'),
+  frontmatter: path.join(OKF, 'FrontmatterPanel.vue'),
+  curate: path.join(OKF, 'steps/Curate.vue'),
+  shell: path.join(OKF, 'editor/RepoEditorShell.vue'),
   chatbot: path.join(__dirname, '../../../components/ChatBotComponent.vue'),
   pill: path.join(DS, 'Pill.vue')
 };
@@ -74,6 +78,41 @@ function styleBlock(key) {
 
 function templateOf(key) {
   return templateOfSource(sourceOf(key));
+}
+
+/** Every <DsPill> element in a template: its open tag and its full markup.
+ *  The open-tag scan respects quoted attribute values (a `>` inside an
+ *  expression does not end the tag). */
+function dsPillElements(template) {
+  const out = [];
+  const re = /<DsPill\b/g;
+  let m;
+  while ((m = re.exec(template)) !== null) {
+    let i = m.index + m[0].length;
+    let quote = null;
+    for (; i < template.length; i++) {
+      const c = template[i];
+      if (quote) {
+        if (c === quote) quote = null;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === '>') {
+        i += 1;
+        break;
+      }
+    }
+    const tag = template.slice(m.index, i);
+    if (tag.trimEnd().endsWith('/>')) {
+      out.push({ tag, html: tag });
+      re.lastIndex = i;
+      continue;
+    }
+    const close = /<\/DsPill\s*>/.exec(template.slice(i));
+    const end = close ? i + close.index + close[0].length : i;
+    out.push({ tag, html: template.slice(m.index, end) });
+    re.lastIndex = end;
+  }
+  return out;
 }
 
 /** The rule's EFFECTIVE (last-wins) declaration of `prop` must equal `value`. */
@@ -94,9 +133,12 @@ describe('DsPill owns the chip containment (#3196)', () => {
       .filter((r) => r.selector.split(',').some((sel) => sel.trim().split(':')[0].trim() === selector))
       .flatMap((r) => declarations(r.body, prop));
 
-  it('.ds-pill caps the chip (max-width + the min-size zeroing overflow)', () => {
+  it('.ds-pill caps the chip and can shrink in a flex row without clipping its own box', () => {
     expect(effective('.ds-pill', 'max-width')).toEqual(['100%']);
-    expect(effective('.ds-pill', 'overflow')).toEqual(['hidden']);
+    expect(effective('.ds-pill', 'min-width')).toEqual(['0']);
+    // the root must not clip: with overflow: hidden the focus ring of the
+    // controls in the suffix slot is cut (the label clips its own text)
+    expect(effective('.ds-pill', 'overflow')).toEqual([]);
   });
 
   it('.ds-pill__label truncates the label with an ellipsis, on one line', () => {
@@ -145,7 +187,8 @@ const FILE_PILL_CENSUS = {
   dedup: 2,
   pii: 4,
   headtest: 29,
-  qi: 6
+  qi: 6,
+  ragas: 15
 };
 
 const CHIP_SURFACES = [
@@ -193,6 +236,11 @@ const CHIP_SURFACES = [
     name: 'query inspector doc header (the document name beside the Score chip)',
     file: 'qi',
     row: '.qi-detail__doc-header'
+  },
+  {
+    name: 'RAGAS chart head (the mixed-judges warning beside the chart title)',
+    file: 'ragas',
+    row: '.okf-ragas__chart-head'
   }
 ];
 
@@ -222,9 +270,9 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
 
   it('the file renders its chips through DsPill, which owns the cap', () => {
     // file-level census (see FILE_PILL_CENSUS): a surface file that swaps its
-    // chips for bare elements drops its count.
-    const count = (template.match(/<DsPill\b/g) || []).length;
-    expect(count).toBe(FILE_PILL_CENSUS[s.file]);
+    // chips for bare elements drops its count. Counted from the template only,
+    // through the parsed <DsPill> open tags.
+    expect(dsPillElements(template).length).toBe(FILE_PILL_CENSUS[s.file]);
   });
 });
 
@@ -253,12 +301,25 @@ describe('free-text truncating elements expose the full value on hover (#3176, #
 
   it('free-text pill labels expose the full value on hover now that every pill truncates (#3196)', () => {
     // DsPill's `.ds-pill__label` ellipsizes every capped pill; these carry
-    // free-form text (server errors, service names, status strings) so their
-    // full value must stay reachable through a title.
-    expect(templateOf('headtest')).toContain(':title="row.error"');
-    expect(templateOf('headtest')).toContain(':title="row.failLabel"');
-    expect(templateOf('ragas')).toContain(':title="runOutcomeLabel(e)"');
-    expect(templateOf('chatbot')).toContain(':title="item.service"');
+    // free-form or long text (server errors, service/context names, translated
+    // warnings), so the parsed <DsPill> element must carry a title for each.
+    const expectTitled = (key, needle) => {
+      const pills = dsPillElements(templateOf(key)).filter((p) => p.html.includes(needle));
+      expect(pills.length).toBeGreaterThan(0);
+      for (const pill of pills) expect(/\btitle=/.test(pill.html)).toBe(true);
+    };
+    expectTitled('headtest', 'row.error');
+    expectTitled('headtest', 'row.failLabel');
+    expectTitled('headtest', 'repo.lifecycle_state');
+    expectTitled('headtest', 'probePanel.head.claim');
+    expectTitled('ragas', 'runOutcomeLabel(e)');
+    expectTitled('ragas', 'suiteBindingLabel');
+    expectTitled('ragas', 'trendMixedJudges');
+    expectTitled('frontmatter', 'labelsStale');
+    expectTitled('curate', 'unsavedTags');
+    expectTitled('shell', 'okf.shell.readonly');
+    expectTitled('chatbot', 'item.service');
+    expectTitled('qi', 'formatConfidence(doc.score)');
   });
 });
 

@@ -16,21 +16,53 @@ function styleBlocks(source) {
   return Array.from(source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]);
 }
 
-/**
- * The component's style text as one normalized CSS string: comments stripped
- * (a comment may hold a brace, which would cut a rule's body short) and the
- * whitespace after a '}' collapsed so the rule that comes next is still
- * reachable by allRules().
- */
-function styleBlock(source) {
-  return styleBlocks(source)
-    .join('\n')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/}\s+/g, '}');
+/** Remove CSS comments without touching comment-like text inside quotes. */
+function stripComments(css) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      out += c;
+      if (c === '\\' && i + 1 < css.length) {
+        out += css[i + 1];
+        i += 1;
+      } else if (c === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      out += c;
+    } else if (c === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      if (end === -1) break;
+      i = end + 1;
+    } else {
+      out += c;
+    }
+  }
+  return out;
 }
 
-/** The template part of a component source (everything before <style>). */
+/**
+ * The component's style text as one normalized CSS string: comments stripped
+ * (a comment may hold a brace, which would cut a rule's body short) and every
+ * style block joined. Quoted strings are preserved verbatim.
+ */
+function styleBlock(source) {
+  return stripComments(styleBlocks(source).join('\n'));
+}
+
+/**
+ * The top-level <template> element of a component source (its markup only —
+ * a string in the script cannot satisfy a template gate).
+ */
 function templateOf(source) {
+  const open = source.indexOf('<template');
+  const close = source.lastIndexOf('</template>');
+  if (open !== -1 && close > open) return source.slice(open, close + '</template>'.length);
   const start = source.indexOf('<style');
   return start === -1 ? source : source.slice(0, start);
 }
@@ -45,21 +77,31 @@ function selectorBefore(text) {
 /**
  * Every style rule in the style text, at any depth (a rule nested in a media
  * query is a rule too). At-rule frames (`@media`, `@supports`, ...) are
- * containers only and are not returned.
+ * containers only and are not returned. Braces inside quoted strings do not
+ * open or close a rule.
  */
 function allRules(style) {
+  const css = stripComments(style);
   const out = [];
   const stack = [];
   let selStart = 0;
-  for (let i = 0; i < style.length; i++) {
-    const c = style[i];
-    if (c === '{') {
-      stack.push({ selector: selectorBefore(style.slice(selStart, i)), bodyStart: i + 1 });
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '{') {
+      stack.push({ selector: selectorBefore(css.slice(selStart, i)), bodyStart: i + 1 });
       selStart = i + 1;
     } else if (c === '}') {
       const frame = stack.pop();
       if (frame && !frame.selector.startsWith('@')) {
-        out.push({ selector: frame.selector, body: style.slice(frame.bodyStart, i) });
+        out.push({ selector: frame.selector, body: css.slice(frame.bodyStart, i) });
       }
       selStart = i + 1;
     }
@@ -67,24 +109,71 @@ function allRules(style) {
   return out;
 }
 
-/** The selector tokens of a selector list. A pseudo-class suffix is not part
- *  of the selector's identity: `.a:has(.b)` answers for `.a`. */
-function selectorsOf(selectorList) {
-  return selectorList
-    .split(',')
-    .map((s) => s.trim())
-    .map((s) => s.split(':')[0].trim());
+/**
+ * Split a selector list on top-level commas: a comma inside `:is()`, `:not()`
+ * or `:has()` belongs to that pseudo-class, not to the list.
+ */
+function splitSelectors(selectorList) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < selectorList.length; i++) {
+    const c = selectorList[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === ',' && depth === 0) {
+      parts.push(selectorList.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(selectorList.slice(start));
+  return parts.map((s) => s.trim()).filter(Boolean);
 }
 
 /**
- * The declarations of the first rule whose selector list CONTAINS
- * `selector` — a modifier class (`.a--b`) never answers for its base, and a
- * grouped selector list (`.a, .b {`) answers for both. Resolved over
- * allRules(), so a rule nested in an at-rule is found like any other.
+ * A selector's identity: the text before its first top-level pseudo-class
+ * suffix, so `.a:has(.b)` and `.a:hover` both describe the `.a` target.
+ */
+function selectorIdentity(selector) {
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < selector.length; i++) {
+    const c = selector[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === ':' && depth === 0) return selector.slice(0, i).trim();
+  }
+  return selector.trim();
+}
+
+/**
+ * The declarations of the rule that describes `selector`: an exact selector
+ * match wins; otherwise the first rule whose selector identity matches (so
+ * `.a` still answers with `.a:has(.b)` when there is no plain `.a` rule, but
+ * a `.a:hover` rule can never shadow the base `.a` rule). A modifier class
+ * (`.a--b`) never answers for its base, and a grouped selector list
+ * (`.a, .b {`) answers for both. Resolved over allRules(), so a rule nested
+ * in an at-rule is found like any other.
  */
 function rule(style, selector) {
-  const match = allRules(style).find((r) => selectorsOf(r.selector).includes(selector));
-  return match ? match.body : null;
+  const rules = allRules(style);
+  const exact = rules.find((r) => splitSelectors(r.selector).includes(selector));
+  if (exact) return exact.body;
+  const byIdentity = rules.find((r) => splitSelectors(r.selector).map(selectorIdentity).includes(selector));
+  return byIdentity ? byIdentity.body : null;
 }
 
 /**

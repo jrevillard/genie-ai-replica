@@ -86,4 +86,25 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.attributes('title')).toBe('Full label');
     expect(wrapper.attributes('data-testid')).toBe('chip-1');
   });
+
+  it('mirrors its label text in a title by default, so truncation stays recoverable', () => {
+    // #3196 — `.ds-pill__label` ellipsizes; without a title the hidden tail
+    // would be unreachable.
+    const wrapper = mount(DsPill, { slots: { default: 'A very long   pill label' } });
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('A very long pill label');
+  });
+
+  it('keeps an explicit title on the pill root instead of the label fallback', () => {
+    const wrapper = mount(DsPill, { slots: { default: 'Serving' }, attrs: { title: 'What Serving means' } });
+    expect(wrapper.attributes('title')).toBe('What Serving means');
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
+  });
+
+  it('keeps an explicit title on a slotted element instead of the label fallback', () => {
+    const wrapper = mount(DsPill, {
+      slots: { default: '<span title="Full detail">short</span>' }
+    });
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
+    expect(wrapper.find('span[title]').attributes('title')).toBe('Full detail');
+  });
 });

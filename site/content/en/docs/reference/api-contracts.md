@@ -946,11 +946,11 @@ a restart to take the change.
 
 ### Environment control
 
-SSE is enabled by default — any value of `OPEA_STREAMING` other than the
+SSE is enabled by default — any value of `CHAT_STREAMING_ENABLED` other than the
 literal string `'false'` enables it. Disable explicitly:
 
 ```bash
-OPEA_STREAMING=false   # POST /api/queries/stream returns 501 STREAMING_DISABLED
+CHAT_STREAMING_ENABLED=false   # POST /api/queries/stream returns 501 STREAMING_DISABLED
 ```
 
 The 501 response body:
@@ -958,7 +958,7 @@ The 501 response body:
 ```json
 {
   "error": "STREAMING_DISABLED",
-  "message": "SSE streaming is disabled. Set OPEA_STREAMING=true to enable."
+  "message": "SSE streaming is disabled. Set CHAT_STREAMING_ENABLED=true to enable."
 }
 ```
 
@@ -966,7 +966,7 @@ The 501 response body:
 
 | Symptom                                                              | Likely cause                                                                                                         |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| HTTP 501 `STREAMING_DISABLED`                                        | `OPEA_STREAMING=false`                                                                                               |
+| HTTP 501 `STREAMING_DISABLED`                                        | `CHAT_STREAMING_ENABLED=false`                                                                                               |
 | HTTP 401 `UNAUTHENTICATED`                                           | Bearer token missing or invalid                                                                                      |
 | HTTP 400 `UNSUPPORTED_LANGUAGE`                                      | The requested language is not one the deployment can serve. Refused before the stream opens — nothing was generated  |
 | HTTP 400 (an invalid request, no envelope code)                       | The request body misses a required field. The caller's own message names it — refused before the stream opens            |

@@ -150,9 +150,6 @@ docker compose up -d
 # With OPEA ingestion (dataprep; needs GPU + model downloads for serving)
 docker compose --profile opea up -d
 
-# The retired chatqna family (#2359) — the BFF legacy relay's stack
-docker compose --profile legacy-query up -d        # with DEPLOY_LEGACY_QUERY=1 in .env
-
 # With GPU-specific tuning
 docker compose --env-file .env --env-file env.t4 --profile opea --profile gpu-models up -d
 
@@ -589,7 +586,6 @@ for the full route table.
 # Bring up the stack
 docker compose up -d                      # core only
 docker compose --profile opea up -d       # with OPEA ingestion (dataprep + GPU tier)
-docker compose --profile legacy-query up -d   # retired chatqna family (#2359; needs DEPLOY_LEGACY_QUERY=1)
 docker compose --profile observability up -d  # with OTel + Victoria + Grafana
 
 # Tail logs

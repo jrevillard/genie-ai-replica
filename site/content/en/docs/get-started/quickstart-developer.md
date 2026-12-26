@@ -165,9 +165,10 @@ docker compose logs --tail=200 keycloak-config db-migrations   # one-shots
 | `components/gov-chat-backend/` | `backend` | `docker compose build backend && docker compose up -d backend` |
 | `components/gov-chat-frontend/` | `frontend` | `docker compose build frontend && docker compose up -d frontend` |
 | `components/document-repository/` | `document-repository` | `docker compose build document-repository && docker compose up -d document-repository` |
-| `genie-ai-overlay/dataprep/` | `dataprep` | `docker compose build dataprep && docker compose up -d dataprep` |
-| `genie-ai-overlay/chatqna/` | `chatqna` (profile `legacy-query` required, `DEPLOY_LEGACY_QUERY=1`) | `docker compose --profile legacy-query build chatqna && docker compose up -d chatqna` |
-| `genie-ai-overlay/embedding/` etc. | profile-gated OPEA/legacy-query services | rebuild the matching profile |
+| `genie-ai-overlay/dataprep/` | `dataprep-arango-service` | `docker compose --profile opea build dataprep-arango-service && docker compose --profile opea up -d dataprep-arango-service` |
+| `components/agent-service/` | `agent-service` | `docker compose build agent-service && docker compose up -d agent-service` |
+| `components/retrieval-service/` | `retrieval-service` | `docker compose build retrieval-service && docker compose up -d retrieval-service` |
+| `components/okf-server/` | `okf-server` | `docker compose build okf-server && docker compose up -d okf-server` |
 | `mobile/genie_ai_mobile/` | Flutter app | `cd mobile/genie_ai_mobile && flutter run -d <device>` (separate from Compose) |
 | `components/shared/` (shared lib) | rebuild all images that depend on it | `grep -RE "FROM shared\|COPY.*shared" components/ genie-ai-overlay/` first |
 
@@ -265,15 +266,10 @@ the rebuilt SPA on `https://localhost/`.
 curl -sk -F "file=@/tmp/test.pdf" https://localhost/api/files/upload -H "Authorization: Bearer $GENIE_TOKEN"
 ```
 
-**Dataprep / OPEA changes** — invoke directly via its OpenAI-compatible
-endpoint (after `docker compose --profile opea --profile gpu-models up -d`;
-the chatqna endpoint on 8888 additionally needs `--profile legacy-query`
-and `DEPLOY_LEGACY_QUERY=1`):
-
-```bash
-curl -sk -X POST http://localhost:8888/v1/chatqna -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"hi"}]}'
-```
+**Dataprep changes** — start the ingestion tier
+(`docker compose --profile opea up -d`) and trigger ingestion through the
+document repository or admin API. The retired chatqna endpoint on 8888 is
+gone (#3142): the BFF answers through the agent run API.
 
 If you do not see your edit, the most likely cause is that you skipped
 Step 6 — go back and `docker compose build <service> && docker compose up -d

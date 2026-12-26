@@ -24,13 +24,16 @@ docker compose up -d
 # Full stack with OPEA (ingestion tier: dataprep; pair with --profile gpu-models for local serving)
 docker compose --profile opea up -d
 
-# The retired chatqna family (#2359) — the BFF legacy relay's stack
-# (compose: --profile legacy-query AND DEPLOY_LEGACY_QUERY=1; Swarm: the env only)
-docker compose --profile legacy-query up -d
+# Optional web-search pair (searxng + pii-service)
+docker compose --profile agent up -d
 
 # Rebuild a specific service
 docker compose build [service_name]
 ```
+
+The core agent stack (`agent-run-store-migrations`, `agent-service`,
+`retrieval-service`, `mock-scheduler`) is always on (no profile). The retired
+`legacy-query` family was deleted by #3142.
 
 ## NEVER commit
 - `.env*` files → Contain secrets, are in `.gitignore`
@@ -71,15 +74,14 @@ In Swarm mode, only nginx and ArangoDB are exposed on the host. All other servic
 | TEI Reranker | 80 | `gpu-models` |
 | Dataprep | 5000 | `opea` |
 
-### Internal — Legacy query (`DEPLOY_LEGACY_QUERY` controlled, container-only, RETIRED from the default deployment — #2359)
-| Service | Port | Profile |
-|---------|------|---------|
-| Embedding (wrapper) | 6000 | `legacy-query` |
-| Retriever | 7000 | `legacy-query` |
-| Reranker (wrapper) | 8000 | `legacy-query` |
-| ChatQnA | 8888 | `legacy-query` |
-| Translation (wrapper) | 9031 | `legacy-query` |
-| TextGen | 9000 | `legacy-query` |
+### Internal — Agent stack (always on, container-only)
+| Service | Profile |
+|---------|---------|
+| Agent service | none |
+| Retrieval service | none |
+| Mock scheduler | none |
+| SearXNG | `agent` (optional web search) |
+| PII service | `okf` or `agent` |
 
 ### Internal — Observability (`ENABLE_OBSERVABILITY` controlled, container-only)
 | Service | Port | Notes |
@@ -97,8 +99,6 @@ All services use the fluentd logging driver to forward stdout/stderr to the Coll
 ### Disabled (`replicas: 0`, not running)
 | Service | Port | Reason |
 |---------|------|--------|
-| Guardrail | 9090 | Disabled (hardcoded `replicas: 0`) |
-| OPEA UI/Nginx | 5173 | Disabled (`legacy-query` profile, replicas pinned 0) |
 | Certbot | — | One-shot, `CERTBOT_REPLICAS:-0` |
 
 ## The concept-document ceiling and the document-context budget

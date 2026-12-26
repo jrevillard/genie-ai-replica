@@ -47,8 +47,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=15
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
+EXPECTED_EXPRESSIONS=16
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -761,6 +761,21 @@ check_streaming "an unquoted boolean false" '{"chat_streaming_enabled": false}' 
 check_streaming "a quoted false" '{"chat_streaming_enabled": "false"}' "false"
 check_streaming "an unquoted integer 0" '{"chat_streaming_enabled": 0}' "false"
 check_streaming "a quoted 0" '{"chat_streaming_enabled": "0"}' "false"
+
+# The validation table and the row agree on the accepted spellings: every
+# spelling the row renders canonically is accepted, and an empty or unknown
+# value is refused instead of silently disabling streaming.
+for value in '{"chat_streaming_enabled": true}' '{"chat_streaming_enabled": "true"}' \
+             '{"chat_streaming_enabled": 1}' '{"chat_streaming_enabled": "1"}' \
+             '{"chat_streaming_enabled": false}' '{"chat_streaming_enabled": "false"}' \
+             '{"chat_streaming_enabled": 0}' '{"chat_streaming_enabled": "0"}'; do
+  accepted_flag "$value" ||
+    fail "the validation play refused an accepted chat_streaming_enabled spelling ($value) — the table and the row disagree"
+done
+for value in '{"chat_streaming_enabled": ""}' '{"chat_streaming_enabled": "maybe"}'; do
+  accepted_flag "$value" &&
+    fail "the validation play accepted a chat_streaming_enabled spelling it cannot interpret ($value) — the table and the row disagree"
+done
 
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"

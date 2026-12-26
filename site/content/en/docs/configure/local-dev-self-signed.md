@@ -38,7 +38,7 @@ flowchart TD
     A[nginx serves TLS] --> B{Cert valid against<br/>public CA?}
     B -- yes --> C[Leave all 3 variables at default<br/>1 / 0 / 0]
     B -- no --> D{Threat model?}
-    D -- single trusted dev box --> E[Bypass mode<br/>NODE_TLS_REJECT_UNAUTHORIZED=0<br/>OPEA_SSL_SKIP_VERIFY=1<br/>KEYCLOAK_SSL_SKIP_VERIFY=1]
+    D -- single trusted dev box --> E[Bypass mode<br/>NODE_TLS_REJECT_UNAUTHORIZED=0<br/>MODEL_SSL_SKIP_VERIFY=1<br/>KEYCLOAK_SSL_SKIP_VERIFY=1]
     D -- multi-machine LAN or device --> F[Trust mode<br/>docker cp nginx cert<br/>set NODE_EXTRA_CA_CERTS<br/>+ REQUESTS_CA_BUNDLE / SSL_CERT_FILE / CURL_CA_BUNDLE]
     E --> G{Works?}
     F --> G
@@ -78,10 +78,10 @@ leave the bypass variables off.
 | Name | Default | Prod value | Dev value | Applies to |
 |---|---|---|---|---|
 | `NODE_TLS_REJECT_UNAUTHORIZED` | `1` (strict) | `1` | `0` | Node.js services — `gov-chat-backend` (HTTPS fetches to NGINX for OIDC discovery, JWKS, Keycloak token introspection), `document-repository` (same). Driven by `superagent` in `components/gov-chat-backend/node_modules/superagent/lib/node/index.js:749`. |
-| `OPEA_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when remote GPU uses self-signed | All OPEA Python services — `embedding`, `reranker`, `textgen`, `chatqna`, `retriever`, `dataprep`. Wired at runtime via `configs/ssl/genie_ssl_patch.py` (no volume mount needed). |
-| `KEYCLOAK_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when Keycloak cert is self-signed | Dataprep's Keycloak service-account token fetch (aiohttp in `genie-ai-overlay/dataprep/keycloak_service_account.py`). Independent of `OPEA_SSL_SKIP_VERIFY`. |
+| `MODEL_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when remote GPU uses self-signed | Model-serving clients: `backend`, `agent-service`, `retrieval-service` and `dataprep-arango-service` (the latter wired at runtime via `configs/ssl/genie_ssl_patch.py`, no volume mount needed). The chart's transitional `OPEA_SSL_SKIP_VERIFY` spelling still works as a fallback until #3144. |
+| `KEYCLOAK_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when Keycloak cert is self-signed | Dataprep's Keycloak service-account token fetch (aiohttp in `genie-ai-overlay/dataprep/keycloak_service_account.py`). Independent of `MODEL_SSL_SKIP_VERIFY`. |
 | `NODE_EXTRA_CA_CERTS` | unset | path to CA chain | path to `nginx.crt` if you choose to trust it | Node.js services — file-based CA trust, used **instead of** `NODE_TLS_REJECT_UNAUTHORIZED=0`. |
-| `REQUESTS_CA_BUNDLE` | unset | path to CA chain | path to `nginx.crt` if you choose to trust it | Python services — same idea, used **instead of** `OPEA_SSL_SKIP_VERIFY=1` / `KEYCLOAK_SSL_SKIP_VERIFY=1`. |
+| `REQUESTS_CA_BUNDLE` | unset | path to CA chain | path to `nginx.crt` if you choose to trust it | Python services — same idea, used **instead of** `MODEL_SSL_SKIP_VERIFY=1` / `KEYCLOAK_SSL_SKIP_VERIFY=1`. |
 | `SSL_CERT_FILE` | system default | path to CA chain | path to `nginx.crt` | Python services (`ssl` stdlib, used by `aiohttp`/`httpx`/`requests` indirectly). |
 | `CURL_CA_BUNDLE` | system default | path to CA chain | path to `nginx.crt` | `curl` invocations from healthchecks, Ansible, ad-hoc shell. |
 
@@ -94,29 +94,27 @@ bypass](#trust-vs-bypass)).
 
 The compose file wires the three GENIE.AI variables explicitly:
 
-- **Backend** (`docker-compose.yaml:542`):
+- **Backend**:
   `- NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}`
-  (and `:556` also forwards `OPEA_SSL_SKIP_VERIFY` when the backend's
-  translation endpoint points at a remote GPU node)
-- **Document repository** (`docker-compose.yaml:626`):
+  and `MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}`
+- **Document repository**:
   `- NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}`
-- **OPEA services** — `OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-0}`:
-  - textgen (`docker-compose.yaml:800`)
-  - embedding (`:998`)
-  - reranker (`:1076`)
-  - dataprep-arango-service (`:1173`)
-  - retriever-arango-service (`:1269`)
-  - chatqna-xeon-backend-server (`:1375`)
-- **Dataprep Keycloak fetch** (`docker-compose.yaml:1180`):
+- **Python services** — `MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}`
+  on `agent-service` and `retrieval-service`, and
+  `MODEL_SSL_SKIP_VERIFY: ${MODEL_SSL_SKIP_VERIFY:-0}` on
+  `dataprep-arango-service` (the legacy-query services were retired by #3142)
+- **Dataprep Keycloak fetch**:
   `KEYCLOAK_SSL_SKIP_VERIFY: ${KEYCLOAK_SSL_SKIP_VERIFY:-0}`
 
 Setting any of these in `.env` is enough — the compose template defaults
 to `1` / `0` so an unset `.env` keeps production-safe verification on.
 
-OPEA Python services consume `OPEA_SSL_SKIP_VERIFY` via the runtime
-patch `configs/ssl/genie_ssl_patch.py`, which rewrites SSL contexts in
-the vendored `comps` library at container start. No volume mounts, no
-code changes — flip the env var and rebuild (or redeploy the image).
+The overlay Python services (dataprep) consume `MODEL_SSL_SKIP_VERIFY` via the
+runtime patch `configs/ssl/genie_ssl_patch.py`, which rewrites SSL contexts in
+the vendored `comps` library at container start. The backend, `agent-service`
+and `retrieval-service` read `MODEL_SSL_SKIP_VERIFY` directly. No volume
+mounts or code changes are needed for the overlay patch — flip the env var and
+recreate the container.
 
 The mobile-test topology doc describes the full phone↔server trust
 chain including the WireGuard tunnel, self-signed cert and Keycloak
@@ -128,7 +126,7 @@ browser.
 The variables above give you two strategies; pick by threat model.
 
 **Bypass (cheap, dev-only):** set `NODE_TLS_REJECT_UNAUTHORIZED=0`,
-`OPEA_SSL_SKIP_VERIFY=1`, `KEYCLOAK_SSL_SKIP_VERIFY=1` as needed. Every
+`MODEL_SSL_SKIP_VERIFY=1`, `KEYCLOAK_SSL_SKIP_VERIFY=1` as needed. Every
 TLS handshake succeeds regardless of who's on the other end — including
 an active attacker on the LAN who presents their own cert. This is fine
 when the entire network path is one trusted dev box; it is **not** fine
@@ -206,7 +204,7 @@ test fixture stack uses a self-signed cert.
 - **OPEA patch loads at every Python startup.** `configs/ssl/genie_ssl_patch.py`
   is wired via the `zz_genie_startup.pth` site-init hook installed by
   `build-patches/install_site_startup.sh`, so the monkey-patch only takes
-  effect when `OPEA_SSL_SKIP_VERIFY=1` is set at container start. Flipping
+  effect when `MODEL_SSL_SKIP_VERIFY=1` is set at container start. Flipping
   the variable back to `0` and recreating the container
   (`docker compose up -d <service>`) is enough to revert — the patch re-reads
   the env var at the next Python site init; no image rebuild needed. The
@@ -249,7 +247,7 @@ If the backend logs show
 
 - **Setting only `NODE_TLS_REJECT_UNAUTHORIZED=0` and forgetting the
   OPEA side.** Dataprep still fails SSL to the GPU node if the GPU
-  uses a self-signed cert; flip `OPEA_SSL_SKIP_VERIFY=1` too.
+  uses a self-signed cert; flip `MODEL_SSL_SKIP_VERIFY=1` too.
 - **`source .env` with special chars in `KEYCLOAK_ADMIN_PASSWORD`** —
   breaks shell expansion; extract with `grep | cut` instead. (Same
   advice as the Keycloak admin guide — see Related.)
@@ -266,11 +264,11 @@ If the backend logs show
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Backend log: `Error: unable to verify the first certificate` on every JWKS fetch | `NODE_TLS_REJECT_UNAUTHORIZED` not reaching the backend container | `docker compose exec backend env \| grep NODE_TLS` — if missing, set it in `.env` and `docker compose up -d backend` |
-| Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to GPU node | `OPEA_SSL_SKIP_VERIFY` not set, GPU node uses self-signed | Add `OPEA_SSL_SKIP_VERIFY=1` to `.env`, redeploy (`docker compose up -d embedding reranker textgen chatqna retriever dataprep-arango-service`) |
+| Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to GPU node | `MODEL_SSL_SKIP_VERIFY` not set, GPU node uses self-signed | Add `MODEL_SSL_SKIP_VERIFY=1` to `.env`, redeploy (`docker compose up -d backend agent-service retrieval-service dataprep-arango-service`) |
 | Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to Keycloak specifically | `KEYCLOAK_SSL_SKIP_VERIFY` not set | Add `KEYCLOAK_SSL_SKIP_VERIFY=1` to `.env`, redeploy dataprep-arango-service only |
 | `curl: (60) SSL certificate problem: unable to get local issuer certificate` from host shell | `CURL_CA_BUNDLE` not pointed at the dev cert | Set `CURL_CA_BUNDLE=./secrets/dev-nginx.crt` (or pass `-k` for one-off) |
 | Bypass variable set in `.env` but service still validates | Compose template overrode it; check `${NODE_TLS_REJECT_UNAUTHORIZED:-1}` (default `1`) at `docker-compose.yaml:542` | Confirm `.env` line has no surrounding quotes; redeploy |
-| `OPEA_SSL_SKIP_VERIFY=1` flipped back to `0` but service still skips | The patch only re-evaluates the env var at Python startup (the `.pth` site-init hook runs once per container start). The current container's `ssl.SSLContext.wrap_socket` is still monkey-patched. | Recreate the container — `docker compose up -d <service>`. The new container's Python process re-imports `genie_ssl_patch.py`, which checks the env var (now `0`) and applies no bypass. No rebuild needed. |
+| `MODEL_SSL_SKIP_VERIFY=1` flipped back to `0` but service still skips | The patch only re-evaluates the env var at Python startup (the `.pth` site-init hook runs once per container start). The current container's `ssl.SSLContext.wrap_socket` is still monkey-patched. | Recreate the container — `docker compose up -d <service>`. The new container's Python process re-imports `genie_ssl_patch.py`, which checks the env var (now `0`) and applies no bypass. No rebuild needed. |
 | Browser still warns even with `NODE_TLS_REJECT_UNAUTHORIZED=0` | Browser-side trust store is independent of server-side bypass | Either accept the warning via "Advanced → Proceed", or use Trust mode (`NODE_EXTRA_CA_CERTS` etc.) — bypass does **not** install the cert into the browser's trust store |
 
 ## Related
@@ -278,6 +276,6 @@ If the backend logs show
 - [CORS, CSP & Public Domain](/docs/configure/cors-csp/) — `NGINX_PUBLIC_DOMAIN` is the hostname clients (and self-signed certs) hang off.
 - [Reference → Environment variables](/docs/reference/env-vars/) — canonical list with defaults.
 - [Deployment → Install guide](/docs/deploy/install-guide/) — first-deploy wiring walkthrough, includes the `NODE_TLS_REJECT_UNAUTHORIZED` row in the variable table.
-- [Deployment → Docker Swarm setup](/docs/deploy/docker-swarm-setup/) — self-signed-cert quick-reference matrix (`NODE_TLS_REJECT_UNAUTHORIZED` × `OPEA_SSL_SKIP_VERIFY` × `KEYCLOAK_SSL_SKIP_VERIFY`).
+- [Deployment → Docker Swarm setup](/docs/deploy/docker-swarm-setup/) — self-signed-cert quick-reference matrix (`NODE_TLS_REJECT_UNAUTHORIZED` × `MODEL_SSL_SKIP_VERIFY` × `KEYCLOAK_SSL_SKIP_VERIFY`).
 - [Configure → Keycloak admin guide](/docs/configure/keycloak-admin-guide/#84-obtaining-a-token-for-ad-hoc-verification-test-only) — ROPC token extraction, `source .env` pitfalls, and the Docker exec patterns that come up while debugging TLS (the full agent playbook lives in the `SERVER-TESTING.md` dev rule under `.claude/rules/`).
 - [Mobile Deployment Guide](/docs/mobile/mobile-deployment-guide/) — phone↔server trust chain (the "El Salvador" topology): WireGuard tunnel, private IP, self-signed cert, Keycloak `/auth` prefix.

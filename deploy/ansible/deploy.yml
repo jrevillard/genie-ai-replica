@@ -77,6 +77,12 @@
         # production-certificate path (#2480).
         pattern: '(?i)^(true|false|1|0)$'
         accepted: 'true (staging) or false (production), or 1 / 0 — quoted or not'
+      chat_streaming_enabled:
+        # Same spelling contract as certbot_staging: the row emits the
+        # canonical lowercase value and an empty/invalid value must be
+        # refused instead of silently disabling SSE (#3142).
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (streaming on) or false (streaming off), or 1 / 0 — quoted or not'
   tasks:
     - name: Refuse a profile flag value this deployment cannot interpret
       ansible.builtin.assert:

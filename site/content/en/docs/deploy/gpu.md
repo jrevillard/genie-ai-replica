@@ -556,7 +556,7 @@ For production topologies where AI services run on a dedicated GPU node
 separate from the app stack, see
 [Docker Swarm Setup → Remote GPU Node](/docs/deploy/docker-swarm-setup/#remote-gpu-node)
 and set `GPU_NODE_HOST`, `VLLM_API_KEY`, and (for self-signed certs)
-`OPEA_SSL_SKIP_VERIFY=1` on the app node.
+`MODEL_SSL_SKIP_VERIFY=1` on the app node.
 
 ## Kubernetes GPU modes
 

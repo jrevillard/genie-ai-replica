@@ -109,25 +109,26 @@ source first** (the file in the repo), then regenerate.
 | `VUE_APP_AVAILABLE_LOCALES` | _(unset = all)_ | frontend | Comma-separated codes (e.g. `en,es`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `KEYCLOAK_SUPPORTED_LOCALES` | _(curated default)_ | keycloak | JSON array (e.g. `["en","es"]`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `STREAMING_TRANSLATION_ENABLED` | `1` | backend, agent-service | `1`/`0` (unset counts as `1`); stream the target-language translation during generation instead of translating the finished answer at the end of the stream. The frontend never translates chat answers client-side. On the agentic path the per-unit relay needs a GPU-backed translator, and the end-of-stream translation is GPU-only: it is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The agent-service reads the same var as its delta-stream switch, at config load (a restart takes the change there). |
+| `CHAT_STREAMING_ENABLED` | `true` | backend, agent-service | SSE streaming for chat responses. Disabled only by the exact lowercase `false`; any other value enables it. Ansible accepts `true`/`false`/`1`/`0` and renders the canonical lowercase value. |
+| `MODEL_SSL_SKIP_VERIFY` | `0` | backend, agent-service, retrieval-service, dataprep-arango-service | `1` skips TLS verification for model-serving calls (self-signed GPU nodes). The transitional chart spelling `OPEA_SSL_SKIP_VERIFY` is read as a fallback until chart wave #3144. |
 | `KC_GRAFANA_CLIENT_ID` | `grafana` | keycloak, grafana | OIDC client ID for Grafana SSO |
 | `KC_GRAFANA_CLIENT_SECRET` | _(required when observability enabled)_ | keycloak, grafana | OIDC client secret |
 
 ## Agent tier (the agentic path)
 
-The agent tier is the **default answering path** (the legacy chatqna relay is
-retired from the default posture). Its knobs ship as deployment
-configuration: the code invents no number, and a run against a deployment
-that has not sized its own runs is answered 503 naming the missing knob. An
-EMPTY value is not a budget: the reader refuses it, and the CHART refuses an
-emptied row at render — but the Compose and Ansible surfaces SUBSTITUTE the
-reference for an unset or emptied value (`${VAR:-reference}`), so a knob
-emptied there runs the reference instead of being refused.
+The agent tier is the **only answering path** (the legacy chatqna relay was
+retired by #3145). Its knobs ship as deployment configuration: the code
+invents no number, and a run against a deployment that has not sized its own
+runs is answered 503 naming the missing knob. An EMPTY value is not a budget:
+the reader refuses it, and the CHART refuses an emptied row at render — but
+the Compose and Ansible surfaces SUBSTITUTE the reference for an unset or
+emptied value (`${VAR:-reference}`), so a knob emptied there runs the
+reference instead of being refused.
 
 ### The tier's posture and credentials
 
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
-| `AGENT_ENABLED` | `1` | backend, agent-service | The tier's activation flag: `1` = the agentic path answers. **TRANSITIONAL** — the retirement's Phase 2 deletes it with the legacy family (#3142); do not build a deployment around it. On Swarm it also gates the replica counts (profiles are ignored there); in Compose the `agent` profile still gates the services. |
 | `AGENT_SERVICE_URL` | `http://agent-service:8010` | backend | The BFF's routing target on the agentic branch. |
 | `AGENT_ARANGO_PASSWORD` | _(no default — must be set)_ | agent-service, the run-store one-shot | The agent run store's own ArangoDB credential (least privilege: the store write, no foreign grants). The provisioning one-shot creates the `agent-service` user with it; an empty value fails the one-shot by name. |
 | `AGENT_AUDIT_KEY` | _(no default — must be set)_ | agent-service | The run store's integrity key (ADR-018 R9): the audit rows' digest, the row MAC, the MAC'd call count and the approval rows' at-rest encryption key from it. A run whose evidence cannot be keyed is refused (503 naming the knob). |

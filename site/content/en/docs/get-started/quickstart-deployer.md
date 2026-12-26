@@ -303,12 +303,12 @@ Set on the **app node** in `.env`:
 GPU_NODE_HOST=<gpu-node-ip-or-hostname>     # e.g. gpu.example.com
 GPU_MODEL_REPLICAS=0                        # Docker Swarm: scale GPU containers (vllm, tei, tei_reranker) to 0 on the app node. Docker Compose: omit --profile gpu-models — the env var is ignored (gpu-models is profile-gated).
 VLLM_API_KEY=<api-key>                      # Authorization: Bearer on GPU node nginx
-OPEA_SSL_SKIP_VERIFY=1                      # ONLY if GPU node uses self-signed certs
+MODEL_SSL_SKIP_VERIFY=1                      # ONLY if GPU node uses self-signed certs
 KEYCLOAK_SSL_SKIP_VERIFY=1                  # ONLY if Keycloak uses self-signed certs
 NODE_TLS_REJECT_UNAUTHORIZED=0              # ONLY if NGINX on this host uses self-signed
 ```
 
-> **Security**: in production set `OPEA_SSL_SKIP_VERIFY=0`,
+> **Security**: in production set `MODEL_SSL_SKIP_VERIFY=0`,
 > `KEYCLOAK_SSL_SKIP_VERIFY=0`, `NODE_TLS_REJECT_UNAUTHORIZED=1` — the
 > `=1`/`=0` overrides are dev-only. See the
 > [self-signed cert table](/docs/deploy/docker-swarm-setup/#self-signed-certificates--quick-reference)

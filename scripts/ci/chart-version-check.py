@@ -1125,7 +1125,17 @@ def chart_commits():
             # The push IS the release branch's own advance: every commit
             # it carries lands, and two of them sharing a version number
             # spend it twice.
-            landed = release_chain(f"{push_base}..HEAD") or []
+            landed = release_chain(f"{push_base}..HEAD")
+            if landed is None:
+                # The batch's states cannot be walked: what the change
+                # LANDS is unknown, so the collision check would compare
+                # NOTHING and the gate would answer PASS — the
+                # laundering this check exists to stop. Every other
+                # unreadable read on this path is loud; this one was
+                # not. A shallow checkout is mendable (the job deepens
+                # and asks again); on a complete one the history is
+                # broken.
+                return OUT_OF_REACH if is_shallow() else UNREADABLE
             return push_base, resolved("HEAD"), commits, "HEAD", landed
         # A root-commit push has no parent to measure against: the
         # derivations below (the fork-point scan, then the last resort)
@@ -1311,27 +1321,22 @@ def main():
             # carries no chart edit at all.
             print("no chart commits in this change — nothing to check")
             return 0
-        lead = (
-            "this change's chart span" if bound is not None
-            else "the last chart change"
-        )
-        span = (
-            f"{bound[:8]} -> {endpoint_label[:8]}" if bound is not None
-            else newest[:8]
-        )
-        print(
-            f"{lead} ({span}) touched no content — the content needs no "
-            "version bump"
-        )
         # The span needs no bump — but the version this change LANDS may
         # still be one the release line already spent (a change that sets
         # the version back over the line's content, without touching that
         # content). The collision check below judges the LANDED version,
         # so it runs even with an empty span.
+        #
+        # ONE line for the verdict: the span's own statement ("touched
+        # no content") and the version's movement are one fact, and a
+        # reader — or a log scraper keying on the first line — must not
+        # read one of them as the answer.
         moved = (
             f"the chart's version moved {old} -> {new} without a content change"
+            " — the content needs no version bump"
             if old != new
             else f"the chart's version stayed at {new} without a content change"
+            " — the content needs no version bump"
         )
     else:
         moved = f"the chart's version moved {old} -> {new} with its content"

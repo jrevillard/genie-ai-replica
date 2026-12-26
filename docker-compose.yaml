@@ -399,10 +399,13 @@ services:
       # #2197 — the PROXY BUFFERS (nginx directives injected by Kong's
       # nginx_http_* mechanism). A response larger than the buffers is spooled
       # to a temp file on the proxy host ("an upstream response is buffered to
-      # a temporary file" in the Kong log). Unset = nginx's defaults.
-      - KONG_NGINX_HTTP_PROXY_BUFFER_SIZE=${KONG_NGINX_HTTP_PROXY_BUFFER_SIZE:-}
-      - KONG_NGINX_HTTP_PROXY_BUFFERS=${KONG_NGINX_HTTP_PROXY_BUFFERS:-}
-      - KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE=${KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE:-}
+      # a temporary file" in the Kong log). Unset = nginx's defaults, spelled
+      # out: an EMPTY KONG_NGINX_* value makes Kong coerce the absent directive
+      # to boolean true at boot and crash ("nginx_http_proxy_buffers is not a
+      # string: 'true'", #3160).
+      - KONG_NGINX_HTTP_PROXY_BUFFER_SIZE=${KONG_NGINX_HTTP_PROXY_BUFFER_SIZE:-4k}
+      - KONG_NGINX_HTTP_PROXY_BUFFERS=${KONG_NGINX_HTTP_PROXY_BUFFERS:-8 4k}
+      - KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE=${KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE:-1024m}
       - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
     healthcheck:
       test: ["CMD", "kong", "health"]

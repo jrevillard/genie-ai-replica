@@ -31,6 +31,8 @@ Run the following to install dependencies (assuming this is a package):
 npm install winston winston-daily-rotate-file arangojs async-retry express-rate-limit validator geoip-lite
 ```
 
+`tracing.js` additionally requires the OpenTelemetry SDK and exporter packages. They are declared as optional `peerDependencies`: the component that boots `tracing.js` owns their installation, and optional peers keep shared/lib's own `npm ci` from installing the SDK tree (`@opentelemetry/semantic-conventions` can still be present transitively through `@opentelemetry/core`).
+
 If this is used as a local module, require it in your project:
 
 ```javascript

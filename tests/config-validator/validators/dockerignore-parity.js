@@ -34,6 +34,7 @@ const { spawnSync } = require('child_process');
 // trailing slashes, resolve `..` where possible. The builder cleans each
 // pattern before compiling it, so `logs/` becomes `logs`.
 function cleanPath(p) {
+  const absolute = p.startsWith('/');
   const parts = [];
   for (const part of p.split('/')) {
     if (!part || part === '.') continue;
@@ -44,7 +45,9 @@ function cleanPath(p) {
       parts.push(part);
     }
   }
-  return parts.length ? parts.join('/') : '.';
+  const joined = parts.join('/');
+  if (absolute) return `/${joined}`;
+  return joined || '.';
 }
 
 const REGEX_SPECIAL = new Set(['.', '+', '(', ')', '|', '{', '}', '$']);
@@ -287,7 +290,8 @@ function parseDockerfileCopySources(content) {
     for (const source of tokens.slice(0, -1)) {
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source)) continue; // ADD <url>
       let s = source;
-      if (s.startsWith('./')) s = s.slice(2);
+      while (s.startsWith('./')) s = s.slice(2);
+      while (s.endsWith('/.')) s = s.slice(0, -2);
       s = s.replace(/\/+$/, '') || '.';
       sources.push({ source: s, hasVariable: /\$\{?[A-Za-z_]/.test(s) });
     }
@@ -404,75 +408,41 @@ function gitIgnoredPaths(root, repoPaths) {
   return ignored;
 }
 
-// Every probe a job's Dockerfile can copy from its build context. Returns
-// `{context, candidates: [{repoPath, dockerPath, probe, source}],
-// hasDirectorySource}`.
-function candidatesForJob(root, job, probes, stat = fs.statSync) {
-  const context = cleanPath(job.context) === '.' ? '' : cleanPath(job.context);
-  const dockerfileContent = fs.readFileSync(path.join(root, job.dockerfile), 'utf8');
-  const sources = parseDockerfileCopySources(dockerfileContent);
-  const candidates = [];
-  let hasDirectorySource = false;
+// Every probe that can appear in a build context, as context-relative Docker
+// paths: the whole context is what Docker receives, not just the files a
+// Dockerfile happens to COPY. A nested .gitignore outside the context cannot
+// match anything inside it; a nested one inside the context constrains its
+// probes to its own subtree.
+function candidatesForContext(context, gitignores) {
+  const contextRoot = cleanPath(context) === '.' ? '' : cleanPath(context);
+  const candidates = new Map();
 
-  for (const { source, hasVariable } of sources) {
-    if (hasVariable) continue;
-    const sourceRepo = source === '.' ? context : joinRepo(context, source);
-    let isDir = false;
-    if (!/[*?[]/.test(source)) {
-      try {
-        isDir = stat(path.join(root, sourceRepo)).isDirectory();
-      } catch {
-        isDir = false;
-      }
-    } else if (source.endsWith('/')) {
-      isDir = true;
-    }
-    if (isDir) hasDirectorySource = true;
+  const add = (repoPath) => {
+    if (!isAncestor(contextRoot, repoPath)) return;
+    candidates.set(repoPath, {
+      repoPath,
+      dockerPath: relativeTo(contextRoot, repoPath)
+    });
+  };
 
-    if (isDir) {
-      for (const probe of probes) {
-        if (probe.kind === 'name') {
-          let probeRoot = null;
-          if (isAncestor(probe.base, sourceRepo)) probeRoot = sourceRepo;
-          else if (isAncestor(sourceRepo, probe.base)) probeRoot = probe.base;
-          if (probeRoot === null) continue;
-          const probeName = probe.isDir ? `${probe.name}/probe` : probe.name;
-          for (const relativeName of [probeName, `nested/${probeName}`]) {
-            const repoPath = joinRepo(probeRoot, relativeName);
-            candidates.push({
-              repoPath,
-              dockerPath: relativeTo(context, repoPath),
-              probe,
-              source
-            });
-          }
-        } else {
-          const probePath = probe.isDir ? `${probe.path}/probe` : probe.path;
-          const repoPath = joinRepo(probe.base, probePath);
-          if (isAncestor(sourceRepo, repoPath)) {
-            candidates.push({
-              repoPath,
-              dockerPath: relativeTo(context, repoPath),
-              probe,
-              source
-            });
-          }
-        }
-      }
-    } else {
-      // A named file source can only carry its own name; probe it directly.
-      if (isAncestor(context, sourceRepo)) {
-        candidates.push({
-          repoPath: sourceRepo,
-          dockerPath: relativeTo(context, sourceRepo),
-          probe: null,
-          source
-        });
+  for (const { base, probes } of gitignores) {
+    for (const probe of probes) {
+      if (probe.kind === 'name') {
+        let probeRoot = null;
+        if (isAncestor(base, contextRoot)) probeRoot = contextRoot;
+        else if (isAncestor(contextRoot, base)) probeRoot = base;
+        if (probeRoot === null) continue;
+        const probeName = probe.isDir ? `${probe.name}/probe` : probe.name;
+        add(joinRepo(probeRoot, probeName));
+        add(joinRepo(probeRoot, `nested/${probeName}`));
+      } else {
+        const probePath = probe.isDir ? `${probe.path}/probe` : probe.path;
+        add(joinRepo(base, probePath));
       }
     }
   }
 
-  return { context, candidates, hasDirectorySource };
+  return [...candidates.values()];
 }
 
 // The full real-tree check. `root` is the repository root.
@@ -493,16 +463,30 @@ function findParityGaps(root) {
     throw new Error(`cannot enumerate tracked files: ${err.message}`, { cause: err });
   }
 
-  const probes = trackedFiles
+  const gitignores = trackedFiles
     .filter((file) => path.posix.basename(file) === '.gitignore')
-    .flatMap((file) => {
-      const base = path.posix.dirname(file);
-      return probesForGitignore(base === '.' ? '' : base, fs.readFileSync(path.join(root, file), 'utf8'));
+    .map((file) => {
+      const dir = path.posix.dirname(file);
+      const base = dir === '.' ? '' : dir;
+      return {
+        file,
+        base,
+        probes: probesForGitignore(base, fs.readFileSync(path.join(root, file), 'utf8'))
+      };
     });
+  const probes = gitignores.flatMap((entry) => entry.probes);
 
   const perJob = jobs.map((job) => {
-    const { context, candidates, hasDirectorySource } = candidatesForJob(root, job, probes);
-    return { job, context, candidates, hasDirectorySource };
+    const context = cleanPath(job.context) === '.' ? '' : cleanPath(job.context);
+    const candidates = candidatesForContext(context, gitignores);
+    // A tracked-but-gitignored file (force-added, or ignored after the fact) is
+    // also in the context: real paths catch whatever a probe did not sample.
+    for (const file of trackedFiles) {
+      if (isAncestor(context, file) && !candidates.some((c) => c.repoPath === file)) {
+        candidates.push({ repoPath: file, dockerPath: relativeTo(context, file) });
+      }
+    }
+    return { job, context, candidates };
   });
 
   const allRepoPaths = perJob.flatMap((entry) => entry.candidates.map((c) => c.repoPath));
@@ -512,24 +496,23 @@ function findParityGaps(root) {
   const gaps = [];
   let candidatesChecked = 0;
 
-  for (const { job, candidates, hasDirectorySource } of perJob) {
-    const ignoreCandidates = effectiveDockerignore(job.context, job.dockerfile);
-    const ignoreFile = ignoreCandidates.find((file) => fs.existsSync(path.join(root, file)));
+  for (const { job, candidates } of perJob) {
+    const ignoreFile = effectiveDockerignore(job.context, job.dockerfile).find((file) =>
+      fs.existsSync(path.join(root, file))
+    );
     if (!ignoreFile) {
-      if (hasDirectorySource) {
-        gaps.push({
-          job: job.name,
-          imageName: job.imageName,
-          dockerfile: job.dockerfile,
-          context: job.context,
-          dockerignore: null,
-          gitignore: null,
-          gitPattern: null,
-          path: null,
-          dockerPath: null,
-          reason: 'the Dockerfile copies a directory but the build context has no .dockerignore'
-        });
-      }
+      gaps.push({
+        job: job.name,
+        imageName: job.imageName,
+        dockerfile: job.dockerfile,
+        context: job.context,
+        dockerignore: null,
+        gitignore: null,
+        gitPattern: null,
+        path: null,
+        dockerPath: null,
+        reason: 'the build context has no .dockerignore'
+      });
       continue;
     }
     if (!dockerignoreCache.has(ignoreFile)) {
@@ -571,6 +554,6 @@ module.exports = {
   effectiveDockerignore,
   probesForGitignore,
   gitIgnoredPaths,
-  candidatesForJob,
+  candidatesForContext,
   findParityGaps
 };

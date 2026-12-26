@@ -71,19 +71,35 @@ mobile/
 .opencode/
 _bmad-output/
 
-# Name-rule parity with the repository .gitignore (enforced by
-# tests/config-validator/__tests__/dockerignore-parity.test.js). Docker
-# matches a slashless pattern at the context root only, so nested names carry
-# the `**/` prefix. Keep in step with the root .gitignore name rules.
+# Name-rule parity with the repository .gitignore rules (enforced by
+# tests/config-validator/__tests__/dockerignore-parity.test.js). Docker's
+# patternmatcher matches a slashless pattern at the context root only, so
+# nested names carry the `**/` prefix. `**/.*` covers every hidden file and
+# directory; a build that needs one must re-include it with a `!` rule below.
+# The root-only trees below are specific to this context: `charts/` is the
+# Helm chart tree (a nested `charts/` under frontend/src is application code)
+# and `site/` is the Hugo site.
+**/.*
 **/node_modules
 **/dist
 **/build
 **/logs
+**/data
+**/uploads
 **/coverage
 **/coverage-json
 **/reports
 **/test-results
-**/.env*
+**/pids
+**/arango_data
+**/database_backups
+**/jspm_packages
+**/typings
+**/_bmad*
+**/artifacts
+**/lib-cov
+**/bower_components
+**/*.egg-info
 **/*.log*
 **/*-log.txt
 **/*.crt
@@ -98,33 +114,10 @@ _bmad-output/
 **/*.swp
 **/*.swo
 **/*~
-**/__pycache__
-**/.pytest_cache
-**/.ruff_cache
-**/.venv
-**/.venv-linux
-**/.nyc_output
-**/.coverage
-**/.npm
-**/.eslintcache
-**/.node_repl_history
-**/.tmp
-**/pids
-**/arango_data
-**/database_backups
-**/jspm_packages
-**/.DS_Store
 **/Thumbs.db
+**/__pycache__
+**/*.tgz
 **/core.*
-**/.worktrees
-**/.roo
-**/.tokensave
-**/.openapi-tools
-**/.scratch-pii
-**/.fmtcheck
-**/.archify
-**/_bmad-worktrees
-**/.playwright*
 **/* - Copy*
 **/* copy*
 **/*copy)*
@@ -135,10 +128,34 @@ _bmad-output/
 **/okf-scenario-credentials.json
 **/okf-smoke-tokens.json
 **/ci-status.json
-**/.e2e-run.lock
 **/jest.worktree.config.js
 **/smoke-*.xlsx
 **/craft_mlt_*.zip
 **/english_g2.zip
 **/docker-compose.override.yml
 **/bash.exe.stackdump
+**/docrepo.env
+**/s05_pipeline_comparison_2*.json
+**/corpus/cases.local.json
+**/kong_backups
+**/default.conf
+**/certs
+
+# Root-context exclusions derived from nested .gitignore files.
+charts/
+site/
+configs/nginx-gpu/
+_count_suites.cjs
+_msg-*.txt
+_probe_*.py
+_q_*.json
+_suite_backup_*.json
+check-logs.sh
+deploy-cloud*.sh
+redeploy-*.sh
+ssh-cloud.sh
+
+# Re-included after the parity block: Docker is last-match-wins, so these
+# exceptions must stay below `**/.*` to keep their effect.
+!.env.t4
+!.env.rtx6000

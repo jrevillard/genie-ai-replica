@@ -10,14 +10,16 @@
 // unstaged) while the file still enters the image.
 //
 // This gate enumerates the build contexts from .gitlab-ci.yml, derives the
-// probe paths every tracked .gitignore rule ignores, intersects them with
-// each Dockerfile's COPY surface, and checks the effective .dockerignore with
-// a port of moby/patternmatcher v0.6.x `MatchesOrParentMatches`. Git decides
-// which probes are ignored through `git check-ignore --no-index`, so the two
-// sides are evaluated by their real implementations.
+// probe paths every tracked .gitignore rule ignores over the WHOLE build
+// context, and checks the effective .dockerignore with a port of
+// moby/patternmatcher v0.6.x `MatchesOrParentMatches`. Git decides which
+// probes are ignored through `git check-ignore --no-index`, so the two sides
+// are evaluated by their real implementations.
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
+const { withTree } = require('../validators/temp-tree');
 const {
   dockerignoreMatches,
   parseDockerignore,
@@ -67,6 +69,12 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     expect(parsed[0].pattern).toBe('logs');
     expect(dockerignoreMatches(parsed, 'logs/a.txt')).toBe(true);
   });
+
+  test('a leading slash is preserved, so the pattern matches no relative path', () => {
+    const parsed = rules('/google-credentials*.json\n');
+    expect(parsed[0].pattern).toBe('/google-credentials*.json');
+    expect(dockerignoreMatches(parsed, 'google-credentials.json')).toBe(false);
+  });
 });
 
 describe('Dockerfile COPY source parsing', () => {
@@ -82,6 +90,12 @@ describe('Dockerfile COPY source parsing', () => {
     expect(parseDockerfileCopySources(content)).toEqual([
       { source: 'app.js', hasVariable: false },
       { source: 'src', hasVariable: false }
+    ]);
+  });
+
+  it('normalizes a trailing `/.` to the directory itself', () => {
+    expect(parseDockerfileCopySources('COPY gov-chat-backend/. ./src\n')).toEqual([
+      { source: 'gov-chat-backend', hasVariable: false }
     ]);
   });
 
@@ -135,6 +149,53 @@ describe('CI build context parsing', () => {
   });
 });
 
+describe('findParityGaps reports real gaps on a synthetic repository', () => {
+  const ci = [
+    'build:synthetic:',
+    '  variables:',
+    '    IMAGE_NAME: "synthetic"',
+    '    CONTEXT: "."',
+    '    DOCKERFILE: "Dockerfile"',
+    '  script:',
+    '    - "true"',
+    ''
+  ].join('\n');
+  const run = (files) =>
+    withTree('dockerignore-parity-', files, (root) => {
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      execFileSync('git', ['add', '-A'], { cwd: root });
+      return findParityGaps(root);
+    });
+
+  test('a build context with no .dockerignore is a gap', () => {
+    const report = run({
+      '.gitignore': 'secret.txt\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.gaps).toEqual([expect.objectContaining({ reason: 'the build context has no .dockerignore' })]);
+  });
+
+  test('a git-ignored name missing from .dockerignore is a gap', () => {
+    const report = run({
+      '.gitignore': 'secret.txt\n',
+      '.dockerignore': '**/other\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.gaps.map((gap) => gap.path).sort()).toEqual(['nested/secret.txt', 'secret.txt']);
+    expect(report.gaps.every((gap) => gap.dockerignore === '.dockerignore')).toBe(true);
+  });
+
+  test('a covering rule clears the gap', () => {
+    const report = run({
+      '.gitignore': 'secret.txt\n',
+      '.dockerignore': '**/secret.txt\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.candidatesChecked).toBeGreaterThan(0);
+  });
+});
+
 describe('the repository build contexts match the ignore rules', () => {
   const report = findParityGaps(ROOT);
 
@@ -146,7 +207,7 @@ describe('the repository build contexts match the ignore rules', () => {
     expect(contexts).toContain('.');
   });
 
-  test('no git-ignored path under a Dockerfile COPY source enters a build context', () => {
+  test('no git-ignored path enters a build context', () => {
     expect(report.gaps).toEqual([]);
   });
 
@@ -160,11 +221,12 @@ describe('the repository build contexts match the ignore rules', () => {
   });
 
   test('config:validate runs when a Dockerfile or an ignore file changes', () => {
-    const ci = fs.readFileSync(CI_FILE, 'utf8');
-    const start = ci.indexOf('\nconfig:validate:');
+    const lines = fs.readFileSync(CI_FILE, 'utf8').split('\n');
+    const start = lines.findIndex((line) => line === 'config:validate:');
     expect(start).toBeGreaterThan(-1);
-    const job = ci.slice(start);
-    for (const trigger of ['**/Dockerfile*', '**/.dockerignore', '.gitignore', '.gitlab-ci.yml']) {
+    const nextJob = lines.findIndex((line, index) => index > start && /^[\w:.-]+:/.test(line));
+    const job = lines.slice(start, nextJob === -1 ? lines.length : nextJob).join('\n');
+    for (const trigger of ['**/Dockerfile*', '**/.dockerignore', '.gitignore', '**/.gitignore', '.gitlab-ci.yml']) {
       expect(job).toContain(`- "${trigger}"`);
     }
   });

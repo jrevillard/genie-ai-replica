@@ -1,0 +1,70 @@
+# Never ship repository-ignored files into the image or its build context.
+.git/
+
+# Name-rule parity with the repository .gitignore rules (enforced by
+# tests/config-validator/__tests__/dockerignore-parity.test.js). Docker's
+# patternmatcher matches a slashless pattern at the context root only, so
+# nested names carry the `**/` prefix. `**/.*` covers every hidden file and
+# directory; a build that needs one must re-include it with a `!` rule below.
+**/.*
+**/node_modules
+**/dist
+**/build
+**/logs
+**/data
+**/uploads
+**/coverage
+**/coverage-json
+**/reports
+**/test-results
+**/pids
+**/arango_data
+**/database_backups
+**/jspm_packages
+**/typings
+**/_bmad*
+**/artifacts
+**/lib-cov
+**/bower_components
+**/*.egg-info
+**/*.log*
+**/*-log.txt
+**/*.crt
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.pid*
+**/*.seed
+**/*.py[cod]
+**/*.tmp
+**/*.swp
+**/*.swo
+**/*~
+**/Thumbs.db
+**/__pycache__
+**/*.tgz
+**/core.*
+**/* - Copy*
+**/* copy*
+**/*copy)*
+**/Copy of *
+**/google-credentials*.json
+**/sealed-secrets-key*.json
+**/flux-git-auth.json
+**/HF-Tokens.txt
+**/okf-scenario-credentials.json
+**/okf-smoke-tokens.json
+**/ci-status.json
+**/jest.worktree.config.js
+**/smoke-*.xlsx
+**/craft_mlt_*.zip
+**/english_g2.zip
+**/docker-compose.override.yml
+**/bash.exe.stackdump
+**/docrepo.env
+**/s05_pipeline_comparison_2*.json
+**/corpus/cases.local.json
+**/kong_backups
+**/default.conf
+**/certs

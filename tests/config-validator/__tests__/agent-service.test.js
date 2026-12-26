@@ -8,7 +8,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseComposeServiceContracts, parseComposeServiceBlock } = require('../validators/parse-compose');
+const {
+  parseComposeServiceContracts,
+  parseComposeServiceBlock,
+  composeAgentRow
+} = require('../validators/parse-compose');
 const { parseEnvTemplate } = require('../validators/parse-env');
 const {
   parseGenieAiImageNames,
@@ -92,15 +96,17 @@ describe('agent service (story 1.3)', () => {
     expect(block).toMatch(/GENIE_AI_AGENT_SERVER_IMAGE_TAG:-/);
   });
 
-  test('the activation flag gates the service and defaults to parked', () => {
+  test('the activation flag gates the service and defaults to ON', () => {
     const contracts = parseComposeServiceContracts(COMPOSE_PATH);
     const contract = contracts.find((entry) => entry.service === 'agent-service');
 
     expect(contract).toBeDefined();
     // Profile + replicas pair — the okf-server/certbot shape; the
-    // rationale lives on the compose block itself.
+    // rationale lives on the compose block itself. The flag defaults to 1
+    // (#3127 Phase 1): the agentic path is the default answering path, so
+    // the PROFILE is the remaining gate (the operator's footprint choice).
     expect(contract.profiles).toEqual(['agent']);
-    expect(contract.replicas).toBe('${AGENT_ENABLED:-0}');
+    expect(contract.replicas).toBe('${AGENT_ENABLED:-1}');
     expect(contract.envVars).toContain('AGENT_ENABLED');
   });
 });
@@ -379,10 +385,10 @@ describe('agentic activation wiring on the BFF container', () => {
     // absent from the service's environment block is unreachable by the
     // container, so an unwired flag leaves the BFF serving legacy while the
     // agent service runs. The exact defaults are pinned below — the flag
-    // default must park the agentic branch ('0') and the URL default must
-    // name the documented topology.
+    // default must route to the agentic branch ('1', #3127 Phase 1) and the
+    // URL default must name the documented topology.
     expect(backendEnvVars).toEqual(expect.arrayContaining(['AGENT_ENABLED', 'AGENT_SERVICE_URL']));
-    expect(backendBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-0\}/);
+    expect(backendBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-1\}/);
     expect(backendBlock).toMatch(/- AGENT_SERVICE_URL=\$\{AGENT_SERVICE_URL:-http:\/\/agent-service:8010\}/);
   });
 
@@ -643,7 +649,7 @@ describe('the mock-scheduler sidecar and the agent MCP knob', () => {
     // replica count (Swarm ignores profiles). Consumption is the URL knob's
     // decision, not the service's presence.
     expect(mockContract.profiles).toEqual(['agent']);
-    expect(mockContract.replicas).toBe('${AGENT_ENABLED:-0}');
+    expect(mockContract.replicas).toBe('${AGENT_ENABLED:-1}');
     // Internal only: no host port, no gateway route.
     expect(mockBlock).not.toMatch(/^\s*ports:/m);
     // Least privilege, the file's convention for every Python sidecar.
@@ -858,5 +864,152 @@ describe('the run store knobs (#2409)', () => {
     expect(documented.value).toBe('90');
     expect(envJ2).toMatch(/AGENT_RUN_RETENTION_DAYS=\{\{ agent_run_retention_days \| default\('90'\) \}\}/);
     expect(groupVars).toMatch(/^agent_run_retention_days: "90"$/m);
+  });
+});
+
+describe('the reference budget ships the same sizing on every deployment channel', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let envJ2Vars;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    // A commented-out row documents nothing the deployment passes: the
+    // block's comment lines must go before the rows are matched, or a
+    // stale commented row would satisfy the gate while the live row
+    // drifts — and the knob would never reach the container (the reader
+    // is fail-closed: every agentic run answers 503 naming it).
+    agentBlock = stripCommentLines(parseComposeServiceBlock(composeText, 'agent-service'));
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    envJ2Vars = parseAnsibleEnvVars(envJ2);
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  // The deployment carries the budget (#3127 Phase 1): the agentic path is
+  // the default answering path, so a deployment that sizes nothing must
+  // still answer — and the run surface reads its knobs fail-closed (the
+  // code invents no number). The FOUR channels (the compose block, the env
+  // template, the ansible env template and the ansible group_vars) must
+  // agree on the size: a venue that reads a different budget runs
+  // different runs, with every other gate green.
+  const BUDGET = [
+    ['AGENT_RUN_MAX_STEPS', 'agent_run_max_steps', '8'],
+    ['AGENT_RUN_MAX_MODEL_CALLS', 'agent_run_max_model_calls', '12'],
+    ['AGENT_RUN_MAX_TOOL_CALLS', 'agent_run_max_tool_calls', '12'],
+    ['AGENT_RUN_MAX_TOTAL_TOKENS', 'agent_run_max_total_tokens', '30000'],
+    ['AGENT_RUN_MAX_EVIDENCE_BYTES', 'agent_run_max_evidence_bytes', '200000'],
+    ['AGENT_RUN_MAX_WALL_CLOCK_SECONDS', 'agent_run_max_wall_clock_seconds', '240'],
+    ['AGENT_TOOL_TIMEOUT_MS', 'agent_tool_timeout_ms', '30000'],
+    ['AGENT_TOOL_MAX_RESULTS', 'agent_tool_max_results', '10'],
+    ['AGENT_TOOL_MAX_RESULT_BYTES', 'agent_tool_max_result_bytes', '50000'],
+    ['AGENT_VERDICT_JUDGE_TIMEOUT_MS', 'agent_verdict_judge_timeout_ms', '30000']
+  ];
+
+  test('every budget knob carries the same size on the four deployment channels', () => {
+    for (const [name, ansibleName, value] of BUDGET) {
+      // The compose row's own default, read through the SHARED row
+      // contract — one copy of the row's shape, never two. The row must
+      // also read the knob's OWN host variable (`sameTarget`): a row
+      // piped from another knob's variable takes that knob's value, and
+      // no other gate sees it (the env-template row of a commented knob
+      // is absent from the cross-reference).
+      const shipped = agentBlock.match(composeAgentRow(name, { sameTarget: true }));
+      expect(shipped).not.toBeNull();
+      expect(shipped[1]).toBe(value);
+      const documented = envDocumented.find((entry) => entry.name === name);
+      expect(documented).toBeDefined();
+      expect(documented.value).toBe(value);
+      // The env.j2 row's default, read through the SHARED ansible parser
+      // (its count catches a last-wins shadowing); the row's SHAPE and
+      // its BINDING to the group_vars name are asserted here, because
+      // that link is what carries the operator's override to the
+      // container, and the parser reads a default out of any row.
+      const emitted = envJ2Vars[name];
+      expect(emitted).toBeDefined();
+      expect(emitted.count).toBe(1);
+      expect(emitted.default).toBe(value);
+      expect(envJ2).toMatch(new RegExp(`${name}=\\{\\{ ${ansibleName} \\| default\\('${emitted.default}'\\) \\}\\}`));
+      expect(groupVars).toMatch(new RegExp(`^${ansibleName}: "${value}"$`, 'm'));
+    }
+  });
+
+  test('the runtime id carries the same name on the four deployment channels', () => {
+    // The runtime the deployment serves must match the IMAGE it pulls:
+    // the base image serves the reference loop, a variant build serves its
+    // harness. A channel that names another runtime serves a runtime the
+    // image does not carry — the service refuses at startup, naming the
+    // dependency it misses.
+    const shipped = agentBlock.match(composeAgentRow('AGENT_RUNTIME_ID', { sameTarget: true }));
+    expect(shipped).not.toBeNull();
+    expect(shipped[1]).toBe('custom-minimal-loop');
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_RUNTIME_ID');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('custom-minimal-loop');
+    const emitted = envJ2Vars.AGENT_RUNTIME_ID;
+    expect(emitted).toBeDefined();
+    expect(emitted.count).toBe(1);
+    expect(emitted.default).toBe('custom-minimal-loop');
+    // The row's SHAPE — the ansible binding, the cast and the trim — is
+    // the parser's blind spot, so it is asserted here; the VALUE is the
+    // parser's business.
+    expect(envJ2).toMatch(/AGENT_RUNTIME_ID=\{\{ agent_runtime_id \| default\('[^']+'\) \| string \| trim \}\}/);
+    expect(groupVars).toMatch(/^agent_runtime_id: "custom-minimal-loop"$/m);
+  });
+});
+
+describe('one flag decides the compose agentic stack', () => {
+  let composeText;
+  let contracts;
+
+  beforeAll(() => {
+    composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    contracts = parseComposeServiceContracts(COMPOSE_PATH);
+  });
+
+  test('the compose file states the pairing the flag needs', () => {
+    // The chart refuses a release with no answering path; Compose has no
+    // render step, so the counterpart is the compose file's own header —
+    // the surface the operator reads. The header states that the agent
+    // profile is REQUIRED with the flag on (the backend routes to the
+    // agentic leg, the agent-service runs only under the profile), and
+    // this case keeps that statement there.
+    // The header is the file's LEADING COMMENT BLOCK, read as such and
+    // not as a line count: the statement must be where the operator reads
+    // it, but the block's length is not a contract — a header that grows
+    // must not fail the suite, and a statement that moves out of the
+    // header must.
+    const headerLines = [];
+    for (const line of composeText.split('\n')) {
+      if (line.trim() === '' || line.trimStart().startsWith('#')) {
+        headerLines.push(line);
+        continue;
+      }
+      break;
+    }
+    const header = headerLines.join('\n');
+    expect(header).toContain('profiles: [agent]');
+    expect(header).toContain('AGENT_ENABLED');
+    expect(header).toMatch(/profile is REQUIRED with the default/);
+  });
+
+  test('the compose flag decides the service row, the store provisioning and the corpus service', () => {
+    // One flag for the whole tier. The service's OWN readiness row
+    // reports the value it sees (a row left at 0 makes a RUNNING agent
+    // report "not enabled"), the run-store one-shot's replicas decide
+    // whether the store is ever provisioned (at 0 the agent never starts),
+    // and the retrieval service's replicas decide whether the corpus
+    // exists. A row left behind at 0 parks one leg of a tier the
+    // deployment believes is on.
+    const agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    expect(agentBlock).toMatch(/- AGENT_ENABLED=\$\{AGENT_ENABLED:-1\}/);
+    const runStore = contracts.find((entry) => entry.service === 'agent-run-store-migrations');
+    expect(runStore).toBeDefined();
+    expect(runStore.replicas).toBe('${AGENT_ENABLED:-1}');
+    const retrieval = contracts.find((entry) => entry.service === 'retrieval-service');
+    expect(retrieval).toBeDefined();
+    expect(retrieval.replicas).toBe('${AGENT_ENABLED:-1}');
   });
 });

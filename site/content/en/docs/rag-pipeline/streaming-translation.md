@@ -4,7 +4,7 @@ description: Translate the answer in the target language WHILE the English strea
 weight: 11
 mode: explanation
 audience: developer, deployer
-last_reviewed: 2026-10-22
+last_reviewed: 2026-12-24
 persona: developer
 owner: "docs-stewards"
 aliases:
@@ -14,9 +14,14 @@ aliases:
 > **For backend developers and deployers.** This page explains the
 > `STREAMING_TRANSLATION_ENABLED` toggle that fixes [issue #829](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/829):
 > when a user asks in Spanish, the chat must show Spanish text **as it
-> streams**, not an English stream that flips at the end. The flag is
-> off by default — turning it on requires the GPU translation service and
-> a recent enough deployment to support unit boundaries.
+> streams**, not an English stream that flips at the end. The flag is ON
+> by default — turning it OFF returns the English-then-flip path. On the
+> agentic path the per-unit relay needs a GPU-backed translator; the legacy
+> path is not gated on one — it uses whichever backend the deployment
+> resolved (the CPU model when `TRANSLATION_BACKEND=cpu` — which is what the
+> chart derives when no translation endpoint is configured, and then no probe
+> runs at all — or when the `auto` probe finds no answer inside its readiness
+> window).
 
 ## The problem (issue #829)
 
@@ -113,14 +118,14 @@ the source) is passed through verbatim, so structure **between** units
 > If you want to debug the structural fidelity on a live deployment, set
 > `LOG_LEVEL=debug` on the backend — every unit emits
 > `[STREAM-TRANSLATE] IN=… sep=… OUT_head=… OUT_tail=…` at debug level
-> (see `query-routes.js:243`). Production logs at `LOG_LEVEL=info` are
+> (see `services/translation/stream-unit-relay.js:117`). Production logs at `LOG_LEVEL=info` are
 > silent.
 
 ## Configuration
 
 | Env var | Default | Effect |
 |---------|---------|--------|
-| `STREAMING_TRANSLATION_ENABLED` | `0` | Off by default. Set to `1` or `true` (case-insensitive) to enable unit-by-unit streaming translation. |
+| `STREAMING_TRANSLATION_ENABLED` | `1` | On by default (unset counts as `1`): the answer is translated unit by unit as the English stream arrives — on the agentic path the per-unit relay needs a GPU-backed translator. Set to `0` or `false` (case-insensitive) for the English-then-flip path: the per-unit relay is off and the finished answer is translated at the end of the stream instead — on the legacy path by the request-resolved translator (the CPU model only when the deployment resolves it to `cpu`), on the agentic path by the GPU-only leg, which is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). |
 | `TRANSLATION_BACKEND` | `auto` | Backend used for the translation calls (`cpu` workers or `gpu`). Ignored when a GPU API is configured — see below. |
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | The model that produces the translations. Must be in the GPU node's `model_store`. |
 
@@ -161,32 +166,64 @@ readiness window is wall-clock: a probe that hangs for its full timeout
 consumes the window in one attempt and lands on CPU after a single probe —
 the one-shot behavior, never worse.
 
-The flag is **read on every request** at
-[`query-routes.js:208`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)
-— no service restart needed. Restart only if you also change the
+The flag is **read on every request** by the BFF's shipped parse
+(`src/domain/translation/language-request.js`, `streamingTranslationEnabled()`)
+— no service restart needed for that half. The agent-service reads the SAME
+var as its delta-stream switch, and it reads it at CONFIG LOAD, so its half
+takes the change on a restart. Restart the BFF too if you also change the
 underlying model or backend.
 
 ## When the feature activates
 
 The feature is **request-scoped**, not deployment-wide. It activates only
-when **all three** conditions are met
-([`query-routes.js:208-213`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)):
+when **all three** conditions are met (the flag and the language in
+`src/domain/translation/language-request.js`, the relay in
+`services/agent-frame-writer.js`):
 
 ```javascript
+// src/domain/translation/language-request.js — the shipped parse: UNSET = ENABLED
 const streamingTranslationEnabled = ['1', 'true'].includes(
-  (process.env.STREAMING_TRANSLATION_ENABLED || '').toLowerCase()
+  (process.env.STREAMING_TRANSLATION_ENABLED || '1').toLowerCase()
 );
 const targetLanguage = requestedTargetLanguage(queryData); // trimmed, lower-cased
-const useStreamingTranslation = streamingTranslationEnabled && targetLanguage && targetLanguage !== 'en';
+// wantsTranslation(language): a non-empty language that is neither 'en' nor 'auto'
+const translationWanted = wantsTranslation(targetLanguage);
 ```
 
-1. `STREAMING_TRANSLATION_ENABLED` is truthy (`1` or `true`).
+1. `STREAMING_TRANSLATION_ENABLED` is `1` or `true` — **unset counts as
+   enabled**, and the BFF's parse is a WHITELIST: any other value (`yes`,
+   `on`, `2`) turns the per-unit path OFF. The agent-service reads the same
+   var with the tolerant vocabulary (`1`/`true` on, `0`/`false` off, anything
+   else malformed → the default, on, with a warning), so a malformed value
+   turns the two halves opposite ways.
 2. The request carries a non-empty `context.language`.
-3. `context.language` is not `en` (English).
+3. That language is neither `en` (English) nor `auto` (which asks for
+   detection, not for a target). A request that names no language at all
+   normalizes to the empty string and is treated the same way.
+
+On the **agentic** path (the default answering path since #3127 Phase 1)
+the per-unit relay adds a fourth condition: the translator must be
+GPU-backed (`services/agent-frame-writer.js`). Without one the units stay
+English. The finished answer is then translated at the end instead — by the
+GPU-only agentic leg, which runs only when a GPU translation API is
+configured (a `GPU_NODE_HOST` or an explicit translation endpoint; the
+in-cluster worker alone is compose’s pass-through default, not a
+configuration) and otherwise skips with its recorded reason
+(`gpu_not_configured`). A deployment with no translation API at all AND no
+in-cluster worker — so the `auto` probe finds no answer and the translator
+resolves to the CPU model — has no GPU API either, and its answer stays in
+English end to end. (With a worker that answers inside the readiness
+window the translator resolves to the GPU and the per-unit relay does run.)
+The
+legacy path is not gated on a GPU-backed translator: it uses the
+request-resolved backend (the CPU model when `TRANSLATION_BACKEND=cpu` —
+which is what the chart derives when no translation endpoint is configured,
+and then no probe runs at all — or when the `auto` probe finds no answer
+inside its readiness window).
 
 The third condition is the safety net for English users — even if an
 operator accidentally turns the flag on, English responses are not
-double-processed.
+double-processed, and an `auto` language is not translated at all.
 
 The requested language is normalized in one place
 (`src/domain/translation/language-request.js`) and then checked against
@@ -209,7 +246,7 @@ caller did not ask for — that is the whole point of the boundary.
 
 Any other failure is not a refusal — with one exception that happens
 before any request is served. The translation service is a **mandatory
-boot dependency** of the backend (`components/gov-chat-backend/index.js`):
+boot dependency** of the backend (`components/gov-chat-backend/src/host/main.js`):
 when a GPU API is configured and cannot be reached at startup, the
 backend does not start at all. There is no request to answer, and no
 English answer either — the deployment is down until the GPU API answers
@@ -292,7 +329,7 @@ skipped once the streaming translation failed.
 |---------|-------|-----|
 | Spanish stream is **all-English** then flips at the end | `STREAMING_TRANSLATION_ENABLED=0`, or the request did not carry `context.language` | Confirm the env var. Confirm the frontend sets `context.language` from `currentLocale` (see [Frontend → Chat UX](/docs/frontend/chat-ux/)). |
 | Spanish stream is **half English, half Spanish** | Translator threw on one unit, fallback fired for the rest | Check `docker service logs genieai_backend --since 5m 2>&1 \| grep stream_translation_unit_failed`. Common causes: GPU node down, model not loaded, OOM in the GPU. |
-| The request is refused with `400 UNSUPPORTED_LANGUAGE` | The requested language is not one the translation models have | Nothing to fix on the backend: the answer would have been in a language the caller did not ask for. The covered languages are the keys of the shipped map (`components/gov-chat-backend/src/domain/translation/language-maps/<model>-map.js`). |
+| The request is refused with `400 UNSUPPORTED_LANGUAGE` | The requested language is not one the translation models have | Nothing to fix on the backend: the answer would have been in a language the caller did not ask for. The covered languages are the keys of the shipped map (the directory `components/gov-chat-backend/src/domain/translation/language-maps/` — one map per model: `gemma-3-map.js`, `nllb-200-map.js`, `translategemma-map.js`, all derived from `language-registry.json`). |
 | Spanish stream has collapsed spacing (`"Frase uno.Frase dos."`) | Boundary detector missing the whitespace separator | This is the bug the boundary detector was designed to prevent — open an MR with a repro and the debug logs (`grep STREAM-TRANSLATE`). |
 | Translation latency is higher than the English stream rate | Translator is CPU-bound and falling behind | Switch `TRANSLATION_BACKEND` to `gpu` (much faster for the model). See [Deployment → Remote GPU node](/docs/deploy/gpu/). |
 | Every unit emits a debug line in production | `LOG_LEVEL=debug` was set and not reverted | The default `LOG_LEVEL=info` suppresses the `[STREAM-TRANSLATE]` lines. Confirm via `docker exec genieai_backend sh -c 'echo $LOG_LEVEL'`. |

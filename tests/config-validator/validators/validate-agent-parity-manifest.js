@@ -57,6 +57,7 @@ const AGENT_CALIBRATION_FILE = 'components/agent-service/capabilities/score_cali
 const AGENT_ADAPTERS_ENV_FILE = 'components/agent-service/capabilities/adapters/env/env_config.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
+const BACKEND_COMPOSE_SERVICE = 'backend';
 const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
 const RETRIEVAL_COMPOSE_SERVICE = 'retrieval-service';
 
@@ -436,21 +437,27 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   // legacy lane's OWN knobs and legitimately ride its block: the
   // no-green-wash prohibition is about the AGENT surface a waiver
   // protects, not these.
-  const forwardHalf = (service, mapForm) => {
+  // ONE forwarding check, three calls. The halves differ in two declared
+  // ways and nothing else: the CONSUMER whose rows the block must carry,
+  // and whether a WAIVED row is exempt (the retriever's own knobs ride
+  // the legacy block legitimately; the backend's waiver means "the agent
+  // service does not read it" and does NOT exempt the backend surface).
+  // The class rows carry `consumers: []` and land in the consumer check.
+  const forwardHalf = (service, mapForm, consumer, { skipWaived = true } = {}) => {
     const block = parseComposeServiceBlock(composeText, service);
     if (block === null) {
       errors.push(`gate(a): the compose file has no ${service} service block`);
       return;
     }
     for (const row of variables) {
-      if (!row || typeof row.name !== 'string' || row.waived) continue;
-      // Class rows carry `consumers: []` and land in the skip above.
-      if (!Array.isArray(row.consumers) || !row.consumers.includes('retriever')) continue;
+      if (!row || typeof row.name !== 'string') continue;
+      if (skipWaived && row.waived) continue;
+      if (!Array.isArray(row.consumers) || !row.consumers.includes(consumer)) continue;
       const match = block.match(composeForwardRow(row.name, mapForm));
       if (!match) {
         const shape = `${mapForm ? '' : '- '}${row.name}=\${${row.name}:-<default>}`;
         errors.push(
-          `gate(a): ${row.name} (the retriever reads it) but the compose ${service} ` +
+          `gate(a): ${row.name} (the ${consumer} reads it) but the compose ${service} ` +
             `block does not forward it as ${shape}`
         );
       } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
@@ -460,8 +467,18 @@ function validateAgentParityManifest(root = REPO_ROOT) {
       }
     }
   };
-  forwardHalf(RETRIEVER_COMPOSE_SERVICE, true);
-  forwardHalf(RETRIEVAL_COMPOSE_SERVICE, false);
+  forwardHalf(RETRIEVER_COMPOSE_SERVICE, true, 'retriever');
+  forwardHalf(RETRIEVAL_COMPOSE_SERVICE, false, 'retriever');
+
+  // Gate (a), the backend-consumer half. A row whose consumers include
+  // "backend" is read by the BFF, so the compose backend block must
+  // forward it with the manifest's default. The waiver's meaning is "the
+  // agent service does not read it" - it does NOT exempt the backend
+  // surface, and the manifest's contract is that its defaults are the
+  // DEPLOYED values. Without this half a backend-consumer row's default
+  // was a claim no gate compared: the manifest could disagree with the
+  // deployment it documents, silently.
+  forwardHalf(BACKEND_COMPOSE_SERVICE, false, 'backend', { skipWaived: false });
 
   return { errors };
 }

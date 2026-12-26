@@ -203,6 +203,70 @@ Usage: {{ include "genieai-umbrella.convergenceEnvSecretRows" .Values.data.keycl
 {{- join "\n" $out -}}
 {{- end -}}
 
+{{/*
+genieai-umbrella.envKnobProblems — the REQUIRED knobs an operator's map does
+not carry a usable value for.
+
+Signature:
+  {{ include "genieai-umbrella.envKnobProblems" (dict "map" <map> "knobs" (list "<name>")) }}
+
+Returns {"missing": [<name>...], "invalid": ["<name>=<value>"...]}: the
+names with NO value (absent or emptied) and the names whose value is not
+a number of at least 1. ONE home for the check: the agent tier's ten
+budget knobs and the backend's two translation allowances are the same
+class (a fail-closed reader that needs a positive number - nine of them
+read it as an integer, one as a float), and two copies of the loop had
+already drifted - one checked the shape, the other only the emptiness.
+
+Two rules make the answer the same on every map shape:
+
+  - the ABSENT key is read with hasKey, not with `default ""`: sprig's
+    default treats the integer 0 as EMPTY, so a `0` would have been
+    reported as "not set" on a raw map and as "not a number" on a
+    pre-stringified one - the same value, two diagnoses. The operator
+    set a number; the refusal must say so.
+  - the floor is 1, not "greater than zero": the readers refuse a value
+    below 1 - the integer readers do (the agent's required_positive_int
+    rejects "0.5" outright, the backend's parsePositiveInt truncates it
+    to 0 and refuses that), and the ONE float reader (the wall-clock
+    ceiling) would accept it, but a wall clock under a second is a
+    nonsense budget, so the stricter floor errs in the safe direction.
+    The chart refuses at render instead of letting a pod refuse it at
+    run time.
+  - the SHAPE is a WHOLE number: nine of the ten agent knobs are read by
+    required_positive_int, and int("8.0") RAISES - the runtime refuses a
+    decimal spelling of an integer knob outright. The backend's two
+    allowances go through parsePositiveInt, whose parseInt TRUNCATES one
+    ("8.0" becomes 8) - a budget that changes silently is exactly what
+    this render guard exists to catch, so the decimal is refused here and
+    NAMED. The ONE float reader (the wall-clock ceiling) would take a
+    fraction, but a whole number of seconds is the unit every shipped
+    value uses. The rule is therefore the STRICTEST of the three
+    readers, and the invariant it holds is the one that matters:
+    whatever the chart accepts, every reader accepts - a value the chart
+    admits is a value no pod refuses at run time.
+*/}}
+{{- define "genieai-umbrella.envKnobProblems" -}}
+{{- $map := .map | default dict -}}
+{{- $missing := list -}}
+{{- $invalid := list -}}
+{{- range $_ := (.knobs | default list) -}}
+{{- $raw := "" -}}
+{{- if hasKey $map . -}}
+{{- $raw = toString (index $map .) -}}
+{{- end -}}
+{{- $value := trim $raw -}}
+{{- if eq $value "" -}}
+{{- $missing = append $missing . -}}
+{{- else if not (regexMatch "^[0-9]+$" $value) -}}
+{{- $invalid = append $invalid (printf "%s=%s" . $value) -}}
+{{- else if lt (float64 $value) (float64 1) -}}
+{{- $invalid = append $invalid (printf "%s=%s" . $value) -}}
+{{- end -}}
+{{- end -}}
+{{- dict "missing" $missing "invalid" $invalid | toJson -}}
+{{- end -}}
+
 {{- define "genieai-umbrella.envRowsDedupe" -}}
 {{- /* Input: a JSON ARRAY of env rows. Output: the same rows with ONE
 entry per `name` — the LAST row for a name wins, emitted at the first

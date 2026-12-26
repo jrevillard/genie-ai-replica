@@ -35,6 +35,10 @@ import sys
 
 import yaml
 
+# libyaml when it is there: this gate parses chart-sized renders and the
+# pure Python loader is ~9x slower on them.
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 ROOT_SECRET = "arango-root-secret"
 
 # The migrate-tier Jobs: their provisioner credential IS root (they create
@@ -111,7 +115,7 @@ def main(argv) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     with open(argv[1]) as handle:
-        docs = [d for d in yaml.safe_load_all(handle) if d]
+        docs = [d for d in yaml.load_all(handle, Loader=LOADER) if d]
     verdicts = check(docs)
     failed = False
     for name, verdict in sorted(verdicts.items()):

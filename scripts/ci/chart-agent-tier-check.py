@@ -21,33 +21,44 @@ still says "0" (the BFF answers with the legacy leg while the agent sits
 idle) — or the reverse, a backend that routes to an agent service nobody
 renders — would pass every other check in the pipeline.
 
-This script asserts the contract on the two renders that carry it:
+This script asserts the contract on the renders that carry it:
 
-  base render (the tier off)  -> no agent workload, and the backend's
-                                  AGENT_ENABLED row reads "0"
-  agent render (the tier on)   -> the Deployment, the Service, the
-                                  tool-catalog ConfigMap and its mount,
-                                  and the backend's AGENT_ENABLED row
-                                  reads "1" with the agent's address
+  every render it is given  -> the Deployment, the Service, the
+                               tool-catalog ConfigMap and its mount, the
+                               run-store migration Job, the tier's
+                               PodDisruptionBudget, and the backend's
+                               AGENT_ENABLED row reads "1" with the
+                               agent's address
 
-Usage: scripts/ci/chart-agent-tier-check.py <tier-off-render.yaml> <tier-on-render.yaml>
+The tier is the DEFAULT answering path (#3127 Phase 1), so every render
+carries it. The opposite posture - the agent tier OFF - is no longer a
+render at all: the chart refuses it ("agent off, legacy retired",
+templates/services/backend.yaml), and that refusal is asserted by the
+render-guard suite (scripts/ci/render-guards-check.sh), not here.
+
+Usage: scripts/ci/chart-agent-tier-check.py <render.yaml> [<render.yaml> ...]
 """
 
 import sys
 
 import yaml
 
+# libyaml when it is there: this gate parses thirteen chart-sized renders
+# and the pure Python loader is ~9x slower on them.
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 AGENT_COMPONENT = "agent-service"
 AGENT_SERVICE = "agent-service"
 AGENT_CATALOG = "agent-tool-catalog"
 AGENT_RUN_STORE_JOB = "-agent-run-store-migrations"
+AGENT_PDB = "-agent-service-pdb"
 CATALOG_MOUNT = "/app/config"
 
 
 def load(path):
     """The rendered documents of one render."""
     with open(path) as handle:
-        return [doc for doc in yaml.safe_load_all(handle) if doc]
+        return [doc for doc in yaml.load_all(handle, Loader=LOADER) if doc]
 
 
 def workloads(docs):
@@ -89,6 +100,15 @@ def jobs(docs):
         doc["metadata"]["name"]: doc
         for doc in docs
         if isinstance(doc, dict) and doc.get("kind") == "Job"
+    }
+
+
+def disruption_budgets(docs):
+    """{name: PodDisruptionBudget}."""
+    return {
+        doc["metadata"]["name"]: doc
+        for doc in docs
+        if isinstance(doc, dict) and doc.get("kind") == "PodDisruptionBudget"
     }
 
 
@@ -139,33 +159,6 @@ def service_ports(service):
         if "port" in port:
             out[port["port"]] = port.get("targetPort")
     return out
-
-
-def check_tier_off(docs, failures):
-    """The tier is off: the chart renders no agent workload at all."""
-    if AGENT_COMPONENT in workloads(docs):
-        failures.append(
-            f"the agent tier is off, but the chart still renders an {AGENT_COMPONENT} Deployment"
-        )
-    if AGENT_SERVICE in services(docs):
-        failures.append(
-            f"the agent tier is off, but the chart still renders the {AGENT_SERVICE} Service"
-        )
-    if AGENT_CATALOG in configmaps(docs):
-        failures.append(
-            f"the agent tier is off, but the chart still renders the {AGENT_CATALOG} ConfigMap"
-        )
-    if any(name.endswith(AGENT_RUN_STORE_JOB) for name in jobs(docs)):
-        failures.append(
-            "the agent tier is off, but the chart still renders the agent-run-store-migrations Job"
-        )
-    flag = backend_env(docs, "AGENT_ENABLED")
-    if flag != "0":
-        failures.append(
-            f"the agent tier is off, but the backend's AGENT_ENABLED row reads {flag!r} "
-            "(it must read '0' — a backend that routes to an agent nobody renders is the "
-            "half-activated deployment the flag exists to prevent)"
-        )
 
 
 def check_tier_on(docs, failures):
@@ -242,6 +235,17 @@ def check_tier_on(docs, failures):
             "the agent demands the store and never creates it"
         )
 
+    # The tier's PodDisruptionBudget is gated by the same switch, so it
+    # belongs to the tier's shape: a chart edit that renames or drops it
+    # leaves every other gate green (the render-guard suite asserts its
+    # ABSENCE in the tier-off posture, and an absence assertion cannot
+    # tell "absent because the tier is off" from "absent altogether").
+    if not any(name.endswith(AGENT_PDB) for name in disruption_budgets(docs)):
+        failures.append(
+            "the agent tier is on, but the chart renders no agent-service PodDisruptionBudget - "
+            "the tier's own disruption budget is part of the tier's shape"
+        )
+
     catalog = configmaps(docs).get(AGENT_CATALOG)
     if catalog is None:
         failures.append(
@@ -274,15 +278,13 @@ def check_tier_on(docs, failures):
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
-    off_docs = load(argv[1])
-    on_docs = load(argv[2])
 
     failures = []
-    check_tier_off(off_docs, failures)
-    check_tier_on(on_docs, failures)
+    for path in argv[1:]:
+        check_tier_on(load(path), failures)
     if failures:
         for failure in failures:
             print(f"  {failure}")

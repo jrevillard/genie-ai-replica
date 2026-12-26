@@ -145,6 +145,25 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       });
     });
 
+    test('gate(a): a BACKEND row that drifts from the manifest is caught (the backend consumer half)', () => {
+      // The manifest's backend-consumer half compares the BACKEND's own
+      // compose rows with the manifest rows — the backend carries the
+      // translation allowances the agent's answer leg is bounded by. A pin
+      // that never fails is worse than no pin, so the half proves it bites
+      // on the backend, not only on the agent block.
+      const files = repoFiles();
+      files[COMPOSE_FILE] = rewriteBlockRow(
+        files[COMPOSE_FILE],
+        'backend',
+        '      - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-34}\n',
+        '      - AGENT_TRANSLATION_MAX_CALLS=${AGENT_TRANSLATION_MAX_CALLS:-30}\n'
+      );
+      withTree('agent-parity-backend-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(a)') && e.includes('AGENT_TRANSLATION_MAX_CALLS'))).toBe(true);
+      });
+    });
+
     test('gate(a): a compose agent default that drifts from the manifest is caught', () => {
       const files = repoFiles();
       files[COMPOSE_FILE] = rewriteAgentBlockRow(

@@ -277,6 +277,16 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
     expect(paths).toContain('*.log');
   });
 
+  test('leading whitespace in a rule is part of the pattern, as git reads it', () => {
+    const report = run({
+      '.gitignore': '  secret.txt\n',
+      '.dockerignore': '**/other\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.uncoveredProbes).toEqual([]);
+    expect(report.gaps.map((gap) => gap.path)).toContain('  secret.txt');
+  });
+
   test('a name rule is checked at more than two depths', () => {
     const report = run({
       '.gitignore': 'secret.txt\n',
@@ -362,7 +372,28 @@ describe('the repository build contexts match the ignore rules', () => {
   });
 
   test('the parity check is not vacuous', () => {
-    expect(report.probes.length).toBe(689);
+    // Every positive rule of every tracked .gitignore yields one or two
+    // probes, so the count is bounded by the rule count read straight from
+    // the files: a dropped file or rule breaks the bound, while an unrelated
+    // .gitignore edit does not (an exact pin would turn such an MR red).
+    const positiveRules = execFileSync('git', ['ls-files', '-z', '*.gitignore'], { cwd: ROOT, encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+      .flatMap((file) => fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n'))
+      .map((raw) => raw.replace(/(?<!\\)[ \r]+$/, ''))
+      .filter((line) => {
+        if (!line || line.startsWith('#') || line.startsWith('!')) return false;
+        // A pattern made only of slashes and `**` matches nothing to probe.
+        return (
+          line
+            .replace(/\/+$/, '')
+            .replace(/^\/+/, '')
+            .replace(/^\*\*\//, '') !== ''
+        );
+      }).length;
+    expect(positiveRules).toBeGreaterThan(400);
+    expect(report.probes.length).toBeGreaterThanOrEqual(positiveRules);
+    expect(report.probes.length).toBeLessThanOrEqual(positiveRules * 2);
     expect(report.uncoveredProbes).toEqual([]);
     expect(report.candidatesChecked).toBeGreaterThanOrEqual(report.probes.length);
   });

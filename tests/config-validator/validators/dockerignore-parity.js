@@ -96,6 +96,9 @@ function compileDockerPattern(pattern) {
     } else if (REGEX_SPECIAL.has(ch)) {
       regStr += `\\${ch}`;
     } else if (ch === '\\') {
+      // moby appends `\` + the next character to the Go regexp verbatim, so
+      // `\d` is a digit class in Docker too (as it is here). RE2-only escapes
+      // (`\p{…}`, `\A`, `\z`) are NOT ported: JS reads them as literals.
       if (i < cleaned.length) {
         regStr += `\\${cleaned[i]}`;
         i += 1;
@@ -419,10 +422,13 @@ function samplesFromPattern(pattern) {
 // One probe per sample of each positive rule of a .gitignore file. Negation
 // rules are kept by git's own matcher and need no probe: a positive rule's
 // sample is confirmed ignored by `git check-ignore` before it is used.
+// Git reads a line as git does: only a `#` in column 1 is a comment, leading
+// whitespace is part of the pattern, and trailing unescaped spaces (and a
+// CR before the newline) are dropped.
 function probesForGitignore(base, content) {
   const probes = [];
   for (const raw of content.split('\n')) {
-    let line = raw.trim();
+    let line = raw.replace(/(?<!\\)[ \r]+$/, '');
     if (!line || line.startsWith('#') || line.startsWith('!')) continue;
     if (/^\\[#!]/.test(line)) line = line.slice(1);
     const isDir = line.endsWith('/');
@@ -436,7 +442,7 @@ function probesForGitignore(base, content) {
       for (const name of samples) {
         probes.push({
           base,
-          pattern: raw.trim(),
+          pattern: line,
           kind: 'name',
           name,
           isDir
@@ -446,7 +452,7 @@ function probesForGitignore(base, content) {
       for (const probePath of samples) {
         probes.push({
           base,
-          pattern: raw.trim(),
+          pattern: line,
           kind: 'path',
           path: probePath,
           isDir

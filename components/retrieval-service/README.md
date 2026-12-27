@@ -105,8 +105,9 @@ convention).
 
 ## What is NOT carried
 
-Deliberately — these stay the legacy retriever's machinery until the
-legacy retirement (ADR agentic-018 R3):
+Deliberately — these belonged to the legacy retriever, whose compose
+service is retired (ADR agentic-018 R3, #3142); this service does not
+carry them:
 
 - the graph traversal (`RETRIEVER_ARANGO_TRAVERSAL_*` — the search modes
   `node`/`edge` are refused; the service serves `chunk` only),

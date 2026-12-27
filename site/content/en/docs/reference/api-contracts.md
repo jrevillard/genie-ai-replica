@@ -189,10 +189,10 @@ Everything else requires a valid Keycloak JWT.
 | `TOKEN_EXPIRED`        | 401    | `src/host/http/middleware/keycloak-auth-middleware.js:227`                                                                                                                                          |
 | `PROVISIONING_FAILED`  | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:142`                                                                                                                                          |
 | `INTERNAL_ERROR`       | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:242`                                                                                                                                          |
-| `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:423`                                                                                                                                                      |
-| `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:847` (generic upstream stream failure)                                                                                                                    |
+| `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:373`                                                                                                                                                      |
+| `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:441` (generic upstream stream failure)                                                                                                                    |
 | `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
-| `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:840` (ChatQnA timeout / aborted)                                                                                                                          |
+| `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:434` (agent service unavailable or timed out; the code keeps its historical name)                                                                          |
 | `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275`), 404 fallback (`src/host/main.js:578`)                                                                                                     |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients

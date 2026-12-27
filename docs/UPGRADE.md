@@ -102,7 +102,12 @@ answering path, and the switches around it are gone.
   accepts the variable when injected).
 - `CHATQNA_TYPE`, `CHATQNA_SYSTEM_PROMPT`, `CHATQNA_ABSTENTION_INSTRUCTIONS`
   and `CHATQNA_ENFORCE_ABSTENTION` from the env templates; okf-server's RAGAS
-  suite no longer reads `CHATQNA_*`.
+  suite no longer reads `CHATQNA_*` (its whatif replay answers under a fixed
+  built-in system prompt).
+- `CONTEXT_OPTION=test-mode`: the backend's deterministic mock answer is
+  deleted with the relay. The value is now only recorded on the query
+  document; every query runs the agent turn, so a deployment or harness
+  set to `test-mode` needs the agent tier.
 - The BFF legacy relay (`OPEA_HOST`, `OPEA_PORT`, the `/v1/chatqna`
   payload/worker/SSE path) and the `configs/opea-config/` directory.
 - The okf-server flat `services/` duplicates (except
@@ -216,9 +221,10 @@ refusal stay until chart wave #3144.
   them explicitly.
 
 **Manual step required** on Compose and Ansible: set `AGENT_ARANGO_PASSWORD`
-and `AGENT_AUDIT_KEY`. Ansible requires `agent_arango_password` in the vault
-and always runs the agent assertions (runtime id, retrieval knobs) and seeds
-the tool catalog. The SIZING ships on the Ansible surface too (the same
+and `AGENT_AUDIT_KEY`. Ansible refuses a deploy where either
+`agent_arango_password` or `agent_audit_key` is missing or empty, and always
+runs the agent assertions (runtime id, retrieval knobs) and seeds the tool
+catalog. The SIZING ships on the Ansible surface too (the same
 reference budget the Compose block and the chart carry), so a venue provides
 the two credentials and no sizing knobs.
 

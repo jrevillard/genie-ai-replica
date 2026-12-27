@@ -50,7 +50,7 @@ It fails on:
   `components/gov-chat-backend/...`, `components/shared/lib/...` or a
   backend-relative `src/{host,domain,adapters,ports}/...` — or an invalid line pin
   (`0`, a reversed range, a line past the end of the file, or a pin attached
-  to a directory). The checker resolves `components/...` paths against the
+  to a directory). The checker resolves the recognized `components/...` paths against the
   repo root, `src/...` against `components/gov-chat-backend`, and a bare
   `shared/lib/...` against `components`. It skips paths inside fenced code
   blocks, under `node_modules`, placeholders, and another component's `src/`

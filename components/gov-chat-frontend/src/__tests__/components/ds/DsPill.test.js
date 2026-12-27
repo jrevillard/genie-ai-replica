@@ -232,9 +232,13 @@ describe('DsPill (AC8)', () => {
 // ---------------------------------------------------------------------------
 // The consumers' contract. DsPill declares ONE prop (`variant`) and renders
 // its text from the default slot. What the component cannot honor is read
-// from the consumers' templates (why: the shared reader's header) — here,
-// a `label="RAGAS"` renders an EMPTY pill, an undeclared variant renders
-// an unstyled one, and a pill with no slot content renders nothing at all.
+// from the consumers' templates (why: the shared reader's header) — the
+// reader mechanics are the owner suite's (helpers/consumerScan.test.js,
+// #3237). This gate's own pin is the EMPTY pill (#3221): an undeclared
+// variant renders an unstyled pill, but a pill with no slot content renders
+// nothing at all — the empty-element offence is this gate's opt-in, and the
+// gate pins that its opt-in fires (the content-recognition mechanics are
+// the owner suite's).
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');
@@ -272,86 +276,28 @@ describe('DsPill consumers', () => {
     expect(offences).toEqual([]);
   });
 
-  it('the consumer scan names an undeclared variant, a label attribute and an empty pill, nothing else', () => {
-    // The scan over the tree is green once the tree is clean, so the reading
-    // itself is proven on sources written to carry (or not carry) each case.
+  it("pins this gate's scan configuration: the empty-pill offence and its spellings", () => {
+    // This gate's own wiring only (see the header): the reader mechanics —
+    // including the empty-content reading — are the owner suite's
+    // (helpers/consumerScan.test.js).
     const scan = (body) => pillOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
-    expect(scan('<DsPill variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
-    // a single-quoted value is read like a double-quoted one
-    expect(scan("<DsPill variant='warn'>x</DsPill>")).toEqual(['variant="warn"']);
-    // a static value is read as written: quotes are part of it
-    expect(scan('<DsPill variant="\'success\'">x</DsPill>')).toEqual(['variant="\'success\'"']);
-    // a bound expression that is one literal names the same spelling,
-    // whatever its text holds
-    expect(scan('<DsPill v-bind:variant="\'oops\'">x</DsPill>')).toEqual(['variant="oops"']);
-    expect(scan('<DsPill :variant="`warn`">x</DsPill>')).toEqual(['variant="warn"']);
-    expect(scan('<DsPill :variant="\'in-review\'">x</DsPill>')).toEqual(['variant="in-review"']);
-    // every string literal the expression can return is read, quote-aware:
-    // a ternary arm, a ?? / || / && fallback (#3221)
-    expect(scan("<DsPill :variant=\"serving ? 'succes' : 'warning'\">x</DsPill>")).toEqual(['variant="succes"']);
-    expect(scan('<DsPill :variant="row.kind ?? \'strict\'">x</DsPill>')).toEqual(['variant="strict"']);
-    expect(scan('<DsPill :variant="ready && \'oops\'">x</DsPill>')).toEqual(['variant="oops"']);
-    expect(scan("<DsPill :variant=\"a ? 'success' : b ? 'info' : 'oops'\">x</DsPill>")).toEqual(['variant="oops"']);
-    // a literal compared in the condition is not a returned one
-    expect(scan("<DsPill :variant=\"label === 'what?' ? 'success' : 'warning'\">x</DsPill>")).toEqual([]);
-    expect(scan("<DsPill :variant=\"translate('q:') === x ? 'success' : 'warning'\">x</DsPill>")).toEqual([]);
-    // a literal handed to a helper belongs to the helper, not to this tag
-    expect(scan('<DsPill :variant="variantFor(row.kind, x || \'strict\')">x</DsPill>')).toEqual([]);
-    // an interpolated template is chosen at runtime and is not read
-    expect(scan('<DsPill :variant="`warn-${kind}`">x</DsPill>')).toEqual([]);
-    // a `${` inside a quoted literal is plain text, and the literal is read
-    expect(scan('<DsPill :variant="\'cost ${n} USD\'">x</DsPill>')).toEqual(['variant="cost ${n} USD"']);
-    // a variant a script helper computes is chosen outside the template and
-    // stays outside the scan (documented limit #3221 — reading it needs a JS parser)
-    expect(scan('<DsPill :variant="confidenceVariant(score)">x</DsPill>')).toEqual([]);
-    // a valueless variant attribute passes "" — undeclared (#3221)
-    expect(scan('<DsPill variant>x</DsPill>')).toEqual(['variant=""']);
-    // text inside another attribute's value is not this tag's markup (#3221)
-    expect(scan('<DsPill variant="info" title="see label=foo">x</DsPill>')).toEqual([]);
-    expect(scan('<DsPill :title="\'<DsPill variant=\\\'secondary\\\' />\'" variant="info">x</DsPill>')).toEqual([]);
-    // a quoted literal may carry an escaped quote
-    expect(scan("<DsPill :variant=\"cond ? 'success' : 'it\\'s'\">x</DsPill>")).toEqual(['variant="it\\\'s"']);
-    // an empty pill renders no text at all and is flagged (#3221)
+    // the opt-in fires on an empty pill
     expect(scan('<DsPill variant="info" />')).toEqual(['empty element (no slot content)']);
     expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
-    // an attribute value holding the text <template> is not content
-    expect(scan('<DsPill title="<template>" />')).toEqual(['empty element (no slot content)']);
-    // a comment's own text is not content — a comment-only pill renders empty.
-    // These two pins are kept green by cssSource's scanElements strip (it runs
-    // before any element is matched); isEmptyElement's own strip is
-    // defense-in-depth for the helper's standalone contract.
-    expect(scan('<DsPill variant="info"><!-- todo --></DsPill>')).toEqual(['empty element (no slot content)']);
-    // a commented-out <template> child is not content either
-    expect(scan('<DsPill variant="info"><!-- <template #suffix>x</template> --></DsPill>')).toEqual([
-      'empty element (no slot content)'
-    ]);
-    // an escaped quote inside a single-quoted value does not truncate the tag
-    expect(scan("<DsPill :title='it\\'s' variant=\"secondary\">x</DsPill>")).toEqual(['variant="secondary"']);
-    // interpolated text and a <template> child (suffix-only) are content
-    expect(scan('<DsPill variant="info">{{ label }}</DsPill>')).toEqual([]);
-    expect(scan('<DsPill variant="info"><template #suffix>x</template></DsPill>')).toEqual([]);
-    // the label text rides the default slot
-    expect(scan('<DsPill label="RAGAS">x</DsPill>')).toEqual(['label attribute']);
-    expect(scan("<DsPill :label=\"c.active ? 'a' : 'b'\">x</DsPill>")).toEqual(['label attribute']);
-    expect(scan('<DsPill v-bind:label="\'a\'">x</DsPill>')).toEqual(['label attribute']);
     // one tag can carry three, and a multi-line tag is read whole
     expect(scan('<DsPill\n  variant="secondary"\n  label="y"\n/>')).toEqual([
       'variant="secondary"',
       'label attribute',
       'empty element (no slot content)'
     ]);
-    // every spelling Vue resolves to DsPill is scanned (#3221)
+    // every spelling Vue resolves to DsPill is scanned (#3221). The owner
+    // suite proves the reader mechanic through its own list; this pin
+    // catches a spelling lost from THIS gate's list, which nothing else reads.
     expect(scan('<ds-pill variant="secondary" label="x">y</ds-pill>')).toEqual([
       'variant="secondary"',
       'label attribute'
     ]);
     expect(scan('<dsPill variant="secondary">y</dsPill>')).toEqual(['variant="secondary"']);
     expect(scan('<Ds-Pill variant="secondary">y</Ds-Pill>')).toEqual(['variant="secondary"']);
-    // a declared spelling carries no offence
-    expect(scan('<DsPill variant="success">x</DsPill>')).toEqual([]);
-    // a pill written inside a script string is not markup
-    expect(scan('<script>const t = \'<DsPill label="x" />\';</script>')).toEqual([]);
-    // a commented-out pill is not markup
-    expect(scan('<!-- <DsPill variant="secondary" label="x" /> -->')).toEqual([]);
   });
 });

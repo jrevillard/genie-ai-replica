@@ -261,9 +261,11 @@ function subjectText(selector) {
   return selector.slice(start).trim();
 }
 
-/** True when the selector's subject compound carries a `::pseudo-element`. */
+/** True when the selector's subject compound carries a `::pseudo-element`.
+ *  A colon inside parentheses, square brackets or quotes is not one. */
 function hasPseudoElement(compound) {
   let depth = 0;
+  let bracket = 0;
   let quote = null;
   for (let i = 0; i < compound.length; i++) {
     const c = compound[i];
@@ -275,38 +277,63 @@ function hasPseudoElement(compound) {
     if (c === '"' || c === "'") quote = c;
     else if (c === '(') depth += 1;
     else if (c === ')' && depth > 0) depth -= 1;
-    else if (c === ':' && depth === 0 && compound[i + 1] === ':') return true;
+    else if (c === '[') bracket += 1;
+    else if (c === ']' && bracket > 0) bracket -= 1;
+    else if (c === ':' && depth === 0 && bracket === 0 && compound[i + 1] === ':') return true;
   }
   return false;
 }
 
-/** Strip pseudo-classes (and their arguments) from a subject compound. */
+/** Strip pseudo-classes (and their arguments) from a subject compound.
+ *  A colon inside parentheses, square brackets or quotes is left alone. */
 function stripPseudoClasses(compound) {
   let out = '';
+  let depth = 0;
+  let bracket = 0;
+  let quote = null;
   for (let i = 0; i < compound.length; i++) {
     const c = compound[i];
-    if (c !== ':') {
+    if (quote) {
+      out += c;
+      if (c === '\\') {
+        out += compound[i + 1] || '';
+        i += 1;
+      } else if (c === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
       out += c;
       continue;
     }
-    let j = i + 1;
-    while (j < compound.length && /[\w-]/.test(compound[j])) j += 1;
-    if (compound[j] === '(') {
-      let d = 1;
-      let q = null;
-      j += 1;
-      while (j < compound.length && d > 0) {
-        const ch = compound[j];
-        if (q) {
-          if (ch === '\\') j += 1;
-          else if (ch === q) q = null;
-        } else if (ch === '"' || ch === "'") q = ch;
-        else if (ch === '(') d += 1;
-        else if (ch === ')') d -= 1;
+    if (c === '(') depth += 1;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (c === '[') bracket += 1;
+    else if (c === ']') bracket = Math.max(0, bracket - 1);
+    else if (c === ':' && depth === 0 && bracket === 0) {
+      let j = i + 1;
+      while (j < compound.length && /[\w-]/.test(compound[j])) j += 1;
+      if (compound[j] === '(') {
+        let d = 1;
+        let q = null;
         j += 1;
+        while (j < compound.length && d > 0) {
+          const ch = compound[j];
+          if (q) {
+            if (ch === '\\') j += 1;
+            else if (ch === q) q = null;
+          } else if (ch === '"' || ch === "'") q = ch;
+          else if (ch === '(') d += 1;
+          else if (ch === ')') d -= 1;
+          j += 1;
+        }
       }
+      i = j - 1;
+      continue;
     }
-    i = j - 1;
+    out += c;
   }
   return out.trim();
 }
@@ -314,7 +341,8 @@ function stripPseudoClasses(compound) {
 /**
  * A selector's identity: its subject compound with its first top-level
  * pseudo-class suffix removed (`.a:has(.b)` and `.a:hover` both describe
- * `.a`; `.a:hover .b` describes `.b`). A pseudo-element (`::before`) keeps
+ * `.a`; `.a:hover .b` describes `.b`); a colon inside an attribute
+ * selector is not a pseudo-class. A pseudo-element (`::before`) keeps
  * its whole subject compound, so it never answers for the base selector,
  * and a bare pseudo-class (`:root`) is its own identity instead of ''.
  */
@@ -323,6 +351,7 @@ function selectorIdentity(selector) {
   if (!compound) return selector.trim();
   if (hasPseudoElement(compound)) return compound;
   let depth = 0;
+  let bracket = 0;
   let quote = null;
   for (let i = 0; i < compound.length; i++) {
     const c = compound[i];
@@ -334,7 +363,9 @@ function selectorIdentity(selector) {
     if (c === '"' || c === "'") quote = c;
     else if (c === '(') depth += 1;
     else if (c === ')' && depth > 0) depth -= 1;
-    else if (c === ':' && depth === 0) {
+    else if (c === '[') bracket += 1;
+    else if (c === ']' && bracket > 0) bracket -= 1;
+    else if (c === ':' && depth === 0 && bracket === 0) {
       if (i === 0) return compound;
       return compound.slice(0, i).trim();
     }

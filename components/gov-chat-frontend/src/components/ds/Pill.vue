@@ -47,10 +47,12 @@ export default {
      *  label exposes its full text on hover. Runs on hover (and on updates
      *  while hovered) so it reads the current text and layout; a label that
      *  is not actually clipped gets no title, so an ancestor's tooltip is
-     *  not shadowed. A consumer title (on the pill root or on a slotted
-     *  element) stays where it is and never suppresses this fallback: it may
-     *  explain something else rather than repeat the label, and the hidden
-     *  tail would then be unreachable. */
+     *  not shadowed. The probe compares two integers, so a sub-pixel
+     *  overflow is not seen. A title the caller put on the pill root is
+     *  ADDED to the label text, never replaced: it may explain something
+     *  other than the label, and neither the hidden tail nor the
+     *  explanation may be lost. A slotted element's own title stays on that
+     *  element. */
     syncLabelTitle() {
       const label = this.$refs.label;
       if (!label) return;
@@ -61,9 +63,14 @@ export default {
       const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
       if (!text) {
         this.clearLabelTitle();
-      } else if (label.getAttribute('title') !== text) {
-        label.setAttribute('title', text);
+        return;
       }
+      const rootTitle = String(this.$attrs.title || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const adds = rootTitle && !rootTitle.includes(text) && !text.includes(rootTitle);
+      const title = adds ? `${text} — ${rootTitle}` : text;
+      if (label.getAttribute('title') !== title) label.setAttribute('title', title);
     },
     clearLabelTitle() {
       const label = this.$refs.label;

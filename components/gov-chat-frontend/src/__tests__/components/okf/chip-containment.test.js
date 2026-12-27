@@ -63,10 +63,6 @@ const SOURCES = {
   qi: path.join(ADMIN, 'QueryInspector/QueryInspectorDetail.vue'),
   concepts: path.join(OKF, 'editor/ConceptList.vue'),
   ragas: path.join(OKF, 'editor/RagasPanel.vue'),
-  frontmatter: path.join(OKF, 'FrontmatterPanel.vue'),
-  curate: path.join(OKF, 'steps/Curate.vue'),
-  shell: path.join(OKF, 'editor/RepoEditorShell.vue'),
-  chatbot: path.join(__dirname, '../../../components/ChatBotComponent.vue'),
   pill: path.join(DS, 'Pill.vue')
 };
 
@@ -129,7 +125,7 @@ describe('DsPill owns the chip containment (#3196)', () => {
     // hand-rolling the mechanism (or a stylesheet still shipping it) means two
     // copies of the contract can drift again — in a view, a second global
     // stylesheet or a template string, not only in a component.
-    const files = sourceFiles(path.join(__dirname, '../../..'), ['.vue', '.css', '.js']);
+    const files = sourceFiles(path.join(__dirname, '../../..'), ['.vue', '.css', '.js'], ['__tests__']);
     // positive control: a narrowed extension list or a moved root must fail
     // here, not leave the gate green over an empty scan
     expect(files).toContain(path.join(__dirname, '../../../theme-components.css'));

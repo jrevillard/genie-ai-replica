@@ -122,10 +122,11 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
   });
 
-  it('still exposes a truncated label under an explicit root title', async () => {
+  it('adds an explicit root title to a truncated label instead of replacing it', async () => {
     // A root title may explain something else (a status tip, a file name)
-    // rather than repeat the label; it must not leave the hidden tail
-    // unreachable. The root keeps its own title for the rest of the pill.
+    // rather than repeat the label; the label's tooltip carries BOTH, so
+    // neither the hidden tail nor the explanation is lost. The root keeps
+    // its own title for the rest of the pill.
     const wrapper = mount(DsPill, {
       slots: { default: 'already in an OKF repo' },
       attrs: { title: 'What this means' }
@@ -133,10 +134,22 @@ describe('DsPill (AC8)', () => {
     setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
     await wrapper.trigger('mouseenter');
     expect(wrapper.attributes('title')).toBe('What this means');
-    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('already in an OKF repo');
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('already in an OKF repo — What this means');
     await wrapper.trigger('mouseleave');
     expect(wrapper.attributes('title')).toBe('What this means');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
+  });
+
+  it('does not repeat a root title that already names the label', async () => {
+    const same = mount(DsPill, { slots: { default: 'Active' }, attrs: { title: 'Active' } });
+    setLabelOverflow(same, { scrollWidth: 200, clientWidth: 50 });
+    await same.trigger('mouseenter');
+    expect(same.find('.ds-pill__label').attributes('title')).toBe('Active');
+
+    const longer = mount(DsPill, { slots: { default: 'Active' }, attrs: { title: 'Active — the repository is live' } });
+    setLabelOverflow(longer, { scrollWidth: 200, clientWidth: 50 });
+    await longer.trigger('mouseenter');
+    expect(longer.find('.ds-pill__label').attributes('title')).toBe('Active');
   });
 
   it('still exposes a truncated label under a slotted element title', async () => {

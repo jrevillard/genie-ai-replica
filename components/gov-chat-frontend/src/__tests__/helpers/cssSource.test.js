@@ -185,6 +185,16 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.chip, .other', '.other')).toBe(true);
   });
 
+  test('a colon inside an attribute selector is not a pseudo-class', () => {
+    expect(selectorIdentity('.ds-pill[data-x=a:hover]')).toBe('.ds-pill[data-x=a:hover]');
+    expect(selectorIdentity('.ds-pill[data-x=a::b]')).toBe('.ds-pill[data-x=a::b]');
+    expect(selectorIdentity('.ds-pill[data-x=a:hover]:hover')).toBe('.ds-pill[data-x=a:hover]');
+    expect(selectorTargets('.ds-pill[data-x=a::b]', '.ds-pill')).toBe(true);
+    expect(selectorTargets('.ds-pill[data-x=a:hover]', '.ds-pill')).toBe(true);
+    // an attribute value that carries a colon is part of the compound
+    expect(selectorTargets('.ds-pill[data-time=12:30]', '[data-time=12:30]')).toBe(true);
+  });
+
   test('selectorTargets never matches a pseudo-element rule', () => {
     expect(selectorTargets('.ds-pill::before', '.ds-pill')).toBe(false);
     expect(selectorTargets('.ds-pill:hover', '.ds-pill')).toBe(true);

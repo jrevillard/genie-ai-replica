@@ -130,12 +130,11 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // selector is the chip-scoped one.
     const wraps = (r) =>
       ['flex-wrap', 'flex-flow'].some((prop) => declarations(r.body, prop).some((v) => /\bwrap\b/.test(v)));
+    const cardRows = ['.okf-dashboard__card-row', '.okf-dashboard__card-row--meta'];
     const wrappers = RULES.filter(
-      (r) =>
-        r.selectors
-          .map((s) => s.trim().split(':')[0].trim())
-          // the class may sit anywhere in the selector chain
-          .some((s) => /\.okf-dashboard__card-row\b/.test(s)) && wraps(r)
+      // the row must be the selector's SUBJECT: a rule that wraps a
+      // descendant of the row does not wrap the row
+      (r) => r.selectors.some((s) => cardRows.some((row) => selectorTargets(s, row))) && wraps(r)
     );
     expect(wrappers.length).toBe(1);
     expect(wrappers[0].selector).toMatch(/\.okf-dashboard__card-row--meta:has\(\.okf-dashboard__redrain\)/);

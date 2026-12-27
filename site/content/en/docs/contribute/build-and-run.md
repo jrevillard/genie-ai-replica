@@ -393,7 +393,7 @@ The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
 
 3. Wire the service in `initializeServices()` (`src/host/main.js:701`): add it
    to the literal `serviceModules` map (`src/host/main.js:794-806`), then
-   instantiate it and add it to the `serviceMap` built from it
+   load it with `importService` and add it to the `serviceMap` built from it
    (`src/host/main.js:833-845`):
    ```javascript
    // in serviceModules
@@ -899,9 +899,8 @@ sudo lsof -i :3000
 
 ### Backend won't start: `Cannot find module 'winston-transport'`
 
-`shared/lib` is imported by the backend (`components/shared/lib/logger.js`
-uses winston's Console transport and declares `winston-transport`). Install
-it explicitly:
+`components/shared/lib/package.json:14` declares `winston-transport` (its
+logger uses winston's Console transport). Install it explicitly:
 
 ```bash
 npm install --prefix components/shared/lib

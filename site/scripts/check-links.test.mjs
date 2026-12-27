@@ -338,12 +338,15 @@ test('accepts a source path that exists in the backend tree', () => {
   assert.equal(r.code, 0, r.out);
 });
 
-test('checks source paths under components/shared/lib', () => {
-  const root = sourcePage('Live `components/shared/lib/logger.js:1` and dead `components/shared/lib/missing.js`.\n');
+test('checks source paths under components/shared/lib and the shared/lib shorthand', () => {
+  const root = sourcePage(
+    'Live `components/shared/lib/logger.js:1` and `shared/lib/logger.js:1`, dead `components/shared/lib/missing.js` and `shared/lib/missing2.js`.\n'
+  );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /components\/shared\/lib\/missing\.js/);
-  assert.doesNotMatch(r.out, /components\/shared\/lib\/logger\.js/);
+  assert.match(r.out, /shared\/lib\/missing2\.js/);
+  assert.doesNotMatch(r.out, /shared\/lib\/logger\.js/);
 });
 
 test('rejects a source path that the tree no longer carries', () => {
@@ -377,6 +380,13 @@ test('validates every comma-separated source line pin', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /line 0 is before the start/);
   assert.match(r.out, /line 441 is past the end/);
+});
+
+test('rejects a line pin attached to a directory', () => {
+  const root = sourcePage('Dir pin `components/gov-chat-backend/src/host/:999`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /line pin :999 is attached to a directory/);
 });
 
 test('validates #L line pins on existing files', () => {
@@ -414,10 +424,21 @@ test('rejects a dead source path inside a GitLab blob link', () => {
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {
   const root = sourcePage(
-    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/*.js` and `components/gov-chat-backend/src/host/ghost/file?.js`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
+    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js` and `components/gov-chat-backend/src/host/.../foo.js`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+});
+
+test('reports dead source paths followed by Markdown emphasis, HTML or a question mark', () => {
+  const root = sourcePage(
+    'Bold **components/gov-chat-backend/src/host/missing1.js**. HTML <code>components/gov-chat-backend/src/host/missing2.js</code>. Question components/gov-chat-backend/src/host/missing3.js?\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /src\/host\/missing1\.js/);
+  assert.match(r.out, /src\/host\/missing2\.js/);
+  assert.match(r.out, /src\/host\/missing3\.js/);
 });
 
 test('still reports a dead source path followed by a Markdown footnote marker', () => {

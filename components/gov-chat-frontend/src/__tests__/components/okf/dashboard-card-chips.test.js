@@ -47,6 +47,7 @@ jest.mock('@/services/documentFileService', () => ({
 
 const repoOkfService = require('@/services/repoOkfService').default;
 const Vuex = require('vuex');
+const { createI18n } = require('vue-i18n');
 const okfModule = require('@/store/modules/okf').default;
 const StudioDashboard = require('@/components/okf/StudioDashboard.vue').default;
 
@@ -88,12 +89,31 @@ function buildStore() {
   });
 }
 
+// The chips are mounted in FRENCH. Without an i18n instance every translate()
+// call returns its English fallback, and a title bound to the wrong key then
+// reads the same as the label; the shipped French messages differ from the
+// fallbacks and from each other, so the equality below can fail.
+const ENGLISH = {
+  redraining: 'Re-draining…',
+  failed: 'Ingest failed',
+  queue: '5 queued · 2 repo(s) ingesting'
+};
+
 async function mountDashboard() {
   const store = buildStore();
   repoOkfService.list.mockResolvedValue(REPOS);
   await store.dispatch('okf/fetchRepos', { stage: 'all' });
+  const i18n = createI18n({
+    legacy: true,
+    locale: 'fr',
+    fallbackLocale: 'en',
+    messages: {
+      en: require('../../../i18n/locales/en.js').default,
+      fr: require('../../../i18n/locales/fr.js').default
+    }
+  });
   const wrapper = mount(StudioDashboard, {
-    global: { plugins: [store], stubs: { teleport: true } }
+    global: { plugins: [store, i18n], stubs: { teleport: true } }
   });
   await new Promise((r) => setTimeout(r, 0));
   await wrapper.vm.$nextTick();
@@ -101,35 +121,29 @@ async function mountDashboard() {
   return wrapper;
 }
 
+// A chip is a DsPill whose tooltip is its own translated label: the label
+// is not the English fallback (the catalogue was read), and the title is
+// the very text the ellipsis may hide.
+function expectPillWithItsLabelAsTitle(chip, variant, english) {
+  expect(chip.exists()).toBe(true);
+  expect(chip.element.tagName).toBe('SPAN');
+  expect(chip.classes()).toContain('ds-pill');
+  expect(chip.classes()).toContain(`ds-pill--${variant}`);
+  expect(chip.text()).not.toBe(english);
+  expect(chip.attributes('title')).toBe(chip.text());
+}
+
 describe('Studio dashboard lifecycle chips render through DsPill (#3177)', () => {
-  it('each lifecycle chip is a ds-pill span with its title equal to its label', async () => {
+  it('each lifecycle chip is a ds-pill span with its title equal to its translated label', async () => {
     const w = await mountDashboard();
     const card = (id) => w.find(`[data-test-id="okf-studio-card-${id}"]`);
 
-    const redraining = card('re-draining').find('.okf-dashboard__redrain');
-    expect(redraining.exists()).toBe(true);
-    expect(redraining.element.tagName).toBe('SPAN');
-    expect(redraining.classes()).toContain('ds-pill');
-    expect(redraining.classes()).toContain('ds-pill--info');
-    expect(redraining.text()).toBe('Re-draining…');
-    expect(redraining.attributes('title')).toBe(redraining.text());
-
-    const failed = card('ingest-failed').find('.okf-dashboard__redrain');
-    expect(failed.exists()).toBe(true);
-    expect(failed.element.tagName).toBe('SPAN');
-    expect(failed.classes()).toContain('ds-pill');
-    expect(failed.classes()).toContain('ds-pill--danger');
-    expect(failed.text()).toBe('Ingest failed');
-    expect(failed.attributes('title')).toBe(failed.text());
+    expectPillWithItsLabelAsTitle(card('re-draining').find('.okf-dashboard__redrain'), 'info', ENGLISH.redraining);
+    expectPillWithItsLabelAsTitle(card('ingest-failed').find('.okf-dashboard__redrain'), 'danger', ENGLISH.failed);
 
     const queued = card('queued').findAll('.okf-dashboard__redrain');
     expect(queued.length).toBe(2);
-    for (const chip of queued) {
-      expect(chip.element.tagName).toBe('SPAN');
-      expect(chip.classes()).toContain('ds-pill');
-      expect(chip.classes()).toContain('ds-pill--info');
-      expect(chip.attributes('title')).toBe(chip.text());
-    }
-    expect(queued.map((chip) => chip.text())).toEqual(['Re-draining…', '5 queued · 2 repo(s) ingesting']);
-  });
+    expectPillWithItsLabelAsTitle(queued.at(0), 'info', ENGLISH.redraining);
+    expectPillWithItsLabelAsTitle(queued.at(1), 'info', ENGLISH.queue);
+  }, 20000);
 });

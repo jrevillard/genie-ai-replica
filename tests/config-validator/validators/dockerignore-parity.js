@@ -535,7 +535,11 @@ function gitIgnoredPaths(root, repoPaths, gitignoreFiles) {
       encoding: 'utf8',
       maxBuffer: 16 * 1024 * 1024,
       // The user's git configuration has no say in the decision either
-      // (`GIT_CONFIG_GLOBAL` is honoured by git 2.32 and later).
+      // (`GIT_CONFIG_GLOBAL` is honoured by git 2.32 and later), nor has
+      // git's default excludes file, which lives under $HOME or
+      // $XDG_CONFIG_HOME: neither variable is passed. Passing the whole
+      // environment back would read it again unless `check-ignore` also gets
+      // `-c core.excludesFile=<null device>`.
       env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' },
       ...options
     });

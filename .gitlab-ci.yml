@@ -1355,6 +1355,7 @@ gemnasium-python-dependency_scanning:
   # a future child that forgets the variable silently re-scan the dataprep
   # lock -- the exact silent-wrong-scan this base exists to repair.
   before_script:
+    - ': "${GEMNASIUM_LOCK_DIR:?GEMNASIUM_LOCK_DIR must be set by each job}"'
     - cp "$GEMNASIUM_LOCK_DIR/requirements-slim.txt" "$GEMNASIUM_LOCK_DIR/requirements-slim-scan.txt"
   after_script:
     # The scan copy is not an artifact: drop it before the upload.

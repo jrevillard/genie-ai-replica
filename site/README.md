@@ -45,8 +45,8 @@ It fails on:
 - a section that declares a `slug:` — a section slug makes the published URL
   family depend on the Hugo version, and CI builds from a floating Hugo image;
 - a site configuration the checker cannot model (`permalinks`, `uglyURLs`, a
-  non-default anchor style, more than one language) — a missing configuration
-  file fails the run instead of skipping this check;
+  non-default anchor style, more than one language) — a configuration file
+  that is missing or not a file fails the run instead of skipping this check;
 - a source path in prose that does not exist in the repository tree —
   `components/gov-chat-backend/...`, `components/shared/lib/...` or a
   backend-relative `src/{host,domain,adapters,ports}/...` — or an invalid line pin
@@ -61,12 +61,12 @@ It fails on:
   `genie-ai-overlay/core/model_cache.py:56` — or named by a GitLab blob link.
   The pin of a blob link is checked against the checkout, so the link should
   name `main`; its ref is read as one segment (`release/x` would shift the
-  path), and what follows is read as a path of this repository. The path's
-  first segment must be an entry of the repository root, the path must exist
-  and the pin must fit the file. A pin on a bare name that is not an entry of
-  the repository root (`kong_config.json:497`) is not checked. Dot-entries of
-  the root, `...` placeholders and paths under `node_modules` are left out.
-
+  path, so the pin is checked against the wrong file or not at all), and what
+  follows is read as a path of this repository. The path's first segment must
+  be an entry of the repository root, the path must exist and the pin must
+  fit the file. A pin on a bare name that is not an entry of the repository
+  root (`kong_config.json:497`) is not checked. Dot-entries of the root,
+  `...` placeholders and paths under `node_modules` are left out.
 
 `--repo-root <dir>` overrides the repo root (used by the tests with their fixture tree); a root that is missing or not a directory fails the run.
 

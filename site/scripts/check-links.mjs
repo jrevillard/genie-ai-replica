@@ -442,7 +442,8 @@ const sourcePathProblems = [];
 //     library, pinned or not, and the backend-relative `src/...` and
 //     `shared/lib/...` shorthands.
 //   - PINNED_REPO_PATH follows a line pin on any other path written from the
-//     repository root, or named by a GitLab blob link into this repository.
+//     repository root, or named by a GitLab blob link (read as a path of this
+//     repository, whatever the link names).
 //     The path's first segment must be an entry of the repository root, so
 //     no list of roots is kept.  A pin on a bare name that is no such entry
 //     (`kong_config.json:497`) is not checked.

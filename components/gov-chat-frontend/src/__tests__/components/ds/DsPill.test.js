@@ -241,55 +241,10 @@ describe('DsPill (AC8)', () => {
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');
-const { templateOf, elementsOf } = require('../../helpers/cssSource');
+const { templateOf, scanElements, attributesOf } = require('../../helpers/cssSource');
 const { sourceFiles } = require('../../helpers/sourceFiles');
 
 const SRC = path.join(__dirname, '..', '..', '..');
-
-/** The open tag's attributes, read quote-aware instead of one regex over the
- *  raw tag (#3221): a `title="see label=foo"` value can no longer masquerade
- *  as a `label` attribute, and a valueless attribute (`<DsPill variant>`,
- *  which Prettier keeps and Vue passes as "") is seen. Values lose their
- *  quotes; `hasValue` is false when the attribute carries none. */
-function attributesOf(tag) {
-  const attrs = [];
-  const head = /^<[^\s/>]+/.exec(tag);
-  let i = head ? head[0].length : 1;
-  while (i < tag.length) {
-    while (i < tag.length && /\s/.test(tag[i])) i += 1;
-    if (i >= tag.length || tag[i] === '>') break;
-    if (tag[i] === '/') {
-      i += 1;
-      continue;
-    }
-    const start = i;
-    while (i < tag.length && !/[\s=>]/.test(tag[i])) i += 1;
-    const name = tag.slice(start, i);
-    let hasValue = false;
-    let value = '';
-    if (tag[i] === '=') {
-      i += 1;
-      if (tag[i] === '"' || tag[i] === "'") {
-        const quote = tag[i];
-        i += 1;
-        const vstart = i;
-        while (i < tag.length && tag[i] !== quote) {
-          if (tag[i] === '\\') i += 1;
-          i += 1;
-        }
-        value = tag.slice(vstart, i);
-        i += 1;
-      } else {
-        const vstart = i;
-        while (i < tag.length && !/[\s>]/.test(tag[i])) i += 1;
-        value = tag.slice(vstart, i);
-      }
-      hasValue = true;
-    }
-    attrs.push({ name, value, hasValue });
-  }
-  return attrs;
-}
 
 /** The string literals a bound expression can return (#3221): the whole
  *  value, a ternary arm, a `||` / `??` / `&&` fallback. The expression is
@@ -344,24 +299,28 @@ function returnedLiterals(expr) {
     }
   }
   segments.push(seg);
-  return segments
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((s) => /^(['"`])((?:\\.|[^'"`\\])*)\1$/.exec(s))
-    .filter(Boolean)
-    .map((m) => (m[1] === '`' && m[2].includes('${') ? null : m[2]))
-    .filter((v) => v !== null);
+  const out = [];
+  for (const segment of segments) {
+    const m = /^(['"`])((?:\\.|[^'"`\\])*)\1$/.exec(segment.trim());
+    if (m && !(m[1] === '`' && m[2].includes('${'))) out.push(m[2]);
+  }
+  return out;
+}
+
+/** The attribute named `name`, bound (`:name`, `v-bind:name`) or static, of
+ *  an already-parsed attribute list. */
+function attrNamed(attrs, name) {
+  return attrs.find((a) => a.name === name || a.name.endsWith(`:${name}`));
 }
 
 /** The variant spellings a <DsPill> tag writes in its variant attribute: a
  *  static value as written, or the string literals its bound expression can
  *  return. */
-function variantSpellings(tag) {
-  const attr = attributesOf(tag).find((a) => /^(?::|v-bind:)?variant$/.test(a.name));
+function variantSpellings(attrs) {
+  const attr = attrNamed(attrs, 'variant');
   if (!attr) return [];
   if (!attr.hasValue) return [''];
-  if (!/^(?::|v-bind:)/.test(attr.name)) return [attr.value];
-  return returnedLiterals(attr.value);
+  return attr.name === 'variant' ? [attr.value] : returnedLiterals(attr.value);
 }
 
 /** True when the pill's markup carries neither text nor a <template> child,
@@ -378,22 +337,24 @@ function isEmptyPill(openTag, html) {
 
 /** What one <DsPill> tag writes that the component cannot honor. */
 function tagOffences(tag, html) {
-  const offences = variantSpellings(tag)
+  const attrs = attributesOf(tag);
+  const offences = variantSpellings(attrs)
     .filter((spelling) => !DsPill.props.variant.validator(spelling))
     .map((spelling) => `variant="${spelling}"`);
-  if (attributesOf(tag).some((a) => /^(?::|v-bind:)?label$/.test(a.name))) offences.push('label attribute');
+  if (attrNamed(attrs, 'label')) offences.push('label attribute');
   if (isEmptyPill(tag, html)) offences.push('empty pill (no slot content)');
   return offences;
 }
 
 /** Every DsPill element of one template — Vue resolves all four spellings
- *  to the same component (#3221) — with what it writes that DsPill cannot
- *  honor: [open tag, offences]. */
+ *  to the same component (#3221), so ONE scan matches them all — with what
+ *  it writes that DsPill cannot honor: [open tag, offences]. */
+const PILL_OPEN = /^<(?:DsPill|ds-pill|dsPill|Ds-Pill)\b/;
 function pillOffences(template) {
-  const markup = templateOf(template);
-  return ['DsPill', 'ds-pill', 'dsPill', 'Ds-Pill'].flatMap((spell) =>
-    elementsOf(markup, spell).map((el) => [el.tag, tagOffences(el.tag, el.html)])
-  );
+  return scanElements(templateOf(template), (open) => PILL_OPEN.test(open)).map((el) => [
+    el.tag,
+    tagOffences(el.tag, el.html)
+  ]);
 }
 
 describe('DsPill consumers', () => {

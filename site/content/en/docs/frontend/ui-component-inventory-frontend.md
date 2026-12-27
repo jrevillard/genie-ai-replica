@@ -44,7 +44,7 @@ Counts in the tables below come from `find components/gov-chat-frontend/src -nam
 
 ## Design System primitives — `src/components/ds/`
 
-All visual primitives. **Always use these first.** Component-level rules, variant tables, and the DS token reference live in [`components/gov-chat-frontend/CLAUDE.md`](https://github.com/) (in-repo). What follows is the file map.
+All visual primitives. **Always use these first.** Component-level rules, variant tables, and the DS token reference live in `components/gov-chat-frontend/CLAUDE.md` (in-repo). What follows is the file map.
 
 | Component | File | Variants | Used for |
 |-----------|------|----------|----------|

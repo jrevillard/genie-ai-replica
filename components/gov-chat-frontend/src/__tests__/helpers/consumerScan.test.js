@@ -139,11 +139,11 @@ describe('consumerOffences', () => {
       ]);
     });
 
-    test('interpolated text and a <template> child (suffix-only) are content', () => {
+    test('interpolated text and a <template> child are content', () => {
       expect(scan('<DsPill variant="info">{{ label }}</DsPill>')).toEqual([]);
       expect(scan('<DsPill variant="info"><template #suffix>x</template></DsPill>')).toEqual([]);
-      // a childless <template> child is content too — the \S scan alone
-      // would read its empty body as an empty element
+      // a childless <template> child is content too — the element renders a
+      // live slot template, so it never counts as empty
       expect(scan('<DsPill variant="info"><template></template></DsPill>')).toEqual([]);
     });
   });

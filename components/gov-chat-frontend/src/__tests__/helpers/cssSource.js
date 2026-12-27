@@ -231,15 +231,39 @@ function splitSelectors(selectorList) {
   return parts.map((s) => s.trim()).filter(Boolean);
 }
 
+/** Vue's scoped escapes, as its compiler reads them: `:deep(X)`, its legacy
+ *  alias `::v-deep(X)` and `:slotted(X)` keep X where the escape stood, and
+ *  `:global(X)` (alias `::v-global(X)`) keeps X ALONE — the compiler drops
+ *  the selector around it. A quoted string is copied as it is, and an
+ *  argument that itself holds parentheses is left alone. */
+const SCOPED_ESCAPE = /(["'])(?:\\.|(?!\1)[^\\])*\1|(::?v?-?(?:deep|global|slotted))\(([^()]*)\)/g;
+const GLOBAL_ESCAPE = /global$/;
+const CUT = '\u0000';
+
+/** `selector` with every scoped escape replaced by what Vue's compiler
+ *  keeps of it. The escape names no element of its own: it lifts the scope
+ *  of X. */
+function unscoped(selector) {
+  const text = selector.replace(SCOPED_ESCAPE, (match, quote, name, inner) => {
+    if (quote) return match;
+    // the compiler drops what follows `:global(X)`: the marker is where the cut lands
+    return ` ${inner}${GLOBAL_ESCAPE.test(name) ? CUT : ''}`;
+  });
+  const cut = text.indexOf(CUT);
+  return cut === -1 ? text : text.slice(0, cut);
+}
+
 /** The raw subject compound of one selector: its last compound selector
- *  (prefixes and combinators dropped). */
+ *  (prefixes and combinators dropped). A scoped escape is read as what its
+ *  compiler keeps (see `unscoped`). */
 function subjectText(selector) {
+  const text = unscoped(selector);
   let depth = 0;
   let brackets = 0;
   let quote = null;
   let start = 0;
-  for (let i = 0; i < selector.length; i++) {
-    const c = selector[i];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
     if (quote) {
       if (c === '\\') i += 1;
       else if (c === quote) quote = null;
@@ -258,7 +282,7 @@ function subjectText(selector) {
       start = i + 1;
     }
   }
-  return selector.slice(start).trim();
+  return text.slice(start).trim();
 }
 
 /** True when the selector's subject compound carries a `::pseudo-element`.
@@ -379,11 +403,15 @@ function selectorIdentity(selector) {
  * (`.row .ds-pill`) are ignored and pseudo-class arguments (`:has(.x)`) are
  * not part of the subject compound, so `.row--meta:has(.ds-pill)` does not
  * answer for `.ds-pill`; a pseudo-element rule (`.ds-pill::before`) styles
- * the pseudo-element, not the pill itself, so it never matches.
+ * the pseudo-element, not the pill itself, so it never matches. A scoped
+ * escape (`.row :deep(.ds-pill)`) is read as what its compiler keeps, and
+ * `target` may also be a RegExp, for a family of spellings such as a
+ * component's variant classes; its `g` flag is dropped, so the test keeps no
+ * state from one call to the next.
  */
 function selectorTargets(selectorList, target) {
-  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(escaped + '(?![\\w-])');
+  const wholeName = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])');
+  const re = target instanceof RegExp ? new RegExp(target.source, target.flags.replace('g', '')) : wholeName(target);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;

@@ -224,6 +224,52 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.ds-pill:hover', '.ds-pill')).toBe(true);
   });
 
+  test('a scoped escape is read as what its compiler keeps: it names no element of its own', () => {
+    // compiled by @vue/compiler-sfc 3.5.44 with `scoped`: `.row :deep(.chip)`
+    // becomes `.row[data-v-…] .chip`
+    expect(selectorIdentity('.row :deep(.chip)')).toBe('.chip');
+    expect(selectorTargets('.row :deep(.chip)', '.chip')).toBe(true);
+    expect(selectorTargets(':deep(.chip)', '.chip')).toBe(true);
+    expect(selectorTargets('.row:deep(.chip)', '.chip')).toBe(true);
+    expect(selectorTargets('.row :deep(.chip):hover', '.chip')).toBe(true);
+    // the legacy alias, the other escapes and the deprecated combinators
+    // compile to the same subject
+    expect(selectorTargets('.row ::v-deep(.chip)', '.chip')).toBe(true);
+    expect(selectorTargets('.row :slotted(.chip)', '.chip')).toBe(true);
+    expect(selectorTargets('.row >>> .chip', '.chip')).toBe(true);
+    expect(selectorTargets('.row /deep/ .chip', '.chip')).toBe(true);
+    // `.row :global(.chip)` and `:global(.chip) .other` both compile to
+    // `.chip`: what follows `:global()` is dropped, what follows the other
+    // escapes is kept
+    expect(selectorTargets('.row :global(.chip)', '.chip')).toBe(true);
+    expect(selectorTargets(':global(.chip) .other', '.chip')).toBe(true);
+    expect(selectorTargets(':global(.chip) .other', '.other')).toBe(false);
+    expect(selectorTargets(':deep(.chip) .other', '.other')).toBe(true);
+    // an argument list is read whole, every selector of it: the compiler
+    // keeps only the first, and reading more is the safe side for a gate
+    expect(selectorTargets('.row :deep(.chip, .pill)', '.pill')).toBe(true);
+    // what precedes the escape is still a prefix, and a pseudo-element is still excluded
+    expect(selectorTargets('.row :deep(.chip)', '.row')).toBe(false);
+    expect(selectorTargets('.row :deep(.chip::before)', '.chip')).toBe(false);
+    // the spelling inside a quoted value is a value, not a scope escape
+    expect(selectorIdentity('[title=":deep(.chip)"]')).toBe('[title=":deep(.chip)"]');
+    expect(selectorTargets('[title=":global(.chip)"] .other', '.other')).toBe(true);
+  });
+
+  test('selectorTargets takes a RegExp for a family of spellings', () => {
+    const variants = /\.ds-pill--[\w-]+/;
+    expect(selectorTargets('.card .ds-pill--info', variants)).toBe(true);
+    expect(selectorTargets('.ds-pill--a-variant-added-later:hover', variants)).toBe(true);
+    expect(selectorTargets('.ds-pill', variants)).toBe(false);
+    expect(selectorTargets('.ds-pill-contain', variants)).toBe(false);
+    // a rule on a pseudo-element never counts, whatever the target
+    expect(selectorTargets('.ds-pill--info::before', variants)).toBe(false);
+    // a global RegExp carries no state from one call to the next
+    const globalVariants = /\.ds-pill--[\w-]+/g;
+    expect(selectorTargets('.card .ds-pill--info', globalVariants)).toBe(true);
+    expect(selectorTargets('.card .ds-pill--info', globalVariants)).toBe(true);
+  });
+
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
     const style2 = styleBlock('<style>.a:is(.x, .y) { color: red; } .b, .c:not(.d, .e) { color: blue; }</style>');
     expect(rule(style2, '.a')).toBe(' color: red; ');

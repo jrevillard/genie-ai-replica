@@ -4755,10 +4755,8 @@ export default {
      not its size, and uncontained nowrap pills made its minimum the sum
      of all of them. inline-flex stays (the cluster rides a text line). */
   flex-wrap: wrap;
-  /* The cluster is a flex item sized from its content, so its automatic
-     minimum is its widest nowrap pill: without this a pill wider than the
-     repo line would keep the cluster that wide, and the pill's own cap
-     (max-width: 100% of the cluster) would have no room to truncate it. */
+  /* The wrapping cluster's automatic minimum is its widest nowrap pill:
+     min-width: 0 lets it shrink to the repo line, where DsPill's cap truncates. */
   min-width: 0;
 }
 .okf-headtest__tabs {
@@ -5023,9 +5021,7 @@ export default {
      container already wraps the two legs) instead of pushing the chip
      past the dialog. */
   flex-wrap: wrap;
-  /* Same as the meta cluster: the leg is a flex item of the legs row, and
-     only min-width: 0 lets a claim chip wider than the row shrink into it
-     so the chip's cap can truncate the claim. */
+  /* Same as the meta cluster: a claim chip wider than the row shrinks into the leg. */
   min-width: 0;
 }
 .okf-headtest__probe-reason {

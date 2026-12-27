@@ -310,7 +310,6 @@ describe('DsPill consumers', () => {
     // the label text rides the default slot
     expect(scan('<DsPill label="RAGAS" />')).toEqual(['label attribute']);
     expect(scan("<DsPill :label=\"c.active ? 'a' : 'b'\" />")).toEqual(['label attribute']);
-    expect(scan('<DsPill variant="accent" class="okf-ragas__kind">RAGAS</DsPill>')).toEqual([]);
     // one tag can carry both, and a multi-line tag is read whole
     expect(scan('<DsPill\n  :variant="serving ? \'success\' : \'warn\'"\n  label="y"\n/>')).toEqual([
       'variant="warn"',

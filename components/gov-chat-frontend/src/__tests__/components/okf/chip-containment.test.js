@@ -240,12 +240,9 @@ describe('testing lab chip clusters: the pills wrap, and a pill wider than its r
     expectDecl(body, 'flex-wrap', 'wrap');
   });
 
-  // The meta cluster rides the repo line and each probe leg rides the legs
-  // row: both are flex items sized from their content, so their automatic
-  // minimum is their widest nowrap pill. A pill wider than its row would keep
-  // the cluster that wide and DsPill's cap (max-width: 100% of the cluster)
-  // would have no room. min-width: 0 lets the cluster shrink to its row, so
-  // the pill caps there and its label ellipsizes.
+  // Both clusters are flex items sized from their content, so their automatic
+  // minimum is their widest nowrap pill: without min-width: 0 a pill wider
+  // than its row keeps the cluster that wide and DsPill's cap has no room.
   it.each(['.okf-headtest__meta-inline', '.okf-headtest__probe-leg'])(
     '%s may shrink below its widest pill',
     (cluster) => {

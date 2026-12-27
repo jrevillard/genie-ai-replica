@@ -106,7 +106,7 @@ const isOkfServiceCaller = (req) => {
 
 // D4 (chat-source resolution, 2026-11-04): okf_restricted is okf-server's
 // LOCAL snapshot of the source repo's 6-1c restriction — stamped by the
-// import (producer-service.stampSources) and re-propagated by the
+// import (producer-documents stampSources) and re-propagated by the
 // Access-panel toggle (propagateRestrictedToSources). The serve paths refuse
 // a restricted backing file to callers who are neither Admin nor okf-service:
 // the citizen-facing "original source" link (W5) must not become a side door

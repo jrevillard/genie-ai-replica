@@ -20,8 +20,8 @@
 // listFilesByRepoId(repoId)
 
 /**
- * Source documents — files stamped okf_repo_id by producer-service
- * (enumeration (b)). Same row shape as listFilesByRepoId.
+ * Source documents — files stamped okf_repo_id by the producer-documents
+ * service (enumeration (b)). Same row shape as listFilesByRepoId.
  */
 // listFilesByOkfRepoId(repoId)
 

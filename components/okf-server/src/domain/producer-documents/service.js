@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The producer documents domain (MR 4l of the hexagonal carry-over,
-// #2711 — carried verbatim from services/producer-service.js): the
+// #2711 — carried verbatim from services/producer-service.js, the legacy
+// shim deleted in #3207): the
 // DOCUMENTS import route. One conversion per repository at a time is
 // the SHARED crawl-conversion registry (injected — the crawl conversion
 // service owns the slot and the failed-record vocabulary); every store effect

@@ -15,7 +15,7 @@
 //
 // WHY NOT reuse segmentMarkdown
 //
-// `producer-service.js` has `segmentMarkdown`, which splits on H1-H3. It is
+// The producer-documents domain service has `segmentMarkdown`, which splits on H1-H3. It is
 // unsuitable here: it DROPS sections below MIN_SEGMENT_CHARS (silently losing
 // content, unacceptable for a lossless split), it caps at MAX_SEGMENTS_PER_FILE
 // by merging the overflow tail, and it has no maximum section SIZE — the only
@@ -209,8 +209,8 @@ function partPath(path, index) {
 // THE per-document part cap — ONE definition for every splitter consumer
 // (2026-11-14, the /simplify reuse round: producer-service's segmentation cap
 // and the split operation's part cap were two copies of the same literal,
-// able to drift silently). producer-service imports this as
-// MAX_SEGMENTS_PER_FILE; the split operation uses it as its TOO_MANY_PARTS cap.
+// able to drift silently). The producer service takes it as maxSegmentsPerFile
+// (composition); the split operation uses it as its TOO_MANY_PARTS cap.
 const MAX_PARTS = 200;
 
 module.exports = { splitConceptBody, partPath, MAX_PARTS, DEFAULT_CEILING };

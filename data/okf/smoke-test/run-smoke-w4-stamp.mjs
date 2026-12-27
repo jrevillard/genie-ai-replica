@@ -3,7 +3,7 @@
 // W4 story 1 — the okf_repo_id stamp live RE-MEASURE (chat-source resolution
 // initiative, EPIC-4). The stamp's two documented root causes shipped on main
 // in 3d3f4c484 (2026-10-30); the 41/41 figure was the 2026-10-11 incident and
-// the writer is producer-service.stampSources (PATCH per source file during
+// the writer is producer-documents stampSources (PATCH per source file during
 // conversion, fail-soft per file, loud on total failure). This smoke proves
 // the CURRENT ratio live on a documents-origin import:
 //   1. upload two PII-clean documents to doc-repo (through Kong /api/files),
@@ -11,7 +11,7 @@
 //   3. wait for conversion done, read back source_documents,
 //   4. GET each source file's doc-repo metadata and assert
 //      okf_repo_id === the new repo id — the ratio IS the measure
-//      (expect ~100%; producer-service's loud tripwire stays as backstop).
+//      (expect ~100%; the stamp's loud tripwire stays as backstop).
 // No publish, no drain — the stamp is written at import time; the GPU only
 // sees the conversion's label calls.
 // Run from the repo root against the local build (host-side):

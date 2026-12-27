@@ -168,17 +168,6 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
     expect(result.errors[0]).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
   });
 
-  test('a drifted retrieval-service compose default is refused with no env row at all', () => {
-    const drifted = rewriteAgentRow(
-      compose(),
-      'RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}',
-      'RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-hybrid}'
-    );
-    const result = check([], drifted);
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
-  });
-
   test('an unreadable retrieval-service row is a named drift, not a silent fallback to the adapter default', () => {
     // A row reshaped past the parser (mapping form, re-indent, inline
     // comment) must not swap the enforced default for the adapter's

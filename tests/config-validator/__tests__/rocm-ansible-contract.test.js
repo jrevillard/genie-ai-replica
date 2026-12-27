@@ -222,28 +222,10 @@ describe('ROCm ansible contract', () => {
       // missing ROCm vars).
       const tpl = read(path.join(ANSIBLE_DIR, 'templates', 'docker-compose.gpu.yaml.j2'));
       const rocmBlocks = [...tpl.matchAll(/gpu_vendor is defined and gpu_vendor == 'rocm'/g)].length;
-      // vllm-llm, vllm-translation, and the pooling-service block.
+      // vllm-llm, vllm-translation, and the pooling-service block. The
+      // pooling service's own gating (vendor branch AND rocm_pooling) is
+      // proven by rendering the template: rocm-env-render.test.js.
       expect(rocmBlocks).toBeGreaterThanOrEqual(3);
-
-      // Each pooling service must sit inside the ROCm vendor branch AND the
-      // rocm_pooling toggle: the nearest conditional gates pooling, and the
-      // vendor conditional opens before it.
-      const vendorGate = "{% if gpu_vendor is defined and gpu_vendor == 'rocm' %}";
-      for (const service of ['vllm-embedding:']) {
-        const idx = tpl.indexOf(service);
-        expect(idx).toBeGreaterThan(-1);
-        const nearestIdx = tpl.lastIndexOf('{% if', idx);
-        const nearest = nearestIdx === -1 ? '' : tpl.slice(nearestIdx, nearestIdx + 120);
-        expect({ service, gate: nearest }).toEqual({
-          service,
-          gate: expect.stringMatching(/rocm_pooling/)
-        });
-        const vendorIdx = tpl.lastIndexOf(vendorGate, idx);
-        expect({ service, vendorBefore: vendorIdx >= 0 && vendorIdx < nearestIdx }).toEqual({
-          service,
-          vendorBefore: true
-        });
-      }
     });
   });
 });

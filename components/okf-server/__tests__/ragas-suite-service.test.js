@@ -4463,9 +4463,6 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
       'OKF_RAGAS_CANDIDATE_K',
       'RERANKER_TOP_N',
       'RERANKING_THRESHOLD',
-      'CHATQNA_SYSTEM_PROMPT',
-      'CHATQNA_ABSTENTION_INSTRUCTIONS',
-      'CHATQNA_ENFORCE_ABSTENTION',
       'AGENT_RUN_SYSTEM_PROMPT',
       'EMBEDDING_MODEL_ID'
     ]);

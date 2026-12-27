@@ -415,21 +415,16 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     });
   });
 
-  describe('the opea profile renders ingestion only (#2359, #3142)', () => {
+  describe('the opea profile renders (#3142)', () => {
     // The agentic path carries zero legacy-query services, and #3142 removed
-    // the family altogether: `--profile opea` brings dataprep and NOTHING of
-    // the retired chatqna family (none of its services exist any more).
-    test('the opea profile alone renders dataprep and none of the retired family', () => {
+    // the family from the compose file altogether: the static test above
+    // pins that no service carries the profile or a retired name, so this
+    // render states only what the profile DOES bring.
+    test('the opea profile renders dataprep', () => {
       const ingestionOnly = runComposeConfig(['docker-compose.yaml'], ['opea'], { json: true });
       expect(ingestionOnly.status).toBe(0);
       const services = JSON.parse(ingestionOnly.stdout).services;
       expect(services['dataprep-arango-service']).toBeDefined();
-      for (const name of RETIRED_LEGACY_SERVICES) {
-        expect({ service: name, inOpeaRender: services[name] !== undefined }).toEqual({
-          service: name,
-          inOpeaRender: false
-        });
-      }
     });
   });
 

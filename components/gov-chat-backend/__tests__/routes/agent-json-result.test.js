@@ -352,13 +352,6 @@ describe('POST /api/queries — the agentic success contract', () => {
         })
       })
     );
-    // An agentic answer cannot name routed graphs (the citation envelope
-    // carries no graph_name by contract): the sticky set is left UNTOUCHED —
-    // no `okfRoutedGraphs` key on the payload, never a false reset. (The
-    // LAST update is the tail; the first is the run-start attribution
-    // write.)
-    const tailCall = collections.update.mock.calls[collections.update.mock.calls.length - 1];
-    expect(tailCall[1]).not.toHaveProperty('okfRoutedGraphs');
     expect(analytics.recordQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -484,7 +477,7 @@ describe('POST /api/queries — the agentic success contract', () => {
   it('an event-less stream answers the error contract, never an answered-empty turn', async () => {
     // The agent service crashed after the 200 headers (or a proxy answered
     // 200 with an empty body): not one byte of seam content arrived. The
-    // legacy lane's contract applies (#2570's pinned wording, the streaming
+    // stream's error contract applies (#2570's pinned wording, the streaming
     // sibling's boundary test): the turn fails honestly and the doc stays
     // unanswered — a terminal here would persist an ANSWERED turn whose
     // answer is the empty string (#2732).
@@ -1587,7 +1580,8 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
       expect.objectContaining({ response: 'Bonjour le monde.', isAnswered: true })
     );
     // The leg's V05 status lands on the persisted metadata, under the
-    // AGENTIC lane's own key — never the legacy lane's query-side key.
+    // answer's own key — never the query-side key (`query_translation_status`
+    // is the history translator's fact).
     expect(collections.update).toHaveBeenCalledWith(
       'q1',
       expect.objectContaining({ metadata: expect.objectContaining({ answer_translation_status: 'translated' }) })

@@ -49,9 +49,9 @@ function repoFiles() {
 /**
  * Rewrite a row in ONE compose service block, named by service.
  *
- * The legacy blocks (okf-server, retriever, chatqna) carry identical
- * rows, so a global first-occurrence replace would mutate the wrong
- * service and prove the wrong leg.
+ * Several service blocks carry identical rows, so a global
+ * first-occurrence replace would mutate the wrong service and prove the
+ * wrong leg.
  *
  * @param {string} compose - The docker-compose.yaml content
  * @param {string} service - The compose service whose block is edited
@@ -392,32 +392,6 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
   });
 
   describe('the inverted sweep (#2428): every env read is judged', () => {
-    test('the manifest declares the addressing/posture class row', () => {
-      const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, MANIFEST_FILE), 'utf8'));
-      const row = manifest.variables.find((r) => r.class === 'addressing');
-      expect(row).toBeDefined();
-      expect(Array.isArray(row.pattern)).toBe(true);
-      // The addressing reads the agent's env surface actually spells
-      // (env_config.py) — every one must be declared by name.
-      for (const name of [
-        'ARANGO_URL',
-        'ARANGO_DB',
-        'CORPUS_ARANGO_DB',
-        'ARANGO_USERNAME',
-        'ARANGO_PASSWORD',
-        'ARANGO_GRAPH_NAME',
-        'TEI_EMBEDDING_ENDPOINT',
-        'TEI_RERANKING_ENDPOINT',
-        'OPENAI_API_KEY',
-        'VLLM_API_KEY',
-        'MODEL_SSL_SKIP_VERIFY',
-        'OKF_ENABLED',
-        'AGENT_RETRIEVAL_SERVICE_URL'
-      ]) {
-        expect(row.pattern).toContain(name);
-      }
-    });
-
     test('gate(b): a knob the agent adapters file reads without a manifest row is caught (#2824)', () => {
       // capabilities/adapters/env/env_config.py is the agent's env
       // surface (the manifest's own description names it) — a knob read

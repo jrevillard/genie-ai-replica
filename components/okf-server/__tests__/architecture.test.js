@@ -26,10 +26,9 @@ const ROOT = path.resolve(__dirname, '..');
 // Legacy areas not yet migrated into src/. One line per area; each line is
 // removed by the MR that migrates it. Empty is the final state.
 const LEGACY_ALLOWLIST = [
-  // The deferred-leaf dissolution (okf-vocabulary, arango-errors, slug,
-  // job-registry, llm-url, vllm-model-cache, the converters, and the ~20
-  // composition shims) is its own wave — #2612's consolidator scope. Every
-  // other area moved under src/host in the cleanup MR.
+  // services/ holds the deferred authz-resolver shim alone — #2612's
+  // consolidator scope. Every other area moved under src/host in the
+  // cleanup MR, and the flat service shims left with #3145.
   'services'
 ];
 
@@ -676,11 +675,9 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   // module.exports at its END, so a service that loads it while the barrel
   // is still evaluating reads an undefined member. C4 covers the other
   // direction (host -> legacy); this is the reverse one. Equality-pinned by
-  // the test: the authz-resolver shim (main's composition-mediated deps —
-  // the resolver consumes retrieval-config/scope-authz/acl-gate through the
-  // barrel so a suite's factory mocks bind) and the ceiling shim's LAZY
-  // delegation, whose members read the barrel lazily — never during the
-  // barrel's own evaluation.
+  // the test: the authz-resolver shim (the resolver consumes
+  // retrieval-config/scope-authz/acl-gate through the barrel so a suite's
+  // factory mocks bind).
   function serviceBarrelEdges() {
     const composition = path.join(src, 'host', 'composition');
     const v = [];

@@ -98,14 +98,6 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     }
   });
 
-  test('the OPEA translation service and legacy-query profile are gone', () => {
-    // #3142 retired the compose legacy-query family; no service carries the
-    // profile and no translation service exists.
-    expect(composeText).not.toMatch(/^\s+translation:/m);
-    expect(composeText).not.toMatch(/legacy-query/);
-    expect(contracts.find((entry) => entry.service === 'translation')).toBeUndefined();
-  });
-
   test('the backend block never references the OPEA translation service', () => {
     // The agentic selection is GPU-only: the BFF names the vLLM
     // translation worker, never the OPEA image or its service endpoint.

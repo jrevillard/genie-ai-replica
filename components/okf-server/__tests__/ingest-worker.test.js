@@ -67,7 +67,6 @@ const composition = require('../src/host/composition');
 const worker = require('../src/host/workers/ingestWorker');
 const conceptMeta = composition.conceptMetaService;
 const { authedAxios } = composition.serviceToken;
-const edgeService = { writeRepoConceptEdges: jest.fn(async () => ({ written: 0, dropped: [] })) };
 
 // By default this suite stubs the settle (its own contract lives in the
 // lifecycle suites); the settle reconciliation describe opts into the real
@@ -425,10 +424,9 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
       conceptId: 'bad_concept'
     });
     expect(Buffer.from(body.fileBase64, 'base64').toString()).toContain('# Bad');
-    // The callback (okf-server concept-status) owns the transition + edges — the
-    // worker does NOT write them (no transitionMeta / edge call here).
+    // The callback (okf-server concept-status) owns the transition — the
+    // worker does NOT write it.
     expect(conceptMeta.upsertConceptMeta).not.toHaveBeenCalled();
-    expect(edgeService.writeRepoConceptEdges).not.toHaveBeenCalled();
   });
 
   test('callback reports failure → meta failed outcome (dead-letter; recovery = re-ingest)', async () => {

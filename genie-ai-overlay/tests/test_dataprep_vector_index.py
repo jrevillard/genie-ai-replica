@@ -559,8 +559,6 @@ class TestEnsureVectorIndexHook:
         async def fake_load_and_chunk(self, *a, **kw):
             return [{"text": "hi"}]
 
-            return {"success": True, "message": "ok"}
-
         # Both phases return (value, degraded); this test is about the vector
         # index hook, and neither phase is degraded here.
         async def fake_apply_contextualization(self, chunks, *a, **kw):

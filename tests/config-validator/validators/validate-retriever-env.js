@@ -26,13 +26,6 @@ const RETRIEVER_COMPOSE_SERVICE = 'retrieval-service';
 const RETRIEVER_SOURCE_DIR = path.join('components', 'retrieval-service', 'retrieval_service');
 
 /**
- * Variables the OPEA service sets in its own process, not the deployment:
- * the retriever reads RETRIEVER_TYPE to label its query type, and no
- * deployment file carries it.
- */
-const FRAMEWORK_VARS = new Set(['RETRIEVER_TYPE']);
-
-/**
  * Python environment reads: os.getenv("X"), os.environ.get("X"), and
  * os.environ["X"] when the statement is not an assignment. The retrieval
  * service reads its knobs through the mapping its config loader is handed
@@ -147,7 +140,7 @@ function validateRetrieverEnvCoverage({ composeFile, ansibleEnvFile, envTemplate
   }
 
   for (const [name, file] of reads) {
-    if (!FRAMEWORK_VARS.has(name) && !deliveredAnywhere.has(name) && !configured.has(name)) {
+    if (!deliveredAnywhere.has(name) && !configured.has(name)) {
       errors.push(`${name} is read by ${file} but set by no deployment file (the knob cannot be set)`);
     }
   }

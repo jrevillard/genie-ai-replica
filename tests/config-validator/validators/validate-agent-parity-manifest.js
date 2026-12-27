@@ -114,14 +114,13 @@ const NO_ROW_TAIL =
   'add the row, or declare the class that covers it (a new knob joins the family deliberately, never silently)';
 
 /** A compose forward-row that pipes `name` in with its deployment
- * default: the LIST form the agent block uses (`- NAME=${...:-default}`)
- * or the MAP form the retriever block uses (`NAME: ${...:-default}`).
+ * default, in the LIST form the compose blocks use (`- NAME=${...:-default}`).
  * The env NAME the container receives is the contract; the HOST
  * variable piped in may be the deployment's own name for the same fact
  * (TEI_EMBED_MODEL rides EMBEDDING_MODEL_ID), so the interpolation
  * target is not pinned — the resolved default is. */
-const composeForwardRow = (name, mapForm) =>
-  new RegExp(`^[ \\t]*${mapForm ? '' : '- '}${name}[=:][ \\t]*\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
+const composeForwardRow = (name) =>
+  new RegExp(`^[ \\t]*- ${name}=[ \\t]*\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
 
 /** Python literal or module constant -> the value it denotes.
  * Returns undefined when the expression is neither. */
@@ -397,7 +396,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     for (const row of variables) {
       if (!row || row.class || typeof row.name !== 'string') continue;
       if (!Array.isArray(row.consumers) || !row.consumers.includes('agent')) continue;
-      const match = agentBlock.match(composeForwardRow(row.name, false));
+      const match = agentBlock.match(composeForwardRow(row.name));
       if (row.waived) {
         if (match) {
           errors.push(
@@ -429,12 +428,12 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   // Gate (a), retriever-consumer half. A non-waived row whose consumers
   // include "retriever" must reach the retrieval-service compose block the
   // corpus split moved the family to. The legacy retriever lane is gone
-  // (#3127 Phase 2a). ONE forwarding check, three calls: the halves differ
+  // (#3127 Phase 2a). ONE forwarding check, two calls: the halves differ
   // in the CONSUMER whose rows the block must carry and whether a WAIVED
   // row is exempt (the backend's waiver means "the agent service does not
   // read it" and does NOT exempt the backend surface). The class rows carry
   // `consumers: []` and land in the consumer check.
-  const forwardHalf = (service, mapForm, consumer, { skipWaived = true } = {}) => {
+  const forwardHalf = (service, consumer, { skipWaived = true } = {}) => {
     const block = parseComposeServiceBlock(composeText, service);
     if (block === null) {
       errors.push(`gate(a): the compose file has no ${service} service block`);
@@ -444,9 +443,9 @@ function validateAgentParityManifest(root = REPO_ROOT) {
       if (!row || typeof row.name !== 'string') continue;
       if (skipWaived && row.waived) continue;
       if (!Array.isArray(row.consumers) || !row.consumers.includes(consumer)) continue;
-      const match = block.match(composeForwardRow(row.name, mapForm));
+      const match = block.match(composeForwardRow(row.name));
       if (!match) {
-        const shape = `${mapForm ? '' : '- '}${row.name}=\${${row.name}:-<default>}`;
+        const shape = `- ${row.name}=\${${row.name}:-<default>}`;
         errors.push(
           `gate(a): ${row.name} (the ${consumer} reads it) but the compose ${service} ` +
             `block does not forward it as ${shape}`
@@ -458,7 +457,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
       }
     }
   };
-  forwardHalf(RETRIEVAL_COMPOSE_SERVICE, false, 'retriever');
+  forwardHalf(RETRIEVAL_COMPOSE_SERVICE, 'retriever');
 
   // Gate (a), the backend-consumer half. A row whose consumers include
   // "backend" is read by the BFF, so the compose backend block must
@@ -468,7 +467,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   // DEPLOYED values. Without this half a backend-consumer row's default
   // was a claim no gate compared: the manifest could disagree with the
   // deployment it documents, silently.
-  forwardHalf(BACKEND_COMPOSE_SERVICE, false, 'backend', { skipWaived: false });
+  forwardHalf(BACKEND_COMPOSE_SERVICE, 'backend', { skipWaived: false });
 
   return { errors };
 }

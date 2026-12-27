@@ -342,26 +342,28 @@ class TestEveryServiceReceivesTheKnobsItsCodeReads:
         return needed
 
     def test_no_service_reads_a_knob_its_container_does_not_receive(self):
+        # The one overlay service Compose still builds: the retriever, the
+        # reranker and chatqna are rendered by the chart only.
+        service = "dataprep-arango-service"
         compose = (OVERLAY_ROOT.parent / "docker-compose.yaml").read_text(encoding="utf-8")
-        offenders = []
-        for service in ("reranker", "dataprep-arango-service", "chatqna-xeon-backend-server"):
-            directory = self._service_source_dir(compose, service)
-            if directory is None or not directory.is_dir():
-                continue
-            declared = self._known_present(compose, service)
-            needed = self._knobs_needed_by(directory, self._constant_to_knob())
-            assert declared or not needed, (
-                f"the extractor found no environment names in the {service} block — it cannot "
-                "distinguish 'nothing wrong' from 'could not see', and a list with nothing in it "
-                "contains no missing knob. The guard would pass with the knob deleted."
-            )
-            for knob in sorted(needed):
-                if knob not in declared:
-                    offenders.append(f"{service} reads {knob} but does not receive it")
-        assert not offenders, (
-            f"{offenders}. A service that reads a knob its container does not receive is a knob "
-            "the operator can move in one service and not another — the deck-wide claim these "
-            "knobs make, denied by the wiring"
+        directory = self._service_source_dir(compose, service)
+        # Absence is refused, never skipped: a service the compose file no
+        # longer builds would otherwise leave this guard asserting nothing.
+        assert directory is not None and directory.is_dir(), (
+            f"the compose file builds no overlay service named {service} — this guard has no subject"
+        )
+        declared = self._known_present(compose, service)
+        needed = self._knobs_needed_by(directory, self._constant_to_knob())
+        assert declared or not needed, (
+            f"the extractor found no environment names in the {service} block — it cannot "
+            "distinguish 'nothing wrong' from 'could not see', and a list with nothing in it "
+            "contains no missing knob. The guard would pass with the knob deleted."
+        )
+        missing = sorted(knob for knob in needed if knob not in declared)
+        assert not missing, (
+            f"{service} reads {', '.join(missing)} but does not receive it. A service that reads "
+            "a knob its container does not receive is a knob the operator can move in one service "
+            "and not another — the deck-wide claim these knobs make, denied by the wiring"
         )
 
 
@@ -1508,3 +1510,6 @@ def test_endpoint_verify_reads_new_name_and_falls_back_to_transitional_chart_nam
     assert policy.endpoint_verify() is False
     monkeypatch.setenv("MODEL_SSL_SKIP_VERIFY", "0")
     assert policy.endpoint_verify() is True
+    # An EMPTY new spelling is no spelling: the transitional one applies.
+    monkeypatch.setenv("MODEL_SSL_SKIP_VERIFY", "")
+    assert policy.endpoint_verify() is False

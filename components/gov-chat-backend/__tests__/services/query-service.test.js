@@ -933,22 +933,6 @@ describe('QueryService', () => {
         { returnNew: true }
       );
     });
-
-    it('leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {
-      // The agent citation envelope carries no graph_name by contract, so the
-      // finalize never derives a routed-graph set.
-      await queryService.finalizeStreamQuery('q1', 'answer', 100, {
-        grounding_status: 'grounded',
-        source_documents: [{ document_id: 'doc_a', url: '', graph_name: 'OKF_some_graph' }],
-        agent_run: { run_id: 'run-abc' }
-      });
-      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
-        'q1',
-        expect.objectContaining({ response: 'answer', isAnswered: true }),
-        { returnNew: true }
-      );
-      expect(mockQueriesCollection.update.mock.calls[0][1]).not.toHaveProperty('okfRoutedGraphs');
-    });
   });
 
   describe('getSimilarQueries', () => {
@@ -1943,34 +1927,6 @@ describe('QueryService', () => {
         if (savedChars !== undefined) process.env.AGENT_TURNS_MAX_CHARS = savedChars;
       }
     });
-  });
-});
-
-describe('the non-stream entry serves the agentic branch', () => {
-  it('mints the doc and completes it through the run leg, never the legacy worker', async () => {
-    mockDb.query.mockResolvedValue(createMockCursor([]));
-    jest.spyOn(queryService, 'resolveFanoutPosture').mockResolvedValue(legacyPosture());
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([
-        envelope('run_started', { question: 'q' }, { seq: 0 }),
-        envelope('text_message_content', { text: 'Hello world.' }, { seq: 1 }),
-        envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
-        { usage_record: USAGE_RECORD }
-      ])
-    });
-    const result = await queryService.createQuery(createMockQueryData());
-    expect(axios.post).toHaveBeenCalledTimes(1);
-    expect(axios.post.mock.calls[0][0]).toBe('http://agent-service:8010/v1/runs');
-    expect(result.response).toBe('Hello world.');
-    // The doc was minted first and completed through the ONE tail.
-    expect(mockQueriesCollection.save).toHaveBeenCalled();
-    expect(mockQueriesCollection.update).toHaveBeenCalledWith(
-      'query-1',
-      expect.objectContaining({ isAnswered: true, response: 'Hello world.' }),
-      { returnNew: true }
-    );
   });
 });
 

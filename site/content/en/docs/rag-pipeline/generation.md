@@ -31,7 +31,7 @@ the response stream.
 
 The model the vLLM container serves defaults to
 **`ibm-granite/granite-4.1-8b`**
-(`--served-model-name ${VLLM_LLM_MODEL_ID:-…}`, `docker-compose.yaml:2782`; the default is set at `:2772` and `:2796`). It is the
+(`--served-model-name "$$model"`, `docker-compose.yaml:2782`; the default is set at `:2772` and `:2796`). It is the
 **recommended and validated** model because it supports the OpenAI-compatible guided JSON
 (`response_format={"type":"json_object"}`) that dataprep needs for
 labelling — without guided JSON, labels fall back to per-chunk markdown
@@ -218,7 +218,7 @@ stripping pass that removes internal conversation markers
 
 | Variable | Default | Effect |
 |---|---|---|
-| `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | Generation model (recommended: `ibm-granite/granite-4.1-8b`). |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | Generation model (recommended and validated). |
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | Translation model. Unset or empty falls back to the deployment's default — the compose substitution `:-` covers both, so an empty value does NOT disable translation. |
 | `CHATQNA_SYSTEM_PROMPT` | built-in | Full system prompt override. |
 | `CHATQNA_ABSTENTION_INSTRUCTIONS` | built-in | Appended when abstention triggers. |

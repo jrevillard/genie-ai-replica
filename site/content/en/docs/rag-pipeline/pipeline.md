@@ -102,7 +102,7 @@ The reranker's scores feed the **confidence score** shown to the user. See
 
 The kept chunks are assembled into a prompt with the **system prompt** and
 sent to the LLM. The vLLM container serves `VLLM_LLM_MODEL_ID`
-(compose default **`meta-llama/Meta-Llama-3.1-8B-Instruct`**); chatqna
+(compose default **`ibm-granite/granite-4.1-8b`**); chatqna
 discovers whatever is actually served at `/v1/models`.
 **`ibm-granite/granite-4.1-8b`** is the **recommended and validated** model
 (must support OpenAI-compatible guided JSON for the dataprep labelling call).

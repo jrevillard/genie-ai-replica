@@ -323,6 +323,7 @@ function sourceFixture(root) {
   const main = Array.from({ length: 440 }, (_, i) => `// line ${i + 1}`).join('\n');
   write(root, 'components/gov-chat-backend/src/host/main.js', `${main}\n`);
   write(root, 'components/gov-chat-backend/src/host/foo+bar.js', '// plus\n');
+  write(root, 'components/gov-chat-backend/src/host/at@tilde~percent%.js', '// charset\n');
   write(root, 'components/shared/lib/logger.js', '// shared logger\n');
 }
 
@@ -335,7 +336,7 @@ function sourcePage(body) {
 
 test('accepts source paths that exist in the backend tree', () => {
   const root = sourcePage(
-    'Logic lives in `components/gov-chat-backend/src/host/main.js:434` and `components/gov-chat-backend/src/host/foo+bar.js:1`.\n'
+    'Logic lives in `components/gov-chat-backend/src/host/main.js:434`, `components/gov-chat-backend/src/host/foo+bar.js:1` and `components/gov-chat-backend/src/host/at@tilde~percent%.js:1`.\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
@@ -429,7 +430,7 @@ test('rejects a dead source path inside a GitLab blob link', () => {
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {
   const root = sourcePage(
-    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js`, `components/gov-chat-backend/src/host/.../foo.js`, `components/gov-chat-backend/src/host/ghostdir/...` and `components/gov-chat-backend/src/host/ghost/foo.js…`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
+    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/<area>/foo.js`, `components/gov-chat-backend/src/host/ghost/<name>_routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js`, `components/gov-chat-backend/src/host/.../foo.js`, `components/gov-chat-backend/src/host/ghostdir/...` and `components/gov-chat-backend/src/host/ghost/foo.js…`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);

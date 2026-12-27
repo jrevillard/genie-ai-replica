@@ -114,8 +114,8 @@ Why not an arithmetic mean? The plain arithmetic mean is
 **count-dependent and tail-sensitive**: the adaptive reranker strategy
 keeps low-scoring-but-novel chunks, each of which would drag the mean
 down, so richer context was *punished*. See the rank-weighted aggregate
-rationale documented at `genieai_chatqna.py:1677-1684`. (A historical
-D1 metadata-failure bug — documented at `genieai_chatqna.py:1647-1656` —
+rationale documented at `genieai_chatqna.py:3826-3831`. (A historical
+D1 metadata-failure bug — documented at `genieai_chatqna.py:3734-3740` —
 previously injected 0.0 scores into the aggregation when a
 document-repository metadata lookup failed; that path now skips the
 document instead.) Rank-weighted aggregate is more stable.

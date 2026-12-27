@@ -448,10 +448,10 @@ const sourcePathProblems = [];
 //     (`kong_config.json:497`) is not checked.
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
-// Every path resolves against the repository root, so a missing root is
-// refused like a missing configuration.
+// Every path resolves against the repository root, so a root that is missing
+// or not a directory is refused like a missing configuration.
 if (!statSync(REPO_ROOT, { throwIfNoEntry: false })?.isDirectory()) {
-  console.error(`check-links: repository root not found at ${REPO_ROOT} — pass --repo-root <dir>.`);
+  console.error(`check-links: no repository root directory at ${REPO_ROOT} — pass --repo-root <dir>.`);
   process.exit(1);
 }
 // Dot-entries are left out, tracked or not: the checker cannot tell a tracked

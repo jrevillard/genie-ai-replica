@@ -541,15 +541,23 @@ test('accepts every line pin that is valid or that the repository root cannot at
   assert.equal(r.code, 0, r.out);
 });
 
-test('rejects an invalid line pin in a GitLab blob link to a file outside the backend', () => {
-  const root = rootedPage(
-    '[kong](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L11)\n'
-  );
-  const r = run(root, { repoRoot: root });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /past the end/);
-  assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
-});
+const BLOB_LINK =
+  'international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L11';
+
+// One blob link to this project per row: as a Markdown link with its host, and
+// as a path written without it.
+for (const [form, link] of [
+  ['with its host', `[kong](https://${BLOB_LINK})`],
+  ['without its host', `\`${BLOB_LINK}\``]
+]) {
+  test(`rejects an invalid line pin in a GitLab blob link to this project, ${form}`, () => {
+    const root = rootedPage(`${link}\n`);
+    const r = run(root, { repoRoot: root });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /past the end/);
+    assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
+  });
+}
 
 test('leaves a GitLab blob link to another repository alone', () => {
   const root = rootedPage(
@@ -559,21 +567,9 @@ test('leaves a GitLab blob link to another repository alone', () => {
   assert.equal(r.code, 0, r.out);
 });
 
-test('reads a blob link to this project written without its host', () => {
-  const root = rootedPage(
-    '`international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L11`\n'
-  );
-  const r = run(root, { repoRoot: root });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /past the end/);
-  assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
-});
-
 test('leaves a port or a version written after the name of a root directory alone', () => {
   const root = rootedPage('Serve `site:1313`, `deploy:8080`, `charts:0.2.149`.\n');
-  for (const path of ['site/README.md', 'deploy/README.md', 'charts/genieai-umbrella/values.yaml']) {
-    write(root, path, 'line\n'.repeat(10));
-  }
+  for (const dir of ['site', 'deploy', 'charts']) mkdirSync(join(root, dir));
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
 });

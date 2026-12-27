@@ -121,7 +121,7 @@ and `AGENT_AUDIT_KEY`; there is no longer a profile or flag to park the agent
 tier. Ansible requires `agent_arango_password` and always runs the agent
 assertions and seeds the tool catalog.
 
-**ROCm GPU tier (Compose and Ansible) — reranking moves to TEI:**
+### ROCm GPU tier: reranking moves to TEI and `rocm_pooling` takes effect (#3142, #3145)
 
 - The `vllm-reranker` service is deleted from `docker-compose.yaml`,
   `docker-compose.gpu.yaml` and the Ansible GPU-node template, and
@@ -135,11 +135,24 @@ assertions and seeds the tool catalog.
   always routed to `tei-reranker:80`. Remove the variable from your ROCm
   vars if you set it.
 - The vLLM embedding instance (`vllm-embedding`) stays, for dataprep's
-  corpus embedding and the RAGAS embedder. With `rocm_pooling: false` the
-  Ansible path now really leaves it out — the service is not rendered, the
-  proxy's `/v1/embeddings` stays on TEI, and the app `.env` omits the vLLM
-  embedding pin. Before this release the setting had no effect on the
-  rendered GPU-node stack.
+  corpus embedding and the RAGAS embedder. On the GPU node,
+  `rocm_pooling: false` now really leaves it out: the service is not
+  rendered and the proxy's `/v1/embeddings` stays on TEI. Before this
+  release the setting had no effect on the rendered GPU-node stack.
+- **To also drop the vLLM embedding pin from the app `.env`, set
+  `rocm_pooling: false` on the app host**, next to the other ROCm flags in
+  its `group_vars`. `deploy.yml` renders the app `.env` and does not read
+  `vars/rocm_gpu_nodes.yml`, so changing only that file leaves the app
+  pinned: dataprep keeps `EMBEDDING_BACKEND=vllm` and posts the OpenAI
+  shape to the node's `/v1/embeddings`, which then answers through TEI.
+  Unsetting `EMBEDDING_BACKEND` in `env.strixhalo` does not change this on
+  the Ansible path — that file is only the GPU-node compose env, and no
+  GPU-node service reads the variable. On a Compose venue, unset
+  `EMBEDDING_BACKEND` in the venue `.env` as before.
+- The RAGAS embedder no longer fails on an Ansible-deployed ROCm venue:
+  the generated `.env` now sets `RAGAS_EMBED_API=openai` together with the
+  node's `/v1` base URL, so it posts to `/v1/embeddings` instead of a route
+  the node does not serve. No action; it applies on the next playbook run.
 
 ### The agentic path is the default answering path
 

@@ -87,15 +87,23 @@ rocm_gpu_node_local: true
 # compose --profile argument from it; default true via `| default(true)`).
 #
 #   rocm_pooling: true   — single-server venue (the documented topology):
-#     the pooling vLLM instance (vllm-embedding) starts locally;
-#     EMBEDDING_BACKEND stays vllm in env.strixhalo.
+#     the pooling vLLM instance (vllm-embedding) starts locally, and the
+#     app `.env` rendered by deploy.yml pins the vLLM embedder.
 #
-#   rocm_pooling: false  — split venue: unset EMBEDDING_BACKEND in
-#     env.strixhalo the same way (see its header). The pooling service
-#     does not render (compose profiles are resolved inside the loader — a
-#     profile-disabled service is absent from the file docker compose up
-#     receives), its GTT stays unclaimed, and dataprep falls back to the
-#     TEI `/embed/` route; `gpu_embedding_upstream` is unused in that state.
+#   rocm_pooling: false  — split venue: the pooling service does not render
+#     (compose profiles are resolved inside the loader — a profile-disabled
+#     service is absent from the file docker compose up receives), its GTT
+#     stays unclaimed, and the node's `/v1/embeddings` route stays on TEI.
+#
+#     The APP stack is a separate playbook: deploy.yml renders the app
+#     `.env` and does NOT read this file. Set `rocm_pooling: false` on the
+#     app host too (with the other ROCm flags in its group_vars) for the
+#     app `.env` to omit the vLLM embedding pin. Left unset there, dataprep
+#     keeps EMBEDDING_BACKEND=vllm and posts the OpenAI shape to the node's
+#     `/v1/embeddings`, which then answers through TEI. Unsetting
+#     EMBEDDING_BACKEND in env.strixhalo changes neither side: that file is
+#     only the GPU-node compose env, and no GPU-node service reads the
+#     variable.
 #
 # The path-based smoke tests hit the PROXY routes (/rerank/, /embed/),
 # which answer through whatever backend each route carries — they stay

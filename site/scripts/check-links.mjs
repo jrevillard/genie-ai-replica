@@ -435,19 +435,49 @@ const SOURCE_PATH =
   /((?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)((?::\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
 const statCache = new Map();
 const lineCountCache = new Map();
+const HTML_TAGS = new Set([
+  'a',
+  'abbr',
+  'b',
+  'br',
+  'code',
+  'div',
+  'em',
+  'i',
+  'kbd',
+  'li',
+  'mark',
+  'ol',
+  'p',
+  'pre',
+  's',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'table',
+  'tbody',
+  'td',
+  'th',
+  'tr',
+  'u',
+  'ul',
+  'var'
+]);
 
 function sourceStat(file) {
   if (!statCache.has(file)) statCache.set(file, statSync(file, { throwIfNoEntry: false }));
   return statCache.get(file);
 }
 
-function isSourcePlaceholder(raw, text, after) {
-  if (raw.includes('…') || raw.includes('...')) return true;
+function isSourcePlaceholder(text, after) {
   const first = text[after] ?? '';
-  if (first === '{') return true;
-  // An angle-bracket placeholder (`<name>-routes.js`), not an HTML closing tag
-  // (`</code>`) or a self-closing tag (`<br/>`).
-  return first === '<' && /^<[A-Za-z_][^<>/]*>/.test(text.slice(after));
+  if (first === '{' || first === '…') return true;
+  if (first !== '<') return false;
+  const tag = /^<([A-Za-z_][^<>/]*)>/.exec(text.slice(after));
+  if (!tag) return false; // `</code>`, `<br/>`
+  return !HTML_TAGS.has(tag[1].toLowerCase());
 }
 
 function parsePins(spec) {
@@ -477,17 +507,20 @@ function lineCount(file) {
 function checkSourcePaths(file, lineNo, text) {
   const relFile = rel(file);
   for (const m of text.matchAll(SOURCE_PATH)) {
-    const raw = m[1].replace(/[.,;:]+$/, '');
-    if (raw.includes('node_modules')) continue;
-    if (isSourcePlaceholder(raw, text, m.index + m[0].length)) continue;
-    // `src/...` inside another component's path (e.g. gov-chat-frontend) is
-    // not a backend-relative path.
+    const matched = m[1];
+    if (matched.includes('node_modules')) continue;
+    if (matched.includes('...') || matched.includes('…')) continue;
+    const raw = matched.replace(/[.,;:]+$/, '');
+    if (isSourcePlaceholder(text, m.index + m[0].length)) continue;
+    // `src/...` or a bare `shared/lib/...` inside another component's path
+    // (e.g. gov-chat-frontend) is not a repository-relative path.
     const isBackendRelative = raw.startsWith('src/');
+    const isBareShared = raw.startsWith('shared/lib/');
     const previous = text.slice(Math.max(0, m.index - 2), m.index);
-    if (isBackendRelative && /[A-Za-z0-9_-]\/$/.test(previous)) continue;
+    if ((isBackendRelative || isBareShared) && /[A-Za-z0-9_-]\/$/.test(previous)) continue;
     const full = isBackendRelative
       ? join(BACKEND_ROOT, raw)
-      : raw.startsWith('shared/lib/')
+      : isBareShared
         ? join(REPO_ROOT, 'components', raw)
         : join(REPO_ROOT, raw);
     const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });

@@ -408,7 +408,9 @@ test('resolves backend-relative src paths against the backend root', () => {
 });
 
 test('ignores backend-relative src paths that belong to another component', () => {
-  const root = sourcePage('Frontend `components/gov-chat-frontend/src/host/axios-instance.js`.\n');
+  const root = sourcePage(
+    'Frontend `components/gov-chat-frontend/src/host/axios-instance.js` and `components/gov-chat-frontend/shared/lib/logger.js`.\n'
+  );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
 });
@@ -424,7 +426,7 @@ test('rejects a dead source path inside a GitLab blob link', () => {
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {
   const root = sourcePage(
-    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js` and `components/gov-chat-backend/src/host/.../foo.js`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
+    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js`, `components/gov-chat-backend/src/host/.../foo.js` and `components/gov-chat-backend/src/host/ghost/foo.js…`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
@@ -432,13 +434,15 @@ test('ignores source placeholders and paths inside fenced code blocks', () => {
 
 test('reports dead source paths followed by Markdown emphasis, HTML or a question mark', () => {
   const root = sourcePage(
-    'Bold **components/gov-chat-backend/src/host/missing1.js**. HTML <code>components/gov-chat-backend/src/host/missing2.js</code>. Question components/gov-chat-backend/src/host/missing3.js?\n'
+    'Bold **components/gov-chat-backend/src/host/missing1.js**. HTML <code>components/gov-chat-backend/src/host/missing2.js</code>. Question components/gov-chat-backend/src/host/missing3.js? Span components/gov-chat-backend/src/host/missing4.js<span>. Break components/gov-chat-backend/src/host/missing5.js<br/>.\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /src\/host\/missing1\.js/);
   assert.match(r.out, /src\/host\/missing2\.js/);
   assert.match(r.out, /src\/host\/missing3\.js/);
+  assert.match(r.out, /src\/host\/missing4\.js/);
+  assert.match(r.out, /src\/host\/missing5\.js/);
 });
 
 test('still reports a dead source path followed by a Markdown footnote marker', () => {

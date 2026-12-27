@@ -122,22 +122,42 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
   });
 
-  it('keeps an explicit title on the pill root instead of the label fallback', async () => {
-    const wrapper = mount(DsPill, { slots: { default: 'Serving' }, attrs: { title: 'What Serving means' } });
+  it('still exposes a truncated label under an explicit root title', async () => {
+    // A root title may explain something else (a status tip, a file name)
+    // rather than repeat the label; it must not leave the hidden tail
+    // unreachable. The root keeps its own title for the rest of the pill.
+    const wrapper = mount(DsPill, {
+      slots: { default: 'already in an OKF repo' },
+      attrs: { title: 'What this means' }
+    });
     setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
     await wrapper.trigger('mouseenter');
-    expect(wrapper.attributes('title')).toBe('What Serving means');
+    expect(wrapper.attributes('title')).toBe('What this means');
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('already in an OKF repo');
+    await wrapper.trigger('mouseleave');
+    expect(wrapper.attributes('title')).toBe('What this means');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
   });
 
-  it('keeps an explicit title on a slotted element instead of the label fallback', async () => {
+  it('still exposes a truncated label under a slotted element title', async () => {
     const wrapper = mount(DsPill, {
       slots: { default: '<span title="Full detail">short</span>' }
     });
     setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
     await wrapper.trigger('mouseenter');
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('short');
+    expect(wrapper.find('.ds-pill__label span[title]').attributes('title')).toBe('Full detail');
+  });
+
+  it('removes the fallback title when the pointer leaves', async () => {
+    // a title left on the label would go stale when the text or the layout
+    // changes while the pointer is elsewhere
+    const wrapper = mount(DsPill, { slots: { default: 'A very long pill label' } });
+    setLabelOverflow(wrapper, { scrollWidth: 200, clientWidth: 50 });
+    await wrapper.trigger('mouseenter');
+    expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('A very long pill label');
+    await wrapper.trigger('mouseleave');
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
-    expect(wrapper.find('span[title]').attributes('title')).toBe('Full detail');
   });
 
   it('does not let a suffix control title suppress the label fallback', async () => {

@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { styleBlocks, withoutScriptsAndComments, stripComments } = require('./helpers/cssSource');
-const { vueFiles } = require('./helpers/vueFiles');
+const { sourceFiles } = require('./helpers/sourceFiles');
 
 const SRC = path.resolve(__dirname, '..');
 // The global token definitions moved to the runtime-config location (main's
@@ -44,7 +44,7 @@ function definedTokens() {
 
 // One walk and one read per component: several scans below share them.
 const COMPONENT_ROOT = path.resolve(SRC, 'components');
-const COMPONENT_FILES = vueFiles(COMPONENT_ROOT);
+const COMPONENT_FILES = sourceFiles(COMPONENT_ROOT);
 const SOURCES = new Map();
 function sourceOf(file) {
   if (!SOURCES.has(file)) SOURCES.set(file, fs.readFileSync(file, 'utf8'));

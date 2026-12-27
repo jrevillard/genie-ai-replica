@@ -39,34 +39,35 @@ export default {
     },
     onMouseLeave() {
       this.hovered = false;
+      // The fallback lives only while the pointer is on the pill: a title left
+      // behind would go stale when the text or the layout changes.
+      this.clearLabelTitle();
     },
     /** #3196 — the label ellipsizes when the pill is capped, so a TRUNCATED
      *  label exposes its full text on hover. Runs on hover (and on updates
-     *  while hovered) so it reads the current text and layout; a title
-     *  supplied by the consumer (on the pill root or inside the label) is
-     *  kept, a suffix control's title does not suppress the fallback, and a
-     *  label that is not actually clipped gets no title (so an ancestor's
-     *  tooltip is not shadowed). */
+     *  while hovered) so it reads the current text and layout; a label that
+     *  is not actually clipped gets no title, so an ancestor's tooltip is
+     *  not shadowed. A consumer title (on the pill root or on a slotted
+     *  element) stays where it is and never suppresses this fallback: it may
+     *  explain something else rather than repeat the label, and the hidden
+     *  tail would then be unreachable. */
     syncLabelTitle() {
       const label = this.$refs.label;
       if (!label) return;
-      const clear = () => {
-        if (label.hasAttribute('title')) label.removeAttribute('title');
-      };
-      if (Boolean(this.$attrs.title) || Boolean(label.querySelector('[title]'))) {
-        clear();
-        return;
-      }
       if (label.scrollWidth <= label.clientWidth) {
-        clear();
+        this.clearLabelTitle();
         return;
       }
       const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
-      if (text) {
-        if (label.getAttribute('title') !== text) label.setAttribute('title', text);
-      } else {
-        clear();
+      if (!text) {
+        this.clearLabelTitle();
+      } else if (label.getAttribute('title') !== text) {
+        label.setAttribute('title', text);
       }
+    },
+    clearLabelTitle() {
+      const label = this.$refs.label;
+      if (label && label.hasAttribute('title')) label.removeAttribute('title');
     }
   }
 };

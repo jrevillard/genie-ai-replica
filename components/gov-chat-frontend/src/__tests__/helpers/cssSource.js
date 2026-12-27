@@ -465,46 +465,69 @@ function declares(body, prop, value) {
 }
 
 /** Every `<tagName>` element in a template: its open tag and its full markup.
- *  HTML comments are dropped, the open-tag scan respects quoted attribute
- *  values (a `>` inside an expression does not end the tag) and the
- *  closing-tag scan accepts the multiline `</TagName >` Prettier produces. */
+ *  HTML comments are dropped, a `<` that does not open a tag (an expression
+ *  such as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
+ *  quoted attribute values (a `>` inside an expression does not end the
+ *  tag), the closing-tag scan accepts the multiline `</TagName >` Prettier
+ *  produces and counts nested same-name elements, and a nested element is
+ *  returned as well. */
 function elementsOf(template, tagName) {
   const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const openRe = new RegExp(`^<${escaped}\\b`);
-  const closeRe = new RegExp(`<\\/${escaped}\\s*>`);
+  const closeRe = new RegExp(`^<\\/${escaped}\\s*>`);
   const src = template.replace(/<!--[\s\S]*?-->/g, '');
-  const out = [];
-  let i = 0;
-  while (i < src.length) {
-    const lt = src.indexOf('<', i);
-    if (lt === -1) break;
-    let j = lt + 1;
+  const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
+  const tagEnd = (at) => {
     let quote = null;
-    for (; j < src.length; j++) {
+    for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
         if (c === quote) quote = null;
       } else if (c === '"' || c === "'") {
         quote = c;
       } else if (c === '>') {
-        j += 1;
-        break;
+        return j + 1;
       }
     }
+    return src.length;
+  };
+  const out = [];
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt === -1) break;
+    if (!startsTag(lt)) {
+      i = lt + 1;
+      continue;
+    }
+    const j = tagEnd(lt);
     const tag = src.slice(lt, j);
-    if (openRe.test(tag)) {
-      if (tag.trimEnd().endsWith('/>')) {
-        out.push({ tag, html: tag });
-        i = j;
-      } else {
-        const close = closeRe.exec(src.slice(j));
-        const end = close ? j + close.index + close[0].length : j;
-        out.push({ tag, html: src.slice(lt, end) });
-        i = end;
-      }
-    } else {
+    if (!openRe.test(tag)) {
       i = j;
+      continue;
     }
+    let end = j;
+    if (!tag.trimEnd().endsWith('/>')) {
+      let depth = 1;
+      let k = j;
+      while (k < src.length && depth > 0) {
+        const n = src.indexOf('<', k);
+        if (n === -1) break;
+        if (!startsTag(n)) {
+          k = n + 1;
+          continue;
+        }
+        const e = tagEnd(n);
+        const text = src.slice(n, e);
+        if (closeRe.test(text)) depth -= 1;
+        else if (openRe.test(text) && !text.trimEnd().endsWith('/>')) depth += 1;
+        k = e;
+        if (depth === 0) end = e;
+      }
+    }
+    out.push({ tag, html: src.slice(lt, end) });
+    // keep scanning inside the element, so a nested one is returned too
+    i = j;
   }
   return out;
 }

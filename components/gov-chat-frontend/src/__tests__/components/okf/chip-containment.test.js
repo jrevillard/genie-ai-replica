@@ -48,7 +48,7 @@ const {
   declares,
   elementsOf
 } = require('../../helpers/cssSource');
-const { vueFiles } = require('../../helpers/vueFiles');
+const { sourceFiles } = require('../../helpers/sourceFiles');
 
 const OKF = path.join(__dirname, '../../../components/okf');
 const ADMIN = path.join(__dirname, '../../../components/admin');
@@ -124,15 +124,12 @@ describe('DsPill owns the chip containment (#3196)', () => {
     expect(effective('.ds-pill__suffix', 'flex-shrink')).toEqual(['0']);
   });
 
-  it('the retired utility classes are gone from the theme and every component', () => {
+  it('the retired utility classes are gone from every shipped source file', () => {
     // Every consumer relies on the built-in containment now: a surface still
-    // hand-rolling the mechanism (or the theme still shipping it) means two
-    // copies of the contract can drift again.
-    const theme = fs.readFileSync(path.join(__dirname, '../../../theme-components.css'), 'utf8');
-    expect(theme).not.toMatch(/\.ds-pill-contain\b/);
-    expect(theme).not.toMatch(/\.ds-pill-truncate\b/);
-
-    const files = vueFiles(path.join(__dirname, '../../../components'));
+    // hand-rolling the mechanism (or a stylesheet still shipping it) means two
+    // copies of the contract can drift again — in a view, a second global
+    // stylesheet or a template string, not only in a component.
+    const files = sourceFiles(path.join(__dirname, '../../..'), ['.vue', '.css', '.js']);
     const leftovers = files.filter((f) => /ds-pill-(contain|truncate)\b/.test(fs.readFileSync(f, 'utf8')));
     expect(leftovers).toEqual([]);
   });

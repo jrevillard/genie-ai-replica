@@ -1662,6 +1662,11 @@ describe('ChatBotComponent', () => {
       const pill = wrapper.find('.context-items .ds-pill');
       expect(pill.exists()).toBe(true);
       expect(pill.find('.ds-pill__label').text()).toContain('A very long service name');
+      // no whitespace node between the text and the suffix template: a trailing
+      // space would widen the label past its visible text
+      expect(pill.find('.ds-pill__label').element.textContent).toBe(
+        'A very long service name that would definitely overflow a narrow sidebar'
+      );
       expect(pill.find('.ds-pill__suffix button').exists()).toBe(true);
       expect(pill.find('.ds-pill__label button').exists()).toBe(false);
       // a truncated label still exposes its full text on hover through DsPill

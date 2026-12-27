@@ -24,9 +24,9 @@
           "
         />
       </span>
-      <DsPill v-if="serving" variant="success">
-        {{ translate('okf.shell.serving', 'Serving') }}
-        <template #suffix>
+      <DsPill v-if="serving" variant="success"
+        >{{ translate('okf.shell.serving', 'Serving')
+        }}<template #suffix>
           <DsInfoTip
             :text="
               translate(
@@ -34,9 +34,8 @@
                 'This version is live: the assistant reads its content when answering. Retract it to make changes.'
               )
             "
-          />
-        </template>
-      </DsPill>
+          /> </template
+      ></DsPill>
       <!-- 1-8g-q: the lock is CONTENT-only now — the head/tags stay
            editable on a serving repo, so the pill says exactly that. -->
       <DsPill v-if="readOnly" variant="warning">{{

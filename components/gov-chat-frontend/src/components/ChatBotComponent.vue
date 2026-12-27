@@ -103,9 +103,9 @@
           <span class="context-title">{{ translate('chatbot.queryContext') }}</span>
         </div>
         <div class="context-items" data-testid="context-items">
-          <DsPill v-for="(item, index) in selectedContextItems" :key="index">
-            {{ item.service }}
-            <template #suffix>
+          <DsPill v-for="(item, index) in selectedContextItems" :key="index"
+            >{{ item.service
+            }}<template #suffix>
               <DsButton
                 variant="ghost"
                 :small="true"
@@ -114,8 +114,8 @@
               >
                 ✕
               </DsButton>
-            </template>
-          </DsPill>
+            </template></DsPill
+          >
         </div>
       </div>
       <!-- The scrollable chat window -->

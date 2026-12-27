@@ -250,6 +250,30 @@ describe('elementsOf', () => {
     expect(pills).toHaveLength(1);
     expect(pills[0].tag).toBe('<DsPill class="real">');
   });
+
+  test('skips a `<` that does not open a tag instead of scanning to the next `>`', () => {
+    // `3 < 4` sits in the same parent as the pill: scanning from that `<` to
+    // the next `>` would swallow the pill's open tag.
+    const template = [
+      '<p>{{ a < b }} and 3 < 4 <DsPill class="real">new</DsPill></p>',
+      '<DsPill class="second">two</DsPill>'
+    ].join('\n');
+    const pills = elementsOf(template, 'DsPill');
+    expect(pills.map((p) => p.tag)).toEqual(['<DsPill class="real">', '<DsPill class="second">']);
+  });
+
+  test('returns a nested element and closes the outer one on its own tag', () => {
+    const template =
+      '<DsPill class="outer">a <DsPill class="inner">x</DsPill> b</DsPill><DsPill class="next">c</DsPill>';
+    const pills = elementsOf(template, 'DsPill');
+    expect(pills.map((p) => p.tag)).toEqual([
+      '<DsPill class="outer">',
+      '<DsPill class="inner">',
+      '<DsPill class="next">'
+    ]);
+    expect(pills[0].html).toBe('<DsPill class="outer">a <DsPill class="inner">x</DsPill> b</DsPill>');
+    expect(pills[1].html).toBe('<DsPill class="inner">x</DsPill>');
+  });
 });
 
 describe('declarations / declares', () => {

@@ -795,6 +795,9 @@ describe('OkfRepoEditorShell — lifecycle strip', () => {
     expect(servingPill).toBeTruthy();
     expect(servingPill.find('.ds-pill__suffix .ds-infotip').exists()).toBe(true);
     expect(servingPill.find('.ds-pill__label .ds-infotip').exists()).toBe(false);
+    // the label holds the text alone — a whitespace node before the suffix
+    // template would widen it past its visible text
+    expect(servingPill.find('.ds-pill__label').element.textContent).toBe('Serving');
   });
 
   it('non-serving repo: no READ ONLY pill, editor is writable', async () => {

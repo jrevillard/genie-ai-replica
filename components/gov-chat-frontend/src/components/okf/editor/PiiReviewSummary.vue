@@ -29,7 +29,7 @@
 <template>
   <section class="okf-pii-review" :class="'okf-pii-review--' + review.verdict" role="status">
     <p class="okf-pii-review__head">
-      <DsStatusTag :variant="review.variant" small>{{ headline }}</DsStatusTag>
+      <DsStatusTag :variant="review.variant">{{ headline }}</DsStatusTag>
       <span class="okf-pii-review__title">{{ translate('okf.piiReview.title', 'Personal data check') }}</span>
     </p>
     <!-- The body always names the STATE, so "unknown" can never be read as

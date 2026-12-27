@@ -47,10 +47,10 @@ describe('DsStatusTag (AC10)', () => {
 // does not define has no stylesheet rule behind it (an unstyled tag —
 // #3223: 'good', 'warn', 'danger', 'neutral'), and a `label` attribute
 // carries the tag's TEXT, which the component never reads — the text stays
-// out of the slot and the tag renders EMPTY. (A `small` attribute is also
-// undeclared and unread, but it hides no text and carries no surface: it is
-// inert fallthrough, so the gate leaves it to the extracted `small` finding,
-// not to a refusal.) Neither offence is visible to a mount: the validator
+// out of the slot and the tag renders EMPTY. (A `small` attribute was also
+// undeclared and unread — inert fallthrough hiding no text and no surface;
+// #3228 stripped it from the consumers, and the gate still does not read it.)
+// Neither offence is visible to a mount: the validator
 // only warns, and a stub standing in for DsStatusTag decides on its own
 // what `label` means. So the contract is read from the consumers' templates.
 // ---------------------------------------------------------------------------
@@ -113,6 +113,9 @@ describe('DsStatusTag consumers', () => {
     expect(scan('<ds-status-tag variant="danger" label="x" />')).toEqual(['variant="danger"', 'label attribute']);
     // a declared spelling carries no offence
     expect(scan('<DsStatusTag variant="error" />')).toEqual([]);
+    // an undeclared-but-inert attribute is not an offence (the `small` note
+    // above): the gate refuses text-hiding and unstyled variants only
+    expect(scan('<DsStatusTag variant="error" small />')).toEqual([]);
     // a tag written inside a script string is not markup
     expect(scan('<script>const t = \'<DsStatusTag label="x" />\';</script>')).toEqual([]);
     // a commented-out tag is not markup

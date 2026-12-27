@@ -777,7 +777,7 @@
                here; a suite minted without one says THAT (the open context),
                because "minted for the deployment" and "minted for nobody" are
                different claims. -->
-          <DsStatusTag v-if="suiteBindingLabel" small>{{ suiteBindingLabel }}</DsStatusTag>
+          <DsStatusTag v-if="suiteBindingLabel">{{ suiteBindingLabel }}</DsStatusTag>
           <div class="okf-headtest__pane-actions">
             <DsButton variant="secondary" small :disabled="busy !== null" @click="onRunSuite">
               {{ translate('okf.testingLab.suites.run', 'Run all queries') }}

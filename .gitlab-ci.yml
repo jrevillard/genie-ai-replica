@@ -1367,7 +1367,7 @@ gemnasium-python-dependency_scanning:
     - cd "$CI_PROJECT_DIR" && mv -f "$GEMNASIUM_LOCK_DIR/gl-dependency-scanning-report.json" ./ 2>/dev/null || true
     # A silent no-op here would green three jobs over zero coverage -- the
     # exact failure this base exists to repair. Say it loudly instead.
-    - test -f gl-dependency-scanning-report.json || echo "WARNING: no gl-dependency-scanning-report.json at the project root - the analyzer wrote its report somewhere else; this job measured nothing"
+    - test -f gl-dependency-scanning-report.json || echo "WARNING no gl-dependency-scanning-report.json at the project root - the analyzer wrote its report somewhere else, so this job measured nothing"
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:

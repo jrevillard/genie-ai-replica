@@ -40,7 +40,14 @@ const { templateOf, elementsOf, attributesOf } = require('./cssSource');
  *  exactly one literal contributes its content — quoted content may carry
  *  escapes (`'it\'s'` is read). A template literal carrying `${` is
  *  interpolated at runtime and is not read; a `${` inside a single- or
- *  double-quoted literal is plain text and the literal is read. */
+ *  double-quoted literal is plain text and the literal is read. Three
+ *  conservative misses are documented, not fixed: a literal inside
+ *  brackets (`(x ?? 'bad')`) belongs to a bracket-depth segment and is not
+ *  read, a literal with a line-continuation is not read (the escape match
+ *  does not cross lines), and a variant a script helper computes
+ *  (`confidenceVariant(score)`) is chosen outside the template and stays
+ *  outside the scan — reading that one needs a JavaScript parser, a new
+ *  declared dependency (#3221's option 1). */
 function returnedLiterals(expr) {
   const segments = [];
   let seg = '';

@@ -319,6 +319,9 @@ test('rejects a site configuration the checker cannot model', () => {
   assert.match(r.out, /uglyURLs/);
 });
 
+// Nothing here may create `components/gov-chat-backend/src/host/ghost`: the
+// placeholder test relies on that directory NOT existing, otherwise the
+// `<area>/` placeholder branch of isSourcePlaceholder is never exercised.
 function sourceFixture(root) {
   const main = Array.from({ length: 440 }, (_, i) => `// line ${i + 1}`).join('\n');
   write(root, 'components/gov-chat-backend/src/host/main.js', `${main}\n`);

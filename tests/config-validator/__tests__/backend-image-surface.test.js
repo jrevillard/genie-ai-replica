@@ -35,9 +35,10 @@ describe('the backend image COPY surface (#3180)', () => {
 
   test('there are two stages and the final one is the named runtime stage', () => {
     // The base images are not pinned here: a base-image bump is not a change
-    // of this gate's subject.
+    // of this gate's subject. A `--platform` flag and a lower-case `as` are
+    // valid Dockerfile syntax and are accepted.
     expect(stages).toHaveLength(2);
-    expect(lastStage[0]).toMatch(/^FROM\s+\S+\s+AS\s+runtime\s*$/);
+    expect(lastStage[0]).toMatch(/^FROM\s+(?:--\S+\s+)*\S+\s+[Aa][Ss]\s+runtime\s*$/);
   });
 
   test('copies exactly the runtime sources and the build-time assets', () => {

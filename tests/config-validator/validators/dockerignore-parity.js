@@ -16,7 +16,8 @@
 //   - git decides whether a probe is ignored (its own `check-ignore
 //     --no-index`, asked in a scratch tree that holds only the tracked
 //     .gitignore files, so negation rules and `**` semantics are git's
-//     answer, and the answer is the same on every machine);
+//     answer, and the answer is the same on every machine with a current
+//     git);
 //   - Docker's matcher is a port of moby/patternmatcher
 //     v0.6.x `MatchesOrParentMatches` — the function the builder calls on
 //     each context file, fed by the pattern list `ignorefile.ReadAll` builds.
@@ -107,9 +108,10 @@ function compileDockerPattern(pattern) {
       // `\d` is a digit class in Docker too (as it is here). RE2-only escapes
       // (`\p{…}`, `\A`, `\z`) and POSIX classes (`[[:alpha:]]`) are NOT
       // ported: JavaScript does not understand them, so such a pattern does
-      // not mean here what it means in Docker. A pattern ending in a lone
-      // `\` is an exact pattern here, while Docker refuses the whole file on
-      // it (filepath.Match).
+      // not mean here what it means in Docker. Nor is the builder's syntax
+      // check: a pattern ending in a lone `\`, or a malformed class such as
+      // `[a-]`, is accepted here where Docker refuses the whole file on it
+      // (filepath.Match), and the build then fails on its own.
       if (i < cleaned.length) {
         regStr += `\\${cleaned[i]}`;
         i += 1;
@@ -532,7 +534,8 @@ function gitIgnoredPaths(root, repoPaths, gitignoreFiles) {
       cwd: scratch,
       encoding: 'utf8',
       maxBuffer: 16 * 1024 * 1024,
-      // The user's git configuration has no say in the decision either.
+      // The user's git configuration has no say in the decision either
+      // (`GIT_CONFIG_GLOBAL` is honoured by git 2.32 and later).
       env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' },
       ...options
     });

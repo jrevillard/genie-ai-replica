@@ -98,6 +98,13 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
   test('a lone ! is rejected like PatternMatcher.New', () => {
     expect(() => parseDockerignore('!\n')).toThrow('illegal exclusion pattern: "!"');
   });
+
+  test('a pattern no regexp can compile is refused by name', () => {
+    // The builder refuses both shapes as well. A bare SyntaxError would name
+    // neither the line nor the file (the file is added by the caller).
+    expect(() => parseDockerignore('**/ok\n[cache\n')).toThrow('illegal Docker pattern "[cache"');
+    expect(() => parseDockerignore('[z-a]\n')).toThrow('illegal Docker pattern "[z-a]"');
+  });
 });
 
 describe('Dockerfile COPY source parsing', () => {
@@ -187,6 +194,24 @@ describe('CI build context parsing', () => {
       }
     ]);
   });
+
+  test('a quoted value keeps a ` #` inside it, an unquoted one ends there', () => {
+    const yaml = [
+      'build:quoted:',
+      '  variables:',
+      '    CONTEXT: "dir #1/"',
+      "    DOCKERFILE: 'build #2/Dockerfile'",
+      '    IMAGE_NAME: plain # comment'
+    ].join('\n');
+    expect(parseGitlabCiBuildContexts(yaml)).toEqual([
+      {
+        name: 'build:quoted',
+        imageName: 'plain',
+        context: 'dir #1/',
+        dockerfile: 'build #2/Dockerfile'
+      }
+    ]);
+  });
 });
 
 describe('findParityGaps reports real gaps on a synthetic repository', () => {
@@ -201,14 +226,19 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
     ''
   ].join('\n');
   // `untracked` files are written AFTER `git add -A`, so git reads them but
-  // the repository does not track them.
-  const run = (files, untracked = {}) =>
+  // the repository does not track them. `infoExclude` is appended to the
+  // repository's .git/info/exclude: an ignore source of the machine, not of
+  // the tree.
+  const run = (files, untracked = {}, infoExclude) =>
     withTree('dockerignore-parity-', files, (root) => {
       execFileSync('git', ['init', '-q'], { cwd: root });
       execFileSync('git', ['add', '-A'], { cwd: root });
       for (const [name, content] of Object.entries(untracked)) {
         fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
         fs.writeFileSync(path.join(root, name), content);
+      }
+      if (infoExclude !== undefined) {
+        fs.appendFileSync(path.join(root, '.git/info/exclude'), infoExclude);
       }
       return findParityGaps(root);
     });
@@ -218,7 +248,18 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
       '.gitignore': 'secret.txt\n',
       '.gitlab-ci.yml': ci
     });
-    expect(report.gaps).toEqual([expect.objectContaining({ reason: 'the build context has no .dockerignore' })]);
+    expect(report.gaps).toEqual([
+      expect.objectContaining({ reason: 'the build context has no tracked .dockerignore' })
+    ]);
+  });
+
+  test('an untracked .dockerignore is not the file the build reads', () => {
+    // It exists in this working tree only. CI checks out the tracked files,
+    // where the context has no .dockerignore at all.
+    const report = run({ '.gitignore': 'secret.txt\n', '.gitlab-ci.yml': ci }, { '.dockerignore': '**/secret.txt\n' });
+    expect(report.gaps).toEqual([
+      expect.objectContaining({ reason: 'the build context has no tracked .dockerignore' })
+    ]);
   });
 
   test('a git-ignored name missing from .dockerignore is a gap', () => {
@@ -309,11 +350,11 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
     ]);
   });
 
-  test('an untracked .gitignore is not a source of parity rules', () => {
-    // `nested/.gitignore` also matches `nested/secret.txt`, and git reports
-    // the deeper file as the source. Only tracked files belong to the
-    // repository contract, so that path is not judged against it here; the
-    // root rule still covers `deep/nested/secret.txt`.
+  test('an untracked .gitignore is not consulted: the tracked rule judges its paths', () => {
+    // In the working tree git names the deeper, untracked `nested/.gitignore`
+    // as the deciding file for `nested/secret.txt`. It is not one of the
+    // repository's rules, so the root rule holds for that path too, and the
+    // `**/` prefix the .dockerignore lacks is reported.
     const report = run(
       {
         '.gitignore': 'secret.txt\n',
@@ -322,28 +363,26 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
       },
       { 'nested/.gitignore': 'secret.txt\n' }
     );
-    expect(report.gaps.map((gap) => gap.gitignore)).toEqual(['.gitignore']);
+    expect(report.gaps.map((gap) => gap.path).sort()).toEqual(['deep/nested/secret.txt', 'nested/secret.txt']);
+    expect(report.gaps.map((gap) => gap.gitignore).sort()).toEqual(['.gitignore', '.gitignore']);
+    expect(report.uncoveredProbes).toEqual([]);
   });
 
-  test('an untracked .gitignore does not make a tracked rule look unprobed', () => {
-    // `ctx/.gitignore` is the deepest file for every path under `ctx/`, so
-    // git names it for all three placements of the root rule's probe. The
-    // rule was read and its probe IS ignored, so the check is not vacuous;
-    // the paths are still not judged against a file the repository does not
-    // carry (a clean checkout never has it).
-    const nestedCi = ci.replace('CONTEXT: "."', 'CONTEXT: "ctx/"');
-    const report = run(
-      {
-        '.gitignore': 'secret.txt\n',
-        'ctx/.dockerignore': 'other\n',
-        '.gitlab-ci.yml': nestedCi
-      },
-      { 'ctx/.gitignore': 'secret.txt\n' }
-    );
-    expect(report.probes.length).toBeGreaterThan(0);
-    expect(report.uncoveredProbes).toEqual([]);
-    expect(report.gaps).toEqual([]);
-    expect(report.candidatesChecked).toBe(0);
+  test('a machine-local ignore file cannot confirm a probe the tracked rules do not', () => {
+    // The samples the gate derives from the class rule (`[].txt`, `:].txt`)
+    // are not names the rule ignores, so git does not confirm them and the
+    // vacuity guard reports both probes. `.git/info/exclude` ignores both
+    // here and must change no answer of the gate. A global excludes file is
+    // the same kind of source; Jest hands the test a copy of `process`, so a
+    // test cannot reach the environment its children inherit to place one.
+    const files = {
+      '.gitignore': '[[:digit:]].txt\n',
+      '.dockerignore': '**/other\n',
+      '.gitlab-ci.yml': ci
+    };
+    const clean = run(files);
+    expect(clean.uncoveredProbes.map((probe) => probe.name).sort()).toEqual([':].txt', '[].txt']);
+    expect(run(files, {}, '*].txt\n')).toEqual(clean);
   });
 });
 

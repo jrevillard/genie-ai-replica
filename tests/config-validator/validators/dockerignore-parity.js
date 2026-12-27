@@ -14,8 +14,9 @@
 // .gitignore rule over the WHOLE build context (what Docker receives, not only
 // the files a Dockerfile happens to COPY):
 //   - git decides whether a probe is ignored (its own `check-ignore
-//     --no-index`, so negation rules and `**` semantics are git's answer,
-//     not a re-implementation);
+//     --no-index`, asked in a scratch tree that holds only the tracked
+//     .gitignore files, so negation rules and `**` semantics are git's
+//     answer, and the answer is the same on every machine);
 //   - Docker's matcher is a port of moby/patternmatcher
 //     v0.6.x `MatchesOrParentMatches` — the function the builder calls on
 //     each context file, fed by the pattern list `ignorefile.ReadAll` builds.
@@ -24,10 +25,11 @@
 // has no wildcard, or both samples coincide), so a .dockerignore rule that
 // matches only one sampled substitution still fails. Every probe is placed
 // at the rule's base and two nested depths (so a slashless git pattern
-// cannot pass by ignoring only one or two levels). A context without an
-// effective .dockerignore is always a gap.
+// cannot pass by ignoring only one or two levels). A context without a
+// tracked .dockerignore is always a gap.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -53,6 +55,11 @@ function cleanPath(p) {
   return joined || '.';
 }
 
+// The characters moby's `shouldEscape` escapes. Its lookup bitmap is
+// addressed with `1 << (b / 8)`, which loses the bit of every character at
+// or above 64: moby (and the builder with it) emits `|`, `{` and `}`
+// unescaped — RE2 alternation and repetition — where this port reads them
+// literally. No ignore file of this repository uses them.
 const REGEX_SPECIAL = new Set(['.', '+', '(', ')', '|', '{', '}', '$']);
 
 // Port of Pattern.compile in moby/patternmatcher/patternmatcher.go. Returns
@@ -98,9 +105,11 @@ function compileDockerPattern(pattern) {
     } else if (ch === '\\') {
       // moby appends `\` + the next character to the Go regexp verbatim, so
       // `\d` is a digit class in Docker too (as it is here). RE2-only escapes
-      // (`\p{…}`, `\A`, `\z`) are NOT ported: JS reads them as literals.
-      // A pattern ending in a lone `\` is an exact pattern here, while
-      // Docker refuses the whole file on it (filepath.Match).
+      // (`\p{…}`, `\A`, `\z`) and POSIX classes (`[[:alpha:]]`) are NOT
+      // ported: JavaScript does not understand them, so such a pattern does
+      // not mean here what it means in Docker. A pattern ending in a lone
+      // `\` is an exact pattern here, while Docker refuses the whole file on
+      // it (filepath.Match).
       if (i < cleaned.length) {
         regStr += `\\${cleaned[i]}`;
         i += 1;
@@ -117,7 +126,16 @@ function compileDockerPattern(pattern) {
   }
 
   if (detectedType === 'regexp') {
-    return { type: 'regexp', value: new RegExp(`${regStr}$`) };
+    let value;
+    try {
+      value = new RegExp(`${regStr}$`);
+    } catch (err) {
+      // Go's regexp refuses the same shapes (an unterminated class, a range
+      // out of order). Name the pattern instead of failing on a bare
+      // SyntaxError that carries neither the file nor the line.
+      throw new Error(`illegal Docker pattern ${JSON.stringify(cleaned)}: ${err.message}`, { cause: err });
+    }
+    return { type: 'regexp', value };
   }
   return { type: detectedType, value: cleaned };
 }
@@ -210,11 +228,14 @@ function dockerignoreMatches(rules, filePath) {
 
 // --- .gitlab-ci.yml -------------------------------------------------------
 
-const stripInlineComment = (value) =>
-  value
-    .replace(/\s+#.*$/, '')
-    .trim()
-    .replace(/^['"]|['"]$/g, '');
+// A quoted value is taken verbatim up to its closing quote, so a `#` inside
+// it (`CONTEXT: "dir #1/"`) is part of the path; an unquoted value ends at
+// the first ` #`.
+const stripInlineComment = (value) => {
+  const quoted = value.match(/^(['"])(.*?)\1/);
+  if (quoted) return quoted[2];
+  return value.replace(/\s+#.*$/, '').trim();
+};
 
 // Every job that declares BOTH a CONTEXT and a DOCKERFILE is an image CI
 // creates. Line-based like the other CI parsers in this suite: the file uses
@@ -490,38 +511,53 @@ const relativeTo = (from, to) => {
   return [...up, ...toParts.slice(common)].join('/') || '.';
 };
 
-// Source-of-truth git decision for a batch of repo-relative paths. A negation
-// match (`!pattern`) means the path is NOT ignored. git names ONE deciding
-// file per path: the last matching pattern wins, so a .gitignore that exists
-// only on this machine (untracked, or a global excludes file) can be named
-// for a path a tracked rule also ignores. The hit is kept with `tracked:
-// false` — the path IS ignored, it is just not this repository's rule that
-// said so, and only tracked files belong to the repository contract.
-// `-z` keeps paths NUL-delimited (no C-quoting), records are
+// Source-of-truth git decision for a batch of repo-relative paths, asked in a
+// scratch tree that holds only the tracked .gitignore files. Asked in the
+// working tree, git would also read whatever the machine has — an untracked
+// .gitignore, the repository's .git/info/exclude, a global excludes file —
+// and it names ONE deciding file per path (the last matching pattern wins), so
+// such a file could answer for a path a tracked rule also ignores, or hide a
+// gap that a clean checkout reports. The scratch tree holds the repository
+// contract and nothing else. A negation match (`!pattern`) means the path is
+// NOT ignored. `-z` keeps paths NUL-delimited (no C-quoting), records are
 // source\0line\0pattern\0path\0.
-function gitIgnoredPaths(root, repoPaths, trackedGitignores = new Set()) {
+function gitIgnoredPaths(root, repoPaths, gitignoreFiles) {
   const unique = [...new Set(repoPaths)].sort();
   const ignored = new Map();
   if (!unique.length) return ignored;
 
-  const result = spawnSync('git', ['check-ignore', '--no-index', '-v', '-z', '--stdin'], {
-    cwd: root,
-    input: `${unique.join('\0')}\0`,
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0 && result.status !== 1) {
-    throw new Error(`git check-ignore failed (status ${result.status}): ${result.stderr}`);
-  }
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gitignore-scratch-'));
+  const git = (args, options = {}) =>
+    spawnSync('git', args, {
+      cwd: scratch,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+      // The user's git configuration has no say in the decision either.
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' },
+      ...options
+    });
+  try {
+    for (const file of gitignoreFiles) {
+      fs.mkdirSync(path.dirname(path.join(scratch, file)), { recursive: true });
+      fs.copyFileSync(path.join(root, file), path.join(scratch, file));
+    }
+    const init = git(['init', '-q']);
+    if (init.status !== 0) throw new Error(`git init failed (status ${init.status}): ${init.stderr}`);
+    const result = git(['check-ignore', '--no-index', '-v', '-z', '--stdin'], {
+      input: `${unique.join('\0')}\0`
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0 && result.status !== 1) {
+      throw new Error(`git check-ignore failed (status ${result.status}): ${result.stderr}`);
+    }
 
-  const fields = result.stdout.split('\0');
-  for (let i = 0; i + 3 < fields.length; i += 4) {
-    const source = fields[i];
-    const pattern = fields[i + 2];
-    const filePath = fields[i + 3];
-    if (pattern.startsWith('!')) continue;
-    ignored.set(filePath, { source, pattern, tracked: trackedGitignores.has(source) });
+    const fields = result.stdout.split('\0');
+    for (let i = 0; i + 3 < fields.length; i += 4) {
+      if (fields[i + 2].startsWith('!')) continue;
+      ignored.set(fields[i + 3], { source: fields[i], pattern: fields[i + 2] });
+    }
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
   }
   return ignored;
 }
@@ -603,7 +639,7 @@ function findParityGaps(root) {
     });
   const probes = gitignores.flatMap((entry) => entry.probes);
 
-  const trackedGitignores = new Set(gitignores.map((entry) => entry.file));
+  const tracked = new Set(trackedFiles);
 
   const perJob = jobs.map((job) => {
     const context = cleanPath(job.context) === '.' ? '' : cleanPath(job.context);
@@ -620,10 +656,11 @@ function findParityGaps(root) {
   });
 
   const allRepoPaths = perJob.flatMap((entry) => entry.candidates.map((c) => c.repoPath));
-  const ignored = gitIgnoredPaths(root, allRepoPaths, trackedGitignores);
-  // Coverage asks only whether git ignored the probe. A rule the validator
-  // did read must not look unread because a machine-local file answered for
-  // it; whether that answer also judges the path is decided below.
+  const ignored = gitIgnoredPaths(
+    root,
+    allRepoPaths,
+    gitignores.map((entry) => entry.file)
+  );
   const coveredProbes = new Set();
   for (const { candidates } of perJob) {
     for (const candidate of candidates) {
@@ -639,9 +676,9 @@ function findParityGaps(root) {
   let candidatesChecked = 0;
 
   for (const { job, candidates } of perJob) {
-    const ignoreFile = effectiveDockerignore(job.context, job.dockerfile).find((file) =>
-      fs.existsSync(path.join(root, file))
-    );
+    // What CI checks out decides: an ignore file that exists only in this
+    // working tree is not the one the build will read.
+    const ignoreFile = effectiveDockerignore(job.context, job.dockerfile).find((file) => tracked.has(file));
     if (!ignoreFile) {
       gaps.push({
         job: job.name,
@@ -653,20 +690,22 @@ function findParityGaps(root) {
         gitPattern: null,
         path: null,
         dockerPath: null,
-        reason: 'the build context has no .dockerignore'
+        reason: 'the build context has no tracked .dockerignore'
       });
       continue;
     }
     if (!dockerignoreCache.has(ignoreFile)) {
-      dockerignoreCache.set(ignoreFile, parseDockerignore(fs.readFileSync(path.join(root, ignoreFile), 'utf8')));
+      try {
+        dockerignoreCache.set(ignoreFile, parseDockerignore(fs.readFileSync(path.join(root, ignoreFile), 'utf8')));
+      } catch (err) {
+        throw new Error(`${ignoreFile}: ${err.message}`, { cause: err });
+      }
     }
     const rules = dockerignoreCache.get(ignoreFile);
 
     for (const candidate of candidates) {
       const matched = ignored.get(candidate.repoPath);
-      // Ignored by a file the repository does not carry: nothing here to
-      // hold the .dockerignore to, and a clean checkout never sees that file.
-      if (!matched || !matched.tracked) continue;
+      if (!matched) continue;
       candidatesChecked += 1;
       if (!dockerignoreMatches(rules, candidate.dockerPath)) {
         gaps.push({

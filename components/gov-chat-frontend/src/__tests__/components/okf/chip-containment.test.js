@@ -1,21 +1,23 @@
 'use strict';
 
 /**
- * #3176 — nowrap chips (`ds-pill`) sitting in flex rows WITHOUT
+ * #3176/#3196 — nowrap chips (`DsPill`) sitting in flex rows WITHOUT
  * `flex-wrap` could be pushed past their container when the text beside
  * them was long (the class #3162 fixed for one surface, the Studio
  * dashboard card). Every surface below was verified against the source
  * before this gate pinned it; the fix splits the contract across two
  * altitudes:
  *
- *   - the chip's half is SHARED — `.ds-pill-contain` (the cap) and
- *     `.ds-pill-truncate` (the label's ellipsis) live once in
- *     `theme-components.css`, because the pattern exceeded the design
- *     system's own 3-component extraction threshold (nine copies of the
- *     #3162 shape by the time this gate was written). The gate pins the
- *     shared rules' declarations ONCE, and pins per surface that the row
- *     carries its wrap and the template applies the classes — the wrap is
- *     local layout and cannot be shared.
+ *   - the chip's half is OWNED BY DsPill (#3196): `.ds-pill` caps the chip
+ *     to its container (`max-width: 100%`) and the template wraps the slot in
+ *     `.ds-pill__label` carrying the ellipsis; trailing controls ride the
+ *     optional `.ds-pill__suffix` slot beside the label. Every DsPill is
+ *     contained without the consumer opting in; the #3176 utility classes
+ *     (`.ds-pill-contain` / `.ds-pill-truncate`) are retired and this gate
+ *     asserts no surface still depends on them. The gate pins DsPill's
+ *     declarations ONCE, and pins per surface that the row carries its wrap
+ *     and that its chips are rendered through DsPill — the wrap is local
+ *     layout and cannot be shared.
  *   - the concept list's row title is the adjacent symptom of the same
  *     mechanism, reversed: the title row already clips (overflow: hidden
  *     on a flex container), and the clipping hid the index/PII badges
@@ -26,17 +28,32 @@
  *
  * jsdom has no layout engine (no box, no overflow), so the rendered guard
  * cannot live here — the source-text pattern is what the sibling
- * `dashboard-card-wrap.test.js` uses. Every declaration is read from ITS
- * OWN rule (a grouped selector list is matched by membership), and
- * removing any of the pinned declarations — or dropping a class from a
- * template — turns this gate red.
+ * `dashboard-card-wrap.test.js` uses. The CSS reader is the shared
+ * `helpers/cssSource.js` (#3195). Every declaration is read from ITS OWN
+ * rule (a grouped selector list is matched by membership), and removing any
+ * of the pinned declarations — or swapping a chip for a bare element —
+ * turns this gate red.
  */
 
 const fs = require('fs');
 const path = require('path');
 
+const {
+  styleBlock: styleBlockOf,
+  templateOf: templateOfSource,
+  rule,
+  allRules,
+  selectorTargets,
+  declarations,
+  declares,
+  elementsOf,
+  elementsWithClass
+} = require('../../helpers/cssSource');
+const { sourceFiles } = require('../../helpers/sourceFiles');
+
 const OKF = path.join(__dirname, '../../../components/okf');
 const ADMIN = path.join(__dirname, '../../../components/admin');
+const DS = path.join(__dirname, '../../../components/ds');
 
 const SOURCES = {
   access: path.join(OKF, 'editor/AccessPanel.vue'),
@@ -46,69 +63,84 @@ const SOURCES = {
   headtest: path.join(OKF, 'editor/TestingLabDialog.vue'),
   qi: path.join(ADMIN, 'QueryInspector/QueryInspectorDetail.vue'),
   concepts: path.join(OKF, 'editor/ConceptList.vue'),
-  theme: path.join(__dirname, '../../../theme-components.css')
+  ragas: path.join(OKF, 'editor/RagasPanel.vue'),
+  pill: path.join(DS, 'Pill.vue')
 };
 
 /** One read per file: styleBlock/templateOf re-derive from the cache. */
 const CACHE = {};
+const STYLE_CACHE = {};
+const TEMPLATE_CACHE = {};
 function sourceOf(key) {
   return (CACHE[key] ??= fs.readFileSync(SOURCES[key], 'utf8'));
 }
 
-/** The component's style block, comments stripped (a comment may hold a
- *  brace, which would cut a rule's body short). */
 function styleBlock(key) {
-  return (
-    ((sourceOf(key).match(/<style[^>]*>([\s\S]*?)<\/style>/) || ['', ''])[1] || '')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      // collapse the whitespace that follows a '}' so the rule that comes
-      // next is still reachable by the lookbehind in rule()
-      .replace(/}\s+/g, '}')
-  );
+  return (STYLE_CACHE[key] ??= styleBlockOf(sourceOf(key)));
 }
 
 function templateOf(key) {
-  const source = sourceOf(key);
-  return source.slice(0, source.indexOf('<style'));
+  return (TEMPLATE_CACHE[key] ??= templateOfSource(sourceOf(key)));
 }
 
-/** The declarations of the rule whose selector list CONTAINS `selector` —
- *  a grouped selector list (`.a, .b {`) answers for both. */
-const RULE_RE = /(?<=^|\})\s*([^{};]*?)\s*\{([^{}]*)\}/g;
-function rule(style, selector) {
-  const re = new RegExp(RULE_RE.source, 'g');
-  let m;
-  while ((m = re.exec(style)) !== null) {
-    const selectors = m[1]
-      .split(',')
-      .map((s) => s.trim())
-      // a pseudo-class suffix is not part of the selector's identity:
-      // `.a:has(.b)` answers for `.a`
-      .map((s) => s.split(':')[0].trim());
-    if (selectors.includes(selector)) return m[2];
-  }
-  return null;
-}
-
-function expectDecl(body, decl) {
+/** The rule's EFFECTIVE declaration of `prop` must equal `value`. */
+function expectDecl(body, prop, value) {
   expect(body).not.toBeNull();
-  expect(body).toContain(decl);
+  expect(declares(body, prop, value)).toBe(true);
 }
+
+describe('DsPill owns the chip containment (#3196)', () => {
+  const style = styleBlock('pill');
+  const pillRules = allRules(style);
+
+  /** Every declaration of `prop` on `selector` across all of DsPill's rules:
+   *  a later duplicate or override is part of the list (CSS last-wins). */
+  const effective = (selector, prop) =>
+    pillRules.filter((r) => selectorTargets(r.selector, selector)).flatMap((r) => declarations(r.body, prop));
+
+  it('.ds-pill caps the chip and can shrink in a flex row without clipping its own box', () => {
+    expect(effective('.ds-pill', 'max-width')).toEqual(['100%']);
+    expect(effective('.ds-pill', 'min-width')).toEqual(['0']);
+    // the root must not clip: with overflow: hidden the focus ring of the
+    // controls in the suffix slot is cut (the label clips its own text)
+    expect(effective('.ds-pill', 'overflow')).toEqual([]);
+    expect(effective('.ds-pill', 'overflow-x')).toEqual([]);
+    expect(effective('.ds-pill', 'overflow-y')).toEqual([]);
+  });
+
+  it('.ds-pill__label truncates the label with an ellipsis, on one line', () => {
+    expect(effective('.ds-pill__label', 'min-width')).toEqual(['0']);
+    expect(effective('.ds-pill__label', 'overflow')).toEqual(['hidden']);
+    expect(effective('.ds-pill__label', 'text-overflow')).toEqual(['ellipsis']);
+    expect(effective('.ds-pill__label', 'white-space')).toEqual(['nowrap']);
+  });
+
+  it('.ds-pill__suffix stays unshrunk beside the ellipsizing label', () => {
+    expect(effective('.ds-pill__suffix', 'display')).toEqual(['inline-flex']);
+    expect(effective('.ds-pill__suffix', 'gap')).toEqual(['var(--space-xs)']);
+    expect(effective('.ds-pill__suffix', 'flex-shrink')).toEqual(['0']);
+  });
+
+  it('the retired utility classes are gone from every source file under src', () => {
+    // Every consumer relies on the built-in containment now: a surface still
+    // hand-rolling the mechanism (or a stylesheet still shipping it) means two
+    // copies of the contract can drift again — in a view, a second global
+    // stylesheet or a template string, not only in a component. The scan
+    // covers `src/`; the runtime theme under `public/config` is not source.
+    const files = sourceFiles(path.join(__dirname, '../../..'), ['.vue', '.css', '.js'], ['__tests__']);
+    // positive control: a narrowed extension list or a moved root must fail
+    // here, not leave the gate green over an empty scan
+    expect(files).toContain(path.join(__dirname, '../../../theme-components.css'));
+    expect(files).toContain(path.join(DS, 'Pill.vue'));
+    const leftovers = files.filter((f) => /ds-pill-(contain|truncate)\b/.test(fs.readFileSync(f, 'utf8')));
+    expect(leftovers).toEqual([]);
+  });
+});
 
 // name, row selector, template file — the chip's cap and the label's
-// truncation are the shared theme classes, asserted once below.
-// FILE_CONTAINMENT pins the EXACT per-file occurrence counts: a surface
-// that drops its class must fail even when a sibling surface in the same
-// file still carries one.
-const FILE_CONTAINMENT = {
-  access: { contain: 2, truncate: 2 },
-  autocorrect: { contain: 1, truncate: 1 },
-  dedup: { contain: 2, truncate: 2 },
-  pii: { contain: 1, truncate: 0 },
-  headtest: { contain: 12, truncate: 12 },
-  qi: { contain: 2, truncate: 2 }
-};
-
+// truncation are DsPill's own now, asserted once above. `chipRows` is the
+// number of rows of that class that carry a chip, when the class is shared
+// (default 1).
 const CHIP_SURFACES = [
   {
     name: 'access panel head ("Open for all users" beside the title)',
@@ -143,7 +175,8 @@ const CHIP_SURFACES = [
   {
     name: 'testing lab probe legs (claim/score chips beside the leg label)',
     file: 'headtest',
-    row: '.okf-headtest__probe-leg'
+    row: '.okf-headtest__probe-leg',
+    chipRows: 2
   },
   {
     name: 'query inspector abstention row (the chip beside the reason)',
@@ -154,25 +187,13 @@ const CHIP_SURFACES = [
     name: 'query inspector doc header (the document name beside the Score chip)',
     file: 'qi',
     row: '.qi-detail__doc-header'
+  },
+  {
+    name: 'RAGAS chart head (the mixed-judges warning beside the chart title)',
+    file: 'ragas',
+    row: '.okf-ragas__chart-head'
   }
 ];
-
-describe('the shared chip-containment classes (#3176, theme-components.css)', () => {
-  const style = sourceOf('theme').replace(/\/\*[\s\S]*?\*\//g, '');
-
-  it('.ds-pill-contain caps the chip (max-width + the min-size zeroing overflow)', () => {
-    const body = rule(style, '.ds-pill-contain');
-    expectDecl(body, 'max-width: 100%');
-    expectDecl(body, 'overflow: hidden');
-  });
-
-  it('.ds-pill-truncate truncates the label with an ellipsis, on one line', () => {
-    const body = rule(style, '.ds-pill-truncate');
-    expectDecl(body, 'overflow: hidden');
-    expectDecl(body, 'text-overflow: ellipsis');
-    expectDecl(body, 'white-space: nowrap');
-  });
-});
 
 describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (s) => {
   const style = styleBlock(s.file);
@@ -180,20 +201,33 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
 
   it('the row wraps, so the chip drops to its own line', () => {
     // the wrap is inert without the flex context — pin both
-    expectDecl(rule(style, s.row), 'display: flex');
-    // anchored on the ';' so 'wrap-reverse' cannot satisfy the wrap
-    // contract by substring
-    expectDecl(rule(style, s.row), 'flex-wrap: wrap;');
+    expectDecl(rule(style, s.row), 'display', 'flex');
+    // exact value: 'wrap-reverse' cannot satisfy the wrap contract
+    expectDecl(rule(style, s.row), 'flex-wrap', 'wrap');
   });
 
-  it('the template carries the exact containment census of its file', () => {
-    // every capped chip must keep its class even when a sibling surface in
-    // the same file still carries one — the counts are exact, not "> 0".
-    // A cap without a label span truncates nothing (mid-glyph clip); the
-    // census's contain/truncate pair per file is the span-per-pill ratio.
-    const want = FILE_CONTAINMENT[s.file];
-    expect((template.match(/class="[^"]*ds-pill-contain/g) || []).length).toBe(want.contain);
-    expect((template.match(/class="[^"]*ds-pill-truncate/g) || []).length).toBe(want.truncate);
+  it('the row wrap is declared by exactly one rule and no other rule overrides it', () => {
+    // rule() answers from top-level rules and never from an at-rule frame; a
+    // later duplicate on the same selector (a media query, a second
+    // declaration, a descendant override) could still take over in the
+    // browser while the check above stayed green. Resolve every rule
+    // targeting the row: the pinned declarations are each declared exactly
+    // once and no shorthand overrides them.
+    const rowRules = allRules(style).filter((r) => selectorTargets(r.selector, s.row));
+    expect(rowRules.filter((r) => declarations(r.body, 'display').length > 0).length).toBe(1);
+    expect(rowRules.filter((r) => declarations(r.body, 'flex-wrap').length > 0).length).toBe(1);
+    expect(rowRules.filter((r) => declarations(r.body, 'flex-flow').length > 0)).toEqual([]);
+    expect(rowRules.flatMap((r) => declarations(r.body, 'flex-wrap'))).toEqual(['wrap']);
+  });
+
+  it('the row renders its chip through DsPill, which owns the cap', () => {
+    // scoped to the row's own markup: a chip swapped for a bare element
+    // fails here, while a pill added elsewhere in the file does not. A
+    // surface whose class is shared by a row that never carried a chip (the
+    // second RAGAS chart head) pins the rows that do.
+    const rows = elementsWithClass(template, s.row.slice(1));
+    const withChip = rows.filter((row) => elementsOf(row.html, 'DsPill').length > 0);
+    expect(withChip.length).toBeGreaterThanOrEqual(s.chipRows ?? 1);
   });
 });
 
@@ -202,8 +236,8 @@ describe('testing lab meta-inline cluster: the pill cluster wraps instead of ove
 
   it('the cluster wraps (inline-flex kept — it rides a text line)', () => {
     const body = rule(style, '.okf-headtest__meta-inline');
-    expectDecl(body, 'display: inline-flex');
-    expectDecl(body, 'flex-wrap: wrap;');
+    expectDecl(body, 'display', 'inline-flex');
+    expectDecl(body, 'flex-wrap', 'wrap');
   });
 });
 
@@ -226,10 +260,10 @@ describe('dedup member row: the member title truncates instead of pushing its ro
 
   it('the title carries its own truncating class (min-width: 0)', () => {
     const body = rule(style, '.okf-dedup__member-title');
-    expectDecl(body, 'min-width: 0');
-    expectDecl(body, 'overflow: hidden');
-    expectDecl(body, 'text-overflow: ellipsis');
-    expectDecl(body, 'white-space: nowrap');
+    expectDecl(body, 'min-width', '0');
+    expectDecl(body, 'overflow', 'hidden');
+    expectDecl(body, 'text-overflow', 'ellipsis');
+    expectDecl(body, 'white-space', 'nowrap');
     // its own class, not an element selector: the rule must not reach the
     // Keeper pill's root (a child component's root inherits this scope id)
     expect(templateOf('dedup').match(/class="okf-dedup__member-title"/g) || []).toHaveLength(2);
@@ -242,10 +276,10 @@ describe('autocorrect group head: the concept id truncates instead of pushing it
 
   it('the id is its own truncating flex item (an unbreakable token, min-width: 0)', () => {
     const body = rule(style, '.okf-ac__concept-id');
-    expectDecl(body, 'min-width: 0');
-    expectDecl(body, 'overflow: hidden');
-    expectDecl(body, 'text-overflow: ellipsis');
-    expectDecl(body, 'white-space: nowrap');
+    expectDecl(body, 'min-width', '0');
+    expectDecl(body, 'overflow', 'hidden');
+    expectDecl(body, 'text-overflow', 'ellipsis');
+    expectDecl(body, 'white-space', 'nowrap');
     expect(template).toContain('class="okf-ac__concept-id"');
   });
 });
@@ -256,19 +290,19 @@ describe('concept list row title: the title truncates instead of the badges (#31
 
   it('the title text is its own truncating flex item (min-width: 0)', () => {
     const body = rule(style, '.okf-cl__row-title-text');
-    expectDecl(body, 'min-width: 0');
-    expectDecl(body, 'overflow: hidden');
-    expectDecl(body, 'text-overflow: ellipsis');
+    expectDecl(body, 'min-width', '0');
+    expectDecl(body, 'overflow', 'hidden');
+    expectDecl(body, 'text-overflow', 'ellipsis');
     // the truncation depends on it — not inherited-by-luck from the row
-    expectDecl(body, 'white-space: nowrap');
+    expectDecl(body, 'white-space', 'nowrap');
     // and the row the text truncates inside stays single-line
-    expectDecl(rule(style, '.okf-cl__row-title'), 'white-space: nowrap');
+    expectDecl(rule(style, '.okf-cl__row-title'), 'white-space', 'nowrap');
   });
 
   it('the badges and the origin tag are pinned unshrunk, so the clipping cannot hide them', () => {
     const body = rule(style, '.okf-cl__row-title .ds-pill');
     expect(body).not.toBeNull();
-    expect(body).toContain('flex-shrink: 0');
+    expectDecl(body, 'flex-shrink', '0');
     // the same grouped rule answers for the origin tag
     expect(rule(style, '.okf-cl__row-title .okf-cl__origin')).toBe(body);
   });

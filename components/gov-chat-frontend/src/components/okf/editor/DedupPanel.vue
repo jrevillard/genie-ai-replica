@@ -42,12 +42,12 @@
 
         <div v-for="(g, gi) in groups" :key="g.keeper" class="okf-dedup__group" :data-test-id="'okf-dedup-group-' + gi">
           <div class="okf-dedup__group-head">
-            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'" class="ds-pill-contain">
-              <span class="ds-pill-truncate">{{
+            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'">
+              {{
                 g.signal === 'exact'
                   ? translate('okf.editor.dedup.exact', 'Exact duplicate')
                   : translate('okf.editor.dedup.near', 'Near duplicate')
-              }}</span>
+              }}
             </DsPill>
             <span class="okf-dedup__members">{{ g.members.length }}</span>
             <button type="button" class="okf-dedup__skip" @click="toggleSkip(gi)">
@@ -81,10 +81,8 @@
               m.title || m.concept_id
             }}</span>
             <small class="okf-dedup__len">{{ m.body_len }}</small>
-            <DsPill v-if="m.concept_id === g.keeper" variant="success" class="ds-pill-contain">
-              <span class="ds-pill-truncate">
-                {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
-              </span>
+            <DsPill v-if="m.concept_id === g.keeper" variant="success">
+              {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
             </DsPill>
           </label>
 

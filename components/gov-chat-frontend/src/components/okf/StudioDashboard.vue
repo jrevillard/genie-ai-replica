@@ -111,22 +111,18 @@
                    presentation. Covers the serving re-drain AND the
                    between-state after a re-ingest click. -->
               <DsPill v-if="isRedraining(r)" variant="info" class="okf-dashboard__redrain">
-                <span class="okf-dashboard__redrain-text">{{
-                  translate('okf.dashboard.stage.redraining', 'Re-draining…')
-                }}</span>
+                {{ translate('okf.dashboard.stage.redraining', 'Re-draining…') }}
               </DsPill>
               <!-- P0-UI: an honest FAILED drain (65's honest row-failures). -->
               <DsPill v-if="isDrainFailed(r)" variant="danger" class="okf-dashboard__redrain">
-                <span class="okf-dashboard__redrain-text">{{
-                  translate('okf.dashboard.stage.drainFailed', 'Ingest failed')
-                }}</span>
+                {{ translate('okf.dashboard.stage.drainFailed', 'Ingest failed') }}
               </DsPill>
               <!-- Cross-repo queue context (spec #1020 §5.7): while this
                 repo's drain runs, show how many concepts are queued here and
                 how many repos share the worker — the visibility whose absence
                 made the 2026-09-25 cross-repo starvation invisible. -->
               <DsPill v-if="queueContext(r)" variant="info" class="okf-dashboard__redrain" :title="queueLabel(r)">
-                <span class="okf-dashboard__redrain-text">{{ queueLabel(r) }}</span>
+                {{ queueLabel(r) }}
               </DsPill>
             </span>
           </button>
@@ -1262,15 +1258,6 @@ export default {
   flex-direction: column;
   gap: var(--space-md);
 }
-.okf-dashboard__redrain {
-  /* #3162 — the chip is capped to the card: its own label can be wider than
-     the card (the queue chip is templated), so without the cap the chip
-     left the card. The overflow is the load-bearing half — it zeroes the
-     chip's automatic minimum size, so the nowrap label can shrink and the
-     chip can fit; the max-width is the hard limit on top. */
-  max-width: 100%;
-  overflow: hidden;
-}
 .okf-dashboard__bar {
   display: flex;
   justify-content: space-between;
@@ -1352,13 +1339,6 @@ export default {
    line is the card). */
 .okf-dashboard__card-row--meta:has(.okf-dashboard__redrain) {
   flex-wrap: wrap;
-}
-.okf-dashboard__redrain-text {
-  /* the ellipsis needs a single line; the nowrap is inherited from ds-pill
-     and restated here because the truncation depends on it */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .okf-dashboard__card-name {
   font-weight: 600;

@@ -437,28 +437,3 @@ td {
   color: var(--accent);
   background: var(--accent-muted);
 }
-
-/* #3176 — chip containment for ds-pill rows. A ds-pill is nowrap on an
-   unbounded inline-flex root; in a flex row that cannot wrap it is pushed
-   past its container when the text beside it is long. The row owns the
-   wrap (flex-wrap is local layout); these two classes own the chip's half
-   of the contract, once, instead of a copy per component:
-   - .ds-pill-contain caps the chip to its container. The overflow is the
-     load-bearing half — it zeroes the chip's automatic minimum size, so
-     the nowrap label can shrink and the chip can fit a container narrower
-     than its label; the max-width is the hard limit on top.
-   - .ds-pill-truncate goes on the label element INSIDE the capped chip
-     (the ellipsis needs its own element): the nowrap is what ds-pill
-     itself sets, restated here because the truncation depends on it.
-   The #3162 card fix predates them (its scoped copy lives in
-   StudioDashboard.vue); migrating it belongs to the DsPill-containment
-   follow-up, not to a consumer fix. */
-.ds-pill-contain {
-  max-width: 100%;
-  overflow: hidden;
-}
-.ds-pill-truncate {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}

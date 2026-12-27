@@ -168,6 +168,8 @@ describe('rule / allRules', () => {
     expect(rule('.parent .row { display: flex; flex-wrap: wrap; }', '.row')).toBeNull();
     expect(rule('.row:has(.chip) { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
     expect(rule('.row:hover { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
+    // a pseudo-class argument may carry spaces: the selector is still one compound
+    expect(rule('.row:nth-child(2n + 1) { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
   });
 
   test('a pseudo-element never answers for its base selector', () => {

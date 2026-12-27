@@ -9044,8 +9044,8 @@ config:docs-links:
         - "site/content/**/*"
         - "site/scripts/**/*"
         - "site/hugo.toml"
-        # The checker validates the line pins the docs attach to repository
-        # files, so a change to a root those pins name must run it.
+        # The roots the docs pin today, beyond the site: a change to one of
+        # these files must run the checker.
         - "components/**/*"
         - "docker-compose*.yaml"
         - "env*"

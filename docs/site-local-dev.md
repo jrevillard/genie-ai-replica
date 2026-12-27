@@ -73,11 +73,12 @@ recognized `components/...` paths against the repo root, `src/...` against
 `components`; it skips paths inside fenced code blocks, under
 `node_modules`, placeholders, and another component's `src/` or
 `shared/lib/`. The same pin rules apply to a line pin on any other path
-written from the repository root (`docker-compose.yaml:2785`, `env:519`);
-a pin on a bare file name (`kong_config.json:497`) names no root and is not
-checked. A missing configuration file fails the run instead of skipping the
-configuration check. `--repo-root <dir>` overrides the repo root (used by the
-tests).
+written from the repository root (`docker-compose.yaml:2785`, `env:519`) or
+named by a GitLab blob link. A pin on a bare name that is not an entry of the
+repository root (`kong_config.json:497`) is not checked, nor a pin on a
+dot-entry of the root or under `node_modules`. A missing configuration file
+fails the run instead of skipping the configuration check.
+`--repo-root <dir>` overrides the repo root (used by the tests).
 
 ```bash
 cd site

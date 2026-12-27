@@ -433,6 +433,7 @@ test('validates #L line pins on existing files', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /line 441 is past the end/);
   assert.doesNotMatch(r.out, /line 440 is past the end/);
+  assert.equal(r.out.match(/line 441 is past the end/g).length, 1, 'a blob link to the backend is reported once');
 });
 
 test('resolves backend-relative src paths against the backend root', () => {
@@ -503,7 +504,7 @@ const ROOTED_FILES = [
 
 function rootedPage(body) {
   const root = sourcePage(body);
-  for (const path of ROOTED_FILES) write(root, path, 'line\n'.repeat(10));
+  for (const path of [...ROOTED_FILES, '.env']) write(root, path, 'line\n'.repeat(10));
   return root;
 }
 
@@ -518,10 +519,20 @@ test('rejects a line pin past the end of any repository-rooted file', () => {
 test('accepts every line pin that is valid or that the repository root cannot attribute', () => {
   const valid = ROOTED_FILES.map((path) => `\`${path}:1-10\``).join(', ');
   const root = rootedPage(
-    `Valid ${valid}. Bare \`kong_config.json:99999\`, dotfile \`.env:99999\`, image \`quay.io/keycloak/keycloak:26\`, host \`localhost:99999\`, relative \`../env:99999\`.\n`
+    `Valid ${valid}. Bare \`kong_config.json:99999\`, dotfile \`.env:99999\`, image \`quay.io/keycloak/keycloak:26\`, host \`localhost:99999\`, relative \`../env:99999\`, placeholder \`configs/keycloak/.../x.yaml:12\`, dependency \`components/gov-chat-frontend/node_modules/pkg/index.js:1\`.\n`
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+});
+
+test('rejects an invalid line pin in a GitLab blob link to a file outside the backend', () => {
+  const root = rootedPage(
+    '[kong](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L11)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
 });
 
 test('rejects a repository-rooted pinned path that does not exist', () => {

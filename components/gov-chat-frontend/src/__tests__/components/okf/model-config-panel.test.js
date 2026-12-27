@@ -62,8 +62,7 @@ function mountPanel() {
         $store: { dispatch: (a, p) => dispatch(a, p), state: { okf: {} } }
       },
       stubs: {
-        // DsPill is NOT stubbed: it takes its text from the default slot, and a
-        // stub accepting a `label` prop hid that the panel passed none.
+        // DsPill is NOT stubbed: it takes its text from the default slot.
         DsButton: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
         DsInfoTip: { props: ['text', 'label'], template: '<span class="infotip" :title="text">ⓘ</span>' }
       }

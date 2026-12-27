@@ -244,11 +244,14 @@ describe('testing lab chip clusters: the pills wrap, and a pill wider than its r
   // widest nowrap pill: without min-width: 0 a pill wider than its row keeps
   // the cluster that wide and DsPill's cap has no room. The automatic minimum
   // exists only on a flex item, so the row that makes each cluster one is
-  // pinned with it.
+  // pinned with it — in the stylesheet (display: flex) and in the markup (the
+  // row holds the cluster).
   it.each([
     ['.okf-headtest__meta-inline', '.okf-headtest__repo-line'],
     ['.okf-headtest__probe-leg', '.okf-headtest__probe-legs']
   ])('%s may shrink below its widest pill, as a flex item of %s', (cluster, row) => {
+    const rows = elementsWithClass(templateOf('headtest'), row.slice(1));
+    expect(rows.filter((r) => elementsWithClass(r.html, cluster.slice(1)).length > 0).length).toBeGreaterThanOrEqual(1);
     const clusters = allRules(style).filter((r) => selectorTargets(r.selector, cluster));
     expect(clusters.flatMap((r) => declarations(r.body, 'min-width'))).toEqual(['0']);
     expectDecl(rule(style, row), 'display', 'flex');

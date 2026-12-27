@@ -10,7 +10,7 @@ const { consumerOffences } = require('./consumerScan');
 // empty-content offence on). A gate spec keeps only what is genuinely its
 // own: its tree walk + canary file and its configuration pins — DsStatusTag:
 // the `small` refusal, its tag spellings and the computed-variant reach
-// (#3232); DsPill: the empty-pill offence set (#3221).
+// (#3232); DsPill: the empty-pill offence set and its tag spellings (#3221).
 
 describe('consumerOffences', () => {
   // The reader is exercised through one real gate configuration: DsPill's.
@@ -47,6 +47,7 @@ describe('consumerOffences', () => {
         'variant="warn"'
       ]);
       expect(scan('<DsPill :variant="row.kind ?? \'strict\'">x</DsPill>')).toEqual(['variant="strict"']);
+      expect(scan('<DsPill :variant="ready || \'oops\'">x</DsPill>')).toEqual(['variant="oops"']);
       expect(scan('<DsPill :variant="ready && \'oops\'">x</DsPill>')).toEqual(['variant="oops"']);
       expect(scan("<DsPill :variant=\"a ? 'success' : b ? 'info' : 'oops'\">x</DsPill>")).toEqual(['variant="oops"']);
     });

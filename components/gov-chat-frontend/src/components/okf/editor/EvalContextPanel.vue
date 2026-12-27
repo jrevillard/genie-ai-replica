@@ -85,7 +85,7 @@
         <li v-for="c in contexts" :key="c._key" class="okf-evalctx__item">
           <div class="okf-evalctx__item-head">
             <span class="okf-evalctx__item-name">{{ c.name }}</span>
-            <DsStatusTag variant="neutral" small>
+            <DsStatusTag variant="info" small>
               {{ translate('okf.testingLab.contexts.version', 'v{n}').replace('{n}', String(c.version || 1)) }}
             </DsStatusTag>
             <!-- The STORED verdict is the authority: a context with explicit

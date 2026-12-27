@@ -51,14 +51,13 @@
             <td class="okf-steal__count">{{ row.stolen_count }}</td>
             <td>{{ marginText(row.margin_min) }}</td>
             <td>
-              <DsStatusTag
-                :variant="row.in_carrier ? 'good' : 'warn'"
-                :label="
+              <DsStatusTag :variant="row.in_carrier ? 'success' : 'warning'">
+                {{
                   row.in_carrier
                     ? translate('okf.stealMatrix.inCarrier', 'in carrier')
                     : translate('okf.stealMatrix.outCarrier', 'outside carrier')
-                "
-              />
+                }}
+              </DsStatusTag>
             </td>
             <td class="okf-steal__date">{{ shortDate(row.last_run) }}</td>
           </tr>

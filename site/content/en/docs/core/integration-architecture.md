@@ -313,8 +313,9 @@ const redis = createRedisCacheClient();
 
 **Protocol:** HTTP (REST API + SSE streaming).
 
-**Backend implementation:** Worker threads via `components/gov-chat-backend/src/adapters/opea/worker.js`
-(avoids blocking the Node.js event loop during LLM inference).
+**Backend implementation:** in-process async axios via `components/gov-chat-backend/services/agent-frame-writer.js`
+(the ChatQnA worker-thread relay, `services/opea-worker.js` before the hexagon, was retired with the
+legacy-query family, #3142).
 
 **Agent service:** Python (`components/agent-service/`), port `8010` (backend side
 `AGENT_SERVICE_URL`, default `http://agent-service:8010`).
@@ -346,7 +347,8 @@ Frames → Backend → Client (SSE chunks or JSON)
 }
 ```
 
-**Response (SSE events — `components/gov-chat-backend/src/host/http/routers/query-routes.js`)**
+**Response (SSE events — `components/gov-chat-backend/src/host/http/routers/query-routes.js`,
+`components/gov-chat-backend/services/agent-frame-writer.js`)**
 
 ```javascript
 // Incremental LLM token
@@ -377,10 +379,11 @@ data: {"type":"error","message":"Error description"}
 
 **Service code**
 
-- Backend: `components/gov-chat-backend/src/adapters/opea/worker.js`,
+- Backend: `components/gov-chat-backend/services/agent-frame-writer.js`,
+  `components/gov-chat-backend/services/agent-json-result.js`,
   `components/gov-chat-backend/src/host/http/routers/query-routes.js`,
   `components/gov-chat-backend/src/host/chat/query-service.js`.
-- ChatQnA: `genie-ai-overlay/chatqna/genieai_chatqna.py`.
+- Agent service: `components/agent-service/`.
 
 ---
 
@@ -1129,7 +1132,7 @@ app.use((err, req, res, _next) => {
 });
 ```
 
-**OPEA worker error handling** (`components/gov-chat-backend/src/adapters/opea/worker.js`):
+**Agent leg error handling** (`components/gov-chat-backend/services/agent-frame-writer.js`):
 
 ```javascript
 if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
@@ -1145,16 +1148,16 @@ res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVIC
 |---|---|---|
 | Kong → Backend | 60s (read) | Standard API calls |
 | Kong → Backend (stream) | 3600s (1h) | SSE long-running queries |
-| Backend → ChatQnA | 120s | LLM inference time |
+| Backend → Agent service | 3600s (1h) | The upstream run timeout (`AGENT_UPSTREAM_TIMEOUT_MS`, default `3600000`) |
 | Backend → Translation | 3600s (1h) | Long documents (default `TRANSLATION_TIMEOUT_MS`, from `TRANSLATION_TIMEOUT_DEFAULT_MS = 3600000` at `components/shared/lib/translation-timeout-knob.js:16`, parsed at `components/gov-chat-backend/src/host/chat/translation-service.js:45`) |
 | Backend → ArangoDB | 30s | Database queries |
 
 ### Retry logic
 
-**Backend → OPEA services:** no retry logic is implemented today. The
-OPEA worker (`components/gov-chat-backend/src/adapters/opea/worker.js`) uses a
-hard 120s axios timeout (`timeout: 120000`). Add retries only when there
-is a real outage to mitigate.
+**Backend → Agent service:** no retry logic is implemented today. The
+frame writer (`components/gov-chat-backend/services/agent-frame-writer.js`) dials the
+run with the effective upstream timeout (`AGENT_UPSTREAM_TIMEOUT_MS`, default `3600000`).
+Add retries only when there is a real outage to mitigate.
 
 **Kong → Backend:** passive retry (mark unhealthy, retry after health check
 passes).

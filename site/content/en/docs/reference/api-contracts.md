@@ -194,9 +194,8 @@ Everything else requires a valid Keycloak JWT.
 | `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:373`                                                                                                                                                      |
 | `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:439` (an unexpected failure while the stream was set up)                                                                                                     |
 | `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
-| `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:840` (ChatQnA timeout / aborted)                                                                                                                          |
-| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:276-301`) returns `{ "message": "Not Found" }`                                                                                              |
-| `Resource not found`   | 404    | 404 fallback (`src/host/main.js:579-585`) returns `{ "message": "Resource not found" }`                                                                                             |
+| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275-300`) returns `{ "message": "Not Found" }`                                                                                              |
+| `Resource not found`   | 404    | 404 fallback (`src/host/main.js:578-584`) returns `{ "message": "Resource not found" }`                                                                                             |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
 > matching on it will silently break — match `UNAUTHENTICATED`.

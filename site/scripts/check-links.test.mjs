@@ -182,6 +182,7 @@ test('rejects a link to the project on the wrong GitLab host', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /wrong GitLab host/);
   assert.match(r.out, /gitlab\.com\/un\/itu\/genie-ai/);
+  assert.ok(r.out.includes('use https://gitlab.com/international-telecommunications-union/genie-ai'), r.out);
 });
 
 test('accepts a link to the project on the self-hosted GitLab', () => {
@@ -332,6 +333,13 @@ for (const [condition, config, setting] of [
     assert.match(r.out, setting);
   });
 }
+
+test('accepts the guarded settings when they carry the value the site runs on', () => {
+  const root = fixture();
+  writeFileSync(join(root, 'hugo.toml'), 'uglyURLs = false\n[markup.goldmark.parser]\nautoIDType = "github"\n');
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
 
 for (const [what, configPath] of [
   ['missing', (root) => join(root, 'nowhere', 'hugo.toml')],
@@ -506,8 +514,8 @@ test('still reports a dead source path followed by a Markdown footnote marker', 
 });
 
 // A line pin is checked wherever it is attached to a path written from the
-// repository root, whatever the root. Each file below is a different shape: a
-// root file with and without an extension, a tracked dot-entry of the root,
+// repository root, whatever the root. The files below cover four shapes: a
+// root file with an extension, one without, a tracked dot-entry of the root,
 // and paths nested under other roots.
 const ROOTED_FILES = [
   'docker-compose.yaml',
@@ -520,7 +528,8 @@ const ROOTED_FILES = [
 
 function rootedPage(body) {
   const root = sourcePage(body);
-  for (const path of [...ROOTED_FILES, '.env']) write(root, path, 'line\n'.repeat(10));
+  // Both dotfiles of the root: the checker exempts the whole `.env*` family, not one name.
+  for (const path of [...ROOTED_FILES, '.env', '.env.local']) write(root, path, 'line\n'.repeat(10));
   return root;
 }
 
@@ -535,7 +544,7 @@ test('rejects a line pin past the end of any repository-rooted file', () => {
 test('accepts every line pin that is valid or that the repository root cannot attribute', () => {
   const valid = ROOTED_FILES.map((path) => `\`${path}:1-10\``).join(', ');
   const root = rootedPage(
-    `Valid ${valid}. Bare \`kong_config.json:99999\`, dotfile \`.env:99999\`, image \`quay.io/keycloak/keycloak:26\`, host \`localhost:99999\`, relative \`../env:99999\`, placeholder \`configs/keycloak/.../x.yaml:12\`, dependency \`components/gov-chat-frontend/node_modules/pkg/index.js:1\`.\n`
+    `Valid ${valid}. Bare \`kong_config.json:99999\`, dotfiles \`.env:99999\` and \`.env.local:99999\`, image \`quay.io/keycloak/keycloak:26\`, host \`localhost:99999\`, relative \`../env:99999\`, placeholder \`configs/keycloak/.../x.yaml:12\`, dependency \`components/gov-chat-frontend/node_modules/pkg/index.js:1\`.\n`
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
@@ -547,7 +556,7 @@ const BLOB_LINK =
 // One blob link to this project per row: as a Markdown link with its host, and
 // as a path written without it.
 for (const [form, link] of [
-  ['with its host', `[kong](https://${BLOB_LINK})`],
+  ['with its host', `[kong](https://gitlab.com/${BLOB_LINK})`],
   ['without its host', `\`${BLOB_LINK}\``]
 ]) {
   test(`rejects an invalid line pin in a GitLab blob link to this project, ${form}`, () => {
@@ -597,12 +606,4 @@ test('checks a line pin on a path written under another component', () => {
   assert.match(r.out, /does not exist/);
   assert.ok(r.out.includes('components/gov-chat-frontend/src/host/removed.js'), r.out);
   assert.ok(r.out.includes('components/gov-chat-frontend/shared/lib/removed.js'), r.out);
-});
-
-test('rejects a repository-rooted pinned path that does not exist', () => {
-  const root = rootedPage('Removed: `genie-ai-overlay/chatqna/removed.py:11`.\n');
-  const r = run(root, { repoRoot: root });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /does not exist/);
-  assert.match(r.out, /genie-ai-overlay\/chatqna\/removed\.py/);
 });

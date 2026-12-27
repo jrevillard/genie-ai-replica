@@ -425,6 +425,13 @@ docker compose build backend && docker compose up -d backend
 curl -sk https://localhost/api/dev/whoami | jq .
 ```
 
+If you added a test for the route (`__tests__/routes/dev-routes.test.js`),
+run it from the component directory:
+
+```bash
+cd components/gov-chat-backend && npx jest --testPathPatterns=dev-routes
+```
+
 If you get 404, the most likely cause is a missing `routeModules` or
 `ROUTE_CONFIGS` entry — `docker compose logs backend | grep "Mounting dev-routes"`
 should show your file mounted. If not, the route is registered but the

@@ -60,6 +60,18 @@ describe('styleBlocks / styleBlock / templateOf', () => {
     expect(templateOf(withScript)).toBe('<template><p /></template>');
   });
 
+  test('templateOf keeps the root template open past a nested template close (#3225)', () => {
+    // a nested <template> closes before the root one: an element written after
+    // the nested close is still the root template's markup, and the element
+    // scan descends INTO the nested template to find markup inside it (the
+    // contract the removed DsPill consumer case duplicated)
+    const withNested =
+      '<template><div><template v-if="a"><p>nested</p></template><p class="after">after</p></div></template>';
+    const template = templateOf(withNested);
+    expect(template).toBe(withNested);
+    expect(elementsOf(template, 'p').map((el) => el.html)).toEqual(['<p>nested</p>', '<p class="after">after</p>']);
+  });
+
   test('styleBlocks ignores a <style> string inside the script block', () => {
     const withScript =
       '<template><p /></template>\n<script>\nconst s = `<style>@keyframes spin { to { transform: rotate(360deg); } }</style>`;\n</script>\n<style scoped>\n.a { color: red; }\n</style>';

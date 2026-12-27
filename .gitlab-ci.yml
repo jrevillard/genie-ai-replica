@@ -9044,6 +9044,7 @@ config:docs-links:
         - "site/content/**/*"
         - "site/scripts/**/*"
         - "site/hugo.toml"
+        - ".gitlab-ci.yml"
         # The roots the docs pin today, beyond the site: a change to one of
         # these files must run the checker.
         - "components/**/*"
@@ -9053,7 +9054,6 @@ config:docs-links:
         - "api-gateway-solution/**/*"
         - "configs/**/*"
         - "deploy/**/*"
-        - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success

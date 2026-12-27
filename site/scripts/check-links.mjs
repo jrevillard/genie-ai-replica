@@ -442,14 +442,14 @@ const sourcePathProblems = [];
 //     library, pinned or not, and the backend-relative `src/...` and
 //     `shared/lib/...` shorthands.
 //   - PINNED_REPO_PATH follows a line pin on any other path written from the
-//     repository root, or named by a GitLab blob link.  The path's first
-//     segment must be an entry of the repository root, so no list of roots is
-//     kept.  A pin on a bare name that is no such entry (`kong_config.json:497`)
-//     is not checked.
+//     repository root, or named by a GitLab blob link whose ref is a single
+//     segment (`main`, a tag, a SHA).  The path's first segment must be an
+//     entry of the repository root, so no list of roots is kept.  A pin on a
+//     bare name that is no such entry (`kong_config.json:497`) is not checked.
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
-// Dot-entries are left out: a local `.env` is not a repository file, and a
-// checkout may or may not carry it.
+// Dot-entries are left out, tracked or not: a local `.env` is not a
+// repository file, and a checkout may or may not carry it.
 const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.')));
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
@@ -548,7 +548,9 @@ function checkSourcePaths(file, lineNo, text) {
     checkSourcePath(report, raw, full, m[2]);
   }
   for (const m of text.matchAll(PINNED_REPO_PATH)) {
-    // A GitLab blob link names the path after its `/-/blob/<ref>/` segment.
+    // A GitLab blob link names the path after its `/-/blob/<ref>/` segment; a
+    // ref with slashes would hide where the path begins, and such a link is
+    // left alone.
     const raw = m[1].replace(/^.*\/-\/blob\/[^/]+\//, '');
     // The scan above owns a path that starts under the backend or the shared library.
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;

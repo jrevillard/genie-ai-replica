@@ -318,17 +318,12 @@ describe('elementsOf', () => {
   });
 
   test('does not match a hyphen-suffixed sibling tag (#3238)', () => {
-    // `\b` fires before a hyphen, so a `ds-pill-*` component name would be
-    // judged by the `ds-pill` gate — a false positive on a declared variant.
     const template = '<ds-pill>real</ds-pill><ds-pill-group>other</ds-pill-group>';
     expect(elementsOf(template, 'ds-pill').map((p) => p.tag)).toEqual(['<ds-pill>']);
     expect(elementsOf(template, 'ds-pill-group').map((p) => p.tag)).toEqual(['<ds-pill-group>']);
   });
 
-  test('closes the element on its own tag past a hyphen-suffixed nested sibling (#3238)', () => {
-    // the nesting counter must not count a hyphen-suffixed sibling as an
-    // opening of the scanned name, or the parent's html span swallows past
-    // its own close
+  test('closes the element on its own tag past a hyphen-suffixed child tag (#3238)', () => {
     const template = '<ds-status-tag><ds-status-tag-draft>x</ds-status-tag-draft>mid</ds-status-tag>after';
     const tags = elementsOf(template, 'ds-status-tag');
     expect(tags.map((p) => p.tag)).toEqual(['<ds-status-tag>']);

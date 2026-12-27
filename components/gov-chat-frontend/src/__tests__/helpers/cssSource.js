@@ -549,9 +549,7 @@ function scanElements(template, matches) {
     let end = j;
     if (!tag.trimEnd().endsWith('/>')) {
       const name = escapeRe(/^<([A-Za-z][\w.-]*)/.exec(tag)[1]);
-      // `(?![\w-])`, not `\b`: `\b` fires before a hyphen, so a
-      // hyphen-suffixed sibling tag (a `ds-pill-*` variant) would count as
-      // an opening of this name and mis-span the parent's html (#3238)
+      // `(?![\w-])`, not `\b` — the hyphen-boundary rationale is on elementsOf (#3238)
       const openRe = new RegExp(`^<${name}(?![\\w-])`);
       const closeRe = new RegExp(`^<\\/${name}\\s*>`);
       let depth = 1;

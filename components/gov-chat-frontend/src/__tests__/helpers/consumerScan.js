@@ -5,51 +5,148 @@
  *
  * Each DS gate reads its component's contract from the consumers' templates:
  * a variant the component does not define has no stylesheet rule behind it
- * (an unstyled element), and an attribute carrying the element's TEXT is one
+ * (an unstyled element), an attribute carrying the element's TEXT is one
  * the component never reads — the text stays out of the slot and the element
- * renders EMPTY. Neither offence is visible to a mount: a prop validator only
- * warns, and a stub standing in for the component decides on its own what the
- * attribute means. The reading machinery lives here once, exactly like the
- * CSS reader in cssSource.js (#3195): two per-spec copies of this reader had
- * already drifted in proof coverage before this file existed. Each gate spec
- * keeps only what is genuinely its own — its component, its tag spellings,
- * its canary file and its self-test cases.
+ * renders EMPTY — and an element carrying neither text nor a slotted child
+ * renders empty too. Neither offence is visible to a mount: a prop validator
+ * only warns, and a stub standing in for the component decides on its own
+ * what the attribute means. The reading machinery lives here once, exactly
+ * like the CSS reader in cssSource.js (#3195): two per-spec copies of this
+ * reader had already drifted in proof coverage before this file existed, and
+ * the copies drifted again after it did (#3232 — the static-only first
+ * version stayed behind while #3221's extended reader grew inline in the
+ * DsPill gate, so this module reads at that reach now).
+ *
+ * The reading is the EXTENDED one (#3221): a bound variant expression is
+ * read for every string literal it can return — the whole value, a ternary
+ * arm, a `||` / `??` / `&&` fallback — not just a whole-literal value, and
+ * the attributes are read quote-aware through cssSource's `attributesOf`
+ * (text inside another attribute's value is not markup, and a valueless
+ * attribute is seen). Three conservative misses are documented, not fixed:
+ * a literal inside brackets (`(x ?? 'bad')`) belongs to a bracket-depth
+ * segment and is not read, a literal with a line-continuation is not read
+ * (the escape match does not cross lines), and a variant a script helper
+ * computes
+ * (`confidenceVariant(score)`) is chosen outside the template and stays
+ * outside the scan — reading that one needs a JavaScript parser, a new
+ * declared dependency (#3221's option 1). The empty-element offence is
+ * per-gate opt-in: pass `{ emptyContent: true }` when the gate's component
+ * renders its text from the default slot and an empty element is an
+ * offence. Each gate spec keeps only what is genuinely its own — its
+ * component, its tag spellings, its canary file and its self-test cases.
  */
 
-const { templateOf, elementsOf } = require('./cssSource');
+const { templateOf, scanElements, attributesOf } = require('./cssSource');
 
-/** The variant spellings a tag writes in its variant attribute: a static
- *  value as written, or a bound expression that is one literal. A variant an
- *  expression computes (a ternary arm, a `??` fallback, an interpolated
- *  template, a script helper) is chosen at runtime and is not read. */
-function variantSpellings(tag) {
-  const attr = /\s(:|v-bind:)?variant\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
-  if (!attr) return [];
-  const value = attr[2] ?? attr[3];
-  if (!attr[1]) return [value];
-  const literal = /^\s*(['"`])([^'"`]*)\1\s*$/.exec(value);
-  return literal && !literal[2].includes('${') ? [literal[2]] : [];
+/** The string literals a bound expression can return (#3221): the whole
+ *  value, a ternary arm, a `||` / `??` / `&&` fallback. The expression is
+ *  split at its top-level operator characters — outside string literals and
+ *  outside any bracket, so a literal compared in the condition
+ *  (`label === 'what?'`) or handed to a helper (`variantFor(kind, x ||
+ *  'strict')`) is never mistaken for a returned one — and a segment that is
+ *  exactly one literal contributes its content — quoted content may carry
+ *  escapes (`'it\'s'` is read). A template literal carrying `${` is
+ *  interpolated at runtime and is not read; a `${` inside a single- or
+ *  double-quoted literal is plain text and the literal is read. */
+function returnedLiterals(expr) {
+  const segments = [];
+  let seg = '';
+  let quote = null;
+  let depth = 0;
+  for (let i = 0; i < expr.length; i += 1) {
+    const c = expr[i];
+    if (quote) {
+      seg += c;
+      if (c === '\\') {
+        seg += expr[i + 1] || '';
+        i += 1;
+      } else if (c === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+      seg += c;
+    } else if (c === '(' || c === '[' || c === '{') {
+      depth += 1;
+      seg += c;
+    } else if (c === ')' || c === ']' || c === '}') {
+      depth -= 1;
+      seg += c;
+    } else if (depth === 0 && '?|:&'.includes(c)) {
+      segments.push(seg);
+      seg = '';
+    } else {
+      seg += c;
+    }
+  }
+  segments.push(seg);
+  const out = [];
+  for (const segment of segments) {
+    const m = /^(['"`])((?:\\.|[^'"`\\])*)\1$/.exec(segment.trim());
+    if (m && !(m[1] === '`' && m[2].includes('${'))) out.push(m[2]);
+  }
+  return out;
 }
 
-/** What one tag writes that `component` cannot honor: every static variant
- *  spelling its validator refuses, plus a `label` attribute (the text the
- *  component will never read). */
-function tagOffences(component, tag) {
-  const offences = variantSpellings(tag)
+/** The attribute named `name`, bound (`:name`, `v-bind:name`) or static, of
+ *  an already-parsed attribute list. */
+function attrNamed(attrs, name) {
+  return attrs.find((a) => a.name === name || a.name.endsWith(`:${name}`));
+}
+
+/** The variant spellings a tag writes in its variant attribute: a static
+ *  value as written (a valueless attribute passes ""), or the string
+ *  literals its bound expression can return. */
+function variantSpellings(attrs) {
+  const attr = attrNamed(attrs, 'variant');
+  if (!attr) return [];
+  if (!attr.hasValue) return [''];
+  return attr.name === 'variant' ? [attr.value] : returnedLiterals(attr.value);
+}
+
+/** True when the element's markup carries neither text nor a <template>
+ *  child past its open tag, so it renders empty (#3221 — the second blind
+ *  spot). Both checks read the BODY only (past the open tag): an attribute
+ *  value holding the text `<template>` must not pass for content.
+ *  Interpolated text (`{{ x }}`) is text; a suffix-only element carries a
+ *  <template> child and is not empty. */
+function isEmptyElement(openTag, html) {
+  const name = /^<([\w.-]+)/.exec(openTag)[1];
+  const body = html.slice(openTag.length).replace(new RegExp(`</${name}\\s*>\\s*$`), '');
+  if (/<template[\s>]/.test(body)) return false;
+  return !/\S/.test(body);
+}
+
+/** What one tag writes that `component` cannot honor: every variant
+ *  spelling its validator refuses, a `label` attribute (the text the
+ *  component will never read), and — when `options.emptyContent` is set —
+ *  an element that carries no content at all. */
+function tagOffences(component, tag, html, options) {
+  const attrs = attributesOf(tag);
+  const offences = variantSpellings(attrs)
     .filter((spelling) => !component.props.variant.validator(spelling))
     .map((spelling) => `variant="${spelling}"`);
-  if (/\s(?::|v-bind:)?label\s*=/.test(tag)) offences.push('label attribute');
+  if (attrNamed(attrs, 'label')) offences.push('label attribute');
+  if (options.emptyContent && isEmptyElement(tag, html)) {
+    offences.push('empty element (no slot content)');
+  }
   return offences;
 }
 
 /** Every element of one template whose tag matches one of `tagSpellings` —
- *  Vue resolves the kebab-case spelling to the same component — with what it
- *  writes that `component` cannot honor: [open tag, offences]. */
-function consumerOffences(template, component, tagSpellings) {
+ *  Vue resolves the kebab-case spelling to the same component, so ONE scan
+ *  matches them all — with what it writes that `component` cannot honor:
+ *  [open tag, offences]. */
+function consumerOffences(template, component, tagSpellings, options = {}) {
   const markup = templateOf(template);
-  return tagSpellings.flatMap((spell) =>
-    elementsOf(markup, spell).map((el) => [el.tag, tagOffences(component, el.tag)])
-  );
+  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const openRe = new RegExp(`^<(?:${tagSpellings.map(escapeRe).join('|')})\\b`);
+  return scanElements(markup, (open) => openRe.test(open)).map((el) => [
+    el.tag,
+    tagOffences(component, el.tag, el.html, options)
+  ]);
 }
 
 module.exports = { consumerOffences };

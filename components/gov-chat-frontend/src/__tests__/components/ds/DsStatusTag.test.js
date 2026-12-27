@@ -93,11 +93,14 @@ describe('DsStatusTag consumers', () => {
     expect(scan('<DsStatusTag variant="good" />')).toEqual(['variant="good"']);
     // a single-quoted value is read like a double-quoted one
     expect(scan("<DsStatusTag variant='warn' />")).toEqual(['variant="warn"']);
-    // a bound expression that is one literal names the same spelling,
-    // whatever its text holds
-    expect(scan("<DsStatusTag :variant=\"row.x ? 'good' : 'warn'\" />")).toEqual([]);
+    // every string literal a bound expression can return is read: the whole
+    // value, a ternary arm, a ?? / || / && fallback — an undeclared variant
+    // computed in the template is as unstyled as a static one
+    expect(scan("<DsStatusTag :variant=\"row.x ? 'good' : 'warn'\" />")).toEqual(['variant="good"', 'variant="warn"']);
+    expect(scan('<DsStatusTag :variant="row.ok ?? \'warn\'" />')).toEqual(['variant="warn"']);
+    // a variant a script helper computes is chosen outside the template and
+    // stays outside the scan (documented limit #3221 — reading it needs a JS parser)
     expect(scan('<DsStatusTag :variant="stateVariant(row)" />')).toEqual([]);
-    // a variant an expression computes is chosen at runtime and is not read
     expect(scan('<DsStatusTag v-bind:variant="\'oops\'" />')).toEqual(['variant="oops"']);
     expect(scan('<DsStatusTag :variant="`warn`" />')).toEqual(['variant="warn"']);
     // the label text rides the default slot

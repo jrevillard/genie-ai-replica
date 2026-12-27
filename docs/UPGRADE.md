@@ -121,6 +121,26 @@ and `AGENT_AUDIT_KEY`; there is no longer a profile or flag to park the agent
 tier. Ansible requires `agent_arango_password` and always runs the agent
 assertions and seeds the tool catalog.
 
+**ROCm GPU tier (Compose and Ansible) — reranking moves to TEI:**
+
+- The `vllm-reranker` service is deleted from `docker-compose.yaml`,
+  `docker-compose.gpu.yaml` and the Ansible GPU-node template, and
+  `env.strixhalo` no longer sets `RERANKER_BACKEND`,
+  `RERANKER_VLLM_ENDPOINT`, `RERANKER_VLLM_MODEL`, `VLLM_RERANKER_MODEL_ID`,
+  `VLLM_RERANKER_GPU_UTILIZATION` or `VLLM_RERANKER_MAX_MODEL_LEN`. Reranking
+  is served by the CPU TEI reranker (`tei_reranker` / the node's
+  `/rerank/` route). Nothing to do: leaving the old pins in a venue `.env`
+  is harmless, they are no longer read.
+- The GPU-node proxy no longer reads `gpu_rerank_upstream`: `/rerank/` is
+  always routed to `tei-reranker:80`. Remove the variable from your ROCm
+  vars if you set it.
+- The vLLM embedding instance (`vllm-embedding`) stays, for dataprep's
+  corpus embedding and the RAGAS embedder. With `rocm_pooling: false` the
+  Ansible path now really leaves it out — the service is not rendered, the
+  proxy's `/v1/embeddings` stays on TEI, and the app `.env` omits the vLLM
+  embedding pin. Before this release the setting had no effect on the
+  rendered GPU-node stack.
+
 ### The agentic path is the default answering path
 
 The legacy chatqna relay is retired: the agentic path is the only answering

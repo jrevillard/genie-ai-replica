@@ -198,7 +198,7 @@ describeRender('ROCm env.j2 render gate', () => {
     }
   });
 
-  test('the co-located ROCm node renders the embedding trio', () => {
+  test('the co-located ROCm node renders the embedding rows', () => {
     expect(variable(local, 'EMBEDDING_BACKEND')).toBe('vllm');
     // The co-located node's own address (the GPU node's TLS proxy), not
     // the app stack's local vllm service — that service does not run on a
@@ -207,7 +207,7 @@ describeRender('ROCm env.j2 render gate', () => {
     expect(variable(local, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\/10\.0\.0\.5:\d+\/v1$/);
   });
 
-  test('the remote ROCm node renders the embedding trio against the node host', () => {
+  test('the remote ROCm node renders the embedding rows against the node host', () => {
     expect(variable(remote, 'EMBEDDING_BACKEND')).toBe('vllm');
     expect(variable(remote, 'EMBEDDING_VLLM_ENDPOINT')).toMatch(/^https:\/\/gpu\.example\.org:\d+$/);
     expect(variable(remote, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\/gpu\.example\.org:\d+\/v1$/);

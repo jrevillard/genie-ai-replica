@@ -62,14 +62,15 @@ gpu_vendor: rocm
 #     ROCm venue: the app stack shares the machine with the GPU-node
 #     stack). Renders SECTION 18B in the app .env: co-located endpoints
 #     (https://<ansible_host>:<port>/...), the forced MODEL_SSL_SKIP_VERIFY=1
-#     (the node cert is self-signed) and the embedding trio. The
+#     (the node cert is self-signed) and the embedding rows (the vLLM pair
+#     when rocm_pooling is true, plus the RAGAS pair in both states). The
 #     app host must ALSO be in the swarm_managers group, so this file
 #     applies to it.
 #
 #   rocm_gpu_node_remote: true  — the GPU node is ANOTHER machine. Set it
 #     (with gpu_node_host) in the APP host's group_vars, and set
 #     rocm_gpu_node_local to false here. Renders SECTION 18's remote
-#     sub-block: the endpoint overrides plus the same embedding trio and
+#     sub-block: the endpoint overrides plus the same embedding rows and
 #     the forced TLS skip (same self-signed node).
 #
 # The default below is the co-located topology — the one this group

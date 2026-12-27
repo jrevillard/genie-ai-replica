@@ -1,3 +1,5 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
 'use strict';
 
 const { trackedFiles } = require('./tracked-files');

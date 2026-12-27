@@ -442,8 +442,8 @@ const sourcePathProblems = [];
 //     library, pinned or not, and the backend-relative `src/...` and
 //     `shared/lib/...` shorthands.
 //   - PINNED_REPO_PATH follows a line pin on any other path written from the
-//     repository root, or named by a GitLab blob link (read as a path of this
-//     repository, whatever the link names).
+//     repository root, or named by a GitLab blob link to this project (read
+//     as a path of this repository).
 //     The path's first segment must be an entry of the repository root, so
 //     no list of roots is kept.  A pin on a bare name that is no such entry
 //     (`kong_config.json:497`) is not checked.
@@ -455,9 +455,9 @@ if (!statSync(REPO_ROOT, { throwIfNoEntry: false })?.isDirectory()) {
   console.error(`check-links: no repository root directory at ${REPO_ROOT} — pass --repo-root <dir>.`);
   process.exit(1);
 }
-// Dot-entries are left out, tracked or not: the checker cannot tell a tracked
-// entry from a local `.env`, and a checkout may or may not carry that file.
-const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.')));
+// `.env*` entries are left out: the local file is not tracked, so a checkout
+// may or may not carry it.
+const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.env')));
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
 const SOURCE_PATH = new RegExp(
@@ -555,11 +555,11 @@ function checkSourcePaths(file, lineNo, text) {
     checkSourcePath(report, raw, full, m[2]);
   }
   for (const m of text.matchAll(PINNED_REPO_PATH)) {
-    // A GitLab blob link names the path after its `/-/blob/<ref>/` segment,
-    // and the ref is read as a single segment: what follows a ref with
-    // slashes is taken for the path.  The pin is checked against the
-    // checkout, whatever the ref names.
-    const raw = m[1].replace(/^.*\/-\/blob\/[^/]+\//, '');
+    // Only a blob link to this project is read. Its path follows the
+    // `/-/blob/<ref>/` segment, and the ref is a single segment, so what
+    // follows a ref with slashes is taken for the path.  The pin is checked
+    // against the checkout, whatever the ref names.
+    const raw = m[1].replace(/^.*international-telecommunications-union\/genie-ai\/-\/blob\/[^/]+\//, '');
     // The scan above owns a path that starts under the backend or the shared library.
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;
     if (raw.includes('...') || raw.includes('node_modules')) continue;

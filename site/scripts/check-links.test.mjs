@@ -507,10 +507,12 @@ test('still reports a dead source path followed by a Markdown footnote marker', 
 
 // A line pin is checked wherever it is attached to a path written from the
 // repository root, whatever the root. Each file below is a different shape: a
-// root file with and without an extension, and paths nested under other roots.
+// root file with and without an extension, a tracked dot-entry of the root,
+// and paths nested under other roots.
 const ROOTED_FILES = [
   'docker-compose.yaml',
   'env',
+  '.gitlab-ci.yml',
   'genie-ai-overlay/chatqna/genieai_chatqna.py',
   'api-gateway-solution/new-config/kong_config.json',
   'configs/keycloak/genie-realm.yaml'
@@ -547,6 +549,14 @@ test('rejects an invalid line pin in a GitLab blob link to a file outside the ba
   assert.equal(r.code, 1);
   assert.match(r.out, /past the end/);
   assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
+});
+
+test('leaves a GitLab blob link to another repository alone', () => {
+  const root = rootedPage(
+    '[deploy](https://gitlab.com/international-telecommunications-union/genie-ai-deploy/-/blob/main/configs/keycloak/removed.yaml#L5)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
 });
 
 test('rejects a repository-rooted pinned path that does not exist', () => {

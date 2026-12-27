@@ -74,15 +74,16 @@ recognized `components/...` paths against the repo root, `src/...` against
 `node_modules`, placeholders, and another component's `src/` or
 `shared/lib/`. The same pin rules apply to a line pin on any other path written
 from the repository root (`docker-compose.yaml:2785`, `env:519`) or named by a
-GitLab blob link. The pin of a blob link is checked against the checkout, so
-the link should name `main`; its ref is read as one segment (`release/x` would
-shift the path, so the pin is checked against the wrong file or not at all),
-and what follows is read as a path of this repository. A pin on a bare name
-that is not an entry of the repository root (`kong_config.json:497`) is not
-checked, nor a pin on a `...` placeholder, a dot-entry of the root or a path
-under `node_modules`. A configuration file that is missing or not a file fails
-the run instead of skipping the configuration check; so does a repository root
-that is missing or not a directory.
+GitLab blob link to this repository. The path that follows the link's ref is
+read as a path of this repository. The pin of a blob link is checked against
+the checkout, so the link should name `main`; its ref is read as one segment
+(`release/x` would shift the path, so the pin is checked against the wrong file
+or not at all). A pin on a bare name that is not an entry of the repository
+root (`kong_config.json:497`) is not checked, nor a pin on a `...` placeholder,
+a `.env*` file of the root or a path under `node_modules`. A configuration file
+that is missing or not a file fails the run instead of skipping the
+configuration check; so does a repository root that is missing or not a
+directory.
 
 `--repo-root <dir>` overrides the repo root (used by the tests).
 

@@ -89,8 +89,9 @@ describe('DsStatusTag consumers', () => {
     // template is flagged too), scans this component's spellings, and refuses
     // no clean tag (#3228: the inert `small` attribute is not an offence).
     const scan = (body) => statusTagOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
-    // every string literal a bound expression can return is read: the whole
-    // value, a ternary arm, a ?? / || / && fallback
+    // the extended-reader reach is pinned on a ternary (both arms listed);
+    // the whole-value and ?? / || / && fallback readings are the owner
+    // suite's, through DsPill's configuration
     expect(scan("<DsStatusTag :variant=\"row.x ? 'good' : 'warn'\" />")).toEqual(['variant="good"', 'variant="warn"']);
     // the kebab-case spelling names the same component
     expect(scan('<ds-status-tag variant="danger" label="x" />')).toEqual(['variant="danger"', 'label attribute']);

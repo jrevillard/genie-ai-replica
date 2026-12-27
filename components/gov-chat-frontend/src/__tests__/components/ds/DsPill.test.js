@@ -303,8 +303,9 @@ describe('DsPill consumers', () => {
       'label attribute',
       'empty element (no slot content)'
     ]);
-    // every spelling Vue resolves to DsPill is scanned (#3221) — this gate's
-    // own list is the configuration the owner suite does not carry
+    // every spelling Vue resolves to DsPill is scanned (#3221). The owner
+    // suite proves the reader mechanic through its own list; this pin
+    // catches a spelling lost from THIS gate's list, which nothing else reads.
     expect(scan('<ds-pill variant="secondary" label="x">y</ds-pill>')).toEqual([
       'variant="secondary"',
       'label attribute'

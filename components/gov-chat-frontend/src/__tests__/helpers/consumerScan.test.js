@@ -1,0 +1,131 @@
+import DsPill from '@/components/ds/Pill.vue';
+
+const { consumerOffences } = require('./consumerScan');
+
+// The shared consumer-contract reader (#3223) has ONE proof suite — this one
+// (#3237, on the cssSource owner-suite precedent #3225). Every DS gate runs
+// this reader over its own component, so a parser regression would weaken
+// every gate at once; the reader mechanics are pinned HERE, once, through
+// the richest real configuration (DsPill, all four of its tag spellings, the
+// empty-content offence on). A gate spec keeps only what is genuinely its
+// own: its tree walk + canary file and its configuration pins — DsStatusTag:
+// the `small` refusal, its tag spellings and the computed-variant reach
+// (#3232); DsPill: the empty-pill offence set (#3221).
+
+describe('consumerOffences', () => {
+  // The reader is exercised through one real gate configuration: DsPill's.
+  // Every folded case carries slot content, so the empty-content offence
+  // (the DsPill gate's own pin) stays out of the reader's verdicts here.
+  const PILL_SPELLINGS = ['DsPill', 'ds-pill', 'dsPill', 'Ds-Pill'];
+  const scan = (body) =>
+    consumerOffences(`<template><div>${body}</div></template>`, DsPill, PILL_SPELLINGS, { emptyContent: true }).flatMap(
+      ([, what]) => what
+    );
+
+  describe('variant readings', () => {
+    test('a static undeclared variant is named as written, in either quote style', () => {
+      expect(scan('<DsPill variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
+      // a single-quoted value is read like a double-quoted one
+      expect(scan("<DsPill variant='warn'>x</DsPill>")).toEqual(['variant="warn"']);
+      // a static value is read as written: quotes are part of it
+      expect(scan('<DsPill variant="\'success\'">x</DsPill>')).toEqual(['variant="\'success\'"']);
+    });
+
+    test('a bound expression that is one literal names the same spelling, whatever its text holds', () => {
+      expect(scan('<DsPill v-bind:variant="\'oops\'">x</DsPill>')).toEqual(['variant="oops"']);
+      expect(scan('<DsPill :variant="`warn`">x</DsPill>')).toEqual(['variant="warn"']);
+      expect(scan('<DsPill :variant="\'in-review\'">x</DsPill>')).toEqual(['variant="in-review"']);
+    });
+
+    test('every string literal the expression can return is read (#3221)', () => {
+      // a ternary arm, a ?? / || / && fallback, a nested ternary — an
+      // undeclared variant computed in the template is as unstyled as a
+      // static one
+      expect(scan("<DsPill :variant=\"serving ? 'succes' : 'warning'\">x</DsPill>")).toEqual(['variant="succes"']);
+      expect(scan("<DsPill :variant=\"row.x ? 'good' : 'warn'\">x</DsPill>")).toEqual([
+        'variant="good"',
+        'variant="warn"'
+      ]);
+      expect(scan('<DsPill :variant="row.kind ?? \'strict\'">x</DsPill>')).toEqual(['variant="strict"']);
+      expect(scan('<DsPill :variant="ready && \'oops\'">x</DsPill>')).toEqual(['variant="oops"']);
+      expect(scan("<DsPill :variant=\"a ? 'success' : b ? 'info' : 'oops'\">x</DsPill>")).toEqual(['variant="oops"']);
+    });
+
+    test('a literal that is not a returned one stays out of the scan', () => {
+      // a literal compared in the condition is not a returned one
+      expect(scan("<DsPill :variant=\"label === 'what?' ? 'success' : 'warning'\">x</DsPill>")).toEqual([]);
+      expect(scan("<DsPill :variant=\"translate('q:') === x ? 'success' : 'warning'\">x</DsPill>")).toEqual([]);
+      // a literal handed to a helper belongs to the helper, not to this tag
+      expect(scan('<DsPill :variant="variantFor(row.kind, x || \'strict\')">x</DsPill>')).toEqual([]);
+    });
+
+    test('an interpolated template is chosen at runtime and is not read', () => {
+      expect(scan('<DsPill :variant="`warn-${kind}`">x</DsPill>')).toEqual([]);
+      // a `${` inside a quoted literal is plain text, and the literal is read
+      expect(scan('<DsPill :variant="\'cost ${n} USD\'">x</DsPill>')).toEqual(['variant="cost ${n} USD"']);
+    });
+
+    test('a variant a script helper computes stays outside the scan (documented limit #3221)', () => {
+      // reading it needs a JS parser, a new declared dependency — the
+      // documented conservative miss
+      expect(scan('<DsPill :variant="confidenceVariant(score)">x</DsPill>')).toEqual([]);
+    });
+
+    test('a valueless variant attribute passes "" — undeclared (#3221)', () => {
+      expect(scan('<DsPill variant>x</DsPill>')).toEqual(['variant=""']);
+    });
+
+    test('an escaped quote inside a bound literal does not end it early', () => {
+      expect(scan("<DsPill :variant=\"cond ? 'success' : 'it\\'s'\">x</DsPill>")).toEqual(['variant="it\\\'s"']);
+    });
+  });
+
+  describe('label attribute', () => {
+    test('the label text rides the default slot, in every attribute shape', () => {
+      expect(scan('<DsPill label="RAGAS">x</DsPill>')).toEqual(['label attribute']);
+      expect(scan("<DsPill :label=\"c.active ? 'a' : 'b'\">x</DsPill>")).toEqual(['label attribute']);
+      expect(scan('<DsPill v-bind:label="\'a\'">x</DsPill>')).toEqual(['label attribute']);
+    });
+  });
+
+  describe('markup boundaries', () => {
+    test("text inside another attribute's value is not this tag's markup (#3221)", () => {
+      expect(scan('<DsPill variant="info" title="see label=foo">x</DsPill>')).toEqual([]);
+      expect(scan('<DsPill :title="\'<DsPill variant=\\\'secondary\\\' />\'" variant="info">x</DsPill>')).toEqual([]);
+    });
+
+    test('an escaped quote inside a single-quoted value does not truncate the tag', () => {
+      expect(scan("<DsPill :title='it\\'s' variant=\"secondary\">x</DsPill>")).toEqual(['variant="secondary"']);
+    });
+
+    test('a multi-line tag is read whole', () => {
+      expect(scan('<DsPill\n  variant="secondary"\n  label="y">x</DsPill>')).toEqual([
+        'variant="secondary"',
+        'label attribute'
+      ]);
+    });
+
+    test('a declared spelling carries no offence', () => {
+      expect(scan('<DsPill variant="success">x</DsPill>')).toEqual([]);
+    });
+
+    test('a tag written inside a script string is not markup', () => {
+      expect(scan('<script>const t = \'<DsPill label="x" />\';</script>')).toEqual([]);
+    });
+
+    test('a commented-out tag is not markup', () => {
+      expect(scan('<!-- <DsPill variant="secondary" label="x" /> -->')).toEqual([]);
+    });
+  });
+
+  describe('tag spellings', () => {
+    test('every spelling Vue resolves to the component is scanned (#3221)', () => {
+      expect(scan('<ds-pill variant="secondary" label="x">y</ds-pill>')).toEqual([
+        'variant="secondary"',
+        'label attribute'
+      ]);
+      expect(scan('<dsPill variant="secondary">y</dsPill>')).toEqual(['variant="secondary"']);
+      expect(scan('<Ds-Pill variant="secondary">y</Ds-Pill>')).toEqual(['variant="secondary"']);
+    });
+  });
+});

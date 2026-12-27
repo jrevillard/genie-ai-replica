@@ -86,7 +86,7 @@ lib/design_system/
 ### Rules
 
 1. **Always use `ThemeManager().tokens`** — Returns `AppTokens` with type-safe color getters. Never use the old `getColors()` map.
-2. **Always use DS components** — If a DS component exists for a pattern (button, card, input, modal, spinner, state display), use it. Do not create ad-hoc implementations.
+2. **Always use DS components** — If a DS component exists for a pattern, use it. Do not create ad-hoc implementations. The tree above is the inventory of what exists.
 3. **Always use DS tokens** — All colors must reference `tokens.accent`, `tokens.fg`, etc. Never hardcode `Color(0x...)`.
 4. **Use `DsSpacing` and `DsRadii`** — Replace magic numbers with the token constants.
 5. **Options API** — All components use stateful/stateless widgets. Follow existing conventions.

@@ -432,8 +432,7 @@ const sourcePathProblems = [];
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
 const SOURCE_PATH =
-  /((?:components\/gov-chat-backend|components\/shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)((?::\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
-const SOURCE_PLACEHOLDER_CHARS = ['…', '{', '}', '<', '>', '*', '?'];
+  /((?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)((?::\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
 const statCache = new Map();
 const lineCountCache = new Map();
 
@@ -442,8 +441,13 @@ function sourceStat(file) {
   return statCache.get(file);
 }
 
-function hasSourcePlaceholder(value) {
-  return SOURCE_PLACEHOLDER_CHARS.some((char) => value.includes(char));
+function isSourcePlaceholder(raw, text, after) {
+  if (raw.includes('…') || raw.includes('...')) return true;
+  const first = text[after] ?? '';
+  if (first === '{') return true;
+  // An angle-bracket placeholder (`<name>-routes.js`), not an HTML closing tag
+  // (`</code>`) or a self-closing tag (`<br/>`).
+  return first === '<' && /^<[A-Za-z_][^<>/]*>/.test(text.slice(after));
 }
 
 function parsePins(spec) {
@@ -474,16 +478,18 @@ function checkSourcePaths(file, lineNo, text) {
   const relFile = rel(file);
   for (const m of text.matchAll(SOURCE_PATH)) {
     const raw = m[1].replace(/[.,;:]+$/, '');
-    // The regex stops at the first placeholder character, so look at the
-    // character right after the match too (`.../ghost/<name>-routes.js`).
-    const following = text[m.index + m[0].length] ?? '';
-    if (hasSourcePlaceholder(raw + following) || raw.includes('node_modules')) continue;
+    if (raw.includes('node_modules')) continue;
+    if (isSourcePlaceholder(raw, text, m.index + m[0].length)) continue;
     // `src/...` inside another component's path (e.g. gov-chat-frontend) is
     // not a backend-relative path.
     const isBackendRelative = raw.startsWith('src/');
     const previous = text.slice(Math.max(0, m.index - 2), m.index);
     if (isBackendRelative && /[A-Za-z0-9_-]\/$/.test(previous)) continue;
-    const full = isBackendRelative ? join(BACKEND_ROOT, raw) : join(REPO_ROOT, raw);
+    const full = isBackendRelative
+      ? join(BACKEND_ROOT, raw)
+      : raw.startsWith('shared/lib/')
+        ? join(REPO_ROOT, 'components', raw)
+        : join(REPO_ROOT, raw);
     const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
     const stat = sourceStat(full);
     if (!stat) {
@@ -491,7 +497,11 @@ function checkSourcePaths(file, lineNo, text) {
       continue;
     }
     const pinSpec = m[2];
-    if (pinSpec === undefined || stat.isDirectory()) continue;
+    if (stat.isDirectory()) {
+      if (pinSpec !== undefined) report(m[0], `line pin ${pinSpec} is attached to a directory (${raw})`);
+      continue;
+    }
+    if (pinSpec === undefined) continue;
     const max = lineCount(full);
     for (const [start, end] of parsePins(pinSpec)) {
       let reason = null;

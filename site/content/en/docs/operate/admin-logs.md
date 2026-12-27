@@ -148,7 +148,7 @@ not via a direct jsonline POST.
 - **Time field** — `_time`. Every log line carries an ISO-8601 timestamp.
 - **Envelope parsing gotcha** — for Node.js services, VL's `_msg` field is
   the raw Winston JSON envelope. `VictoriaLogsAdapter._normalizeRows`
-  (`shared/lib/melt/victorialogs-client.js:237`) projects `_msg` into the
+  (`components/shared/lib/melt/victorialogs-client.js:520`) projects `_msg` into the
   row-level `message` field. The Logs tab reads `message`, not `_msg`, so
   the TYPE column shows the human-readable text — never the literal JSON
   envelope `{"level":"info","message":...}`.

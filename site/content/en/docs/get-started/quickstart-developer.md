@@ -352,9 +352,11 @@ leave your route returning 404 even after a rebuild.
 
 ### B.1 — Create the route file
 
-Routes live in `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`
-and each exports a factory that takes the injected service and returns an
-`express.Router()`:
+Routes live in `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`.
+New route modules export a factory that takes the injected service and returns an
+`express.Router()` (existing exceptions are special-cased in
+`components/gov-chat-backend/src/host/main.js:638-642`: `admin-routes.js` takes
+two services and `auth-routes.js` exports a plain router):
 
 ```js
 // components/gov-chat-backend/src/host/http/routers/dev-routes.js

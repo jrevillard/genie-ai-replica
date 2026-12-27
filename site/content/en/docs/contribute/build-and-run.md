@@ -374,7 +374,7 @@ The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
    module.exports = (fooService) => {
      const router = express.Router();
      router.get('/', async (req, res, next) => {
-       try { res.json(await fooService.list(req.userId)); }
+       try { res.json(await fooService.list(req.user._key)); }
        catch (err) { next(err); }
      });
      return router;
@@ -393,7 +393,7 @@ The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
 
 3. Wire the service in `initializeServices()` (`src/host/main.js:701`): add it
    to the literal `serviceModules` map (`src/host/main.js:794-806`), then
-   instantiate it and add it to the `serviceMap` built from it
+   load it with `importService` and add it to the `serviceMap` built from it
    (`src/host/main.js:833-845`):
    ```javascript
    // in serviceModules
@@ -415,10 +415,10 @@ const { logger, dbService } = require('../../../shared-lib');
 class FooService {
   async list(userId) {
     const aql = require('arangojs').aql;
-    return dbService.query(aql`FOR u IN users FILTER u.userId == ${userId} RETURN u`).then((c) => c.all());
+    return dbService.query(aql`FOR u IN users FILTER u._key == ${userId} RETURN u`).then((c) => c.all());
   }
 }
-module.exports = FooService;
+module.exports = new FooService();
 ```
 
 Raw `arangojs` is reserved for migrations under `scripts/migrations/`.
@@ -899,9 +899,8 @@ sudo lsof -i :3000
 
 ### Backend won't start: `Cannot find module 'winston-transport'`
 
-`shared/lib` is imported by the backend (`components/shared/lib/logger.js`
-uses winston's Console transport and declares `winston-transport`). Install
-it explicitly:
+`components/shared/lib/package.json:14` declares `winston-transport` (its
+logger uses winston's Console transport). Install it explicitly:
 
 ```bash
 npm install --prefix components/shared/lib

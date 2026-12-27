@@ -176,7 +176,7 @@ components/gov-chat-frontend/
 │   └── charts-apex-overrides.css  # ApexCharts customization
 ├── .eslintrc.json                 # ESLint configuration
 ├── package.json                   # Dependencies and scripts
-├── vite.config.js                 # Vite build configuration
+├── vue.config.js                  # Vue CLI build configuration
 ├── Dockerfile                     # Container image
 └── README.md                      # Component documentation
 ```

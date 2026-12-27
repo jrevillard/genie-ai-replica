@@ -154,11 +154,13 @@ embedding uses the `vllm-embedding` pooling instance. The query side
 (`tei` / `tei_reranker`), which stay on the CPU image. On a **split
 venue** — where the GPU node's proxy routes `/rerank` and
 `/v1/embeddings` to the node-side instances — set `rocm_pooling: false`
-in `vars/rocm_gpu_nodes.yml` and unset `EMBEDDING_BACKEND` in
-`env.strixhalo` the same way (see its header): the Ansible deploy then
-assembles its compose command without the `rocm-models` profile, the
-pooling service does not render, and its GTT stays unclaimed (defaults
-to `true`, the single-server topology). Values below were
+in `vars/rocm_gpu_nodes.yml`: the Ansible deploy then assembles its
+compose command without the `rocm-models` profile, the pooling service
+does not render, and its GTT stays unclaimed (defaults to `true`, the
+single-server topology). The app `.env` is rendered by `deploy.yml`,
+which reads neither that file nor `env.strixhalo`; set
+`rocm_pooling: false` in the app host's `group_vars` as well to drop
+its `EMBEDDING_BACKEND=vllm` pin. Values below were
 measured on the reference machine: AMD Ryzen AI MAX+ 395 "Strix Halo",
 Radeon 8060S iGPU, `gfx1151`, 91 GB unified LPDDR5X.
 

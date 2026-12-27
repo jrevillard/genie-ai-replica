@@ -143,12 +143,16 @@ assertions and seeds the tool catalog.
   `rocm_pooling: false` on the app host**, next to the other ROCm flags in
   its `group_vars`. `deploy.yml` renders the app `.env` and does not read
   `vars/rocm_gpu_nodes.yml`, so changing only that file leaves the app
-  pinned: dataprep keeps `EMBEDDING_BACKEND=vllm` and posts the OpenAI
-  shape to the node's `/v1/embeddings`, which then answers through TEI.
-  Unsetting `EMBEDDING_BACKEND` in `env.strixhalo` does not change this on
-  the Ansible path — that file is only the GPU-node compose env, and no
-  GPU-node service reads the variable. On a Compose venue, unset
-  `EMBEDDING_BACKEND` in the venue `.env` as before.
+  pinned: dataprep keeps `EMBEDDING_BACKEND=vllm` and its embed calls reach
+  the node's `/v1/embeddings`, which then answers through TEI. Dataprep also
+  probes `{node}/v1/models` for its embedding window, a route the node's
+  proxy does not serve: with `dataprep_embed_max_input_length` unset the
+  ingest is refused.
+- `env.strixhalo` plays no part in this on the Ansible path: it is the GPU
+  node's compose env file there, and no GPU-node service reads
+  `EMBEDDING_BACKEND`. On a Compose **split** venue, unset
+  `EMBEDDING_BACKEND` in `env.strixhalo` — the file that carries the pin —
+  as its header says. A Compose single-server venue keeps the pin.
 - The RAGAS embedder no longer fails on an Ansible-deployed ROCm venue:
   the generated `.env` now sets `RAGAS_EMBED_API=openai` together with the
   node's `/v1` base URL, so it posts to `/v1/embeddings` instead of a route

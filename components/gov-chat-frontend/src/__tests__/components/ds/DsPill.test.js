@@ -258,7 +258,7 @@ function pillOffences(template) {
 }
 
 describe('DsPill consumers', () => {
-  it('every variant spelling a <DsPill> under src writes in its variant attribute is declared, and no tag carries a label attribute', () => {
+  it('every variant spelling a <DsPill> under src writes in its variant attribute is declared, no tag carries a label attribute, and no pill renders empty', () => {
     const consumers = [];
     const offences = [];
     for (const file of sourceFiles(SRC, ['.vue'], ['__tests__'])) {

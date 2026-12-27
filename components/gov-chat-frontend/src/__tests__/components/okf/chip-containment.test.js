@@ -231,7 +231,7 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
   });
 });
 
-describe('testing lab chip clusters: the pills wrap, and a pill wider than its row caps inside it (#3176)', () => {
+describe('testing lab chip clusters: the pills wrap, and a pill wider than its row caps inside it (#3176, #3219)', () => {
   const style = styleBlock('headtest');
 
   it('the meta cluster wraps (inline-flex kept — it rides a text line)', () => {

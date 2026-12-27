@@ -623,7 +623,7 @@ module.exports = (queryService) => {
         // The resume link (ADR-017 D16): the fresh doc names the paused turn
         // it continues, so analytics stop counting two unlinked documents
         // for one answer. Server-derived (the path's queryId), never the body.
-        { skipFanoutCarrier: true, resumedFrom: queryId }
+        { resumedFrom: queryId }
       );
       try {
         await proxyAgentRun({

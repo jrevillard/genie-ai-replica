@@ -161,6 +161,8 @@ describeRender('ROCm env.j2 render gate', () => {
 
   test('the NVIDIA deployment still points its RAGAS embedder at TEI', () => {
     expect(variable(nvidia, 'RAGAS_EMBED_BASE_URL')).toBe('http://tei:80');
+    // The NVIDIA path keeps the TEI dialect: the shared default, unchanged.
+    expect(variable(nvidia, 'RAGAS_EMBED_API')).toBe('tei');
   });
 
   test('rocm_pooling=false omits the vLLM embedding rows so dataprep falls back to TEI', () => {
@@ -172,6 +174,27 @@ describeRender('ROCm env.j2 render gate', () => {
         endpoint: variable(text, 'EMBEDDING_VLLM_ENDPOINT')
       }).toEqual({ name, backend: null, endpoint: null });
       expect(variable(text, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\//);
+    }
+  });
+
+  test('every ROCm shape pairs the OpenAI RAGAS base URL with the openai dialect', () => {
+    // ragas_engine.build_embeddings: the `tei` dialect posts {base}/embed and
+    // `openai` posts {base}/embeddings. The ROCm base ends in /v1 and the
+    // gpu-proxy answers 404 on /v1/embed, so a ROCm render that left the
+    // shared `tei` default in place would 404 every RAGAS embed call. The
+    // dialect is right in both pooling states: /v1/embeddings fronts vLLM
+    // when pooling is on and TEI's OpenAI-compatible route when it is off.
+    for (const [name, text] of [
+      ['rocm-local', local],
+      ['rocm-remote', remote],
+      ['rocm-local-pooling-off', renderCase('rocm-local', 'env', ['rocm_pooling=false'])],
+      ['rocm-remote-pooling-off', renderCase('rocm-remote', 'env', ['rocm_pooling=false'])]
+    ]) {
+      expect({ name, api: variable(text, 'RAGAS_EMBED_API'), base: variable(text, 'RAGAS_EMBED_BASE_URL') }).toEqual({
+        name,
+        api: 'openai',
+        base: expect.stringMatching(/^https:\/\/.*\/v1$/)
+      });
     }
   });
 

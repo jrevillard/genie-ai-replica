@@ -763,7 +763,7 @@ ansible-playbook -i inventory/my-gpu.ini deploy-gpu.yml --vault-id my-gpu@prompt
 | `/llm/` | vLLM (LLM inference) | OpenAI-compatible chat completions |
 | `/translation/` | vLLM (Translation) | Translation model inference |
 | `/embed/` | TEI (Embedding) | Text embedding for vector search — the TEI request shape (`{inputs, truncate}`) |
-| `/v1/embeddings/` | TEI (Embedding) | The same embedder in the OpenAI request shape (`{model, input}`) — what the GPU pooling instance serves. The upstream is selectable per deployment: `tei-embedding:80` on NVIDIA, `vllm-embedding:8000` on ROCm (`gpu_embedding_upstream`) |
+| `/v1/embeddings/` | TEI (Embedding) | The same embedder in the OpenAI request shape (`{model, input}`) — what the GPU pooling instance serves. The upstream is selectable per deployment: `tei-embedding:80` on NVIDIA, `vllm-embedding:8000` on ROCm while `rocm_pooling` is true (`gpu_embedding_upstream`), and `tei-embedding:80` again when `rocm_pooling: false` |
 | `/rerank/` | TEI (Reranking) | Result reranking |
 | `/docling/` | docling-serve | Document extraction |
 
@@ -885,15 +885,23 @@ sections in `templates/env.j2`):
 
 | Flag | Where | Renders | Notes |
 |------|-------|---------|-------|
-| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml` | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `MODEL_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, and the embedding trio (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT` + `RAGAS_EMBED_BASE_URL` when `rocm_pooling` is true; the vLLM pair is omitted when false). Also **suppresses Section 20** (`model_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
-| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`, and `rocm_pooling` when disabling pooling) | **Section 18** — remote endpoint overrides plus the same embedding trio conditional (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
-The embedding trio moves dataprep's corpus embedding onto the node's GPU
+| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml` | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `MODEL_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, and the embedding rows: the vLLM pair (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT`) when `rocm_pooling` is true, plus `RAGAS_EMBED_BASE_URL` + `RAGAS_EMBED_API=openai` in both states. Also **suppresses Section 20** (`model_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
+| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`, and `rocm_pooling` when disabling pooling) | **Section 18** — remote endpoint overrides plus the same embedding rows (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
+The vLLM pair moves dataprep's corpus embedding onto the node's GPU
 pool (`EMBEDDING_VLLM_ENDPOINT`); retrieval-service's query embedding and
 reranking stay on the node's TEI endpoints (`EMBEDDING_SERVICE_URL` /
 `RERANKER_SERVICE_URL`, TEI shape). Unset = the NVIDIA path,
 byte-identical: the node keeps the CPU TEI and dataprep keeps the TEI
-embedding endpoint. With `rocm_pooling: false`, the embedding rows are
-omitted and dataprep also stays on the TEI `/embed/` route.
+embedding endpoint. With `rocm_pooling: false`, the vLLM pair is omitted
+and dataprep also stays on the TEI `/embed/` route.
+
+The RAGAS embedder follows the node's proxy: both sections render
+`RAGAS_EMBED_BASE_URL=<node>/v1` **with** `RAGAS_EMBED_API=openai`. The
+pair must move together — the shared default (`tei`) posts `{base}/embed`,
+and the proxy answers 404 on `/v1/embed`. The OpenAI dialect is right in
+both pooling states, because `/v1/embeddings` fronts the vLLM pooling
+instance while `rocm_pooling` is true and TEI's own OpenAI-compatible
+route when it is false.
 
 Section 19 (`node_tls_reject_unauthorized`) and Section 21
 (`keycloak_ssl_skip_verify`) behave as documented in the self-signed

@@ -2240,7 +2240,7 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #
 # MODEL_SSL_SKIP_VERIFY=0
 #   Set to 1 to disable SSL certificate verification in the model-calling
-#   services (agent-service, retrieval-service, dataprep, backend). Required
+#   services (agent-service, retrieval-service, dataprep). Required
 #   when the remote GPU node uses a self-signed certificate. Baked into Docker
 #   images via genie_ssl_patch.py — no volume mounts needed. Default: 0 (verify
 #   certs). When using Let's Encrypt or a recognized CA, leave at 0 (default).

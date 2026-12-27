@@ -5,7 +5,7 @@ weight: 1
 mode: reference
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-09-18
+last_reviewed: 2026-12-27
 ---
 
 > **For frontend developers.** The single source of truth for which `.vue` files exist, where they live, and which one to reach for when you need a pattern. Counts are verified against the current source tree.

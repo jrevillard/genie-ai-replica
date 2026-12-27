@@ -32,7 +32,7 @@
 <script>
 import DsButton from './Button.vue';
 
-const SIZES = ['sm', 'md', 'lg', 'xl', 'auto'];
+export const SIZES = ['sm', 'md', 'lg', 'xl', 'auto'];
 
 export default {
   name: 'DsModal',

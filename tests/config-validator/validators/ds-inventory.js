@@ -1,7 +1,6 @@
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
+const { trackedFiles } = require('./tracked-files');
 
 /**
  * The readers behind the frontend-ds-inventory gate (#3231).
@@ -17,23 +16,18 @@ const path = require('path');
  * and the gate spec keeps only the comparisons.
  */
 
-/** Every `.vue` file under `root`, recursively, with directories named
- * `skipDirs` never descended into — the same set the inventory doc's own
- * command counts (`find … -name '*.vue'` with `__tests__` paths excluded).
- * Returned sorted, relative to `root`. */
-function vueFiles(root, skipDirs = ['__tests__']) {
-  const out = [];
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.isDirectory()) {
-        if (!skipDirs.includes(entry.name)) walk(path.join(dir, entry.name));
-      } else if (entry.name.endsWith('.vue')) {
-        out.push(path.relative(root, path.join(dir, entry.name)));
-      }
-    }
-  };
-  walk(root);
-  return out;
+/** Every tracked `.vue` file under the repository-relative `directory`,
+ * with `__tests__` segments excluded — the set the inventory doc's own
+ * command counts (`find … -name '*.vue'` with `__tests__` paths excluded),
+ * restricted to what the pipeline checks out: an untracked scratch file
+ * is not a pipeline input, so it must not gate the counts here either
+ * (the enumeration rides `trackedFiles`, the package standard). Returned
+ * relative to `directory`. */
+function vueFiles(directory) {
+  return trackedFiles(directory)
+    .filter((file) => file.endsWith('.vue'))
+    .filter((file) => !file.split('/').includes('__tests__'))
+    .map((file) => file.slice(directory.length + 1));
 }
 
 /** A claim that must exist: the match, or a thrown error naming the

@@ -7,7 +7,7 @@
     "start": "node src/host/main.js",
     "dev": "nodemon src/host/main.js",
     "test": "jest && node --test scripts/verifier-real-crypto.node-test.js",
-    "test:contract": "jest --testPathPattern='__tests__/routes/'",
+    "test:contract": "jest --testPathPatterns='__tests__/routes/'",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.js\"",

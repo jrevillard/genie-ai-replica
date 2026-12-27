@@ -689,7 +689,7 @@ open https://localhost:8529
 ```bash
 cd components/gov-chat-backend
 npm test                  # All Jest tests (~30 files, flat under __tests__/)
-npm run test:contract     # Filters to --testPathPattern='__tests__/routes/' (route-handler tests)
+npm run test:contract     # Filters to --testPathPatterns='__tests__/routes/' (route-handler tests)
 npm run test:coverage
 ```
 

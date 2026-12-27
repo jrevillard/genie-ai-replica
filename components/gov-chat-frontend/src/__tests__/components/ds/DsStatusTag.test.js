@@ -42,14 +42,17 @@ describe('DsStatusTag (AC10)', () => {
 
 // ---------------------------------------------------------------------------
 // The consumers' contract. DsStatusTag declares ONE prop (`variant`) and
-// renders its text from the default slot. Anything else a consumer writes on
-// the tag is not read by the component: it falls through to the root as a
-// plain HTML attribute (a `label="outside carrier"` renders an EMPTY tag),
-// and a variant the component does not define has no stylesheet rule behind
-// it (an unstyled tag — #3223: 'good', 'warn', 'danger', 'neutral'). Neither
-// is visible to a mount: the validator only warns, and a stub standing in for
-// DsStatusTag decides on its own what `label` means. So the contract is read
-// from the consumers' templates.
+// renders its text from the default slot. This gate reads what the component
+// cannot honor when a consumer writes it anyway: a variant the component
+// does not define has no stylesheet rule behind it (an unstyled tag —
+// #3223: 'good', 'warn', 'danger', 'neutral'), and a `label` attribute
+// carries the tag's TEXT, which the component never reads — the text stays
+// out of the slot and the tag renders EMPTY. (A `small` attribute is also
+// undeclared and unread, but it hides no text and carries no surface: it is
+// inert fallthrough, so the gate leaves it to the extracted `small` finding,
+// not to a refusal.) Neither offence is visible to a mount: the validator
+// only warns, and a stub standing in for DsStatusTag decides on its own
+// what `label` means. So the contract is read from the consumers' templates.
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');

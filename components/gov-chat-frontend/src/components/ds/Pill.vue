@@ -49,8 +49,9 @@ export default {
      *  is not actually clipped gets no title, so an ancestor's tooltip is
      *  not shadowed. The probe compares two integers, so a sub-pixel
      *  overflow is not seen. A title the caller put on the pill root is
-     *  ADDED to the label text, never replaced: it may explain something
-     *  other than the label, and neither the hidden tail nor the
+     *  ADDED to the label text, never replaced (unless one already contains
+     *  the other, when the label text alone is shown): it may explain
+     *  something other than the label, and neither the hidden tail nor the
      *  explanation may be lost. A slotted element's own title stays on that
      *  element. */
     syncLabelTitle() {

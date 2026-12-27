@@ -569,6 +569,22 @@ test('reads a blob link to this project written without its host', () => {
   assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
 });
 
+test('leaves a port or a version written after the name of a root directory alone', () => {
+  const root = rootedPage('Serve `site:1313`, `deploy:8080`, `charts:0.2.149`.\n');
+  for (const path of ['site/README.md', 'deploy/README.md', 'charts/genieai-umbrella/values.yaml']) {
+    write(root, path, 'line\n'.repeat(10));
+  }
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('rejects a line pin attached to a directory under a repository root', () => {
+  const root = rootedPage('`configs/keycloak:11`\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /attached to a directory/);
+});
+
 test('rejects a repository-rooted pinned path that does not exist', () => {
   const root = rootedPage('Removed: `genie-ai-overlay/chatqna/removed.py:11`.\n');
   const r = run(root, { repoRoot: root });

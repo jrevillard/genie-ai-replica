@@ -352,6 +352,15 @@ describe('POST /api/queries — the agentic success contract', () => {
         })
       })
     );
+    // An agentic answer names no routed graphs (its citation envelope
+    // carries no graph_name by contract): the session's sticky set is left
+    // untouched — no update of the turn carries an `okfRoutedGraphs` key, so
+    // the turn neither writes nor resets it. (The only update observed here
+    // is the tail; the run-start attribution write rides the `db.query` AQL
+    // merge, which touches the metadata block only.)
+    for (const update of collections.update.mock.calls) {
+      expect(update[1]).not.toHaveProperty('okfRoutedGraphs');
+    }
     expect(analytics.recordQuery).toHaveBeenCalledTimes(1);
   });
 

@@ -860,7 +860,10 @@ describe('QueryService', () => {
 
   describe('finalizeStreamQuery', () => {
     it('should update query with response and mark as answered', async () => {
-      await queryService.finalizeStreamQuery('q1', 'Response text', 500, { confidence_score: 0.9 });
+      await queryService.finalizeStreamQuery('q1', 'Response text', 500, {
+        confidence_score: 0.9,
+        source_documents: [{ document_id: 'doc_a', url: '', graph_name: 'OKF_some_graph' }]
+      });
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
         expect.objectContaining({
@@ -870,6 +873,9 @@ describe('QueryService', () => {
         }),
         { returnNew: true }
       );
+      // A citation naming a graph derives NO session sticky set: the finalize
+      // writes no `okfRoutedGraphs`, so the turn neither writes nor resets it.
+      expect(mockQueriesCollection.update.mock.calls[0][1]).not.toHaveProperty('okfRoutedGraphs');
     });
 
     it('should record analytics when analyticsService is set', async () => {

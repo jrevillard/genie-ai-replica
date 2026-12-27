@@ -31,7 +31,7 @@ the response stream.
 
 The model the vLLM container serves defaults to
 **`ibm-granite/granite-4.1-8b`**
-(`--served-model-name ${VLLM_LLM_MODEL_ID:-…}`, `docker-compose.yaml:2782`; the default is set at `:2772` and `:2796`). It is the
+(`--served-model-name "$$model"`, `docker-compose.yaml:2782`; the default is set at `:2772` and `:2796`). It is the
 **recommended and validated** model because it supports the OpenAI-compatible guided JSON
 (`response_format={"type":"json_object"}`) that dataprep needs for
 labelling — without guided JSON, labels fall back to per-chunk markdown

@@ -108,13 +108,18 @@ function variantSpellings(attrs) {
 
 /** True when the element's markup carries neither text nor a <template>
  *  child past its open tag, so it renders empty (#3221 — the second blind
- *  spot). Both checks read the BODY only (past the open tag): an attribute
- *  value holding the text `<template>` must not pass for content.
- *  Interpolated text (`{{ x }}`) is text; a suffix-only element carries a
- *  <template> child and is not empty. */
+ *  spot). All checks read the BODY only (past the open tag), and HTML
+ *  comments are stripped first: a commented-out slot or a comment's own
+ *  text is no more content than an attribute value holding the text
+ *  `<template>`. Interpolated text (`{{ x }}`) is text; a suffix-only
+ *  element carries a (live, uncommented) <template> child and is not
+ *  empty. */
 function isEmptyElement(openTag, html) {
   const name = /^<([\w.-]+)/.exec(openTag)[1];
-  const body = html.slice(openTag.length).replace(new RegExp(`</${name}\\s*>\\s*$`), '');
+  const body = html
+    .slice(openTag.length)
+    .replace(new RegExp(`</${name}\\s*>\\s*$`), '')
+    .replace(/<!--[\s\S]*?-->/g, '');
   if (/<template[\s>]/.test(body)) return false;
   return !/\S/.test(body);
 }
@@ -123,7 +128,7 @@ function isEmptyElement(openTag, html) {
  *  spelling its validator refuses, a `label` attribute (the text the
  *  component will never read), and — when `options.emptyContent` is set —
  *  an element that carries no content at all. */
-function tagOffences(component, tag, html, options) {
+function tagOffences(component, tag, html, options = {}) {
   const attrs = attributesOf(tag);
   const offences = variantSpellings(attrs)
     .filter((spelling) => !component.props.variant.validator(spelling))

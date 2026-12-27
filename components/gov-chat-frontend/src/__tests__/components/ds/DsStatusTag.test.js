@@ -65,7 +65,7 @@ const SRC = path.join(__dirname, '..', '..', '..');
  *  component cannot honor: [open tag, offences]. The reading machinery is
  *  the shared consumerScan helper. */
 function statusTagOffences(template) {
-  return consumerOffences(template, DsStatusTag, ['DsStatusTag', 'ds-status-tag']);
+  return consumerOffences(template, DsStatusTag, ['DsStatusTag', 'ds-status-tag', 'dsStatusTag', 'Ds-Status-Tag']);
 }
 
 describe('DsStatusTag consumers', () => {
@@ -114,6 +114,9 @@ describe('DsStatusTag consumers', () => {
     ]);
     // the kebab-case spelling names the same component
     expect(scan('<ds-status-tag variant="danger" label="x" />')).toEqual(['variant="danger"', 'label attribute']);
+    // the two further spellings Vue resolves the same way are scanned too
+    expect(scan('<dsStatusTag variant="danger" label="x" />')).toEqual(['variant="danger"', 'label attribute']);
+    expect(scan('<Ds-Status-Tag variant="danger" />')).toEqual(['variant="danger"']);
     // a declared spelling carries no offence
     expect(scan('<DsStatusTag variant="error" />')).toEqual([]);
     // an undeclared-but-inert attribute is not an offence (the `small` note

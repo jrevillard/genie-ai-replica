@@ -316,6 +316,12 @@ describe('DsPill consumers', () => {
     expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
     // an attribute value holding the text <template> is not content
     expect(scan('<DsPill title="<template>" />')).toEqual(['empty element (no slot content)']);
+    // a comment's own text is not content — a comment-only pill renders empty
+    expect(scan('<DsPill variant="info"><!-- todo --></DsPill>')).toEqual(['empty element (no slot content)']);
+    // a commented-out <template> child is not content either
+    expect(scan('<DsPill variant="info"><!-- <template #suffix>x</template> --></DsPill>')).toEqual([
+      'empty element (no slot content)'
+    ]);
     // an escaped quote inside a single-quoted value does not truncate the tag
     expect(scan("<DsPill :title='it\\'s' variant=\"secondary\">x</DsPill>")).toEqual(['variant="secondary"']);
     // interpolated text and a <template> child (suffix-only) are content

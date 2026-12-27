@@ -517,7 +517,10 @@ function scanElements(template, matches) {
     for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
-        // an escaped quote character (`'don\'t'`) is value text, not the close
+        // a backslash inside a quoted value escapes the NEXT character
+        // (JS-string convention): `'don\'t'` is value text, not the close.
+        // A value ending in a lone backslash would swallow its own close —
+        // no Vue template carries that shape.
         if (c === '\\') j += 1;
         else if (c === quote) quote = null;
       } else if (c === '"' || c === "'") {

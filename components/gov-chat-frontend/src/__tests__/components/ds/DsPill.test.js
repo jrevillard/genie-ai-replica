@@ -300,9 +300,11 @@ function attributesOf(tag) {
  *  exactly one literal contributes its content — quoted content may carry
  *  escapes (`'it\'s'` is read). A template literal carrying `${` is
  *  interpolated at runtime and is not read; a `${` inside a single- or
- *  double-quoted literal is plain text and the literal is read. Two
+ *  double-quoted literal is plain text and the literal is read. Three
  *  conservative misses are documented, not fixed: a literal inside brackets
- *  (`(x ?? 'bad')`) belongs to a bracket-depth segment and is not read, and
+ *  (`(x ?? 'bad')`) belongs to a bracket-depth segment and is not read, a
+ *  literal with a line-continuation (`'a\<newline>b'`) — the escape match
+ *  does not cross lines — is not read, and
  *  a variant a script helper computes (`confidenceVariant(score)`) is chosen
  *  outside the template and stays outside the scan — that one is #3221's
  *  option 1: reading it needs a JavaScript parser, a new declared
@@ -456,6 +458,8 @@ describe('DsPill consumers', () => {
     expect(scan('<DsPill />')).toEqual(['empty pill (no slot content)']);
     // an attribute value holding the text <template> is not content
     expect(scan('<DsPill title="<template>" />')).toEqual(['empty pill (no slot content)']);
+    // an escaped quote inside a single-quoted value does not truncate the tag
+    expect(scan("<DsPill :title='it\\'s' variant=\"secondary\">x</DsPill>")).toEqual(['variant="secondary"']);
     // interpolated text and a <template> child (suffix-only) are content
     expect(scan('<DsPill variant="info">{{ label }}</DsPill>')).toEqual([]);
     expect(scan('<DsPill variant="info"><template #suffix>x</template></DsPill>')).toEqual([]);

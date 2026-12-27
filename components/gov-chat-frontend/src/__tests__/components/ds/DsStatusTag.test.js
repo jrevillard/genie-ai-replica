@@ -69,7 +69,7 @@ function statusTagOffences(template) {
 }
 
 describe('DsStatusTag consumers', () => {
-  it('every static variant a <DsStatusTag> under src writes in its variant attribute is declared, and no tag carries a label attribute', () => {
+  it('every variant spelling a <DsStatusTag> under src writes in its variant attribute is declared, and no tag carries a label attribute', () => {
     const consumers = [];
     const offences = [];
     for (const file of sourceFiles(SRC, ['.vue'], ['__tests__'])) {
@@ -86,7 +86,7 @@ describe('DsStatusTag consumers', () => {
     expect(offences).toEqual([]);
   });
 
-  it('the consumer scan names an undeclared static variant and a label attribute, nothing else', () => {
+  it('the consumer scan names an undeclared variant and a label attribute, nothing else', () => {
     // The scan over the tree is green once the tree is clean, so the reading
     // itself is proven on sources written to carry (or not carry) each case.
     const scan = (body) => statusTagOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);

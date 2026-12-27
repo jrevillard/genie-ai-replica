@@ -73,10 +73,8 @@
           </span>
         </template>
         <div class="qi-detail__abstention">
-          <DsPill variant="warning" data-testid="qi-abstention-marker" class="ds-pill-contain">
-            <span class="ds-pill-truncate">
-              {{ translate('admin.queryInspector.abstained', 'Abstained') }}
-            </span>
+          <DsPill variant="warning" data-testid="qi-abstention-marker">
+            {{ translate('admin.queryInspector.abstained', 'Abstained') }}
           </DsPill>
           <span data-testid="qi-abstention-reason">{{ abstentionReasonText }}</span>
         </div>
@@ -114,11 +112,8 @@
               <span class="qi-detail__doc-name" :title="doc.document_name || doc.document_id">{{
                 doc.document_name || doc.document_id
               }}</span>
-              <DsPill :variant="confidenceVariant(doc.score)" class="ds-pill-contain">
-                <span
-                  class="ds-pill-truncate"
-                  :title="`${translate('admin.queryInspector.score', 'Score')}: ${formatConfidence(doc.score)}`"
-                >
+              <DsPill :variant="confidenceVariant(doc.score)">
+                <span :title="`${translate('admin.queryInspector.score', 'Score')}: ${formatConfidence(doc.score)}`">
                   {{ translate('admin.queryInspector.score', 'Score') }}: {{ formatConfidence(doc.score) }}
                 </span>
               </DsPill>

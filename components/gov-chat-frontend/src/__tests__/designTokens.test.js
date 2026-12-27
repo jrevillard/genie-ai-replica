@@ -22,6 +22,9 @@
 const fs = require('fs');
 const path = require('path');
 
+const { styleBlocks, withoutScriptsAndComments, stripComments } = require('./helpers/cssSource');
+const { sourceFiles } = require('./helpers/sourceFiles');
+
 const SRC = path.resolve(__dirname, '..');
 // The global token definitions moved to the runtime-config location (main's
 // theme rework, 2026-10): public/config/theme-variables.css is the file the
@@ -39,28 +42,13 @@ function definedTokens() {
   return names;
 }
 
-/** Every .vue file under components/. */
-function vueFiles(dir, out = []) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) vueFiles(full, out);
-    else if (entry.name.endsWith('.vue')) out.push(full);
-  }
-  return out;
-}
-
 // One walk and one read per component: several scans below share them.
 const COMPONENT_ROOT = path.resolve(SRC, 'components');
-const COMPONENT_FILES = vueFiles(COMPONENT_ROOT);
+const COMPONENT_FILES = sourceFiles(COMPONENT_ROOT);
 const SOURCES = new Map();
 function sourceOf(file) {
   if (!SOURCES.has(file)) SOURCES.set(file, fs.readFileSync(file, 'utf8'));
   return SOURCES.get(file);
-}
-
-/** The <style> blocks of one component source. */
-function styleBlocks(src) {
-  return Array.from(src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]);
 }
 
 // --- DS conformance (#2977) ------------------------------------------------
@@ -115,53 +103,18 @@ function withoutVar(value) {
   return out;
 }
 
-/** One source with every <script> block removed, block by block. */
-function stripScripts(src) {
-  const CLOSE = '</script>';
-  let out = '';
-  let i = 0;
-  while (i < src.length) {
-    const open = src.indexOf('<script', i);
-    if (open === -1) {
-      out += src.slice(i);
-      break;
-    }
-    out += src.slice(i, open);
-    // A one-line block closes on its opener's own line; anything else closes
-    // at the first line-anchored </script>, so a `</script>` inside a JS
-    // string does not end the block early. No anchored close: keep the text
-    // (a false positive beats a swallowed template).
-    const lineEnd = src.indexOf('\n', open);
-    const sameLine = src.indexOf(CLOSE, open);
-    let close = -1;
-    if (sameLine !== -1 && (lineEnd === -1 || sameLine < lineEnd)) {
-      close = sameLine + CLOSE.length;
-    } else {
-      const anchored = /^[ \t]*<\/script>/m.exec(src.slice(open));
-      if (anchored) close = open + anchored.index + anchored[0].length;
-    }
-    if (close === -1) {
-      out += src.slice(open);
-      break;
-    }
-    i = close;
-  }
-  return out;
-}
-
 /** Violation keys (with duplicates) for one component source. */
 function scanComponent(rel, src) {
   const found = [];
   // Comments and script strings are not markup (nor styles): a template
   // comment, a raw-HTML print view or a CSS snippet built in script must not
   // count as a bypass.
-  const noScript = stripScripts(src);
+  const markup = withoutScriptsAndComments(src);
   if (!rel.startsWith(DS_DIR + path.sep)) {
-    const template = noScript.replace(/<!--[\s\S]*?-->/g, '');
-    found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
+    found.push(...Array.from(markup.matchAll(/<button\b/g), () => `${rel} :: native-button`));
   }
-  for (const block of styleBlocks(noScript)) {
-    const css = block.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const block of styleBlocks(markup, { stripped: true })) {
+    const css = stripComments(block);
     for (const m of css.matchAll(SPACING_DECL)) {
       const value = m[2].trim();
       // A token reference is conformant even when it carries a px fallback;

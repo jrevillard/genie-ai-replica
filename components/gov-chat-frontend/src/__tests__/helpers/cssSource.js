@@ -1,0 +1,604 @@
+'use strict';
+
+/**
+ * Shared source-text CSS reader for the style gates (#3195).
+ *
+ * jsdom has no layout engine (no box, no overflow), so the chip-containment
+ * and dashboard-card-wrap gates read the components' style blocks directly.
+ * Three specs used to carry their own copy of this reader — the two gate
+ * specs had already drifted (#3162 matched anchored declarations while #3176
+ * used substring needles) — so the mechanism lives here once and every spec
+ * imports it.
+ */
+
+/** One source with every <script> block removed, block by block. A
+ *  one-line block closes on its opener's own line; anything else closes at
+ *  the first line-anchored </script>, so a `</script>` inside a JS string
+ *  does not end the block early. No anchored close: keep the text (a false
+ *  positive beats a swallowed template). */
+function stripScripts(src) {
+  const CLOSE = '</script>';
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const open = src.indexOf('<script', i);
+    if (open === -1) {
+      out += src.slice(i);
+      break;
+    }
+    out += src.slice(i, open);
+    const lineEnd = src.indexOf('\n', open);
+    const sameLine = src.indexOf(CLOSE, open);
+    let close = -1;
+    if (sameLine !== -1 && (lineEnd === -1 || sameLine < lineEnd)) {
+      close = sameLine + CLOSE.length;
+    } else {
+      const anchored = /^[ \t]*<\/script>/m.exec(src.slice(open));
+      if (anchored) close = open + anchored.index + anchored[0].length;
+    }
+    if (close === -1) {
+      out += src.slice(open);
+      break;
+    }
+    i = close;
+  }
+  return out;
+}
+
+/** Drop <script> blocks (and HTML comments) so a template literal in a
+ *  component's script can never masquerade as a <style> block or a
+ *  <template> element (FileDetailsDialog embeds a `<style>` string). */
+function withoutScriptsAndComments(source) {
+  return stripScripts(source).replace(/<!--[\s\S]*?-->/g, '');
+}
+
+/** Every top-level <style> block of one component source, in document order.
+ *  Pass `{ stripped: true }` when the caller already ran
+ *  withoutScriptsAndComments() on the source. */
+function styleBlocks(source, options = {}) {
+  const markup = options.stripped ? source : withoutScriptsAndComments(source);
+  return Array.from(markup.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi), (m) => m[1]);
+}
+
+/** True when `css` carries an unquoted `url(` token at `i` (start of the
+ *  identifier, not the tail of a longer one). */
+function isUrlOpen(css, i) {
+  if (i > 0 && /[A-Za-z0-9_-]/.test(css[i - 1])) return false;
+  return css.slice(i, i + 4).toLowerCase() === 'url(';
+}
+
+/** Index just past the closing paren of the `url(` token opening at `start`,
+ *  honouring quotes and escapes inside it. */
+function urlEnd(css, start) {
+  let quote = null;
+  for (let i = start + 4; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '\\') i += 1;
+    else if (c === ')') return i + 1;
+  }
+  return css.length;
+}
+
+/** Remove CSS comments without touching comment-like text inside quotes or
+ *  url() tokens (an unquoted url may carry braces, quotes and comment-like
+ *  characters that are part of the URL, not CSS structure). */
+function stripComments(css) {
+  if (css.indexOf('/*') === -1) return css;
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      out += c;
+      if (c === '\\' && i + 1 < css.length) {
+        out += css[i + 1];
+        i += 1;
+      } else if (c === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (isUrlOpen(css, i)) {
+      const end = urlEnd(css, i);
+      out += css.slice(i, end);
+      i = end - 1;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      out += c;
+    } else if (c === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      if (end === -1) break;
+      const prev = out[out.length - 1] || '';
+      const next = css[end + 2] || '';
+      if (prev && next && !/\s/.test(prev) && !/\s/.test(next)) out += ' ';
+      i = end + 1;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+/**
+ * The component's style text as one normalized CSS string: comments stripped
+ * (a comment may hold a brace, which would cut a rule's body short) and every
+ * style block joined. Quoted strings are preserved verbatim.
+ */
+function styleBlock(source) {
+  return stripComments(styleBlocks(source).join('\n'));
+}
+
+/**
+ * The top-level <template> element of a component source (its markup only —
+ * script blocks and HTML comments are dropped first, so a string in the
+ * script cannot satisfy a template gate).
+ */
+function templateOf(source) {
+  const markup = withoutScriptsAndComments(source);
+  const open = markup.indexOf('<template');
+  const close = markup.lastIndexOf('</template>');
+  if (open !== -1 && close > open) return markup.slice(open, close + '</template>'.length);
+  const start = markup.indexOf('<style');
+  return start === -1 ? markup : markup.slice(0, start);
+}
+
+/** The selector text immediately before a rule's opening brace; leading
+ *  at-statements (`@import ...;`) are not part of it. */
+function selectorBefore(text) {
+  const semi = text.lastIndexOf(';');
+  return (semi === -1 ? text : text.slice(semi + 1)).trim();
+}
+
+/**
+ * Every style rule in the style text, at any depth (a rule nested in a media
+ * query is a rule too). At-rule frames (`@media`, `@supports`, ...) are
+ * containers only and are not returned. Braces inside quoted strings or
+ * url() tokens do not open or close a rule. Each rule carries its `depth`
+ * (0 = top-level), so `rule()` can prefer the base rule over a responsive
+ * override.
+ */
+function allRules(style) {
+  const css = stripComments(style);
+  const out = [];
+  const stack = [];
+  let selStart = 0;
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (isUrlOpen(css, i)) {
+      i = urlEnd(css, i) - 1;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '{') {
+      stack.push({
+        selector: selectorBefore(css.slice(selStart, i)),
+        bodyStart: i + 1,
+        depth: stack.length
+      });
+      selStart = i + 1;
+    } else if (c === '}') {
+      const frame = stack.pop();
+      if (frame && !frame.selector.startsWith('@')) {
+        out.push({
+          selector: frame.selector,
+          selectors: splitSelectors(frame.selector),
+          body: css.slice(frame.bodyStart, i),
+          depth: frame.depth
+        });
+      }
+      selStart = i + 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Split a selector list on top-level commas: a comma inside `:is()`, `:not()`
+ * or `:has()` belongs to that pseudo-class, not to the list.
+ */
+function splitSelectors(selectorList) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < selectorList.length; i++) {
+    const c = selectorList[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === ',' && depth === 0) {
+      parts.push(selectorList.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(selectorList.slice(start));
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+
+/** The raw subject compound of one selector: its last compound selector
+ *  (prefixes and combinators dropped). */
+function subjectText(selector) {
+  let depth = 0;
+  let brackets = 0;
+  let quote = null;
+  let start = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const c = selector[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === '[') brackets += 1;
+    else if (c === ']' && brackets > 0) brackets -= 1;
+    else if (
+      depth === 0 &&
+      brackets === 0 &&
+      (c === ' ' || c === '\t' || c === '\n' || c === '>' || c === '+' || c === '~')
+    ) {
+      start = i + 1;
+    }
+  }
+  return selector.slice(start).trim();
+}
+
+/** True when the selector's subject compound carries a `::pseudo-element`.
+ *  A colon inside parentheses, square brackets or quotes is not one. */
+function hasPseudoElement(compound) {
+  let depth = 0;
+  let bracket = 0;
+  let quote = null;
+  for (let i = 0; i < compound.length; i++) {
+    const c = compound[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === '[') bracket += 1;
+    else if (c === ']' && bracket > 0) bracket -= 1;
+    else if (c === ':' && depth === 0 && bracket === 0 && compound[i + 1] === ':') return true;
+  }
+  return false;
+}
+
+/** Strip pseudo-classes (and their arguments) from a subject compound.
+ *  A colon inside parentheses, square brackets or quotes is left alone. */
+function stripPseudoClasses(compound) {
+  let out = '';
+  let depth = 0;
+  let bracket = 0;
+  let quote = null;
+  for (let i = 0; i < compound.length; i++) {
+    const c = compound[i];
+    if (quote) {
+      out += c;
+      if (c === '\\') {
+        out += compound[i + 1] || '';
+        i += 1;
+      } else if (c === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      out += c;
+      continue;
+    }
+    if (c === '(') depth += 1;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (c === '[') bracket += 1;
+    else if (c === ']') bracket = Math.max(0, bracket - 1);
+    else if (c === ':' && depth === 0 && bracket === 0) {
+      let j = i + 1;
+      while (j < compound.length && /[\w-]/.test(compound[j])) j += 1;
+      if (compound[j] === '(') {
+        let d = 1;
+        let q = null;
+        j += 1;
+        while (j < compound.length && d > 0) {
+          const ch = compound[j];
+          if (q) {
+            if (ch === '\\') j += 1;
+            else if (ch === q) q = null;
+          } else if (ch === '"' || ch === "'") q = ch;
+          else if (ch === '(') d += 1;
+          else if (ch === ')') d -= 1;
+          j += 1;
+        }
+      }
+      i = j - 1;
+      continue;
+    }
+    out += c;
+  }
+  return out.trim();
+}
+
+/**
+ * A selector's identity: its subject compound with its first top-level
+ * pseudo-class suffix removed (`.a:has(.b)` and `.a:hover` both describe
+ * `.a`; `.a:hover .b` describes `.b`); a colon inside an attribute
+ * selector is not a pseudo-class. A pseudo-element (`::before`) keeps
+ * its whole subject compound, so it never answers for the base selector,
+ * and a bare pseudo-class (`:root`) is its own identity instead of ''.
+ */
+function selectorIdentity(selector) {
+  const compound = subjectText(selector);
+  if (!compound) return selector.trim();
+  if (hasPseudoElement(compound)) return compound;
+  let depth = 0;
+  let bracket = 0;
+  let quote = null;
+  for (let i = 0; i < compound.length; i++) {
+    const c = compound[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === '[') bracket += 1;
+    else if (c === ']' && bracket > 0) bracket -= 1;
+    else if (c === ':' && depth === 0 && bracket === 0) {
+      if (i === 0) return compound;
+      return compound.slice(0, i).trim();
+    }
+  }
+  return compound;
+}
+
+/**
+ * True when any selector in `selectorList` targets the element `target`
+ * (one simple selector such as `.ds-pill`) as its subject. Prefixes
+ * (`.row .ds-pill`) are ignored and pseudo-class arguments (`:has(.x)`) are
+ * not part of the subject compound, so `.row--meta:has(.ds-pill)` does not
+ * answer for `.ds-pill`; a pseudo-element rule (`.ds-pill::before`) styles
+ * the pseudo-element, not the pill itself, so it never matches.
+ */
+function selectorTargets(selectorList, target) {
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(escaped + '(?![\\w-])');
+  return splitSelectors(selectorList).some((selector) => {
+    const compound = subjectText(selector);
+    if (hasPseudoElement(compound)) return false;
+    return re.test(stripPseudoClasses(compound));
+  });
+}
+
+/**
+ * The declarations of the rule that describes `selector`: top-level rules
+ * win over rules nested in an at-rule, exact selector matches win over
+ * pseudo-class identity matches (single-compound selectors only), and the LAST matching top-level rule wins
+ * (CSS cascade). So `.a` still answers with `.a:has(.b)` when there is no
+ * plain `.a` rule, but a `.a:hover` rule can never shadow the base `.a` rule
+ * and a responsive `@media` override never stands in for it. A modifier class
+ * (`.a--b`) never answers for its base, and a grouped selector list
+ * (`.a, .b {`) answers for both.
+ */
+function rule(style, selector) {
+  const rules = allRules(style);
+  const matchExact = (r) => r.selectors.includes(selector);
+  // The identity fallback answers only from a selector whose whole text is
+  // the subject compound (`.a:has(.b)`, `.a:hover`), never from a prefixed
+  // one: `.parent .a` styles `.a` inside `.parent` only.
+  const matchIdentity = (r) => r.selectors.some((s) => subjectText(s) === s.trim() && selectorIdentity(s) === selector);
+  const topLevel = rules.filter((r) => r.depth === 0);
+  const exactTop = topLevel.filter(matchExact).pop();
+  if (exactTop) return exactTop.body;
+  const identityTop = topLevel.filter(matchIdentity).pop();
+  if (identityTop) return identityTop.body;
+  const exact = rules.filter(matchExact).pop();
+  if (exact) return exact.body;
+  const byIdentity = rules.filter(matchIdentity).pop();
+  return byIdentity ? byIdentity.body : null;
+}
+
+/**
+ * The declaration parts of a rule body, split on top-level semicolons only:
+ * a semicolon inside a quoted string, inside parentheses (a data URI, a
+ * quoted value) or inside a url() token does not end a declaration.
+ */
+function splitDeclarations(body) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (isUrlOpen(body, i)) {
+      i = urlEnd(body, i) - 1;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === ';' && depth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
+}
+
+/** Every declaration of `prop` in a rule body, with the value trimmed and a
+ *  trailing `!important` removed (the flag is kept for `declares()`), in
+ *  source order. Matched by whole property name so `overflow` never answers
+ *  with `text-overflow`'s value. */
+function declarationEntries(body, prop) {
+  if (body == null) return [];
+  const wanted = prop.toLowerCase();
+  const out = [];
+  for (const part of splitDeclarations(body)) {
+    const colon = part.indexOf(':');
+    if (colon === -1) continue;
+    if (part.slice(0, colon).trim().toLowerCase() === wanted) {
+      const raw = part.slice(colon + 1).trim();
+      const important = /\s*!important\s*$/i.test(raw);
+      out.push({ value: raw.replace(/\s*!important\s*$/i, '').trim(), important });
+    }
+  }
+  return out;
+}
+
+/**
+ * Every declaration of `prop` in a rule body, value trimmed and `!important`
+ * stripped, in source order. Matched by whole property name so `overflow`
+ * never answers with `text-overflow`'s value.
+ */
+function declarations(body, prop) {
+  return declarationEntries(body, prop).map((entry) => entry.value);
+}
+
+/**
+ * True when the EFFECTIVE declaration of `prop` in the rule body is exactly
+ * `value` (whitespace normalized, unquoted keyword case folded): `!important`
+ * declarations beat normal ones (and the last important wins), otherwise the
+ * last declaration wins. `flex-wrap: wrap` never matches `wrap-reverse`,
+ * `overflow: hidden` never matches `overflow: hidden auto`, and a later
+ * `max-width: none` defeats an earlier `max-width: 100%`.
+ */
+function declares(body, prop, value) {
+  const normalize = (s) => s.replace(/\s+/g, ' ').trim();
+  const fold = (s) => (/["']/.test(s) ? s : s.toLowerCase());
+  const entries = declarationEntries(body, prop);
+  if (!entries.length) return false;
+  const important = entries.filter((entry) => entry.important);
+  const pool = important.length ? important : entries;
+  const effective = pool[pool.length - 1].value;
+  return fold(normalize(effective)) === fold(normalize(value));
+}
+
+/** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
+ *  comments are dropped, a `<` that does not open a tag (an expression such
+ *  as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
+ *  quoted attribute values (a `>` inside an expression does not end the
+ *  tag), the closing-tag scan accepts the multiline `</Tag >` Prettier
+ *  produces and counts nested same-name elements, a nested element is
+ *  returned as well, and a `<` inside an interpolation (`{{ a<b }}`) is an
+ *  operator, not a tag. */
+function scanElements(template, matches) {
+  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const raw = template.replace(/<!--[\s\S]*?-->/g, '');
+  // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked
+  const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, '\u0000'));
+  const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
+  const tagEnd = (at) => {
+    let quote = null;
+    for (let j = at + 1; j < src.length; j++) {
+      const c = src[j];
+      if (quote) {
+        if (c === quote) quote = null;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === '>') {
+        return j + 1;
+      }
+    }
+    return src.length;
+  };
+  const out = [];
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt === -1) break;
+    if (!startsTag(lt)) {
+      i = lt + 1;
+      continue;
+    }
+    const j = tagEnd(lt);
+    const tag = raw.slice(lt, j);
+    if (!matches(src.slice(lt, j))) {
+      i = j;
+      continue;
+    }
+    let end = j;
+    if (!tag.trimEnd().endsWith('/>')) {
+      const name = escapeRe(/^<([A-Za-z][\w.-]*)/.exec(tag)[1]);
+      const openRe = new RegExp(`^<${name}\\b`);
+      const closeRe = new RegExp(`^<\\/${name}\\s*>`);
+      let depth = 1;
+      let k = j;
+      while (k < src.length && depth > 0) {
+        const n = src.indexOf('<', k);
+        if (n === -1) break;
+        if (!startsTag(n)) {
+          k = n + 1;
+          continue;
+        }
+        const e = tagEnd(n);
+        const text = src.slice(n, e);
+        if (closeRe.test(text)) depth -= 1;
+        else if (openRe.test(text) && !text.trimEnd().endsWith('/>')) depth += 1;
+        k = e;
+        if (depth === 0) end = e;
+      }
+    }
+    out.push({ tag, html: raw.slice(lt, end) });
+    // keep scanning inside the element, so a nested one is returned too
+    i = j;
+  }
+  return out;
+}
+
+/** Every `<tagName>` element in a template: its open tag and its full markup. */
+function elementsOf(template, tagName) {
+  const openRe = new RegExp(`^<${tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+  return scanElements(template, (open) => openRe.test(open));
+}
+
+/** Every element whose static `class="…"` attribute lists `className`: its
+ *  open tag and its full markup. */
+function elementsWithClass(template, className) {
+  const classRe = new RegExp(`(^|\\s)${className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+  return scanElements(template, (open) => {
+    const attr = /\sclass="([^"]*)"/.exec(open);
+    return Boolean(attr && classRe.test(attr[1]));
+  });
+}
+
+module.exports = {
+  styleBlocks,
+  styleBlock,
+  templateOf,
+  withoutScriptsAndComments,
+  stripComments,
+  rule,
+  allRules,
+  splitSelectors,
+  selectorIdentity,
+  selectorTargets,
+  declarations,
+  declares,
+  elementsOf,
+  elementsWithClass
+};

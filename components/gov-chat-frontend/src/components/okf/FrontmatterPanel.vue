@@ -52,9 +52,9 @@
            silent. These tags are edited AFTER the last drain — the serving
            chunks still carry the previous version's labels until the next
            ingest applies them. -->
-      <DsPill v-if="labelsStale" variant="warning" class="okf-fmp__stale">
-        {{ translate('okf.frontmatter.labelsStale', 'Labels stale — re-ingest to apply') }}
-      </DsPill>
+      <DsPill v-if="labelsStale" variant="warning" class="okf-fmp__stale">{{
+        translate('okf.frontmatter.labelsStale', 'Labels stale — re-ingest to apply')
+      }}</DsPill>
       <DsButton variant="ghost" small :disabled="suggesting || readOnly" @click="onSuggestTags">
         {{
           suggesting

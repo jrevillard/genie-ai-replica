@@ -55,10 +55,8 @@
       <div v-for="group in visibleGroups" :key="group.concept_id" class="okf-ac__group">
         <header class="okf-ac__group-head">
           <code class="okf-ac__concept-id" :title="group.concept_id">{{ group.concept_id }}</code>
-          <DsPill v-if="group.blank" variant="warning" class="ds-pill-contain">
-            <span class="ds-pill-truncate">{{
-              translate('okf.editor.autocorrect.blankBadge', 'no frontmatter — full proposal')
-            }}</span>
+          <DsPill v-if="group.blank" variant="warning">
+            {{ translate('okf.editor.autocorrect.blankBadge', 'no frontmatter — full proposal') }}
           </DsPill>
         </header>
         <table class="okf-ac__fields">

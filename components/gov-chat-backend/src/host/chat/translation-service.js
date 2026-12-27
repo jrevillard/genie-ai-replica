@@ -82,9 +82,9 @@ const AUTO_GPU_RETRY_BACKOFF_MAX_MS = 10000;
 // A GPU API is "configured" when the deployment named one. Two independent
 // signals say so, and either is enough: a remote GPU node host, or an explicit
 // translation endpoint (a deployment may route through a proxy that sets only
-// the endpoint). Both reach this container — `GPU_NODE_HOST` is passed to
-// chatqna, retriever and dataprep, and a deployment that sets `gpu_node_host`
-// also gets `VLLM_TRANSLATION_ENDPOINT` rendered by Ansible's `env.j2`.
+// the endpoint). Both reach this container, and a deployment that sets
+// `gpu_node_host` also gets `VLLM_TRANSLATION_ENDPOINT` rendered by
+// Ansible's `env.j2`.
 // The endpoint half of the test is `GpuTranslateBackend.endpointExplicit`,
 // which compares against the in-cluster default rather than testing presence:
 // compose passes that same default through, so "is the var set?" would answer

@@ -16,8 +16,8 @@
 // (mint + raw HTTP) lives behind the token-mint port.
 //
 // Token endpoint base precedence (#1636 mint-first-public): KEYCLOAK_URL (the
-// PUBLIC url — the mint host stamps iss and chatqna accepts only this issuer,
-// so it must be primary) → KEYCLOAK_INTERNAL_URL (container-reachable
+// PUBLIC url — the mint host stamps iss, and a validator may accept only the
+// public issuer, so it must be primary) → KEYCLOAK_INTERNAL_URL (container-reachable
 // failover — the consumer-side JWKS var) → KEYCLOAK_PUBLIC_URL (browser-facing
 // alias — LAST, never first: a service-account mint is server-to-server and
 // the public alias is routinely unreachable from inside the container).

@@ -248,7 +248,8 @@ HUGGING_FACE_HUB_TOKEN=
 # Example: add a Chinese-prefix override for a deployer-specific finetune.
 # EMBEDDING_QUERY_INSTRUCTIONS=my-org/bge-finetune=Custom instruction:
 
-# ArangoDB graph traversal (used by retriever and chatqna)
+# ArangoDB graph name (read by the backend, the agent service and dataprep)
+# and the graph-traversal knobs
 # ARANGO_GRAPH_NAME=GRAPH                  # ArangoDB graph name (was RETRIEVER_ARANGO_GRAPH_NAME in v1.3)
 # RETRIEVER_ARANGO_TRAVERSAL_ENABLED=false
 # RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH=2
@@ -293,7 +294,8 @@ HUGGING_FACE_HUB_TOKEN=
 # RETRIEVER_FRONTMATTER_MIN_SCORE=0.25
 # RETRIEVER_FRONTMATTER_TOP_K=5
 # Story 1-8 routing head — OKF graph affinity + the forbidden/noise gate
-# (read by the retriever's graph routing; rollback: ROUTE_HEAD_WEIGHT=0.0).
+# (read by the OKF Testing Lab, which mirrors the retired retriever's
+# routing head; rollback: ROUTE_HEAD_WEIGHT=0.0).
 # RETRIEVER_ROUTE_HEAD_WEIGHT=1.0          # head pseudo-row weight in the global top-K pool
 # RETRIEVER_ROUTE_HEAD_MARGIN=0.01         # min head-over-forbidden margin for a claim (heads without a forbidden centroid skip it)
 # RETRIEVER_ROUTE_HEAD_FLOOR=0.55          # off-domain noise bar for the routing head claim
@@ -751,7 +753,7 @@ HUGGING_FACE_HUB_TOKEN=
 # RETRIEVER_HYBRID_LEXICAL_WEIGHT=1.0       # weight on the BM25 channel's rank contribution
 # RETRIEVER_HYBRID_BM25_ANALYZER=text_en    # ArangoSearch analyzer on the text field
 
-# Confidence scoring (chatqna) — rank-weighted aggregate of calibrated reranker
+# Confidence scoring — rank-weighted aggregate of calibrated reranker
 # scores. The flat mean was count-dependent and tail-sensitive (a long tail of
 # low-scoring chunks kept by the adaptive strategy for novelty depressed it);
 # rank-weighting lets the most relevant document dominate. See site/content/en/docs/architecture/architecture.md §9.4.
@@ -874,15 +876,14 @@ HUGGING_FACE_HUB_TOKEN=
 # MULTI_TURN_CONDENSE_SYSTEM_PROMPT=       # override the rewrite prompt (must demand
 #                                          # JSON-only output; unset = built-in default)
 
-# Chat context-window: three tiers. A SET MAX_MODEL_LEN_TEXTGEN caps what
-# chatqna uses even when discovery answers — a deliberate consumer-side cap
-# (e.g. keep the model off its full window under load); to cap what the model
-# SERVES use vLLM's --max_model_len instead. Unset, chatqna probes /v1/models
-# (remote GPU node when configured, otherwise the compose-internal vLLM) and
-# discovery WINS. The 65536 default only applies when the probe fails.
-# Symptom that the fallback is too small for the served model: an empty
-# CHAT HISTORY on large prompts.
-# Used by: chatqna (genieai_chatqna.py)
+# Chat context-window: three tiers. An explicit consumer-side cap
+# (AGENT_WINDOW_OVERRIDE_TOKENS) wins first; then the window the model
+# SERVES, discovered through /v1/models (remote GPU node when configured,
+# otherwise the compose-internal vLLM); MAX_MODEL_LEN_TEXTGEN is the third,
+# used only when the probe fails (default 65536). A SET
+# MAX_MODEL_LEN_TEXTGEN therefore caps nothing while discovery answers; to
+# cap what the model serves use vLLM's --max_model_len instead.
+# Used by: the agent service (components/agent-service/agent/config.py)
 # Default: 65536 (the project-standard Granite window; set lower only behind
 # a non-vLLM backend serving a smaller model)
 # MAX_MODEL_LEN_TEXTGEN=65536

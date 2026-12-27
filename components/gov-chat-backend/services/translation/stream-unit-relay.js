@@ -101,7 +101,7 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
         }
         const body = empty ? `${content}${separator}` : `${translated.trim()}${separator}`;
         // Debug instrumentation for the streaming-translation path: the unit
-        // content the real chatqna stream produced, its separator, and the
+        // content the agent stream produced, its separator, and the
         // translator's output (head/tail). Emitted at debug level only —
         // silent in production (LOG_LEVEL=info), toggle debug to investigate
         // formatting/structure issues without a redeploy.

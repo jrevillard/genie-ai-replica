@@ -206,10 +206,10 @@ class QueryService {
     if (normalized.categoryLabel === undefined) {
       normalized.categoryLabel = null;
     }
-    // The upstream OPEA spelling of the category is a LIST. A bare string
-    // is ONE label — the same rule serviceLabels follows. Dropping the
-    // spelling instead of carrying it would answer from the whole corpus
-    // while the caller believed it asked a category-scoped question.
+    // The category is a LIST on the wire. A bare string is accepted as ONE
+    // label — the same rule serviceLabels follows. Dropping the spelling
+    // instead of carrying it would answer from the whole corpus while the
+    // caller believed it asked a category-scoped question.
     if (typeof normalized.categoryLabels === 'string') {
       if (normalized.categoryLabels !== '') {
         normalized.categoryLabels = [normalized.categoryLabels];
@@ -225,7 +225,7 @@ class QueryService {
    * record's links (analytics). The EN translation is the SSOT; the
    * document's cached `nameEN` is the FALLBACK for entities imported
    * outside the write path (no translation row at all). The WIRE itself
-   * is untouched: the retriever filters on what the client sent.
+   * is untouched: the agent's search filters on what the client sent.
    */
   async resolveScopeIds(context = {}) {
     // The category and the service resolutions are INDEPENDENT - the one

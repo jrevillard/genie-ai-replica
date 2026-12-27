@@ -118,7 +118,7 @@ answering path, and the switches around it are gone.
 | Old | New | Notes |
 |---|---|---|
 | `OPEA_STREAMING` | `CHAT_STREAMING_ENABLED` | SSE streaming stays enabled unless the value is exactly `false`. Compose never forwarded `OPEA_STREAMING`, so a `false` value in a Compose `.env` was inert; `CHAT_STREAMING_ENABLED` is read, and the web and mobile clients dial only the streaming route: with `false` every chat message fails with 501 `STREAMING_DISABLED`. Leave it unset unless your clients call the non-streaming `POST /api/queries`. Ansible accepts `true`/`false`/`1`/`0` (case-insensitive; unset keeps the default enabled) and refuses any other value for `chat_streaming_enabled` |
-| `OPEA_SSL_SKIP_VERIFY` | `MODEL_SSL_SKIP_VERIFY` | Ansible: `opea_ssl_skip_verify` → `model_ssl_skip_verify`. The services read the new name first and fall back to the old name only while the chart still renders it (#3144) |
+| `OPEA_SSL_SKIP_VERIFY` | `MODEL_SSL_SKIP_VERIFY` | Ansible: `opea_ssl_skip_verify` → `model_ssl_skip_verify`. Compose and Ansible deliver only the new name: rename it before the first start, or certificate verification is on again and a venue with a self-signed GPU certificate fails every model call. The services also read the old name where it is still delivered: on Kubernetes, while the chart renders it (#3144) |
 | `CHATQNA_STREAM_TIMEOUT` | (removed) | The agent path's upstream deadline is `AGENT_UPSTREAM_TIMEOUT_MS` (default `3600000` ms, see `docs/agent-budget-deadline-pairs.md`) |
 
 **API clients that match on error codes:** `CHATQNA_STREAM_ERROR` and

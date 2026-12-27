@@ -188,8 +188,8 @@ def required_positive_float(source, name: str, failed: list[str]) -> float | Non
     return value
 
 
-# The answer-token reserve when the request configures none (deployed
-# chatqna code constant: DEFAULT_MAX_ANSWER_TOKENS). Kept independent of the
+# The answer-token reserve when the request configures none (the retired
+# chatqna service's DEFAULT_MAX_ANSWER_TOKENS). Kept independent of the
 # discovered window: a big window must not invite unbounded generations — it
 # only widens the history budget.
 DEFAULT_MAX_ANSWER_TOKENS = 3896
@@ -214,11 +214,11 @@ class NoAgentConfig:
     # 0 = omitted — the generation call carries no max_tokens and the
     # truncation guard reserves DEFAULT_MAX_ANSWER_TOKENS.
     answer_tokens: int
-    # The fallback window when discovery has no answer (deployed
-    # MAX_MODEL_LEN_TEXTGEN code default 65536).
+    # The fallback window when discovery has no answer (MAX_MODEL_LEN_TEXTGEN,
+    # default 65536).
     fallback_window_tokens: int
-    # An explicit consumer-side window cap (deployed MAX_MODEL_LEN_TEXTGEN):
-    # >0 wins over discovery, exactly as deployed.
+    # An explicit consumer-side window cap (AGENT_WINDOW_OVERRIDE_TOKENS):
+    # >0 wins over discovery.
     window_override_tokens: int
     bearer: str | None
     probe_bearer: str | None

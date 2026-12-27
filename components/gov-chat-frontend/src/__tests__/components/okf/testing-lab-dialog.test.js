@@ -1544,6 +1544,17 @@ describe('#932: the labels-stale pill mirrors the edit-to-drain window', () => {
   });
 });
 
+describe('saved-suites list: a RAGAS suite wears its kind badge', () => {
+  it('renders the RAGAS text on the kind badge of a RAGAS row', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.savedRagasSuites = [{ _key: 'rs1', name: 'Golden set', entries: 12 }];
+    await w.vm.$nextTick();
+    expect(w.find('.okf-headtest__suite-kind').text()).toBe('RAGAS');
+    w.unmount();
+  });
+});
+
 describe('poll cancel token (round 16, #80124)', () => {
   it('unmounting the Lab aborts the signal the explain poll carries', async () => {
     const w = await mountDialog(); // the suite's own factory

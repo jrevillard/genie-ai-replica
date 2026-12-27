@@ -62,8 +62,8 @@ function mountPanel() {
         $store: { dispatch: (a, p) => dispatch(a, p), state: { okf: {} } }
       },
       stubs: {
+        // DsPill is NOT stubbed: it takes its text from the default slot.
         DsButton: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
-        DsPill: { props: ['label', 'variant'], template: '<span class="pill">{{ label }}</span>' },
         DsInfoTip: { props: ['text', 'label'], template: '<span class="infotip" :title="text">ⓘ</span>' }
       }
     }
@@ -125,6 +125,12 @@ describe('ModelConfigPanel', () => {
     expect(w.text()).toContain('Anthropic direct');
     expect(w.text()).toContain('••••1234'); // the EDIT form shows the hint
     expect(w.text()).not.toContain('sk-');
+  });
+
+  test('each row states whether its configuration is active', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.findAll('tbody .ds-pill').map((pill) => pill.text())).toEqual(['active', 'inactive']);
   });
 
   test('activate / deactivate / copy / delete dispatch through the store', async () => {

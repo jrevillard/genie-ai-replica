@@ -501,6 +501,7 @@ import translateMixin from '../../mixins/translateMixin';
 import DsButton from '../ds/Button.vue';
 import DsDialog from '../ds/Dialog.vue';
 import DsInput from '../ds/Input.vue';
+import DsPill from '../ds/Pill.vue';
 import DsSelect from '../ds/Select.vue';
 import DsHealthRing from '../ds/HealthRing.vue';
 import DsSpinner from '../ds/Spinner.vue';
@@ -573,6 +574,7 @@ export default {
     DsDialog,
     DsInfoTip,
     DsInput,
+    DsPill,
     DsSelect,
     DsHealthRing,
     DsSpinner,
@@ -1336,7 +1338,11 @@ export default {
    pushed past the card's content box. A chip-LESS row is left alone: the
    card's height must not change for the cards the defect never touched.
    The name row shares the row class and never wraps (its single truncating
-   line is the card). */
+   line is the card).
+   :has() needs Chrome 105+ / Safari 15.4+ / Firefox 121+. An older engine
+   drops this rule: the meta row does not wrap and the chip is pushed past
+   the card. The app already relies on :has() in
+   src/charts-apex-overrides.css. */
 .okf-dashboard__card-row--meta:has(.okf-dashboard__redrain) {
   flex-wrap: wrap;
 }

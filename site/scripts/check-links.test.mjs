@@ -553,10 +553,19 @@ test('rejects an invalid line pin in a GitLab blob link to a file outside the ba
 
 test('leaves a GitLab blob link to another repository alone', () => {
   const root = rootedPage(
-    '[deploy](https://gitlab.com/international-telecommunications-union/genie-ai-deploy/-/blob/main/configs/keycloak/removed.yaml#L5)\n'
+    '[deploy](https://gitlab.com/international-telecommunications-union/genie-ai-deploy/-/blob/main/configs/keycloak/removed.yaml#L5) and [fork](https://gitlab.com/someone/genie-ai/-/blob/main/env#L99999)\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+});
+
+test('reads a blob link to this project written without its host', () => {
+  const root = rootedPage(
+    '`international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L11`\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
 });
 
 test('rejects a repository-rooted pinned path that does not exist', () => {

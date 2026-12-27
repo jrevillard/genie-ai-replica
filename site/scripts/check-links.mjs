@@ -455,9 +455,15 @@ if (!statSync(REPO_ROOT, { throwIfNoEntry: false })?.isDirectory()) {
   console.error(`check-links: no repository root directory at ${REPO_ROOT} — pass --repo-root <dir>.`);
   process.exit(1);
 }
-// `.env*` entries are left out: the local file is not tracked, so a checkout
-// may or may not carry it.
+// `.env*` entries are left out: the family is local — the root `.gitignore`
+// keeps `.env`, `.env.local`, `.env.*.local`, `.env.bak` and `.env.swp` out of
+// the repository — so a checkout may or may not carry it.
 const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.env')));
+// The project's path on its GitLab host: a blob link is read as a path of this
+// repository only when it names the project, and a wrong-host report names the
+// project as the place to link.
+const PROJECT_WEB_PATH = 'international-telecommunications-union/genie-ai';
+const BLOB_LINK_PATH = new RegExp(`^.*${PROJECT_WEB_PATH}/-/blob/[^/]+/`);
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
 const SOURCE_PATH = new RegExp(
@@ -559,7 +565,7 @@ function checkSourcePaths(file, lineNo, text) {
     // `/-/blob/<ref>/` segment, and the ref is a single segment, so what
     // follows a ref with slashes is taken for the path.  The pin is checked
     // against the checkout, whatever the ref names.
-    const raw = m[1].replace(/^.*international-telecommunications-union\/genie-ai\/-\/blob\/[^/]+\//, '');
+    const raw = m[1].replace(BLOB_LINK_PATH, '');
     // The scan above owns a path that starts under the backend or the shared library.
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;
     if (raw.includes('...') || raw.includes('node_modules')) continue;
@@ -789,9 +795,7 @@ if (slugViolations.length) {
 if (wrongHost.length) {
   console.error(`check-links: ${wrongHost.length} link(s) point at the project on the wrong GitLab host:\n`);
   for (const w of wrongHost) {
-    console.error(
-      `  ${w.file}:${w.line}  [${w.kind}]  ${w.target}  ->  use https://gitlab.com/international-telecommunications-union/genie-ai`
-    );
+    console.error(`  ${w.file}:${w.line}  [${w.kind}]  ${w.target}  ->  use https://gitlab.com/${PROJECT_WEB_PATH}`);
   }
   console.error('');
 }

@@ -49,8 +49,13 @@ It fails on:
 - a source path in prose that does not exist in the repository tree —
   `components/gov-chat-backend/...`, `components/shared/lib/...` or a
   backend-relative `src/{host,domain,adapters,ports}/...` — or an invalid line pin
-  (`0`, a reversed range, a line past the end of the file, or a pin attached to a directory). The checker resolves paths against the repo root;
-  `--repo-root <dir>` overrides it (used by the tests with their fixture tree).
+  (`0`, a reversed range, a line past the end of the file, or a pin attached
+  to a directory). The checker resolves `components/...` paths against the
+  repo root, `src/...` against `components/gov-chat-backend`, and a bare
+  `shared/lib/...` against `components`. It skips paths inside fenced code
+  blocks, under `node_modules`, placeholders, and another component's `src/`
+  or `shared/lib/`. `--repo-root <dir>` overrides the repo root (used by the
+  tests with their fixture tree).
 
 Hugo rewrites a Markdown link that points at a content path, but never
 rewrites a raw-HTML `href` — that is why both forms are checked.

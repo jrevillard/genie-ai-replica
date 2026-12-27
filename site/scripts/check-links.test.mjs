@@ -43,7 +43,9 @@ function fixture() {
 function run(contentDir, options = {}) {
   const argv = [];
   if (options.fix) argv.push('--fix');
-  if (options.config) argv.push('--config', options.config);
+  // Always point the checker at a config inside the fixture: the default is the
+  // real site/hugo.toml, and a change there must not fail these tests.
+  argv.push('--config', options.config ?? join(contentDir, 'hugo.toml'));
   argv.push('--repo-root', options.repoRoot ?? contentDir);
   argv.push(contentDir);
   try {
@@ -339,7 +341,7 @@ function sourcePage(body) {
 
 test('accepts source paths that exist in the backend tree', () => {
   const root = sourcePage(
-    'Logic lives in `components/gov-chat-backend/src/host/main.js:434`, `components/gov-chat-backend/src/host/foo+bar.js:1` and `components/gov-chat-backend/src/host/at@tilde~percent%.js:1`.\n'
+    'Logic lives in `components/gov-chat-backend/src/host/main.js:434`, `components/gov-chat-backend/src/host/foo+bar.js:1` and `components/gov-chat-backend/src/host/at@tilde~percent%.js:1`. A sentence ends on components/gov-chat-backend/src/host/main.js.\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);

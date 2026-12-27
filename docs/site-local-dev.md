@@ -66,8 +66,14 @@ checker cannot model (`permalinks`, `uglyURLs`, a non-default anchor style,
 more than one language), and on a source path in prose that does not exist in
 the repository tree (`components/gov-chat-backend/...`,
 `components/shared/lib/...`, backend-relative `src/{host,domain,adapters,ports}/...`)
-or on an invalid line pin (`0`, a reversed range, a line past the end of the file, or a pin attached to a directory). `--repo-root <dir>` overrides the
-repository root the source-path check resolves against (used by the tests).
+or on an invalid line pin (`0`, a reversed range, a line past the end of the
+file, or a pin attached to a directory). The checker resolves
+`components/...` paths against the repo root, `src/...` against
+`components/gov-chat-backend`, and a bare `shared/lib/...` against
+`components`; it skips paths inside fenced code blocks, under
+`node_modules`, placeholders, and another component's `src/` or
+`shared/lib/`. `--repo-root <dir>` overrides the repo root (used by the
+tests).
 
 ```bash
 cd site

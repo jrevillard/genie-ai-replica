@@ -8249,7 +8249,14 @@ config:validate:
         # as a red main pipeline, three merges deep, undetected.
         - "components/okf-server/**/*"
         - "components/pii-service/**/*"
+        # The DS inventory gate (tests/config-validator/__tests__/frontend-ds-inventory.test.js)
+        # recounts the frontend's .vue files against the counts the two
+        # inventory documents publish: the src/ tree carries the components,
+        # and components/gov-chat-frontend/CLAUDE.md carries its own sketch
+        # and DS table — a change to either surface must run the gate in its
+        # OWN pipeline (the site doc's tree is covered by site/content below).
         - "components/gov-chat-frontend/src/**/*"
+        - "components/gov-chat-frontend/CLAUDE.md"
         - "configs/keycloak/**/*"
         - "charts/genieai-assets/**/*"
         - "docs/**/*"

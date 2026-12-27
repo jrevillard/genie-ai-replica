@@ -297,14 +297,17 @@ function attributesOf(tag) {
  *  outside any bracket, so a literal compared in the condition
  *  (`label === 'what?'`) or handed to a helper (`variantFor(kind, x ||
  *  'strict')`) is never mistaken for a returned one — and a segment that is
- *  exactly one literal contributes its content. A template literal carrying
- *  `${` is interpolated at runtime and is not read; a `${` inside a
- *  single- or double-quoted literal is plain text and the literal is read.
- *  A variant a script helper computes (`confidenceVariant(score)`) is chosen
- *  outside the template and stays outside the scan — the documented limit
- *  (#3221, its option 1): reading it needs a JavaScript parser, a new
- *  declared dependency, and the component suites do not cover those values
- *  either (measured: the `succes` helper mutation leaves every suite green). */
+ *  exactly one literal contributes its content — quoted content may carry
+ *  escapes (`'it\'s'` is read). A template literal carrying `${` is
+ *  interpolated at runtime and is not read; a `${` inside a single- or
+ *  double-quoted literal is plain text and the literal is read. Two
+ *  conservative misses are documented, not fixed: a literal inside brackets
+ *  (`(x ?? 'bad')`) belongs to a bracket-depth segment and is not read, and
+ *  a variant a script helper computes (`confidenceVariant(score)`) is chosen
+ *  outside the template and stays outside the scan — that one is #3221's
+ *  option 1: reading it needs a JavaScript parser, a new declared
+ *  dependency, and the component suites do not cover those values either
+ *  (measured: the `succes` helper mutation leaves every suite green). */
 function returnedLiterals(expr) {
   const segments = [];
   let seg = '';
@@ -342,7 +345,7 @@ function returnedLiterals(expr) {
   return segments
     .map((s) => s.trim())
     .filter(Boolean)
-    .map((s) => /^(['"`])([^'"`]*)\1$/.exec(s))
+    .map((s) => /^(['"`])((?:\\.|[^'"`\\])*)\1$/.exec(s))
     .filter(Boolean)
     .map((m) => (m[1] === '`' && m[2].includes('${') ? null : m[2]))
     .filter((v) => v !== null);
@@ -360,13 +363,14 @@ function variantSpellings(tag) {
 }
 
 /** True when the pill's markup carries neither text nor a <template> child,
- *  so it renders empty (#3221 — the second blind spot). Interpolated text
- *  (`{{ x }}`) is text; a suffix-only pill carries a <template> child and is
- *  not empty. */
+ *  so it renders empty (#3221 — the second blind spot). Both checks read the
+ *  BODY only (past the open tag): an attribute value holding the text
+ *  `<template>` must not pass for content. Interpolated text (`{{ x }}`) is
+ *  text; a suffix-only pill carries a <template> child and is not empty. */
 function isEmptyPill(openTag, html) {
-  if (/<template[\s>]/.test(html)) return false;
   const name = /^<([\w.-]+)/.exec(openTag)[1];
   const body = html.slice(openTag.length).replace(new RegExp(`</${name}\\s*>\\s*$`), '');
+  if (/<template[\s>]/.test(body)) return false;
   return !/\S/.test(body);
 }
 
@@ -445,9 +449,13 @@ describe('DsPill consumers', () => {
     // text inside another attribute's value is not this tag's markup (#3221)
     expect(scan('<DsPill variant="info" title="see label=foo">x</DsPill>')).toEqual([]);
     expect(scan('<DsPill :title="\'<DsPill variant=\\\'secondary\\\' />\'" variant="info">x</DsPill>')).toEqual([]);
+    // a quoted literal may carry an escaped quote
+    expect(scan("<DsPill :variant=\"cond ? 'success' : 'it\\'s'\">x</DsPill>")).toEqual(['variant="it\\\'s"']);
     // an empty pill renders no text at all and is flagged (#3221)
     expect(scan('<DsPill variant="info" />')).toEqual(['empty pill (no slot content)']);
     expect(scan('<DsPill />')).toEqual(['empty pill (no slot content)']);
+    // an attribute value holding the text <template> is not content
+    expect(scan('<DsPill title="<template>" />')).toEqual(['empty pill (no slot content)']);
     // interpolated text and a <template> child (suffix-only) are content
     expect(scan('<DsPill variant="info">{{ label }}</DsPill>')).toEqual([]);
     expect(scan('<DsPill variant="info"><template #suffix>x</template></DsPill>')).toEqual([]);

@@ -61,7 +61,7 @@ src/
         ├── Modal.vue
         ├── Pill.vue
         ├── Spinner.vue
-        └── StatusTag.vue  # … and 15 more — full list in the inventory below
+        └── StatusTag.vue  # … and 14 more — full list in the inventory below
 ```
 
 ### Rules

@@ -517,7 +517,9 @@ function scanElements(template, matches) {
     for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
-        if (c === quote) quote = null;
+        // an escaped quote character (`'don\'t'`) is value text, not the close
+        if (c === '\\') j += 1;
+        else if (c === quote) quote = null;
       } else if (c === '"' || c === "'") {
         quote = c;
       } else if (c === '>') {

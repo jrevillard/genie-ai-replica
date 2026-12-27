@@ -769,10 +769,11 @@
           # The agent's own store credential (ADR-017 D2): the agent stack is
           # always on, so its absence is a crash-looping one-shot and, until
           # the store is provisioned, corpus reads that come back empty.
-          - agent_arango_password is defined and agent_arango_password | length > 0
+          - agent_arango_password is defined and agent_arango_password | trim | length > 0
           # The run store's integrity key (ADR-018 R9) is equally
           # fail-closed: the agent service refuses to start on an empty one.
-          - agent_audit_key is defined and agent_audit_key | length > 0
+          # Both are trimmed because the service strips them before it reads.
+          - agent_audit_key is defined and agent_audit_key | trim | length > 0
         fail_msg: >-
           Missing required vault variable(s).
           Edit the vault file for your environment (group_vars/&lt;env&gt;.vault) and set all secrets:

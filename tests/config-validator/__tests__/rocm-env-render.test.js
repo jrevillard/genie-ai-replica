@@ -327,9 +327,17 @@ describeRender('ROCm rocm_pooling spelling gate', () => {
     }
   });
 
-  test('the quoted false really turns pooling off in the app .env', () => {
-    // Guards the equality above against passing vacuously.
-    const text = renderCase('rocm-local', 'env', ['rocm_pooling="false"']);
-    expect(variable(text, 'EMBEDDING_BACKEND')).toBeNull();
+  // Guards the equality above against passing vacuously, and pins the `0`
+  // spelling the flag contract accepts: an equality probe cannot see a
+  // reader that turned BOTH spellings of 0 on.
+  test.each(['false', '0'])('a %s value really turns pooling off in the app .env', (spelling) => {
+    for (const sets of [[`rocm_pooling="${spelling}"`], [`rocm_pooling=${spelling}`]]) {
+      const text = renderCase('rocm-local', 'env', sets);
+      expect({ spelling, sets, backend: variable(text, 'EMBEDDING_BACKEND') }).toEqual({
+        spelling,
+        sets,
+        backend: null
+      });
+    }
   });
 });

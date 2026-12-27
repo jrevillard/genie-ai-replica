@@ -1081,6 +1081,10 @@ describe('run', () => {
       const doc = await svc.getRunSuite('me', sk, begun.run_key);
       const sha = require('crypto').createHash('sha256').update(system).digest('hex').slice(0, 16);
       expect(doc.payload.fidelity.prompt).toEqual({ system_prompt_sha: sha, source: 'builtin-default' });
+      // The shipped prompt's own sha: a change to the text changes every
+      // future whatif run's answer contract, so it must be a deliberate
+      // test update, never a silent drift.
+      expect(sha).toBe('7873bdba8f3f9319');
     } finally {
       delete process.env.CHATQNA_SYSTEM_PROMPT;
     }

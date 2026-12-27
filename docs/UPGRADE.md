@@ -123,8 +123,8 @@ answering path, and the switches around it are gone.
 
 **Manual step required** on Compose and Ansible: set `AGENT_ARANGO_PASSWORD`
 and `AGENT_AUDIT_KEY`; there is no longer a profile or flag to park the agent
-tier. Ansible requires `agent_arango_password` and always runs the agent
-assertions and seeds the tool catalog.
+tier. Ansible requires `agent_arango_password` and `agent_audit_key` (both
+non-empty) and always runs the agent assertions and seeds the tool catalog.
 
 ### ROCm GPU tier: reranking moves to TEI and `rocm_pooling` takes effect (#3142, #3145)
 

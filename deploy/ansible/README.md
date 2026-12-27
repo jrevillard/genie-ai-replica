@@ -279,6 +279,7 @@ in silence:
 | `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
 | `deploy_opea`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
 | `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
+| `chat_streaming_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
 | `rocm_pooling` | `true` or `false` (or `1` / `0`), quoted or not (ROCm only; unset = pooling on) |
 
 An UNSET flag keeps the deployment's own default. A flag set to an EMPTY

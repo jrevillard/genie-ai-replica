@@ -2102,8 +2102,8 @@ services:
       - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
       - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      # The model-service endpoints, the SAME spellings the agent lane
-      # carries, so one .env line moves both.
+      # The model-service endpoints; the embedding one uses the SAME spelling
+      # the dataprep block carries, so one .env line moves both.
       - TEI_EMBEDDING_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}
       - TEI_RERANKING_ENDPOINT=${RERANKER_SERVICE_URL:-http://tei_reranker:80}
       - MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}

@@ -326,6 +326,8 @@ describe('DsPill consumers', () => {
     expect(scan('<DsPill variant="success" />')).toEqual([]);
     // a pill written inside a script string is not markup
     expect(scan('<script>const t = \'<DsPill label="x" />\';</script>')).toEqual([]);
+    // a pill after a nested template's close is still markup
+    expect(scan('<template v-if="a"><DsPill /></template><DsPill label="x" />')).toEqual(['label attribute']);
     // a commented-out pill is not markup
     expect(scan('<!-- <DsPill variant="secondary" label="x" /> -->')).toEqual([]);
   });

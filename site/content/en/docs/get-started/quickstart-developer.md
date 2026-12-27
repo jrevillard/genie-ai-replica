@@ -287,13 +287,15 @@ backend resolves the shared library through its sibling checkout), then run
 them from the component directory:
 
 ```bash
-cd components/shared/lib && npm ci
-cd ../gov-chat-backend && npm ci
+(cd components/shared/lib && npm ci)
+(cd components/gov-chat-backend && npm ci)
 
-# backend (Jest) — on the host
+# backend (Jest) — on the host, from the backend directory
+cd components/gov-chat-backend
 npm test                                             # full suite
 npx jest --testPathPatterns='__tests__/routes/'      # route handlers only
 npx jest __tests__/routes/<file>.test.js             # one file
+cd ../..
 ```
 
 For the other services:

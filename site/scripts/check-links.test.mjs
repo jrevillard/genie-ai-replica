@@ -315,7 +315,7 @@ test('accepts a relref shortcode that points at an existing page', () => {
 });
 
 // One hostile configuration per condition the guard reads. Each row is its own
-// test: a condition whose branch is removed leaves only its own test green.
+// test: a condition whose branch is removed fails that test and no other.
 for (const [condition, config, setting] of [
   ['uglyURLs', 'uglyURLs = true\n', /uglyURLs/],
   ['a [permalinks] table', '[permalinks]\npost = "/:slug/"\n', /permalinks/],

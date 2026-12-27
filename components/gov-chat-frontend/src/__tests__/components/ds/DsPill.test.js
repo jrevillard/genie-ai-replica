@@ -316,7 +316,10 @@ describe('DsPill consumers', () => {
     expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
     // an attribute value holding the text <template> is not content
     expect(scan('<DsPill title="<template>" />')).toEqual(['empty element (no slot content)']);
-    // a comment's own text is not content — a comment-only pill renders empty
+    // a comment's own text is not content — a comment-only pill renders empty.
+    // These two pins are kept green by cssSource's scanElements strip (it runs
+    // before any element is matched); isEmptyElement's own strip is
+    // defense-in-depth for the helper's standalone contract.
     expect(scan('<DsPill variant="info"><!-- todo --></DsPill>')).toEqual(['empty element (no slot content)']);
     // a commented-out <template> child is not content either
     expect(scan('<DsPill variant="info"><!-- <template #suffix>x</template> --></DsPill>')).toEqual([

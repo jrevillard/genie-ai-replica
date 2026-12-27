@@ -194,7 +194,8 @@ Everything else requires a valid Keycloak JWT.
 | `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:373`                                                                                                                                                      |
 | `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:439` (an unexpected failure while the stream was set up)                                                                                                     |
 | `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
-| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275`), 404 fallback (`src/host/main.js:578`)                                                                                                     |
+| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275-300`) returns `{ "message": "Not Found" }`                                                                                              |
+| `Resource not found`   | 404    | 404 fallback (`src/host/main.js:578-584`) returns `{ "message": "Resource not found" }`                                                                                             |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
 > matching on it will silently break — match `UNAUTHENTICATED`.
@@ -489,7 +490,7 @@ The optional body may carry `responseType` and `confidenceScore` overrides.
 **Route file**: `src/host/http/routers/chat-history-routes.js` **Mount**: `/api/chat`
 (Kong `chat-history-route`) — note that the router is also mounted at
 `/api/chat-history` in `src/host/main.js:199` but **Kong only exposes `/api/chat`**
-(`kong_config.json:376`). `/api/chat-history` is reachable only via the
+(`kong_config.json:497`). `/api/chat-history` is reachable only via the
 catch-all `/api` route. **Auth required**: **Yes** on every endpoint.
 
 | Method | Path                                               | Auth | Description                                                                   |
@@ -1162,8 +1163,8 @@ The full error-code table is in [Error codes](#error-codes) above.
 ## Rate limiting
 
 Rate limiting is enforced by Kong's `rate-limiting` plugin
-(`api-gateway-solution/new-config/kong_config.json:427-446` is the
-chat-history-route plugin on the `/api/chat` route; `:757-777` is the
+(`api-gateway-solution/new-config/kong_config.json:560` is the
+chat-history-route plugin on the `/api/chat` route; `:1035` is the
 service-level plugin on `express-api`). The admin-route (`/api/admin`)
 has no route-level plugin — only the express-api service-level
 rate-limiting applies to it.
@@ -1215,7 +1216,7 @@ definition; no separate spec file to edit.
 
 CORS is configured in the **backend**
 (`components/gov-chat-backend/src/host/main.js:124-168`), not Kong — the Kong
-`cors` plugin entries (`kong_config.json:394, 779`) are both
+`cors` plugin entries (`kong_config.json:525, 1059`) are both
 `enabled: false`.
 
 | Setting                  | Value                                                                                                                    |

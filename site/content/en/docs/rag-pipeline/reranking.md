@@ -97,9 +97,9 @@ calibrated reranker scores** of the chunks actually used for the answer.
 Rank-weighting is what makes rank 0 matter more than rank 1 — a strongly
 relevant top chunk contributes disproportionately to the displayed score.
 
-The implementation lives in `_display_confidence` (`genieai_chatqna.py:407-417`),
-`_rank_weighted_confidence` (`genieai_chatqna.py:390-404`), and the
-surrounding calibration block (`genieai_chatqna.py:340-389`):
+The implementation lives in `_display_confidence` (`genieai_chatqna.py:1886-1896`),
+`_rank_weighted_confidence` (`genieai_chatqna.py:1869-1883`), and the
+surrounding calibration block (`genieai_chatqna.py:1841-1866`):
 
 ```text
 weight_i       = exp(-rank_i × CONFIDENCE_RANK_DECAY)         # rank 0 = best

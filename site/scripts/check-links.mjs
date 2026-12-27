@@ -432,87 +432,9 @@ const sourcePathProblems = [];
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
 const SOURCE_PATH =
-  /((?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./-]+)((?::\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
+  /((?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./@+~%-]+)((?::\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
 const statCache = new Map();
 const lineCountCache = new Map();
-const HTML_TAGS = new Set([
-  'a',
-  'abbr',
-  'article',
-  'aside',
-  'b',
-  'blockquote',
-  'body',
-  'br',
-  'button',
-  'caption',
-  'code',
-  'dd',
-  'del',
-  'details',
-  'div',
-  'dl',
-  'dt',
-  'em',
-  'fieldset',
-  'figcaption',
-  'figure',
-  'footer',
-  'form',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'head',
-  'header',
-  'hr',
-  'html',
-  'i',
-  'img',
-  'input',
-  'ins',
-  'kbd',
-  'label',
-  'legend',
-  'li',
-  'main',
-  'mark',
-  'meta',
-  'nav',
-  'noscript',
-  'ol',
-  'option',
-  'p',
-  'pre',
-  'q',
-  's',
-  'samp',
-  'script',
-  'section',
-  'select',
-  'small',
-  'span',
-  'strong',
-  'style',
-  'sub',
-  'summary',
-  'sup',
-  'svg',
-  'table',
-  'tbody',
-  'td',
-  'textarea',
-  'th',
-  'title',
-  'tr',
-  'tt',
-  'u',
-  'ul',
-  'var',
-  'wbr'
-]);
 
 function sourceStat(file) {
   if (!statCache.has(file)) statCache.set(file, statSync(file, { throwIfNoEntry: false }));
@@ -525,7 +447,10 @@ function isSourcePlaceholder(text, after) {
   if (first !== '<') return false;
   const tag = /^<([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^<>]*)?\/?>/.exec(text.slice(after));
   if (!tag) return false; // `</code>`
-  return !HTML_TAGS.has(tag[1].toLowerCase());
+  // `<name>-routes.js` / `<area>/foo.js` are path placeholders; an HTML tag
+  // (`<span>`, `<cite>`, `<img src="...">`) is followed by prose, not a path.
+  const next = text[after + tag[0].length] ?? '';
+  return next === '/' || next === '-' || next === '_';
 }
 
 function parsePins(spec) {

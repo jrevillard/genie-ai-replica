@@ -265,9 +265,9 @@ Downstream route handlers read either `req.user` (ArangoDB doc) or `req.claims` 
 |---|---|---|
 | Token verification + claim attachment | `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js` | `authenticate` (line 90), `requireAdmin` (line 255) |
 | JWT→ArangoDB user upsert | `components/gov-chat-backend/src/host/identity/user-provisioning-service.js` | `provisionUser` (line 494), role field (line 160) |
-| Realm role definitions | `configs/keycloak/genie-realm.yaml` | `roles.realm` block (lines 33–45) |
-| Admin user (genie-admin) bootstrap | `configs/keycloak/genie-realm.yaml` | `users` block — admin user lines 48–86, service accounts lines 89–103 |
-| OIDC client wiring (genie-app, service accounts, mobile, Grafana) | `configs/keycloak/genie-realm.yaml` | `clients` block (lines 106–198) |
+| Realm role definitions | `configs/keycloak/genie-realm.yaml` | `roles.realm` block (lines 59–75) |
+| Admin user (genie-admin) bootstrap | `configs/keycloak/genie-realm.yaml` | `users` block — admin user lines 104–155, service accounts lines 99–103 and 165–180 |
+| OIDC client wiring (genie-app, service accounts, mobile, Grafana) | `configs/keycloak/genie-realm.yaml` | `clients` block (lines 183–385) |
 
 > Line numbers are valid for the current `main` branch; they will drift on future refactors. Anchor on the function name, not the number.
 
@@ -524,7 +524,7 @@ For persistent, queryable audit storage, consider the Keycloak JDBC event listen
 - The Keycloak Admin REST API supports every operation in this guide. Always use HTTPS.
 - Use `genie-proxy-client` (a confidential service account with restricted
   `manage-users` / `view-users` / `query-users` / `view-realm` permissions
-  assigned via `serviceAccountClientId` — see `genie-realm.yaml` lines 89–97)
+  assigned via `serviceAccountClientId` — see `genie-realm.yaml` lines 165–174)
   for automated operations. The backend already uses it via
   `keycloak-proxy-service`.
 - Never use the master admin (`admin-cli`) for routine automation; reserve it for realm-bootstrap operations only.
@@ -571,7 +571,7 @@ print('realm roles:', [r['name'] for r in roles])
 # Expected: realm roles: ['admin']
 ```
 
-> **Note:** The `genie-app` client has `directAccessGrantsEnabled: false` in `genie-realm.yaml` (line 121). ROPC (`grant_type=password`) against `genie-app` returns `unauthorized_client`. To test the user-facing login, use the browser authorization-code flow. The admin API in the script above is unaffected because it targets the `admin-cli` client (which has ROPC enabled by default in `master`).
+> **Note:** The `genie-app` client (`$(env:KC_CLIENT_ID)`, line 220) has `directAccessGrantsEnabled: false` in `genie-realm.yaml` (line 224). ROPC (`grant_type=password`) against `genie-app` returns `unauthorized_client`. To test the user-facing login, use the browser authorization-code flow. The admin API in the script above is unaffected because it targets the `admin-cli` client (which has ROPC enabled by default in `master`).
 
 ### 8.3 Verify provisioning wrote the role to ArangoDB
 

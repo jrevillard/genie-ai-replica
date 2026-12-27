@@ -322,6 +322,7 @@ test('rejects a site configuration the checker cannot model', () => {
 function sourceFixture(root) {
   const main = Array.from({ length: 440 }, (_, i) => `// line ${i + 1}`).join('\n');
   write(root, 'components/gov-chat-backend/src/host/main.js', `${main}\n`);
+  write(root, 'components/gov-chat-backend/src/host/foo+bar.js', '// plus\n');
   write(root, 'components/shared/lib/logger.js', '// shared logger\n');
 }
 
@@ -332,8 +333,10 @@ function sourcePage(body) {
   return root;
 }
 
-test('accepts a source path that exists in the backend tree', () => {
-  const root = sourcePage('Logic lives in `components/gov-chat-backend/src/host/main.js:434`.\n');
+test('accepts source paths that exist in the backend tree', () => {
+  const root = sourcePage(
+    'Logic lives in `components/gov-chat-backend/src/host/main.js:434` and `components/gov-chat-backend/src/host/foo+bar.js:1`.\n'
+  );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
 });
@@ -375,7 +378,7 @@ test('rejects zero and reversed source line pins', () => {
 });
 
 test('validates every comma-separated source line pin', () => {
-  const root = sourcePage('Pins `components/gov-chat-backend/src/host/main.js:400,0,441`.\n');
+  const root = sourcePage('Pins `components/gov-chat-backend/src/host/main.js:400, 0, 441`.\n');
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /line 0 is before the start/);
@@ -434,7 +437,7 @@ test('ignores source placeholders and paths inside fenced code blocks', () => {
 
 test('reports dead source paths followed by Markdown emphasis, HTML or a question mark', () => {
   const root = sourcePage(
-    'Bold **components/gov-chat-backend/src/host/missing1.js**. HTML <code>components/gov-chat-backend/src/host/missing2.js</code>. Question components/gov-chat-backend/src/host/missing3.js? Span components/gov-chat-backend/src/host/missing4.js<span>. Attr components/gov-chat-backend/src/host/missing5.js<span class="x">. Break components/gov-chat-backend/src/host/missing6.js<br/>.\n'
+    'Bold **components/gov-chat-backend/src/host/missing1.js**. HTML <code>components/gov-chat-backend/src/host/missing2.js</code>. Question components/gov-chat-backend/src/host/missing3.js? Span components/gov-chat-backend/src/host/missing4.js<span>. Attr components/gov-chat-backend/src/host/missing5.js<span class="x">. Break components/gov-chat-backend/src/host/missing6.js<br/>. Cite components/gov-chat-backend/src/host/missing7.js<cite>.\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
@@ -444,6 +447,7 @@ test('reports dead source paths followed by Markdown emphasis, HTML or a questio
   assert.match(r.out, /src\/host\/missing4\.js/);
   assert.match(r.out, /src\/host\/missing5\.js/);
   assert.match(r.out, /src\/host\/missing6\.js/);
+  assert.match(r.out, /src\/host\/missing7\.js/);
 });
 
 test('still reports a dead source path followed by a Markdown footnote marker', () => {

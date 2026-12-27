@@ -613,7 +613,7 @@ dispatches to a pluggable backend chosen by `TRANSLATION_BACKEND`:
 
 The actual translation model is `VLLM_TRANSLATION_MODEL_ID` (e.g.
 `google/gemma-3-4b-it`, `google/translategemma-4b-it`, or
-`google/translategemma-12b-it`). See `env` lines 129-148 for the
+`google/translategemma-12b-it`). See `env` lines 190-212 for the
 recommended options.
 
 > **Earlier docs described Google Cloud Translation API as "primary".**

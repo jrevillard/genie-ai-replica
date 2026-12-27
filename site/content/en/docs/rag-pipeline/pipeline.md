@@ -112,7 +112,7 @@ legacy `LLM_MODEL` env var is no longer read (`VLLM_MODEL_ID` pins a name).
 See [Choosing models]({{< relref "choosing-models" >}}).
 
 The built-in system prompt (paraphrased; the canonical default lives in
-`genieai_chatqna.py:490-502`) instructs the model to:
+`genieai_chatqna.py:2037-2049`) instructs the model to:
 
 - answer **only** from the provided retrieved context — never invent facts,
 - keep answers concise; provide detailed explanations only when necessary or

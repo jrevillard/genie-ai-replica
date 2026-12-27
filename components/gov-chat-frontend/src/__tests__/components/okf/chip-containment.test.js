@@ -231,14 +231,28 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
   });
 });
 
-describe('testing lab meta-inline cluster: the pill cluster wraps instead of overflowing (#3176)', () => {
+describe('testing lab chip clusters: the pills wrap, and a pill wider than its row caps inside it (#3176)', () => {
   const style = styleBlock('headtest');
 
-  it('the cluster wraps (inline-flex kept — it rides a text line)', () => {
+  it('the meta cluster wraps (inline-flex kept — it rides a text line)', () => {
     const body = rule(style, '.okf-headtest__meta-inline');
     expectDecl(body, 'display', 'inline-flex');
     expectDecl(body, 'flex-wrap', 'wrap');
   });
+
+  // The meta cluster rides the repo line and each probe leg rides the legs
+  // row: both are flex items sized from their content, so their automatic
+  // minimum is their widest nowrap pill. A pill wider than its row would keep
+  // the cluster that wide and DsPill's cap (max-width: 100% of the cluster)
+  // would have no room. min-width: 0 lets the cluster shrink to its row, so
+  // the pill caps there and its label ellipsizes.
+  it.each(['.okf-headtest__meta-inline', '.okf-headtest__probe-leg'])(
+    '%s may shrink below its widest pill',
+    (cluster) => {
+      const clusters = allRules(style).filter((r) => selectorTargets(r.selector, cluster));
+      expect(clusters.flatMap((r) => declarations(r.body, 'min-width'))).toEqual(['0']);
+    }
+  );
 });
 
 describe('free-text truncating elements expose the full value on hover (#3176)', () => {

@@ -726,7 +726,7 @@
                     <template v-if="probePanel.head.score != null"> · {{ probePanel.head.score }}</template>
                   </span>
                 </DsPill>
-                <DsPill v-else variant="secondary">
+                <DsPill v-else variant="neutral">
                   {{ translate('okf.testingLab.probe.headNotClaimed', 'does not claim') }}
                 </DsPill>
               </div>
@@ -741,7 +741,7 @@
                 <DsPill v-else-if="probePanel.verdict === 'unanswerable'" variant="danger">
                   {{ translate('okf.testingLab.probe.unanswerable', 'not in corpus') }} · {{ probePanel.top_score }}
                 </DsPill>
-                <DsPill v-else variant="secondary">
+                <DsPill v-else variant="neutral">
                   {{ translate('okf.testingLab.probe.unknown', 'unknown') }}
                 </DsPill>
               </div>
@@ -1972,7 +1972,7 @@
                    tab; head rows behave exactly as before. -->
               <tr v-for="s in allSavedSuites" :key="s._key">
                 <td>
-                  <DsPill v-if="s.__ragas" variant="accent" label="RAGAS" class="okf-headtest__suite-kind" />
+                  <DsPill v-if="s.__ragas" variant="accent" class="okf-headtest__suite-kind">RAGAS</DsPill>
                   <!-- #2476 review round: a suite whose generation FAILED
                        (the hollow 0-positive case) cannot read as a valid
                        row — the list badges it. -->
@@ -4755,6 +4755,11 @@ export default {
      not its size, and uncontained nowrap pills made its minimum the sum
      of all of them. inline-flex stays (the cluster rides a text line). */
   flex-wrap: wrap;
+  /* The cluster is a flex item sized from its content, so its automatic
+     minimum is its widest nowrap pill: without this a pill wider than the
+     repo line would keep the cluster that wide, and the pill's own cap
+     (max-width: 100% of the cluster) would have no room to truncate it. */
+  min-width: 0;
 }
 .okf-headtest__tabs {
   min-height: 320px;
@@ -5018,6 +5023,10 @@ export default {
      container already wraps the two legs) instead of pushing the chip
      past the dialog. */
   flex-wrap: wrap;
+  /* Same as the meta cluster: the leg is a flex item of the legs row, and
+     only min-width: 0 lets a claim chip wider than the row shrink into it
+     so the chip's cap can truncate the claim. */
+  min-width: 0;
 }
 .okf-headtest__probe-reason {
   margin: var(--space-xs) 0;

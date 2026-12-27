@@ -75,7 +75,7 @@
             {{ translate('okf.versions.viewArtifact', 'View artifact') }}
           </DsButton>
         </div>
-        <DsPill v-else variant="warn">
+        <DsPill v-else variant="warning">
           {{ translate('okf.versions.bundleMissing', 'zip missing') }}
         </DsPill>
       </template>
@@ -85,7 +85,7 @@
         <DsPill v-if="row.ingest_status === 'completed'" variant="success">
           {{ translate('okf.versions.ingestCompleted', 'ingested') }}
         </DsPill>
-        <DsPill v-else-if="row.ingest_status === 'partial-failed'" variant="warn">
+        <DsPill v-else-if="row.ingest_status === 'partial-failed'" variant="warning">
           {{ translate('okf.versions.ingestPartialFailed', 'partial') }}
         </DsPill>
         <DsPill v-else-if="row.ingest_status === 'failed'" variant="danger">

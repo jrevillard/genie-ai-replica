@@ -2265,7 +2265,7 @@ describe('RagasPanel — every action carries its tip (David, 2026-12-02)', () =
           DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
           DsSpinner: { props: ['size'], template: '<span class="spinner" />' },
           DsProgress: { props: ['value', 'indeterminate'], template: '<span class="progress" />' },
-          DsStatusTag: { props: ['variant', 'small'], template: '<span class="status-tag"><slot /></span>' },
+          DsStatusTag: { props: ['variant'], template: '<span class="status-tag"><slot /></span>' },
           DsSelect: { props: ['modelValue', 'options'], template: '<select />' },
           DsInput: { props: ['modelValue', 'type'], template: '<input />' },
           DsCombobox: { props: ['modelValue'], template: '<input />' },

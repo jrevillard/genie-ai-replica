@@ -37,7 +37,7 @@
     <p v-if="error" class="okf-pii-rescan__error" role="alert">{{ error }}</p>
     <ul v-if="tally" class="okf-pii-rescan__tally">
       <li class="okf-pii-rescan__tally-row">
-        <DsStatusTag :variant="tally.error ? 'error' : 'success'" small>
+        <DsStatusTag :variant="tally.error ? 'error' : 'success'">
           {{
             translate('okf.editor.piiRescan.scanned', '{n} page(s) re-scanned').replace('{n}', String(tally.scanned))
           }}
@@ -61,7 +61,7 @@
            curator which page to open, and these are the concepts still
            refusing the hand-off. -->
       <li v-for="r in errorRows" :key="r.concept_id" class="okf-pii-rescan__tally-row">
-        <DsStatusTag variant="error" small>{{
+        <DsStatusTag variant="error">{{
           translate('okf.editor.piiRescan.stillBlocking', 'Still blocking')
         }}</DsStatusTag>
         <code class="okf-pii-rescan__id">{{ r.concept_id }}</code>

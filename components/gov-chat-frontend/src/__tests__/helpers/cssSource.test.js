@@ -75,6 +75,9 @@ describe('styleBlocks / styleBlock / templateOf', () => {
     expect(template).toContain('<p class="after">after</p>');
     expect(template.startsWith('<template>')).toBe(true);
     expect(template.endsWith('</template>')).toBe(true);
+    // the scan descends INTO a nested template as well: markup inside it is
+    // still found (the other half of the removed DsPill consumer case)
+    expect(elementsOf(template, 'p').map((el) => el.html)).toEqual(['<p>nested</p>', '<p class="after">after</p>']);
   });
 
   test('styleBlocks ignores a <style> string inside the script block', () => {

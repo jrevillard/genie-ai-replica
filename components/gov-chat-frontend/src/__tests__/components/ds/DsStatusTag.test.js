@@ -65,11 +65,11 @@ const SRC = path.join(__dirname, '..', '..', '..');
  *  component cannot honor: [open tag, offences]. The reading machinery is
  *  the shared consumerScan helper. */
 function statusTagOffences(template) {
-  return consumerOffences(template, DsStatusTag, ['DsStatusTag', 'ds-status-tag']);
+  return consumerOffences(template, DsStatusTag, ['DsStatusTag', 'ds-status-tag', 'dsStatusTag', 'Ds-Status-Tag']);
 }
 
 describe('DsStatusTag consumers', () => {
-  it('every static variant a <DsStatusTag> under src writes in its variant attribute is declared, and no tag carries a label attribute', () => {
+  it('every variant spelling a <DsStatusTag> under src writes in its variant attribute is declared, and no tag carries a label attribute', () => {
     const consumers = [];
     const offences = [];
     for (const file of sourceFiles(SRC, ['.vue'], ['__tests__'])) {
@@ -86,18 +86,21 @@ describe('DsStatusTag consumers', () => {
     expect(offences).toEqual([]);
   });
 
-  it('the consumer scan names an undeclared static variant and a label attribute, nothing else', () => {
+  it('the consumer scan names an undeclared variant and a label attribute, nothing else', () => {
     // The scan over the tree is green once the tree is clean, so the reading
     // itself is proven on sources written to carry (or not carry) each case.
     const scan = (body) => statusTagOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
     expect(scan('<DsStatusTag variant="good" />')).toEqual(['variant="good"']);
     // a single-quoted value is read like a double-quoted one
     expect(scan("<DsStatusTag variant='warn' />")).toEqual(['variant="warn"']);
-    // a bound expression that is one literal names the same spelling,
-    // whatever its text holds
-    expect(scan("<DsStatusTag :variant=\"row.x ? 'good' : 'warn'\" />")).toEqual([]);
+    // every string literal a bound expression can return is read: the whole
+    // value, a ternary arm, a ?? / || / && fallback — an undeclared variant
+    // computed in the template is as unstyled as a static one
+    expect(scan("<DsStatusTag :variant=\"row.x ? 'good' : 'warn'\" />")).toEqual(['variant="good"', 'variant="warn"']);
+    expect(scan('<DsStatusTag :variant="row.ok ?? \'warn\'" />')).toEqual(['variant="warn"']);
+    // a variant a script helper computes is chosen outside the template and
+    // stays outside the scan (documented limit #3221 — reading it needs a JS parser)
     expect(scan('<DsStatusTag :variant="stateVariant(row)" />')).toEqual([]);
-    // a variant an expression computes is chosen at runtime and is not read
     expect(scan('<DsStatusTag v-bind:variant="\'oops\'" />')).toEqual(['variant="oops"']);
     expect(scan('<DsStatusTag :variant="`warn`" />')).toEqual(['variant="warn"']);
     // the label text rides the default slot
@@ -111,6 +114,9 @@ describe('DsStatusTag consumers', () => {
     ]);
     // the kebab-case spelling names the same component
     expect(scan('<ds-status-tag variant="danger" label="x" />')).toEqual(['variant="danger"', 'label attribute']);
+    // the two further spellings Vue resolves the same way are scanned too
+    expect(scan('<dsStatusTag variant="danger" label="x" />')).toEqual(['variant="danger"', 'label attribute']);
+    expect(scan('<Ds-Status-Tag variant="danger" />')).toEqual(['variant="danger"']);
     // a declared spelling carries no offence
     expect(scan('<DsStatusTag variant="error" />')).toEqual([]);
     // an undeclared-but-inert attribute is not an offence (the `small` note

@@ -29,11 +29,13 @@ function write(root, rel, body) {
   writeFileSync(file, body);
 }
 
-/** A fixture that mirrors the real content tree: a section with a page, and a
- *  legacy alias kept for a page that moved. */
+/** A fixture that mirrors the real content tree: a section with a page, a
+ *  legacy alias kept for a page that moved, and a site configuration every
+ *  test invocation reads — the checker refuses to run without one. */
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'check-links-'));
   fixtureRoots.push(root);
+  write(root, 'hugo.toml', 'baseURL = "https://example.org/"\n');
   write(root, 'docs/_index.md', '---\ntitle: "Docs"\n---\n\n# Docs\n');
   write(root, 'docs/operate/_index.md', '---\ntitle: "Operations"\n---\n\n# Ops\n');
   write(root, 'docs/operate/page.md', '---\ntitle: "Page"\naliases:\n  - /docs/operations/page/\n---\n\n# Page\n');
@@ -312,14 +314,38 @@ test('accepts a relref shortcode that points at an existing page', () => {
   assert.equal(r.code, 0, r.out);
 });
 
-test('rejects a site configuration the checker cannot model', () => {
-  const root = fixture();
-  const config = join(root, 'hugo.toml');
-  writeFileSync(config, 'baseURL = "https://example.org/"\nuglyURLs = true\n');
-  const r = run(root, { config });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /uglyURLs/);
-});
+// One hostile configuration per condition the guard reads. Each row is its own
+// test: a condition whose branch is removed leaves only its own test green.
+for (const [condition, config, setting] of [
+  ['uglyURLs', 'uglyURLs = true\n', /uglyURLs/],
+  ['a [permalinks] table', '[permalinks]\npost = "/:slug/"\n', /permalinks/],
+  ['a permalinks key', 'permalinks = { post = "/:slug/" }\n', /permalinks/],
+  ['a non-github anchor style', '[markup.goldmark.parser]\nautoIDType = "blackfriday"\n', /autoIDType/],
+  ['more than one language', '[languages.en]\ntitle = "English"\n\n[languages.fr]\ntitle = "Français"\n', /languages/]
+]) {
+  test(`rejects a site configuration the checker cannot model: ${condition}`, () => {
+    const root = fixture();
+    writeFileSync(join(root, 'hugo.toml'), config);
+    const r = run(root);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /site configuration/);
+    assert.match(r.out, setting);
+  });
+}
+
+for (const [what, configPath] of [
+  ['missing', (root) => join(root, 'nowhere', 'hugo.toml')],
+  ['a directory', (root) => root]
+]) {
+  test(`fails loudly when the site configuration is ${what}`, () => {
+    const root = fixture();
+    const config = configPath(root);
+    const r = run(root, { config });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /site configuration/);
+    assert.ok(r.out.includes(config), r.out);
+  });
+}
 
 // Nothing here may create `components/gov-chat-backend/src/host/ghost`: the
 // placeholder test relies on that directory NOT existing, otherwise the

@@ -39,7 +39,7 @@
  * No dependencies — runs on the plain node image used by CI.
  */
 
-import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -376,8 +376,13 @@ function resolveRelref(target, file) {
  * checker gives, so it is reported instead.
  */
 function checkConfig(path) {
+  // With no file to read the guard would pass without checking anything, so
+  // an absent configuration is refused instead.
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
+    console.error(`check-links: no site configuration file at ${path} — pass --config <file>.`);
+    process.exit(1);
+  }
   const violations = [];
-  if (!existsSync(path)) return violations;
   let section = '';
   const languages = new Set();
   for (const raw of readFileSync(path, 'utf8').split('\n')) {

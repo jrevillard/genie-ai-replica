@@ -549,7 +549,10 @@ function scanElements(template, matches) {
     let end = j;
     if (!tag.trimEnd().endsWith('/>')) {
       const name = escapeRe(/^<([A-Za-z][\w.-]*)/.exec(tag)[1]);
-      const openRe = new RegExp(`^<${name}\\b`);
+      // `(?![\w-])`, not `\b`: `\b` fires before a hyphen, so a
+      // hyphen-suffixed sibling tag (a `ds-pill-*` variant) would count as
+      // an opening of this name and mis-span the parent's html (#3238)
+      const openRe = new RegExp(`^<${name}(?![\\w-])`);
       const closeRe = new RegExp(`^<\\/${name}\\s*>`);
       let depth = 1;
       let k = j;
@@ -575,9 +578,13 @@ function scanElements(template, matches) {
   return out;
 }
 
-/** Every `<tagName>` element in a template: its open tag and its full markup. */
+/** Every `<tagName>` element in a template: its open tag and its full markup.
+ *  The name is anchored with `(?![\w-])`, not `\b` — `\b` fires before a
+ *  hyphen, so a hyphen-suffixed sibling tag (`ds-pill-group`) would match
+ *  the `ds-pill` pattern (#3238). The same idiom serves
+ *  `elementsWithClass`'s class matcher. */
 function elementsOf(template, tagName) {
-  const openRe = new RegExp(`^<${tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+  const openRe = new RegExp(`^<${tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
   return scanElements(template, (open) => openRe.test(open));
 }
 

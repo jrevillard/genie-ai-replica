@@ -17,8 +17,10 @@
  *      change for the cards the defect never touched);
  *   2. the chip is capped to the card — since #3196 the cap is DsPill's own
  *      (`max-width: 100%; min-width: 0` on `.ds-pill`), pinned in
- *      chip-containment.test.js; this gate pins that the chip IS a DsPill
- *      and that no scoped dashboard rule overrides it;
+ *      chip-containment.test.js; this gate pins that every chip of the
+ *      template is a DsPill and that no scoped dashboard rule overrides it.
+ *      That the chips RENDER as DsPill (the component registers it) is
+ *      pinned in lifecycle-ui.test.js, which mounts the dashboard;
  *   3. the chip's label truncates with an ellipsis instead of a mid-glyph
  *      clip — since #3196 that is DsPill's `.ds-pill__label` (pinned in
  *      chip-containment.test.js), and the #3162 scoped copy
@@ -64,9 +66,10 @@ const RULES = allRulesOf(style);
  *  RegExp for a family of spellings. */
 const rulesOn = (...tokens) => RULES.filter((r) => tokens.some((token) => selectorTargets(r.selector, token)));
 
-/** The rules that declare any of the properties. `all` is the shorthand of
- *  every property, so every list here names `all` too. */
-const declaring = (rules, ...props) => rules.filter((r) => props.some((prop) => declarations(r.body, prop).length > 0));
+/** The rules that declare `all` or any of the properties: `all` is the
+ *  shorthand of every property, so `all: unset` takes them all away. */
+const declaring = (rules, ...props) =>
+  rules.filter((r) => ['all', ...props].some((prop) => declarations(r.body, prop).length > 0));
 
 /** The tag of the chip and of its label, and the universal selector: DsPill
  *  renders both as `<span>` (lifecycle-ui.test.js pins it). The left boundary
@@ -74,21 +77,14 @@ const declaring = (rules, ...props) => rules.filter((r) => props.some((prop) => 
 const TAG = /(?<![\w-])(?:span|\*)(?![\w-])/;
 
 /** The rules whose subject is a card row: the base class or the `--meta`
- *  modifier. The row must be the selector's SUBJECT — a rule that sets a
- *  property of a descendant of the row does not set the row's. */
-const cardRows = () => rulesOn('.okf-dashboard__card-row', '.okf-dashboard__card-row--meta');
+ *  modifier. */
+const CARD_ROWS = rulesOn('.okf-dashboard__card-row', '.okf-dashboard__card-row--meta');
 
 describe('Studio dashboard — a card chip cannot leave the card (#3162)', () => {
   it('the meta row wraps, so a chip drops to its own line', () => {
     const meta = rule(style, '.okf-dashboard__card-row--meta');
     expect(meta).not.toBeNull();
     expect(declares(meta, 'flex-wrap', 'wrap')).toBe(true);
-  });
-
-  it('the NAME row does not wrap — its single truncating line is the card', () => {
-    const row = rule(style, '.okf-dashboard__card-row');
-    expect(row).not.toBeNull();
-    expect(declarations(row, 'flex-wrap')).toEqual([]);
   });
 
   it('the card row stays a flex container — the wrap needs one', () => {
@@ -102,15 +98,18 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // (`.okf-dashboard__card-row--meta .okf-dashboard__redrain { max-width:
     // none; min-width: auto }`) would un-cap the chip while the DsPill gate
     // stayed green. The declarations are resolved over every rule whose
-    // subject reaches the element through a name this gate reads: the chip
-    // through its tag `span` or `*`, its marker class, DsPill's two classes
-    // or its `data-state`; its label through its tag or its class; a card row
-    // through the base class or its `--meta` modifier. A tag cannot tell one
-    // span from another: a rule on another span that declares a pinned
-    // property is flagged too, and a row is not read through its tag, because
-    // its children are spans as well. Not read: a `:is()` or `:where()`
-    // membership, and an attribute matched by its operator
-    // (`[class*="ds-pill"]`).
+    // subject reaches the element through a name the shared reader reads:
+    // the chip through its tag `span` or `*`, its marker class, DsPill's two
+    // classes or its `data-state`; its label through its tag or its class; a
+    // card row through the base class or its `--meta` modifier; and any of
+    // them through a subject that is only pseudo-classes (`> :last-child`),
+    // which may be any element. A tag cannot tell one span from another: a
+    // rule on another span that declares a pinned property is flagged too,
+    // and a row is not read through its tag, because its children are spans
+    // as well. Not read: a `:is()` or `:where()` membership written beside
+    // another name (`.x:is(.ds-pill)` is read as `.x`), an attribute matched
+    // by its operator (`[class*="ds-pill"]`), and an escape whose argument
+    // nests parentheses more than once.
     // The cap is `max-width: 100%; min-width: 0`, and the label can only
     // ellipsize as a flex or grid item: a `display` of another kind lets the
     // text paint past the card.
@@ -121,19 +120,17 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
       /\.ds-pill--[\w-]+/,
       /\[\s*data-state(?![\w-])[^\]]*\]/
     );
-    expect(declaring(chip, 'all', 'max-width', 'min-width', 'overflow', 'overflow-x', 'overflow-y', 'display')).toEqual(
-      []
-    );
+    expect(declaring(chip, 'max-width', 'min-width', 'overflow', 'overflow-x', 'overflow-y', 'display')).toEqual([]);
     // The label's truncation is DsPill's (#3196): a dashboard rule that
     // reaches the label takes its clipping or its ellipsis away — a rule on
     // every span of the row as surely as one on the label's class.
     const label = rulesOn(TAG, '.ds-pill__label');
     expect(
-      declaring(label, 'all', 'min-width', 'overflow', 'overflow-x', 'overflow-y', 'text-overflow', 'white-space')
+      declaring(label, 'min-width', 'overflow', 'overflow-x', 'overflow-y', 'text-overflow', 'white-space')
     ).toEqual([]);
     // The wrap needs a flex container: the base row rule is the only one that
     // sets a card row's display.
-    expect(declaring(cardRows(), 'all', 'display').map((r) => r.selectors)).toEqual([['.okf-dashboard__card-row']]);
+    expect(declaring(CARD_ROWS, 'display').map((r) => r.selectors)).toEqual([['.okf-dashboard__card-row']]);
   });
 
   it('every chip is a DsPill carrying the marker class, with no consumer label wrapper', () => {
@@ -160,9 +157,10 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // either counts. The cascade is not computed here: a rule that the wrap
     // rule would outrank is flagged as well.
     // The one rule that wraps is bound to the rows that carry a chip and to
-    // no other selector of its own: an unconditional wrap on the meta row
-    // changed every card on the board.
-    const setters = declaring(cardRows(), 'all', 'flex-wrap', 'flex-flow');
+    // no other selector of its own: a wrap on a chip-less row — the name row,
+    // or a meta row without a chip — changes the height of every card on the
+    // board.
+    const setters = declaring(CARD_ROWS, 'flex-wrap', 'flex-flow');
     expect(setters.map((r) => r.selectors)).toEqual([['.okf-dashboard__card-row--meta:has(.okf-dashboard__redrain)']]);
   });
 

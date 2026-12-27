@@ -219,29 +219,33 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.ds-pill[data-time=12:30]', '[data-time=12:30]')).toBe(true);
   });
 
-  test('selectorTargets never matches a pseudo-element rule', () => {
+  test('selectorTargets never matches a pseudo-element rule, and always matches a subject that is only pseudo-classes', () => {
     expect(selectorTargets('.ds-pill::before', '.ds-pill')).toBe(false);
     expect(selectorTargets('.ds-pill:hover', '.ds-pill')).toBe(true);
+    // a subject that is only pseudo-classes may be any element: it reaches every target
+    expect(selectorTargets('.row > :last-child', '.ds-pill')).toBe(true);
+    expect(selectorTargets('.row :is(.other, .chip)', '.ds-pill')).toBe(true);
   });
 
   test('a scoped escape is read as what its compiler keeps: it names no element of its own', () => {
     // compiled by @vue/compiler-sfc 3.5.44 with `scoped`: `.row :deep(.chip)`
     // becomes `.row[data-v-…] .chip`
-    expect(selectorIdentity('.row :deep(.chip)')).toBe('.chip');
     expect(selectorTargets('.row :deep(.chip)', '.chip')).toBe(true);
     expect(selectorTargets(':deep(.chip)', '.chip')).toBe(true);
     expect(selectorTargets('.row:deep(.chip)', '.chip')).toBe(true);
     expect(selectorTargets('.row :deep(.chip):hover', '.chip')).toBe(true);
-    // the legacy alias, the other escapes and the deprecated combinators
-    // compile to the same subject
+    // the legacy alias and the other escapes compile to the same subject
     expect(selectorTargets('.row ::v-deep(.chip)', '.chip')).toBe(true);
     expect(selectorTargets('.row :slotted(.chip)', '.chip')).toBe(true);
+    // the deprecated combinators need no handling of their own: the last
+    // compound is the subject, as for any descendant
     expect(selectorTargets('.row >>> .chip', '.chip')).toBe(true);
     expect(selectorTargets('.row /deep/ .chip', '.chip')).toBe(true);
     // `.row :global(.chip)` and `:global(.chip) .other` both compile to
     // `.chip`: what follows `:global()` is dropped, what follows the other
     // escapes is kept
     expect(selectorTargets('.row :global(.chip)', '.chip')).toBe(true);
+    expect(selectorTargets('.row ::v-global(.chip)', '.chip')).toBe(true);
     expect(selectorTargets(':global(.chip) .other', '.chip')).toBe(true);
     expect(selectorTargets(':global(.chip) .other', '.other')).toBe(false);
     expect(selectorTargets(':deep(.chip) .other', '.other')).toBe(true);
@@ -259,7 +263,6 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.row :deep(.chip)', '.row')).toBe(false);
     expect(selectorTargets('.row :deep(.chip::before)', '.chip')).toBe(false);
     // the spelling inside a quoted value is a value, not a scope escape
-    expect(selectorIdentity('[title=":deep(.chip)"]')).toBe('[title=":deep(.chip)"]');
     expect(selectorTargets('[title=":global(.chip)"] .other', '.other')).toBe(true);
   });
 

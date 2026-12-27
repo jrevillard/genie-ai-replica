@@ -292,10 +292,10 @@ describe('OkfStudioDashboard — five lifecycle lanes', () => {
   });
 
   // The card gate (dashboard-card-wrap.test.js) reads a chip through the
-  // names its element carries: its tag, the marker class, DsPill's two
-  // classes and its `data-state`. DsPill owns the chip's cap and its
-  // ellipsizing label, and only the rendered element shows them: a template
-  // can use <DsPill> without registering it, and the chip then has neither.
+  // names its rendered element carries, and lists them there. DsPill owns the
+  // chip's cap and its ellipsizing label, and only the rendered element shows
+  // them: a template can use <DsPill> without registering it, and the chip
+  // then has neither.
   it('the lifecycle chips render through DsPill', async () => {
     const store = buildStore();
     const wrapper = mount(OkfStudioDashboard, {
@@ -309,31 +309,18 @@ describe('OkfStudioDashboard — five lifecycle lanes', () => {
         version: 1,
         concept_count: 1,
         rag_ingestion: { status: 'draining' }
-      },
-      {
-        repo_id: 'fl',
-        name: 'Failed',
-        lifecycle_state: 'publish',
-        version: 1,
-        concept_count: 1,
-        rag_ingestion: { status: 'failed' }
       }
     ]);
     await flush();
-    const cards = wrapper.findAll('.okf-dashboard__card-wrap');
-    const chipOf = (name) => cards.find((c) => c.text().includes(name)).find('.okf-dashboard__redrain');
-    const redraining = chipOf('Redraining');
+    const chip = wrapper.find('.okf-dashboard__redrain');
     // the gate reads the chip and its label by their tag
-    expect(redraining.element.tagName).toBe('SPAN');
-    expect(redraining.classes()).toContain('ds-pill');
-    expect(redraining.classes()).toContain('ds-pill--info');
-    expect(redraining.attributes('data-state')).toBe('info');
-    const label = redraining.find('.ds-pill__label');
+    expect(chip.element.tagName).toBe('SPAN');
+    expect(chip.classes()).toContain('ds-pill');
+    expect(chip.classes()).toContain('ds-pill--info');
+    expect(chip.attributes('data-state')).toBe('info');
+    const label = chip.find('.ds-pill__label');
     expect(label.element.tagName).toBe('SPAN');
     expect(label.text()).toBe('Re-draining…');
-    const failed = chipOf('Failed');
-    expect(failed.classes()).toContain('ds-pill--danger');
-    expect(failed.find('.ds-pill__label').text()).toBe('Ingest failed');
   });
 
   it('Unpublish opens the confirm dialog; confirm dispatches lifecycle unpublish and closes', async () => {

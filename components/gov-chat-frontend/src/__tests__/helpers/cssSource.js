@@ -238,7 +238,6 @@ function splitSelectors(selectorList) {
  *  may hold one level of parentheses (`:deep(.a:nth-child(2))`); a deeper
  *  one is not recognised, and X is then not read. */
 const SCOPED_ESCAPE = /(["'])(?:\\.|(?!\1)[^\\])*\1|(::?v?-?(?:deep|global|slotted))\(((?:[^()]|\([^()]*\))*)\)/g;
-const GLOBAL_ESCAPE = /global$/;
 const CUT = '\u0000';
 
 /** `selector` with every scoped escape replaced by what Vue's compiler
@@ -248,7 +247,7 @@ function unscoped(selector) {
   const text = selector.replace(SCOPED_ESCAPE, (match, quote, name, inner) => {
     if (quote) return match;
     // the compiler drops what follows `:global(X)`: the marker is where the cut lands
-    return ` ${inner}${GLOBAL_ESCAPE.test(name) ? CUT : ''}`;
+    return ` ${inner}${/global$/.test(name) ? CUT : ''}`;
   });
   const cut = text.indexOf(CUT);
   return cut === -1 ? text : text.slice(0, cut);
@@ -404,19 +403,21 @@ function selectorIdentity(selector) {
  * (`.row .ds-pill`) are ignored and pseudo-class arguments (`:has(.x)`) are
  * not part of the subject compound, so `.row--meta:has(.ds-pill)` does not
  * answer for `.ds-pill`; a pseudo-element rule (`.ds-pill::before`) styles
- * the pseudo-element, not the pill itself, so it never matches. A scoped
- * escape (`.row :deep(.ds-pill)`) is read as what its compiler keeps, and
- * `target` may also be a RegExp, for a family of spellings such as a
- * component's variant classes; its `g` flag is dropped, so the test keeps no
- * state from one call to the next.
+ * the pseudo-element, not the pill itself, so it never matches. A subject
+ * that is only pseudo-classes (`> :last-child`, `:is(.ds-pill)`) may be any
+ * element, so it answers for every target. A scoped escape (`.row :deep(.x)`)
+ * is read as what its compiler keeps. `target` may also be a RegExp, for a
+ * family of spellings such as a component's variant classes; it is rebuilt on
+ * every call, so a global one keeps no state from one call to the next.
  */
 function selectorTargets(selectorList, target) {
   const wholeName = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])');
-  const re = target instanceof RegExp ? new RegExp(target.source, target.flags.replace('g', '')) : wholeName(target);
+  const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : wholeName(target);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
-    return re.test(stripPseudoClasses(compound));
+    const name = stripPseudoClasses(compound);
+    return name === '' || re.test(name);
   });
 }
 

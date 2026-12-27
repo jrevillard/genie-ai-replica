@@ -31,6 +31,13 @@
 # because it removes that comparison from the coverage check. A gate that
 # reads a NORMALISED flag against an UNQUOTED integer literal (`== 1`) is
 # dead in both spellings and fails the run outright.
+#
+# The agent secrets' vault assert is proven here too (section 7): its two
+# conditions are extracted from the task and rendered for a null, an empty,
+# a blank and two usable values. That predicate's meaning lives in the
+# templating engine — env.j2 renders a null as an EMPTY row, while inside an
+# expression `None | trim` is the text "None" — so a predicate that reads
+# correctly can pass a null secret. It is rendered, never read.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root
@@ -779,9 +786,80 @@ for value in '{"chat_streaming_enabled": ""}' '{"chat_streaming_enabled": "maybe
     fail "the validation play accepted a chat_streaming_enabled spelling it cannot interpret ($value) — the table and the row disagree"
 done
 
+# ---------------------------------------------------------------------------
+# 7. The agent secrets' vault assert. The agent tier is always on and its
+#    service fails closed on an empty audit key or store password, so
+#    deploy.yml's vault assert must refuse a null and a blank value. env.j2
+#    renders a null as an EMPTY row, while inside an expression `None |
+#    trim` is the text "None" and `None | default('')` stays None: a
+#    predicate that reads correctly PASSES a null secret. The two conditions
+#    are therefore EXTRACTED from the task and rendered through a real
+#    ansible run for every input class.
+# ---------------------------------------------------------------------------
+python3 - "$DEPLOY" "$TMP" <<'PYEOF'
+import sys, yaml
+deploy, tmp = sys.argv[1], sys.argv[2]
+doc = yaml.safe_load(open(deploy))
+task = None
+def walk(steps):
+    global task
+    for step in steps or []:
+        if not isinstance(step, dict):
+            continue
+        if step.get("name") == "Validate required vault variables":
+            task = step
+        for key in ("block", "rescue", "always"):
+            walk(step.get(key))
+for play in doc:
+    for key in ("pre_tasks", "tasks", "post_tasks"):
+        walk(play.get(key))
+if task is None:
+    sys.exit("could not find the 'Validate required vault variables' task in %s" % deploy)
+that = (task.get("ansible.builtin.assert") or task.get("assert") or {}).get("that") or []
+# input -> whether the deploy must continue
+cases = (("null", "null", False), ('""', "empty", False), ('"   "', "blank", False),
+         ('" abc "', "spaced", True), ('"abc"', "plain", True))
+lines = ["- name: GENIE.AI agent-secret vault-assert render", "  hosts: localhost",
+         "  connection: local", "  gather_facts: false", "  tasks:"]
+for secret in ("agent_audit_key", "agent_arango_password"):
+    hits = [c for c in that if c.split(" ")[0] == secret]
+    if len(hits) != 1:
+        sys.exit("expected exactly one vault-assert condition on %s in %s, found %d"
+                 % (secret, deploy, len(hits)))
+    for value, label, _ in cases:
+        lines += ["    - name: %s %s" % (secret, label),
+                  "      ansible.builtin.set_fact:",
+                  '        _verdicts: "{{ _verdicts | default([]) + [%s] }}"' % hits[0],
+                  "      vars:",
+                  "        %s: %s" % (secret, value)]
+lines += ["    - name: Persist the verdicts",
+          "      ansible.builtin.copy:",
+          '        content: "{{ _verdicts | to_json }}\\n"',
+          '        dest: "{{ verdict_out }}"']
+with open(tmp + "/vault.yml", "w") as fh:
+    fh.write("\n".join(lines) + "\n")
+PYEOF
+
+ansible-playbook -i localhost, "$TMP/vault.yml" -e "verdict_out=$TMP/vault-verdicts.txt" \
+  > "$TMP/vault.log" 2>&1 ||
+  { tail -20 "$TMP/vault.log" >&2; fail "the agent-secret vault-assert render failed"; }
+
+python3 - "$TMP/vault-verdicts.txt" <<'PYEOF'
+import json, sys
+verdicts = json.loads(open(sys.argv[1]).read())
+# per secret: null, empty and blank are REFUSED; a spaced and a plain value are accepted
+expected = [False, False, False, True, True] * 2
+if verdicts != expected:
+    sys.exit("FAIL: the vault assert does not judge the agent secrets by what env.j2 renders — "
+             "verdicts %s, expected %s (per secret, in this order: null, empty, blank, spaced, plain). "
+             "A null secret renders an EMPTY row: the assert must refuse it explicitly, never by "
+             "reading its type or trusting `| default('')`." % (verdicts, expected))
+PYEOF
+
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
 echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings."
 echo "OK: the chat_streaming_enabled row renders the canonical lowercase value under every spelling (booleans included);"
+echo "OK: the agent-secret vault assert refuses a null, an empty and a blank secret and accepts a usable one (rendered through ansible)."

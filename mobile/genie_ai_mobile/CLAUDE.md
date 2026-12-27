@@ -78,13 +78,15 @@ lib/design_system/
     ├── ds_button.dart           # DsButton — variants: primary, secondary, ghost, danger
     ├── ds_card.dart             # DsCard — variants: standard, flat, elevated, outline
     ├── ds_input.dart            # DsInput — sizes: sm, md, lg
-    └── ds_modal.dart            # DsModal — sizes: sm, md, lg, xl + DsModal.show()
+    ├── ds_modal.dart            # DsModal — sizes: sm, md, lg, xl + DsModal.show()
+    ├── ds_spinner.dart          # DsSpinner — sizes: sm, md, lg
+    └── ds_state_display.dart    # DsStateDisplay — states: empty, error, loading
 ```
 
 ### Rules
 
 1. **Always use `ThemeManager().tokens`** — Returns `AppTokens` with type-safe color getters. Never use the old `getColors()` map.
-2. **Always use DS components** — If a DS component exists for a pattern (button, card, input, modal), use it. Do not create ad-hoc implementations.
+2. **Always use DS components** — If a DS component exists for a pattern, use it. Do not create ad-hoc implementations. The tree above is the inventory of what exists.
 3. **Always use DS tokens** — All colors must reference `tokens.accent`, `tokens.fg`, etc. Never hardcode `Color(0x...)`.
 4. **Use `DsSpacing` and `DsRadii`** — Replace magic numbers with the token constants.
 5. **Options API** — All components use stateful/stateless widgets. Follow existing conventions.

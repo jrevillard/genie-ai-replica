@@ -54,13 +54,14 @@ public/config/
 src/
 ├── theme-components.css   # Global component selectors using DS tokens
 └── components/
-    └── ds/                # DS primitive components (the building blocks)
+    └── ds/                # DS primitive components (the building blocks, 21)
         ├── Button.vue
         ├── Card.vue
+        ├── Dialog.vue
         ├── Modal.vue
         ├── Pill.vue
         ├── Spinner.vue
-        └── StatusTag.vue
+        └── StatusTag.vue  # … and 15 more — full list in the inventory below
 ```
 
 ### Rules
@@ -97,15 +98,25 @@ Before creating a new DS component:
 |-----------|----------|-------|-------|
 | **DsButton** | primary, secondary, ghost, danger | All buttons, links (`tag="a"`) | `variant`, `small`, `disabled`, `tag` |
 | **DsCard** | default, flat, elevated, outline | Panels, metric cards, list items | `variant`, `padding`, `radius`, `hoverable` |
-| **DsFormGroup** | default | Label + input grouping, works with DsInput | `label`, `inputId` |
-| **DsInput** | sm, md, lg + textarea | All text inputs, search, textareas | `modelValue`, `type`, `placeholder`, `disabled`, `readonly`, `inputId`, `size`, `rows` |
-| **DsModal** | sm, md, lg, xl, auto | Dialogs, confirmations | `visible`, `title`, `size`, `scrollable` |
-| **DsSelect** | sm, md, lg | All select dropdowns | `modelValue`, `placeholder`, `disabled`, `inputId`, `size` |
 | **DsCombobox** | sm, md, lg | Searchable dropdowns, country picker, filtered selects | `modelValue`, `options`, `optionLabel`, `optionValue`, `placeholder`, `searchPlaceholder`, `noResultsText`, `disabled`, `size` |
+| **DsDialog** | sm, md, lg, xl, auto (sizes) | Dialogs with typed footer `actions`, on DsModal | `visible`, `title`, `size`, `actions` |
+| **DsFormGroup** | default | Label + input grouping, works with DsInput | `label`, `inputId` |
+| **DsHealthRing** | ok, warn, fail, muted (states) | Circular score ring | `score`, `state`, `size`, `thickness`, `showLabel`, `label`, `ariaLabel` |
+| **DsInfoTip** | — | Inline info icon with a tooltip; optional link | `text`, `label`, `href`, `linkLabel` |
+| **DsInput** | sm, md, lg + textarea | All text inputs, search, textareas | `modelValue`, `type`, `placeholder`, `disabled`, `readonly`, `inputId`, `size`, `rows` |
+| **DsModeSwitch** | basic, expert | Basic/expert mode toggle | `modelValue`, `basicLabel`, `expertLabel`, `helpAriaLabel` |
+| **DsModal** | sm, md, lg, xl, auto | Dialogs, confirmations | `visible`, `title`, `size`, `scrollable`, `isTranslationKey` |
+| **DsOkfMarkdownEditor** | preview, split, source (modes) | Markdown editor for OKF concept documents | `value`, `mode`, `readonly`, `expert`, `enableFrontmatter`, `formatToolbar`, `issues`, `ariaLabel` |
 | **DsPill** | accent, success, warning, danger, info, neutral | Status indicators, labels | `variant` |
+| **DsProgress** | accent, success, warning, danger | Progress bars, determinate or `indeterminate` | `value`, `max`, `variant`, `indeterminate`, `size`, `showLabel`, `label`, `ariaLabel` |
+| **DsSelect** | sm, md, lg | All select dropdowns | `modelValue`, `placeholder`, `disabled`, `inputId`, `size` |
 | **DsSpinner** | sm, md, lg + overlay mode | Loading states | `size`, `overlay` |
+| **DsStateDisplay** | empty, loading, error | Empty/error/loading placeholders | `type`, `message`, `icon`, `iconSize` |
 | **DsStatusTag** | success, error, warning, info, pending | Document/crawl status | `variant` |
+| **DsStepper** | — | Step navigation for wizards | `steps`, `modelValue`, `orientation`, `locked`, `allowJumpBack`, `size`, `ariaLabel` |
+| **DsTable** | — | Data tables with typed columns | `columns`, `rows`, `rowKey`, `hoverable`, `striped`, `loading`, `emptyText`, `sortKey`, `sortDirection` |
 | **DsTabs** | default, fill | Tab navigation, flex-fill layouts | `tabs`, `modelValue`, `fill` |
+| **DsTag** | neutral, accent, success, warning, danger, info | Tags/chips, optionally removable | `label`, `variant`, `size`, `removable` |
 
 ### Extension Points (CSS Custom Properties)
 

@@ -231,13 +231,10 @@ describe('DsPill (AC8)', () => {
 
 // ---------------------------------------------------------------------------
 // The consumers' contract. DsPill declares ONE prop (`variant`) and renders
-// its text from the default slot. Anything else a consumer writes on the tag
-// is not read by the component: it falls through to the root as a plain HTML
-// attribute (a `label="RAGAS"` renders an EMPTY pill), and a variant the
-// component does not define has no stylesheet rule behind it (an unstyled
-// pill). Neither is visible to a mount: the validator only warns, and a stub
-// standing in for DsPill decides on its own what `label` means. So the
-// contract is read from the consumers' templates.
+// its text from the default slot. What the component cannot honor is read
+// from the consumers' templates (why: the shared reader's header) — here,
+// a `label="RAGAS"` renders an EMPTY pill, an undeclared variant renders
+// an unstyled one, and a pill with no slot content renders nothing at all.
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');
@@ -247,7 +244,7 @@ const { sourceFiles } = require('../../helpers/sourceFiles');
 const SRC = path.join(__dirname, '..', '..', '..');
 
 /** Every DsPill element of one template — Vue resolves all four spellings
- *  to the same component (#3221), so ONE scan matches them all — with what
+ *  to the same component (#3221), so every spelling is scanned — with what
  *  it writes that DsPill cannot honor: [open tag, offences]. The reading
  *  machinery is the shared consumerScan helper; the empty-pill offence is
  *  this gate's opt-in (the component renders its text from the default

@@ -18,25 +18,18 @@
  * DsPill gate, so this module reads at that reach now).
  *
  * The reading is the EXTENDED one (#3221): a bound variant expression is
- * read for every string literal it can return — the whole value, a ternary
- * arm, a `||` / `??` / `&&` fallback — not just a whole-literal value, and
- * the attributes are read quote-aware through cssSource's `attributesOf`
- * (text inside another attribute's value is not markup, and a valueless
- * attribute is seen). Three conservative misses are documented, not fixed:
- * a literal inside brackets (`(x ?? 'bad')`) belongs to a bracket-depth
- * segment and is not read, a literal with a line-continuation is not read
- * (the escape match does not cross lines), and a variant a script helper
- * computes
- * (`confidenceVariant(score)`) is chosen outside the template and stays
- * outside the scan — reading that one needs a JavaScript parser, a new
- * declared dependency (#3221's option 1). The empty-element offence is
- * per-gate opt-in: pass `{ emptyContent: true }` when the gate's component
- * renders its text from the default slot and an empty element is an
- * offence. Each gate spec keeps only what is genuinely its own — its
+ * read for every string literal it can return, not just a whole-literal
+ * value, and the attributes are read quote-aware through cssSource's
+ * `attributesOf` (text inside another attribute's value is not markup, and
+ * a valueless attribute is seen). The reading's mechanics and its three
+ * conservative misses are `returnedLiterals`'s docstring. The empty-element
+ * offence is per-gate opt-in: pass `{ emptyContent: true }` when the gate's
+ * component renders its text from the default slot and an empty element is
+ * an offence. Each gate spec keeps only what is genuinely its own — its
  * component, its tag spellings, its canary file and its self-test cases.
  */
 
-const { templateOf, scanElements, attributesOf } = require('./cssSource');
+const { templateOf, elementsOf, attributesOf } = require('./cssSource');
 
 /** The string literals a bound expression can return (#3221): the whole
  *  value, a ternary arm, a `||` / `??` / `&&` fallback. The expression is
@@ -136,17 +129,14 @@ function tagOffences(component, tag, html, options) {
 }
 
 /** Every element of one template whose tag matches one of `tagSpellings` —
- *  Vue resolves the kebab-case spelling to the same component, so ONE scan
- *  matches them all — with what it writes that `component` cannot honor:
- *  [open tag, offences]. */
+ *  Vue resolves the kebab-case spelling to the same component, so every
+ *  spelling is scanned — with what it writes that `component` cannot
+ *  honor: [open tag, offences]. */
 function consumerOffences(template, component, tagSpellings, options = {}) {
   const markup = templateOf(template);
-  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const openRe = new RegExp(`^<(?:${tagSpellings.map(escapeRe).join('|')})\\b`);
-  return scanElements(markup, (open) => openRe.test(open)).map((el) => [
-    el.tag,
-    tagOffences(component, el.tag, el.html, options)
-  ]);
+  return tagSpellings.flatMap((spell) =>
+    elementsOf(markup, spell).map((el) => [el.tag, tagOffences(component, el.tag, el.html, options)])
+  );
 }
 
 module.exports = { consumerOffences };

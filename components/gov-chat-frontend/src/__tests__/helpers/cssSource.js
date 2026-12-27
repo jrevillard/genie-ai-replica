@@ -11,11 +11,45 @@
  * imports it.
  */
 
+/** One source with every <script> block removed, block by block. A
+ *  one-line block closes on its opener's own line; anything else closes at
+ *  the first line-anchored </script>, so a `</script>` inside a JS string
+ *  does not end the block early. No anchored close: keep the text (a false
+ *  positive beats a swallowed template). */
+function stripScripts(src) {
+  const CLOSE = '</script>';
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const open = src.indexOf('<script', i);
+    if (open === -1) {
+      out += src.slice(i);
+      break;
+    }
+    out += src.slice(i, open);
+    const lineEnd = src.indexOf('\n', open);
+    const sameLine = src.indexOf(CLOSE, open);
+    let close = -1;
+    if (sameLine !== -1 && (lineEnd === -1 || sameLine < lineEnd)) {
+      close = sameLine + CLOSE.length;
+    } else {
+      const anchored = /^[ \t]*<\/script>/m.exec(src.slice(open));
+      if (anchored) close = open + anchored.index + anchored[0].length;
+    }
+    if (close === -1) {
+      out += src.slice(open);
+      break;
+    }
+    i = close;
+  }
+  return out;
+}
+
 /** Drop <script> blocks (and HTML comments) so a template literal in a
  *  component's script can never masquerade as a <style> block or a
  *  <template> element (FileDetailsDialog embeds a `<style>` string). */
 function withoutScriptsAndComments(source) {
-  return source.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<!--[\s\S]*?-->/g, '');
+  return stripScripts(source).replace(/<!--[\s\S]*?-->/g, '');
 }
 
 /** Every top-level <style> block of one component source, in document order. */
@@ -76,6 +110,9 @@ function stripComments(css) {
     } else if (c === '/' && css[i + 1] === '*') {
       const end = css.indexOf('*/', i + 2);
       if (end === -1) break;
+      const prev = out[out.length - 1] || '';
+      const next = css[end + 2] || '';
+      if (prev && next && !/\s/.test(prev) && !/\s/.test(next)) out += ' ';
       i = end + 1;
     } else {
       out += c;
@@ -185,36 +222,9 @@ function splitSelectors(selectorList) {
   return parts.map((s) => s.trim()).filter(Boolean);
 }
 
-/**
- * A selector's identity: the text before its first top-level pseudo-class
- * suffix, so `.a:has(.b)` and `.a:hover` both describe the `.a` target.
- * A pseudo-element (`::before`) keeps its identity, so it never answers for
- * the base selector.
- */
-function selectorIdentity(selector) {
-  let depth = 0;
-  let quote = null;
-  for (let i = 0; i < selector.length; i++) {
-    const c = selector[i];
-    if (quote) {
-      if (c === '\\') i += 1;
-      else if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "'") quote = c;
-    else if (c === '(') depth += 1;
-    else if (c === ')' && depth > 0) depth -= 1;
-    else if (c === ':' && depth === 0) {
-      if (selector[i + 1] === ':') return selector.trim();
-      return selector.slice(0, i).trim();
-    }
-  }
-  return selector.trim();
-}
-
-/** The subject compound of one selector: the last compound selector with its
- *  pseudo-classes/elements (and their arguments) removed. */
-function subjectCompound(selector) {
+/** The raw subject compound of one selector: its last compound selector
+ *  (prefixes and combinators dropped). */
+function subjectText(selector) {
   let depth = 0;
   let brackets = 0;
   let quote = null;
@@ -239,21 +249,45 @@ function subjectCompound(selector) {
       start = i + 1;
     }
   }
+  return selector.slice(start).trim();
+}
+
+/** True when the selector's subject compound carries a `::pseudo-element`. */
+function hasPseudoElement(compound) {
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < compound.length; i++) {
+    const c = compound[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === ':' && depth === 0 && compound[i + 1] === ':') return true;
+  }
+  return false;
+}
+
+/** Strip pseudo-classes (and their arguments) from a subject compound. */
+function stripPseudoClasses(compound) {
   let out = '';
-  for (let i = start; i < selector.length; i++) {
-    const c = selector[i];
+  for (let i = 0; i < compound.length; i++) {
+    const c = compound[i];
     if (c !== ':') {
       out += c;
       continue;
     }
     let j = i + 1;
-    while (j < selector.length && /[\w-]/.test(selector[j])) j += 1;
-    if (selector[j] === '(') {
+    while (j < compound.length && /[\w-]/.test(compound[j])) j += 1;
+    if (compound[j] === '(') {
       let d = 1;
       let q = null;
       j += 1;
-      while (j < selector.length && d > 0) {
-        const ch = selector[j];
+      while (j < compound.length && d > 0) {
+        const ch = compound[j];
         if (q) {
           if (ch === '\\') j += 1;
           else if (ch === q) q = null;
@@ -269,16 +303,52 @@ function subjectCompound(selector) {
 }
 
 /**
+ * A selector's identity: its subject compound with its first top-level
+ * pseudo-class suffix removed (`.a:has(.b)` and `.a:hover` both describe
+ * `.a`; `.a:hover .b` describes `.b`). A pseudo-element (`::before`) keeps
+ * its whole subject compound, so it never answers for the base selector,
+ * and a bare pseudo-class (`:root`) is its own identity instead of ''.
+ */
+function selectorIdentity(selector) {
+  const compound = subjectText(selector);
+  if (!compound) return selector.trim();
+  if (hasPseudoElement(compound)) return compound;
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < compound.length; i++) {
+    const c = compound[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && depth > 0) depth -= 1;
+    else if (c === ':' && depth === 0) {
+      if (i === 0) return compound;
+      return compound.slice(0, i).trim();
+    }
+  }
+  return compound;
+}
+
+/**
  * True when any selector in `selectorList` targets the element `target`
  * (one simple selector such as `.ds-pill`) as its subject. Prefixes
  * (`.row .ds-pill`) are ignored and pseudo-class arguments (`:has(.x)`) are
  * not part of the subject compound, so `.row--meta:has(.ds-pill)` does not
- * answer for `.ds-pill`.
+ * answer for `.ds-pill`; a pseudo-element rule (`.ds-pill::before`) styles
+ * the pseudo-element, not the pill itself, so it never matches.
  */
 function selectorTargets(selectorList, target) {
   const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(escaped + '(?![\\w-])');
-  return splitSelectors(selectorList).some((selector) => re.test(subjectCompound(selector)));
+  return splitSelectors(selectorList).some((selector) => {
+    const compound = subjectText(selector);
+    if (hasPseudoElement(compound)) return false;
+    return re.test(stripPseudoClasses(compound));
+  });
 }
 
 /**
@@ -337,13 +407,11 @@ function splitDeclarations(body) {
   return parts;
 }
 
-/**
- * Every declaration of `prop` in a rule body, value trimmed (a trailing
- * `!important` is stripped so the value is the one the browser applies), in
- * source order. Matched by whole property name so `overflow` never answers
- * with `text-overflow`'s value.
- */
-function declarations(body, prop) {
+/** Every declaration of `prop` in a rule body, with the value trimmed and a
+ *  trailing `!important` removed (the flag is kept for `declares()`), in
+ *  source order. Matched by whole property name so `overflow` never answers
+ *  with `text-overflow`'s value. */
+function declarationEntries(body, prop) {
   if (body == null) return [];
   const wanted = prop.toLowerCase();
   const out = [];
@@ -351,64 +419,80 @@ function declarations(body, prop) {
     const colon = part.indexOf(':');
     if (colon === -1) continue;
     if (part.slice(0, colon).trim().toLowerCase() === wanted) {
-      out.push(
-        part
-          .slice(colon + 1)
-          .trim()
-          .replace(/\s*!important\s*$/i, '')
-          .trim()
-      );
+      const raw = part.slice(colon + 1).trim();
+      const important = /\s*!important\s*$/i.test(raw);
+      out.push({ value: raw.replace(/\s*!important\s*$/i, '').trim(), important });
     }
   }
   return out;
 }
 
 /**
- * True when the EFFECTIVE (last-wins) declaration of `prop` in the rule body
- * is exactly `value` (whitespace normalized, unquoted keyword case folded):
- * `flex-wrap: wrap` never matches `wrap-reverse`, `overflow: hidden` never
- * matches `overflow: hidden auto`, and a later `max-width: none` defeats an
- * earlier `max-width: 100%`.
+ * Every declaration of `prop` in a rule body, value trimmed and `!important`
+ * stripped, in source order. Matched by whole property name so `overflow`
+ * never answers with `text-overflow`'s value.
+ */
+function declarations(body, prop) {
+  return declarationEntries(body, prop).map((entry) => entry.value);
+}
+
+/**
+ * True when the EFFECTIVE declaration of `prop` in the rule body is exactly
+ * `value` (whitespace normalized, unquoted keyword case folded): `!important`
+ * declarations beat normal ones (and the last important wins), otherwise the
+ * last declaration wins. `flex-wrap: wrap` never matches `wrap-reverse`,
+ * `overflow: hidden` never matches `overflow: hidden auto`, and a later
+ * `max-width: none` defeats an earlier `max-width: 100%`.
  */
 function declares(body, prop, value) {
   const normalize = (s) => s.replace(/\s+/g, ' ').trim();
   const fold = (s) => (/["']/.test(s) ? s : s.toLowerCase());
-  const values = declarations(body, prop);
-  return values.length > 0 && fold(normalize(values[values.length - 1])) === fold(normalize(value));
+  const entries = declarationEntries(body, prop);
+  if (!entries.length) return false;
+  const important = entries.filter((entry) => entry.important);
+  const pool = important.length ? important : entries;
+  const effective = pool[pool.length - 1].value;
+  return fold(normalize(effective)) === fold(normalize(value));
 }
 
 /** Every <DsPill> element in a template: its open tag and its full markup.
- *  The open-tag scan respects quoted attribute values (a `>` inside an
- *  expression does not end the tag) and the closing-tag scan accepts the
- *  multiline `</DsPill >` Prettier produces. */
+ *  HTML comments are dropped, the open-tag scan respects quoted attribute
+ *  values (a `>` inside an expression does not end the tag) and the
+ *  closing-tag scan accepts the multiline `</DsPill >` Prettier produces. */
 function dsPillElements(template) {
+  const src = template.replace(/<!--[\s\S]*?-->/g, '');
   const out = [];
-  const re = /<DsPill\b/g;
-  let m;
-  while ((m = re.exec(template)) !== null) {
-    let i = m.index + m[0].length;
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt === -1) break;
+    let j = lt + 1;
     let quote = null;
-    for (; i < template.length; i++) {
-      const c = template[i];
+    for (; j < src.length; j++) {
+      const c = src[j];
       if (quote) {
         if (c === quote) quote = null;
       } else if (c === '"' || c === "'") {
         quote = c;
       } else if (c === '>') {
-        i += 1;
+        j += 1;
         break;
       }
     }
-    const tag = template.slice(m.index, i);
-    if (tag.trimEnd().endsWith('/>')) {
-      out.push({ tag, html: tag });
-      re.lastIndex = i;
-      continue;
+    const tag = src.slice(lt, j);
+    if (/^<DsPill\b/.test(tag)) {
+      if (tag.trimEnd().endsWith('/>')) {
+        out.push({ tag, html: tag });
+        i = j;
+      } else {
+        const close = /<\/DsPill\s*>/.exec(src.slice(j));
+        const end = close ? j + close.index + close[0].length : j;
+        out.push({ tag, html: src.slice(lt, end) });
+        i = end;
+      }
+    } else {
+      i = j;
     }
-    const close = /<\/DsPill\s*>/.exec(template.slice(i));
-    const end = close ? i + close.index + close[0].length : i;
-    out.push({ tag, html: template.slice(m.index, end) });
-    re.lastIndex = end;
   }
   return out;
 }
@@ -417,6 +501,7 @@ module.exports = {
   styleBlocks,
   styleBlock,
   templateOf,
+  stripScripts,
   rule,
   allRules,
   splitSelectors,

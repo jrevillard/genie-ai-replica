@@ -150,6 +150,25 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.find('.ds-pill__suffix button').attributes('title')).toBe('Remove item');
   });
 
+  it('updates the fallback title when the slot text changes while hovered', async () => {
+    const Host = {
+      components: { DsPill },
+      data() {
+        return { text: 'one' };
+      },
+      template: '<DsPill>{{ text }}</DsPill>'
+    };
+    const wrapper = mount(Host);
+    const pill = wrapper.findComponent(DsPill);
+    setLabelOverflow(pill, { scrollWidth: 200, clientWidth: 50 });
+    await pill.trigger('mouseenter');
+    expect(pill.find('.ds-pill__label').attributes('title')).toBe('one');
+    wrapper.vm.text = 'two';
+    await nextTick();
+    expect(pill.find('.ds-pill__label').text()).toBe('two');
+    expect(pill.find('.ds-pill__label').attributes('title')).toBe('two');
+  });
+
   it('reads updated slotted text on the next hover', async () => {
     const Counter = {
       template: '<span>{{ n }}</span>',

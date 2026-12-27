@@ -22,7 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { styleBlocks } = require('./helpers/cssSource');
+const { styleBlocks, stripScripts } = require('./helpers/cssSource');
 
 const SRC = path.resolve(__dirname, '..');
 // The global token definitions moved to the runtime-config location (main's
@@ -108,40 +108,6 @@ function withoutVar(value) {
       out += value[i];
       i += 1;
     }
-  }
-  return out;
-}
-
-/** One source with every <script> block removed, block by block. */
-function stripScripts(src) {
-  const CLOSE = '</script>';
-  let out = '';
-  let i = 0;
-  while (i < src.length) {
-    const open = src.indexOf('<script', i);
-    if (open === -1) {
-      out += src.slice(i);
-      break;
-    }
-    out += src.slice(i, open);
-    // A one-line block closes on its opener's own line; anything else closes
-    // at the first line-anchored </script>, so a `</script>` inside a JS
-    // string does not end the block early. No anchored close: keep the text
-    // (a false positive beats a swallowed template).
-    const lineEnd = src.indexOf('\n', open);
-    const sameLine = src.indexOf(CLOSE, open);
-    let close = -1;
-    if (sameLine !== -1 && (lineEnd === -1 || sameLine < lineEnd)) {
-      close = sameLine + CLOSE.length;
-    } else {
-      const anchored = /^[ \t]*<\/script>/m.exec(src.slice(open));
-      if (anchored) close = open + anchored.index + anchored[0].length;
-    }
-    if (close === -1) {
-      out += src.slice(open);
-      break;
-    }
-    i = close;
   }
   return out;
 }

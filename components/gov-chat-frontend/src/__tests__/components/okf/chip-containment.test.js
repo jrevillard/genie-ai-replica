@@ -272,11 +272,18 @@ describe('free-text truncating elements expose the full value on hover (#3176, #
     // DsPill's `.ds-pill__label` ellipsizes every capped pill; these carry
     // free-form or long text (server errors, service/context names, translated
     // warnings), so the parsed <DsPill> element must carry a title for each.
-    const hasTitleAttribute = (html) => /(?:^|\s)(?:v-bind:|:)?title\s*=/.test(html);
+    const hasTitleAttribute = (markup) => /(?:^|\s)(?:v-bind:|:)?title\s*=/.test(markup);
+    // The label's title lives either on the pill root or inside the default
+    // slot; a title on a suffix control must not satisfy the gate.
+    const labelMarkupOf = (pill) => {
+      const content = pill.html.slice(pill.tag.length);
+      const suffix = content.search(/<template\b[^>]*(?:#|v-slot:)suffix\b/);
+      return pill.tag + (suffix === -1 ? content : content.slice(0, suffix));
+    };
     const expectTitled = (key, needle) => {
       const pills = dsPillElements(templateOf(key)).filter((p) => p.html.includes(needle));
       expect(pills.length).toBeGreaterThan(0);
-      for (const pill of pills) expect(hasTitleAttribute(pill.html)).toBe(true);
+      for (const pill of pills) expect(hasTitleAttribute(labelMarkupOf(pill))).toBe(true);
     };
     expectTitled('headtest', 'row.error');
     expectTitled('headtest', 'row.failLabel');

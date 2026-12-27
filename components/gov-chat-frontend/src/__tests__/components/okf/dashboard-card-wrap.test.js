@@ -95,9 +95,11 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // resolved over every rule that targets the chip or the row: the pinned
     // properties are declared exactly once for the row and never for the chip.
     const targets = (token) => allRules().filter((r) => selectorTargets(r.selector, token));
-    const chipRules = targets('.okf-dashboard__redrain');
+    const chipRules = [...targets('.okf-dashboard__redrain'), ...targets('.ds-pill')];
     expect(chipRules.filter((r) => declarations(r.body, 'max-width').length > 0)).toEqual([]);
     expect(chipRules.filter((r) => declarations(r.body, 'overflow').length > 0)).toEqual([]);
+    expect(chipRules.filter((r) => declarations(r.body, 'overflow-x').length > 0)).toEqual([]);
+    expect(chipRules.filter((r) => declarations(r.body, 'overflow-y').length > 0)).toEqual([]);
     const rowRules = targets('.okf-dashboard__card-row');
     expect(rowRules.filter((r) => declarations(r.body, 'display').length > 0).length).toBe(1);
   });

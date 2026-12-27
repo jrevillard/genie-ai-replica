@@ -65,6 +65,26 @@ describe('styleBlocks / styleBlock / templateOf', () => {
     expect(styleBlocks(withScript)).toEqual(['\n.a { color: red; }\n']);
   });
 
+  test('script stripping does not end at a </script> inside a JS string', () => {
+    const withScript = [
+      '<template><p /></template>',
+      '<script>',
+      'const s = "</script><style>.fake { color: red; }</style>";',
+      '</script>',
+      '<style scoped>',
+      '.real { color: blue; }',
+      '</style>'
+    ].join('\n');
+    expect(styleBlocks(withScript)).toEqual(['\n.real { color: blue; }\n']);
+    expect(templateOf(withScript)).toBe('<template><p /></template>');
+  });
+
+  test('styleBlock keeps a token boundary where a comment separated two tokens', () => {
+    const style = styleBlock('<style>.a { margin: 1px/*x*/2px; }</style>');
+    expect(style).toContain('margin: 1px 2px;');
+    expect(declarations(rule(style, '.a'), 'margin')).toEqual(['1px 2px']);
+  });
+
   test('templateOf returns the whole source when there is no template or style block', () => {
     expect(templateOf('.a { color: red; }')).toBe('.a { color: red; }');
   });
@@ -139,9 +159,18 @@ describe('rule / allRules', () => {
 
   test('a pseudo-element never answers for its base selector', () => {
     expect(selectorIdentity('.a::before')).toBe('.a::before');
+    expect(selectorIdentity('.a:hover::before')).toBe('.a:hover::before');
     const style2 = styleBlock('<style>.a::before { content: ""; max-width: 100%; }</style>');
     expect(rule(style2, '.a')).toBeNull();
     expect(rule(style2, '.a::before')).toBe(' content: ""; max-width: 100%; ');
+  });
+
+  test('selectorIdentity reads the subject compound and keeps a bare pseudo-class non-empty', () => {
+    expect(selectorIdentity('.a:hover .b')).toBe('.b');
+    expect(selectorIdentity('.a:hover::before')).toBe('.a:hover::before');
+    expect(selectorIdentity(':root')).toBe(':root');
+    const style2 = styleBlock('<style>.a:hover .b { max-width: none; }</style>');
+    expect(rule(style2, '.a')).toBeNull();
   });
 
   test('selectorTargets matches the subject compound only, not :has() arguments', () => {
@@ -150,6 +179,11 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.row .chip', '.chip')).toBe(true);
     expect(selectorTargets('.chip--modifier', '.chip')).toBe(false);
     expect(selectorTargets('.chip, .other', '.other')).toBe(true);
+  });
+
+  test('selectorTargets never matches a pseudo-element rule', () => {
+    expect(selectorTargets('.ds-pill::before', '.ds-pill')).toBe(false);
+    expect(selectorTargets('.ds-pill:hover', '.ds-pill')).toBe(true);
   });
 
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
@@ -201,6 +235,17 @@ describe('dsPillElements', () => {
     expect(pills[1].tag).toBe('<DsPill class="self-closing" />');
     expect(pills[2].html).toBe('<DsPill class="second">two</DsPill>');
   });
+
+  test('ignores commented-out pills and DsPill text inside an attribute value', () => {
+    const template = [
+      '<!-- note > <DsPill>old</DsPill> -->',
+      '<div data-template="<DsPill>"></div>',
+      '<DsPill class="real">new</DsPill>'
+    ].join('\n');
+    const pills = dsPillElements(template);
+    expect(pills).toHaveLength(1);
+    expect(pills[0].tag).toBe('<DsPill class="real">');
+  });
 });
 
 describe('declarations / declares', () => {
@@ -225,6 +270,13 @@ describe('declarations / declares', () => {
     expect(declares('max-width: 100% !important', 'max-width', '100%')).toBe(true);
     expect(declares('flex-wrap: WRAP', 'flex-wrap', 'wrap')).toBe(true);
     expect(declares('content: "A"', 'content', '"a"')).toBe(false);
+  });
+
+  test('declares lets !important declarations beat later normal ones', () => {
+    expect(declares('max-width: 100% !important; max-width: none', 'max-width', '100%')).toBe(true);
+    expect(declares('max-width: 100% !important; max-width: none', 'max-width', 'none')).toBe(false);
+    expect(declares('max-width: none; max-width: 100% !important', 'max-width', '100%')).toBe(true);
+    expect(declares('max-width: none; max-width: 50%', 'max-width', '50%')).toBe(true);
   });
 
   test('declarations keeps semicolons inside parentheses and quoted strings', () => {

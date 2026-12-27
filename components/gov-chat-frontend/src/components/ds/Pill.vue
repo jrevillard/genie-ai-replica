@@ -19,6 +19,10 @@ export default {
       validator: (v) => VARIANTS.includes(v)
     }
   },
+  updated() {
+    // Keep a fallback title set while hovered in sync with slot updates.
+    this.syncLabelTitle();
+  },
   methods: {
     /** #3196 — the label ellipsizes when the pill is capped, so a TRUNCATED
      *  label exposes its full text on hover. Runs on mouseenter so it reads

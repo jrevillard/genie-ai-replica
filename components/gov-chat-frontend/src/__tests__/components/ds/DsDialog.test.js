@@ -1,9 +1,10 @@
 import { mount } from '@vue/test-utils';
 import DsDialog from '@/components/ds/Dialog.vue';
+import { SIZES } from '@/components/ds/Modal.vue';
 
-const mountAndOpen = async (attrs = {}) => {
+const mountAndOpen = async (attrs = {}, props = {}) => {
   const wrapper = mount(DsDialog, {
-    props: { visible: false, title: 'T' },
+    props: { visible: false, title: 'T', ...props },
     attrs,
     slots: { default: '<p>body</p>' },
     attachTo: document.body
@@ -40,6 +41,59 @@ describe('DsDialog', () => {
       const backdrop = document.body.querySelector('.ds-modal-backdrop');
       expect(backdrop.classList).toContain('ds-modal-backdrop');
       wrapper.unmount();
+    });
+  });
+
+  describe('Size prop', () => {
+    // DsDialog wraps DsModal and must accept every size DsModal declares —
+    // the two read the same SIZES list. A size the wrapper's validator
+    // rejects still reaches DsModal, so the dialog renders — but Vue logs a
+    // prop-validator warning on every open (the Testing Lab passes
+    // size="auto").
+    const mountSpied = async (props) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const wrapper = await mountAndOpen({}, props);
+        return { wrapper, warnings: warn.mock.calls.flat().join(' ') };
+      } finally {
+        warn.mockRestore();
+      }
+    };
+
+    it.each(SIZES)('accepts the size "%s" DsModal declares', async (size) => {
+      expect(DsDialog.props.size.validator(size)).toBe(true);
+      const { wrapper, warnings } = await mountSpied({ size });
+      try {
+        expect(warnings).not.toMatch(/Invalid prop/);
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    // `auto` is named on purpose: the loop above is derived from SIZES, so
+    // it cannot catch `auto` being dropped from that list — the exact
+    // regression #3220 fixed (the Testing Lab's warning would return).
+    it('accepts auto and renders its size class on the modal', async () => {
+      expect(SIZES).toContain('auto');
+      expect(DsDialog.props.size.validator('auto')).toBe(true);
+      const { wrapper, warnings } = await mountSpied({ size: 'auto' });
+      try {
+        expect(warnings).not.toMatch(/Invalid prop/);
+        expect(document.body.querySelector('.ds-modal').classList).toContain('ds-modal--auto');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('still rejects an undeclared size', async () => {
+      expect(typeof DsDialog.props.size.validator).toBe('function');
+      expect(DsDialog.props.size.validator('huge')).toBe(false);
+      const { wrapper, warnings } = await mountSpied({ size: 'huge' });
+      try {
+        expect(warnings).toMatch(/Invalid prop/);
+      } finally {
+        wrapper.unmount();
+      }
     });
   });
 });

@@ -37,11 +37,9 @@
 </template>
 
 <script>
-import DsModal from './Modal.vue';
+import DsModal, { SIZES } from './Modal.vue';
 import DsButton from './Button.vue';
 import DsSpinner from './Spinner.vue';
-
-const SIZES = ['sm', 'md', 'lg', 'xl'];
 
 export default {
   name: 'DsDialog',

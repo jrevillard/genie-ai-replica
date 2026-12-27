@@ -73,6 +73,7 @@ describe('ds-inventory extractors (fixtures)', () => {
     '| Router views | 2 | `src/views/` |',
     '| Design System primitives | 3 | `src/components/ds/` |',
     '| Chat interface | 2 | `src/components/Chat*.vue` |',
+    '| misc | 0 | `src/misc/` |',
     '| **Total** | **7** | |',
     '',
     '## Design System primitives — `src/components/ds/`',
@@ -89,7 +90,7 @@ describe('ds-inventory extractors (fixtures)', () => {
   ].join('\n');
 
   it('extracts every count claim of the site doc', () => {
-    const claims = siteDocClaims(siteFixture);
+    const claims = siteDocClaims(siteFixture, 'ui-component-inventory-frontend.md');
     expect(claims.descriptionTotal).toBe(7);
     expect(claims.bodyTotal).toBe(7);
     expect(claims.summaryTotal).toBe(7);
@@ -98,14 +99,17 @@ describe('ds-inventory extractors (fixtures)', () => {
     expect(claims.groupRows).toEqual([
       { group: 'Router views', count: 2 },
       { group: 'Design System primitives', count: 3 },
-      { group: 'Chat interface', count: 2 }
+      { group: 'Chat interface', count: 2 },
+      { group: 'misc', count: 0 }
     ]);
   });
 
   it('fails loudly when a site-doc claim line is reworded away', () => {
     const reworded = siteFixture.replace('add up to **7** files', 'describe 7 files');
-    expect(() => siteDocClaims(reworded)).toThrow(/add up to/);
-    expect(() => siteDocClaims(dropLines(siteFixture, '| `ds/'))).toThrow(/DS section table/);
+    expect(() => siteDocClaims(reworded, 'ui-component-inventory-frontend.md')).toThrow(/add up to/);
+    expect(() => siteDocClaims(dropLines(siteFixture, '| `ds/'), 'ui-component-inventory-frontend.md')).toThrow(
+      /DS section table/
+    );
   });
 
   const claudeFixture = [
@@ -128,11 +132,16 @@ describe('ds-inventory extractors (fixtures)', () => {
     '| **DsCard** | default, flat | Panels | `variant` |',
     '| **DsSpinner** | sm, md, lg | Loading | `size` |',
     '',
-    '### Extension Points'
+    '### Extension Points',
+    '',
+    'A table below the inventory in a sibling H3 section must never be counted:',
+    '',
+    '| **DsDecoy** | would-be-counted | | |',
+    ''
   ].join('\n');
 
   it('extracts every count claim of the frontend CLAUDE.md', () => {
-    const claims = claudeMdClaims(claudeFixture);
+    const claims = claudeMdClaims(claudeFixture, 'gov-chat-frontend/CLAUDE.md');
     expect(claims.sketchCount).toBe(3);
     expect(claims.sketchListed).toEqual(['Button.vue', 'Card.vue', 'Spinner.vue']);
     expect(claims.sketchMore).toBe(0);
@@ -141,15 +150,17 @@ describe('ds-inventory extractors (fixtures)', () => {
 
   it('fails loudly when a CLAUDE.md claim line is reworded away', () => {
     const noSketch = claudeFixture.replace('# DS primitive components (the building blocks, 3)', '# the DS folder');
-    expect(() => claudeMdClaims(noSketch)).toThrow(/building blocks/);
+    expect(() => claudeMdClaims(noSketch, 'gov-chat-frontend/CLAUDE.md')).toThrow(/building blocks/);
     const noMore = claudeFixture.replace('# … and 0 more — full list', '# full list');
-    expect(() => claudeMdClaims(noMore)).toThrow(/and .* more/);
-    expect(() => claudeMdClaims(dropLines(claudeFixture, '| **Ds'))).toThrow(/DS Component Inventory/);
+    expect(() => claudeMdClaims(noMore, 'gov-chat-frontend/CLAUDE.md')).toThrow(/and .* more/);
+    expect(() => claudeMdClaims(dropLines(claudeFixture, '| **Ds'), 'gov-chat-frontend/CLAUDE.md')).toThrow(
+      /DS Component Inventory/
+    );
     const noClose = claudeFixture.replace(
       '        └── Spinner.vue  # … and 0 more — full list in the inventory below\n```',
       '        └── Spinner.vue  # … and 0 more — full list in the inventory below'
     );
-    expect(() => claudeMdClaims(noClose)).toThrow(/closed fenced block/);
+    expect(() => claudeMdClaims(noClose, 'gov-chat-frontend/CLAUDE.md')).toThrow(/closed fenced block/);
   });
 });
 
@@ -162,8 +173,8 @@ describe('ds-inventory gate (the real tree)', () => {
   const actualDs = vueFiles(DS_DIR)
     .map((file) => path.basename(file))
     .sort();
-  const site = siteDocClaims(read(SITE_DOC));
-  const claude = claudeMdClaims(read(CLAUDE_MD));
+  const site = siteDocClaims(read(SITE_DOC), 'ui-component-inventory-frontend.md');
+  const claude = claudeMdClaims(read(CLAUDE_MD), 'gov-chat-frontend/CLAUDE.md');
 
   it('recounts a non-empty tree (an empty recount means the walk, not the docs, broke)', () => {
     expect(actualSrc.length).toBeGreaterThan(0);

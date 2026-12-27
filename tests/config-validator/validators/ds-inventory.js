@@ -31,19 +31,21 @@ function vueFiles(directory) {
 }
 
 /** A claim that must exist: the match, or a thrown error naming the
- * marker the reader was looking for. */
-function claim(text, pattern, marker) {
+ * document and the marker the reader was looking for. */
+function claim(text, pattern, marker, doc) {
   const match = pattern.exec(text);
-  if (!match) throw new Error(`ds-inventory: no claim matching ${marker}`);
+  if (!match) throw new Error(`ds-inventory [${doc}]: no claim matching ${marker}`);
   return match;
 }
 
-/** The section of a markdown document from its `## heading` to the next
- * `## ` heading (or end of file). */
-function section(text, headingMarker) {
+/** The section of a markdown document from its heading (the marker must
+ * start with its own `#`s) to the next heading OF THE SAME LEVEL (or end
+ * of file) — an H3 section must not swallow the sibling H3s below it. */
+function section(text, headingMarker, doc) {
   const start = text.indexOf(headingMarker);
-  if (start === -1) throw new Error(`ds-inventory: no section matching ${headingMarker}`);
-  const next = text.indexOf('\n## ', start + headingMarker.length);
+  if (start === -1) throw new Error(`ds-inventory [${doc}]: no section matching ${headingMarker}`);
+  const level = /^#+/.exec(headingMarker)[0].length;
+  const next = text.indexOf(`\n${'#'.repeat(level)} `, start + headingMarker.length);
   return next === -1 ? text.slice(start) : text.slice(start, next);
 }
 
@@ -55,27 +57,30 @@ function section(text, headingMarker) {
  *  - `groupRows` — every non-Total Summary row, for the arithmetic check;
  *  - `dsTableFiles` — the File column of the DS section's table (the
  *    component names derive from these: `Ds` + basename). */
-function siteDocClaims(text) {
+function siteDocClaims(text, doc) {
   const descriptionTotal = Number(
-    claim(text, /the (\d+) Vue components in gov-chat-frontend/, 'front-matter "the N Vue components"')[1]
+    claim(text, /the (\d+) Vue components in gov-chat-frontend/, 'front-matter "the N Vue components"', doc)[1]
   );
-  const bodyTotal = Number(claim(text, /add up to \*\*(\d+)\*\* files/, '"add up to **N** files"')[1]);
-  const summary = section(text, '## Summary');
-  const summaryTotal = Number(claim(summary, /^\| \*\*Total\*\* \| \*\*(\d+)\*\* \|/m, 'Summary Total row')[1]);
+  const bodyTotal = Number(claim(text, /add up to \*\*(\d+)\*\* files/, '"add up to **N** files"', doc)[1]);
+  const summary = section(text, '## Summary', doc);
+  const summaryTotal = Number(claim(summary, /^\| \*\*Total\*\* \| \*\*(\d+)\*\* \|/m, 'Summary Total row', doc)[1]);
   const summaryDs = Number(
-    claim(summary, /^\| Design System primitives \| (\d+) \|/m, 'Summary Design System primitives row')[1]
+    claim(summary, /^\| Design System primitives \| (\d+) \|/m, 'Summary Design System primitives row', doc)[1]
   );
-  const groupRows = Array.from(summary.matchAll(/^\| ([A-Z][^|\n]*?) \| (\d+) \| /gm), (m) => ({
+  // A group row is any non-bold row with a numeric count — the bold anchor
+  // is what keeps the Total row out, so a lowercase group label is a row
+  // like any other, never a silently-dropped one.
+  const groupRows = Array.from(summary.matchAll(/^\| ([^\s*|][^|\n]*?) \| (\d+) \| /gm), (m) => ({
     group: m[1].trim(),
     count: Number(m[2])
   }));
-  if (groupRows.length === 0) throw new Error('ds-inventory: no Summary group rows');
-  const dsSection = section(text, '## Design System primitives');
+  if (groupRows.length === 0) throw new Error(`ds-inventory [${doc}]: no Summary group rows`);
+  const dsSection = section(text, '## Design System primitives', doc);
   const dsTableFiles = Array.from(
     dsSection.matchAll(/^\| `Ds[A-Za-z0-9]+` \| `ds\/([A-Za-z0-9]+)\.vue` \|/gm),
     (m) => `${m[1]}.vue`
   );
-  if (dsTableFiles.length === 0) throw new Error('ds-inventory: no DS section table rows');
+  if (dsTableFiles.length === 0) throw new Error(`ds-inventory [${doc}]: no DS section table rows`);
   return { descriptionTotal, bodyTotal, summaryTotal, summaryDs, groupRows, dsTableFiles };
 }
 
@@ -85,10 +90,15 @@ function siteDocClaims(text) {
  *    sketch deliberately lists a prefix of the set);
  *  - `sketchMore` — the "… and N more" remainder;
  *  - `dsTableNames` — the DS Component Inventory table's first column. */
-function claudeMdClaims(text) {
-  const sketchMatch = claim(text, /DS primitive components \(the building blocks, (\d+)\)/, 'sketch "building blocks"');
+function claudeMdClaims(text, doc) {
+  const sketchMatch = claim(
+    text,
+    /DS primitive components \(the building blocks, (\d+)\)/,
+    'sketch "building blocks"',
+    doc
+  );
   const sketchCount = Number(sketchMatch[1]);
-  const sketchMore = Number(claim(text, /# … and (\d+) more/, 'sketch "and N more"')[1]);
+  const sketchMore = Number(claim(text, /# … and (\d+) more/, 'sketch "and N more"', doc)[1]);
   // The sketch is the fenced block that CARRIES the marker line — the first
   // ``` of the file is not necessarily this block's. A missing fence is the
   // same loud failure as any other missing marker: slice() would otherwise
@@ -97,14 +107,14 @@ function claudeMdClaims(text) {
   const open = text.lastIndexOf('```', sketchMatch.index);
   const close = text.indexOf('```', sketchMatch.index);
   if (open === -1 || close === -1) {
-    throw new Error('ds-inventory: the architecture sketch is not a closed fenced block');
+    throw new Error(`ds-inventory [${doc}]: the architecture sketch is not a closed fenced block`);
   }
   const sketch = text.slice(open, close);
   const sketchListed = Array.from(sketch.matchAll(/[│├└─\s](\w+)\.vue\s*(?:#|$)/gm), (m) => `${m[1]}.vue`);
-  if (sketchListed.length === 0) throw new Error('ds-inventory: no listed files in the sketch');
-  const table = section(text, '### DS Component Inventory');
+  if (sketchListed.length === 0) throw new Error(`ds-inventory [${doc}]: no listed files in the sketch`);
+  const table = section(text, '### DS Component Inventory', doc);
   const dsTableNames = Array.from(table.matchAll(/^\| \*\*(Ds[A-Za-z0-9]+)\*\* \|/gm), (m) => m[1]);
-  if (dsTableNames.length === 0) throw new Error('ds-inventory: no DS Component Inventory rows');
+  if (dsTableNames.length === 0) throw new Error(`ds-inventory [${doc}]: no DS Component Inventory rows`);
   return { sketchCount, sketchListed, sketchMore, dsTableNames };
 }
 

@@ -5,7 +5,8 @@
 //
 // The doc-repo producer-source adapter (MR 4l of the hexagonal
 // carry-over, #2711) — the documents-import's three HTTP legs, moved
-// VERBATIM from services/producer-service.js: the per-file okf_repo_id
+// VERBATIM from services/producer-service.js (the legacy shim, deleted in
+// #3207): the per-file okf_repo_id
 // stamp PATCH, the /download stream-to-Buffer read with the hard byte
 // cap (crawl-parity: the content-length is often absent, so the cap is
 // enforced on accumulation), and the per-file ingestion-log mirror

@@ -286,7 +286,7 @@ describe('pii-client retry + payload validation (code-review #2/#17)', () => {
 // ─── Discovery: BOTH repo stamps, unioned (the file-discovery stamp bug) ─────
 //
 // A repo built from uploads carries source documents stamped `okf_repo_id`
-// (producer-service.stampSources) with `repo_id: null`. Discovery filtered on
+// (producer-documents stampSources) with `repo_id: null`. Discovery filtered on
 // `repo_id` alone, so it matched ZERO rows: the scan examined nothing, the
 // repo was still stamped "PII scanned / complete", and every source stayed
 // unscanned. A bundle artifact carries `repo_id`, so both stamps must be read.

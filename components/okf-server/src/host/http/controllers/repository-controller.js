@@ -379,7 +379,7 @@ function createRepositoryController({
    * document-repository files into ONE OKF repository. Mirrors convertFromCrawl:
    * create the repo (duplicate-suffix loop, born-right ACL slug), resolve the
    * classification strategy (unknown/absent = heuristics, never a 400), then
-   * hand to producer-service (which stamps source_documents[] + okf_repo_id on
+   * hand to the producer service (which stamps source_documents[] + okf_repo_id on
    * each source doc and runs the whole-corpus conversion under the SHARED
    * conversion slot). Ingested documents are ALLOWED here — the repo's own
    * ingest transition is gated downstream (SOURCES_NOT_RETRACTED).

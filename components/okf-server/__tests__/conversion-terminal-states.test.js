@@ -96,12 +96,11 @@ describe('conversion sweep vocabulary', () => {
       // MR 4j: the crawl writer moved to the hexagon domain — the guard reads
       // BOTH addresses (the intent is unchanged: the writers still emit every
       // documented in-flight status).
-      // The writers live in the hexagon (MR 4l, #2711) and the producer shim
-      // still exists on this branch: BOTH addresses are read (the intent is
+      // The writers live in the hexagon (MR 4l, #2711) and the legacy producer
+      // shim is gone: the domain files are the writers now (the intent is
       // unchanged — every documented in-flight status still emitted).
       const sources = [
         readSource('crawl-conversion-service.js'),
-        readSource('producer-service.js'),
         fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'crawl-conversion', 'service.js'), 'utf8'),
         fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8')
       ].join('\n');
@@ -119,12 +118,12 @@ describe('conversion sweep vocabulary', () => {
       // Named explicitly, not derived: these four are the regression. If a future
       // refactor renames one, this test fails and forces a deliberate decision
       // rather than letting the vocabulary drift apart unnoticed.
-      // The DOMAIN file is the writer home; the producer shim still exists on
-      // this branch, so both are read (the intent unchanged: every documented
-      // in-flight status still emitted).
-      const producer =
-        readSource('producer-service.js') +
-        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8');
+      // The DOMAIN file is the writer home (the legacy producer shim is gone);
+      // the intent is unchanged: every documented in-flight status still emitted.
+      const producer = fs.readFileSync(
+        path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'),
+        'utf8'
+      );
       for (const s of ['converting', 'cross-linking', 'classifying', 'linking-topics']) {
         expect(new RegExp(`status:\\s*'${s}'`).test(producer)).toBe(true);
       }

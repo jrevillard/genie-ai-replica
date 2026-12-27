@@ -667,12 +667,9 @@ describe('components declare the OTel packages their runtime tracing code requir
     const unresolved = manifests.flatMap((component) =>
       component.unresolved.map((where) => `${component.name}:${where}`)
     );
-    // Known pre-existing dead shim: okf-server's producer service still requires
-    // a module that was removed. Any other unresolved local require is a dropped
-    // scan edge that could hide an OTel package.
-    expect(unresolved).toEqual([
-      'genie-okf-server:components/okf-server/services/producer-service.js -> ./topic-link-authoring-service'
-    ]);
+    // Any unresolved local require is a dropped scan edge that could hide an
+    // OTel package.
+    expect(unresolved).toEqual([]);
   });
 
   it('declares every required @opentelemetry/* package in dependencies', () => {

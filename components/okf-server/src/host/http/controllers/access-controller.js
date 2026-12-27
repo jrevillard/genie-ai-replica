@@ -32,9 +32,9 @@
 const Joi = require('joi');
 const nodeCrypto = require('node:crypto');
 const dbService = require('../../../../shared-lib/db-connection-service');
-// producerService is an injected factory dep (its shim rides the barrel).
+// producerService is an injected factory dep.
 // D4 (W4 story 2, 2026-11-04): the toggle propagates the restriction snapshot
-// onto the repo's stamped source files (producer-service owns the doc-repo
+// onto the repo's stamped source files (the producer service owns the doc-repo
 // PATCH precedent). Best-effort — the toggle itself must not fail because a
 // snapshot write did; the audit records the drift either way.
 

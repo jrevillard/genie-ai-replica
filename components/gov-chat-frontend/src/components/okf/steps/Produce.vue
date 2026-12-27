@@ -786,7 +786,7 @@ export default {
             // ANY registered status that is not terminal is ACTIVE — the
             // server registers 'queued' and returns 202 BEFORE the background
             // run flips it to downloading/running/splitting/adding/curating
-            // (the producer-documents service, crawl :814). The old binary check
+            // (the producer-documents and crawl-conversion domain services). The old binary check
             // treated 'queued' as "no conversion" and declared neverStarted
             // on the IMMEDIATE first tick — while the conversion then ran
             // and completed server-side (field: PDF, 2026-09-29, 8 perfectly

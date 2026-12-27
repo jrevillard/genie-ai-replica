@@ -174,7 +174,7 @@ describe('Produce — a stage the server marked finished renders DONE', () => {
   });
 
   test("the curation pass's OWN final flag finishes the row while the conversion is still running", async () => {
-    // Real sequencing (producer-service.js:625 then :693): the curation pass
+    // Real sequencing (the producer-documents domain service: curation pass
     // writes `final: true` BEFORE the conversion flips to done, because
     // cross-linking runs in between. A row that waited for conv.status === 'done'
     // would keep animating through that whole window.

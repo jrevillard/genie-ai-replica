@@ -50,7 +50,6 @@ jest.mock('../../src/host/chat/query-service', () => ({
   // The run-start handshake + the honest-outcome patch.
   persistAgentRunStart: jest.fn(),
   persistRelayOutcome: jest.fn(),
-  parseChatQnASSELine: jest.fn(),
   resolveFanoutPosture: jest.fn(),
   buildAgentCallerContext: jest.fn(),
   pickUserText: jest.fn(),
@@ -3745,10 +3744,9 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
   });
 
   it('a truncated turn translates NOTHING either — the partial text never reaches the request-resolved translator', async () => {
-    // The construction gate suppresses only the GPU leg; the fallback
-    // translateWholeAnswer(translator, ...) runs whenever
-    // skipPostStreamTranslation is false. A cut stream's text is partial:
-    // translating it spends on text that is not the answer and would claim
+    // The gate that builds the post-stream translator is the ONLY trigger: a
+    // cut stream builds none. A cut stream's text is partial: translating it
+    // spends on text that is not the answer and would claim
     // translation_status 'ok' on an interrupted turn.
     setupAgentQuery();
     const { stream: mockStream, responsePromise } = await openAgentStream({

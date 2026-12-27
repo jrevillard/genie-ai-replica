@@ -19,6 +19,7 @@ from comps import CustomLogger
 # Might need to check the path
 from comps.dataprep.src.utils import document_loader as origin_document_loader
 
+from core.model_http_policy import endpoint_verify
 from tracing import setup_json_logging, setup_trace_logging
 
 logger = CustomLogger("genie-ai_prepare_doc_util")
@@ -163,9 +164,7 @@ async def _load_with_docling_remote(doc_path: str) -> str:
     with open(doc_path, "rb") as f:
         file_bytes = f.read()
 
-    # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
-    _skip_ssl = (os.getenv("MODEL_SSL_SKIP_VERIFY") or os.getenv("OPEA_SSL_SKIP_VERIFY", "")) == "1"
-    connector = aiohttp.TCPConnector(ssl=not _skip_ssl)
+    connector = aiohttp.TCPConnector(ssl=endpoint_verify())
     timeout = aiohttp.ClientTimeout(total=DOCLING_ENDPOINT_TIMEOUT)
     headers = {}
     api_key = os.getenv("VLLM_API_KEY", "")

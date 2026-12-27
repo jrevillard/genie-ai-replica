@@ -10,7 +10,8 @@ const { AgentJsonTurnError } = require('../../../../services/agent-json-result')
 const {
   emptyStreamMetadata,
   clientFacingMetadata,
-  SEAM_NO_ANSWER_MESSAGE
+  SEAM_NO_ANSWER_MESSAGE,
+  AGENT_SERVICE_TIMEOUT_MESSAGE
 } = require('../../../../services/agent-run-contract');
 const { normalizeRequestedLanguage, wantsTranslation } = require('../../../domain/translation/language-request');
 const { writeSSEFrame } = require('../../../domain/sse-frame');
@@ -431,7 +432,7 @@ module.exports = (queryService) => {
           // unexpected-fault class below.
           res.status(error.statusCode).json({ error: error.code, message: error.message });
         } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
-          res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'Agent service unavailable or timed out' });
+          res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: AGENT_SERVICE_TIMEOUT_MESSAGE });
         } else if (respondTypedError(res, error, 'QueryService.stream_client_error')) {
           // A CALLER error (the 400 of an invalid request): it names what
           // the caller must fix. It is not an internal diagnostic and never
@@ -690,16 +691,18 @@ module.exports = (queryService) => {
     capturedMetadata,
     {
       targetLanguage = '',
-      skipPostStreamTranslation = false,
       alreadyFailedTranslation = false,
+      // The post-stream whole-answer translator, or null when the translation
+      // must not run. Its presence is the trigger: the caller builds it only
+      // for an answered, non-relayed turn a translation was asked for.
       translateFullAnswer = null,
       // The streaming-unit relay delivered the answer's translation
       // in-stream. The agentic frame writer passes it ONLY on an answered
       // turn — units relayed before a pause_requested carried the partial
       // pre-pause text, not the answer's translation, and a paused turn has
       // no answer to claim a delivery for. It is the 'ok'
-      // translation_status's discriminator below — NOT the skip flag: a
-      // paused turn skips the post-stream translation too, but nothing was
+      // translation_status's discriminator below — NOT the translation's
+      // trigger: a paused turn translates nothing too, but nothing was
       // delivered, so no status may be claimed.
       streamingUnitsDelivered = false
     } = {}
@@ -718,12 +721,11 @@ module.exports = (queryService) => {
 
     // A translation was asked for and the answer was not already delivered in
     // the target language: the whole answer is translated here. On the
-    // non-relay terminal the AGENTIC LEG executes it (the caller passes
-    // `translateFullAnswer` — GPU-only, residual-budget bounded); the translate
-    // → empty-check → catch core is the leg's outcome mapping; the frame write
-    // and the logging stay here.
+    // non-relay terminal the AGENTIC LEG executes it (GPU-only,
+    // residual-budget bounded); the translate → empty-check → catch core is
+    // the leg's outcome mapping; the frame write and the logging stay here.
     const translationExpected = wantsTranslation(targetLanguage);
-    const translateNow = !skipPostStreamTranslation && translationExpected && Boolean(fullResponseText);
+    const translateNow = Boolean(translateFullAnswer);
 
     // The answer-translation outcome, presence-keyed: 'ok' when a translation
     // was delivered, 'failed' when one was attempted and failed, absent when

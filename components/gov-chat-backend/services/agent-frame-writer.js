@@ -750,24 +750,6 @@ async function proxyAgentRun({
       }
       await handleStreamDone(queryId, fullResponseText, streamStartTime, res, metadata, {
         targetLanguage,
-        translator,
-        // The post-stream translation is skipped when the relay already
-        // delivered in-stream (its units were the answer's translation) AND
-        // when the run paused: the partial text streamed before the pause is
-        // not an answer — translating it would spend a translator on a text
-        // that is discarded and present the partial as the turn's
-        // translation. The delivered fact rides separately
-        // (`streamingUnitsDelivered`) — the 'ok' translation_status belongs
-        // to a delivery, not to a skip — and a paused turn never counts:
-        // units relayed BEFORE pause_requested carried the partial pre-pause
-        // text, not the answer's translation, and the turn has no answer.
-        // A claimed 'ok' there would persist onto a 'paused' outcome and a
-        // restored conversation would read "translated" on a turn that has
-        // nothing to read. A truncated turn skips it for the same reason:
-        // the text that arrived is partial (the gate above only suppresses
-        // the GPU leg's construction; the request-resolved translator would
-        // still run here).
-        skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause) || truncated,
         // A truncated run delivered NO answer translation: the relayed units
         // before the cut were partial text (the 'ok' status's same rule).
         streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause && !truncated,

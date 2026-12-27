@@ -438,32 +438,80 @@ const lineCountCache = new Map();
 const HTML_TAGS = new Set([
   'a',
   'abbr',
+  'article',
+  'aside',
   'b',
+  'blockquote',
+  'body',
   'br',
+  'button',
+  'caption',
   'code',
+  'dd',
+  'del',
+  'details',
   'div',
+  'dl',
+  'dt',
   'em',
+  'fieldset',
+  'figcaption',
+  'figure',
+  'footer',
+  'form',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'head',
+  'header',
+  'hr',
+  'html',
   'i',
+  'img',
+  'input',
+  'ins',
   'kbd',
+  'label',
+  'legend',
   'li',
+  'main',
   'mark',
+  'meta',
+  'nav',
+  'noscript',
   'ol',
+  'option',
   'p',
   'pre',
+  'q',
   's',
+  'samp',
+  'script',
+  'section',
+  'select',
   'small',
   'span',
   'strong',
+  'style',
   'sub',
+  'summary',
   'sup',
+  'svg',
   'table',
   'tbody',
   'td',
+  'textarea',
   'th',
+  'title',
   'tr',
+  'tt',
   'u',
   'ul',
-  'var'
+  'var',
+  'wbr'
 ]);
 
 function sourceStat(file) {
@@ -475,8 +523,8 @@ function isSourcePlaceholder(text, after) {
   const first = text[after] ?? '';
   if (first === '{' || first === '…') return true;
   if (first !== '<') return false;
-  const tag = /^<([A-Za-z_][^<>/]*)>/.exec(text.slice(after));
-  if (!tag) return false; // `</code>`, `<br/>`
+  const tag = /^<([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^<>]*)?\/?>/.exec(text.slice(after));
+  if (!tag) return false; // `</code>`
   return !HTML_TAGS.has(tag[1].toLowerCase());
 }
 

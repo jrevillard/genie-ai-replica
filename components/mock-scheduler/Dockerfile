@@ -26,7 +26,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # that writes to a package-owned path.
 ARG CACHE_BUST=0
 RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
-    CACHE_BUST=$CACHE_BUST apt-get upgrade -y --with-new-pkgs --fix-missing -o Acquire::Retries=5 && \
+    CACHE_BUST=$CACHE_BUST DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --with-new-pkgs --fix-missing \
+    -o Acquire::Retries=5 -o Dpkg::Options::=--force-confold && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY server.py .

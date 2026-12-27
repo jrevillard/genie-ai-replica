@@ -40,10 +40,10 @@
 #     `docarray.typing.{AudioUrl,ImageUrl}`)
 #   - Pillow moves from a transitive extra (docarray[full]) to an explicit pin
 #
-# Regenerate with:
-#   uv pip compile --generate-hashes --python-version 3.11 \
-#     --python-platform x86_64-manylinux_2_31 \
-#     requirements-slim.in -o requirements-slim.txt
+# Regenerate with `make lock-reranker-slim` -- the Makefile target is
+# canonical and carries the torch-CPU index flags the committed lock was
+# built with (an inline uv command without them resolves from different
+# indexes; see the retriever slim header for the flag list).
 
 # aiohttp: CVE pin above the fat lock (the 2026-12-24 wave, #3166). 3.14.3
 # carried the client parser's request replay, the websocket size limits and

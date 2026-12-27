@@ -446,8 +446,9 @@ const sourcePathProblems = [];
 //     as a path of this repository).
 //     The path's first segment must be an entry of the repository root, so
 //     no list of roots is kept.  A pin on a bare name that is no such entry
-//     (`kong_config.json:497`) is not checked, nor a bare name that is a
-//     directory of the root (`site:1313`): a pin on a directory is never valid.
+//     (`kong_config.json:497`) is not checked, nor a bare name in prose that
+//     is a directory of the root (`site:1313`), which is a port or a version:
+//     a pin on a directory is never valid.
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
 // Every path resolves against the repository root, so a root that is missing
@@ -459,8 +460,8 @@ if (!statSync(REPO_ROOT, { throwIfNoEntry: false })?.isDirectory()) {
 // `.env*` entries are left out: the family is local — the root `.gitignore`
 // keeps `.env`, `.env.local`, `.env.*.local`, `.env.bak` and `.env.swp` out of
 // the repository — so a checkout may or may not carry it.  The set is the
-// working tree's, tracked or not: an entry only a local checkout carries can
-// make a local run more permissive than CI.
+// working tree's, tracked or not: an entry only a local checkout carries is
+// checked locally and never in CI, so a local run can report what CI passes.
 const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.env')));
 // The project's path on its GitLab host: a blob link is read as a path of this
 // repository only when it names the project, and a wrong-host report names the
@@ -575,10 +576,13 @@ function checkSourcePaths(file, lineNo, text) {
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;
     if (raw.includes('...') || raw.includes('node_modules')) continue;
     if (!ROOT_ENTRIES.has(raw.split('/')[0])) continue;
-    // A bare name that is a directory of the root (`site:1313`, `charts:0.2.149`)
-    // is a port or a version in prose. A pin on a directory is never valid, so
-    // nothing is lost by leaving it alone.
-    if (!raw.includes('/') && sourceStat(join(REPO_ROOT, raw))?.isDirectory()) continue;
+    // A bare name in prose that is a directory of the root (`site:1313`,
+    // `charts:0.2.149`) is a port or a version, never a line reference. A pin
+    // on a directory is never valid, so nothing is lost by leaving it alone.
+    // `raw === m[1]` keeps that to prose: the path of a blob link was stripped.
+    if (raw === m[1] && !raw.includes('/') && sourceStat(join(REPO_ROOT, raw))?.isDirectory()) {
+      continue;
+    }
     checkSourcePath(report, raw, join(REPO_ROOT, raw), m[2]);
   }
 }

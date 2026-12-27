@@ -67,10 +67,11 @@ It fails on:
   path, so the pin is checked against the wrong file or not at all). The
   path's first segment must be an entry of the repository root, the path must
   exist and the pin must fit the file. A pin on a bare name that is not an
-  entry of the repository root (`kong_config.json:497`) is not checked, nor
-  a bare name that is a directory of the root (`site:1313`, `charts:0.2.149`),
-  which is a port or a version in prose. `.env*` files of the root, `...`
-  placeholders and paths under `node_modules` are left out.
+  entry of the repository root (`kong_config.json:497`) is not checked; nor
+  is a bare name in prose that is a directory of the root (`site:1313`,
+  `charts:0.2.149`) — a port or a version, never a line reference. `.env*`
+  files of the root, `...` placeholders and paths under `node_modules` are
+  left out.
 
 `--repo-root <dir>` overrides the repo root (used by the tests with their fixture tree); a root that is missing or not a directory fails the run.
 

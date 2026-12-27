@@ -585,6 +585,13 @@ test('rejects a line pin attached to a directory under a repository root', () =>
   assert.match(r.out, /attached to a directory/);
 });
 
+test('rejects a blob link whose path is a directory of the root', () => {
+  const root = rootedPage('`international-telecommunications-union/genie-ai/-/blob/main/configs#L11`\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /attached to a directory/);
+});
+
 test('rejects a repository-rooted pinned path that does not exist', () => {
   const root = rootedPage('Removed: `genie-ai-overlay/chatqna/removed.py:11`.\n');
   const r = run(root, { repoRoot: root });

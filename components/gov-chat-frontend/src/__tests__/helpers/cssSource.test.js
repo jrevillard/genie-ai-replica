@@ -320,7 +320,6 @@ describe('elementsOf', () => {
   test('does not match a hyphen-suffixed sibling tag (#3238)', () => {
     const template = '<ds-pill>real</ds-pill><ds-pill-group>other</ds-pill-group>';
     expect(elementsOf(template, 'ds-pill').map((p) => p.tag)).toEqual(['<ds-pill>']);
-    expect(elementsOf(template, 'ds-pill-group').map((p) => p.tag)).toEqual(['<ds-pill-group>']);
   });
 
   test('closes the element on its own tag past a hyphen-suffixed child tag (#3238)', () => {

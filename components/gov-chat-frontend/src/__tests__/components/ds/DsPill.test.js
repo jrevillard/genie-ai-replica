@@ -277,7 +277,7 @@ function pillOffences(template) {
 }
 
 describe('DsPill consumers', () => {
-  it('every <DsPill> under src/components names a declared variant and carries no label attribute', () => {
+  it('every variant a <DsPill> under src/components spells is declared, and no tag carries a label attribute', () => {
     const consumers = [];
     const offences = [];
     for (const file of sourceFiles(COMPONENTS)) {
@@ -310,6 +310,7 @@ describe('DsPill consumers', () => {
     // the label text rides the default slot
     expect(scan('<DsPill label="RAGAS" />')).toEqual(['label attribute']);
     expect(scan("<DsPill :label=\"c.active ? 'a' : 'b'\" />")).toEqual(['label attribute']);
+    expect(scan('<DsPill v-bind:label="\'a\'" />')).toEqual(['label attribute']);
     // one tag can carry both, and a multi-line tag is read whole
     expect(scan('<DsPill\n  :variant="serving ? \'success\' : \'warn\'"\n  label="y"\n/>')).toEqual([
       'variant="warn"',

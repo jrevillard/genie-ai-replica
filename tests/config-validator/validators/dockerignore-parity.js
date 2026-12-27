@@ -243,8 +243,8 @@ const stripInlineComment = (value) => {
 // Every job that declares BOTH a CONTEXT and a DOCKERFILE in its own
 // `variables:` block is an image CI creates. Read line by line, like the
 // other CI job readers of this suite. A job that receives the two through a
-// YAML merge (`<<: *anchor`) is not seen; the suite's YAML reader
-// (rules-changes-globs.js, with the alias budget raised) would see it.
+// YAML merge (`<<: *anchor`) is not seen; a YAML reader with merge keys
+// enabled would see it.
 function parseGitlabCiBuildContexts(content) {
   const jobs = [];
   let current = null;
@@ -650,8 +650,8 @@ function findParityGaps(root) {
   const uncoveredProbes = probes.filter((probe) => !coveredProbes.has(probe));
 
   const dockerignoreCache = new Map();
-  // Several jobs share one context and one .dockerignore, so the same
-  // (ignore file, Docker path) pair is asked about once per job.
+  // Several jobs share one context and one .dockerignore: without the memo,
+  // the same (ignore file, Docker path) pair would be matched once per job.
   const matchCache = new Map();
   const gaps = [];
   let candidatesChecked = 0;

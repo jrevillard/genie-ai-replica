@@ -117,7 +117,7 @@ answering path, and the switches around it are gone.
 
 | Old | New | Notes |
 |---|---|---|
-| `OPEA_STREAMING` | `CHAT_STREAMING_ENABLED` | SSE streaming stays enabled unless the value is exactly `false`. Ansible accepts `true`/`false`/`1`/`0` (case-insensitive; unset keeps the default enabled) and refuses any other value for `chat_streaming_enabled` |
+| `OPEA_STREAMING` | `CHAT_STREAMING_ENABLED` | SSE streaming stays enabled unless the value is exactly `false`. Compose never forwarded `OPEA_STREAMING`, so a `false` value in a Compose `.env` was inert; `CHAT_STREAMING_ENABLED` is read, and the web and mobile clients dial only the streaming route: with `false` every chat message fails with 501 `STREAMING_DISABLED`. Leave it unset unless your clients call the non-streaming `POST /api/queries`. Ansible accepts `true`/`false`/`1`/`0` (case-insensitive; unset keeps the default enabled) and refuses any other value for `chat_streaming_enabled` |
 | `OPEA_SSL_SKIP_VERIFY` | `MODEL_SSL_SKIP_VERIFY` | Ansible: `opea_ssl_skip_verify` → `model_ssl_skip_verify`. The services read the new name first and fall back to the old name only while the chart still renders it (#3144) |
 | `CHATQNA_STREAM_TIMEOUT` | (removed) | The agent path's upstream deadline is `AGENT_UPSTREAM_TIMEOUT_MS` (default `3600000` ms, see `docs/agent-budget-deadline-pairs.md`) |
 
@@ -152,7 +152,10 @@ non-empty) and always runs the agent assertions and seeds the tool catalog.
   the node's `/v1/embeddings`, which then answers through TEI. Dataprep also
   probes `{node}/v1/models` for its embedding window, a route the node's
   proxy does not serve: with `dataprep_embed_max_input_length` unset the
-  ingest is refused.
+  ingest is refused. That refusal does not depend on `rocm_pooling`: the
+  proxy serves no `/v1/models` route in either state, so an Ansible ROCm
+  venue whose app `.env` keeps `EMBEDDING_BACKEND=vllm` needs
+  `dataprep_embed_max_input_length` set.
 - `env.strixhalo` plays no part in this on the Ansible path: it is the GPU
   node's compose env file there, and no GPU-node service reads
   `EMBEDDING_BACKEND`. On a Compose **split** venue, unset

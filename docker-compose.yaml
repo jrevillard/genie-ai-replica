@@ -1058,7 +1058,7 @@ services:
       # agent service honours the tuned value.
       - AGENT_TURNS_MAX_MESSAGES=${AGENT_TURNS_MAX_MESSAGES:-}
       - AGENT_TURNS_MAX_CHARS=${AGENT_TURNS_MAX_CHARS:-}
-      # Conversation mode: conversation-with-context-labels (full context) or single-message (legacy)
+      # Conversation mode: conversation-with-context-labels (full context) or single-message
       - CONTEXT_OPTION=${CONTEXT_OPTION:-conversation-with-context-labels}
       # Logging (error, warn, info, debug)
       - LOG_LEVEL=${LOG_LEVEL:-info}
@@ -1306,13 +1306,13 @@ services:
       # while VLLM_LLM_MODEL_ID is unset and must name a model the CALLED
       # endpoint serves (#1181).
       - VLLM_MODEL_ID=${VLLM_MODEL_ID:-}
-      # The LLM spelling reaches okf-server too (#1181): the serve-mode
-      # fidelity label mirrors chatqna's pin precedence, and chatqna only
-      # ever receives THIS spelling.
+      # The LLM spelling reaches okf-server too (#1181): envPin() prefers
+      # it over VLLM_MODEL_ID, and the fidelity label reads it alone.
       - VLLM_LLM_MODEL_ID=${VLLM_LLM_MODEL_ID:-}
       - VLLM_API_KEY=${VLLM_API_KEY:-}
-      # Discovery knobs (#1181) — the same names and defaults as the OPEA
-      # blocks, so one .env line tunes both worlds. The TTL is the model-id
+      # Discovery knobs (#1181) — the same names and defaults as the
+      # dataprep and agent-service blocks, so one .env line tunes every
+      # reader. The TTL is the model-id
       # cache window; the probe timeout bounds the /v1/models probe (raise
       # it when vLLM is still loading weights — see the dataprep block).
       - MODEL_DETECT_TTL=${MODEL_DETECT_TTL:-60}
@@ -1329,7 +1329,8 @@ services:
       # host:port as the inference server; unset = local full-stack TEI.
       - TEI_EMBED_HOST=${TEI_EMBED_HOST:-http://tei:80}
       # Embedding model id — keys the BGE query-instruction prefix for
-      # the head-test query embeds (production chatqna parity). Unset =
+      # the head-test query embeds (the same prefix retrieval-service
+      # applies to a production query). Unset =
       # no prefix, honestly reported by the lab as "unknown (no prefix)".
       - EMBEDDING_MODEL_ID=${EMBEDDING_MODEL_ID:-}
       # Teaching-loop guardrail — mechanical rejection of suggested
@@ -1805,8 +1806,8 @@ services:
       # (#3127 Phase 1).
       - AGENT_VERDICT_JUDGE_TIMEOUT_MS=${AGENT_VERDICT_JUDGE_TIMEOUT_MS:-30000}
       - AGENT_VERDICT_POLICY=${AGENT_VERDICT_POLICY:-}
-      # The answer's delta stream (token-level, like the ChatQNA relay):
-      # the DEPLOYMENT's one streaming switch — the same variable the
+      # The answer's delta stream (token-level): the DEPLOYMENT's one
+      # streaming switch — the same variable the
       # BFF's translation relay reads. The two readers do NOT share a
       # vocabulary: the BFF's parse is a whitelist (only "1"/"true" turn
       # its per-unit relay on, and any other value turns it off), while
@@ -1946,7 +1947,8 @@ services:
       # probe and the completion call share it).
       - VLLM_ENDPOINT=${VLLM_ENDPOINT:-http://vllm:8000}
       # The legacy corpus the agent may search, BY NAME — the same value the
-      # BFF authorizes (its ARANGO_GRAPH_NAME) and the retriever reads. The
+      # BFF authorizes and dataprep indexes the corpus under (their
+      # ARANGO_GRAPH_NAME). The
       # agent's authorization check compares the caller's authorized graphs
       # with ITS OWN graph name: when the two services carry different
       # names, every legacy hit reads as a foreign graph and is dropped, and
@@ -1963,13 +1965,12 @@ services:
       - AGENT_AUTHORIZED_REPOS=${AGENT_AUTHORIZED_REPOS:-}
       - AGENT_PROBE_BEARER=${AGENT_PROBE_BEARER:-}
       # Query preparation (the preparation module's knobs, wired into the
-      # run surface): the same knobs the deployed query path reads,
-      # so one .env line tunes both worlds. Tolerant reads in the service —
-      # a degraded or timed-out translation falls back to a fallback_*
-      # status the run reports as an honest tool insufficiency (never an
-      # untranslated query). The shared vars' defaults match the chatqna
-      # block exactly; an override in .env moves BOTH worlds (chatqna
-      # reads them too).
+      # run surface). The translation endpoint and model are shared with
+      # the backend (its translation leg calls the same endpoint), and the
+      # discovery knobs with dataprep: one .env line moves every reader
+      # together. Tolerant reads in the service — a degraded or timed-out
+      # translation falls back to a fallback_* status the run reports as an
+      # honest tool insufficiency (never an untranslated query).
       #
       # DEPLOYMENT DEPENDENCY: the default translation endpoint
       # (http://vllm-translation-guardrail:9031) is served by the
@@ -2052,9 +2053,8 @@ services:
     networks:
       - genieai_network
     deploy:
-      # The activation gate: 1 (the default) runs the service, 0 parks it.
-      # (Compose v2 honors this too, so both gates must agree to run one
-      # replica.)
+      # Always on: the agent tier is the only answering path, so the
+      # service runs one replica on every deployment.
       replicas: 1
       placement:
         constraints:
@@ -2279,8 +2279,7 @@ services:
     networks:
       - genieai_network
     deploy:
-      # The activation gate: the agentic stack's own flag (the
-      # agent-service pair) — 1 (the default) runs the mock, 0 parks it.
+      # Always on with the agent stack: the mock runs on every deployment.
       # Consumption stays the URL knob's decision (above).
       replicas: 1
       placement:

@@ -190,6 +190,8 @@ Edit `.env` and replace every secret. Required:
 | `KEYCLOAK_PROXY_CLIENT_SECRET` | secret | yes | Service-account secret for admin API proxy |
 | `KC_DATAPREP_CLIENT_SECRET` | secret | yes | Dataprep service-account secret (`client_credentials` grant to `dataprep-service-client`) |
 | `GENIE_ADMIN_PASSWORD` | secret | yes | Initial `genie-admin` user password in `genie` realm |
+| `AGENT_ARANGO_PASSWORD` | secret | yes | The agent service's own store credential. `agent-run-store-migrations` provisions the store with it; the agent stack is always on |
+| `AGENT_AUDIT_KEY` | secret | yes | The agent run store's integrity key (the audit rows' digest and MAC). The agent service answers 503 to every run without it |
 | `EMAIL_HOST` / `EMAIL_USER` / `EMAIL_PASSWORD` / `EMAIL_FROM` | secret | yes (for user verification emails) | SMTP credentials |
 
 **Important:** `KONG_DB_PASSWORD` and `KEYCLOAK_DB_PASSWORD` must differ from
@@ -564,7 +566,8 @@ docker compose down -v      # stop and delete volumes (DATA LOSS)
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `docker compose up -d` exits with "service 'X' depends on service 'Y' which is undefined" | A custom compose override or modified `docker-compose.yaml` removed a service | Re-run `docker compose config` to surface the actual error; restore the missing service definition |
-| Service fails to start with "env var XYZ is required" | Missing secret in `.env` | `grep = <empty>` will list unset vars; fill in `ARANGO_PASSWORD`, `TRANSLATION_CACHE_PASSWORD`, `POSTGRES_PASSWORD`, `KONG_DB_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_PROXY_CLIENT_SECRET`, `GENIE_ADMIN_PASSWORD`, `EMAIL_*` |
+| Service fails to start with "env var XYZ is required" | Missing secret in `.env` | `grep = <empty>` will list unset vars; fill in `ARANGO_PASSWORD`, `TRANSLATION_CACHE_PASSWORD`, `POSTGRES_PASSWORD`, `KONG_DB_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_PROXY_CLIENT_SECRET`, `GENIE_ADMIN_PASSWORD`, `AGENT_ARANGO_PASSWORD`, `AGENT_AUDIT_KEY`, `EMAIL_*` |
+| `agent-run-store-migrations` fails, or every chat message fails while `agent-service` reports healthy | An agent secret is empty in `.env`. The store migrations fail on an empty `AGENT_ARANGO_PASSWORD`; the agent service starts on an empty `AGENT_AUDIT_KEY` (readiness does not read the knobs) and refuses every run, naming the knob in its logs | Set both in `.env`, then `docker compose up -d agent-service` |
 | Backend exits with `KEYCLOAK_URL` / OIDC discovery failure | `NGINX_PUBLIC_DOMAIN` resolves to a name the backend container cannot reach | Verify `docker compose exec backend getent hosts ${NGINX_PUBLIC_DOMAIN}`; for dev with self-signed certs, set `NODE_TLS_REJECT_UNAUTHORIZED=0` in `.env` |
 | `kong-config` logs `Kong is not ready yet — retrying` in a loop | `kong-migrations` has not finished PG init | `docker compose logs kong-migrations` to verify the bootstrap step; then `docker compose restart kong-config` |
 | All routes return 404 immediately after deploy | `kong-config` has not yet run, or it failed | `docker compose logs kong-config --tail 30` — look for `"Configuration restored successfully"`. Until that appears, Kong has no routes configured |

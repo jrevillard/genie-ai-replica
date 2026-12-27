@@ -5,16 +5,17 @@ const { extractCommittableUnit } = require('../../src/domain/translation/stream-
 const { languageForLog } = require('../../src/domain/translation/language-log');
 const { writeSSEFrame } = require('../../src/domain/sse-frame');
 
-// The streaming-translation unit relay of the streaming handler.
-// Consumed by the agentic frame writer: complete units (sentence/paragraph
-// boundaries) are committed to the translator while the stream runs, and a
-// failed unit latches the relay so the answer stays in English for its
-// remainder with the failure reported on `done`.
+// The streaming-translation unit relay of the agentic frame writer.
+// Complete units (sentence/paragraph boundaries) are committed to the
+// translator while the stream runs, and a failed unit latches the relay so
+// the answer stays in English for its remainder with the failure reported
+// on `done`.
 //
 // The relay owns the EN buffer (`pendingEn`), the ordered translation chain
-// and the failure latch. The SSE translation suite
-// (__tests__/routes/query-routes.test.js "SSE translation") pins its
-// behaviour.
+// and the failure latch. Its behaviour is pinned by the relay's own suite
+// (__tests__/services/translation/stream-unit-relay.test.js) and by the
+// translation cases of the agentic frame writer's SSE suite
+// (__tests__/routes/agent-frame-writer.test.js).
 
 /**
  * Build a unit relay for one streaming response.

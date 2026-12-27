@@ -87,8 +87,15 @@ $EDITOR .env      # set at minimum:
                   #   ARANGO_PASSWORD, POSTGRES_PASSWORD,
                   #   KONG_DB_PASSWORD, KEYCLOAK_DB_PASSWORD,
                   #   KEYCLOAK_ADMIN_PASSWORD, KEYCLOAK_CLIENT_SECRET,
-                  #   KC_DATAPREP_CLIENT_SECRET
+                  #   KC_DATAPREP_CLIENT_SECRET,
+                  #   AGENT_ARANGO_PASSWORD, AGENT_AUDIT_KEY
 ```
+
+The two `AGENT_*` secrets belong to the agent stack. It is always on (no
+profile), so any `docker compose up -d` that reaches it needs both: the
+store migrations fail on an empty `AGENT_ARANGO_PASSWORD`, and with an
+empty `AGENT_AUDIT_KEY` the agent service starts but answers 503 to every
+run.
 
 **Never commit `.env`** — it is gitignored, contains secrets, and passwords
 with characters like `+` or `)` break `source .env`. Extract individual
@@ -107,13 +114,22 @@ docker compose up -d \
   keycloak keycloak-config postgres-init \
   arango-vector-db db-migrations \
   redis-cache clamav \
-  backend frontend document-repository dataprep \
+  backend frontend document-repository \
   nginx
 ```
 
-What you are **not** starting: the `opea` / `gpu-models` profiles
-(`vllm`, `tei`, `embedding`, `reranker`, `chatqna-xeon-backend-server`,
-`translation`, …). Those need a GPU and are not on the dev path.
+What you are **not** starting:
+
+- the `gpu-models` / `rocm-models` profiles (`vllm`, `tei`,
+  `vllm-embedding`, …) and the `opea` profile (`dataprep-arango-service`).
+  Those need a GPU and are not on the dev path;
+- the always-on agent stack (`agent-run-store-migrations`,
+  `agent-service`, `retrieval-service`, `mock-scheduler`). It has no
+  profile, and chat is answered only through the agent run API: a chat
+  message on this stack fails until you start it with
+  `docker compose up -d agent-service retrieval-service`. It needs the two
+  `AGENT_*` secrets from Step 1, and it answers only with a model endpoint
+  running.
 
 If you only need one service (e.g. frontend-only), bring up only the
 required deps — `depends_on:` chains pull the rest:

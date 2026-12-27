@@ -845,11 +845,18 @@ describe('the run store knobs (#2409)', () => {
     // REQUIRED at the config load — a run whose evidence cannot be keyed
     // is refused — and the EMPTY shipped default is what every channel
     // ships: the operator's per-venue secret is what turns the audit on,
-    // never a repo default.
+    // never a repo default. The env template declares it as an ACTIVE row
+    // beside AGENT_ARANGO_PASSWORD (the agent tier is always on), so
+    // `cp env .env` puts the empty secret in front of the operator; a
+    // commented row would read as an optional knob.
     expect(agentBlock).toMatch(/- AGENT_AUDIT_KEY=\$\{AGENT_AUDIT_KEY:-\}/);
-    const documented = envDocumented.find((entry) => entry.name === 'AGENT_AUDIT_KEY');
-    expect(documented).toBeDefined();
-    expect(documented.value).toBe('');
+    const declared = parseEnvTemplate(ENV_PATH).variables;
+    const auditKey = declared.find((entry) => entry.name === 'AGENT_AUDIT_KEY');
+    const storePassword = declared.find((entry) => entry.name === 'AGENT_ARANGO_PASSWORD');
+    expect(auditKey).toBeDefined();
+    expect(auditKey.value).toBe('');
+    expect(storePassword).toBeDefined();
+    expect(declared.indexOf(auditKey)).toBe(declared.indexOf(storePassword) + 1);
     expect(envJ2).toMatch(/AGENT_AUDIT_KEY=\{\{ agent_audit_key \| default\(''\) \}\}/);
     expect(groupVars).toMatch(/^agent_audit_key: ""$/m);
   });

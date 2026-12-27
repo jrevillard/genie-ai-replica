@@ -55,14 +55,11 @@ DOCUMENT_REPOSITORY_ARANGO_PASSWORD=
 # Used by: dataprep-arango-service (keeps database-level rw: it creates each
 # graph, its BM25 view and its vector index at ingest)
 DATAPREP_ARANGO_PASSWORD=
-# Used by: retrieval-service and the legacy retriever lane (one user; read-only
-# on the corpus database)
+# Used by: retrieval-service (read-only on the corpus database)
 # RETRIEVAL_SERVICE_ARANGO_USERNAME=retrieval-service
 RETRIEVAL_SERVICE_ARANGO_PASSWORD=
 # Used by: okf-server
 OKF_SERVER_ARANGO_PASSWORD=
-# (The legacy retriever lane shares RETRIEVAL_SERVICE_ARANGO_PASSWORD: one
-# user, one password.)
 
 # The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
 # credential, NOT the root one above: the migrate tier creates the
@@ -73,8 +70,16 @@ OKF_SERVER_ARANGO_PASSWORD=
 # Used by: agent-run-store-migrations, agent-service
 AGENT_ARANGO_PASSWORD=
 
-# Redis cache password (translation service caching)
-# Used by: redis-cache, translation service, backend user-provisioning cache invalidation
+# The agent run store's integrity key (ADR-018 R9): the audit rows' digest,
+# row MAC, MAC'd call count and the approval rows' at-rest encryption all key
+# from it. REQUIRED: the agent stack is always on, and the agent service
+# answers 503 to every run without it. Set a per-venue secret (distinct from
+# AGENT_PAUSE_SECRET).
+# Used by: agent-service
+AGENT_AUDIT_KEY=
+
+# Redis cache password
+# Used by: redis-cache, backend (translation cache and user-provisioning cache invalidation)
 TRANSLATION_CACHE_PASSWORD=
 
 # PostgreSQL shared instance (API gateway + Keycloak)
@@ -155,7 +160,7 @@ HUGGING_FACE_HUB_TOKEN=
 # - Embedding: Use multilingual models if you need non-English support
 # - Reranking: Improves retrieval quality, optional but recommended
 
-# Main LLM model for chat (OPEA ChatQnA service)
+# Main LLM model for chat (the id vLLM serves; dataprep and okf-server call the same model)
 # Default: ibm-granite/granite-4.1-8b
 # Options: any model that honours OpenAI-compatible
 # `response_format={"type":"json_object"}` (the labelling path needs
@@ -257,7 +262,7 @@ HUGGING_FACE_HUB_TOKEN=
 # RETRIEVER_ARANGO_TRAVERSAL_MAX_EDGES_PER_NODE=2000      # 1-8g-l: per-hop edge-visit cap in the traversal
 #                                                         # AQL (0 = unbounded) — bounds hub-entity cost.
 
-# Retriever tuning (used by retriever and chatqna; DISTANCE_STRATEGY / NUM_CENTROIDS / NPROBE also by dataprep index maintenance)
+# Retriever tuning (read by retrieval-service and okf-server's RAGAS suite; DISTANCE_STRATEGY / NUM_CENTROIDS / NPROBE also by dataprep index maintenance)
 # RETRIEVER_ARANGO_K=4
 # RETRIEVER_ARANGO_FETCH_K=20
 # RETRIEVER_ARANGO_SCORE_THRESHOLD=0.1
@@ -606,7 +611,7 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   exceed its timeout.
 # MODEL_DETECT_TTL=60                # TTL of the /v1/models model-id cache
 #                                 #   (seconds). Shared by the Python
-#                                 #   services (retriever/dataprep/chatqna)
+#                                 #   services (dataprep and the agent service)
 #                                 #   and the OKF Node services — one value
 #                                 #   tunes both worlds. Lower = fresher
 #                                 #   model ids, more probes.
@@ -889,7 +894,7 @@ HUGGING_FACE_HUB_TOKEN=
 # dense scripts like CJK produce more tokens per char than the Latin-script
 # estimate, so lower this knob for such deployments. The fallback applies
 # where the probe fails.
-# Used by: chatqna (genieai_chatqna.py)
+# Used by: agent-service (query preparation)
 # Default: 2000
 # MAX_TRANSLATION_CHARS=2000
 
@@ -1052,10 +1057,11 @@ KEYCLOAK_URL=https://localhost/auth
 #                           that gateway template widened, which is a
 #                           gateway-config change, not an env knob.
 #   KEYCLOAK_INTERNAL_URL — internal Keycloak base (http://keycloak:8080) used by
-#                           chatqna (JWKS fetch) and dataprep (service-account token
-#                           mint). okf-server uses it ONLY as a connection failover —
-#                           it MINTS via the public KEYCLOAK_URL (the mint host stamps
-#                           iss, and chatqna accepts only the public issuer — #1636).
+#                           agent-service (JWKS fetch) and dataprep (service-account
+#                           token mint). okf-server uses it ONLY as a connection
+#                           failover — it MINTS via the public KEYCLOAK_URL first
+#                           (the mint host stamps the issuer) and falls back to
+#                           this one only if the public route fails.
 #                           Unset = disabled (services use KEYCLOAK_URL).
 #   KEYCLOAK_JWKS_URL     — pins the host the JWKS is fetched from.
 #                           Default: unset. Used by: okf-server (shared verifier)
@@ -1478,8 +1484,11 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # =============================================================================
 # SECTION 9C: SSE STREAMING (OPTIONAL)
 # =============================================================================
-# Defaults in code — uncomment to override.
-# CHAT_STREAMING_ENABLED=false
+# Streaming is on by default. The web and mobile clients dial only the
+# streaming route: set to false, that route answers 501 STREAMING_DISABLED
+# and every chat message fails. Turn it off only for a deployment whose
+# clients call the non-streaming POST /api/queries instead.
+# CHAT_STREAMING_ENABLED=true
 
 # =============================================================================
 # SECTION 10: GPU-SPECIFIC CONFIGURATION
@@ -1677,11 +1686,8 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # path stays dark (a pause attempt ends in the honest error naming this
 # knob). Set a per-venue secret to turn the pause path on.
 # AGENT_PAUSE_SECRET=
-# The run store's integrity key (ADR-018 R9): the audit rows' digest, row
-# MAC, MAC'd call count and the approval rows' at-rest encryption all key
-# from it. REQUIRED for agent runs: the config load refuses without it.
-# Set a per-venue secret (distinct from AGENT_PAUSE_SECRET).
-# AGENT_AUDIT_KEY=
+# The run store's integrity key (ADR-018 R9) is a required secret, not a
+# knob: it is declared in Section 1 next to AGENT_ARANGO_PASSWORD.
 # The per-run collections' retention in days (ADR-018 T10): the audit, the
 # run record and the usage ledger expire at the same figure by default.
 # AGENT_RUN_RETENTION_DAYS=90
@@ -1796,9 +1802,9 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   (localhost), which inside a container is the container itself.
 # ARANGO_USERNAME:
 #   the spelling the Python services read for their database user - the
-#   agent service AND (via its own override) retrieval-service and the
-#   legacy retriever lane. Each defaults to its own least-privilege user
-#   (agent-service; retrieval-service), never root. NOT the same spelling
+#   agent service AND (via its own override) retrieval-service. Each
+#   defaults to its own least-privilege user (agent-service;
+#   retrieval-service), never root. NOT the same spelling
 #   as the Node services and the migrations tier, which read ARANGO_USER
 #   (the runner's historical spelling, kept for consistency with
 #   run-migrations.js): setting one does not move the other.
@@ -1856,12 +1862,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   the evaluation would measure as a quality regression. Set it before
 #   running the config-B evaluation leg.
 # Query preparation (the preparation module, wired into the run surface): the
-# agent service consumes the SAME preparation knobs the deployed query
-# path reads (documented at their own sections above) — the translation
-# endpoint/model, the char budget, the discovery knobs and the bearers. These are SHARED
-# vars: an override here moves the agent service's preparation AND the
-# chatqna/backend consumers of the same names together — never one world
-# alone. Leave them unset to run on the compose defaults.
+# agent service reads the preparation knobs documented at their own sections
+# above — the translation endpoint/model, the char budget, the discovery
+# knobs and the bearers. The translation endpoint and model are SHARED vars:
+# an override here moves the agent service's preparation AND the backend's
+# translation leg together — never one reader alone. Leave them unset to run
+# on the compose defaults.
 # DEPLOYMENT DEPENDENCY: the default translation endpoint
 # (http://vllm-translation-guardrail:9031) is served by the gpu-models
 # profile only — on a core-only stack every non-English query fails closed
@@ -2052,8 +2058,8 @@ GENIE_AI_IMAGE_TAG=main
 #               (issue #2000), for a node whose model calls all go to an
 #               external GPU API. The slim dataprep delegates the document
 #               conversion to a remote docling-serve: see DOCLING_ENDPOINT.
-#   It applies to the dataprep image only: the CI publishes a slim build for
-#   exactly that image, so there is no slim variant of the others to select.
+#   It applies to the dataprep image only: of the services this file
+#   deploys, the slim build exists for that image alone.
 #   The suffix COMPOSES onto the version tag: the version it is applied to
 #   must be a tag the CI publishes a slim build of (the branch tag, a
 #   release tag). It does not compose the immutable sha-pinned form
@@ -2259,7 +2265,7 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   service account token fetch (aiohttp connector in keycloak_service_account.py).
 #   Required when Keycloak is behind NGINX with a self-signed certificate.
 #   Independent of MODEL_SSL_SKIP_VERIFY. Default: 0 (verify certs).
-#   Only affects dataprep-arango-service. Backend and chatqna use NODE_TLS_REJECT_UNAUTHORIZED
+#   Only affects dataprep-arango-service. The backend uses NODE_TLS_REJECT_UNAUTHORIZED
 #   for NGINX TLS verification instead.
 
 

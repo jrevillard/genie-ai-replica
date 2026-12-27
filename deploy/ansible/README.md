@@ -380,7 +380,7 @@ The Compose side reads some of these same variables as a REPLICA count
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `chat_streaming_enabled` | `true` | Enable SSE streaming for chat responses (`CHAT_STREAMING_ENABLED`). Set to `false` to disable |
+| `chat_streaming_enabled` | `true` | Enable SSE streaming for chat responses (`CHAT_STREAMING_ENABLED`). Set to `false` to disable; the web and mobile clients dial only the streaming route, so `false` makes every chat message fail with 501 |
 | `multi_turn_mode` | `blend` | Multi-turn retrieval strategy (issue #1091). `condense` = one short LLM call rewrites each follow-up into a standalone retrieval query (retrieval and rerank use the rewritten query); `blend` = the vector-space blending below. Only the exact value `condense` activates condense; a typo'd value skips condense and falls through to stateless retrieval unless the blend flag is on. `condense` overrides `multi_turn_blend_enabled` (a warning names both variables). Fail-closed: a failed rewrite fails the turn with HTTP 503. |
 | `multi_turn_condense_history_turns` | `8` | Conversation segments (USER and ASSISTANT messages) fed to the condense rewrite. `0` disables the rewrite (stateless retrieval). Independent of `multi_turn_history_turns` (blend's knob). |
 | `multi_turn_condense_max_tokens` | `256` | Output cap (tokens) for the condense rewrite LLM call. A rewrite longer than the cap truncates the guided JSON mid-string → `bad_body` → fail-closed 503. Raise if valid rewrites of multi-clause follow-ups keep failing. |

@@ -89,6 +89,24 @@ describe('mobile-ds-inventory extractors (fixtures)', () => {
     expect(claims.sketchListed).not.toContain('radii.dart');
   });
 
+  it('the harvest accepts a primitive that drops the ds_ prefix', () => {
+    // `ds_` is the naming convention, not the census contract: a renamed
+    // primitive must stay listable, or a CORRECT regeneration would leave
+    // the gate permanently red with the fix action unnameable.
+    const renamed = claudeFixture.replace('ds_spinner.dart', 'spinner.dart');
+    const claims = mobileClaudeMdClaims(renamed, 'genie_ai_mobile/CLAUDE.md');
+    expect(claims.sketchListed).toContain('spinner.dart');
+  });
+
+  it('the sketch anchor survives an earlier prose cross-reference', () => {
+    // A prose mention of lib/design_system/ ABOVE the Architecture section
+    // must not move the fence window: the heading section is the anchor,
+    // the marker is looked up only inside it.
+    const withProse = 'The DS tree lives under `lib/design_system/`.\n\n' + claudeFixture;
+    const claims = mobileClaudeMdClaims(withProse, 'genie_ai_mobile/CLAUDE.md');
+    expect(claims.sketchListed).toEqual(['ds_button.dart', 'ds_card.dart', 'ds_spinner.dart']);
+  });
+
   it('fails loudly when a CLAUDE.md claim line is reworded away', () => {
     const noSketch = claudeFixture.replace('lib/design_system/', 'the design system:');
     expect(() => mobileClaudeMdClaims(noSketch, 'genie_ai_mobile/CLAUDE.md')).toThrow(/design-system sketch line/);
@@ -150,6 +168,19 @@ describe('mobile-ds-inventory extractors (fixtures)', () => {
     // would fail the snapshot claim instead of the one under test.
     const emptied = dropLines(docFixture, '.dart` |');
     expect(() => mobileDocClaims(emptied, 'ui-component-inventory-mobile.md')).toThrow(/no Primitives table rows/);
+  });
+
+  it('the Primitives heading is matched line-anchored', () => {
+    // A deeper heading carrying the marker as a prefix (`#### Primitives`)
+    // must not slice the section: the marker must OPEN a heading line.
+    const h4 = docFixture.replace('### Primitives', '#### Primitives');
+    expect(() => mobileDocClaims(h4, 'ui-component-inventory-mobile.md')).toThrow(/no section matching ### Primitives/);
+  });
+
+  it('the Primitives table accepts a primitive that drops the ds_ prefix', () => {
+    const renamed = docFixture.replace('| `ds_spinner.dart` |', '| `spinner.dart` |');
+    const claims = mobileDocClaims(renamed, 'ui-component-inventory-mobile.md');
+    expect(claims.primitivesFiles).toContain('spinner.dart');
   });
 });
 

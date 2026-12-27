@@ -44,12 +44,18 @@ function claim(text, pattern, marker, doc) {
   return match;
 }
 
-/** The section of a markdown document from its heading (the marker must
- * start with its own `#`s) to the next heading OF THE SAME LEVEL (or end
- * of file) — an H3 section must not swallow the sibling H3s below it. */
+/** The section of a markdown document from its heading to the next heading
+ * OF THE SAME LEVEL (or end of file) — an H3 section must not swallow the
+ * sibling H3s below it. The heading is matched LINE-ANCHORED: `###
+ * Primitives` must open a heading line, never match inside a `####
+ * Primitives` sibling (the deeper level carries the marker as a prefix),
+ * a longer heading (`### PrimitivesX`) or inline prose — any of those
+ * would slice the section at the wrong place and read the wrong table. */
 function section(text, headingMarker, doc) {
-  const start = text.indexOf(headingMarker);
-  if (start === -1) throw new Error(`mobile-ds-inventory [${doc}]: no section matching ${headingMarker}`);
+  const escaped = headingMarker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const heading = new RegExp(`(^|\\n)${escaped}(?!\\w|#)`, 'm').exec(text);
+  if (!heading) throw new Error(`mobile-ds-inventory [${doc}]: no section matching ${headingMarker}`);
+  const start = heading.index + heading[1].length;
   const level = /^#+/.exec(headingMarker)[0].length;
   const next = text.indexOf(`\n${'#'.repeat(level)} `, start + headingMarker.length);
   return next === -1 ? text.slice(start) : text.slice(start, next);
@@ -60,25 +66,39 @@ function section(text, headingMarker, doc) {
  *    its `components/` subtree (the sketch lists the whole design-system
  *    tree; only the primitives subtree IS the census). */
 function mobileClaudeMdClaims(text, doc) {
-  const sketchMatch = claim(text, /lib\/design_system\//, 'the design-system sketch line', doc);
-  // The sketch is the fenced block that CARRIES the marker line — the first
-  // ``` of the file is not necessarily this block's. A missing fence is the
-  // same loud failure as any other missing marker: slice() would otherwise
-  // extend the sketch to the whole document and harvest names from
-  // unrelated blocks.
-  const open = text.lastIndexOf('```', sketchMatch.index);
-  const close = text.indexOf('```', sketchMatch.index);
+  // The sketch is the fenced block under the Architecture heading of the
+  // Design System section — the file carries TWO `### Architecture`
+  // headings (the generated OpenAPI client's tree is the earlier one), so
+  // the section is anchored through its parent. The first
+  // `lib/design_system/` occurrence in the FILE could also be an earlier
+  // prose cross-reference: every lookup stays inside the sliced region.
+  const region = section(section(text, '## Design System', doc), '### Architecture', doc);
+  const sketchMatch = claim(region, /lib\/design_system\//, 'the design-system sketch line', doc);
+  // The sketch is the fenced block that CARRIES the marker line — the
+  // first ``` of the section is not necessarily this block's. A missing
+  // fence is the same loud failure as any other missing marker: slice()
+  // would otherwise extend the sketch past its block and harvest names
+  // from unrelated ones.
+  const open = region.lastIndexOf('```', sketchMatch.index);
+  const close = region.indexOf('```', sketchMatch.index);
   if (open === -1 || close === -1) {
     throw new Error(`mobile-ds-inventory [${doc}]: the architecture sketch is not a closed fenced block`);
   }
+  // The tree-drawing prefix class carries [ \t] — NOT \s: \s includes
+  // newlines, so a greedy prefix run could start the match on an earlier
+  // line and widen the harvest window above the components/ entry.
   const componentsLine = claim(
-    text.slice(open, close),
-    /^[│├└\s─]*components\/\s*$/m,
+    region.slice(open, close),
+    /^[│├└ \t─]*components\/\s*$/m,
     'the sketch "components/" subtree line',
     doc
   );
-  const listing = text.slice(open + componentsLine.index, close);
-  const sketchListed = Array.from(listing.matchAll(/ds_[a-z_]+\.dart/g), (m) => m[0]);
+  const listing = region.slice(open + componentsLine.index, close);
+  // The harvest accepts any primitive file name: `ds_` is the tree's
+  // naming convention, not the census contract — a primitive that drops
+  // the prefix must still be listable here, or a correct regeneration
+  // would leave the gate permanently red.
+  const sketchListed = Array.from(listing.matchAll(/[A-Za-z0-9_-]+\.dart/g), (m) => m[0]);
   if (sketchListed.length === 0) {
     throw new Error(`mobile-ds-inventory [${doc}]: no listed primitives under the sketch "components/" subtree`);
   }
@@ -107,7 +127,9 @@ function mobileDocClaims(text, doc) {
     throw new Error(`mobile-ds-inventory [${doc}]: the Snapshot primitives row names no primitives`);
   }
   const primitives = section(text, '### Primitives', doc);
-  const primitivesFiles = Array.from(primitives.matchAll(/^\| `(ds_[a-z_]+\.dart)` \|/gm), (m) => m[1]);
+  // Same naming-convention note as the sketch harvest: the table cell may
+  // carry any primitive file name, not only a `ds_`-prefixed one.
+  const primitivesFiles = Array.from(primitives.matchAll(/^\| `([A-Za-z0-9_-]+\.dart)` \|/gm), (m) => m[1]);
   if (primitivesFiles.length === 0) {
     throw new Error(`mobile-ds-inventory [${doc}]: no Primitives table rows`);
   }

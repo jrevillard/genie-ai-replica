@@ -130,6 +130,10 @@ describe('DsPill owns the chip containment (#3196)', () => {
     // copies of the contract can drift again — in a view, a second global
     // stylesheet or a template string, not only in a component.
     const files = sourceFiles(path.join(__dirname, '../../..'), ['.vue', '.css', '.js']);
+    // positive control: a narrowed extension list or a moved root must fail
+    // here, not leave the gate green over an empty scan
+    expect(files).toContain(path.join(__dirname, '../../../theme-components.css'));
+    expect(files).toContain(path.join(DS, 'Pill.vue'));
     const leftovers = files.filter((f) => /ds-pill-(contain|truncate)\b/.test(fs.readFileSync(f, 'utf8')));
     expect(leftovers).toEqual([]);
   });

@@ -291,6 +291,38 @@ describe('OkfStudioDashboard — five lifecycle lanes', () => {
     expect(solo.text()).not.toContain('repo(s) ingesting');
   });
 
+  // The card gate (dashboard-card-wrap.test.js) reads a chip through the
+  // names its rendered element carries, and lists them there. DsPill owns the
+  // chip's cap and its ellipsizing label, and only the rendered element shows
+  // them: a template can use <DsPill> without registering it, and the chip
+  // then has neither.
+  it('the lifecycle chips render through DsPill', async () => {
+    const store = buildStore();
+    const wrapper = mount(OkfStudioDashboard, {
+      global: { mocks: { $store: store }, stubs: STUBS }
+    });
+    await seedRepos(store, [
+      {
+        repo_id: 'rd',
+        name: 'Redraining',
+        lifecycle_state: 'publish',
+        version: 1,
+        concept_count: 1,
+        rag_ingestion: { status: 'draining' }
+      }
+    ]);
+    await flush();
+    const chip = wrapper.find('.okf-dashboard__redrain');
+    // the gate reads the chip and its label by their tag
+    expect(chip.element.tagName).toBe('SPAN');
+    expect(chip.classes()).toContain('ds-pill');
+    expect(chip.classes()).toContain('ds-pill--info');
+    expect(chip.attributes('data-state')).toBe('info');
+    const label = chip.find('.ds-pill__label');
+    expect(label.element.tagName).toBe('SPAN');
+    expect(label.text()).toBe('Re-draining…');
+  });
+
   it('Unpublish opens the confirm dialog; confirm dispatches lifecycle unpublish and closes', async () => {
     const store = buildStore();
     const wrapper = mount(OkfStudioDashboard, { global: { mocks: { $store: store }, stubs: STUBS } });

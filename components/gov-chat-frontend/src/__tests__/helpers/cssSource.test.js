@@ -62,21 +62,13 @@ describe('styleBlocks / styleBlock / templateOf', () => {
 
   test('templateOf keeps the root template open past a nested template close (#3225)', () => {
     // a nested <template> closes before the root one: an element written after
-    // the nested close is still the root template's markup
-    const withNested = [
-      '<template>',
-      '  <div>',
-      '    <template v-if="a"><p>nested</p></template>',
-      '    <p class="after">after</p>',
-      '  </div>',
-      '</template>'
-    ].join('\n');
+    // the nested close is still the root template's markup, and the element
+    // scan descends INTO the nested template to find markup inside it (the
+    // contract the removed DsPill consumer case duplicated)
+    const withNested =
+      '<template><div><template v-if="a"><p>nested</p></template><p class="after">after</p></div></template>';
     const template = templateOf(withNested);
-    expect(template).toContain('<p class="after">after</p>');
-    expect(template.startsWith('<template>')).toBe(true);
-    expect(template.endsWith('</template>')).toBe(true);
-    // the scan descends INTO a nested template as well: markup inside it is
-    // still found (the other half of the removed DsPill consumer case)
+    expect(template).toBe(withNested);
     expect(elementsOf(template, 'p').map((el) => el.html)).toEqual(['<p>nested</p>', '<p class="after">after</p>']);
   });
 

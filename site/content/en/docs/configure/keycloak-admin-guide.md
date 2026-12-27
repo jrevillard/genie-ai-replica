@@ -265,9 +265,9 @@ Downstream route handlers read either `req.user` (ArangoDB doc) or `req.claims` 
 |---|---|---|
 | Token verification + claim attachment | `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js` | `authenticate` (line 90), `requireAdmin` (line 255) |
 | JWT→ArangoDB user upsert | `components/gov-chat-backend/src/host/identity/user-provisioning-service.js` | `provisionUser` (line 494), role field (line 160) |
-| Realm role definitions | `configs/keycloak/genie-realm.yaml` | `roles.realm` block (lines 33–45) |
-| Admin user (genie-admin) bootstrap | `configs/keycloak/genie-realm.yaml` | `users` block — admin user lines 48–86, service accounts lines 89–103 |
-| OIDC client wiring (genie-app, service accounts, mobile, Grafana) | `configs/keycloak/genie-realm.yaml` | `clients` block (lines 106–198) |
+| Realm role definitions | `configs/keycloak/genie-realm.yaml` | `roles.realm` block (lines 59–75) |
+| Admin user (genie-admin) bootstrap | `configs/keycloak/genie-realm.yaml` | `users` block — admin user lines 104–155, service accounts lines 99–103 and 165–180 |
+| OIDC client wiring (genie-app, service accounts, mobile, Grafana) | `configs/keycloak/genie-realm.yaml` | `clients` block (lines 183–385) |
 
 > Line numbers are valid for the current `main` branch; they will drift on future refactors. Anchor on the function name, not the number.
 

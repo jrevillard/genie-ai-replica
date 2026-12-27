@@ -49,7 +49,7 @@ It fails on:
 - a source path in prose that does not exist in the repository tree —
   `components/gov-chat-backend/...`, `components/shared/lib/...` or a
   backend-relative `src/{host,domain,adapters,ports}/...` — or an invalid line pin
-  (`0`, a reversed range, or a line past the end of the file). The checker resolves paths against the repo root;
+  (`0`, a reversed range, a line past the end of the file, or a pin attached to a directory). The checker resolves paths against the repo root;
   `--repo-root <dir>` overrides it (used by the tests with their fixture tree).
 
 Hugo rewrites a Markdown link that points at a content path, but never

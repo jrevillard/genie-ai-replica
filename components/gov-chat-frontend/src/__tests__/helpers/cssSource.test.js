@@ -317,7 +317,8 @@ describe('elementsWithClass', () => {
       '<span class="okf-x__row-2"></span>',
       '<div :class="[\'okf-x__row\']"></div>',
       '<span v-bind:class="{ \'okf-x__row\': on }"></span>',
-      '<i data-class="okf-x__row"></i>'
+      '<i data-class="okf-x__row"></i>',
+      '<p class="x-okf-x__row"></p>'
     ].join('\n');
     const rows = elementsWithClass(template, 'okf-x__row');
     expect(rows.map((r) => r.tag)).toEqual(['<div class="okf-x__row other">', '<li class="okf-x__row">']);

@@ -39,3 +39,83 @@ describe('DsStatusTag (AC10)', () => {
     expect(wrapper.classes()).toContain('ds-status-tag');
   });
 });
+
+// ---------------------------------------------------------------------------
+// The consumers' contract. DsStatusTag declares ONE prop (`variant`) and
+// renders its text from the default slot. This gate reads what the component
+// cannot honor when a consumer writes it anyway: a variant the component
+// does not define has no stylesheet rule behind it (an unstyled tag —
+// #3223: 'good', 'warn', 'danger', 'neutral'), and a `label` attribute
+// carries the tag's TEXT, which the component never reads — the text stays
+// out of the slot and the tag renders EMPTY. (A `small` attribute is also
+// undeclared and unread, but it hides no text and carries no surface: it is
+// inert fallthrough, so the gate leaves it to the extracted `small` finding,
+// not to a refusal.) Neither offence is visible to a mount: the validator
+// only warns, and a stub standing in for DsStatusTag decides on its own
+// what `label` means. So the contract is read from the consumers' templates.
+// ---------------------------------------------------------------------------
+const fs = require('fs');
+const path = require('path');
+const { consumerOffences } = require('../../helpers/consumerScan');
+const { sourceFiles } = require('../../helpers/sourceFiles');
+
+const SRC = path.join(__dirname, '..', '..', '..');
+
+/** Every DsStatusTag element of one template with what it writes that the
+ *  component cannot honor: [open tag, offences]. The reading machinery is
+ *  the shared consumerScan helper. */
+function statusTagOffences(template) {
+  return consumerOffences(template, DsStatusTag, ['DsStatusTag', 'ds-status-tag']);
+}
+
+describe('DsStatusTag consumers', () => {
+  it('every static variant a <DsStatusTag> under src writes in its variant attribute is declared, and no tag carries a label attribute', () => {
+    const consumers = [];
+    const offences = [];
+    for (const file of sourceFiles(SRC, ['.vue'], ['__tests__'])) {
+      const tags = statusTagOffences(fs.readFileSync(file, 'utf8'));
+      if (tags.length) consumers.push(file);
+      for (const [tag, what] of tags) {
+        for (const offence of what) {
+          offences.push(`${path.relative(SRC, file)}: ${offence} in ${tag.replace(/\s+/g, ' ').trim()}`);
+        }
+      }
+    }
+    // the walk reaches the consumers: an empty scan passes for the wrong reason
+    expect(consumers).toContain(path.join(SRC, 'components', 'okf', 'editor', 'StealMatrixPanel.vue'));
+    expect(offences).toEqual([]);
+  });
+
+  it('the consumer scan names an undeclared static variant and a label attribute, nothing else', () => {
+    // The scan over the tree is green once the tree is clean, so the reading
+    // itself is proven on sources written to carry (or not carry) each case.
+    const scan = (body) => statusTagOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
+    expect(scan('<DsStatusTag variant="good" />')).toEqual(['variant="good"']);
+    // a single-quoted value is read like a double-quoted one
+    expect(scan("<DsStatusTag variant='warn' />")).toEqual(['variant="warn"']);
+    // a bound expression that is one literal names the same spelling,
+    // whatever its text holds
+    expect(scan("<DsStatusTag :variant=\"row.x ? 'good' : 'warn'\" />")).toEqual([]);
+    expect(scan('<DsStatusTag :variant="stateVariant(row)" />')).toEqual([]);
+    // a variant an expression computes is chosen at runtime and is not read
+    expect(scan('<DsStatusTag v-bind:variant="\'oops\'" />')).toEqual(['variant="oops"']);
+    expect(scan('<DsStatusTag :variant="`warn`" />')).toEqual(['variant="warn"']);
+    // the label text rides the default slot
+    expect(scan('<DsStatusTag label="in carrier" />')).toEqual(['label attribute']);
+    expect(scan("<DsStatusTag :label=\"row.ok ? 'a' : 'b'\" />")).toEqual(['label attribute']);
+    expect(scan('<DsStatusTag v-bind:label="\'a\'" />')).toEqual(['label attribute']);
+    // one tag can carry both, and a multi-line tag is read whole
+    expect(scan('<DsStatusTag\n  variant="neutral"\n  label="y"\n/>')).toEqual([
+      'variant="neutral"',
+      'label attribute'
+    ]);
+    // the kebab-case spelling names the same component
+    expect(scan('<ds-status-tag variant="danger" label="x" />')).toEqual(['variant="danger"', 'label attribute']);
+    // a declared spelling carries no offence
+    expect(scan('<DsStatusTag variant="error" />')).toEqual([]);
+    // a tag written inside a script string is not markup
+    expect(scan('<script>const t = \'<DsStatusTag label="x" />\';</script>')).toEqual([]);
+    // a commented-out tag is not markup
+    expect(scan('<!-- <DsStatusTag variant="danger" label="x" /> -->')).toEqual([]);
+  });
+});

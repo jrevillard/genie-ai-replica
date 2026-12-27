@@ -87,7 +87,7 @@
         </p>
         <template v-else-if="dedupGroups.length">
           <div v-for="g in exactGroups" :key="g.keeper" class="okf-step-validate__dedup-exact">
-            <DsStatusTag variant="danger" small>
+            <DsStatusTag variant="error" small>
               {{ translate('okf.editor.dedup.exact', 'Exact duplicate') }}
             </DsStatusTag>
             <code
@@ -192,7 +192,7 @@
       <ul class="okf-step-validate__issue-list">
         <li v-for="(issue, idx) in validationIssues" :key="idx" class="okf-step-validate__issue">
           <div class="okf-step-validate__issue-head">
-            <DsStatusTag :variant="issue.severity === 'blocker' ? 'danger' : 'pending'" small>
+            <DsStatusTag :variant="issue.severity === 'blocker' ? 'error' : 'pending'" small>
               {{ translate('okf.validation.severity.' + issue.severity, issue.severity) }}
             </DsStatusTag>
             <span class="okf-step-validate__issue-type">

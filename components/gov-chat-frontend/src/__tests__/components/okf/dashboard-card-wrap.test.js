@@ -109,7 +109,8 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // as well. Not read: a `:is()` or `:where()` membership written beside
     // another name (`.x:is(.ds-pill)` is read as `.x`), an attribute matched
     // by its operator (`[class*="ds-pill"]`), and an escape whose argument
-    // nests parentheses more than once.
+    // nests parentheses more than once when another compound follows it (that
+    // compound is then read as the subject).
     // The cap is `max-width: 100%; min-width: 0`, and the label can only
     // ellipsize as a flex or grid item: a `display` of another kind lets the
     // text paint past the card.

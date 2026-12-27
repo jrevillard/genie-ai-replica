@@ -48,9 +48,9 @@
 // The WHATIF mode replays (the Lab's original philosophy — see
 // head-test-service): retrieval is replayed against the same Arango _SOURCE
 // collections + TEI + rerank the retriever uses, and the answer leg runs
-// in-process. The SERVE mode (the default since 2026-10-23, the agent run
-// API since #2460) measures the SERVED pipeline instead. fidelity knobs are
-// recorded on the run.
+// in-process under a fixed built-in system prompt. The SERVE mode (the
+// default since 2026-10-23, the agent run API since #2460) measures the
+// SERVED pipeline instead. fidelity knobs are recorded on the run.
 //
 // Sidecar absence degrades honestly: RAGAS_UNAVAILABLE (503) per route —
 // the same contract as the Keycloak access-control 503.
@@ -99,6 +99,7 @@ function createRagasSuite({
   fetchClient,
   logger,
   withSpan,
+  createHash,
   nodeCrypto,
   frontmatterService,
   modelCache,
@@ -259,6 +260,30 @@ function createRagasSuite({
     context_utilization: 0.5,
     noise_sensitivity: 0.4 // fail ABOVE (lower is better)
   };
+
+  // The whatif answer leg's system prompt: a FIXED answer contract, with no
+  // deployment knob — the legacy chat and its CHATQNA_SYSTEM_PROMPT are
+  // retired, and the served path's prompt is governed on agent-service
+  // (AGENT_RUN_SYSTEM_PROMPT). The text is the legacy chat's built-in
+  // default, kept VERBATIM so a whatif run keeps answering the way the runs
+  // recorded before the retirement answered. Without it the model produced
+  // terse extractive answers ("101,746") that RAGAS answer_relevancy
+  // structurally punishes (reverse question generation from a bare number
+  // is generic), scoring factually-perfect rows red while the real chat
+  // answered the same question well (live-measured 2026-10-19: terse 0.415
+  // vs chat-shaped 1.00 on the same question + contexts + judge). The sha
+  // is recorded on the run so answer-leg drift is visible.
+  const WHATIF_ANSWER_SYSTEM_PROMPT =
+    'You are a friendly and polite information assistant.\n\n' +
+    'Your task is to answer the user’s latest question using only the content provided from the knowledge base.\n\n' +
+    '**Instructions:**\n' +
+    '- Do not invent or assume information\n' +
+    '- If the answer is not in the provided content, inform the user that the information is unavailable\n' +
+    '- Use the user’s name, gender, age, preferences, and chat history to tailor and personalise your responses\n' +
+    '- Keep answers informative but concise; provide detailed explanations\n' +
+    '  only when necessary or explicitly requested\n\n' +
+    'In line with the above instructions, generate a reply to the user’s latest\n' +
+    'message in the chat history based on the relevant content provided.';
 
   // The abstention patterns are matched as SUBSTRINGS, so a bare
   // 'knowledge base' flagged any legitimate answer that mentioned the
@@ -857,7 +882,8 @@ function createRagasSuite({
   }
 
   /** The answer leg (whatif replay): relevant content + the user's question
-   * with a JSON envelope for the {answer, abstained} flags. */
+   * under the fixed system prompt (WHATIF_ANSWER_SYSTEM_PROMPT), with a JSON
+   * envelope for the {answer, abstained} flags. */
   async function generateAnswer(query, contexts) {
     const contextBlock = contexts.map((c, i) => `[${i + 1}] ${c}`).join('\n\n');
     const user =
@@ -867,7 +893,10 @@ function createRagasSuite({
       '{"answer": "<your reply to the user>", "abstained": <true|false>}\n' +
       'Set abstained=true only when the relevant content does not contain the answer.';
     const resp = await frontmatterService.vllmChatCompletions(
-      [{ role: 'user', content: user }],
+      [
+        { role: 'system', content: WHATIF_ANSWER_SYSTEM_PROMPT },
+        { role: 'user', content: user }
+      ],
       // 'ragas_answers' (David 2026-10-20): the answer leg measures the
       // DEPLOYED answerer by default — it follows an ACTIVE model config only
       // when that config is explicitly checked for benchmark answers. When it
@@ -3175,8 +3204,8 @@ function createRagasSuite({
                   source: 'agent production prompt (the run API answers English; the BFF translates)'
                 }
               : {
-                  system_prompt_sha: null,
-                  source: 'okf-server whatif replay (no system prompt)'
+                  system_prompt_sha: sha256(WHATIF_ANSWER_SYSTEM_PROMPT),
+                  source: 'builtin-default'
                 },
             judge: {
               // The sidecar's own answer names the judge that scored THIS
@@ -3218,6 +3247,13 @@ function createRagasSuite({
       opts.lastProgress = body;
     }
     if (typeof opts.reportProgress === 'function') await opts.reportProgress(progress);
+  }
+
+  function sha256(s) {
+    return createHash('sha256')
+      .update(String(s || ''))
+      .digest('hex')
+      .slice(0, 16);
   }
 
   /**
@@ -4497,7 +4533,8 @@ function createRagasSuite({
 
     // ---- R3: the grounding contract of the answer leg ------------------------
     // Only the serve path has a prompt knob (AGENT_RUN_SYSTEM_PROMPT); the
-    // whatif replay sends no system prompt and has no override.
+    // whatif replay answers under its fixed built-in prompt and has no
+    // override.
     const llmRows = rows.filter((r) => r.stage === 'llm' && failedAny(r, ['faithfulness']));
     if (llmRows.length && !isWhatif) {
       const abst = facts.abstentions || 0;

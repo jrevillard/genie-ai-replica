@@ -852,7 +852,7 @@ describe('run', () => {
     // metric, and the panel must be able to say so.
     expect(doc.payload.summary.coverage.faithfulness).toEqual({ scored: 2, total: 2 });
     expect(doc.payload.fidelity.retrieval.algorithm).toContain('APPROX_NEAR_COSINE');
-    expect(doc.payload.fidelity.prompt.system_prompt_sha).toBeNull();
+    expect(doc.payload.fidelity.prompt.system_prompt_sha).toBeTruthy();
     // Judge memory (2026-10-21): the pick AS MADE rides next to the resolved
     // judge — nulls mean the deployment default was selected.
     expect(doc.payload.fidelity.judge.pick).toEqual({ config_key: null, model: null });
@@ -887,6 +887,33 @@ describe('run', () => {
     expect(doc.metrics).toEqual([...svc.DEFAULT_METRICS, 'factual_correctness']);
   });
 
+  // Live incident 2026-10-19: a prompt-less answer leg produced terse
+  // extractive answers ("101,746") that RAGAS answer_relevancy structurally
+  // fails (reverse question generation from a bare number is generic —
+  // measured 0.415 vs 1.00 for the chat-shaped answer on the same question,
+  // contexts and judge). The whatif replay therefore answers under a FIXED
+  // chat-shaped system prompt: the legacy chat is retired, but its built-in
+  // default stays as the replay's answer contract.
+  it('the answer leg serves with the chat-shaped contract, not a terse extractive prompt', async () => {
+    const sk = await makeSuite();
+    const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+    await begun.done;
+    const call = frontmatterService.vllmChatCompletions.mock.calls.find((c) => {
+      const sys = c[0] && c[0][0];
+      return sys && sys.role === 'system' && /information assistant/i.test(sys.content);
+    });
+    expect(call).toBeTruthy();
+    expect(call[0][0].content).toContain('friendly and polite information assistant');
+    const user = call[0][1].content;
+    expect(user).toContain('Relevant content from the knowledge base');
+    expect(user).not.toContain('Answer the question using ONLY');
+    // 2026-10-20: the answer leg resolves its OWN model-config service —
+    // 'ragas_answers', never the tagging default. Unchecked (the default) it
+    // answers with the deployment chat; the fidelity block below records
+    // that honestly.
+    expect(call[1]).toMatchObject({ service: 'ragas_answers' });
+  });
+
   it('the answer leg asks for enough tokens that a reasoning model answers in ONE call', async () => {
     // 2026-10-22 (live): the answer leg's initial budget was hardcoded to
     // 800 tokens. A reasoning-capable judge burns 400-700 tokens BEFORE
@@ -898,8 +925,8 @@ describe('run', () => {
     const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
     await begun.done;
     const call = frontmatterService.vllmChatCompletions.mock.calls.find((c) => {
-      const first = c[0] && c[0][0];
-      return first && first.role === 'user' && /Relevant content from the knowledge base/.test(first.content);
+      const sys = c[0] && c[0][0];
+      return sys && sys.role === 'system' && /information assistant/i.test(sys.content);
     });
     expect(call).toBeTruthy();
     // max_tokens is a CAP, not a reservation — a model that needs less
@@ -915,8 +942,8 @@ describe('run', () => {
       const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
       await begun.done;
       const call = frontmatterService.vllmChatCompletions.mock.calls.find((c) => {
-        const first = c[0] && c[0][0];
-        return first && first.role === 'user' && /Relevant content from the knowledge base/.test(first.content);
+        const sys = c[0] && c[0][0];
+        return sys && sys.role === 'system' && /information assistant/i.test(sys.content);
       });
       expect(call[1].maxTokens).toBe(6144);
     } finally {
@@ -1035,17 +1062,25 @@ describe('run', () => {
     }
   });
 
-  it('sends no system prompt and ignores CHATQNA_SYSTEM_PROMPT', async () => {
+  it('answers under the fixed built-in prompt and ignores CHATQNA_SYSTEM_PROMPT', async () => {
+    // The legacy chat and its prompt knob are retired: a value left in the
+    // environment must not reach the replay's answer leg.
     process.env.CHATQNA_SYSTEM_PROMPT = 'PINNED CHAT CONTRACT';
     try {
       const sk = await makeSuite();
       const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
       await begun.done;
       const call = frontmatterService.vllmChatCompletions.mock.calls.find(
-        (c) => c[0] && c[0][0] && c[0][0].role === 'user'
+        (c) => c[0] && c[0].some((m) => m.role === 'system')
       );
       expect(call).toBeTruthy();
-      expect(call[0].some((m) => m.role === 'system')).toBe(false);
+      const system = call[0].find((m) => m.role === 'system').content;
+      expect(system).toContain('friendly and polite information assistant');
+      expect(system).not.toBe('PINNED CHAT CONTRACT');
+      // The run records the sha of what the leg actually sent.
+      const doc = await svc.getRunSuite('me', sk, begun.run_key);
+      const sha = require('crypto').createHash('sha256').update(system).digest('hex').slice(0, 16);
+      expect(doc.payload.fidelity.prompt).toEqual({ system_prompt_sha: sha, source: 'builtin-default' });
     } finally {
       delete process.env.CHATQNA_SYSTEM_PROMPT;
     }
@@ -4360,8 +4395,8 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     expect(g.why).toMatch(/0 abstention/);
     expect(g.why).toMatch(/1,283/); // toLocaleString('en-US') — deterministic grouping
     expect(g.trade_off).toMatch(/abstention|brevity|coverage/i);
-    // The whatif replay sends no system prompt and has no prompt override: no
-    // prompt-advice entry is emitted for it.
+    // The whatif replay has no prompt override (its system prompt is fixed):
+    // no prompt-advice entry is emitted for it.
     const whatif = svc.buildEnvAdvice({
       attributions,
       runFacts: { rows: 50, abstentions: 0, mean_answer_chars: 1283 },
@@ -4389,8 +4424,8 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     expect(a.changes.map((c) => c.env)).toContain('AGENT_RUN_SYSTEM_PROMPT');
     expect(a.apply).toMatch(/governance itself is code/);
     expect(a.trade_off).toMatch(/hallucination|faithfulness/i);
-    // The whatif replay sends no system prompt and has no prompt override: no
-    // abstention-prompt advice entry is emitted for it.
+    // The whatif replay has no prompt override (its system prompt is fixed):
+    // no abstention-prompt advice entry is emitted for it.
     const wsome = svc.buildEnvAdvice({
       attributions: [row('new-9', 'abstention', ['answer_relevancy'])],
       runFacts: { rows: 50, abstentions: 4, mean_answer_chars: 400 },

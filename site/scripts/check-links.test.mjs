@@ -593,11 +593,14 @@ test('rejects a blob link whose path is a directory of the root', () => {
 });
 
 test('checks a line pin on a path written under another component', () => {
-  const root = rootedPage('Frontend `components/gov-chat-frontend/src/host/removed.js:3`.\n');
+  const root = rootedPage(
+    'Frontend `components/gov-chat-frontend/src/host/removed.js:3` and `components/gov-chat-frontend/shared/lib/removed.js:3`.\n'
+  );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /does not exist/);
   assert.ok(r.out.includes('components/gov-chat-frontend/src/host/removed.js'), r.out);
+  assert.ok(r.out.includes('components/gov-chat-frontend/shared/lib/removed.js'), r.out);
 });
 
 test('rejects a repository-rooted pinned path that does not exist', () => {

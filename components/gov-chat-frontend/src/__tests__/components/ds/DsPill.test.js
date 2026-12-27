@@ -322,6 +322,10 @@ describe('DsPill consumers', () => {
     expect(scan('<DsPill\n  variant="secondary"\n  label="y"\n/>')).toEqual(['variant="secondary"', 'label attribute']);
     // the kebab-case spelling names the same component
     expect(scan('<ds-pill variant="secondary" label="x" />')).toEqual(['variant="secondary"', 'label attribute']);
+    // a declared spelling carries no offence
+    expect(scan('<DsPill variant="success" />')).toEqual([]);
+    // a pill written inside a script string is not markup
+    expect(scan('<script>const t = \'<DsPill label="x" />\';</script>')).toEqual([]);
     // a commented-out pill is not markup
     expect(scan('<!-- <DsPill variant="secondary" label="x" /> -->')).toEqual([]);
   });

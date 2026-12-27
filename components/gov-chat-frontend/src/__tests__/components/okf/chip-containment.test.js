@@ -250,7 +250,7 @@ describe('testing lab chip clusters: the pills wrap, and a pill wider than its r
   it.each([
     ['.okf-headtest__meta-inline', '.okf-headtest__repo-line'],
     ['.okf-headtest__probe-leg', '.okf-headtest__probe-legs']
-  ])('%s may shrink below its widest pill, as a flex item of %s', (cluster, row) => {
+  ])('%s may shrink below its widest pill in the flex row %s', (cluster, row) => {
     const rows = elementsWithClass(template, row.slice(1));
     expect(rows.filter((r) => elementsWithClass(r.html, cluster.slice(1)).length > 0).length).toBeGreaterThanOrEqual(1);
     const clusters = allRules(style).filter((r) => selectorTargets(r.selector, cluster));

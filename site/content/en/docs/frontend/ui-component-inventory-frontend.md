@@ -52,8 +52,8 @@ All visual primitives. **Always use these first.** Component-level rules, varian
 | `DsFormGroup` | `ds/FormGroup.vue` | — | Label + input wrapper; handles error display. |
 | `DsSelect` | `ds/Select.vue` | sm, md, lg | Native dropdowns. |
 | `DsCombobox` | `ds/Combobox.vue` | sm, md, lg | Searchable dropdowns (country picker, filter selects). |
-| `DsModal` | `ds/Modal.vue` | sm, md, lg, xl | Dialogs and confirmations. |
-| `DsPill` | `ds/Pill.vue` | accent, success, warning, danger, info | Status labels, badges. |
+| `DsModal` | `ds/Modal.vue` | sm, md, lg, xl, auto | Dialogs and confirmations. |
+| `DsPill` | `ds/Pill.vue` | accent, success, warning, danger, info, neutral | Status labels, badges. |
 | `DsSpinner` | `ds/Spinner.vue` | sm, md, lg + `overlay` mode | Loading states. `overlay=true` for full-area spinners. |
 | `DsStatusTag` | `ds/StatusTag.vue` | success, error, warning, info, pending | Document/crawl status mapping. |
 | `DsTabs` | `ds/Tabs.vue` | default, fill | Tab navigation. `fill` for full-width tabs. |

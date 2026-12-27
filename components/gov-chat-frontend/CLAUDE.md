@@ -99,10 +99,10 @@ Before creating a new DS component:
 | **DsCard** | default, flat, elevated, outline | Panels, metric cards, list items | `variant`, `padding`, `radius`, `hoverable` |
 | **DsFormGroup** | default | Label + input grouping, works with DsInput | `label`, `inputId` |
 | **DsInput** | sm, md, lg + textarea | All text inputs, search, textareas | `modelValue`, `type`, `placeholder`, `disabled`, `readonly`, `inputId`, `size`, `rows` |
-| **DsModal** | sm, md, lg, xl | Dialogs, confirmations | `visible`, `title`, `size`, `scrollable` |
+| **DsModal** | sm, md, lg, xl, auto | Dialogs, confirmations | `visible`, `title`, `size`, `scrollable` |
 | **DsSelect** | sm, md, lg | All select dropdowns | `modelValue`, `placeholder`, `disabled`, `inputId`, `size` |
 | **DsCombobox** | sm, md, lg | Searchable dropdowns, country picker, filtered selects | `modelValue`, `options`, `optionLabel`, `optionValue`, `placeholder`, `searchPlaceholder`, `noResultsText`, `disabled`, `size` |
-| **DsPill** | accent, success, warning, danger, info | Status indicators, labels | `variant` |
+| **DsPill** | accent, success, warning, danger, info, neutral | Status indicators, labels | `variant` |
 | **DsSpinner** | sm, md, lg + overlay mode | Loading states | `size`, `overlay` |
 | **DsStatusTag** | success, error, warning, info, pending | Document/crawl status | `variant` |
 | **DsTabs** | default, fill | Tab navigation, flex-fill layouts | `tabs`, `modelValue`, `fill` |

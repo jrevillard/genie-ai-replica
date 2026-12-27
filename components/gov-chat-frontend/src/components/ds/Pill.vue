@@ -50,10 +50,11 @@ export default {
      *  not shadowed. The probe compares two integers, so a sub-pixel
      *  overflow is not seen. A title the caller put on the pill root is
      *  ADDED to the label text, never replaced (unless one already contains
-     *  the other, when the label text alone is shown): it may explain
+     *  the other, when the containing one is shown alone): it may explain
      *  something other than the label, and neither the hidden tail nor the
      *  explanation may be lost. A slotted element's own title stays on that
-     *  element. */
+     *  element and shadows the label's over it, so it must carry the full
+     *  label text for the tail to stay reachable there. */
     syncLabelTitle() {
       const label = this.$refs.label;
       if (!label) return;
@@ -69,8 +70,10 @@ export default {
       const rootTitle = String(this.$attrs.title || '')
         .replace(/\s+/g, ' ')
         .trim();
-      const adds = rootTitle && !rootTitle.includes(text) && !text.includes(rootTitle);
-      const title = adds ? `${text} — ${rootTitle}` : text;
+      let title = text;
+      if (rootTitle && !text.includes(rootTitle)) {
+        title = rootTitle.includes(text) ? rootTitle : `${text} — ${rootTitle}`;
+      }
       if (label.getAttribute('title') !== title) label.setAttribute('title', title);
     },
     clearLabelTitle() {

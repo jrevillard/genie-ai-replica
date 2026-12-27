@@ -140,16 +140,24 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBeUndefined();
   });
 
-  it('does not repeat a root title that already names the label', async () => {
+  it('shows the containing title alone when one already names the other', async () => {
     const same = mount(DsPill, { slots: { default: 'Active' }, attrs: { title: 'Active' } });
     setLabelOverflow(same, { scrollWidth: 200, clientWidth: 50 });
     await same.trigger('mouseenter');
     expect(same.find('.ds-pill__label').attributes('title')).toBe('Active');
 
+    // the root title already names the label: it is shown whole, so the
+    // explanation is not lost over the label
     const longer = mount(DsPill, { slots: { default: 'Active' }, attrs: { title: 'Active — the repository is live' } });
     setLabelOverflow(longer, { scrollWidth: 200, clientWidth: 50 });
     await longer.trigger('mouseenter');
-    expect(longer.find('.ds-pill__label').attributes('title')).toBe('Active');
+    expect(longer.find('.ds-pill__label').attributes('title')).toBe('Active — the repository is live');
+
+    // the root title is a part of the label: the label text alone says it
+    const shorter = mount(DsPill, { slots: { default: 'PII detected' }, attrs: { title: 'PII' } });
+    setLabelOverflow(shorter, { scrollWidth: 200, clientWidth: 50 });
+    await shorter.trigger('mouseenter');
+    expect(shorter.find('.ds-pill__label').attributes('title')).toBe('PII detected');
   });
 
   it('still exposes a truncated label under a slotted element title', async () => {

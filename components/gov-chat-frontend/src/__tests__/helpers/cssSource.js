@@ -394,7 +394,7 @@ function selectorTargets(selectorList, target) {
 /**
  * The declarations of the rule that describes `selector`: top-level rules
  * win over rules nested in an at-rule, exact selector matches win over
- * pseudo-class identity matches, and the LAST matching top-level rule wins
+ * pseudo-class identity matches (single-compound selectors only), and the LAST matching top-level rule wins
  * (CSS cascade). So `.a` still answers with `.a:has(.b)` when there is no
  * plain `.a` rule, but a `.a:hover` rule can never shadow the base `.a` rule
  * and a responsive `@media` override never stands in for it. A modifier class
@@ -404,7 +404,10 @@ function selectorTargets(selectorList, target) {
 function rule(style, selector) {
   const rules = allRules(style);
   const matchExact = (r) => r.selectors.includes(selector);
-  const matchIdentity = (r) => r.selectors.map(selectorIdentity).includes(selector);
+  // The identity fallback answers only from a selector whose whole text is
+  // the subject compound (`.a:has(.b)`, `.a:hover`), never from a prefixed
+  // one: `.parent .a` styles `.a` inside `.parent` only.
+  const matchIdentity = (r) => r.selectors.some((s) => subjectText(s) === s.trim() && selectorIdentity(s) === selector);
   const topLevel = rules.filter((r) => r.depth === 0);
   const exactTop = topLevel.filter(matchExact).pop();
   if (exactTop) return exactTop.body;
@@ -500,13 +503,16 @@ function declares(body, prop, value) {
  *  such as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
  *  quoted attribute values (a `>` inside an expression does not end the
  *  tag), the closing-tag scan accepts the multiline `</TagName >` Prettier
- *  produces and counts nested same-name elements, and a nested element is
- *  returned as well. */
+ *  produces and counts nested same-name elements, a nested element is
+ *  returned as well, and a `<` inside an interpolation (`{{ a<b }}`) is an
+ *  operator, not a tag. */
 function elementsOf(template, tagName) {
   const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const openRe = new RegExp(`^<${escaped}\\b`);
   const closeRe = new RegExp(`^<\\/${escaped}\\s*>`);
-  const src = template.replace(/<!--[\s\S]*?-->/g, '');
+  const raw = template.replace(/<!--[\s\S]*?-->/g, '');
+  // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked
+  const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, '\u0000'));
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const tagEnd = (at) => {
     let quote = null;
@@ -532,8 +538,8 @@ function elementsOf(template, tagName) {
       continue;
     }
     const j = tagEnd(lt);
-    const tag = src.slice(lt, j);
-    if (!openRe.test(tag)) {
+    const tag = raw.slice(lt, j);
+    if (!openRe.test(src.slice(lt, j))) {
       i = j;
       continue;
     }
@@ -556,7 +562,7 @@ function elementsOf(template, tagName) {
         if (depth === 0) end = e;
       }
     }
-    out.push({ tag, html: src.slice(lt, end) });
+    out.push({ tag, html: raw.slice(lt, end) });
     // keep scanning inside the element, so a nested one is returned too
     i = j;
   }

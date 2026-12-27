@@ -161,6 +161,15 @@ describe('rule / allRules', () => {
     expect(rule(style2, '.row')).toBe(' flex-wrap: nowrap; ');
   });
 
+  test('rule never answers from a prefixed selector', () => {
+    // `.parent .row` styles `.row` inside `.parent` only; a gate that reads
+    // it as "the rule that describes .row" stays green over a row that lost
+    // its own rule.
+    expect(rule('.parent .row { display: flex; flex-wrap: wrap; }', '.row')).toBeNull();
+    expect(rule('.row:has(.chip) { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
+    expect(rule('.row:hover { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
+  });
+
   test('a pseudo-element never answers for its base selector', () => {
     expect(selectorIdentity('.a::before')).toBe('.a::before');
     expect(selectorIdentity('.a:hover::before')).toBe('.a:hover::before');
@@ -270,6 +279,14 @@ describe('elementsOf', () => {
     ].join('\n');
     const pills = elementsOf(template, 'DsPill');
     expect(pills.map((p) => p.tag)).toEqual(['<DsPill class="real">', '<DsPill class="second">']);
+  });
+
+  test('treats a `<` inside an interpolation as an operator, not a tag', () => {
+    const template = '<p>{{ a<b }} text <DsPill class="real">new</DsPill></p>';
+    const pills = elementsOf(template, 'DsPill');
+    expect(pills).toHaveLength(1);
+    expect(pills[0].tag).toBe('<DsPill class="real">');
+    expect(pills[0].html).toBe('<DsPill class="real">new</DsPill>');
   });
 
   test('returns a nested element and closes the outer one on its own tag', () => {

@@ -120,11 +120,12 @@ describe('DsPill owns the chip containment (#3196)', () => {
     expect(effective('.ds-pill__suffix', 'flex-shrink')).toEqual(['0']);
   });
 
-  it('the retired utility classes are gone from every shipped source file', () => {
+  it('the retired utility classes are gone from every source file under src', () => {
     // Every consumer relies on the built-in containment now: a surface still
     // hand-rolling the mechanism (or a stylesheet still shipping it) means two
     // copies of the contract can drift again — in a view, a second global
-    // stylesheet or a template string, not only in a component.
+    // stylesheet or a template string, not only in a component. The scan
+    // covers `src/`; the runtime theme under `public/config` is not source.
     const files = sourceFiles(path.join(__dirname, '../../..'), ['.vue', '.css', '.js'], ['__tests__']);
     // positive control: a narrowed extension list or a moved root must fail
     // here, not leave the gate green over an empty scan

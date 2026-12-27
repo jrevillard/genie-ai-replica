@@ -241,40 +241,17 @@ describe('DsPill (AC8)', () => {
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');
-const { templateOf, elementsOf } = require('../../helpers/cssSource');
+const { consumerOffences } = require('../../helpers/consumerScan');
 const { sourceFiles } = require('../../helpers/sourceFiles');
 
 const SRC = path.join(__dirname, '..', '..', '..');
 
-/** The variant spellings a <DsPill> tag writes in its variant attribute: a
- *  static value as written, or a bound expression that is one literal. A
- *  variant an expression computes (a ternary arm, a `??` fallback, an
- *  interpolated template, a script helper) is chosen at runtime and is not
- *  read. */
-function variantSpellings(tag) {
-  const attr = /\s(:|v-bind:)?variant\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
-  if (!attr) return [];
-  const value = attr[2] ?? attr[3];
-  if (!attr[1]) return [value];
-  const literal = /^\s*(['"`])([^'"`]*)\1\s*$/.exec(value);
-  return literal && !literal[2].includes('${') ? [literal[2]] : [];
-}
-
-/** What one <DsPill> tag writes that the component cannot honor. */
-function tagOffences(tag) {
-  const offences = variantSpellings(tag)
-    .filter((spelling) => !DsPill.props.variant.validator(spelling))
-    .map((spelling) => `variant="${spelling}"`);
-  if (/\s(?::|v-bind:)?label\s*=/.test(tag)) offences.push('label attribute');
-  return offences;
-}
-
 /** Every DsPill element of one template — Vue resolves the kebab-case
  *  spelling to the same component — with what it writes that DsPill cannot
- *  honor: [open tag, offences]. */
+ *  honor: [open tag, offences]. The reading machinery is the shared
+ *  consumerScan helper (#3223). */
 function pillOffences(template) {
-  const markup = templateOf(template);
-  return ['DsPill', 'ds-pill'].flatMap((spell) => elementsOf(markup, spell).map((el) => [el.tag, tagOffences(el.tag)]));
+  return consumerOffences(template, DsPill, ['DsPill', 'ds-pill']);
 }
 
 describe('DsPill consumers', () => {

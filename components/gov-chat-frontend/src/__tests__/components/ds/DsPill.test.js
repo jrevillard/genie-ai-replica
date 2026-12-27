@@ -244,19 +244,21 @@ const path = require('path');
 const { templateOf, elementsOf } = require('../../helpers/cssSource');
 const { sourceFiles } = require('../../helpers/sourceFiles');
 
-const COMPONENTS = path.join(__dirname, '..', '..', '..', 'components');
+const SRC = path.join(__dirname, '..', '..', '..');
 
 /** The variant spellings a <DsPill> tag writes in its variant attribute: the
- *  static value itself, or the string literals of a bound expression minus
- *  the ones a comparison names (`row.status === 'done'` names a state, not a
- *  variant). A variant a script helper computes carries no literal in the
- *  template. */
+ *  static value itself, or — in a bound expression — the literals the
+ *  expression can RETURN: the whole value, a ternary arm, a `||` / `??`
+ *  fallback. A literal an argument or a comparison names is not a spelling
+ *  (`variantFor(row.kind, 'strict')`, `row.status === 'done'`), and a variant
+ *  a script helper computes carries no literal in the template. */
 function variantSpellings(tag) {
-  const attr = /\s(?:(:|v-bind:)?variant)\s*=\s*"([^"]*)"/.exec(tag);
+  const attr = /\s(?:(:|v-bind:)?variant)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
   if (!attr) return [];
-  if (!attr[1]) return [attr[2]];
-  const compared = /\s*[!=]==?\s*(['"`])[^'"`]*\1/g;
-  return Array.from(attr[2].replace(compared, '').matchAll(/(['"`])([^'"`]*)\1/g), (m) => m[2]);
+  const value = attr[2] ?? attr[3];
+  if (!attr[1]) return [value];
+  const returned = /^\s*(['"`])([^'"`]*)\1\s*$|(?:[?:]|\|\||\?\?)\s*(['"`])([^'"`]*)\3/g;
+  return Array.from(value.matchAll(returned), (m) => m[2] ?? m[4]);
 }
 
 /** What one <DsPill> tag writes that the component cannot honor. */
@@ -277,20 +279,20 @@ function pillOffences(template) {
 }
 
 describe('DsPill consumers', () => {
-  it('every variant a <DsPill> under src/components spells is declared, and no tag carries a label attribute', () => {
+  it('every variant a <DsPill> under src spells is declared, and no tag carries a label attribute', () => {
     const consumers = [];
     const offences = [];
-    for (const file of sourceFiles(COMPONENTS)) {
+    for (const file of sourceFiles(SRC, ['.vue'], ['__tests__'])) {
       const pills = pillOffences(fs.readFileSync(file, 'utf8'));
       if (pills.length) consumers.push(file);
       for (const [tag, what] of pills) {
         for (const offence of what) {
-          offences.push(`${path.relative(COMPONENTS, file)}: ${offence} in ${tag.replace(/\s+/g, ' ').trim()}`);
+          offences.push(`${path.relative(SRC, file)}: ${offence} in ${tag.replace(/\s+/g, ' ').trim()}`);
         }
       }
     }
     // the walk reaches the consumers: an empty scan passes for the wrong reason
-    expect(consumers).toContain(path.join(COMPONENTS, 'okf', 'editor', 'VersionsDialog.vue'));
+    expect(consumers).toContain(path.join(SRC, 'components', 'okf', 'editor', 'VersionsDialog.vue'));
     expect(offences).toEqual([]);
   });
 
@@ -299,12 +301,19 @@ describe('DsPill consumers', () => {
     // itself is proven on sources written to carry (or not carry) each case.
     const scan = (body) => pillOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
     expect(scan('<DsPill variant="secondary" />')).toEqual(['variant="secondary"']);
+    // a single-quoted value is read like a double-quoted one
+    expect(scan("<DsPill variant='warn' />")).toEqual(['variant="warn"']);
     expect(scan("<DsPill :variant=\"serving ? 'success' : 'warn'\" />")).toEqual(['variant="warn"']);
+    expect(scan('<DsPill :variant=\'serving ? "success" : "warn"\' />')).toEqual(['variant="warn"']);
     expect(scan('<DsPill v-bind:variant="\'oops\'" />')).toEqual(['variant="oops"']);
     expect(scan('<DsPill :variant="`warn`" />')).toEqual(['variant="warn"']);
-    // a literal a comparison names is a state, not a variant
+    expect(scan('<DsPill :variant="row.kind ?? \'warn\'" />')).toEqual(['variant="warn"']);
+    // only what the expression returns is a spelling: a literal a comparison
+    // or an argument names is not one, on either side of the operator
     expect(scan("<DsPill :variant=\"h.status === 'done' ? 'success' : 'danger'\" />")).toEqual([]);
     expect(scan("<DsPill :variant=\"h.status === 'done' ? 'success' : 'failed'\" />")).toEqual(['variant="failed"']);
+    expect(scan("<DsPill :variant=\"'done' === h.status ? 'success' : 'danger'\" />")).toEqual([]);
+    expect(scan('<DsPill :variant="variantFor(row.kind, \'strict\')" />')).toEqual([]);
     // a variant a script computes holds no literal here
     expect(scan('<DsPill :variant="confidenceVariant(score)" />')).toEqual([]);
     // the label text rides the default slot

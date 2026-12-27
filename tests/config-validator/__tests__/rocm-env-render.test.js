@@ -10,11 +10,11 @@
  *
  * The gate renders the templates for the three shapes the repository cares
  * about (NVIDIA, co-located ROCm node, remote ROCm node), plus the
- * rocm_pooling=false split-venue toggles, with the real group_vars/ROCm vars
- * and asserts:
+ * rocm_pooling split-venue toggles (false or 0, quoted or not), with the
+ * real group_vars/ROCm vars and asserts:
  *   - the embedding rows (backend switch, base URL, RAGAS embedder base)
  *     render ONLY on the ROCm shapes, and the vLLM rows are omitted when
- *     rocm_pooling=false;
+ *     rocm_pooling is false or 0;
  *   - the NVIDIA render carries none of it — the NVIDIA deployment keeps
  *     the TEI path and its .env is unchanged;
  *   - the base URL the ROCm shapes carry points at the shape's own GPU
@@ -24,7 +24,9 @@
  *     v1/embeddings to the vLLM pooling instance only while rocm_pooling
  *     is enabled;
  *   - the GPU-node compose template renders vllm-embedding with the
- *     rocm-models profile only for ROCm with rocm_pooling enabled.
+ *     rocm-models profile only for ROCm with rocm_pooling enabled;
+ *   - a quoted rocm_pooling value renders exactly like the unquoted one in
+ *     every template (the profile flags' spelling contract).
  *
  * The gate skips when the renderer cannot run (a machine without python3,
  * jinja2 or yaml is not a broken repository). CI installs all three.
@@ -322,7 +324,7 @@ describeRender('ROCm rocm_pooling spelling gate', () => {
     ['gpu-proxy', 'rocm-local'],
     ['gpu-compose', 'rocm-local']
   ])('%s / %s: a quoted value renders exactly like the unquoted one', (template, name) => {
-    for (const spelling of ['false', 'true']) {
+    for (const spelling of ['false', 'true', '0', '1']) {
       const quoted = renderCase(name, template, [`rocm_pooling="${spelling}"`]);
       const unquoted = renderCase(name, template, [`rocm_pooling=${spelling}`]);
       expect({ template, name, spelling, same: quoted === unquoted }).toEqual({

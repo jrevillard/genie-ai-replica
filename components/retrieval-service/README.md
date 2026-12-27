@@ -11,9 +11,9 @@ violation). The retrieval logic is PORTED from
 `genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; the TEI
 embedding/reranking contracts and the selection policies are ported from the
 recorded query path (`components/retrieval-service/retrieval_service/adapters/` and `components/agent-service/capabilities/adapters/`). The
-legacy retriever this was ported from no longer runs as a service (#3142);
-the agent-service reads the corpus behind this service (#2464, the corpus
-split) through the versioned contract below.
+legacy retriever this was ported from no longer runs as a Compose or Ansible
+service (#3142); the agent-service reads the corpus behind this service
+(#2464, the corpus split) through the versioned contract below.
 
 ## The contract
 

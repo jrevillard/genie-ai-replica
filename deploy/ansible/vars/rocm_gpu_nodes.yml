@@ -114,8 +114,9 @@ rocm_gpu_node_local: true
 #
 # Spelling: true/false or 1/0, quoted or not — every reader of the flag
 # applies the same test. The GPU-node plays do not validate it: a value
-# outside that set (null, a typo, yes) reads as ON here and an empty or
-# blank value reads as OFF; deploy.yml refuses both on the app host.
+# outside that set (null, a typo such as `enabled`, a quoted "yes") reads as
+# ON here and an empty or blank value reads as OFF; deploy.yml refuses both
+# on the app host.
 rocm_pooling: true
 
 # The /rerank/ proxy route stays on the TEI reranker: after #3142 the only

@@ -70,9 +70,15 @@ describe('DsDialog', () => {
       }
     });
 
-    it('renders the auto size class on the modal', async () => {
-      const { wrapper } = await mountSpied({ size: 'auto' });
+    // `auto` is named on purpose: the loop above is derived from SIZES, so
+    // it cannot catch `auto` being dropped from that list — the exact
+    // regression #3220 fixed (the Testing Lab's warning would return).
+    it('accepts auto and renders its size class on the modal', async () => {
+      expect(SIZES).toContain('auto');
+      expect(DsDialog.props.size.validator('auto')).toBe(true);
+      const { wrapper, warnings } = await mountSpied({ size: 'auto' });
       try {
+        expect(warnings).not.toMatch(/Invalid prop/);
         expect(document.body.querySelector('.ds-modal').classList).toContain('ds-modal--auto');
       } finally {
         wrapper.unmount();
@@ -80,6 +86,7 @@ describe('DsDialog', () => {
     });
 
     it('still rejects an undeclared size', async () => {
+      expect(typeof DsDialog.props.size.validator).toBe('function');
       expect(DsDialog.props.size.validator('huge')).toBe(false);
       const { wrapper, warnings } = await mountSpied({ size: 'huge' });
       try {

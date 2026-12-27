@@ -291,6 +291,47 @@ describe('OkfStudioDashboard — five lifecycle lanes', () => {
     expect(solo.text()).not.toContain('repo(s) ingesting');
   });
 
+  // The card gate (dashboard-card-wrap.test.js) reads a chip through the
+  // names its element carries: the marker class, DsPill's two classes and its
+  // `data-state`. DsPill owns the chip's cap and its ellipsizing label, and
+  // only the rendered element shows them: a template can use <DsPill>
+  // without registering it, and the chip then has neither.
+  it('the lifecycle chips render through DsPill', async () => {
+    const store = buildStore();
+    const wrapper = mount(OkfStudioDashboard, {
+      global: { mocks: { $store: store }, stubs: STUBS }
+    });
+    await seedRepos(store, [
+      {
+        repo_id: 'rd',
+        name: 'Redraining',
+        lifecycle_state: 'publish',
+        version: 1,
+        concept_count: 1,
+        rag_ingestion: { status: 'draining' }
+      },
+      {
+        repo_id: 'fl',
+        name: 'Failed',
+        lifecycle_state: 'publish',
+        version: 1,
+        concept_count: 1,
+        rag_ingestion: { status: 'failed' }
+      }
+    ]);
+    await flush();
+    const cards = wrapper.findAll('.okf-dashboard__card-wrap');
+    const chipOf = (name) => cards.find((c) => c.text().includes(name)).find('.okf-dashboard__redrain');
+    const redraining = chipOf('Redraining');
+    expect(redraining.classes()).toContain('ds-pill');
+    expect(redraining.classes()).toContain('ds-pill--info');
+    expect(redraining.attributes('data-state')).toBe('info');
+    expect(redraining.find('.ds-pill__label').text()).toBe('Re-draining…');
+    const failed = chipOf('Failed');
+    expect(failed.classes()).toContain('ds-pill--danger');
+    expect(failed.find('.ds-pill__label').text()).toBe('Ingest failed');
+  });
+
   it('Unpublish opens the confirm dialog; confirm dispatches lifecycle unpublish and closes', async () => {
     const store = buildStore();
     const wrapper = mount(OkfStudioDashboard, { global: { mocks: { $store: store }, stubs: STUBS } });

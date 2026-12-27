@@ -233,6 +233,7 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
 
 describe('testing lab chip clusters: the pills wrap, and a pill wider than its row caps inside it (#3176, #3219)', () => {
   const style = styleBlock('headtest');
+  const template = templateOf('headtest');
 
   it('the meta cluster wraps (inline-flex kept — it rides a text line)', () => {
     const body = rule(style, '.okf-headtest__meta-inline');
@@ -250,11 +251,15 @@ describe('testing lab chip clusters: the pills wrap, and a pill wider than its r
     ['.okf-headtest__meta-inline', '.okf-headtest__repo-line'],
     ['.okf-headtest__probe-leg', '.okf-headtest__probe-legs']
   ])('%s may shrink below its widest pill, as a flex item of %s', (cluster, row) => {
-    const rows = elementsWithClass(templateOf('headtest'), row.slice(1));
+    const rows = elementsWithClass(template, row.slice(1));
     expect(rows.filter((r) => elementsWithClass(r.html, cluster.slice(1)).length > 0).length).toBeGreaterThanOrEqual(1);
     const clusters = allRules(style).filter((r) => selectorTargets(r.selector, cluster));
     expect(clusters.flatMap((r) => declarations(r.body, 'min-width'))).toEqual(['0']);
-    expectDecl(rule(style, row), 'display', 'flex');
+    expect(
+      allRules(style)
+        .filter((r) => selectorTargets(r.selector, row))
+        .flatMap((r) => declarations(r.body, 'display'))
+    ).toEqual(['flex']);
   });
 });
 

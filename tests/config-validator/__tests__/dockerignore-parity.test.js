@@ -83,6 +83,11 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     expect(dockerignoreMatches(parsed, 'keep.log')).toBe(false);
   });
 
+  test('a BOM is stripped only on the first line, like strings.TrimSpace', () => {
+    const parsed = rules('\uFEFFfoo\n\uFEFFbar\n');
+    expect(parsed.map((rule) => rule.pattern)).toEqual(['foo', '\uFEFFbar']);
+  });
+
   test('a BOM is stripped only on the first line and # is a comment only in column 1', () => {
     const parsed = rules('\uFEFF# first comment\n# second comment\n**/a\n');
     expect(parsed).toHaveLength(1);
@@ -149,15 +154,17 @@ describe('CI build context parsing', () => {
       'scan:alpha:',
       '  variables:',
       '    IMAGE_NAME: "alpha"',
+      // The nested block comes AFTER the job-level one: a parser that reads
+      // any `variables:` mapping would take these values as the job's.
       'build:gamma:',
-      '  some:',
-      '    variables:',
-      '      CONTEXT: "wrong/"',
-      '      DOCKERFILE: "WrongDockerfile"',
       '  variables:',
       '    IMAGE_NAME: "gamma"',
       '    CONTEXT: "contexts/gamma/"',
-      '    DOCKERFILE: "contexts/gamma/Dockerfile"'
+      '    DOCKERFILE: "contexts/gamma/Dockerfile"',
+      '  some:',
+      '    variables:',
+      '      CONTEXT: "wrong/"',
+      '      DOCKERFILE: "WrongDockerfile"'
     ].join('\n');
     expect(parseGitlabCiBuildContexts(yaml)).toEqual([
       {
@@ -193,10 +200,16 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
     '    - "true"',
     ''
   ].join('\n');
-  const run = (files) =>
+  // `untracked` files are written AFTER `git add -A`, so git reads them but
+  // the repository does not track them.
+  const run = (files, untracked = {}) =>
     withTree('dockerignore-parity-', files, (root) => {
       execFileSync('git', ['init', '-q'], { cwd: root });
       execFileSync('git', ['add', '-A'], { cwd: root });
+      for (const [name, content] of Object.entries(untracked)) {
+        fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+        fs.writeFileSync(path.join(root, name), content);
+      }
       return findParityGaps(root);
     });
 
@@ -271,6 +284,35 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
       '.gitlab-ci.yml': ci
     });
     expect(report.gaps.map((gap) => gap.path)).toEqual(['deep/nested/secret.txt']);
+  });
+
+  test('a non-ASCII ignored path is read back unquoted (NUL-delimited git output)', () => {
+    const report = run({
+      '.gitignore': 'secret-é.txt\n',
+      '.dockerignore': '**/other\n',
+      '.gitlab-ci.yml': ci
+    });
+    expect(report.gaps.map((gap) => gap.path).sort()).toEqual([
+      'deep/nested/secret-é.txt',
+      'nested/secret-é.txt',
+      'secret-é.txt'
+    ]);
+  });
+
+  test('an untracked .gitignore is not a source of parity rules', () => {
+    // `nested/.gitignore` also matches `nested/secret.txt`, and git reports
+    // the deeper file as the source. Only tracked files belong to the
+    // repository contract, so that path is not judged against it here; the
+    // root rule still covers `deep/nested/secret.txt`.
+    const report = run(
+      {
+        '.gitignore': 'secret.txt\n',
+        '.dockerignore': 'secret.txt\n',
+        '.gitlab-ci.yml': ci
+      },
+      { 'nested/.gitignore': 'secret.txt\n' }
+    );
+    expect(report.gaps.map((gap) => gap.gitignore)).toEqual(['.gitignore']);
   });
 });
 

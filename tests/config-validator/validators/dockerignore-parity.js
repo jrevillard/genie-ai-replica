@@ -20,11 +20,12 @@
 //     v0.6.x `MatchesOrParentMatches` — the function the builder calls on
 //     each context file, fed by the pattern list `ignorefile.ReadAll` builds.
 //
-// Each positive rule yields two distinct concrete probes (so a .dockerignore
-// rule that matches only one sampled substitution still fails), and every
-// probe is placed at the rule's base and two nested depths (so a slashless
-// git pattern cannot pass by ignoring only one or two levels). A context
-// without an effective .dockerignore is always a gap.
+// Each positive rule yields up to two distinct concrete probes (one when it
+// has no wildcard, or both samples coincide), so a .dockerignore rule that
+// matches only one sampled substitution still fails. Every probe is placed
+// at the rule's base and two nested depths (so a slashless git pattern
+// cannot pass by ignoring only one or two levels). A context without an
+// effective .dockerignore is always a gap.
 
 const fs = require('fs');
 const path = require('path');
@@ -134,6 +135,14 @@ function dockerPatternMatches(compiled, filePath) {
   }
 }
 
+// Go's strings.TrimSpace, which ignorefile.ReadAll and PatternMatcher.New
+// both use: Unicode white space, WITHOUT U+FEFF. JS `String.prototype.trim`
+// strips that character too, and a byte-order mark past the first line is
+// part of the pattern.
+const GO_WHITESPACE = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
+const GO_WHITESPACE_EDGE = new RegExp(`^[${GO_WHITESPACE}]+|[${GO_WHITESPACE}]+$`, 'g');
+const trimGo = (text) => text.replace(GO_WHITESPACE_EDGE, '');
+
 // Parse a .dockerignore file into ordered rules, mirroring
 // moby/patternmatcher/ignorefile.ReadAll + PatternMatcher.New: strip a
 // first-line UTF-8 BOM, drop comments (checked on the raw line, before
@@ -147,19 +156,19 @@ function parseDockerignore(content) {
     let line = lines[index].replace(/\r$/, '');
     if (index === 0) line = line.replace(/^\uFEFF/, '');
     if (line.startsWith('#')) continue;
-    let p = line.trim();
+    let p = trimGo(line);
     if (!p) continue;
     let negated = false;
     if (p.startsWith('!')) {
       negated = true;
-      p = p.slice(1).trim();
+      p = trimGo(p.slice(1));
     }
     if (negated && !p) {
       throw new Error('illegal exclusion pattern: "!"');
     }
     let cleaned = cleanPath(p);
     if (cleaned.length > 1 && cleaned.startsWith('/')) cleaned = cleaned.slice(1);
-    cleaned = cleaned.trim();
+    cleaned = trimGo(cleaned);
     rules.push({
       negated,
       pattern: cleaned,

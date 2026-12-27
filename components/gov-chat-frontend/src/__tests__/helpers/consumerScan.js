@@ -114,10 +114,10 @@ function variantSpellings(attrs) {
  *  `<template>`. Interpolated text (`{{ x }}`) is text; a suffix-only
  *  element carries a (live, uncommented) <template> child and is not
  *  empty. The explicit <template> early return is redundant with the
- *  closing `\S` scan (a body carrying `<template` carries `<`, which
- *  `/\S/` matches) — kept as the contract statement: a <template> child
- *  means content, so a future change to the body normalization cannot
- *  silently flip the verdict (#3240). */
+ *  closing `\S` scan (any body matching `/<template[\s>]/` carries `<`,
+ *  which `/\S/` matches) — kept as the contract statement: a <template>
+ *  child means content, so a future change to the body normalization
+ *  cannot silently flip the verdict (#3240). */
 function isEmptyElement(openTag, html) {
   const name = /^<([\w.-]+)/.exec(openTag)[1];
   const body = html

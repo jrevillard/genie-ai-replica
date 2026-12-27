@@ -75,18 +75,10 @@ describe('mobile-ds-inventory extractors (fixtures)', () => {
   ].join('\n');
 
   it('extracts the sketch census of the mobile CLAUDE.md', () => {
+    // The exact equality also proves the fixture's tokens/ and theme/
+    // entries are NOT the census: only the components/ subtree is.
     const claims = mobileClaudeMdClaims(claudeFixture, 'genie_ai_mobile/CLAUDE.md');
     expect(claims.sketchListed).toEqual(['ds_button.dart', 'ds_card.dart', 'ds_spinner.dart']);
-  });
-
-  it('the token and theme subtrees are not the census', () => {
-    // The sketch lists tokens/ and theme/ too; only the components/
-    // subtree is the DS component census, so a token added there must not
-    // enter the recount comparison.
-    const claims = mobileClaudeMdClaims(claudeFixture, 'genie_ai_mobile/CLAUDE.md');
-    expect(claims.sketchListed).not.toContain('app_tokens.dart');
-    expect(claims.sketchListed).not.toContain('app_theme.dart');
-    expect(claims.sketchListed).not.toContain('radii.dart');
   });
 
   it('the harvest accepts a primitive that drops the ds_ prefix', () => {
@@ -175,6 +167,11 @@ describe('mobile-ds-inventory extractors (fixtures)', () => {
     // must not slice the section: the marker must OPEN a heading line.
     const h4 = docFixture.replace('### Primitives', '#### Primitives');
     expect(() => mobileDocClaims(h4, 'ui-component-inventory-mobile.md')).toThrow(/no section matching ### Primitives/);
+    // Nor a longer heading that merely carries the marker as a prefix.
+    const longer = docFixture.replace('### Primitives', '### PrimitivesTable');
+    expect(() => mobileDocClaims(longer, 'ui-component-inventory-mobile.md')).toThrow(
+      /no section matching ### Primitives/
+    );
   });
 
   it('the Primitives table accepts a primitive that drops the ds_ prefix', () => {
@@ -185,9 +182,10 @@ describe('mobile-ds-inventory extractors (fixtures)', () => {
 });
 
 describe('mobile-ds-inventory gate (the real tree)', () => {
-  const actual = dartFiles(DS_DIR)
-    .map((file) => path.basename(file))
-    .sort();
+  // No basename mapping: dartFiles returns paths relative to the (flat)
+  // directory, and a nested file must surface as `sub/x.dart` — a loud
+  // mismatch — never be silently stripped to a bare name that could pass.
+  const actual = dartFiles(DS_DIR).sort();
   const claude = mobileClaudeMdClaims(read(CLAUDE_MD), 'genie_ai_mobile/CLAUDE.md');
   const doc = mobileDocClaims(read(SITE_DOC), 'ui-component-inventory-mobile.md');
 

@@ -3,6 +3,7 @@
 'use strict';
 
 const { trackedFiles } = require('./tracked-files');
+const { escapeRegExp } = require('./js-files');
 
 /**
  * The readers behind the mobile-ds-inventory gate (#3239).
@@ -52,13 +53,11 @@ function claim(text, pattern, marker, doc) {
  * a longer heading (`### PrimitivesX`) or inline prose — any of those
  * would slice the section at the wrong place and read the wrong table. */
 function section(text, headingMarker, doc) {
-  const escaped = headingMarker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const heading = new RegExp(`(^|\\n)${escaped}(?!\\w|#)`, 'm').exec(text);
+  const heading = new RegExp(`^${escapeRegExp(headingMarker)}(?!\\w|#)`, 'm').exec(text);
   if (!heading) throw new Error(`mobile-ds-inventory [${doc}]: no section matching ${headingMarker}`);
-  const start = heading.index + heading[1].length;
   const level = /^#+/.exec(headingMarker)[0].length;
-  const next = text.indexOf(`\n${'#'.repeat(level)} `, start + headingMarker.length);
-  return next === -1 ? text.slice(start) : text.slice(start, next);
+  const next = text.indexOf(`\n${'#'.repeat(level)} `, heading.index + headingMarker.length);
+  return next === -1 ? text.slice(heading.index) : text.slice(heading.index, next);
 }
 
 /** The mobile CLAUDE.md's claim:
@@ -78,22 +77,19 @@ function mobileClaudeMdClaims(text, doc) {
   // first ``` of the section is not necessarily this block's. A missing
   // fence is the same loud failure as any other missing marker: slice()
   // would otherwise extend the sketch past its block and harvest names
-  // from unrelated ones.
+  // from unrelated ones. One window: the listing is a SUFFIX of the
+  // claimed block, from the components/ entry to the closing fence.
   const open = region.lastIndexOf('```', sketchMatch.index);
   const close = region.indexOf('```', sketchMatch.index);
   if (open === -1 || close === -1) {
     throw new Error(`mobile-ds-inventory [${doc}]: the architecture sketch is not a closed fenced block`);
   }
+  const block = region.slice(open, close);
   // The tree-drawing prefix class carries [ \t] — NOT \s: \s includes
   // newlines, so a greedy prefix run could start the match on an earlier
   // line and widen the harvest window above the components/ entry.
-  const componentsLine = claim(
-    region.slice(open, close),
-    /^[│├└ \t─]*components\/\s*$/m,
-    'the sketch "components/" subtree line',
-    doc
-  );
-  const listing = region.slice(open + componentsLine.index, close);
+  const componentsLine = claim(block, /^[│├└ \t─]*components\/\s*$/m, 'the sketch "components/" subtree line', doc);
+  const listing = block.slice(componentsLine.index);
   // The harvest accepts any primitive file name: `ds_` is the tree's
   // naming convention, not the census contract — a primitive that drops
   // the prefix must still be listable here, or a correct regeneration

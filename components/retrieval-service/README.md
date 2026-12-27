@@ -64,10 +64,9 @@ reordering changes the result set).
 returns, whose metadata is empty — so dense rows carry no `chunk_labels`.
 Under an active label filter the defense-in-depth post-filter therefore
 drops every dense row and only BM25 rows survive, on this service AND on
-the legacy retriever it ports (the two answer identically by
-construction). Retiring the quirk means changing both lanes together
-(#2464's corpus split is the natural vehicle); changing only one would
-break the port's parity proof.
+the legacy retriever module it ports (the two answer identically by
+construction). Retiring the quirk means changing both together, or the
+port's parity proof breaks.
 
 ### `POST /v1/read`
 
@@ -98,9 +97,9 @@ Two deployment credentials, never a caller token:
 
 Every `RETRIEVER_*` / `RERANKING_*` / `TEI_*` / `ARANGO_*` /
 `OKF_IDENTITY_*` knob the ported stages read is read under the SAME name
-with the SAME code default the legacy retriever reads. A deployment that
-tunes the legacy path tunes this service identically. Invalid values are
-load-time refusals naming the knob (the pod crash-loops — the legacy
+with the SAME code default as in the legacy retriever module it ports (no
+Compose or Ansible service runs that module since #3142). Invalid values
+are load-time refusals naming the knob (the pod crash-loops — the legacy
 convention).
 
 ## What is NOT carried

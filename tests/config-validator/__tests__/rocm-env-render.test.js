@@ -165,16 +165,23 @@ describeRender('ROCm env.j2 render gate', () => {
     expect(variable(nvidia, 'RAGAS_EMBED_API')).toBe('tei');
   });
 
-  test('rocm_pooling=false omits the vLLM embedding rows so dataprep falls back to TEI', () => {
-    for (const name of ['rocm-local', 'rocm-remote']) {
-      const text = renderCase(name, 'env', ['rocm_pooling=false']);
-      expect({
-        name,
-        backend: variable(text, 'EMBEDDING_BACKEND'),
-        endpoint: variable(text, 'EMBEDDING_VLLM_ENDPOINT')
-      }).toEqual({ name, backend: null, endpoint: null });
-      expect(variable(text, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\//);
-    }
+  // Both spellings of OFF, false and 0, for each reader: an equality probe
+  // cannot see a reader that turned both spellings of one value on, so a
+  // reader's OFF is asserted per value.
+  test.each([
+    ['rocm-local', 'false'],
+    ['rocm-local', '0'],
+    ['rocm-remote', 'false'],
+    ['rocm-remote', '0']
+  ])('%s / rocm_pooling=%s omits the vLLM embedding rows so dataprep falls back to TEI', (name, value) => {
+    const text = renderCase(name, 'env', [`rocm_pooling=${value}`]);
+    expect({
+      name,
+      value,
+      backend: variable(text, 'EMBEDDING_BACKEND'),
+      endpoint: variable(text, 'EMBEDDING_VLLM_ENDPOINT')
+    }).toEqual({ name, value, backend: null, endpoint: null });
+    expect(variable(text, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\//);
   });
 
   test('every ROCm shape pairs the OpenAI RAGAS base URL with the openai dialect', () => {
@@ -275,8 +282,8 @@ describeRender('ROCm gpu-proxy.conf.j2 render gate', () => {
     expect(proxyPass(rocmProxy, '/v1/embeddings')).toBe('http://vllm-embedding:8000/v1/embeddings');
   });
 
-  test('rocm_pooling=false keeps /v1/embeddings on the TEI embedder', () => {
-    const proxy = renderCase('rocm-local', 'gpu-proxy', ['rocm_pooling=false']);
+  test.each(['false', '0'])('rocm_pooling=%s keeps /v1/embeddings on the TEI embedder', (value) => {
+    const proxy = renderCase('rocm-local', 'gpu-proxy', [`rocm_pooling=${value}`]);
     expect(proxyPass(proxy, '/embed/')).toBe('http://tei-embedding:80/');
     expect(proxyPass(proxy, '/rerank/')).toBe('http://tei-reranker:80/');
     expect(proxyPass(proxy, '/v1/embeddings')).toBe('http://tei-embedding:80/v1/embeddings');
@@ -290,8 +297,8 @@ describeRender('ROCm GPU-node compose template render gate', () => {
     expect(parsed.services['vllm-embedding'].profiles).toEqual(['rocm-models']);
   });
 
-  test('rocm_pooling=false omits vllm-embedding while keeping the TEI services', () => {
-    const parsed = YAML.parse(renderCase('rocm-local', 'gpu-compose', ['rocm_pooling=false']));
+  test.each(['false', '0'])('rocm_pooling=%s omits vllm-embedding while keeping the TEI services', (value) => {
+    const parsed = YAML.parse(renderCase('rocm-local', 'gpu-compose', [`rocm_pooling=${value}`]));
     expect(parsed.services['vllm-embedding']).toBeUndefined();
     expect(parsed.services['tei-embedding']).toBeDefined();
     expect(parsed.services['tei-reranker']).toBeDefined();
@@ -323,20 +330,6 @@ describeRender('ROCm rocm_pooling spelling gate', () => {
         name,
         spelling,
         same: true
-      });
-    }
-  });
-
-  // Guards the equality above against passing vacuously, and pins the `0`
-  // spelling the flag contract accepts: an equality probe cannot see a
-  // reader that turned BOTH spellings of 0 on.
-  test.each(['false', '0'])('a %s value really turns pooling off in the app .env', (spelling) => {
-    for (const sets of [[`rocm_pooling="${spelling}"`], [`rocm_pooling=${spelling}`]]) {
-      const text = renderCase('rocm-local', 'env', sets);
-      expect({ spelling, sets, backend: variable(text, 'EMBEDDING_BACKEND') }).toEqual({
-        spelling,
-        sets,
-        backend: null
       });
     }
   });

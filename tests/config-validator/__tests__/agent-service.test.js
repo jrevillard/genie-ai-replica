@@ -856,13 +856,19 @@ describe('the run store knobs (#2409)', () => {
 
   test('the Ansible deploy refuses an empty agent_audit_key and agent_arango_password', () => {
     // The agent tier is always on and the agent service fails closed on
-    // either knob, so a green deploy must not be able to ship an empty one:
-    // the vault assert names both, trimmed — the service strips a
-    // whitespace-only value to nothing and refuses it.
+    // either knob, so a green deploy must not be able to ship an empty one.
+    // The vault assert names both, and each must be a non-blank STRING:
+    // `is string` refuses a null value (which env.j2 renders empty) and
+    // `trim` refuses a whitespace-only one (which the service, or the
+    // unquoted .env line, reduces to empty).
     const deploy = fs.readFileSync(path.join(ROOT, 'deploy/ansible/deploy.yml'), 'utf-8');
     const vaultAssert = deploy.split('- name: Validate required vault variables')[1].split('- name:')[0];
-    expect(vaultAssert).toContain('agent_audit_key is defined and agent_audit_key | trim | length > 0');
-    expect(vaultAssert).toContain('agent_arango_password is defined and agent_arango_password | trim | length > 0');
+    expect(vaultAssert).toContain(
+      'agent_audit_key is defined and agent_audit_key is string and agent_audit_key | trim | length > 0'
+    );
+    expect(vaultAssert).toContain(
+      'agent_arango_password is defined and agent_arango_password is string and agent_arango_password | trim | length > 0'
+    );
   });
 
   test('AGENT_RUN_RETENTION_DAYS ships the 90-day default across the four deployment channels', () => {

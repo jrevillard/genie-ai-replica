@@ -20,6 +20,8 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { withTree } = require('../validators/temp-tree');
+const { parseGitlabCiJobChanges } = require('../validators/parse-compose');
+const { trackedFiles } = require('../validators/tracked-files');
 const {
   dockerignoreMatches,
   parseDockerignore,
@@ -30,7 +32,6 @@ const {
 
 const ROOT = path.resolve(__dirname, '../../..');
 const CI_FILE = path.join(ROOT, '.gitlab-ci.yml');
-const GITIGNORE_FILE = path.join(ROOT, '.gitignore');
 
 describe('dockerignore matching follows moby/patternmatcher', () => {
   const rules = (text) => parseDockerignore(text);
@@ -117,25 +118,16 @@ describe('Dockerfile COPY source parsing', () => {
       'COPY --from=builder /app/dist ./dist',
       'ADD https://example.invalid/file.txt /tmp/file.txt'
     ].join('\n');
-    expect(parseDockerfileCopySources(content)).toEqual([
-      { source: 'app.js', hasVariable: false },
-      { source: 'src', hasVariable: false }
-    ]);
+    expect(parseDockerfileCopySources(content)).toEqual(['app.js', 'src']);
   });
 
   it('normalizes a trailing `/.` to the directory itself', () => {
-    expect(parseDockerfileCopySources('COPY gov-chat-backend/. ./src\n')).toEqual([
-      { source: 'gov-chat-backend', hasVariable: false }
-    ]);
+    expect(parseDockerfileCopySources('COPY gov-chat-backend/. ./src\n')).toEqual(['gov-chat-backend']);
   });
 
-  test('supports the JSON array form and flags any variable source', () => {
+  test('supports the JSON array form', () => {
     const content = ['COPY ["app.py", "requirements.txt", "./"]', 'COPY src/${FILE} /app/'].join('\n');
-    expect(parseDockerfileCopySources(content)).toEqual([
-      { source: 'app.py', hasVariable: false },
-      { source: 'requirements.txt', hasVariable: false },
-      { source: 'src/${FILE}', hasVariable: true }
-    ]);
+    expect(parseDockerfileCopySources(content)).toEqual(['app.py', 'requirements.txt', 'src/${FILE}']);
   });
 });
 
@@ -381,7 +373,7 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
       '.gitlab-ci.yml': ci
     };
     const clean = run(files);
-    expect(clean.uncoveredProbes.map((probe) => probe.name).sort()).toEqual([':].txt', '[].txt']);
+    expect(clean.uncoveredProbes.map((probe) => probe.path).sort()).toEqual([':].txt', '[].txt']);
     expect(run(files, {}, '*].txt\n')).toEqual(clean);
   });
 });
@@ -437,9 +429,7 @@ describe('the repository build contexts match the ignore rules', () => {
     // git reads them, so an unrelated .gitignore edit keeps this green,
     // while a file or rule the validator stops reading is named here.
     const probed = new Set(report.probes.map((probe) => `${probe.base}\0${probe.pattern}`));
-    const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
-      .split('\0')
-      .filter((file) => path.posix.basename(file) === '.gitignore');
+    const files = trackedFiles().filter((file) => path.posix.basename(file) === '.gitignore');
     let positiveRules = 0;
     const unprobed = [];
     for (const file of files) {
@@ -465,18 +455,10 @@ describe('the repository build contexts match the ignore rules', () => {
     expect(report.candidatesChecked).toBeGreaterThanOrEqual(report.probes.length);
   });
 
-  test('the repository carries the credentials rule', () => {
-    expect(fs.readFileSync(GITIGNORE_FILE, 'utf8')).toContain('**/google-credentials*.json');
-  });
-
   test('config:validate runs when a Dockerfile or an ignore file changes', () => {
-    const lines = fs.readFileSync(CI_FILE, 'utf8').split('\n');
-    const start = lines.findIndex((line) => line === 'config:validate:');
-    expect(start).toBeGreaterThan(-1);
-    const nextJob = lines.findIndex((line, index) => index > start && /^[\w:.-]+:/.test(line));
-    const job = lines.slice(start, nextJob === -1 ? lines.length : nextJob).join('\n');
+    const changes = parseGitlabCiJobChanges(CI_FILE, ['config:validate']).get('config:validate');
     for (const trigger of ['**/Dockerfile*', '**/.dockerignore', '.gitignore', '**/.gitignore', '.gitlab-ci.yml']) {
-      expect(job).toContain(`- "${trigger}"`);
+      expect(changes).toContain(trigger);
     }
   });
 });

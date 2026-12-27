@@ -213,7 +213,7 @@ describe('the loader — in a real node process', () => {
     fs.writeFileSync(file, MODULE_KINDS[kind]);
   }
 
-  function runLoader({ rule }) {
+  function runLoader(rule) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'schema-creator-loader-'));
     roots.push(root);
 
@@ -243,11 +243,11 @@ describe('the loader — in a real node process', () => {
   }
 
   it('loads when the shared rule is present', () => {
-    expect(runLoader({ rule: 'ok' }).loaded).toBe(true);
+    expect(runLoader('ok').loaded).toBe(true);
   });
 
   it('names the missing file when the shared rule is absent', () => {
-    const out = runLoader({ rule: 'absent' });
+    const out = runLoader('absent');
     expect(out.loaded).toBe(false);
     expect(out.stderr).toContain("Cannot find module '../../../shared/lib/arango-duplicate-name'");
   });
@@ -269,7 +269,7 @@ describe('the loader — in a real node process', () => {
   ];
 
   it.each(FAILURES)('$name', ({ rule, stderrContains }) => {
-    const out = runLoader({ rule });
+    const out = runLoader(rule);
     expect(out.loaded).toBe(false);
     expect(out.stderr).toContain(stderrContains);
   });

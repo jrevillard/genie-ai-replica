@@ -22,7 +22,7 @@ const DOCKERFILE = path.join(ROOT, 'components/gov-chat-backend/Dockerfile');
 
 describe('the backend image COPY surface (#3180)', () => {
   const content = fs.readFileSync(DOCKERFILE, 'utf8');
-  const sources = parseDockerfileCopySources(content).map((entry) => entry.source);
+  const sources = parseDockerfileCopySources(content);
   // The stage Docker ships is the last one, whatever it is called: the tests
   // below read it from its `FROM` line to the end of the file.
   const stages = [...content.matchAll(/^FROM\s.*$/gm)];
@@ -41,7 +41,9 @@ describe('the backend image COPY surface (#3180)', () => {
     expect(lastStage[0]).toMatch(/^FROM\s+(?:--\S+\s+)*\S+\s+[Aa][Ss]\s+runtime\s*$/);
   });
 
-  test('copies exactly the runtime sources and the build-time assets', () => {
+  test('copies exactly the runtime sources and the build-time assets, never the whole tree', () => {
+    // An allow-list, so a whole-tree copy or a non-runtime directory cannot
+    // be added without writing it here.
     expect([...sources].sort()).toEqual([
       'gov-chat-backend/docker-entrypoint.sh',
       'gov-chat-backend/package*.json',
@@ -49,13 +51,6 @@ describe('the backend image COPY surface (#3180)', () => {
       'gov-chat-backend/src',
       'shared/lib'
     ]);
-  });
-
-  test('never copies the whole backend tree or its non-runtime directories', () => {
-    expect(sources).not.toContain('gov-chat-backend');
-    for (const source of sources) {
-      expect(source).not.toMatch(/^gov-chat-backend\/(scripts|__tests__|tests|test-fixtures|design)(\/|$)/);
-    }
   });
 
   // src/ and services/ come from the build context, not from the builder

@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { withTree } = require('./temp-tree');
 
 // --- Docker ignore matching (moby/patternmatcher v0.6.x) ------------------
 
@@ -239,10 +240,11 @@ const stripInlineComment = (value) => {
   return value.replace(/\s+#.*$/, '').trim();
 };
 
-// Every job that declares BOTH a CONTEXT and a DOCKERFILE is an image CI
-// creates. Line-based like the other CI parsers in this suite: the file uses
-// anchors and merge keys that a YAML loader resolves past its alias limit,
-// and the variables block is a plain mapping.
+// Every job that declares BOTH a CONTEXT and a DOCKERFILE in its own
+// `variables:` block is an image CI creates. Read line by line, like the
+// other CI job readers of this suite. A job that receives the two through a
+// YAML merge (`<<: *anchor`) is not seen; the suite's YAML reader
+// (rules-changes-globs.js, with the alias budget raised) would see it.
 function parseGitlabCiBuildContexts(content) {
   const jobs = [];
   let current = null;
@@ -349,8 +351,7 @@ function parseDockerfileCopySources(content) {
       let s = source;
       while (s.startsWith('./')) s = s.slice(2);
       while (s.endsWith('/.')) s = s.slice(0, -2);
-      s = s.replace(/\/+$/, '') || '.';
-      sources.push({ source: s, hasVariable: /\$\{?[A-Za-z_]/.test(s) });
+      sources.push(s.replace(/\/+$/, '') || '.');
     }
   }
   return sources;
@@ -465,27 +466,12 @@ function probesForGitignore(base, content) {
     const rest = pattern.startsWith('**/') ? pattern.slice(3) : pattern;
 
     if (!rest) continue;
-    const samples = samplesFromPattern(rest);
-    if (!rest.includes('/')) {
-      for (const name of samples) {
-        probes.push({
-          base,
-          pattern: line,
-          kind: 'name',
-          name,
-          isDir
-        });
-      }
-    } else {
-      for (const probePath of samples) {
-        probes.push({
-          base,
-          pattern: line,
-          kind: 'path',
-          path: probePath,
-          isDir
-        });
-      }
+    // `kind` says where the sample may sit: a rule with a slash in it is
+    // anchored to its file's directory (`path`), a slashless one matches a
+    // basename at any depth (`name`).
+    const kind = rest.includes('/') ? 'path' : 'name';
+    for (const sample of samplesFromPattern(rest)) {
+      probes.push({ base, pattern: line, kind, path: sample, isDir });
     }
   }
   return probes;
@@ -498,20 +484,18 @@ function isAncestor(base, child) {
   return child === base || child.startsWith(`${base}/`);
 }
 
-const joinRepo = (base, rel) => {
-  if (base === '') return cleanPath(rel);
-  if (rel === '.' || rel === '') return base;
-  return cleanPath(`${base}/${rel}`);
-};
+// Both arguments are repository-relative POSIX paths, '' meaning the root.
+const joinRepo = (base, rel) => path.posix.join(base, rel);
+const relativeTo = (from, to) => path.posix.relative(from || '.', to || '.');
 
-const relativeTo = (from, to) => {
-  const fromParts = from === '' || from === '.' ? [] : from.split('/');
-  const toParts = to === '' || to === '.' ? [] : to.split('/');
-  let common = 0;
-  while (common < fromParts.length && fromParts[common] === toParts[common]) common += 1;
-  const up = fromParts.slice(common).map(() => '..');
-  return [...up, ...toParts.slice(common)].join('/') || '.';
-};
+// Where a slashless rule's sample is placed for a build context: the context
+// root when the rule's file is at or above it, the rule's own directory when
+// it is inside, null when the two trees are unrelated.
+function placement(base, contextRoot) {
+  if (isAncestor(base, contextRoot)) return contextRoot;
+  if (isAncestor(contextRoot, base)) return base;
+  return null;
+}
 
 // Source-of-truth git decision for a batch of repo-relative paths, asked in a
 // scratch tree that holds only the tracked .gitignore files. Asked in the
@@ -528,26 +512,22 @@ function gitIgnoredPaths(root, repoPaths, gitignoreFiles) {
   const ignored = new Map();
   if (!unique.length) return ignored;
 
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gitignore-scratch-'));
-  const git = (args, options = {}) =>
-    spawnSync('git', args, {
-      cwd: scratch,
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
-      // The user's git configuration has no say in the decision either
-      // (`GIT_CONFIG_GLOBAL` is honoured by git 2.32 and later), nor has
-      // git's default excludes file, which lives under $HOME or
-      // $XDG_CONFIG_HOME: neither variable is passed. Passing the whole
-      // environment back would read it again unless `check-ignore` also gets
-      // `-c core.excludesFile=<null device>`.
-      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' },
-      ...options
-    });
-  try {
-    for (const file of gitignoreFiles) {
-      fs.mkdirSync(path.dirname(path.join(scratch, file)), { recursive: true });
-      fs.copyFileSync(path.join(root, file), path.join(scratch, file));
-    }
+  const scratchFiles = Object.fromEntries(gitignoreFiles.map((file) => [file, fs.readFileSync(path.join(root, file))]));
+  return withTree('gitignore-scratch-', scratchFiles, (scratch) => {
+    const git = (args, options = {}) =>
+      spawnSync('git', args, {
+        cwd: scratch,
+        encoding: 'utf8',
+        maxBuffer: 16 * 1024 * 1024,
+        // The user's git configuration has no say in the decision either
+        // (`GIT_CONFIG_GLOBAL` is honoured by git 2.32 and later), nor has
+        // git's default excludes file, which lives under $HOME or
+        // $XDG_CONFIG_HOME: neither variable is passed. Passing the whole
+        // environment back would read it again unless `check-ignore` also gets
+        // `-c core.excludesFile=<null device>`.
+        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' },
+        ...options
+      });
     const init = git(['init', '-q']);
     if (init.status !== 0) throw new Error(`git init failed (status ${init.status}): ${init.stderr}`);
     const result = git(['check-ignore', '--no-index', '-v', '-z', '--stdin'], {
@@ -563,10 +543,8 @@ function gitIgnoredPaths(root, repoPaths, gitignoreFiles) {
       if (fields[i + 2].startsWith('!')) continue;
       ignored.set(fields[i + 3], { source: fields[i], pattern: fields[i + 2] });
     }
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-  return ignored;
+    return ignored;
+  });
 }
 
 // Every probe that can appear in a build context, as context-relative Docker
@@ -594,20 +572,13 @@ function candidatesForContext(context, gitignores) {
 
   for (const { base, probes } of gitignores) {
     for (const probe of probes) {
-      if (probe.kind === 'name') {
-        let probeRoot = null;
-        if (isAncestor(base, contextRoot)) probeRoot = contextRoot;
-        else if (isAncestor(contextRoot, base)) probeRoot = base;
-        if (probeRoot === null) continue;
-        const probeName = probe.isDir ? `${probe.name}/probe` : probe.name;
-        for (const prefix of ['', 'nested/', 'deep/nested/']) {
-          add(joinRepo(probeRoot, `${prefix}${probeName}`), probe);
-        }
-      } else {
-        const probePath = probe.isDir ? `${probe.path}/probe` : probe.path;
-        for (const prefix of ['', 'nested/', 'deep/nested/']) {
-          add(joinRepo(base, `${prefix}${probePath}`), probe);
-        }
+      // A slashless rule reaches every directory of the context; a rule with
+      // a slash only the tree below its own file.
+      const probeRoot = probe.kind === 'path' ? base : placement(base, contextRoot);
+      if (probeRoot === null) continue;
+      const target = probe.isDir ? `${probe.path}/probe` : probe.path;
+      for (const prefix of ['', 'nested/', 'deep/nested/']) {
+        add(joinRepo(probeRoot, `${prefix}${target}`), probe);
       }
     }
   }
@@ -659,7 +630,7 @@ function findParityGaps(root) {
         candidates.push({ repoPath: file, dockerPath: relativeTo(context, file), probes: [] });
       }
     }
-    return { job, context, candidates };
+    return { job, candidates };
   });
 
   const allRepoPaths = perJob.flatMap((entry) => entry.candidates.map((c) => c.repoPath));
@@ -679,6 +650,9 @@ function findParityGaps(root) {
   const uncoveredProbes = probes.filter((probe) => !coveredProbes.has(probe));
 
   const dockerignoreCache = new Map();
+  // Several jobs share one context and one .dockerignore, so the same
+  // (ignore file, Docker path) pair is asked about once per job.
+  const matchCache = new Map();
   const gaps = [];
   let candidatesChecked = 0;
 
@@ -714,7 +688,11 @@ function findParityGaps(root) {
       const matched = ignored.get(candidate.repoPath);
       if (!matched) continue;
       candidatesChecked += 1;
-      if (!dockerignoreMatches(rules, candidate.dockerPath)) {
+      const key = `${ignoreFile}\0${candidate.dockerPath}`;
+      if (!matchCache.has(key)) {
+        matchCache.set(key, dockerignoreMatches(rules, candidate.dockerPath));
+      }
+      if (!matchCache.get(key)) {
         gaps.push({
           job: job.name,
           imageName: job.imageName,
@@ -735,15 +713,9 @@ function findParityGaps(root) {
 }
 
 module.exports = {
-  cleanPath,
-  compileDockerPattern,
   dockerignoreMatches,
   parseDockerignore,
   parseGitlabCiBuildContexts,
   parseDockerfileCopySources,
-  effectiveDockerignore,
-  probesForGitignore,
-  gitIgnoredPaths,
-  candidatesForContext,
   findParityGaps
 };

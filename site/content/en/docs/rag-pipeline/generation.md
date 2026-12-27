@@ -31,7 +31,7 @@ the response stream.
 
 The model the vLLM container serves defaults to
 **`ibm-granite/granite-4.1-8b`**
-(`--served-model-name "$$model"`, `docker-compose.yaml:2782`; the default is set at `:2772` and `:2796`). It is the
+(`--served-model-name "$$model"`, `docker-compose.yaml:2785`; the default is set at `:2775` and `:2799`). It is the
 **recommended and validated** model because it supports the OpenAI-compatible guided JSON
 (`response_format={"type":"json_object"}`) that dataprep needs for
 labelling — without guided JSON, labels fall back to per-chunk markdown
@@ -43,7 +43,7 @@ validation. The legacy `LLM_MODEL` env var is no longer read.
 
 | Source | Variable | Default | Reachable? |
 |---|---|---|---|
-| vLLM container | `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | The model vLLM loads and serves (compose default at `docker-compose.yaml:2796`). |
+| vLLM container | `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | The model vLLM loads and serves (compose default at `docker-compose.yaml:2799`). |
 | Recommended validated | `VLLM_LLM_MODEL_ID` override | `ibm-granite/granite-4.1-8b` | Same as the shipped default; override in `.env` to switch. |
 | Discovery (chatqna, retriever summarizer, dataprep labelling/graph) | the endpoint's `/v1/models` | whatever is served | Always-on; `VLLM_MODEL_ID` (empty by default) pins a name and skips the probe. |
 
@@ -134,7 +134,7 @@ falls back to the reranker-aggregated score otherwise.
 For multilingual deployments, the streamed English answer can be
 translated into the user's UI language by a dedicated translation model
 served by `vllm-translation-guardrail`. The default model is
-**`google/gemma-3-4b-it`** (`docker-compose.yaml:2886-2888`, configured via
+**`google/gemma-3-4b-it`** (`docker-compose.yaml:2889-2891`, configured via
 `VLLM_TRANSLATION_MODEL_ID`). Two optional alternatives commented in
 the `env` template are `google/translategemma-4b-it` and
 `google/translategemma-12b-it`.

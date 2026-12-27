@@ -517,7 +517,12 @@ function scanElements(template, matches) {
     for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
-        if (c === quote) quote = null;
+        // a backslash inside a quoted value escapes the NEXT character
+        // (JS-string convention): `'don\'t'` is value text, not the close.
+        // A value ending in a lone backslash would swallow its own close —
+        // no Vue template carries that shape.
+        if (c === '\\') j += 1;
+        else if (c === quote) quote = null;
       } else if (c === '"' || c === "'") {
         quote = c;
       } else if (c === '>') {
@@ -576,6 +581,53 @@ function elementsOf(template, tagName) {
   return scanElements(template, (open) => openRe.test(open));
 }
 
+/** The open tag's attributes, read quote-aware — the value boundary paired
+ *  with scanElements' tag boundary, so one escape convention answers both
+ *  (a backslash inside a quoted value escapes the next character, the
+ *  `tagEnd` rule). A `title="see label=foo"` value is one value, and a
+ *  valueless attribute (`<DsPill variant>`, which Prettier keeps and Vue
+ *  passes as "") is seen. Values lose their quotes; `hasValue` is false when
+ *  the attribute carries none. */
+function attributesOf(tag) {
+  const attrs = [];
+  const head = /^<[^\s/>]+/.exec(tag);
+  let i = head ? head[0].length : 1;
+  while (i < tag.length) {
+    while (i < tag.length && /\s/.test(tag[i])) i += 1;
+    if (i >= tag.length || tag[i] === '>') break;
+    if (tag[i] === '/') {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < tag.length && !/[\s=>]/.test(tag[i])) i += 1;
+    const name = tag.slice(start, i);
+    let hasValue = false;
+    let value = '';
+    if (tag[i] === '=') {
+      i += 1;
+      if (tag[i] === '"' || tag[i] === "'") {
+        const quote = tag[i];
+        i += 1;
+        const vstart = i;
+        while (i < tag.length && tag[i] !== quote) {
+          if (tag[i] === '\\') i += 1;
+          i += 1;
+        }
+        value = tag.slice(vstart, i);
+        i += 1;
+      } else {
+        const vstart = i;
+        while (i < tag.length && !/[\s>]/.test(tag[i])) i += 1;
+        value = tag.slice(vstart, i);
+      }
+      hasValue = true;
+    }
+    attrs.push({ name, value, hasValue });
+  }
+  return attrs;
+}
+
 /** Every element whose static `class="…"` attribute lists `className`: its
  *  open tag and its full markup. */
 function elementsWithClass(template, className) {
@@ -600,5 +652,7 @@ module.exports = {
   declarations,
   declares,
   elementsOf,
-  elementsWithClass
+  elementsWithClass,
+  scanElements,
+  attributesOf
 };

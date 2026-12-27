@@ -44,9 +44,11 @@ const {
   rule,
   allRules,
   selectorTargets,
-  dsPillElements,
-  declarations
+  declarations,
+  declares,
+  elementsOf
 } = require('../../helpers/cssSource');
+const { vueFiles } = require('../../helpers/vueFiles');
 
 const OKF = path.join(__dirname, '../../../components/okf');
 const ADMIN = path.join(__dirname, '../../../components/admin');
@@ -70,35 +72,34 @@ const SOURCES = {
 
 /** One read per file: styleBlock/templateOf re-derive from the cache. */
 const CACHE = {};
+const STYLE_CACHE = {};
+const TEMPLATE_CACHE = {};
 function sourceOf(key) {
   return (CACHE[key] ??= fs.readFileSync(SOURCES[key], 'utf8'));
 }
 
 function styleBlock(key) {
-  return styleBlockOf(sourceOf(key));
+  return (STYLE_CACHE[key] ??= styleBlockOf(sourceOf(key)));
 }
 
 function templateOf(key) {
-  return templateOfSource(sourceOf(key));
+  return (TEMPLATE_CACHE[key] ??= templateOfSource(sourceOf(key)));
 }
 
-/** The rule's EFFECTIVE (last-wins) declaration of `prop` must equal `value`. */
+/** The rule's EFFECTIVE declaration of `prop` must equal `value`. */
 function expectDecl(body, prop, value) {
   expect(body).not.toBeNull();
-  const values = declarations(body, prop);
-  expect(values.length).toBeGreaterThan(0);
-  expect(values[values.length - 1]).toBe(value);
+  expect(declares(body, prop, value)).toBe(true);
 }
 
 describe('DsPill owns the chip containment (#3196)', () => {
   const style = styleBlock('pill');
+  const pillRules = allRules(style);
 
   /** Every declaration of `prop` on `selector` across all of DsPill's rules:
    *  a later duplicate or override is part of the list (CSS last-wins). */
   const effective = (selector, prop) =>
-    allRules(style)
-      .filter((r) => selectorTargets(r.selector, selector))
-      .flatMap((r) => declarations(r.body, prop));
+    pillRules.filter((r) => selectorTargets(r.selector, selector)).flatMap((r) => declarations(r.body, prop));
 
   it('.ds-pill caps the chip and can shrink in a flex row without clipping its own box', () => {
     expect(effective('.ds-pill', 'max-width')).toEqual(['100%']);
@@ -131,15 +132,7 @@ describe('DsPill owns the chip containment (#3196)', () => {
     expect(theme).not.toMatch(/\.ds-pill-contain\b/);
     expect(theme).not.toMatch(/\.ds-pill-truncate\b/);
 
-    const files = [];
-    const walk = (dir) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(full);
-        else if (entry.name.endsWith('.vue')) files.push(full);
-      }
-    };
-    walk(path.join(__dirname, '../../../components'));
+    const files = vueFiles(path.join(__dirname, '../../../components'));
     const leftovers = files.filter((f) => /ds-pill-(contain|truncate)\b/.test(fs.readFileSync(f, 'utf8')));
     expect(leftovers).toEqual([]);
   });
@@ -225,11 +218,12 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
   });
 
   it('the row wrap is declared by exactly one rule and no other rule overrides it', () => {
-    // rule() returns the first matching rule; a later duplicate on the same
-    // selector (a media query, a second declaration, a descendant override)
-    // would win in the browser while the first-match check above stayed
-    // green. Resolve every rule targeting the row: the pinned declarations
-    // are each declared exactly once and no shorthand overrides them.
+    // rule() answers from top-level rules and never from an at-rule frame; a
+    // later duplicate on the same selector (a media query, a second
+    // declaration, a descendant override) could still take over in the
+    // browser while the check above stayed green. Resolve every rule
+    // targeting the row: the pinned declarations are each declared exactly
+    // once and no shorthand overrides them.
     const rowRules = allRules(style).filter((r) => selectorTargets(r.selector, s.row));
     expect(rowRules.filter((r) => declarations(r.body, 'display').length > 0).length).toBe(1);
     expect(rowRules.filter((r) => declarations(r.body, 'flex-wrap').length > 0).length).toBe(1);
@@ -241,7 +235,7 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
     // file-level census (see FILE_PILL_CENSUS): a surface file that swaps its
     // chips for bare elements drops its count. Counted from the template only,
     // through the parsed <DsPill> open tags.
-    expect(dsPillElements(template).length).toBe(FILE_PILL_CENSUS[s.file]);
+    expect(elementsOf(template, 'DsPill').length).toBe(FILE_PILL_CENSUS[s.file]);
   });
 });
 
@@ -255,7 +249,7 @@ describe('testing lab meta-inline cluster: the pill cluster wraps instead of ove
   });
 });
 
-describe('free-text truncating elements expose the full value on hover (#3176, #3196)', () => {
+describe('free-text truncating elements expose the full value on hover (#3176)', () => {
   it('each unbreakable-token truncation pairs its ellipsis with a title', () => {
     // the codebase convention: .okf-cl__origin and the PII pills pair the
     // ellipsis with :title — the elements this fix made truncate follow it
@@ -266,37 +260,6 @@ describe('free-text truncating elements expose the full value on hover (#3176, #
     // the claim chip renders claim · score — the title must carry both,
     // or a truncated score has no hover recovery
     expect(templateOf('headtest')).toMatch(/:title="`\$\{probePanel\.head\.claim/);
-  });
-
-  it('free-text pill labels expose the full value on hover now that every pill truncates (#3196)', () => {
-    // DsPill's `.ds-pill__label` ellipsizes every capped pill; these carry
-    // free-form or long text (server errors, service/context names, translated
-    // warnings), so the parsed <DsPill> element must carry a title for each.
-    const hasTitleAttribute = (markup) => /(?:^|\s)(?:v-bind:|:)?title\s*=/.test(markup);
-    // The label's title lives either on the pill root or inside the default
-    // slot; a title on a suffix control must not satisfy the gate.
-    const labelMarkupOf = (pill) => {
-      const content = pill.html.slice(pill.tag.length);
-      const suffix = content.search(/<template\b[^>]*(?:#|v-slot:)suffix\b/);
-      return pill.tag + (suffix === -1 ? content : content.slice(0, suffix));
-    };
-    const expectTitled = (key, needle) => {
-      const pills = dsPillElements(templateOf(key)).filter((p) => p.html.includes(needle));
-      expect(pills.length).toBeGreaterThan(0);
-      for (const pill of pills) expect(hasTitleAttribute(labelMarkupOf(pill))).toBe(true);
-    };
-    expectTitled('headtest', 'row.error');
-    expectTitled('headtest', 'row.failLabel');
-    expectTitled('headtest', 'repo.lifecycle_state');
-    expectTitled('headtest', 'probePanel.head.claim');
-    expectTitled('ragas', 'runOutcomeLabel(e)');
-    expectTitled('ragas', 'suiteBindingLabel');
-    expectTitled('ragas', 'trendMixedJudges');
-    expectTitled('frontmatter', 'labelsStale');
-    expectTitled('curate', 'unsavedTags');
-    expectTitled('shell', 'okf.shell.readonly');
-    expectTitled('chatbot', 'item.service');
-    expectTitled('qi', 'formatConfidence(doc.score)');
   });
 });
 

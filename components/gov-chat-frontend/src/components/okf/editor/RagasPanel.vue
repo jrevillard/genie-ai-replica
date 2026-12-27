@@ -535,7 +535,6 @@
                 v-if="runOutcome(e)"
                 :variant="runOutcome(e).ok ? 'success' : 'danger'"
                 class="okf-ragas__run-chip"
-                :title="runOutcomeLabel(e)"
               >
                 {{ runOutcomeLabel(e) }}
               </DsPill>
@@ -670,7 +669,7 @@
            measures) and, once a run lands, the attribution the carrier
            enabled (which repository answered; how often outside the carrier). -->
       <div class="okf-ragas__evidence">
-        <DsPill variant="neutral" :title="suiteBindingLabel">{{ suiteBindingLabel }}</DsPill>
+        <DsPill variant="neutral">{{ suiteBindingLabel }}</DsPill>
         <span v-if="runAttribution" class="okf-ragas__attribution">
           {{ translate('okf.ragas.results.attributionBy', 'Answered by') }}: {{ attributionByLabel }} ·
           {{ attributionOutsideLabel }}
@@ -763,23 +762,12 @@
           <span class="okf-ragas__chart-title">{{
             translate('okf.ragas.results.trendTitle', 'Metric trend across runs')
           }}</span>
-          <DsPill
-            v-if="trendMixedJudges"
-            variant="warning"
-            class="okf-ragas__trend-warn"
-            :title="
-              translate(
-                'okf.ragas.results.trendMixedJudges',
-                'Judges differ across these runs — compare within a judge segment, not across'
-              )
-            "
-            >{{
-              translate(
-                'okf.ragas.results.trendMixedJudges',
-                'Judges differ across these runs — compare within a judge segment, not across'
-              )
-            }}</DsPill
-          >
+          <DsPill v-if="trendMixedJudges" variant="warning" class="okf-ragas__trend-warn">{{
+            translate(
+              'okf.ragas.results.trendMixedJudges',
+              'Judges differ across these runs — compare within a judge segment, not across'
+            )
+          }}</DsPill>
           <DsInfoTip
             :label="translate('okf.ragas.results.trendTitle', 'Metric trend across runs')"
             :text="

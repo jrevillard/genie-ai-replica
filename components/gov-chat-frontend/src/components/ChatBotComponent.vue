@@ -103,8 +103,8 @@
           <span class="context-title">{{ translate('chatbot.queryContext') }}</span>
         </div>
         <div class="context-items" data-testid="context-items">
-          <DsPill v-for="(item, index) in selectedContextItems" :key="index" :title="item.service">
-            <span>{{ item.service }}</span>
+          <DsPill v-for="(item, index) in selectedContextItems" :key="index">
+            {{ item.service }}
             <template #suffix>
               <DsButton
                 variant="ghost"

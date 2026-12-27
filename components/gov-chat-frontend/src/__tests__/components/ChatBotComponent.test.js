@@ -1664,8 +1664,12 @@ describe('ChatBotComponent', () => {
       expect(pill.find('.ds-pill__label').text()).toContain('A very long service name');
       expect(pill.find('.ds-pill__suffix button').exists()).toBe(true);
       expect(pill.find('.ds-pill__label button').exists()).toBe(false);
-      // the full service name stays reachable when the label ellipsizes
-      expect(pill.attributes('title')).toContain('A very long service name');
+      // a truncated label still exposes its full text on hover through DsPill
+      const label = pill.find('.ds-pill__label');
+      Object.defineProperty(label.element, 'scrollWidth', { configurable: true, value: 500 });
+      Object.defineProperty(label.element, 'clientWidth', { configurable: true, value: 100 });
+      await pill.trigger('mouseenter');
+      expect(label.attributes('title')).toContain('A very long service name');
     });
 
     it('handles missing or invalid quick help option gracefully', () => {

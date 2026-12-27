@@ -1,5 +1,11 @@
 <template>
-  <span class="ds-pill" :class="`ds-pill--${variant}`" :data-state="variant" @mouseenter="syncLabelTitle">
+  <span
+    class="ds-pill"
+    :class="`ds-pill--${variant}`"
+    :data-state="variant"
+    @mouseenter="onMouseEnter"
+    @mouseleave="onMouseLeave"
+  >
     <span v-if="$slots.default" ref="label" class="ds-pill__label"><slot /></span>
     <!-- trailing controls (icons, remove buttons) stay beside the label:
          inside it they would be clipped when the label ellipsizes. -->
@@ -19,25 +25,48 @@ export default {
       validator: (v) => VARIANTS.includes(v)
     }
   },
+  created() {
+    this.hovered = false;
+  },
   updated() {
     // Keep a fallback title set while hovered in sync with slot updates.
-    this.syncLabelTitle();
+    if (this.hovered) this.syncLabelTitle();
   },
   methods: {
+    onMouseEnter() {
+      this.hovered = true;
+      this.syncLabelTitle();
+    },
+    onMouseLeave() {
+      this.hovered = false;
+    },
     /** #3196 — the label ellipsizes when the pill is capped, so a TRUNCATED
-     *  label exposes its full text on hover. Runs on mouseenter so it reads
-     *  the current text and layout; a title supplied by the consumer (on the
-     *  pill root or inside the label) is kept, a suffix control's title does
-     *  not suppress the fallback, and a label that is not actually clipped
-     *  gets no title (so an ancestor's tooltip is not shadowed). */
+     *  label exposes its full text on hover. Runs on hover (and on updates
+     *  while hovered) so it reads the current text and layout; a title
+     *  supplied by the consumer (on the pill root or inside the label) is
+     *  kept, a suffix control's title does not suppress the fallback, and a
+     *  label that is not actually clipped gets no title (so an ancestor's
+     *  tooltip is not shadowed). */
     syncLabelTitle() {
       const label = this.$refs.label;
       if (!label) return;
-      label.removeAttribute('title');
-      if (Boolean(this.$attrs.title) || Boolean(label.querySelector('[title]'))) return;
-      if (label.scrollWidth <= label.clientWidth) return;
+      const clear = () => {
+        if (label.hasAttribute('title')) label.removeAttribute('title');
+      };
+      if (Boolean(this.$attrs.title) || Boolean(label.querySelector('[title]'))) {
+        clear();
+        return;
+      }
+      if (label.scrollWidth <= label.clientWidth) {
+        clear();
+        return;
+      }
       const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
-      if (text) label.setAttribute('title', text);
+      if (text) {
+        if (label.getAttribute('title') !== text) label.setAttribute('title', text);
+      } else {
+        clear();
+      }
     }
   }
 };

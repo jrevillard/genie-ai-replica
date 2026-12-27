@@ -52,9 +52,12 @@ function withoutScriptsAndComments(source) {
   return stripScripts(source).replace(/<!--[\s\S]*?-->/g, '');
 }
 
-/** Every top-level <style> block of one component source, in document order. */
-function styleBlocks(source) {
-  return Array.from(withoutScriptsAndComments(source).matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi), (m) => m[1]);
+/** Every top-level <style> block of one component source, in document order.
+ *  Pass `{ stripped: true }` when the caller already ran
+ *  withoutScriptsAndComments() on the source. */
+function styleBlocks(source, options = {}) {
+  const markup = options.stripped ? source : withoutScriptsAndComments(source);
+  return Array.from(markup.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi), (m) => m[1]);
 }
 
 /** True when `css` carries an unquoted `url(` token at `i` (start of the
@@ -86,6 +89,7 @@ function urlEnd(css, start) {
  *  url() tokens (an unquoted url may carry braces, quotes and comment-like
  *  characters that are part of the URL, not CSS structure). */
 function stripComments(css) {
+  if (css.indexOf('/*') === -1) return css;
   let out = '';
   let quote = null;
   for (let i = 0; i < css.length; i++) {
@@ -186,7 +190,12 @@ function allRules(style) {
     } else if (c === '}') {
       const frame = stack.pop();
       if (frame && !frame.selector.startsWith('@')) {
-        out.push({ selector: frame.selector, body: css.slice(frame.bodyStart, i), depth: frame.depth });
+        out.push({
+          selector: frame.selector,
+          selectors: splitSelectors(frame.selector),
+          body: css.slice(frame.bodyStart, i),
+          depth: frame.depth
+        });
       }
       selStart = i + 1;
     }
@@ -363,8 +372,8 @@ function selectorTargets(selectorList, target) {
  */
 function rule(style, selector) {
   const rules = allRules(style);
-  const matchExact = (r) => splitSelectors(r.selector).includes(selector);
-  const matchIdentity = (r) => splitSelectors(r.selector).map(selectorIdentity).includes(selector);
+  const matchExact = (r) => r.selectors.includes(selector);
+  const matchIdentity = (r) => r.selectors.map(selectorIdentity).includes(selector);
   const topLevel = rules.filter((r) => r.depth === 0);
   const exactTop = topLevel.filter(matchExact).pop();
   if (exactTop) return exactTop.body;
@@ -455,11 +464,14 @@ function declares(body, prop, value) {
   return fold(normalize(effective)) === fold(normalize(value));
 }
 
-/** Every <DsPill> element in a template: its open tag and its full markup.
+/** Every `<tagName>` element in a template: its open tag and its full markup.
  *  HTML comments are dropped, the open-tag scan respects quoted attribute
  *  values (a `>` inside an expression does not end the tag) and the
- *  closing-tag scan accepts the multiline `</DsPill >` Prettier produces. */
-function dsPillElements(template) {
+ *  closing-tag scan accepts the multiline `</TagName >` Prettier produces. */
+function elementsOf(template, tagName) {
+  const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const openRe = new RegExp(`^<${escaped}\\b`);
+  const closeRe = new RegExp(`<\\/${escaped}\\s*>`);
   const src = template.replace(/<!--[\s\S]*?-->/g, '');
   const out = [];
   let i = 0;
@@ -480,12 +492,12 @@ function dsPillElements(template) {
       }
     }
     const tag = src.slice(lt, j);
-    if (/^<DsPill\b/.test(tag)) {
+    if (openRe.test(tag)) {
       if (tag.trimEnd().endsWith('/>')) {
         out.push({ tag, html: tag });
         i = j;
       } else {
-        const close = /<\/DsPill\s*>/.exec(src.slice(j));
+        const close = closeRe.exec(src.slice(j));
         const end = close ? j + close.index + close[0].length : j;
         out.push({ tag, html: src.slice(lt, end) });
         i = end;
@@ -501,7 +513,8 @@ module.exports = {
   styleBlocks,
   styleBlock,
   templateOf,
-  stripScripts,
+  withoutScriptsAndComments,
+  stripComments,
   rule,
   allRules,
   splitSelectors,
@@ -509,5 +522,5 @@ module.exports = {
   selectorTargets,
   declarations,
   declares,
-  dsPillElements
+  elementsOf
 };

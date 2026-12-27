@@ -15,7 +15,7 @@ const {
   selectorTargets,
   declarations,
   declares,
-  dsPillElements
+  elementsOf
 } = require('./cssSource');
 
 describe('styleBlocks / styleBlock / templateOf', () => {
@@ -83,6 +83,10 @@ describe('styleBlocks / styleBlock / templateOf', () => {
     const style = styleBlock('<style>.a { margin: 1px/*x*/2px; }</style>');
     expect(style).toContain('margin: 1px 2px;');
     expect(declarations(rule(style, '.a'), 'margin')).toEqual(['1px 2px']);
+  });
+
+  test('styleBlocks accepts already-stripped markup', () => {
+    expect(styleBlocks('<style>.a { color: red; }</style>', { stripped: true })).toEqual(['.a { color: red; }']);
   });
 
   test('templateOf returns the whole source when there is no template or style block', () => {
@@ -218,7 +222,7 @@ describe('rule / allRules', () => {
   });
 });
 
-describe('dsPillElements', () => {
+describe('elementsOf', () => {
   test('scans open tags quote-aware and accepts multiline closing tags', () => {
     const template = [
       '<DsPill :title="a > b" class="chip">',
@@ -228,7 +232,7 @@ describe('dsPillElements', () => {
       '<DsPill class="self-closing" />',
       '<DsPill class="second">two</DsPill>'
     ].join('\n');
-    const pills = dsPillElements(template);
+    const pills = elementsOf(template, 'DsPill');
     expect(pills).toHaveLength(3);
     expect(pills[0].tag).toBe('<DsPill :title="a > b" class="chip">');
     expect(pills[0].html).toContain('<span>text</span>');
@@ -242,7 +246,7 @@ describe('dsPillElements', () => {
       '<div data-template="<DsPill>"></div>',
       '<DsPill class="real">new</DsPill>'
     ].join('\n');
-    const pills = dsPillElements(template);
+    const pills = elementsOf(template, 'DsPill');
     expect(pills).toHaveLength(1);
     expect(pills[0].tag).toBe('<DsPill class="real">');
   });

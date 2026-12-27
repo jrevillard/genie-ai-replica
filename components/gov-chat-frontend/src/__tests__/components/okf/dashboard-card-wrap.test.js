@@ -47,20 +47,15 @@ const {
   selectorTargets,
   declarations,
   declares,
-  dsPillElements
+  elementsOf
 } = require('../../helpers/cssSource');
 
 const COMPONENT = path.join(__dirname, '../../../components/okf/StudioDashboard.vue');
-const PILL = path.join(__dirname, '../../../components/ds/Pill.vue');
 
 const source = fs.readFileSync(COMPONENT, 'utf8');
 const style = styleBlockOf(source);
 const template = templateOfSource(source);
-const pillStyle = styleBlockOf(fs.readFileSync(PILL, 'utf8'));
-
-function allRules() {
-  return allRulesOf(style);
-}
+const RULES = allRulesOf(style);
 
 describe('Studio dashboard — a card chip cannot leave the card (#3162)', () => {
   it('the meta row wraps, so a chip drops to its own line', () => {
@@ -81,20 +76,13 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     expect(declares(row, 'display', 'flex')).toBe(true);
   });
 
-  it('the chip is capped to the card by DsPill, so a long chip label cannot overflow it', () => {
-    const pill = rule(pillStyle, '.ds-pill');
-    expect(pill).not.toBeNull();
-    expect(declares(pill, 'max-width', '100%')).toBe(true);
-    expect(declares(pill, 'min-width', '0')).toBe(true);
-  });
-
   it('no scoped rule overrides the chip cap or the row display', () => {
     // A later rule with a higher specificity (`.okf-dashboard__card-row--meta
     // .okf-dashboard__redrain { max-width: none }`) would unc-cap the chip
     // while the DsPill gate stayed green. The EFFECTIVE declarations are
     // resolved over every rule that targets the chip or the row: the pinned
     // properties are declared exactly once for the row and never for the chip.
-    const targets = (token) => allRules().filter((r) => selectorTargets(r.selector, token));
+    const targets = (token) => RULES.filter((r) => selectorTargets(r.selector, token));
     const chipRules = [...targets('.okf-dashboard__redrain'), ...targets('.ds-pill')];
     expect(chipRules.filter((r) => declarations(r.body, 'max-width').length > 0)).toEqual([]);
     expect(chipRules.filter((r) => declarations(r.body, 'overflow').length > 0)).toEqual([]);
@@ -108,16 +96,8 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // A LATER rule with the same selector and `flex-wrap: nowrap` (later
     // source wins) would take the wrap away again while the gate stayed
     // green — the rule that wraps must be the only one that declares it.
-    const metaRules = allRules().filter((r) => selectorTargets(r.selector, '.okf-dashboard__card-row--meta'));
+    const metaRules = RULES.filter((r) => selectorTargets(r.selector, '.okf-dashboard__card-row--meta'));
     expect(metaRules.filter((r) => declarations(r.body, 'flex-wrap').length > 0).length).toBe(1);
-  });
-
-  it('the chip label truncates with an ellipsis instead of a mid-glyph clip', () => {
-    const label = rule(pillStyle, '.ds-pill__label');
-    expect(label).not.toBeNull();
-    expect(declares(label, 'overflow', 'hidden')).toBe(true);
-    expect(declares(label, 'text-overflow', 'ellipsis')).toBe(true);
-    expect(declares(label, 'white-space', 'nowrap')).toBe(true);
   });
 
   it('every chip is a DsPill carrying the marker class, with no consumer label wrapper', () => {
@@ -125,7 +105,7 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // built-in cap and the `:has()` anchor. The chips are matched as chips
     // (not as "elements that still carry the class") — a chip that dropped
     // the class would otherwise slip past this very check.
-    const chips = dsPillElements(template);
+    const chips = elementsOf(template, 'DsPill');
     expect(chips.length).toBe(3);
     for (const chip of chips) {
       expect(chip.tag).toMatch(/class="okf-dashboard__redrain"/);
@@ -141,16 +121,16 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
   });
 
   it('no OTHER rule wraps a card row — a later duplicate would reinstate the defect', () => {
-    // The gate reads the FIRST matching rule; a second rule that wraps the
-    // card row (in a media query or anywhere else) would put the chip back
-    // out of the card while this gate stayed green. The only flex-wrap on a
-    // card-row selector is the chip-scoped one.
+    // rule() answers from top-level rules and never from an at-rule frame; a
+    // second rule that wraps the card row (in a media query or anywhere
+    // else) could still put the chip back out of the card while the
+    // single-rule check above stayed green. The only wrap on a card-row
+    // selector is the chip-scoped one.
     const wraps = (r) =>
       ['flex-wrap', 'flex-flow'].some((prop) => declarations(r.body, prop).some((v) => /\bwrap\b/.test(v)));
-    const wrappers = allRules().filter(
+    const wrappers = RULES.filter(
       (r) =>
-        r.selector
-          .split(',')
+        r.selectors
           .map((s) => s.trim().split(':')[0].trim())
           // the class may sit anywhere in the selector chain
           .some((s) => /\.okf-dashboard__card-row\b/.test(s)) && wraps(r)

@@ -22,7 +22,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const { styleBlocks, stripScripts } = require('./helpers/cssSource');
+const { styleBlocks, withoutScriptsAndComments, stripComments } = require('./helpers/cssSource');
+const { vueFiles } = require('./helpers/vueFiles');
 
 const SRC = path.resolve(__dirname, '..');
 // The global token definitions moved to the runtime-config location (main's
@@ -39,16 +40,6 @@ function definedTokens() {
   // high-contrast) so a token defined only in a dark block still counts.
   for (const m of css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
   return names;
-}
-
-/** Every .vue file under components/. */
-function vueFiles(dir, out = []) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) vueFiles(full, out);
-    else if (entry.name.endsWith('.vue')) out.push(full);
-  }
-  return out;
 }
 
 // One walk and one read per component: several scans below share them.
@@ -118,13 +109,12 @@ function scanComponent(rel, src) {
   // Comments and script strings are not markup (nor styles): a template
   // comment, a raw-HTML print view or a CSS snippet built in script must not
   // count as a bypass.
-  const noScript = stripScripts(src);
+  const markup = withoutScriptsAndComments(src);
   if (!rel.startsWith(DS_DIR + path.sep)) {
-    const template = noScript.replace(/<!--[\s\S]*?-->/g, '');
-    found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
+    found.push(...Array.from(markup.matchAll(/<button\b/g), () => `${rel} :: native-button`));
   }
-  for (const block of styleBlocks(noScript)) {
-    const css = block.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const block of styleBlocks(markup, { stripped: true })) {
+    const css = stripComments(block);
     for (const m of css.matchAll(SPACING_DECL)) {
       const value = m[2].trim();
       // A token reference is conformant even when it carries a px fallback;

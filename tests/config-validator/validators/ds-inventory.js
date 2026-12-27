@@ -96,13 +96,16 @@ function claudeMdClaims(text) {
   const sketchCount = Number(sketchMatch[1]);
   const sketchMore = Number(claim(text, /# … and (\d+) more/, 'sketch "and N more"')[1]);
   // The sketch is the fenced block that CARRIES the marker line — the first
-  // ``` of the file is not necessarily this block's.
-  const markerAt = claim(
-    text,
-    /DS primitive components \(the building blocks, (\d+)\)/,
-    'sketch "building blocks"'
-  ).index;
-  const sketch = text.slice(text.lastIndexOf('```', markerAt), text.indexOf('```', markerAt));
+  // ``` of the file is not necessarily this block's. A missing fence is the
+  // same loud failure as any other missing marker: slice() would otherwise
+  // extend the sketch to the whole document and harvest .vue names from
+  // unrelated blocks.
+  const open = text.lastIndexOf('```', sketchMatch.index);
+  const close = text.indexOf('```', sketchMatch.index);
+  if (open === -1 || close === -1) {
+    throw new Error('ds-inventory: the architecture sketch is not a closed fenced block');
+  }
+  const sketch = text.slice(open, close);
   const sketchListed = Array.from(sketch.matchAll(/[│├└─\s](\w+)\.vue\s*(?:#|$)/gm), (m) => `${m[1]}.vue`);
   if (sketchListed.length === 0) throw new Error('ds-inventory: no listed files in the sketch');
   const table = section(text, '### DS Component Inventory');

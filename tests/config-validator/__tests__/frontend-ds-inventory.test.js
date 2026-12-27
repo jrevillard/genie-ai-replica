@@ -145,14 +145,22 @@ describe('ds-inventory extractors (fixtures)', () => {
       .replace('| **DsCard** | default, flat | Panels | `variant` |\n', '')
       .replace('| **DsSpinner** | sm, md, lg | Loading | `size` |\n', '');
     expect(() => claudeMdClaims(noTable)).toThrow(/DS Component Inventory/);
+    const noClose = claudeFixture.replace(
+      '        └── Spinner.vue  # … and 0 more — full list in the inventory below\n```',
+      '        └── Spinner.vue  # … and 0 more — full list in the inventory below'
+    );
+    expect(() => claudeMdClaims(noClose)).toThrow(/closed fenced block/);
   });
 });
 
 describe('ds-inventory gate (the real tree)', () => {
   const actualSrc = vueFiles(FRONTEND_SRC);
-  const actualDs = fs
-    .readdirSync(DS_DIR)
-    .filter((name) => name.endsWith('.vue'))
+  // the DS recount rides the same recursive walker as the src recount, so a
+  // .vue added in a subdirectory of ds/ is counted by BOTH recants and the
+  // gate's diff names the real cause (a nested DS file) instead of blaming
+  // the docs' flat tables
+  const actualDs = vueFiles(DS_DIR)
+    .map((file) => file.split('/').pop())
     .sort();
   const site = siteDocClaims(read(SITE_DOC));
   const claude = claudeMdClaims(read(CLAUDE_MD));

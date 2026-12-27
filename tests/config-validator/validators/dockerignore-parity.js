@@ -99,6 +99,8 @@ function compileDockerPattern(pattern) {
       // moby appends `\` + the next character to the Go regexp verbatim, so
       // `\d` is a digit class in Docker too (as it is here). RE2-only escapes
       // (`\p{…}`, `\A`, `\z`) are NOT ported: JS reads them as literals.
+      // A pattern ending in a lone `\` is an exact pattern here, while
+      // Docker refuses the whole file on it (filepath.Match).
       if (i < cleaned.length) {
         regStr += `\\${cleaned[i]}`;
         i += 1;
@@ -422,9 +424,12 @@ function samplesFromPattern(pattern) {
 // One probe per sample of each positive rule of a .gitignore file. Negation
 // rules are kept by git's own matcher and need no probe: a positive rule's
 // sample is confirmed ignored by `git check-ignore` before it is used.
-// Git reads a line as git does: only a `#` in column 1 is a comment, leading
-// whitespace is part of the pattern, and trailing unescaped spaces (and a
-// CR before the newline) are dropped.
+// Lines are read as git reads them: only a `#` in column 1 is a comment,
+// leading whitespace is part of the pattern, and trailing unescaped spaces
+// (after one CR before the newline) are dropped. git's own trim also counts
+// a backslash as escaping the next character, so `foo\\ ` loses its space
+// there and keeps it here; that line only ever fails loud, through
+// `uncoveredProbes`.
 function probesForGitignore(base, content) {
   const probes = [];
   for (const raw of content.split('\n')) {

@@ -17,23 +17,14 @@ COPY shared/lib ./shared-lib
 RUN npm config set registry https://registry.npmjs.org/ && \
     npm ci --verbose --fetch-timeout 600000
 RUN rm -rf /app/node_modules/shared-lib
-
-# Copy only what the backend serves. The backend tree also carries operator
-# tooling and tests (scripts/, __tests__/, tests/, test-fixtures/, design/),
-# and a whole-tree COPY would bake any file sitting there into a layer — a
-# secret under a name no ignore glob knows included. scripts/migrations and
-# its siblings are consumed by the separate migrations image
-# (Dockerfile.migrations), not by this one.
-COPY gov-chat-backend/src ./src
-COPY gov-chat-backend/services ./services
 RUN mkdir -p /app/Uploads
 
 # Pull the offline reverse-geocoding dataset at build time so every image
 # ships a fresh copy of the GeoNames cities500 export (CC-BY 4.0). Bundling
 # in git would mean stale data between manual updates; downloading here
 # gives every rebuild the latest cities without bumping the source tree.
-# Downloaded into a scratch path so the COPY lines below do not overwrite
-# it. The file is ~39MB; runtime only reads it.
+# Downloaded into a scratch path so nothing else in /app collides with it.
+# The file is ~39MB; runtime only reads it.
 #
 # curl retry flags handle transient network drops. GeoNames does NOT publish
 # checksums (404 on .md5 / .sha256), so we cannot verify integrity against
@@ -74,8 +65,18 @@ COPY --from=builder /app/Uploads ./Uploads
 # GeoNames cities500 (CC-BY 4.0, docs/DATA-LICENSES.md). Path
 # /app/geo-data/ — /app/data/ is volume-mounted in compose.
 COPY --from=builder /tmp/geonames/cities500.txt /app/geo-data/cities500.txt
-COPY --from=builder /app/src ./src
-COPY --from=builder /app/services ./services
+
+# Copy only what the backend serves. The backend tree also carries operator
+# tooling and tests (scripts/, __tests__/, tests/, test-fixtures/, design/),
+# and a whole-tree COPY would bake any file sitting there into a layer — a
+# secret under a name no ignore glob knows included. scripts/migrations and
+# its siblings are consumed by the separate migrations image
+# (Dockerfile.migrations), not by this one. src/ and services/ are copied
+# here rather than carried over from the builder: the shared-lib import
+# contract (components/shared/lib/__tests__/shared-lib-import-contract.test.js)
+# derives the image layout from these two lines.
+COPY gov-chat-backend/src ./src
+COPY gov-chat-backend/services ./services
 
 EXPOSE 3000
 

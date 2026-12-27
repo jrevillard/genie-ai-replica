@@ -372,28 +372,35 @@ describe('the repository build contexts match the ignore rules', () => {
   });
 
   test('the parity check is not vacuous', () => {
-    // Every positive rule of every tracked .gitignore yields one or two
-    // probes, so the count is bounded by the rule count read straight from
-    // the files: a dropped file or rule breaks the bound, while an unrelated
-    // .gitignore edit does not (an exact pin would turn such an MR red).
-    const positiveRules = execFileSync('git', ['ls-files', '-z', '*.gitignore'], { cwd: ROOT, encoding: 'utf8' })
+    // Every positive rule of every tracked .gitignore has a probe, and git
+    // confirms every probe as ignored. The rules are read from the files as
+    // git reads them, so an unrelated .gitignore edit keeps this green,
+    // while a file or rule the validator stops reading is named here.
+    const probed = new Set(report.probes.map((probe) => `${probe.base}\0${probe.pattern}`));
+    const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' })
       .split('\0')
-      .filter(Boolean)
-      .flatMap((file) => fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n'))
-      .map((raw) => raw.replace(/(?<!\\)[ \r]+$/, ''))
-      .filter((line) => {
-        if (!line || line.startsWith('#') || line.startsWith('!')) return false;
+      .filter((file) => path.posix.basename(file) === '.gitignore');
+    let positiveRules = 0;
+    const unprobed = [];
+    for (const file of files) {
+      const base = path.posix.dirname(file);
+      for (const raw of fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n')) {
+        // A comment only in column 1; trailing unescaped spaces dropped.
+        const line = raw.replace(/(?<!\\)[ \r]+$/, '');
+        if (!line || line.startsWith('#') || line.startsWith('!')) continue;
         // A pattern made only of slashes and `**` matches nothing to probe.
-        return (
-          line
-            .replace(/\/+$/, '')
-            .replace(/^\/+/, '')
-            .replace(/^\*\*\//, '') !== ''
-        );
-      }).length;
+        const rest = line
+          .replace(/\/+$/, '')
+          .replace(/^\/+/, '')
+          .replace(/^\*\*\//, '');
+        if (rest === '') continue;
+        positiveRules += 1;
+        const rule = line.replace(/^\\([#!])/, '$1');
+        if (!probed.has(`${base === '.' ? '' : base}\0${rule}`)) unprobed.push(`${file}: ${line}`);
+      }
+    }
     expect(positiveRules).toBeGreaterThan(400);
-    expect(report.probes.length).toBeGreaterThanOrEqual(positiveRules);
-    expect(report.probes.length).toBeLessThanOrEqual(positiveRules * 2);
+    expect(unprobed).toEqual([]);
     expect(report.uncoveredProbes).toEqual([]);
     expect(report.candidatesChecked).toBeGreaterThanOrEqual(report.probes.length);
   });

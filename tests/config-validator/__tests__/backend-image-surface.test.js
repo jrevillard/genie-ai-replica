@@ -53,6 +53,11 @@ describe('the backend image COPY surface (#3180)', () => {
     }
   });
 
+  // src/ and services/ come from the build context, not from the builder
+  // stage: the shared-lib import contract
+  // (components/shared/lib/__tests__/shared-lib-import-contract.test.js)
+  // derives the image layout from `COPY gov-chat-backend/<source> ./<dest>`
+  // lines in the shipped stage, and fails to run without one.
   test('the runtime stage copies exactly the required artifacts', () => {
     const runtimeCopies = runtimeLines.filter((line) => /^COPY\s/.test(line));
     expect(runtimeCopies).toEqual([
@@ -61,8 +66,8 @@ describe('the backend image COPY surface (#3180)', () => {
       'COPY --from=builder /app/shared-lib ./shared-lib',
       'COPY --from=builder /app/Uploads ./Uploads',
       'COPY --from=builder /tmp/geonames/cities500.txt /app/geo-data/cities500.txt',
-      'COPY --from=builder /app/src ./src',
-      'COPY --from=builder /app/services ./services',
+      'COPY gov-chat-backend/src ./src',
+      'COPY gov-chat-backend/services ./services',
       'COPY gov-chat-backend/docker-entrypoint.sh /docker-entrypoint.sh'
     ]);
   });

@@ -282,9 +282,9 @@ Step 6 — go back and `docker compose build <service> && docker compose up -d
 ## Step 9 — Run tests
 
 Backend tests run on the host: the backend image ships only its runtime
-sources — no tests and no test tooling — so there is nothing to exec into.
-Install once (the backend resolves the shared library through its sibling
-checkout), then run them from the component directory:
+sources and no tests, so there is nothing to exec into. Install once (the
+backend resolves the shared library through its sibling checkout), then run
+them from the component directory:
 
 ```bash
 cd components/shared/lib && npm ci
@@ -292,7 +292,7 @@ cd ../gov-chat-backend && npm ci
 
 # backend (Jest) — on the host
 npm test                                             # full suite
-npm run test:contract                                # route handlers only
+npx jest --testPathPatterns='__tests__/routes/'      # route handlers only
 npx jest __tests__/routes/<file>.test.js             # one file
 ```
 
@@ -391,7 +391,13 @@ Re-run Steps 6–9:
 ```bash
 docker compose build backend && docker compose up -d backend
 curl -sk https://localhost/api/dev/whoami | jq .
-cd components/gov-chat-backend && npx jest --testPathPattern=dev-routes
+```
+
+If you added a test for the route (`__tests__/routes/dev-routes.test.js`),
+run it from the component directory:
+
+```bash
+cd components/gov-chat-backend && npx jest --testPathPatterns=dev-routes
 ```
 
 If you get 404, the most likely cause is missing the `ROUTE_CONFIGS`

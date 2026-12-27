@@ -15,59 +15,18 @@ function assertSharedRule(rule) {
   return rule;
 }
 
-// "The file itself is absent", as opposed to "the module loaded and its own
-// dependency is missing". Node's MODULE_NOT_FOUND message answers both: the
-// FIRST LINE names the module that could not be resolved, the rest is the
-// require STACK. The needle is the EXACT quoted specifier, and node's stack
-// lines quote ABSOLUTE paths — so the specifier appears on the first line
-// only. The first-line read is therefore belt-and-braces: it keeps the rule
-// true if the needle is ever loosened to a bare substring, which a stack
-// line WOULD match.
-function isMissingModule(err, specifier) {
-  if (!err || err.code !== 'MODULE_NOT_FOUND') return false;
-  return String(err.message || '')
-    .split('\n')[0]
-    .includes(`'${specifier}'`);
-}
-
 // The duplicate-name rule has ONE home: components/shared/lib
 // (arango-duplicate-name.js), beside the absence class. This script is a
-// STANDALONE CLI run from a checkout
-// (components/gov-chat-backend/scripts/new-schema-scripts); the backend
-// image does not ship it. It still tries the image spelling first
-// (`shared-lib`, for copies run inside a container carrying the shared tree
-// at /app/shared-lib) and falls back to the checkout spelling
-// (`components/shared/lib`) — the two sit at different depths. A DEEP import,
+// STANDALONE CLI that runs from a checkout
+// (components/gov-chat-backend/scripts/new-schema-scripts); no image ships
+// it, so the checkout spelling is the only one it ever meets. A DEEP import,
 // not the barrel: the barrel opens the shared logger's file transports and
 // the shared DB driver, and a one-shot schema creator must not drag either
 // in.
-function loadIsArangoDuplicateName() {
-  try {
-    const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');
-    return assertSharedRule(isArangoDuplicateName);
-  } catch (err) {
-    // The image spelling failed. Only a MISSING FILE counts as "try the
-    // other spelling" — a MODULE_NOT_FOUND raised INSIDE the module (one
-    // of its own dependencies) is the real cause, so it is reported
-    // instead of falling back to the checkout copy and hiding it.
-    if (!isMissingModule(err, '../../shared-lib/arango-duplicate-name')) throw err;
-    try {
-      // eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- the CHECKOUT spelling, deliberately the fallback; the image carries `shared-lib`, never `shared/lib`.
-      const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
-      return assertSharedRule(isArangoDuplicateName);
-    } catch (fallbackErr) {
-      // The checkout spelling failed too. The two spellings are DIFFERENT
-      // files at runtime (components/CLAUDE.md), so a missing dependency
-      // INSIDE the module is its own failure and wins. Otherwise the
-      // ORIGINAL error is: it names the path that failed FIRST (the image's
-      // `shared-lib`), which is what a broken image has to hear.
-      if (!isMissingModule(fallbackErr, '../../../shared/lib/arango-duplicate-name')) throw fallbackErr;
-      throw err;
-    }
-  }
-}
+// eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- a checkout-only CLI: this file is never copied into an image, so the checkout spelling is the one that resolves.
+const sharedDuplicateName = require('../../../shared/lib/arango-duplicate-name');
 
-const isArangoDuplicateName = loadIsArangoDuplicateName();
+const isArangoDuplicateName = assertSharedRule(sharedDuplicateName.isArangoDuplicateName);
 
 // Redirect all console output to both console and log file
 const logBuffer = [];

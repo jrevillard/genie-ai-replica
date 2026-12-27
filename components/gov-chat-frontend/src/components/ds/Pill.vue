@@ -101,8 +101,9 @@ export default {
      cap; the root itself does not clip (a root overflow: hidden cuts the
      focus ring of the controls in the suffix slot) and min-width: 0 lets
      the pill shrink inside a flex row. The cap is relative to the pill's
-     container: a container sized from its own content must itself be
-     allowed to shrink (min-width: 0) for the cap to bite. */
+     container: a container that is a flex item and is sized from its own
+     content must itself be allowed to shrink (min-width: 0) for the cap
+     to bite. */
   max-width: 100%;
   min-width: 0;
 }

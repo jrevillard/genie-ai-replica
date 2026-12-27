@@ -138,7 +138,9 @@ describe('DsPill owns the chip containment (#3196)', () => {
 });
 
 // name, row selector, template file — the chip's cap and the label's
-// truncation are DsPill's own now, asserted once above.
+// truncation are DsPill's own now, asserted once above. `chipRows` is the
+// number of rows of that class that carry a chip, when the class is shared
+// (default 1).
 const CHIP_SURFACES = [
   {
     name: 'access panel head ("Open for all users" beside the title)',
@@ -173,7 +175,8 @@ const CHIP_SURFACES = [
   {
     name: 'testing lab probe legs (claim/score chips beside the leg label)',
     file: 'headtest',
-    row: '.okf-headtest__probe-leg'
+    row: '.okf-headtest__probe-leg',
+    chipRows: 2
   },
   {
     name: 'query inspector abstention row (the chip beside the reason)',
@@ -219,10 +222,12 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
 
   it('the row renders its chip through DsPill, which owns the cap', () => {
     // scoped to the row's own markup: a chip swapped for a bare element
-    // fails here, while a pill added elsewhere in the file does not
+    // fails here, while a pill added elsewhere in the file does not. A
+    // surface whose class is shared by a row that never carried a chip (the
+    // second RAGAS chart head) pins the rows that do.
     const rows = elementsWithClass(template, s.row.slice(1));
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.some((row) => elementsOf(row.html, 'DsPill').length > 0)).toBe(true);
+    const withChip = rows.filter((row) => elementsOf(row.html, 'DsPill').length > 0);
+    expect(withChip.length).toBeGreaterThanOrEqual(s.chipRows ?? 1);
   });
 });
 

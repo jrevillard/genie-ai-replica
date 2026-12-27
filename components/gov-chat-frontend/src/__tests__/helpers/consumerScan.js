@@ -47,7 +47,7 @@ const { templateOf, elementsOf, attributesOf } = require('./cssSource');
  *  does not cross lines), and a variant a script helper computes
  *  (`confidenceVariant(score)`) is chosen outside the template and stays
  *  outside the scan — reading that one needs a JavaScript parser, a new
- *  declared dependency (#3221's option 1). */
+ *  declared dependency (#3221). */
 function returnedLiterals(expr) {
   const segments = [];
   let seg = '';

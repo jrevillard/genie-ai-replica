@@ -54,9 +54,10 @@ It fails on:
   to a directory). The checker resolves the recognized `components/...` paths against the
   repo root, `src/...` against `components/gov-chat-backend`, and a bare
   `shared/lib/...` against `components`. It skips paths inside fenced code
-  blocks, under `node_modules`, placeholders, and another component's `src/`
-  or `shared/lib/` unless the path carries a line pin: a path written from
-  the repository root is checked with its pin, whatever the component;
+  blocks, under `node_modules` and placeholders. Another component's `src/`
+  or `shared/lib/` is skipped too, unless the path carries a line pin: a
+  path written from the repository root is checked with its pin, whatever
+  the component;
 - the same invalid line pin on any other path written from the repository
   root, whatever the root — `docker-compose.yaml:2785`, `env:519`,
   `genie-ai-overlay/core/model_cache.py:56` — or named by a GitLab blob link

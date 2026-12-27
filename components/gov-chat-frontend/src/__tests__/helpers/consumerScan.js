@@ -52,4 +52,4 @@ function consumerOffences(template, component, tagSpellings) {
   );
 }
 
-module.exports = { variantSpellings, tagOffences, consumerOffences };
+module.exports = { consumerOffences };

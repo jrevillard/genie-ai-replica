@@ -85,13 +85,13 @@
         <li v-for="c in contexts" :key="c._key" class="okf-evalctx__item">
           <div class="okf-evalctx__item-head">
             <span class="okf-evalctx__item-name">{{ c.name }}</span>
-            <DsStatusTag variant="info" small>
+            <DsStatusTag variant="info">
               {{ translate('okf.testingLab.contexts.version', 'v{n}').replace('{n}', String(c.version || 1)) }}
             </DsStatusTag>
             <!-- The STORED verdict is the authority: a context with explicit
                  scopes but no group refs is NOT the open context, and the
                  client must not relabel it from a shape guess. -->
-            <DsStatusTag v-if="c.resolved && c.resolved.open_context" variant="warning" small>
+            <DsStatusTag v-if="c.resolved && c.resolved.open_context" variant="warning">
               {{ translate('okf.testingLab.contexts.open', 'open context') }}
             </DsStatusTag>
           </div>

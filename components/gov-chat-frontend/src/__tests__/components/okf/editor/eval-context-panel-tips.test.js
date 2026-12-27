@@ -50,7 +50,7 @@ const DS_STUBS = {
       '<input class="combobox" :placeholder="placeholder" @input="$emit(\'update:modelValue\', $event.target.value)" />'
   },
   DsSpinner: { props: ['size'], template: '<span class="spinner" />' },
-  DsStatusTag: { props: ['variant', 'small'], template: '<span class="status-tag"><slot /></span>' },
+  DsStatusTag: { props: ['variant'], template: '<span class="status-tag"><slot /></span>' },
   DsInfoTip: {
     props: ['text', 'label'],
     template: '<span class="ds-infotip"><span class="ds-infotip__text">{{ text }}</span></span>'

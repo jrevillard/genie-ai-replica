@@ -87,7 +87,7 @@
         </p>
         <template v-else-if="dedupGroups.length">
           <div v-for="g in exactGroups" :key="g.keeper" class="okf-step-validate__dedup-exact">
-            <DsStatusTag variant="error" small>
+            <DsStatusTag variant="error">
               {{ translate('okf.editor.dedup.exact', 'Exact duplicate') }}
             </DsStatusTag>
             <code
@@ -192,7 +192,7 @@
       <ul class="okf-step-validate__issue-list">
         <li v-for="(issue, idx) in validationIssues" :key="idx" class="okf-step-validate__issue">
           <div class="okf-step-validate__issue-head">
-            <DsStatusTag :variant="issue.severity === 'blocker' ? 'error' : 'pending'" small>
+            <DsStatusTag :variant="issue.severity === 'blocker' ? 'error' : 'pending'">
               {{ translate('okf.validation.severity.' + issue.severity, issue.severity) }}
             </DsStatusTag>
             <span class="okf-step-validate__issue-type">
@@ -426,7 +426,7 @@
              not tell the curator which page to open. -->
         <ul v-if="piiRescanTally" class="okf-step-validate__pii-tally">
           <li class="okf-step-validate__pii-tally-row">
-            <DsStatusTag :variant="piiRescanTally.error ? 'error' : 'success'" small>
+            <DsStatusTag :variant="piiRescanTally.error ? 'error' : 'success'">
               {{
                 translate('okf.validation.piiTally.scanned', '{n} page(s) re-scanned').replace(
                   '{n}',
@@ -457,7 +457,7 @@
             </span>
           </li>
           <li v-for="r in piiRescanErrors" :key="r.concept_id" class="okf-step-validate__pii-tally-row">
-            <DsStatusTag variant="error" small>{{
+            <DsStatusTag variant="error">{{
               translate('okf.validation.piiTally.stillBlocking', 'Still blocking')
             }}</DsStatusTag>
             <code class="okf-step-validate__pii-tally-id">{{ r.concept_id }}</code>
@@ -477,7 +477,7 @@
               <!-- A concept whose scan ERRORED is a different kind of problem
                    from one that FOUND something, and the curator must be able
                    to tell them apart in the list itself. -->
-              <DsStatusTag v-if="c.pii_state === 'error'" variant="error" small>
+              <DsStatusTag v-if="c.pii_state === 'error'" variant="error">
                 {{ translate('okf.validation.piiStateError', 'Scan error') }}
               </DsStatusTag>
               {{ c.title || c.concept_id }}

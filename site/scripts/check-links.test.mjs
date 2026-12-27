@@ -430,7 +430,7 @@ test('rejects a dead source path inside a GitLab blob link', () => {
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {
   const root = sourcePage(
-    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/<area>/foo.js`, `components/gov-chat-backend/src/host/ghost/<name>_routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js`, `components/gov-chat-backend/src/host/.../foo.js`, `components/gov-chat-backend/src/host/ghostdir/...` and `components/gov-chat-backend/src/host/ghost/foo.js…`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
+    'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/<area>/foo.js`, `components/gov-chat-backend/src/host/ghost/<name>_routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js`, `components/gov-chat-backend/src/host/.../foo.js`, `components/gov-chat-backend/src/host/ghostdir/...` and `components/gov-chat-backend/src/host/ghost/foo.js…`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);

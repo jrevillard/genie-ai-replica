@@ -72,7 +72,11 @@ recognized `components/...` paths against the repo root, `src/...` against
 `components/gov-chat-backend`, and a bare `shared/lib/...` against
 `components`; it skips paths inside fenced code blocks, under
 `node_modules`, placeholders, and another component's `src/` or
-`shared/lib/`. `--repo-root <dir>` overrides the repo root (used by the
+`shared/lib/`. The same pin rules apply to a line pin on any other path
+written from the repository root (`docker-compose.yaml:2785`, `env:519`);
+a pin on a bare file name (`kong_config.json:497`) names no root and is not
+checked. A missing configuration file fails the run instead of skipping the
+configuration check. `--repo-root <dir>` overrides the repo root (used by the
 tests).
 
 ```bash

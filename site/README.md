@@ -45,7 +45,8 @@ It fails on:
 - a section that declares a `slug:` — a section slug makes the published URL
   family depend on the Hugo version, and CI builds from a floating Hugo image;
 - a site configuration the checker cannot model (`permalinks`, `uglyURLs`, a
-  non-default anchor style, more than one language);
+  non-default anchor style, more than one language) — a missing configuration
+  file fails the run instead of skipping this check;
 - a source path in prose that does not exist in the repository tree —
   `components/gov-chat-backend/...`, `components/shared/lib/...` or a
   backend-relative `src/{host,domain,adapters,ports}/...` — or an invalid line pin
@@ -54,8 +55,14 @@ It fails on:
   repo root, `src/...` against `components/gov-chat-backend`, and a bare
   `shared/lib/...` against `components`. It skips paths inside fenced code
   blocks, under `node_modules`, placeholders, and another component's `src/`
-  or `shared/lib/`. `--repo-root <dir>` overrides the repo root (used by the
-  tests with their fixture tree).
+  or `shared/lib/`;
+- the same invalid line pin on any other path written from the repository
+  root, whatever the root — `docker-compose.yaml:2785`, `env:519`,
+  `genie-ai-overlay/...`: the path must exist and the pin must fit the file.
+  A pin on a bare file name (`kong_config.json:497`) names no root and is not
+  checked.
+
+`--repo-root <dir>` overrides the repo root (used by the tests with their fixture tree).
 
 Hugo rewrites a Markdown link that points at a content path, but never
 rewrites a raw-HTML `href` — that is why both forms are checked.

@@ -397,6 +397,7 @@ test('rejects a source line pin past the end of the file', () => {
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /past the end/);
+  assert.equal(r.out.match(/past the end/g).length, 1, 'a path under the backend root is reported once');
 });
 
 test('rejects zero and reversed source line pins', () => {
@@ -487,4 +488,46 @@ test('still reports a dead source path followed by a Markdown footnote marker', 
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /src\/host\/missing\.js/);
+});
+
+// A line pin is checked wherever it is attached to a path written from the
+// repository root, whatever the root. Each file below is a different shape: a
+// root file with and without an extension, and paths nested under other roots.
+const ROOTED_FILES = [
+  'docker-compose.yaml',
+  'env',
+  'genie-ai-overlay/chatqna/genieai_chatqna.py',
+  'api-gateway-solution/new-config/kong_config.json',
+  'configs/keycloak/genie-realm.yaml'
+];
+
+function rootedPage(body) {
+  const root = sourcePage(body);
+  for (const path of ROOTED_FILES) write(root, path, 'line\n'.repeat(10));
+  return root;
+}
+
+test('rejects a line pin past the end of any repository-rooted file', () => {
+  const root = rootedPage(`See ${ROOTED_FILES.map((path) => `\`${path}:11\``).join(', ')}.\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  for (const path of ROOTED_FILES) assert.ok(r.out.includes(`${path}:11`), r.out);
+});
+
+test('accepts every line pin that is valid or that the repository root cannot attribute', () => {
+  const valid = ROOTED_FILES.map((path) => `\`${path}:1-10\``).join(', ');
+  const root = rootedPage(
+    `Valid ${valid}. Bare \`kong_config.json:99999\`, dotfile \`.env:99999\`, image \`quay.io/keycloak/keycloak:26\`, host \`localhost:99999\`, relative \`../env:99999\`.\n`
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('rejects a repository-rooted pinned path that does not exist', () => {
+  const root = rootedPage('Removed: `genie-ai-overlay/chatqna/removed.py:11`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.match(r.out, /genie-ai-overlay\/chatqna\/removed\.py/);
 });

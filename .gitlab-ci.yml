@@ -9044,8 +9044,15 @@ config:docs-links:
         - "site/content/**/*"
         - "site/scripts/**/*"
         - "site/hugo.toml"
-        - "components/gov-chat-backend/**/*"
-        - "components/shared/lib/**/*"
+        # The checker validates the line pins the docs attach to repository
+        # files, so a change to a root those pins name must run it.
+        - "components/**/*"
+        - "docker-compose*.yaml"
+        - "env*"
+        - "genie-ai-overlay/**/*"
+        - "api-gateway-solution/**/*"
+        - "configs/**/*"
+        - "deploy/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

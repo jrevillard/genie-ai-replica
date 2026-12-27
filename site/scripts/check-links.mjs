@@ -434,10 +434,26 @@ const sourcePathProblems = [];
 // below never sees it because it only resolves site-internal links.
 // Directories are accepted (a page may name a directory), a line pin is
 // checked against the file's line count.
+//
+// Two scans share that check:
+//
+//   - SOURCE_PATH follows every path under the backend and the shared
+//     library, pinned or not, and the backend-relative `src/...` and
+//     `shared/lib/...` shorthands.
+//   - PINNED_REPO_PATH follows a line pin on any other path written from the
+//     repository root: its first segment is an entry of the repository root,
+//     so no list of roots is kept.  A pin on a bare file name names no root
+//     and is not checked.
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
-const SOURCE_PATH =
-  /((?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./@+~%-]+)((?::\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
+const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT));
+// A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
+const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
+const SOURCE_PATH = new RegExp(
+  String.raw`((?:components/gov-chat-backend|components/shared/lib|shared/lib|src/(?:host|domain|adapters|ports))/[A-Za-z0-9_./@+~%-]+)(?:(${LINE_PIN.source}))?`,
+  'g'
+);
+const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)(${LINE_PIN.source})`, 'g');
 const statCache = new Map();
 const lineCountCache = new Map();
 
@@ -482,9 +498,33 @@ function lineCount(file) {
   return lineCountCache.get(file);
 }
 
+/** Report a path that is not in the tree, and a line pin its file cannot carry. */
+function checkSourcePath(report, raw, full, pinSpec) {
+  const stat = sourceStat(full);
+  if (!stat) {
+    report(raw, 'does not exist in the repository tree');
+    return;
+  }
+  if (stat.isDirectory()) {
+    if (pinSpec !== undefined) report(raw + pinSpec, `line pin ${pinSpec} is attached to a directory (${raw})`);
+    return;
+  }
+  if (pinSpec === undefined) return;
+  const max = lineCount(full);
+  for (const [start, end] of parsePins(pinSpec)) {
+    let reason = null;
+    if (start < 1) reason = `line ${start} is before the start of ${raw}`;
+    else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
+    else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
+    if (reason) report(raw + pinSpec, reason);
+  }
+}
+
 function checkSourcePaths(file, lineNo, text) {
   const relFile = rel(file);
-  for (const m of text.matchAll(SOURCE_PATH)) {
+  const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
+  const scoped = [...text.matchAll(SOURCE_PATH)];
+  for (const m of scoped) {
     const matched = m[1];
     if (matched.includes('node_modules')) continue;
     if (matched.includes('...') || matched.includes('…')) continue;
@@ -501,26 +541,14 @@ function checkSourcePaths(file, lineNo, text) {
       : isBareShared
         ? join(REPO_ROOT, 'components', raw)
         : join(REPO_ROOT, raw);
-    const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
-    const stat = sourceStat(full);
-    if (!stat) {
-      report(raw, 'does not exist in the repository tree');
-      continue;
-    }
-    const pinSpec = m[2];
-    if (stat.isDirectory()) {
-      if (pinSpec !== undefined) report(m[0], `line pin ${pinSpec} is attached to a directory (${raw})`);
-      continue;
-    }
-    if (pinSpec === undefined) continue;
-    const max = lineCount(full);
-    for (const [start, end] of parsePins(pinSpec)) {
-      let reason = null;
-      if (start < 1) reason = `line ${start} is before the start of ${raw}`;
-      else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
-      else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
-      if (reason) report(m[0], reason);
-    }
+    checkSourcePath(report, raw, full, m[2]);
+  }
+  for (const m of text.matchAll(PINNED_REPO_PATH)) {
+    // The scan above owns a path that starts under the backend or the shared library.
+    if (scoped.some((s) => s.index === m.index)) continue;
+    const raw = m[1];
+    if (!ROOT_ENTRIES.has(raw.split('/')[0])) continue;
+    checkSourcePath(report, raw, join(REPO_ROOT, raw), m[2]);
   }
 }
 

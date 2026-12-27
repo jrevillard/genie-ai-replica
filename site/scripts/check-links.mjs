@@ -442,12 +442,18 @@ const sourcePathProblems = [];
 //     library, pinned or not, and the backend-relative `src/...` and
 //     `shared/lib/...` shorthands.
 //   - PINNED_REPO_PATH follows a line pin on any other path written from the
-//     repository root, or named by a GitLab blob link whose ref is a single
-//     segment (`main`, a tag, a SHA).  The path's first segment must be an
-//     entry of the repository root, so no list of roots is kept.  A pin on a
-//     bare name that is no such entry (`kong_config.json:497`) is not checked.
+//     repository root, or named by a GitLab blob link into this repository.
+//     The path's first segment must be an entry of the repository root, so
+//     no list of roots is kept.  A pin on a bare name that is no such entry
+//     (`kong_config.json:497`) is not checked.
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
+// Every path resolves against the repository root, so a missing root is
+// refused like a missing configuration.
+if (!statSync(REPO_ROOT, { throwIfNoEntry: false })?.isDirectory()) {
+  console.error(`check-links: repository root not found at ${REPO_ROOT} — pass --repo-root <dir>.`);
+  process.exit(1);
+}
 // Dot-entries are left out, tracked or not: the checker cannot tell a tracked
 // entry from a local `.env`, and a checkout may or may not carry that file.
 const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.')));
@@ -550,7 +556,8 @@ function checkSourcePaths(file, lineNo, text) {
   for (const m of text.matchAll(PINNED_REPO_PATH)) {
     // A GitLab blob link names the path after its `/-/blob/<ref>/` segment,
     // and the ref is read as a single segment: what follows a ref with
-    // slashes is taken for the path.
+    // slashes is taken for the path.  The pin is checked against the
+    // checkout, whatever the ref names.
     const raw = m[1].replace(/^.*\/-\/blob\/[^/]+\//, '');
     // The scan above owns a path that starts under the backend or the shared library.
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;

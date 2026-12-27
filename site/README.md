@@ -58,14 +58,15 @@ It fails on:
   or `shared/lib/`;
 - the same invalid line pin on any other path written from the repository
   root, whatever the root — `docker-compose.yaml:2785`, `env:519`,
-  `genie-ai-overlay/core/model_cache.py:56` — or named by a GitLab blob link
-  whose ref is a single segment (`main`, a tag, a SHA). The path's first
-  segment must be an entry of the repository root, the path must exist and
-  the pin must fit the file. A pin on a bare name that is not an entry of the
-  repository root (`kong_config.json:497`) is not checked. Dot-entries of the
-  root, `...` placeholders and paths under `node_modules` are left out.
+  `genie-ai-overlay/core/model_cache.py:56` — or named by a GitLab blob
+  link into this repository (the pin is checked against the checkout, so
+  the link should name `main`). The path's first segment must be an entry
+  of the repository root, the path must exist and the pin must fit the file.
+  A pin on a bare name that is not an entry of the repository root
+  (`kong_config.json:497`) is not checked. Dot-entries of the root, `...`
+  placeholders and paths under `node_modules` are left out.
 
-`--repo-root <dir>` overrides the repo root (used by the tests with their fixture tree).
+`--repo-root <dir>` overrides the repo root (used by the tests with their fixture tree); a missing root fails the run.
 
 Hugo rewrites a Markdown link that points at a content path, but never
 rewrites a raw-HTML `href` — that is why both forms are checked.

@@ -347,6 +347,20 @@ for (const [what, configPath] of [
   });
 }
 
+for (const [what, repoRootPath] of [
+  ['missing', (root) => join(root, 'nowhere')],
+  ['a file', (root) => join(root, 'hugo.toml')]
+]) {
+  test(`fails loudly when the repository root is ${what}`, () => {
+    const root = fixture();
+    const repoRoot = repoRootPath(root);
+    const r = run(root, { repoRoot });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /repository root/);
+    assert.ok(r.out.includes(repoRoot), r.out);
+  });
+}
+
 // Nothing here may create `components/gov-chat-backend/src/host/ghost`: the
 // placeholder test relies on that directory NOT existing, otherwise the
 // `<area>/` placeholder branch of isSourcePlaceholder is never exercised.

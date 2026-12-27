@@ -304,11 +304,13 @@ describe('DsPill consumers', () => {
     expect(scan("<DsPill variant='warn' />")).toEqual(['variant="warn"']);
     // a static value is read as written: quotes are part of it
     expect(scan('<DsPill variant="\'success\'" />')).toEqual(['variant="\'success\'"']);
-    // a bound expression that is one literal names the same spelling
+    // a bound expression that is one literal names the same spelling,
+    // whatever its text holds
     expect(scan('<DsPill v-bind:variant="\'oops\'" />')).toEqual(['variant="oops"']);
     expect(scan('<DsPill :variant="`warn`" />')).toEqual(['variant="warn"']);
+    expect(scan('<DsPill :variant="\'in-review\'" />')).toEqual(['variant="in-review"']);
     // a variant an expression computes is chosen at runtime and is not read
-    expect(scan("<DsPill :variant=\"serving ? 'success' : 'warn'\" />")).toEqual([]);
+    expect(scan("<DsPill :variant=\"serving ? 'succes' : 'warn'\" />")).toEqual([]);
     expect(scan('<DsPill :variant="row.kind ?? \'warn\'" />')).toEqual([]);
     expect(scan('<DsPill :variant="`warn-${kind}`" />')).toEqual([]);
     expect(scan('<DsPill :variant="confidenceVariant(score)" />')).toEqual([]);

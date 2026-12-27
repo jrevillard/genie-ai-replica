@@ -855,19 +855,27 @@ describe('the run store knobs (#2409)', () => {
   });
 
   test('the Ansible vault assert judges each agent secret by what env.j2 renders', () => {
-    // The agent tier is always on and the agent service fails closed on
-    // an empty audit key or store password. The assert therefore judges the
-    // value the .env row will carry, as trimmed text. A null value renders
-    // an EMPTY row but reads as the text "None" inside an expression, so
-    // the assert refuses it explicitly (`is not none`); without that the
-    // deploy passes and the agent tier crash-loops. The expected text is
-    // pinned line for line, so a change to either predicate fails here.
+    // The agent tier is always on and the agent service refuses an empty
+    // audit key or store password at runtime. The assert therefore judges
+    // the value the .env row will carry, as trimmed text. A null value
+    // renders an EMPTY row but reads as the text "None" inside an
+    // expression, so the assert refuses it explicitly (`is not none`);
+    // without that the deploy passes and the refusal waits for runtime:
+    // the migrate one-shot fails on an empty store password, and every run
+    // answers 503 on an empty audit key. The expected text is pinned line
+    // for line, so a change to either predicate fails here.
     const deploy = fs.readFileSync(path.join(ROOT, 'deploy/ansible/deploy.yml'), 'utf-8');
     const vaultAssert = deploy.split('- name: Validate required vault variables')[1].split('- name:')[0];
+    // Comment lines are dropped first: a condition that is commented out is
+    // not asserted, and must not satisfy the pin.
+    const conditions = vaultAssert
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\n');
     for (const secret of ['agent_audit_key', 'agent_arango_password']) {
       // The row the service reads is rendered from the same variable.
       expect(envJ2).toMatch(new RegExp(`^${secret.toUpperCase()}=\\{\\{ ${secret} \\| default\\(''\\) \\}\\}$`, 'm'));
-      expect(vaultAssert).toContain(
+      expect(conditions).toContain(
         `- ${secret} is defined and ${secret} is not none and ${secret} | trim | length > 0`
       );
     }

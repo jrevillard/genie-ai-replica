@@ -769,18 +769,21 @@
           # The agent's own store credential (ADR-017 D2): the agent stack is
           # always on, so its absence is a crash-looping one-shot and, until
           # the store is provisioned, corpus reads that come back empty.
-          # The agent tier is always on and its service fails closed on an
-          # empty audit key or store password, so each secret is asserted on
-          # what env.j2 RENDERS, judged as text (`trim` stringifies it). A
-          # null value renders an EMPTY row but reads as the text "None"
-          # inside an expression, so it is refused explicitly: without
-          # `is not none` the deploy passes and the agent tier crash-loops.
+          # Both agent secrets are asserted on what env.j2 RENDERS, judged as
+          # text (`trim` stringifies it), because the services refuse an
+          # empty one only at runtime: a blank store password fails the
+          # migrate one-shot, and a blank audit key leaves the agent service
+          # up while every run answers 503.
           # Trimming refuses a blank value, because the agent service strips
           # the audit key and the unquoted .env line drops the password's
           # surrounding whitespace.
+          # A null value also renders an EMPTY row, but inside an expression
+          # `None | trim` is the text "None" and `None | default('')` stays
+          # None, so a predicate that reads only the rendered text PASSES it:
+          # `is not none` is what refuses it.
           - agent_arango_password is defined and agent_arango_password is not none and agent_arango_password | trim | length > 0
-          # The run store's integrity key (ADR-018 R9) is equally
-          # fail-closed: the agent service refuses to start on an empty one.
+          # The run store's integrity key (ADR-018 R9) is a required knob the
+          # same way: a run is refused (503) while it is empty.
           - agent_audit_key is defined and agent_audit_key is not none and agent_audit_key | trim | length > 0
         fail_msg: >-
           Missing required vault variable(s).

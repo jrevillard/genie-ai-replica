@@ -89,7 +89,7 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     expect(parsed.map((rule) => rule.pattern)).toEqual(['foo', '\uFEFFbar']);
   });
 
-  test('a BOM is stripped only on the first line and # is a comment only in column 1', () => {
+  test('a # is a comment only in column 1, with or without a BOM before it', () => {
     const parsed = rules('\uFEFF# first comment\n# second comment\n**/a\n');
     expect(parsed).toHaveLength(1);
     expect(parsed[0].pattern).toBe('**/a');

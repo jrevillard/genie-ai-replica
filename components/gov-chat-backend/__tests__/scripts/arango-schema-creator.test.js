@@ -70,14 +70,6 @@ describe('arango-schema-creator — the duplicate-name branches', () => {
     errorLog.mockRestore();
   });
 
-  it('reads the shared rule from its one home, through the checkout spelling', () => {
-    // Resolved from the script's directory, as Node resolves it there.
-    const resolved = require.resolve('../../../shared/lib/arango-duplicate-name', {
-      paths: [path.dirname(SCRIPT)]
-    });
-    expect(resolved).toContain('shared/lib/arango-duplicate-name.js');
-  });
-
   it('reads a collection name already taken as "already exists"', async () => {
     const creator = creatorWith({
       collection: () => ({

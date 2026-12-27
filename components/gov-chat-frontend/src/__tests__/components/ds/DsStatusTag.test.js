@@ -49,9 +49,8 @@ describe('DsStatusTag (AC10)', () => {
 // carries the tag's TEXT, which the component never reads — the text stays
 // out of the slot and the tag renders EMPTY. (A `small` attribute was also
 // undeclared and unread — inert fallthrough hiding no text and no surface;
-// #3228 stripped it from the consumers rather than teaching this gate to
-// refuse it, and the gate still does not read it.) Neither offence is visible
-// to a mount: the validator
+// #3228 stripped it from the consumers, and the gate still does not read it.)
+// Neither offence is visible to a mount: the validator
 // only warns, and a stub standing in for DsStatusTag decides on its own
 // what `label` means. So the contract is read from the consumers' templates.
 // ---------------------------------------------------------------------------

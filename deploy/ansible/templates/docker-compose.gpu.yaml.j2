@@ -148,11 +148,12 @@ services:
       - gpu_network
 
 {% if gpu_vendor is defined and gpu_vendor == 'rocm' %}
-{% if rocm_pooling | default(true) %}
+{% if (rocm_pooling | default(true) | string | trim | lower) not in ['', 'false', '0'] %}
   # The vLLM pooling embedding instance — ROCm-only (the TEI ROCm image
   # cannot run on gfx1151), rendered only on a ROCm node with pooling
   # enabled. The profile is a second firewall matching docker-compose.gpu.yaml;
-  # with rocm_pooling false the block does not render at all. The proxy
+  # with rocm_pooling false the block does not render at all (the test is the
+  # profile flags' spelling test: a quoted "false" gates like false). The proxy
   # routes /v1/embeddings to it via gpu_embedding_upstream
   # (vars/rocm_gpu_nodes.yml).
   vllm-embedding:

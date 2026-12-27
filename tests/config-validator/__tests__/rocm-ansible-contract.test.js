@@ -161,7 +161,9 @@ describe('ROCm ansible contract', () => {
       // …and no literal profile flag survives outside the var definition.
       const flagUses = [...code.matchAll(/--profile rocm-models/g)].length;
       expect(flagUses).toBe(1); // inside the Jinja expression only
-      expect(code).toContain("'--profile rocm-models' if (rocm_pooling | default(true)) else ''");
+      expect(code).toContain(
+        "'--profile rocm-models' if ((rocm_pooling | default(true) | string | trim | lower) not in ['', 'false', '0']) else ''"
+      );
     });
 
     it('the toggle defaults to on and documents both states', () => {

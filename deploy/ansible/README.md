@@ -279,6 +279,7 @@ in silence:
 | `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
 | `deploy_opea`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
 | `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
+| `rocm_pooling` | `true` or `false` (or `1` / `0`), quoted or not (ROCm only; unset = pooling on) |
 
 An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
 value is refused like any other unreadable value.
@@ -871,7 +872,10 @@ frontmatter service speak that shape and vLLM serves no TEI `/embed`
 route). The
 deploy plays pass `--profile rocm-models` when `rocm_pooling` is true
 (the default; there is no COMPOSE_PROFILES shortcut — it is a CLI-level
-variable). With `rocm_pooling: false` the template omits `vllm-embedding`
+variable). Every reader of the flag — these plays, the compose and proxy
+templates, and `env.j2` for the app `.env`'s embedding pin — applies the
+profile flags' spelling test, so `false` gates the same quoted or not.
+With `rocm_pooling: false` the template omits `vllm-embedding`
 and the proxy keeps `/v1/embeddings` on TEI. The TEI batch
 caps (`tei_embedding_max_batch_tokens`, `tei_reranking_max_batch_tokens`,
 `tei_reranking_max_concurrent_requests`) are mirrored in

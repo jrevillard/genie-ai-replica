@@ -642,7 +642,10 @@
     # app `.env` and reads neither this vars file nor env.strixhalo, so
     # the app's EMBEDDING_BACKEND=vllm pin follows rocm_pooling in the
     # app host's group_vars.
-    rocm_pooling_profile_args: "{{ '--profile rocm-models' if (rocm_pooling | default(true)) else '' }}"
+    # The test normalises the spelling, like every reader of the flag (the
+    # compose and proxy templates, env.j2): a quoted "false" gates like
+    # false, never as truthy.
+    rocm_pooling_profile_args: "{{ '--profile rocm-models' if ((rocm_pooling | default(true) | string | trim | lower) not in ['', 'false', '0']) else '' }}"
   tasks:
     - name: Validate ROCm GPU compose configuration
       ansible.builtin.shell: >

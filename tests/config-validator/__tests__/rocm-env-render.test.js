@@ -302,3 +302,34 @@ describeRender('ROCm GPU-node compose template render gate', () => {
     expect(parsed.services['vllm-embedding']).toBeUndefined();
   });
 });
+
+describeRender('ROCm rocm_pooling spelling gate', () => {
+  // The flag contract of the profile flags (tests/ansible-flags): a quoted
+  // and an unquoted value must gate identically. A bare truthiness test
+  // reads the string "false" as ON — the app .env would then keep the vLLM
+  // pin against a node that renders no pooling instance, and every ingest
+  // is refused at the embed-window probe.
+  test.each([
+    ['env', 'rocm-local'],
+    ['env', 'rocm-remote'],
+    ['gpu-proxy', 'rocm-local'],
+    ['gpu-compose', 'rocm-local']
+  ])('%s / %s: a quoted value renders exactly like the unquoted one', (template, name) => {
+    for (const spelling of ['false', 'true']) {
+      const quoted = renderCase(name, template, [`rocm_pooling="${spelling}"`]);
+      const unquoted = renderCase(name, template, [`rocm_pooling=${spelling}`]);
+      expect({ template, name, spelling, same: quoted === unquoted }).toEqual({
+        template,
+        name,
+        spelling,
+        same: true
+      });
+    }
+  });
+
+  test('the quoted false really turns pooling off in the app .env', () => {
+    // Guards the equality above against passing vacuously.
+    const text = renderCase('rocm-local', 'env', ['rocm_pooling="false"']);
+    expect(variable(text, 'EMBEDDING_BACKEND')).toBeNull();
+  });
+});

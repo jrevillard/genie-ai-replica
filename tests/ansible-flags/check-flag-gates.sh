@@ -47,8 +47,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=16
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
+EXPECTED_EXPRESSIONS=18
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2, "rocm_pooling": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.

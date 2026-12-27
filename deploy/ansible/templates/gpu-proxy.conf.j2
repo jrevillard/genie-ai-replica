@@ -86,7 +86,7 @@ server {
     # on the CPU TEI embedder. The app stack's consumers (dataprep's corpus
     # embed, the RAGAS embedder) post the OpenAI shape to {base}/v1/embeddings.
     location /v1/embeddings {
-{% if rocm_pooling is defined and not rocm_pooling %}
+{% if rocm_pooling is defined and (rocm_pooling | string | trim | lower) in ['', 'false', '0'] %}
         proxy_pass http://tei-embedding:80/v1/embeddings;
 {% else %}
         proxy_pass http://{{ gpu_embedding_upstream | default('tei-embedding:80') }}/v1/embeddings;

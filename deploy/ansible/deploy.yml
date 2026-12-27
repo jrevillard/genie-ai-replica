@@ -83,6 +83,13 @@
         # refused instead of silently disabling SSE (#3142).
         pattern: '(?i)^(true|false|1|0)$'
         accepted: 'true (streaming on) or false (streaming off), or 1 / 0 — quoted or not'
+      rocm_pooling:
+        # Same spelling contract as certbot_staging: the ROCm pooling toggle
+        # gates the app .env's vLLM embedding pin (and, on the GPU node, the
+        # pooling service and its proxy route), so a quoted "false" must
+        # gate like an unquoted one.
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (pooling on) or false (pooling off), or 1 / 0 — quoted or not'
   tasks:
     - name: Refuse a profile flag value this deployment cannot interpret
       ansible.builtin.assert:
@@ -763,6 +770,9 @@
           # always on, so its absence is a crash-looping one-shot and, until
           # the store is provisioned, corpus reads that come back empty.
           - agent_arango_password is defined and agent_arango_password | length > 0
+          # The run store's integrity key (ADR-018 R9) is equally
+          # fail-closed: the agent service refuses to start on an empty one.
+          - agent_audit_key is defined and agent_audit_key | length > 0
         fail_msg: >-
           Missing required vault variable(s).
           Edit the vault file for your environment (group_vars/&lt;env&gt;.vault) and set all secrets:
@@ -771,7 +781,7 @@
           kong_db_password, keycloak_admin_password, genie_admin_password, genie_admin_email,
           keycloak_db_password, keycloak_client_secret, keycloak_proxy_client_secret,
           kc_dataprep_client_secret, kc_mobile_client_id, kc_mobile_redirect_scheme,
-          agent_arango_password.
+          agent_arango_password, agent_audit_key.
         quiet: true
 
     - name: Initialize shared facts (registry URL, image tag)

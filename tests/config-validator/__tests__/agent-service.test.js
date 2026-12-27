@@ -854,6 +854,16 @@ describe('the run store knobs (#2409)', () => {
     expect(groupVars).toMatch(/^agent_audit_key: ""$/m);
   });
 
+  test('the Ansible deploy refuses an empty agent_audit_key and agent_arango_password', () => {
+    // The agent tier is always on and the agent service fails closed on
+    // either knob, so a green deploy must not be able to ship an empty one:
+    // the vault assert names both.
+    const deploy = fs.readFileSync(path.join(ROOT, 'deploy/ansible/deploy.yml'), 'utf-8');
+    const vaultAssert = deploy.split('- name: Validate required vault variables')[1].split('- name:')[0];
+    expect(vaultAssert).toContain('agent_audit_key is defined and agent_audit_key | length > 0');
+    expect(vaultAssert).toContain('agent_arango_password is defined and agent_arango_password | length > 0');
+  });
+
   test('AGENT_RUN_RETENTION_DAYS ships the 90-day default across the four deployment channels', () => {
     // ADR-018 T10: the audit, the run record and the usage ledger expire
     // at the same figure by default; a deployment that reports cost over a

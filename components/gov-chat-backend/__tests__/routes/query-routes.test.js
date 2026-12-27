@@ -419,17 +419,6 @@ describe('POST /stream', () => {
     expect(response.status).toBe(503);
     expect(response.body.error).toBe('NAMED_CONDITION');
   });
-
-  it('should return 504 on timeout/abort', async () => {
-    const abortError = new Error('Timeout');
-    abortError.code = 'ECONNABORTED';
-    queryService.initStreamQuery.mockRejectedValue(abortError);
-
-    const response = await authPost('/api/queries/stream', { sessionId: 's1' });
-
-    expect(response.status).toBe(504);
-    expect(response.body.error).toBe('CHATQNA_UNAVAILABLE');
-  });
 });
 
 describe('the language the client asked for', () => {
@@ -472,7 +461,7 @@ describe('the language the client asked for', () => {
       context: { language: 'zz' }
     });
 
-    // Nothing was asked of chatqna and no stream was opened: the answer is
+    // No run was started and no stream was opened: the answer is
     // never produced in a language the caller did not ask for.
     expect(queryService.initStreamQuery).not.toHaveBeenCalled();
     expect(axios.post).not.toHaveBeenCalled();
@@ -1095,8 +1084,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1120,8 +1107,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1148,8 +1133,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1173,8 +1156,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1193,8 +1174,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1256,8 +1235,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     });
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1294,8 +1271,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [], plan: 'errand' }
     });
@@ -1363,8 +1338,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     });
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1399,8 +1372,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     });
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [], plan: 'errand' }
     });
@@ -1437,8 +1408,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1474,8 +1443,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
@@ -1505,8 +1472,6 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] },
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });

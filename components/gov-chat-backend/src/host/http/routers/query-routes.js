@@ -10,8 +10,7 @@ const { AgentJsonTurnError } = require('../../../../services/agent-json-result')
 const {
   emptyStreamMetadata,
   clientFacingMetadata,
-  SEAM_NO_ANSWER_MESSAGE,
-  AGENT_SERVICE_TIMEOUT_MESSAGE
+  SEAM_NO_ANSWER_MESSAGE
 } = require('../../../../services/agent-run-contract');
 const { normalizeRequestedLanguage, wantsTranslation } = require('../../../domain/translation/language-request');
 const { writeSSEFrame } = require('../../../domain/sse-frame');
@@ -431,8 +430,6 @@ module.exports = (queryService) => {
           // intentional, named state never renders as the 500
           // unexpected-fault class below.
           res.status(error.statusCode).json({ error: error.code, message: error.message });
-        } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
-          res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: AGENT_SERVICE_TIMEOUT_MESSAGE });
         } else if (respondTypedError(res, error, 'QueryService.stream_client_error')) {
           // A CALLER error (the 400 of an invalid request): it names what
           // the caller must fix. It is not an internal diagnostic and never

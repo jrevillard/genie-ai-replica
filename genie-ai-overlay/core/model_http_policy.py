@@ -30,8 +30,7 @@ here, and why):
 service / site               client                      budget
 ============================  ==========================  ==============
 dataprep  Keycloak token fetch  ``aiohttp``              AUTH_*
-dataprep  ingestion-log writes, doc status,
-          guardrail calls   ``aiohttp``                 CONTROL_PLANE_*
+dataprep  ingestion-log writes, doc status  ``aiohttp``       CONTROL_PLANE_*
 retriever/chatqna vLLM model-id probe  ``httpx.get``      PROBE_*
 reranker  TEI ``/rerank``     ``aiohttp``                 RERANK_*
 chatqna   backend user profile, document-repository metadata  ``aiohttp``  CONTROL_PLANE_*

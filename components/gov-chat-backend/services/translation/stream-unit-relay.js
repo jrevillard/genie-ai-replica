@@ -36,7 +36,7 @@ const { writeSSEFrame } = require('../../src/domain/sse-frame');
  *   must never spend a model call on a dead response — and units scheduled
  *   after the abort skip the model call and go out in English while the
  *   response still accepts frames, so the answer keeps its tail.
- * @returns {Object} `{ onChunk, flush, hasDeliveredContent }`.
+ * @returns {Object} `{ onChunk, flush }`.
  */
 function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal }) {
   let pendingEn = '';
@@ -47,17 +47,10 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
   // and the failure is reported on `done` like any other one.
   let failed = !translator;
   let loggedActive = false;
-  // Did any ANSWER TEXT reach the client? The relay buffers the English
-  // source until a unit boundary completes, so the upstream can have spoken
-  // while the client holds nothing: the buffered text is dropped when the
-  // stream breaks before the flush. The caller asks this question when it
-  // has to tell the client what the broken stream left it with.
-  let deliveredContent = false;
 
   const writeChunk = (content) => {
     if (!res.writableEnded) {
       writeSSEFrame(res, { type: 'chunk', content });
-      if (content) deliveredContent = true;
     }
   };
 
@@ -208,18 +201,6 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
         await translationChain;
       }
       return failed;
-    },
-
-    /**
-     * Did any answer text reach the client? The relay buffers the English
-     * source until a unit boundary completes, so "the upstream spoke" and
-     * "the client holds an answer" are two different facts — this is the
-     * second one.
-     *
-     * @returns {boolean} True when at least one chunk carrying text was written.
-     */
-    hasDeliveredContent() {
-      return deliveredContent;
     }
   };
 }

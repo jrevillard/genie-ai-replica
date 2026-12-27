@@ -3,7 +3,7 @@
 // The two import paths into `shared/lib` do not expose the same shape:
 //
 //   require('<component>/shared-lib')            -> { tracingBaggage: {…} }
-//   require('<component>/shared-lib/tracing-baggage') -> { createGeniePropagator, withBaggage }
+//   require('<component>/shared-lib/tracing-baggage') -> { createGeniePropagator }
 //
 // Reaching for a barrel key on the deep path binds `undefined`, and the call
 // throws at whatever point it is first reached — which for `tracing.js` meant

@@ -352,9 +352,8 @@ async function proxyAgentRun({
       // a null binding can never match a persisted query document (#2874,
       // #2974). The binding is preparatory: the agent CallerContext does
       // not consume posture.stickyGraphs yet (attaching sticky to the agent
-      // scope is a decision owned agent-side, like the routed-graph skip
-      // below) — the threading keeps the resolution honest without
-      // changing the cost.
+      // scope is a decision owned agent-side) — the threading keeps the
+      // resolution honest without changing the cost.
       queryData
     });
     callerContext = queryService.buildAgentCallerContext(queryData, posture);
@@ -563,8 +562,8 @@ async function proxyAgentRun({
 
   const stream = response.data;
 
-  // Stamp the correlation id on the handler span — the same join the legacy
-  // path performs (see query-routes.js).
+  // Stamp the correlation id on the span covering the run: the join between
+  // the trace, the run's logs and the stored query.
   if (queryId) {
     const activeSpan = trace.getActiveSpan();
     if (activeSpan && activeSpan.isRecording()) {

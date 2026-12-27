@@ -22,8 +22,7 @@ const AGENT_RUN_PATH = '/v1/runs';
  * The agent-service BASE url — the operator's AGENT_SERVICE_URL override, or
  * the compose default.
  *
- * Read per call (a constant, not a knob an operator flips at runtime — but a
- * function keeps the test surface honest about where the value comes from).
+ * Read per call (a constant, not a knob an operator flips at runtime).
  *
  * The configured value is the BASE (host:port); the run surface the agent
  * serves is appended here, so the wire contract is joined in ONE place. A
@@ -54,4 +53,4 @@ function agentRunUrl() {
   return base.endsWith(AGENT_RUN_PATH) ? base : `${base}${AGENT_RUN_PATH}`;
 }
 
-module.exports = { agentServiceUrl, agentRunUrl };
+module.exports = { agentRunUrl };

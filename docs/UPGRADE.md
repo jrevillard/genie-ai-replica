@@ -121,6 +121,13 @@ answering path, and the switches around it are gone.
 | `OPEA_SSL_SKIP_VERIFY` | `MODEL_SSL_SKIP_VERIFY` | Ansible: `opea_ssl_skip_verify` → `model_ssl_skip_verify`. The services read the new name first and fall back to the old name only while the chart still renders it (#3144) |
 | `CHATQNA_STREAM_TIMEOUT` | (removed) | The agent path's upstream deadline is `AGENT_UPSTREAM_TIMEOUT_MS` (default `3600000` ms, see `docs/agent-budget-deadline-pairs.md`) |
 
+**API clients that match on error codes:** `CHATQNA_STREAM_ERROR` and
+`CHATQNA_UNAVAILABLE` are no longer emitted. Before the stream opens, an agent
+service that cannot be reached answers `AGENT_SERVICE_UNAVAILABLE` (502 or
+504); a stream that fails after it opened ends with an `error` frame coded
+`AGENT_STREAM_ERROR` (cut before the answer) or `AGENT_RUN_ERROR` (the agent
+run failed). The table of codes is in the API reference.
+
 **Manual step required** on Compose and Ansible: set `AGENT_ARANGO_PASSWORD`
 and `AGENT_AUDIT_KEY`; there is no longer a profile or flag to park the agent
 tier. Ansible requires `agent_arango_password` and `agent_audit_key` (both

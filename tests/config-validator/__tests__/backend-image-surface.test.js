@@ -1,12 +1,12 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 //
-// #3180 — the backend image copies the backend tree wholesale
-// (`COPY gov-chat-backend/ ./`), so any file under the component enters a
+// #3180 — the backend image used to copy the backend tree wholesale
+// (`COPY gov-chat-backend/ ./`), so any file under the component entered a
 // layer: operator tooling, tests, fixtures and any secret whose name no
 // ignore glob happens to match. The image only serves the API and its static
-// assets, so it copies the runtime sources only: package files, shared-lib,
-// src/, services/, the entrypoint and the build-time assets.
+// assets, so it now copies the runtime sources only: package files,
+// shared-lib, src/, services/, the entrypoint and the build-time assets.
 //
 // This gate pins the COPY surface and the runtime stage so a later edit cannot
 // reintroduce the whole-tree copy or drop a runtime source silently (the
@@ -33,11 +33,11 @@ describe('the backend image COPY surface (#3180)', () => {
     .map((line) => line.trim())
     .filter(Boolean);
 
-  test('the final stage is the named runtime stage', () => {
-    expect(stages.map((stage) => stage[0])).toEqual([
-      'FROM node:22-trixie AS builder',
-      'FROM node:22-trixie-slim AS runtime'
-    ]);
+  test('there are two stages and the final one is the named runtime stage', () => {
+    // The base images are not pinned here: a base-image bump is not a change
+    // of this gate's subject.
+    expect(stages).toHaveLength(2);
+    expect(lastStage[0]).toMatch(/^FROM\s+\S+\s+AS\s+runtime\s*$/);
   });
 
   test('copies exactly the runtime sources and the build-time assets', () => {

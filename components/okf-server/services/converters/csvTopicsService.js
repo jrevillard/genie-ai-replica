@@ -142,7 +142,7 @@ async function deriveTopics({ columns, fileName, opts = {} } = {}) {
 
   // Lazy require: the converter is pure and unit-tested without the axios/OTel
   // surface of frontmatter-service (house style — services pull LLM clients in
-  // lazily, see producer-service.js's topic-link-authoring require).
+  // lazily).
   let chat;
   try {
     chat = require('../frontmatter-service').vllmChatCompletions;

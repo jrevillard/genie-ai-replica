@@ -685,7 +685,7 @@ router.delete('/', authorizeRole(ADMIN_ONLY), fileController.deleteMultipleFiles
  *         description: File not found
  */
 // okf-service allowed (Story 1-8g-q, 2026-10-11): okf-server stamps
-// okf_repo_id onto each source file it imports (producer-service
+// okf_repo_id onto each source file it imports (producer-documents
 // stampSources), so the wizard can tell a file that already belongs to a
 // repository from a free-form one. That stamp was 403-ing 41/41 files —
 // this route alone carried the Admin-only gate while every comparable

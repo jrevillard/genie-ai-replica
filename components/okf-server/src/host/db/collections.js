@@ -118,7 +118,7 @@ const INDEXES = {
 // paths (the mint Pending-zip gate and the ingest worker filter by repo_id
 // on every poll); without the index those full-scan the files collection.
 const EXTERNAL_INDEXES = {
-  // okf_repo_id: the stamp producer-service writes on SOURCE documents. PII
+  // okf_repo_id: the stamp the producer service writes on SOURCE documents. PII
   // discovery unions it with repo_id (services/pii-service.js discoverRepoFiles)
   // — without this index that leg of the union full-scans `files`.
   files: [

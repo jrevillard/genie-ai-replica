@@ -6,7 +6,7 @@
 // here, not in the domain: the domain only consumes fetchDocMeta/
 // docRepoFileFields. One metadata GET + the envelope unwrap (issue #1686).
 //
-// Three services read doc-repo metadata: the importer (producer-service), the
+// Three services read doc-repo metadata: the importer (producer-documents), the
 // crawl provenance stamper (crawl-conversion-service) and the SOURCES-BUSY
 // gate (lifecycle-service). They used to carry their OWN copy of the GET, and
 // the envelope handling drifted between them (a copy that handled only

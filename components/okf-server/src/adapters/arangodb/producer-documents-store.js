@@ -8,7 +8,8 @@ const { PORT_MEMBERS } = require('../../ports/producer-documents-store');
 //
 // The ArangoDB producer-documents-store adapter (MR 4l of the hexagonal
 // carry-over, #2711) — the queries moved VERBATIM from
-// services/producer-service.js; the through-shim suite sequences
+// services/producer-service.js (the legacy shim, deleted in #3207); the
+// producer-documents suite sequences
 // mockDb.query responses by call order, so the op ORDER is part of the
 // contract. CLASSIFICATION RULE: absence is a RETURNED null/false (the
 // canonical isArangoNotFound verdict); the failure vocabulary

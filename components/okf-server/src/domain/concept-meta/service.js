@@ -1204,7 +1204,7 @@ function createConceptMetaService(deps) {
   /** Plan an autocorrect pass for one concept's frontmatter. Pure — no DB.
    * `opts.docRepoBase` (optional) enables the #1651 fill tier: a sources entry
    * carrying only a `file_id` gets its own doc-repository file URL as the
-   * resource — the same construction the import writers stamp (producer-service
+   * resource — the same construction the import writers stamp (the producer
    * baseResource), so the repair derives exactly what a born-right entry would
    * carry. */
   function planAutocorrectForConcept(meta, opts = {}) {
@@ -1391,7 +1391,7 @@ function createConceptMetaService(deps) {
     // store adapter verbatim)
     const concepts = await store.listRepoMetaRows(repo_id);
     // #1651: the doc-repo base enables the own-file_id fill tier — the URL a
-    // born-right sources entry carries (producer-service baseResource shape).
+    // born-right sources entry carries (the producer baseResource shape).
     const docRepoBase = config.documentRepository && config.documentRepository.url;
     const allChanges = [];
     const allWarnings = [];

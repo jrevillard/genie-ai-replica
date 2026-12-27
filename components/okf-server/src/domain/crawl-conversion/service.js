@@ -52,7 +52,7 @@ const MODE_A_SOURCE_LIMIT_BYTES = 45 * 1024 * 1024;
  * states — ['queued', 'downloading', 'splitting', 'adding'] — and the DOCUMENT
  * import path writes four more that were never added to it: 'converting',
  * 'cross-linking', 'classifying' and 'linking-topics'
- * (producer-service.js + src/domain/producer-documents/service.js (MR 4l moved the writes into the hexagon)). An okf-server restart during any of
+ * (src/domain/producer-documents/service.js — MR 4l moved the writes into the hexagon). An okf-server restart during any of
  * those left the repository non-terminal FOREVER: this sweep is the only thing
  * that resolves an interrupted conversion, and it did not match. The monthly
  * image rebuild guarantees the trigger, so this was a scheduled occurrence, not

@@ -50,9 +50,9 @@
 //
 // MULTI-REPO SAFETY (a file can legitimately back more than one repo):
 //   The one-file-one-repo intent is enforced SOFTLY, and has been observed
-//   failing 41/41 (producer-service.js stamp is fail-soft; story 1-8g-q), plus
+//   failing 41/41 (the producer-documents stamp is fail-soft; story 1-8g-q), plus
 //   the DUPLICATE_CONTENT guard is content-hash based and explicitly exempts
-//   the target repo (producer-service.js:779 `r.repo_id != @rid`). So a file
+//   the target repo (`r.repo_id != @rid`). So a file
 //   MAY back a second live repo. Deleting without a check would be a data-loss
 //   bug. Every delete below therefore re-checks for another LIVE repo that
 //   still references the file, and skips when one is found.
@@ -86,8 +86,8 @@ function createBackingFileService(deps) {
    * Every backing file doc a repository owns, in both stamp flavours.
    *
    * Bundles are matched on files.repo_id (what bundle-export-service writes);
-   * source documents on files.okf_repo_id (what producer-service.stampSources
-   * writes) CROSS-CHECKED against the repo doc's source_documents[] — the two
+   * source documents on files.okf_repo_id (what the producer-documents
+   * stampSources writes) CROSS-CHECKED against the repo doc's source_documents[] — the two
    * are written by different services and either can be missing, so both are
    * unioned rather than trusting one.
    *
@@ -117,7 +117,7 @@ function createBackingFileService(deps) {
     const bundles = await store.listFilesByRepoId(repoId);
     for (const f of bundles) add(f, 'bundle');
 
-    // (b) Source documents — stamped okf_repo_id by producer-service.
+    // (b) Source documents — stamped okf_repo_id by the producer-documents service.
     const sources = await store.listFilesByOkfRepoId(repoId);
     for (const f of sources) add(f, 'source');
 

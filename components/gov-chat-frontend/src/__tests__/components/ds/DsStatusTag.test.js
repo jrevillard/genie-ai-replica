@@ -83,11 +83,8 @@ describe('DsStatusTag consumers', () => {
   });
 
   it("pins this gate's scan configuration: the extended-reader reach, its spellings, and the `small` refusal", () => {
-    // The reader mechanics are the owner suite's (helpers/consumerScan.test.js);
-    // what is pinned here is this gate's own wiring — that statusTagOffences
-    // reads the EXTENDED reader (#3232: an undeclared variant computed in the
-    // template is flagged too), scans this component's spellings, and refuses
-    // no clean tag (#3228: the inert `small` attribute is not an offence).
+    // This gate's own wiring only (see the header): the reader mechanics are
+    // the owner suite's (helpers/consumerScan.test.js).
     const scan = (body) => statusTagOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
     // the extended-reader reach is pinned on a ternary (both arms listed);
     // the whole-value and ?? / || / && fallback readings are the owner

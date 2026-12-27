@@ -10,12 +10,13 @@ const { consumerOffences } = require('./consumerScan');
 // empty-content offence on). A gate spec keeps only what is genuinely its
 // own: its tree walk + canary file and its configuration pins — DsStatusTag:
 // the `small` refusal, its tag spellings and the computed-variant reach
-// (#3232); DsPill: the empty-pill offence set and its tag spellings (#3221).
+// (#3232); DsPill: the empty-pill wiring pin and its tag spellings (#3221).
 
 describe('consumerOffences', () => {
   // The reader is exercised through one real gate configuration: DsPill's.
-  // Every folded case carries slot content, so the empty-content offence
-  // (the DsPill gate's own pin) stays out of the reader's verdicts here.
+  // The empty-content offence is part of that configuration and is pinned
+  // load-bearing in its own describe; the other cases carry slot content so
+  // the offence stays out of their verdicts.
   const PILL_SPELLINGS = ['DsPill', 'ds-pill', 'dsPill', 'Ds-Pill'];
   const scan = (body) =>
     consumerOffences(`<template><div>${body}</div></template>`, DsPill, PILL_SPELLINGS, { emptyContent: true }).flatMap(
@@ -79,14 +80,16 @@ describe('consumerOffences', () => {
     test('an escaped quote inside a bound literal does not end it early', () => {
       expect(scan("<DsPill :variant=\"cond ? 'success' : 'it\\'s'\">x</DsPill>")).toEqual(['variant="it\\\'s"']);
     });
+
+    test('a declared spelling carries no offence', () => {
+      expect(scan('<DsPill variant="success">x</DsPill>')).toEqual([]);
+    });
   });
 
-  describe('label attribute', () => {
-    test('the label text rides the default slot, in every attribute shape', () => {
-      expect(scan('<DsPill label="RAGAS">x</DsPill>')).toEqual(['label attribute']);
-      expect(scan("<DsPill :label=\"c.active ? 'a' : 'b'\">x</DsPill>")).toEqual(['label attribute']);
-      expect(scan('<DsPill v-bind:label="\'a\'">x</DsPill>')).toEqual(['label attribute']);
-    });
+  test('the label text rides the default slot, in every attribute shape', () => {
+    expect(scan('<DsPill label="RAGAS">x</DsPill>')).toEqual(['label attribute']);
+    expect(scan("<DsPill :label=\"c.active ? 'a' : 'b'\">x</DsPill>")).toEqual(['label attribute']);
+    expect(scan('<DsPill v-bind:label="\'a\'">x</DsPill>')).toEqual(['label attribute']);
   });
 
   describe('markup boundaries', () => {
@@ -106,10 +109,6 @@ describe('consumerOffences', () => {
       ]);
     });
 
-    test('a declared spelling carries no offence', () => {
-      expect(scan('<DsPill variant="success">x</DsPill>')).toEqual([]);
-    });
-
     test('a tag written inside a script string is not markup', () => {
       expect(scan('<script>const t = \'<DsPill label="x" />\';</script>')).toEqual([]);
     });
@@ -119,14 +118,42 @@ describe('consumerOffences', () => {
     });
   });
 
-  describe('tag spellings', () => {
-    test('every spelling Vue resolves to the component is scanned (#3221)', () => {
-      expect(scan('<ds-pill variant="secondary" label="x">y</ds-pill>')).toEqual([
-        'variant="secondary"',
-        'label attribute'
-      ]);
-      expect(scan('<dsPill variant="secondary">y</dsPill>')).toEqual(['variant="secondary"']);
-      expect(scan('<Ds-Pill variant="secondary">y</Ds-Pill>')).toEqual(['variant="secondary"']);
+  describe('empty content (#3221)', () => {
+    test('an element with no slot content is flagged', () => {
+      expect(scan('<DsPill variant="info" />')).toEqual(['empty element (no slot content)']);
+      expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
     });
+
+    test('an attribute value holding the text <template> is not content', () => {
+      expect(scan('<DsPill title="<template>" />')).toEqual(['empty element (no slot content)']);
+    });
+
+    test('a comment is not content — a comment-only element renders empty', () => {
+      // These pins are kept green by cssSource's scanElements strip (it runs
+      // before any element is matched); isEmptyElement's own strip is
+      // defense-in-depth for the helper's standalone contract.
+      expect(scan('<DsPill variant="info"><!-- todo --></DsPill>')).toEqual(['empty element (no slot content)']);
+      // a commented-out <template> child is not content either
+      expect(scan('<DsPill variant="info"><!-- <template #suffix>x</template> --></DsPill>')).toEqual([
+        'empty element (no slot content)'
+      ]);
+    });
+
+    test('interpolated text and a <template> child (suffix-only) are content', () => {
+      expect(scan('<DsPill variant="info">{{ label }}</DsPill>')).toEqual([]);
+      expect(scan('<DsPill variant="info"><template #suffix>x</template></DsPill>')).toEqual([]);
+      // a childless <template> child is content too — the \S scan alone
+      // would read its empty body as an empty element
+      expect(scan('<DsPill variant="info"><template></template></DsPill>')).toEqual([]);
+    });
+  });
+
+  test('every spelling Vue resolves to the component is scanned (#3221)', () => {
+    expect(scan('<ds-pill variant="secondary" label="x">y</ds-pill>')).toEqual([
+      'variant="secondary"',
+      'label attribute'
+    ]);
+    expect(scan('<dsPill variant="secondary">y</dsPill>')).toEqual(['variant="secondary"']);
+    expect(scan('<Ds-Pill variant="secondary">y</Ds-Pill>')).toEqual(['variant="secondary"']);
   });
 });

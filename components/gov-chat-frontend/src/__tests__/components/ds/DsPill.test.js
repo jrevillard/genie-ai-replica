@@ -236,7 +236,9 @@ describe('DsPill (AC8)', () => {
 // reader mechanics are the owner suite's (helpers/consumerScan.test.js,
 // #3237). This gate's own pin is the EMPTY pill (#3221): an undeclared
 // variant renders an unstyled pill, but a pill with no slot content renders
-// nothing at all — the empty-element offence is this gate's opt-in.
+// nothing at all — the empty-element offence is this gate's opt-in, and the
+// gate pins that its opt-in fires (the content-recognition mechanics are
+// the owner suite's).
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');
@@ -275,28 +277,13 @@ describe('DsPill consumers', () => {
   });
 
   it("pins this gate's scan configuration: the empty-pill offence and its spellings", () => {
-    // The reader mechanics are the owner suite's (helpers/consumerScan.test.js);
-    // what is pinned here is this gate's own wiring — the empty-element
-    // offence, this gate's opt-in (#3221 — the component renders its text
-    // from the default slot), and the spellings this gate scans.
+    // This gate's own wiring only (see the header): the reader mechanics —
+    // including the empty-content reading — are the owner suite's
+    // (helpers/consumerScan.test.js).
     const scan = (body) => pillOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
-    // an empty pill renders no text at all and is flagged
+    // the opt-in fires on an empty pill
     expect(scan('<DsPill variant="info" />')).toEqual(['empty element (no slot content)']);
     expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
-    // an attribute value holding the text <template> is not content
-    expect(scan('<DsPill title="<template>" />')).toEqual(['empty element (no slot content)']);
-    // a comment's own text is not content — a comment-only pill renders empty.
-    // These two pins are kept green by cssSource's scanElements strip (it runs
-    // before any element is matched); isEmptyElement's own strip is
-    // defense-in-depth for the helper's standalone contract.
-    expect(scan('<DsPill variant="info"><!-- todo --></DsPill>')).toEqual(['empty element (no slot content)']);
-    // a commented-out <template> child is not content either
-    expect(scan('<DsPill variant="info"><!-- <template #suffix>x</template> --></DsPill>')).toEqual([
-      'empty element (no slot content)'
-    ]);
-    // interpolated text and a <template> child (suffix-only) are content
-    expect(scan('<DsPill variant="info">{{ label }}</DsPill>')).toEqual([]);
-    expect(scan('<DsPill variant="info"><template #suffix>x</template></DsPill>')).toEqual([]);
     // one tag can carry three, and a multi-line tag is read whole
     expect(scan('<DsPill\n  variant="secondary"\n  label="y"\n/>')).toEqual([
       'variant="secondary"',

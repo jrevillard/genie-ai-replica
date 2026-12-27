@@ -234,9 +234,10 @@ function splitSelectors(selectorList) {
 /** Vue's scoped escapes, as its compiler reads them: `:deep(X)`, its legacy
  *  alias `::v-deep(X)` and `:slotted(X)` keep X where the escape stood, and
  *  `:global(X)` (alias `::v-global(X)`) keeps X ALONE — the compiler drops
- *  the selector around it. A quoted string is copied as it is, and an
- *  argument that itself holds parentheses is left alone. */
-const SCOPED_ESCAPE = /(["'])(?:\\.|(?!\1)[^\\])*\1|(::?v?-?(?:deep|global|slotted))\(([^()]*)\)/g;
+ *  the selector around it. A quoted string is copied as it is. An argument
+ *  may hold one level of parentheses (`:deep(.a:nth-child(2))`); a deeper
+ *  one is not recognised, and X is then not read. */
+const SCOPED_ESCAPE = /(["'])(?:\\.|(?!\1)[^\\])*\1|(::?v?-?(?:deep|global|slotted))\(((?:[^()]|\([^()]*\))*)\)/g;
 const GLOBAL_ESCAPE = /global$/;
 const CUT = '\u0000';
 

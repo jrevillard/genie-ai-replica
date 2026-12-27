@@ -65,8 +65,13 @@ const RULES = allRulesOf(style);
 const rulesOn = (...tokens) => RULES.filter((r) => tokens.some((token) => selectorTargets(r.selector, token)));
 
 /** The rules that declare any of the properties. `all` is the shorthand of
- *  every property, so a list that pins several names it as well. */
+ *  every property, so every list here names `all` too. */
 const declaring = (rules, ...props) => rules.filter((r) => props.some((prop) => declarations(r.body, prop).length > 0));
+
+/** The tag of the chip and of its label, and the universal selector: DsPill
+ *  renders both as `<span>` (lifecycle-ui.test.js pins it). The left boundary
+ *  keeps a class that ends in `span` from reading as the tag. */
+const TAG = /(?<![\w-])(?:span|\*)(?![\w-])/;
 
 /** The rules whose subject is a card row: the base class or the `--meta`
  *  modifier. The row must be the selector's SUBJECT — a rule that sets a
@@ -96,15 +101,21 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
     // A later rule with a higher specificity
     // (`.okf-dashboard__card-row--meta .okf-dashboard__redrain { max-width:
     // none; min-width: auto }`) would un-cap the chip while the DsPill gate
-    // stayed green. The declarations are resolved over EVERY rule whose
-    // subject reaches the element, through any of the names the element
-    // answers to: the chip is a DsPill, so a variant class and a `data-state`
-    // attribute beside its two classes; a card row through the
-    // base class or its `--meta` modifier.
+    // stayed green. The declarations are resolved over every rule whose
+    // subject reaches the element through a name this gate reads: the chip
+    // through its tag `span` or `*`, its marker class, DsPill's two classes
+    // or its `data-state`; its label through its tag or its class; a card row
+    // through the base class or its `--meta` modifier. A tag cannot tell one
+    // span from another: a rule on another span that declares a pinned
+    // property is flagged too, and a row is not read through its tag, because
+    // its children are spans as well. Not read: a `:is()` or `:where()`
+    // membership, and an attribute matched by its operator
+    // (`[class*="ds-pill"]`).
     // The cap is `max-width: 100%; min-width: 0`, and the label can only
     // ellipsize as a flex or grid item: a `display` of another kind lets the
     // text paint past the card.
     const chip = rulesOn(
+      TAG,
       '.okf-dashboard__redrain',
       '.ds-pill',
       /\.ds-pill--[\w-]+/,
@@ -114,8 +125,9 @@ describe('Studio dashboard — a card chip cannot leave the card (#3162)', () =>
       []
     );
     // The label's truncation is DsPill's (#3196): a dashboard rule that
-    // reaches the label takes its clipping or its ellipsis away.
-    const label = rulesOn('.ds-pill__label');
+    // reaches the label takes its clipping or its ellipsis away — a rule on
+    // every span of the row as surely as one on the label's class.
+    const label = rulesOn(TAG, '.ds-pill__label');
     expect(
       declaring(label, 'all', 'min-width', 'overflow', 'overflow-x', 'overflow-y', 'text-overflow', 'white-space')
     ).toEqual([]);

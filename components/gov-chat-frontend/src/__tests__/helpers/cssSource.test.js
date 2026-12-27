@@ -248,6 +248,13 @@ describe('rule / allRules', () => {
     // an argument list is read whole, every selector of it: the compiler
     // keeps only the first, and reading more is the safe side for a gate
     expect(selectorTargets('.row :deep(.chip, .pill)', '.pill')).toBe(true);
+    // an argument may hold one level of parentheses: `:deep(.chip:nth-child(2))`
+    // compiles to `[data-v-…] .chip:nth-child(2)`, and `:global(.chip:not(.q))`
+    // still compiles to its argument alone
+    expect(selectorTargets('.row :deep(.chip:nth-child(2))', '.chip')).toBe(true);
+    expect(selectorTargets('.row :slotted(.chip:nth-last-child(2n+1))', '.chip')).toBe(true);
+    expect(selectorTargets(':global(.chip:not(.q)) .other', '.chip')).toBe(true);
+    expect(selectorTargets(':global(.chip:not(.q)) .other', '.other')).toBe(false);
     // what precedes the escape is still a prefix, and a pseudo-element is still excluded
     expect(selectorTargets('.row :deep(.chip)', '.row')).toBe(false);
     expect(selectorTargets('.row :deep(.chip::before)', '.chip')).toBe(false);

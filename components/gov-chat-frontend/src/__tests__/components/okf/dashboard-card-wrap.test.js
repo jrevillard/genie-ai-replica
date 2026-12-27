@@ -9,23 +9,25 @@
  * 1280/1440 stayed clean, and the document itself never overflowed (the
  * lanes container scrolls horizontally).
  *
- * The fix has three parts, and this gate pins all three — plus the two
- * declarations the parts DEPEND on (the row stays a flex container, and the
- * name row keeps its single line), because a change to either brings the
- * defect back while the rest of the gate stays green:
+ * The fix has three parts:
  *
  *   1. the META row wraps (the chip drops to its own line) — and the NAME
  *      row, which shares the `.okf-dashboard__card-row` class, does NOT
  *      (it keeps its single truncating line, so a card's height does not
  *      change for the cards the defect never touched);
  *   2. the chip is capped to the card — since #3196 the cap is DsPill's own
- *      (`max-width: 100%; min-width: 0` on `.ds-pill`), so this gate pins
- *      that the chip IS a DsPill and that no scoped rule overrides the
- *      capped properties;
+ *      (`max-width: 100%; min-width: 0` on `.ds-pill`), pinned in
+ *      chip-containment.test.js; this gate pins that the chip IS a DsPill
+ *      and that no scoped dashboard rule overrides the capped properties;
  *   3. the chip's label truncates with an ellipsis instead of a mid-glyph
- *      clip — since #3196 that is DsPill's `.ds-pill__label`, and the
- *      #3162 scoped copy (`.okf-dashboard__redrain` cap +
- *      `.okf-dashboard__redrain-text`) is retired.
+ *      clip — since #3196 that is DsPill's `.ds-pill__label` (pinned in
+ *      chip-containment.test.js), and the #3162 scoped copy
+ *      (`.okf-dashboard__redrain` cap + `.okf-dashboard__redrain-text`) is
+ *      retired.
+ *
+ * It also pins the two declarations the parts DEPEND on (the row stays a
+ * flex container, and the name row keeps its single line), because a change
+ * to either brings the defect back while the rest of the gate stays green.
  *
  * jsdom has no layout engine (no box, no overflow), so the rendered guard
  * cannot live here — the source-text pattern is what the sibling

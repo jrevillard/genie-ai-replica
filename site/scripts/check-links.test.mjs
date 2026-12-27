@@ -565,6 +565,7 @@ test('reads a blob link to this project written without its host', () => {
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
   assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
 });
 

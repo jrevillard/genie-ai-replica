@@ -463,6 +463,8 @@ const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.sta
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.
 const PROJECT_WEB_PATH = 'international-telecommunications-union/genie-ai';
+// The path enters the pattern as written: it holds no regex metacharacter, and
+// a rename that adds one must escape it here.
 const BLOB_LINK_PATH = new RegExp(`^.*${PROJECT_WEB_PATH}/-/blob/[^/]+/`);
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;

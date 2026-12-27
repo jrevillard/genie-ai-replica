@@ -66,8 +66,9 @@ describe('ds-inventory extractors (fixtures)', () => {
     '',
     'Counts come from the tree and add up to **7** files.',
     '',
-    'Body prose may echo the description — "the 99 Vue components in',
-    'gov-chat-frontend" — and the front-matter claim must never shadow it.',
+    // one line, matchable: the echo must be a candidate the regex CAN see,
+    // so a last-match extraction regression fails this fixture too
+    'Body prose may echo the description — "the 99 Vue components in gov-chat-frontend" — and the front-matter claim must never shadow it.',
     '',
     '## Summary',
     '',

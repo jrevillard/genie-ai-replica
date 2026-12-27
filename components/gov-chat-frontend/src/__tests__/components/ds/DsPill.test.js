@@ -228,3 +228,107 @@ describe('DsPill (AC8)', () => {
     expect(wrapper.find('.ds-pill__label').attributes('title')).toBe('two');
   });
 });
+
+// ---------------------------------------------------------------------------
+// The consumers' contract. DsPill declares ONE prop (`variant`) and renders
+// its text from the default slot. Anything else a consumer writes on the tag
+// is not read by the component: it falls through to the root as a plain HTML
+// attribute (a `label="RAGAS"` renders an EMPTY pill), and a variant the
+// component does not define has no stylesheet rule behind it (an unstyled
+// pill). Neither is visible to a mount: the validator only warns, and a stub
+// standing in for DsPill decides on its own what `label` means. So the
+// contract is read from the consumers' templates.
+// ---------------------------------------------------------------------------
+const fs = require('fs');
+const path = require('path');
+const { templateOf, elementsOf } = require('../../helpers/cssSource');
+const { sourceFiles } = require('../../helpers/sourceFiles');
+
+const SRC = path.join(__dirname, '..', '..', '..');
+
+/** The variant spellings a <DsPill> tag writes in its variant attribute: a
+ *  static value as written, or a bound expression that is one literal. A
+ *  variant an expression computes (a ternary arm, a `??` fallback, an
+ *  interpolated template, a script helper) is chosen at runtime and is not
+ *  read. */
+function variantSpellings(tag) {
+  const attr = /\s(:|v-bind:)?variant\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
+  if (!attr) return [];
+  const value = attr[2] ?? attr[3];
+  if (!attr[1]) return [value];
+  const literal = /^\s*(['"`])([^'"`]*)\1\s*$/.exec(value);
+  return literal && !literal[2].includes('${') ? [literal[2]] : [];
+}
+
+/** What one <DsPill> tag writes that the component cannot honor. */
+function tagOffences(tag) {
+  const offences = variantSpellings(tag)
+    .filter((spelling) => !DsPill.props.variant.validator(spelling))
+    .map((spelling) => `variant="${spelling}"`);
+  if (/\s(?::|v-bind:)?label\s*=/.test(tag)) offences.push('label attribute');
+  return offences;
+}
+
+/** Every DsPill element of one template — Vue resolves the kebab-case
+ *  spelling to the same component — with what it writes that DsPill cannot
+ *  honor: [open tag, offences]. */
+function pillOffences(template) {
+  const markup = templateOf(template);
+  return ['DsPill', 'ds-pill'].flatMap((spell) => elementsOf(markup, spell).map((el) => [el.tag, tagOffences(el.tag)]));
+}
+
+describe('DsPill consumers', () => {
+  it('every static variant a <DsPill> under src writes in its variant attribute is declared, and no tag carries a label attribute', () => {
+    const consumers = [];
+    const offences = [];
+    for (const file of sourceFiles(SRC, ['.vue'], ['__tests__'])) {
+      const pills = pillOffences(fs.readFileSync(file, 'utf8'));
+      if (pills.length) consumers.push(file);
+      for (const [tag, what] of pills) {
+        for (const offence of what) {
+          offences.push(`${path.relative(SRC, file)}: ${offence} in ${tag.replace(/\s+/g, ' ').trim()}`);
+        }
+      }
+    }
+    // the walk reaches the consumers: an empty scan passes for the wrong reason
+    expect(consumers).toContain(path.join(SRC, 'components', 'okf', 'editor', 'VersionsDialog.vue'));
+    expect(offences).toEqual([]);
+  });
+
+  it('the consumer scan names an undeclared static variant and a label attribute, nothing else', () => {
+    // The scan over the tree is green once the tree is clean, so the reading
+    // itself is proven on sources written to carry (or not carry) each case.
+    const scan = (body) => pillOffences(`<template><div>${body}</div></template>`).flatMap(([, what]) => what);
+    expect(scan('<DsPill variant="secondary" />')).toEqual(['variant="secondary"']);
+    // a single-quoted value is read like a double-quoted one
+    expect(scan("<DsPill variant='warn' />")).toEqual(['variant="warn"']);
+    // a static value is read as written: quotes are part of it
+    expect(scan('<DsPill variant="\'success\'" />')).toEqual(['variant="\'success\'"']);
+    // a bound expression that is one literal names the same spelling,
+    // whatever its text holds
+    expect(scan('<DsPill v-bind:variant="\'oops\'" />')).toEqual(['variant="oops"']);
+    expect(scan('<DsPill :variant="`warn`" />')).toEqual(['variant="warn"']);
+    expect(scan('<DsPill :variant="\'in-review\'" />')).toEqual(['variant="in-review"']);
+    // a variant an expression computes is chosen at runtime and is not read
+    expect(scan("<DsPill :variant=\"serving ? 'succes' : 'warn'\" />")).toEqual([]);
+    expect(scan('<DsPill :variant="row.kind ?? \'warn\'" />')).toEqual([]);
+    expect(scan('<DsPill :variant="`warn-${kind}`" />')).toEqual([]);
+    expect(scan('<DsPill :variant="confidenceVariant(score)" />')).toEqual([]);
+    // the label text rides the default slot
+    expect(scan('<DsPill label="RAGAS" />')).toEqual(['label attribute']);
+    expect(scan("<DsPill :label=\"c.active ? 'a' : 'b'\" />")).toEqual(['label attribute']);
+    expect(scan('<DsPill v-bind:label="\'a\'" />')).toEqual(['label attribute']);
+    // one tag can carry both, and a multi-line tag is read whole
+    expect(scan('<DsPill\n  variant="secondary"\n  label="y"\n/>')).toEqual(['variant="secondary"', 'label attribute']);
+    // the kebab-case spelling names the same component
+    expect(scan('<ds-pill variant="secondary" label="x" />')).toEqual(['variant="secondary"', 'label attribute']);
+    // a declared spelling carries no offence
+    expect(scan('<DsPill variant="success" />')).toEqual([]);
+    // a pill written inside a script string is not markup
+    expect(scan('<script>const t = \'<DsPill label="x" />\';</script>')).toEqual([]);
+    // a pill after a nested template's close is still markup
+    expect(scan('<template v-if="a"><DsPill /></template><DsPill label="x" />')).toEqual(['label attribute']);
+    // a commented-out pill is not markup
+    expect(scan('<!-- <DsPill variant="secondary" label="x" /> -->')).toEqual([]);
+  });
+});

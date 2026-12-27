@@ -258,12 +258,9 @@
             }}
           </td>
           <td>
-            <DsPill
-              :variant="c.active ? 'success' : 'neutral'"
-              :label="
-                c.active ? translate('okf.models.active', 'active') : translate('okf.models.inactive', 'inactive')
-              "
-            />
+            <DsPill :variant="c.active ? 'success' : 'neutral'">
+              {{ c.active ? translate('okf.models.active', 'active') : translate('okf.models.inactive', 'inactive') }}
+            </DsPill>
           </td>
           <td class="okf-ragas__row-actions">
             <button

@@ -231,13 +231,35 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
   });
 });
 
-describe('testing lab meta-inline cluster: the pill cluster wraps instead of overflowing (#3176)', () => {
+describe('testing lab chip clusters: the pills wrap, and a pill wider than its row caps inside it (#3176, #3219)', () => {
   const style = styleBlock('headtest');
+  const template = templateOf('headtest');
 
-  it('the cluster wraps (inline-flex kept — it rides a text line)', () => {
+  it('the meta cluster wraps (inline-flex kept — it rides a text line)', () => {
     const body = rule(style, '.okf-headtest__meta-inline');
     expectDecl(body, 'display', 'inline-flex');
     expectDecl(body, 'flex-wrap', 'wrap');
+  });
+
+  // A flex item sized from its content has an automatic minimum equal to its
+  // widest nowrap pill: without min-width: 0 a pill wider than its row keeps
+  // the cluster that wide and DsPill's cap has no room. The automatic minimum
+  // exists only on a flex item, so the row that makes each cluster one is
+  // pinned with it — in the stylesheet (display: flex) and in the markup (the
+  // row holds the cluster).
+  it.each([
+    ['.okf-headtest__meta-inline', '.okf-headtest__repo-line'],
+    ['.okf-headtest__probe-leg', '.okf-headtest__probe-legs']
+  ])('%s may shrink below its widest pill in the flex row %s', (cluster, row) => {
+    const rows = elementsWithClass(template, row.slice(1));
+    expect(rows.filter((r) => elementsWithClass(r.html, cluster.slice(1)).length > 0).length).toBeGreaterThanOrEqual(1);
+    const clusters = allRules(style).filter((r) => selectorTargets(r.selector, cluster));
+    expect(clusters.flatMap((r) => declarations(r.body, 'min-width'))).toEqual(['0']);
+    expect(
+      allRules(style)
+        .filter((r) => selectorTargets(r.selector, row))
+        .flatMap((r) => declarations(r.body, 'display'))
+    ).toEqual(['flex']);
   });
 });
 

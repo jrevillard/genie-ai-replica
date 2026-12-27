@@ -15,7 +15,8 @@ const {
   selectorTargets,
   declarations,
   declares,
-  elementsOf
+  elementsOf,
+  elementsWithClass
 } = require('./cssSource');
 
 describe('styleBlocks / styleBlock / templateOf', () => {
@@ -302,6 +303,32 @@ describe('elementsOf', () => {
     ]);
     expect(pills[0].html).toBe('<DsPill class="outer">a <DsPill class="inner">x</DsPill> b</DsPill>');
     expect(pills[1].html).toBe('<DsPill class="inner">x</DsPill>');
+  });
+});
+
+describe('elementsWithClass', () => {
+  test('returns the elements whose static class attribute lists the class', () => {
+    const template = [
+      '<div class="okf-x__row other"><DsPill class="okf-x__row--off" />text</div>',
+      '<li class="okf-x__row">',
+      '  <ul><li class="inner">nested same-tag element</li></ul>',
+      '  <DsPill>chip</DsPill>',
+      '</li>',
+      '<span class="okf-x__row-2"></span>'
+    ].join('\n');
+    const rows = elementsWithClass(template, 'okf-x__row');
+    expect(rows.map((r) => r.tag)).toEqual(['<div class="okf-x__row other">', '<li class="okf-x__row">']);
+    expect(rows[0].html).toBe('<div class="okf-x__row other"><DsPill class="okf-x__row--off" />text</div>');
+    // the element closes on its own tag, past a nested element of the same tag
+    expect(rows[1].html).toBe(
+      [
+        '<li class="okf-x__row">',
+        '  <ul><li class="inner">nested same-tag element</li></ul>',
+        '  <DsPill>chip</DsPill>',
+        '</li>'
+      ].join('\n')
+    );
+    expect(elementsWithClass(template, 'row')).toEqual([]);
   });
 });
 

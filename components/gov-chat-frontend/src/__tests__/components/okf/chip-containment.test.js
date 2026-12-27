@@ -46,7 +46,8 @@ const {
   selectorTargets,
   declarations,
   declares,
-  elementsOf
+  elementsOf,
+  elementsWithClass
 } = require('../../helpers/cssSource');
 const { sourceFiles } = require('../../helpers/sourceFiles');
 
@@ -138,19 +139,6 @@ describe('DsPill owns the chip containment (#3196)', () => {
 
 // name, row selector, template file — the chip's cap and the label's
 // truncation are DsPill's own now, asserted once above.
-// FILE_PILL_CENSUS is a file-level tripwire, not a per-surface assertion:
-// every DsPill is capped, so a file that swaps its chips for bare elements
-// drops its count. The per-surface contract is the row wrap below.
-const FILE_PILL_CENSUS = {
-  access: 3,
-  autocorrect: 1,
-  dedup: 2,
-  pii: 4,
-  headtest: 29,
-  qi: 6,
-  ragas: 15
-};
-
 const CHIP_SURFACES = [
   {
     name: 'access panel head ("Open for all users" beside the title)',
@@ -229,11 +217,12 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
     expect(rowRules.flatMap((r) => declarations(r.body, 'flex-wrap'))).toEqual(['wrap']);
   });
 
-  it('the file renders its chips through DsPill, which owns the cap', () => {
-    // file-level census (see FILE_PILL_CENSUS): a surface file that swaps its
-    // chips for bare elements drops its count. Counted from the template only,
-    // through the parsed <DsPill> open tags.
-    expect(elementsOf(template, 'DsPill').length).toBe(FILE_PILL_CENSUS[s.file]);
+  it('the row renders its chip through DsPill, which owns the cap', () => {
+    // scoped to the row's own markup: a chip swapped for a bare element
+    // fails here, while a pill added elsewhere in the file does not
+    const rows = elementsWithClass(template, s.row.slice(1));
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.some((row) => elementsOf(row.html, 'DsPill').length > 0)).toBe(true);
   });
 });
 

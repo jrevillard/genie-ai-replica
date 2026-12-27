@@ -498,18 +498,16 @@ function declares(body, prop, value) {
   return fold(normalize(effective)) === fold(normalize(value));
 }
 
-/** Every `<tagName>` element in a template: its open tag and its full markup.
- *  HTML comments are dropped, a `<` that does not open a tag (an expression
- *  such as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
+/** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
+ *  comments are dropped, a `<` that does not open a tag (an expression such
+ *  as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
  *  quoted attribute values (a `>` inside an expression does not end the
- *  tag), the closing-tag scan accepts the multiline `</TagName >` Prettier
+ *  tag), the closing-tag scan accepts the multiline `</Tag >` Prettier
  *  produces and counts nested same-name elements, a nested element is
  *  returned as well, and a `<` inside an interpolation (`{{ a<b }}`) is an
  *  operator, not a tag. */
-function elementsOf(template, tagName) {
-  const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const openRe = new RegExp(`^<${escaped}\\b`);
-  const closeRe = new RegExp(`^<\\/${escaped}\\s*>`);
+function scanElements(template, matches) {
+  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const raw = template.replace(/<!--[\s\S]*?-->/g, '');
   // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked
   const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, '\u0000'));
@@ -539,12 +537,15 @@ function elementsOf(template, tagName) {
     }
     const j = tagEnd(lt);
     const tag = raw.slice(lt, j);
-    if (!openRe.test(src.slice(lt, j))) {
+    if (!matches(src.slice(lt, j))) {
       i = j;
       continue;
     }
     let end = j;
     if (!tag.trimEnd().endsWith('/>')) {
+      const name = escapeRe(/^<([A-Za-z][\w.-]*)/.exec(tag)[1]);
+      const openRe = new RegExp(`^<${name}\\b`);
+      const closeRe = new RegExp(`^<\\/${name}\\s*>`);
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -569,6 +570,22 @@ function elementsOf(template, tagName) {
   return out;
 }
 
+/** Every `<tagName>` element in a template: its open tag and its full markup. */
+function elementsOf(template, tagName) {
+  const openRe = new RegExp(`^<${tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+  return scanElements(template, (open) => openRe.test(open));
+}
+
+/** Every element whose static `class="…"` attribute lists `className`: its
+ *  open tag and its full markup. */
+function elementsWithClass(template, className) {
+  const classRe = new RegExp(`(^|\\s)${className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+  return scanElements(template, (open) => {
+    const attr = /\sclass="([^"]*)"/.exec(open);
+    return Boolean(attr && classRe.test(attr[1]));
+  });
+}
+
 module.exports = {
   styleBlocks,
   styleBlock,
@@ -582,5 +599,6 @@ module.exports = {
   selectorTargets,
   declarations,
   declares,
-  elementsOf
+  elementsOf,
+  elementsWithClass
 };

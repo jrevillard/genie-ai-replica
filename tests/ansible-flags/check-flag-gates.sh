@@ -602,97 +602,141 @@ ansible-playbook -i localhost, "$TMP/validate.yml" \
 #    The row is EXTRACTED from env.j2 (never copied — a copy would drift
 #    exactly the way the original bug did) and rendered through a real
 #    ansible run under every accepted spelling, the boolean ones included.
+#    The check is shared with section 6.
+#
+# check_env_row <flag> <variable> <why the canonical spelling matters>
+#
+#   The block of env.j2 that gates <variable> is extracted and rendered
+#   through ONE ansible run: a task per case, the flag written as a YAML
+#   literal, so the template sees the type written (a boolean stays a
+#   boolean). stdin carries the cases, one per line:
+#
+#       label | value | row | table
+#
+#     value  the YAML literal the flag is given, or `unset`
+#     row    the value the row must render, `absent` for no row, `-` for a
+#            case that is not rendered
+#     table  what the validation play must do with the same value:
+#            `accept`, `refuse`, or `-` to leave it unjudged
+#
+#   The validation play and the row must agree: the table refuses what the
+#   row cannot interpret, and accepts what the row renders canonically. The
+#   two are written in two places (the row's comparison and the table's
+#   pattern), so judging both from ONE table pins them together — a future
+#   edit to one of them alone is caught here instead of at a deployment.
 # ---------------------------------------------------------------------------
-python3 - "$ENVJ2" "$TMP" <<'PYEOF'
-import os, sys
-envj2, tmp = sys.argv[1], sys.argv[2]
+accepted_flag() { # $1 = extra vars JSON
+  RC=0
+  ansible-playbook -i localhost, "$TMP/validate.yml" -e "$1" \
+    > "$TMP/validate-row.log" 2>&1 < /dev/null || RC=$?
+  [ "$RC" -eq 0 ]
+}
+
+check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling matters
+  local flag="$1" variable="$2" why="$3" rendered=0 judged=0
+  # The cases are read into a file BEFORE the generator runs: the generator
+  # reads its own program from stdin, so it cannot also read the cases there.
+  cat > "$TMP/env-row-cases.txt"
+  python3 - "$ENVJ2" "$TMP" "$flag" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
+import json, os, sys, yaml
+
+envj2, tmp, flag, cases_file = sys.argv[1:5]
 lines = open(envj2).read().split("\n")
 start = None
 for i, line in enumerate(lines):
-    if "{% if" in line and "certbot_staging" in line and not line.strip().startswith("#"):
+    if "{% if" in line and flag in line and not line.strip().startswith("#"):
         start = i
         break
 if start is None:
-    sys.exit("could not find the certbot_staging row in %s" % envj2)
+    sys.exit("could not find the %s row in %s" % (flag, envj2))
 block = []
 for line in lines[start:]:
     block.append(line)
     if "{% endif %}" in line:
         break
 else:
-    sys.exit("the certbot_staging row in %s has no closing endif" % envj2)
-with open(os.path.join(tmp, "certbot_row.j2"), "w") as fh:
+    sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
+row = os.path.join(tmp, flag + "_row.j2")
+with open(row, "w") as fh:
     fh.write("\n".join(block) + "\n")
+
+# One render task per rendered case, the flag written as a YAML literal.
+tasks = []
+judged = 0
+for index, line in enumerate(open(cases_file).read().splitlines()):
+    if not line.strip() or line.startswith("#"):
+        continue
+    label, value, expected, verdict = line.split("|")
+    out, extra = "-", "-"
+    judged += verdict != "-"
+    if expected != "-":
+        out = os.path.join(tmp, "%s-row-%d.txt" % (flag, index))
+        task = {"name": "Render the row: " + label,
+                "ansible.builtin.template": {"src": row, "dest": out}}
+        if value != "unset":
+            task["vars"] = {flag: yaml.safe_load(value)}
+        tasks.append(task)
+    if verdict != "-":
+        extra = json.dumps({flag: yaml.safe_load(value)})
+    print("|".join((label, out, expected, extra, verdict)))
+play = [{"name": "GENIE.AI %s row render" % flag, "hosts": "localhost",
+         "connection": "local", "gather_facts": False, "tasks": tasks}]
+with open(os.path.join(tmp, flag + "-row.yml"), "w") as fh:
+    yaml.safe_dump(play, fh, default_flow_style=False, sort_keys=False)
+# An empty table would leave nothing to assert, and the check would pass.
+if not tasks or not judged:
+    sys.exit("the %s case table renders nothing or judges nothing — the gate would assert nothing" % flag)
 PYEOF
+  ansible-playbook -i localhost, "$TMP/$flag-row.yml" > "$TMP/env-row.log" 2>&1 ||
+    { tail -20 "$TMP/env-row.log" >&2; fail "the $flag row render failed"; }
 
-cat > "$TMP/certbot-row.yml" <<YAML
-- name: GENIE.AI certbot_staging row render
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  tasks:
-    - name: Render the extracted row
-      ansible.builtin.template:
-        src: $TMP/certbot_row.j2
-        dest: "{{ row_out }}"
-      vars:
-        row_out: "{{ row_out }}"
-YAML
-
-render_row() { # $1 = extra vars JSON (may be empty), $2 = output file
-  ansible-playbook -i localhost, "$TMP/certbot-row.yml" \
-    -e "row_out=$2" ${1:+-e "$1"} > "$TMP/certbot-row.log" 2>&1 ||
-    { tail -20 "$TMP/certbot-row.log" >&2; fail "the certbot_staging row render failed"; }
+  while IFS='|' read -r label out expected extra verdict; do
+    if [ "$out" != "-" ]; then
+      rendered=$((rendered + 1))
+      got=$(grep -c "^${variable}=" "$out" || true)
+      if [ "$expected" = "absent" ]; then
+        [ "$got" = "0" ] ||
+          fail "the $flag row rendered a value for $label (expected absent)"
+      else
+        [ "$got" = "1" ] ||
+          fail "the $flag row rendered $got $variable lines (expected 1) for $label"
+        value=$(sed -n "s/^${variable}=//p" "$out")
+        [ "$value" = "$expected" ] ||
+          fail "the $flag row rendered $variable=$value for $label (expected $expected) — $why"
+      fi
+    fi
+    if [ "$verdict" != "-" ]; then
+      if accepted_flag "$extra"; then
+        [ "$verdict" = "accept" ] ||
+          fail "the validation play accepted a $flag spelling it cannot interpret ($extra) — the table and the row disagree"
+      else
+        [ "$verdict" = "refuse" ] ||
+          fail "the validation play refused an accepted $flag spelling ($extra) — the table and the row disagree"
+      fi
+    fi
+    [ "$verdict" = "-" ] || judged=$((judged + 1))
+  done < "$TMP/env-row-cases.psv"
+  echo "  $flag: $rendered row renders and $judged validation-table verdicts asserted"
 }
 
-# The accepted spellings, the boolean ones FIRST: they are the ones the
-# old row rendered as "True" and handed the entrypoint as PRODUCTION.
-check_row() { # $1 = label, $2 = extra vars JSON, $3 = expected rendered value
-  render_row "$2" "$TMP/certbot-row.out"
-  got=$(grep -c '^CERTBOT_STAGING=' "$TMP/certbot-row.out" || true)
-  [ "$got" = "1" ] ||
-    fail "the certbot_staging row rendered $got CERTBOT_STAGING lines (expected 1) for $1"
-  value=$(sed -n 's/^CERTBOT_STAGING=//p' "$TMP/certbot-row.out")
-  [ "$value" = "$3" ] ||
-    fail "the certbot_staging row rendered CERTBOT_STAGING=$value for $1 (expected $3) — the consumer compares against the lowercase spelling, so anything else changes what the deployment does"
-}
-
-check_row "an unquoted boolean true" '{"certbot_staging": true}' "true"
-check_row "a quoted true" '{"certbot_staging": "true"}' "true"
-check_row "an unquoted integer 1" '{"certbot_staging": 1}' "true"
-check_row "a quoted 1" '{"certbot_staging": "1"}' "true"
-check_row "an unquoted boolean false" '{"certbot_staging": false}' "false"
-check_row "a quoted false" '{"certbot_staging": "false"}' "false"
-check_row "an unquoted integer 0" '{"certbot_staging": 0}' "false"
-check_row "a quoted 0" '{"certbot_staging": "0"}' "false"
-
-render_row "" "$TMP/certbot-row.out"
-grep -q '^CERTBOT_STAGING=' "$TMP/certbot-row.out" &&
-  fail "the certbot_staging row rendered a value for an UNSET flag"
-
-# The row and the validation table must agree on the accepted spellings:
-# the table refuses what the row cannot interpret, and accepts what the row
-# renders canonically. The two lists are written in two places (the row's
-# comparison and the table's pattern), so this pins them together — a future
-# edit to one of them alone is caught here instead of at a deployment.
-accepted_flag() { # $1 = extra vars JSON
-  RC=0
-  ansible-playbook -i localhost, "$TMP/validate.yml" -e "$1" \
-    > "$TMP/validate-row.log" 2>&1 || RC=$?
-  [ "$RC" -eq 0 ]
-}
-
-for value in '{"certbot_staging": true}' '{"certbot_staging": "true"}' \
-             '{"certbot_staging": 1}' '{"certbot_staging": "1"}' \
-             '{"certbot_staging": false}' '{"certbot_staging": "false"}' \
-             '{"certbot_staging": 0}' '{"certbot_staging": "0"}'; do
-  accepted_flag "$value" ||
-    fail "the validation play refused an accepted certbot_staging spelling ($value) — the table and the row disagree"
-done
-for value in '{"certbot_staging": "yes"}' '{"certbot_staging": ""}'; do
-  accepted_flag "$value" &&
-    fail "the validation play accepted a certbot_staging spelling it cannot interpret ($value) — the table and the row disagree"
-done
+# The accepted spellings, the boolean ones FIRST: they are the ones the old
+# row rendered as "True" and handed the entrypoint as PRODUCTION.
+check_env_row certbot_staging CERTBOT_STAGING \
+  "the consumer compares against the lowercase spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|true|accept
+a quoted true|"true"|true|accept
+an unquoted integer 1|1|true|accept
+a quoted 1|"1"|true|accept
+an unquoted boolean false|false|false|accept
+a quoted false|"false"|false|accept
+an unquoted integer 0|0|false|accept
+a quoted 0|"0"|false|accept
+# An unset flag renders no row.
+an unset flag|unset|absent|-
+# The table refuses what the row is never asked to render.
+an unreadable word|"yes"|-|refuse
+an empty string|""|-|refuse
+CASES
 
 # ---------------------------------------------------------------------------
 # 6. The canonical CHAT_STREAMING_ENABLED row (#3142): the backend disables
@@ -702,89 +746,22 @@ done
 #    certbot_staging bug class above). The row is extracted from env.j2 and
 #    rendered through a real ansible run.
 # ---------------------------------------------------------------------------
-python3 - "$ENVJ2" "$TMP" <<'PYEOF'
-import os, sys
-envj2, tmp = sys.argv[1], sys.argv[2]
-lines = open(envj2).read().split("\n")
-start = None
-for i, line in enumerate(lines):
-    if "{% if" in line and "chat_streaming_enabled" in line and not line.strip().startswith("#"):
-        start = i
-        break
-if start is None:
-    sys.exit("could not find the chat_streaming_enabled row in %s" % envj2)
-block = []
-for line in lines[start:]:
-    block.append(line)
-    if "{% endif %}" in line:
-        break
-else:
-    sys.exit("the chat_streaming_enabled row in %s has no closing endif" % envj2)
-with open(os.path.join(tmp, "streaming_row.j2"), "w") as fh:
-    fh.write("\n".join(block) + "\n")
-PYEOF
-
-cat > "$TMP/streaming-row.yml" <<YAML
-- name: GENIE.AI chat_streaming_enabled row render
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  tasks:
-    - name: Render the extracted row
-      ansible.builtin.template:
-        src: $TMP/streaming_row.j2
-        dest: "{{ row_out }}"
-      vars:
-        row_out: "{{ row_out }}"
-YAML
-
-render_streaming() { # $1 = extra vars JSON (may be empty), $2 = output file
-  ansible-playbook -i localhost, "$TMP/streaming-row.yml" \
-    -e "row_out=$2" ${1:+-e "$1"} > "$TMP/streaming-row.log" 2>&1 ||
-    { tail -20 "$TMP/streaming-row.log" >&2; fail "the chat_streaming_enabled row render failed"; }
-}
-
-check_streaming() { # $1 = label, $2 = extra vars JSON, $3 = expected value ('' = row absent)
-  render_streaming "$2" "$TMP/streaming-row.out"
-  got=$(grep -c '^CHAT_STREAMING_ENABLED=' "$TMP/streaming-row.out" || true)
-  if [ "$3" = "" ]; then
-    [ "$got" = "0" ] ||
-      fail "the chat_streaming_enabled row rendered a value for $1 (expected absent)"
-    return
-  fi
-  [ "$got" = "1" ] ||
-    fail "the chat_streaming_enabled row rendered $got CHAT_STREAMING_ENABLED lines (expected 1) for $1"
-  value=$(sed -n 's/^CHAT_STREAMING_ENABLED=//p' "$TMP/streaming-row.out")
-  [ "$value" = "$3" ] ||
-    fail "the chat_streaming_enabled row rendered CHAT_STREAMING_ENABLED=$value for $1 (expected $3) — the backend compares against the lowercase literal, so anything else changes what the deployment does"
-}
-
-check_streaming "an unset flag" "" ""
-check_streaming "an unquoted boolean true" '{"chat_streaming_enabled": true}' "true"
-check_streaming "a quoted true" '{"chat_streaming_enabled": "true"}' "true"
-check_streaming "an unquoted integer 1" '{"chat_streaming_enabled": 1}' "true"
-check_streaming "a quoted 1" '{"chat_streaming_enabled": "1"}' "true"
-check_streaming "an unquoted boolean false" '{"chat_streaming_enabled": false}' "false"
-check_streaming "a quoted false" '{"chat_streaming_enabled": "false"}' "false"
-check_streaming "an unquoted integer 0" '{"chat_streaming_enabled": 0}' "false"
-check_streaming "a quoted 0" '{"chat_streaming_enabled": "0"}' "false"
-check_streaming "an empty string" '{"chat_streaming_enabled": ""}' ""
-check_streaming "an unknown value" '{"chat_streaming_enabled": "maybe"}' "true"
-
-# The validation table and the row agree on the accepted spellings: every
-# spelling the row renders canonically is accepted, and an empty or unknown
-# value is refused instead of silently disabling streaming.
-for value in '{"chat_streaming_enabled": true}' '{"chat_streaming_enabled": "true"}' \
-             '{"chat_streaming_enabled": 1}' '{"chat_streaming_enabled": "1"}' \
-             '{"chat_streaming_enabled": false}' '{"chat_streaming_enabled": "false"}' \
-             '{"chat_streaming_enabled": 0}' '{"chat_streaming_enabled": "0"}'; do
-  accepted_flag "$value" ||
-    fail "the validation play refused an accepted chat_streaming_enabled spelling ($value) — the table and the row disagree"
-done
-for value in '{"chat_streaming_enabled": ""}' '{"chat_streaming_enabled": "maybe"}'; do
-  accepted_flag "$value" &&
-    fail "the validation play accepted a chat_streaming_enabled spelling it cannot interpret ($value) — the table and the row disagree"
-done
+check_env_row chat_streaming_enabled CHAT_STREAMING_ENABLED \
+  "the backend compares against the lowercase literal, so anything else changes what the deployment does" <<'CASES'
+an unset flag|unset|absent|-
+an unquoted boolean true|true|true|accept
+a quoted true|"true"|true|accept
+an unquoted integer 1|1|true|accept
+a quoted 1|"1"|true|accept
+an unquoted boolean false|false|false|accept
+a quoted false|"false"|false|accept
+an unquoted integer 0|0|false|accept
+a quoted 0|"0"|false|accept
+# An empty or an unknown value must not disable streaming silently: the row
+# keeps the default on, and the table refuses the value outright.
+an empty string|""|absent|refuse
+an unknown value|"maybe"|true|refuse
+CASES
 
 # ---------------------------------------------------------------------------
 # 7. The agent secrets' vault assert. The agent tier is always on and its
@@ -865,6 +842,6 @@ echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the un
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
-echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings."
-echo "OK: the chat_streaming_enabled row renders the canonical lowercase value under every spelling (booleans included);"
+echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings;"
+echo "OK: the chat_streaming_enabled row renders the canonical lowercase value under every spelling (booleans included), and the validation table agrees with it;"
 echo "OK: the agent-secret vault assert refuses an unset, a null, an empty and a blank secret and accepts a usable one (rendered through ansible)."

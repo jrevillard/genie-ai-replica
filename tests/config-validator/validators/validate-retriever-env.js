@@ -18,17 +18,12 @@ const { parseEnvTemplateVarNames, readFileOrThrow, stripCommentLines } = require
 const RETRIEVER_ENV_PREFIX = 'RETRIEVER_';
 
 /**
- * The services on the retrieval path, each with the compose service that
- * runs it and the source directory (relative to the repository root) that
- * reads its environment. A knob a service reads must reach that service's
- * container.
+ * The retrieval service: the compose service that runs it and the source
+ * directory (relative to the repository root) that reads its environment.
+ * A knob the sources read must reach the service's container.
  */
-const RETRIEVAL_PATH = [
-  {
-    composeService: 'retrieval-service',
-    sourceDir: path.join('components', 'retrieval-service', 'retrieval_service')
-  }
-];
+const RETRIEVER_COMPOSE_SERVICE = 'retrieval-service';
+const RETRIEVER_SOURCE_DIR = path.join('components', 'retrieval-service', 'retrieval_service');
 
 /**
  * Variables the OPEA service sets in its own process, not the deployment:
@@ -39,10 +34,13 @@ const FRAMEWORK_VARS = new Set(['RETRIEVER_TYPE']);
 
 /**
  * Python environment reads: os.getenv("X"), os.environ.get("X"), and
- * os.environ["X"] when the statement is not an assignment.
+ * os.environ["X"] when the statement is not an assignment. The retrieval
+ * service reads its knobs through the mapping its config loader is handed
+ * (`source.get("X")`); that receiver is anchored, so a look-alike such as
+ * `env_source.get` is not read as one.
  */
 const PYTHON_ENV_READ =
-  /os\.getenv\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\.get\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\[\s*['"]([A-Z0-9_]+)['"]\s*\](?!\s*=)|(?:source|env)\.get\(\s*['"]([A-Z0-9_]+)['"]/g;
+  /os\.getenv\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\.get\(\s*['"]([A-Z0-9_]+)['"]|os\.environ\[\s*['"]([A-Z0-9_]+)['"]\s*\](?!\s*=)|(?<![\w.])source\s*\.\s*get\(\s*['"]([A-Z0-9_]+)['"]/g;
 
 /** Directories of the overlay that hold tests, not production code. */
 const NON_PRODUCTION_DIRS = new Set(['tests', 'contracts', '__pycache__']);
@@ -82,30 +80,23 @@ function collectPythonFiles(dir) {
 }
 
 /**
- * Collect the knob names the retrieval services read, with the service each
- * name is read by.
+ * Collect the knob names the retrieval service reads, with the file that
+ * reads each one.
  *
  * @param {string} repoRoot - The repository root directory
- * @returns {Map<string, {file: string, readers: Set<string>}>} Each knob name, with a file reading it and the compose services whose sources read it
+ * @returns {Map<string, string>} Each knob name and a file reading it
  */
 function parseSourceEnvReads(repoRoot) {
   const reads = new Map();
-  for (const { composeService, sourceDir } of RETRIEVAL_PATH) {
-    const dir = path.join(repoRoot, sourceDir);
-    if (!fs.existsSync(dir)) {
-      continue;
-    }
+  const dir = path.join(repoRoot, RETRIEVER_SOURCE_DIR);
+  if (fs.existsSync(dir)) {
     for (const file of collectPythonFiles(dir)) {
       const content = readPythonWithoutComments(file);
       for (const match of content.matchAll(PYTHON_ENV_READ)) {
         const name = match[1] || match[2] || match[3] || match[4];
-        if (!name.startsWith(RETRIEVER_ENV_PREFIX)) {
-          continue;
+        if (name.startsWith(RETRIEVER_ENV_PREFIX) && !reads.has(name)) {
+          reads.set(name, path.relative(repoRoot, file));
         }
-        if (!reads.has(name)) {
-          reads.set(name, { file: path.relative(repoRoot, file), readers: new Set() });
-        }
-        reads.get(name).readers.add(composeService);
       }
     }
   }
@@ -113,7 +104,7 @@ function parseSourceEnvReads(repoRoot) {
 }
 
 /**
- * Check that the deployment and the retrieval services agree on every knob.
+ * Check that the deployment and the retrieval service agree on every knob.
  *
  * @param {{ composeFile: string, ansibleEnvFile: string, envTemplateFile: string, repoRoot: string }} input - The files to check
  * @returns {{ errors: string[], deliveredToRetriever: Set<string>, codeNames: Set<string> }}
@@ -122,12 +113,9 @@ function validateRetrieverEnvCoverage({ composeFile, ansibleEnvFile, envTemplate
   const errors = [];
 
   const contracts = parseComposeServiceContracts(composeFile);
-  const delivered = new Map();
-  for (const contract of contracts) {
-    delivered.set(contract.service, new Set(contract.envVars));
-  }
-  const retrieverDelivery = delivered.get(RETRIEVAL_PATH[0].composeService) || new Set();
   const deliveredAnywhere = new Set(contracts.flatMap((contract) => contract.envVars));
+  const retrieverContract = contracts.find((contract) => contract.service === RETRIEVER_COMPOSE_SERVICE);
+  const deliveredToRetriever = new Set(retrieverContract ? retrieverContract.envVars : []);
 
   // The Ansible template renders the variables it configures; the env
   // template names the variables an operator uncomments for a local
@@ -141,42 +129,32 @@ function validateRetrieverEnvCoverage({ composeFile, ansibleEnvFile, envTemplate
 
   const reads = parseSourceEnvReads(repoRoot);
 
-  for (const { composeService } of RETRIEVAL_PATH) {
-    for (const name of delivered.get(composeService) || []) {
-      if (name.startsWith(RETRIEVER_ENV_PREFIX) && !reads.has(name)) {
-        errors.push(
-          `${name} reaches the ${composeService} container but no service on the retrieval path reads it (the knob is inert)`
-        );
-      }
+  for (const name of deliveredToRetriever) {
+    if (name.startsWith(RETRIEVER_ENV_PREFIX) && !reads.has(name)) {
+      errors.push(
+        `${name} reaches the ${RETRIEVER_COMPOSE_SERVICE} container but no service on the retrieval path reads it (the knob is inert)`
+      );
     }
   }
 
   for (const name of configured) {
-    const read = reads.get(name);
-    if (!read) {
-      continue;
-    }
-    for (const composeService of read.readers) {
-      if (!delivered.get(composeService)?.has(name)) {
-        errors.push(
-          `${name} is configured by the deployment and read by the ${composeService} sources, but no compose service passes it to the ${composeService} container (the knob is inert)`
-        );
-      }
+    const file = reads.get(name);
+    if (file && !deliveredToRetriever.has(name)) {
+      errors.push(
+        `${name} is configured by the deployment and read by ${file}, but no compose service passes it to the ${RETRIEVER_COMPOSE_SERVICE} container (the knob is inert)`
+      );
     }
   }
 
-  for (const [name, read] of reads) {
-    if (FRAMEWORK_VARS.has(name)) {
-      continue;
-    }
-    if (!deliveredAnywhere.has(name) && !configured.has(name)) {
-      errors.push(`${name} is read by ${read.file} but set by no deployment file (the knob cannot be set)`);
+  for (const [name, file] of reads) {
+    if (!FRAMEWORK_VARS.has(name) && !deliveredAnywhere.has(name) && !configured.has(name)) {
+      errors.push(`${name} is read by ${file} but set by no deployment file (the knob cannot be set)`);
     }
   }
 
   return {
     errors,
-    deliveredToRetriever: retrieverDelivery,
+    deliveredToRetriever,
     codeNames: new Set(reads.keys())
   };
 }

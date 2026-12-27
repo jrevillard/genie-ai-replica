@@ -39,6 +39,8 @@ const YAML = require('yaml');
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const RENDERER = path.join(REPO_ROOT, 'tests/config-validator/tools/render_env_template.py');
 const RENDER_TIMEOUT_MS = 60000;
+/** The renders already made, keyed by renderCase's arguments. */
+const rendered = new Map();
 
 /**
  * Can the renderer run? (python3 + jinja2 + yaml + the template's variables)
@@ -60,7 +62,8 @@ function probeRenderer() {
 }
 
 /**
- * Render one case.
+ * Render one case. A render depends on nothing but its arguments, so one
+ * (case, template, sets) triple is rendered once, however many tests ask.
  *
  * @param {string} name - the case name
  * @param {string} [template] - the template to render (env | gpu-proxy | gpu-compose)
@@ -68,20 +71,24 @@ function probeRenderer() {
  * @returns {string} the rendered template
  */
 function renderCase(name, template = 'env', sets = []) {
-  const args = [
-    RENDERER,
-    ...(template === 'env' ? [] : ['--template', template]),
-    ...sets.flatMap((value) => ['--set', value]),
-    name
-  ];
-  const result = spawnSync('python3', args, {
-    encoding: 'utf8',
-    timeout: RENDER_TIMEOUT_MS
-  });
-  if (result.status !== 0) {
-    throw new Error(`rendering ${template} for ${name} failed: ${(result.stderr || '').trim()}`);
+  const key = JSON.stringify([name, template, sets]);
+  if (!rendered.has(key)) {
+    const args = [
+      RENDERER,
+      ...(template === 'env' ? [] : ['--template', template]),
+      ...sets.flatMap((value) => ['--set', value]),
+      name
+    ];
+    const result = spawnSync('python3', args, {
+      encoding: 'utf8',
+      timeout: RENDER_TIMEOUT_MS
+    });
+    if (result.status !== 0) {
+      throw new Error(`rendering ${template} for ${name} failed: ${(result.stderr || '').trim()}`);
+    }
+    rendered.set(key, result.stdout);
   }
-  return result.stdout;
+  return rendered.get(key);
 }
 
 /**
@@ -307,7 +314,12 @@ describeRender('ROCm GPU-node compose template render gate', () => {
   });
 
   test('the NVIDIA render carries no vllm-embedding', () => {
-    const parsed = YAML.parse(renderCase('nvidia', 'gpu-compose'));
+    // The shared group_vars leave the LLM model id undefined (the deployment
+    // discovers it); the compose template names it as mandatory, so this
+    // render states one.
+    const parsed = YAML.parse(
+      renderCase('nvidia', 'gpu-compose', ['vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct'])
+    );
     expect(parsed.services['vllm-embedding']).toBeUndefined();
   });
 });

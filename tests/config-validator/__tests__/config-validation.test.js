@@ -2461,6 +2461,26 @@ describe('Configuration Validation Suite', () => {
           reported: ['RETRIEVER_ARANGO_GHOST']
         },
         {
+          // The production spelling: the config loader reads its knobs
+          // through the mapping it is handed, not through os.getenv.
+          name: 'a read through the mapping the config loader is handed counts as a read',
+          files: {
+            'docker-compose.yaml': WITH_FILTER_STRATEGY,
+            [CONFIG_PATH]: READ_K + 'STRATEGY = source.get("RETRIEVER_ARANGO_FILTER_STRATEGY", "OR")\n'
+          },
+          reported: []
+        },
+        {
+          // The receiver is anchored: a mapping merely NAMED like the one
+          // the loader is handed is another mapping.
+          name: 'a read through a look-alike mapping does not count as a read',
+          files: {
+            'docker-compose.yaml': WITH_FILTER_STRATEGY,
+            [CONFIG_PATH]: READ_K + 'STRATEGY = env_source.get("RETRIEVER_ARANGO_FILTER_STRATEGY", "OR")\n'
+          },
+          reported: ['RETRIEVER_ARANGO_FILTER_STRATEGY']
+        },
+        {
           name: 'a commented-out read does not count as a read',
           files: {
             'docker-compose.yaml': WITH_FILTER_STRATEGY,

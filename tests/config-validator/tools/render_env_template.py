@@ -13,16 +13,19 @@ three shapes the repository cares about and prints the result:
 
 The rendering is deliberately lenient about UNDEFINED variables (they
 render empty, as the deployment's own dotenv would): the point of the
-gate is the CONDITIONAL structure, not the secret values.
+gate is the CONDITIONAL structure, not the secret values. A template that
+cannot render with a shape's own variables states the missing one through
+--set.
 
 Usage:
-    python3 render_env_template.py [--template env|gpu-proxy] <case>
+    python3 render_env_template.py [--template TEMPLATE] [--set KEY=VALUE] <case>
     python3 render_env_template.py --cases     # list the case names
 
 Requires jinja2. The CI job installs it (apk add py3-jinja2); the
 JavaScript gate skips when python3 or jinja2 is missing.
 """
 
+import argparse
 import json
 import pathlib
 import re
@@ -83,15 +86,7 @@ def _cases():
 
 def render(case, template="env", overrides=None):
     """Render one of TEMPLATES for `case` and return the text."""
-    if template not in TEMPLATES:
-        raise SystemExit(f"unknown template {template!r}; known templates: {', '.join(sorted(TEMPLATES))}")
-    if case not in _cases():
-        raise SystemExit(
-            f"unknown case {case!r}; known cases: {', '.join(sorted(_cases()))}"
-        )
     variables = _cases()[case]
-    if template == "gpu-compose" and "vllm_llm_model_id" not in variables:
-        variables["vllm_llm_model_id"] = "ibm-granite/granite-3.3-2b-instruct"
     variables.update(overrides or {})
     env = jinja2.Environment(undefined=jinja2.Undefined, keep_trailing_newline=True)
     env.filters.update(ANSIBLE_FILTERS)
@@ -107,29 +102,30 @@ def _parse_set(raw):
     return key, yaml.safe_load(value)
 
 
-def main(argv):
-    template = "env"
-    overrides = {}
-    if argv[:1] == ["--cases"]:
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Render an Ansible template for one of the deployment shapes."
+    )
+    parser.add_argument("case", nargs="?", choices=sorted(_cases()), help="the case to render")
+    parser.add_argument("--cases", action="store_true", help="list the case names and exit")
+    parser.add_argument("--template", choices=sorted(TEMPLATES), default="env")
+    parser.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a template variable; the value is YAML (booleans, ints, strings)",
+    )
+    args = parser.parse_args(argv)
+    if args.cases:
         print("\n".join(sorted(_cases())))
         return 0
-    while argv[:1] in (["--template"], ["--set"]):
-        if argv[0] == "--template":
-            if len(argv) < 2:
-                raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy|gpu-compose] [--set key=value] <case>")
-            template = argv[1]
-            argv = argv[2:]
-        else:
-            if len(argv) < 2:
-                raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy|gpu-compose] [--set key=value] <case>")
-            key, value = _parse_set(argv[1])
-            overrides[key] = value
-            argv = argv[2:]
-    if not argv:
-        raise SystemExit("usage: render_env_template.py [--template env|gpu-proxy|gpu-compose] [--set key=value] <case>")
-    sys.stdout.write(render(argv[0], template, overrides))
+    if not args.case:
+        parser.error("a case is required (or --cases)")
+    overrides = dict(_parse_set(raw) for raw in args.set)
+    sys.stdout.write(render(args.case, args.template, overrides))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main())

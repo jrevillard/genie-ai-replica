@@ -490,11 +490,14 @@ const relativeTo = (from, to) => {
   return [...up, ...toParts.slice(common)].join('/') || '.';
 };
 
-// Source-of-truth git decision for a batch of repo-relative paths: only
-// matches from a tracked .gitignore file count (a machine-local exclude or
-// global excludes file is not part of the repository contract). A negation
-// match (`!pattern`) means the path is NOT ignored. `-z` keeps paths
-// NUL-delimited (no C-quoting), records are
+// Source-of-truth git decision for a batch of repo-relative paths. A negation
+// match (`!pattern`) means the path is NOT ignored. git names ONE deciding
+// file per path: the last matching pattern wins, so a .gitignore that exists
+// only on this machine (untracked, or a global excludes file) can be named
+// for a path a tracked rule also ignores. The hit is kept with `tracked:
+// false` — the path IS ignored, it is just not this repository's rule that
+// said so, and only tracked files belong to the repository contract.
+// `-z` keeps paths NUL-delimited (no C-quoting), records are
 // source\0line\0pattern\0path\0.
 function gitIgnoredPaths(root, repoPaths, trackedGitignores = new Set()) {
   const unique = [...new Set(repoPaths)].sort();
@@ -517,9 +520,8 @@ function gitIgnoredPaths(root, repoPaths, trackedGitignores = new Set()) {
     const source = fields[i];
     const pattern = fields[i + 2];
     const filePath = fields[i + 3];
-    if (!trackedGitignores.has(source)) continue;
     if (pattern.startsWith('!')) continue;
-    ignored.set(filePath, { source, pattern });
+    ignored.set(filePath, { source, pattern, tracked: trackedGitignores.has(source) });
   }
   return ignored;
 }
@@ -601,7 +603,7 @@ function findParityGaps(root) {
     });
   const probes = gitignores.flatMap((entry) => entry.probes);
 
-  const trackedGitignores = new Set(trackedFiles.filter((file) => path.posix.basename(file) === '.gitignore'));
+  const trackedGitignores = new Set(gitignores.map((entry) => entry.file));
 
   const perJob = jobs.map((job) => {
     const context = cleanPath(job.context) === '.' ? '' : cleanPath(job.context);
@@ -619,6 +621,9 @@ function findParityGaps(root) {
 
   const allRepoPaths = perJob.flatMap((entry) => entry.candidates.map((c) => c.repoPath));
   const ignored = gitIgnoredPaths(root, allRepoPaths, trackedGitignores);
+  // Coverage asks only whether git ignored the probe. A rule the validator
+  // did read must not look unread because a machine-local file answered for
+  // it; whether that answer also judges the path is decided below.
   const coveredProbes = new Set();
   for (const { candidates } of perJob) {
     for (const candidate of candidates) {
@@ -659,7 +664,9 @@ function findParityGaps(root) {
 
     for (const candidate of candidates) {
       const matched = ignored.get(candidate.repoPath);
-      if (!matched) continue;
+      // Ignored by a file the repository does not carry: nothing here to
+      // hold the .dockerignore to, and a clean checkout never sees that file.
+      if (!matched || !matched.tracked) continue;
       candidatesChecked += 1;
       if (!dockerignoreMatches(rules, candidate.dockerPath)) {
         gaps.push({

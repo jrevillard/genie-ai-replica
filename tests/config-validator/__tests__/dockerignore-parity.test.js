@@ -324,6 +324,27 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
     );
     expect(report.gaps.map((gap) => gap.gitignore)).toEqual(['.gitignore']);
   });
+
+  test('an untracked .gitignore does not make a tracked rule look unprobed', () => {
+    // `ctx/.gitignore` is the deepest file for every path under `ctx/`, so
+    // git names it for all three placements of the root rule's probe. The
+    // rule was read and its probe IS ignored, so the check is not vacuous;
+    // the paths are still not judged against a file the repository does not
+    // carry (a clean checkout never has it).
+    const nestedCi = ci.replace('CONTEXT: "."', 'CONTEXT: "ctx/"');
+    const report = run(
+      {
+        '.gitignore': 'secret.txt\n',
+        'ctx/.dockerignore': 'other\n',
+        '.gitlab-ci.yml': nestedCi
+      },
+      { 'ctx/.gitignore': 'secret.txt\n' }
+    );
+    expect(report.probes.length).toBeGreaterThan(0);
+    expect(report.uncoveredProbes).toEqual([]);
+    expect(report.gaps).toEqual([]);
+    expect(report.candidatesChecked).toBe(0);
+  });
 });
 
 describe('the repository build contexts match the ignore rules', () => {
@@ -377,7 +398,7 @@ describe('the repository build contexts match the ignore rules', () => {
     // git reads them, so an unrelated .gitignore edit keeps this green,
     // while a file or rule the validator stops reading is named here.
     const probed = new Set(report.probes.map((probe) => `${probe.base}\0${probe.pattern}`));
-    const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' })
+    const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
       .split('\0')
       .filter((file) => path.posix.basename(file) === '.gitignore');
     let positiveRules = 0;

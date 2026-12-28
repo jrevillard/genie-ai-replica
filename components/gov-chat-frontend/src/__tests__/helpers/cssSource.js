@@ -699,6 +699,7 @@ function scanElements(template, matches) {
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const tagEnd = (at) => {
     let quote = null;
+    let afterEquals = false;
     for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
@@ -708,10 +709,19 @@ function scanElements(template, matches) {
         // The escape of a BOUND value's expression belongs to the
         // expression, not to the markup.
         if (c === quote) quote = null;
+      } else if (c === '=') {
+        afterEquals = true;
       } else if (c === '"' || c === "'") {
+        // A VALUE opens only right after an `=` — elsewhere a quote is an
+        // attribute-name character (HTML5) and opens nothing. Opening one
+        // there would swallow the '>' that ends the tag.
+        if (!afterEquals) continue;
         quote = c;
+        afterEquals = false;
       } else if (c === '>') {
         return j + 1;
+      } else if (!/\s/.test(c)) {
+        afterEquals = false;
       }
     }
     return src.length;
@@ -812,12 +822,12 @@ function elementsOf(template, tagName) {
 }
 
 /** The open tag's attributes, read quote-aware — the value boundary paired
- *  with scanElements' tag boundary, so one escape convention answers both
- *  (a backslash inside a quoted value escapes the next character, the
- *  `tagEnd` rule). A `title="see label=foo"` value is one value, and a
- *  valueless attribute (`<DsPill variant>`, which Prettier keeps and Vue
- *  passes as "") is seen. Values lose their quotes; `hasValue` is false when
- *  the attribute carries none. */
+ *  with scanElements' tag boundary, so one rule answers both: a quoted
+ *  value ends at its quote (HTML has no escape character), and a value
+ *  opens only right after an `=`. A `title="see label=foo"` value is one
+ *  value, and a valueless attribute (`<DsPill variant>`, which Prettier
+ *  keeps and Vue passes as "") is seen. Values lose their quotes;
+ *  `hasValue` is false when the attribute carries none. */
 function attributesOf(tag) {
   const attrs = [];
   const head = /^<[^\s/>]+/.exec(tag);

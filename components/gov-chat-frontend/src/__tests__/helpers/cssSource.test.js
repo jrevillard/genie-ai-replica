@@ -17,6 +17,7 @@ const {
   declares,
   elementsOf,
   elementsWithClass,
+  attributesOf,
   stripVoidCloses
 } = require('./cssSource');
 
@@ -343,6 +344,8 @@ describe('rule / allRules', () => {
     // and a target that names a PSEUDO-ELEMENT names no element either —
     // the rule side skips a pseudo-element rule the same way
     expect(selectorTargets('.ds-pill', '.ds-pill::before')).toBe(false);
+    // but a `::` inside an attribute value is a value, not a pseudo-element
+    expect(selectorTargets('[data-x=a::b]', '[data-x=a::b]')).toBe(true);
   });
 
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
@@ -675,6 +678,23 @@ describe('elementsWithClass', () => {
     // swallow the rest of the template (Vue's tokenizer reads it so)
     const template = '<div :title="a\\">text</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('a quote away from an `=` opens no value', () => {
+    // HTML5: a value opens only right after an `=` — elsewhere a quote is
+    // an attribute-name character. Opening one there would swallow the '>'
+    // that ends the tag.
+    const template = '<div :title="a\\"">x</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('a bound value is read up to its quote, and the next attribute with it', () => {
+    // the escape removal is load-bearing here: the bound value ends at its
+    // quote, so the sibling attribute is still read
+    expect(attributesOf('<div :title="a\\" variant="secondary">')).toEqual([
+      { name: ':title', value: 'a\\', hasValue: true },
+      { name: 'variant', value: 'secondary', hasValue: true }
+    ]);
   });
 
   test('a bound class is not a static one', () => {

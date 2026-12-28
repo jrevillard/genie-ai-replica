@@ -22,7 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { styleBlocks, withoutScriptsAndComments, stripComments } = require('./helpers/cssSource');
+const { styleBlocks, withoutScriptsAndComments, stripComments, namePattern } = require('./helpers/cssSource');
 const { sourceFiles } = require('./helpers/sourceFiles');
 
 const SRC = path.resolve(__dirname, '..');
@@ -111,9 +111,12 @@ function scanComponent(rel, src) {
   // count as a bypass.
   const markup = withoutScriptsAndComments(src);
   if (!rel.startsWith(DS_DIR + path.sep)) {
-    // `(?![\w-])`, not `\b`: `\b` fires before a hyphen, so a hyphenated
-    // sibling tag (`<button-group>`) would count as a native button (#3243).
-    found.push(...Array.from(markup.matchAll(/<button(?![\w-])/g), () => `${rel} :: native-button`));
+    // `namePattern` is the shared anchor idiom: `(?![\w-])`, not `\b`, which
+    // fires before a hyphen and would count a hyphenated sibling tag
+    // (`<button-group>`) as a native button (#3243).
+    found.push(
+      ...Array.from(markup.matchAll(new RegExp(`<${namePattern('button')}`, 'g')), () => `${rel} :: native-button`)
+    );
   }
   for (const block of styleBlocks(markup, { stripped: true })) {
     const css = stripComments(block);

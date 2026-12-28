@@ -413,6 +413,13 @@ function namePattern(name) {
   return `${escapeRe(name)}(?![\\w-])`;
 }
 
+/** One tag-name grammar shared by the scanner's open-tag parse and
+ *  elementsOf's validation: a letter first, then word chars, `.`, `:` and
+ *  `-` (custom elements, namespaced tags). */
+const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
+const OPEN_TAG_NAME = new RegExp(`^<(${TAG_NAME_SRC})`);
+const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
+
 /**
  * True when any selector in `selectorList` targets the element `target`
  * (one simple selector such as `.ds-pill`) as its subject. Prefixes
@@ -427,8 +434,7 @@ function namePattern(name) {
  * every call, so a global one keeps no state from one call to the next.
  */
 function selectorTargets(selectorList, target) {
-  const wholeName = (text) => new RegExp(namePattern(text));
-  const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : wholeName(target);
+  const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : new RegExp(namePattern(target));
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -607,25 +613,24 @@ function scanElements(template, matches) {
     }
     const j = tagEnd(lt);
     const tag = raw.slice(lt, j);
+    const open = OPEN_TAG_NAME.exec(tag);
+    if (!open) {
+      // A close-shaped tag is not an element (e.g. `</foo class="a">`): skip
+      // it before the predicate runs, so predicates only ever see open tags.
+      i = j;
+      continue;
+    }
     if (!matches(src.slice(lt, j))) {
       i = j;
       continue;
     }
     let end = j;
-    const open = /^<([A-Za-z][\w.:-]*)/.exec(tag);
-    if (!open) {
-      // A close-shaped tag matched by the predicate is not an element
-      // (e.g. `</foo class="a">` through elementsWithClass): skip it.
-      i = j;
-      continue;
-    }
     const name = open[1];
     // Vue SFC templates are case-sensitive — `<DIV>` is a component, not a
     // native tag — so the void check compares the exact lowercase name: a
     // component named like a void element (`<Link>`) has a close tag. A
     // void element's span is the open tag alone.
-    const voidElement = VOID_ELEMENTS.has(name);
-    if (!voidElement && !tag.trimEnd().endsWith('/>')) {
+    if (!VOID_ELEMENTS.has(name) && !tag.trimEnd().endsWith('/>')) {
       const openRe = new RegExp(`^<${namePattern(name)}`);
       const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
       let depth = 1;
@@ -669,7 +674,7 @@ function scanElements(template, matches) {
  *  not a tag-name shape) now throws; a well-formed name the template lacks
  *  is not an error: absence checks are a legitimate consumer. */
 function elementsOf(template, tagName) {
-  if (typeof tagName !== 'string' || !/^[A-Za-z][\w.:-]*$/.test(tagName)) {
+  if (typeof tagName !== 'string' || !TAG_NAME.test(tagName)) {
     throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
   }
   const openRe = new RegExp(`^<${namePattern(tagName)}`);
@@ -749,5 +754,6 @@ module.exports = {
   elementsOf,
   elementsWithClass,
   scanElements,
-  attributesOf
+  attributesOf,
+  namePattern
 };

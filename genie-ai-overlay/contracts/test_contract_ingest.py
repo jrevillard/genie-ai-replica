@@ -161,7 +161,10 @@ def test_html_selector_stack_extracts_text():
     soup = bs4.BeautifulSoup(html, "html.parser")
 
     selected = soup.select("div.wrap p")
-    assert selected, "the bs4/soupsieve selector stack returned no match"
+    assert selected, (
+        f"the bs4/soupsieve selector stack returned no match "
+        f"(bs4 {bs4.__version__}, soupsieve {soupsieve.__version__})"
+    )
     assert "Hello" in selected[0].get_text()
 
     text = soup.get_text(strip=True)

@@ -285,7 +285,7 @@ describe('rule / allRules', () => {
     // non-word character (`.`, `:`…), so `selectorTargets('.ds-pill', '')`
     // answered TRUE and a gate driven by a missing constant went green over
     // a component it never checked.
-    for (const bad of ['', '   ', '.ds pill', '.a,.b', '.a>.b', ',.a', '.a,', '.a\r.b', undefined, null]) {
+    for (const bad of ['', '   ', '.ds pill', '.a,.b', '.a>.b', ',.a', '.a,', '.a\r.b', '.a\f.b', undefined, null]) {
       expect(() => selectorTargets('.ds-pill', bad)).toThrow();
     }
     // a well-formed target the stylesheet lacks is not an error
@@ -295,6 +295,8 @@ describe('rule / allRules', () => {
     expect(() => selectorTargets('.ds-pill', '[title="a b"]')).not.toThrow();
     expect(() => selectorTargets('.ds-pill', ':not(.a .b)')).not.toThrow();
     expect(() => selectorTargets('.ds-pill', 'div.ds-pill')).not.toThrow();
+    // a comma inside a quoted value is a value, not a selector list
+    expect(() => selectorTargets('.ds-pill', '[title="a,b"]')).not.toThrow();
   });
 
   test('a string target must be the START of the subject compound (#3252)', () => {

@@ -285,8 +285,22 @@ describe('rule / allRules', () => {
     // non-word character (`.`, `:`…), so `selectorTargets('.ds-pill', '')`
     // answered TRUE and a gate driven by a missing constant went green over
     // a component it never checked.
-    for (const bad of ['', '   ', '.ds pill', '.a,.b', '.a>.b', ',.a', '.a,', '.a\r.b', '.a\f.b', undefined, null]) {
-      expect(() => selectorTargets('.ds-pill', bad)).toThrow();
+    for (const bad of [
+      '',
+      '   ',
+      '.ds pill',
+      '.a,.b',
+      '.a>.b',
+      ',.a',
+      '.a,',
+      '.a\r.b',
+      '.a\f.b',
+      '.a\t.b',
+      '.a\n.b',
+      undefined,
+      null
+    ]) {
+      expect(() => selectorTargets('.ds-pill', bad)).toThrow(TypeError);
     }
     // a well-formed target the stylesheet lacks is not an error
     expect(selectorTargets('.ds-pill', '.ds-gone')).toBe(false);
@@ -295,8 +309,17 @@ describe('rule / allRules', () => {
     expect(() => selectorTargets('.ds-pill', '[title="a b"]')).not.toThrow();
     expect(() => selectorTargets('.ds-pill', ':not(.a .b)')).not.toThrow();
     expect(() => selectorTargets('.ds-pill', 'div.ds-pill')).not.toThrow();
-    // a comma inside a quoted value is a value, not a selector list
+    // a comma inside a quoted value is a value, not a selector list —
+    // in either quote style, and with an escaped quote inside
     expect(() => selectorTargets('.ds-pill', '[title="a,b"]')).not.toThrow();
+    expect(() => selectorTargets('.ds-pill', "[title='a,b']")).not.toThrow();
+    expect(() => selectorTargets('.ds-pill', '[title="a\\",b"]')).not.toThrow();
+    // a comma inside a functional pseudo-class is its argument, not a list
+    expect(() => selectorTargets('.ds-pill', ':not(.a,.b)')).not.toThrow();
+    // an empty list member names nothing: it must not answer for a target
+    expect(selectorTargets('.a,,.b', '.ds-pill')).toBe(false);
+    // the target's own whitespace is not part of it
+    expect(() => selectorTargets('.ds-pill', ' .ds-pill ')).not.toThrow();
   });
 
   test('a string target must be the START of the subject compound (#3252)', () => {
@@ -418,7 +441,7 @@ describe('elementsOf', () => {
     // consuming gate would pass over a component it never checked.
     const template = '<DsPill class="real">new</DsPill>';
     for (const bad of ['', '   ', 'Ds Pill', '<DsPill', 'pill(', undefined, null]) {
-      expect(() => elementsOf(template, bad)).toThrow();
+      expect(() => elementsOf(template, bad)).toThrow(TypeError);
     }
   });
 
@@ -577,7 +600,7 @@ describe('elementsWithClass', () => {
     // silently — the gate went green over a component it never checked.
     const template = '<div class="okf-x__row">x</div>';
     for (const bad of ['', '   ', 'okf x', undefined, null]) {
-      expect(() => elementsWithClass(template, bad)).toThrow();
+      expect(() => elementsWithClass(template, bad)).toThrow(TypeError);
     }
     // a SELECTOR is not a class name: the class name is the selector
     // without its dot, and the two must not be confused

@@ -433,13 +433,12 @@ describe('scanElements — unclosed elements (#3242)', () => {
 
   test('a void element spans its open tag only — it has no close tag to find', () => {
     // The unclosed fallback must not apply to tags that are legitimately
-    // unclosed: an `<input>` or `<br>` would otherwise swallow the rest of
+    // unclosed: an `<input>` or `<img>` would otherwise swallow the rest of
     // the template.
     const template = '<input class="x">tail<p>after</p>';
     const rows = elementsOf(template, 'input');
     expect(rows).toHaveLength(1);
     expect(rows[0].html).toBe('<input class="x">');
-    expect(elementsOf('<BR class="x">tail', 'BR')[0].html).toBe('<BR class="x">');
   });
 
   test('a void element with a static class spans its open tag only', () => {
@@ -460,44 +459,32 @@ describe('scanElements — unclosed elements (#3242)', () => {
 
   test('a PascalCase component named like a void element keeps its full markup', () => {
     // `<Link>` / `<Source>` are Vue components with close tags, not HTML
-    // void elements — only the all-lowercase / all-uppercase HTML spelling
-    // is void.
+    // void elements — only the lowercase void spelling is void.
     const template = '<Link class="x">text</Link><p>after</p>';
     const rows = elementsOf(template, 'Link');
     expect(rows).toHaveLength(1);
     expect(rows[0].html).toBe('<Link class="x">text</Link>');
   });
 
-  test('a lowercase native close written in uppercase still closes the element', () => {
-    const template = '<div class="a">x</DIV><p>after</p>';
-    const rows = elementsOf(template, 'div');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].html).toBe('<div class="a">x</DIV>');
+  test('a close-shaped tag carrying a static class is skipped, not returned as an element', () => {
+    expect(elementsWithClass('</foo class="a">', 'a')).toEqual([]);
   });
 
-  test('a close-shaped tag carrying a static class is returned as-is, not a crash', () => {
-    expect(elementsWithClass('</foo class="a">', 'a')).toEqual([{ tag: '</foo class="a">', html: '</foo class="a">' }]);
-  });
-
-  test('mixed-case nesting of an HTML-spelled name keeps the depth balanced', () => {
-    // The case fold must apply to the nested OPEN and CLOSE together: a
-    // folded close against a case-sensitive open cut the outer element short.
+  test('a mixed-case nested component stays out of the native tag depth', () => {
+    // Vue resolves an all-uppercase tag as a component, not a native tag:
+    // `<DIV>` is a component named DIV, so the outer `<div>` closes on its
+    // own `</div>`.
     const template = '<div>A<DIV>x</DIV>B</div>';
-    const rows = elementsOf(template, 'div');
-    expect(rows.map((r) => r.html)).toEqual([template, '<DIV>x</DIV>']);
+    expect(elementsOf(template, 'div').map((r) => r.html)).toEqual([template]);
   });
 
-  test('an uppercase HTML-spelled open closes on a lowercase close', () => {
-    const template = '<DIV>x</div><p>after</p>';
-    const rows = elementsOf(template, 'DIV');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].html).toBe('<DIV>x</div>');
-  });
-
-  test('elementsOf finds an HTML-spelled name written in another case', () => {
-    const rows = elementsOf('<DIV class="x">text</DIV>', 'div');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].html).toBe('<DIV class="x">text</DIV>');
+  test('tag matching is case-sensitive, as Vue SFC templates are', () => {
+    // `<DIV>` is a component named DIV and `<Link>` is not `<link>`;
+    // matching them case-insensitively would attribute component markup
+    // (or a void-truncated component like `<LINK>`) to a native tag.
+    expect(elementsOf('<DIV class="x">text</DIV>', 'div')).toEqual([]);
+    expect(elementsOf('<Link>x</Link>', 'link')).toEqual([]);
+    expect(elementsOf('<LINK>label</LINK>', 'link')).toEqual([]);
   });
 });
 

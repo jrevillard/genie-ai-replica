@@ -413,135 +413,6 @@ function namePattern(name) {
   return `${escapeRe(name)}(?![\\w-])`;
 }
 
-/** Native HTML element names: their tag spelling is case-insensitive. A
- *  kebab-case component name (`ds-pill`) reads like one but is a Vue
- *  component spelling — Vue resolves component spellings exactly, and the
- *  consumer gates scan each spelling separately (#3221). */
-const HTML_TAGS = new Set([
-  'a',
-  'abbr',
-  'address',
-  'area',
-  'article',
-  'aside',
-  'audio',
-  'b',
-  'base',
-  'bdi',
-  'bdo',
-  'blockquote',
-  'body',
-  'br',
-  'button',
-  'canvas',
-  'caption',
-  'cite',
-  'code',
-  'col',
-  'colgroup',
-  'data',
-  'datalist',
-  'dd',
-  'del',
-  'details',
-  'dfn',
-  'dialog',
-  'div',
-  'dl',
-  'dt',
-  'em',
-  'embed',
-  'fieldset',
-  'figcaption',
-  'figure',
-  'footer',
-  'form',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'head',
-  'header',
-  'hgroup',
-  'hr',
-  'html',
-  'i',
-  'iframe',
-  'img',
-  'input',
-  'ins',
-  'kbd',
-  'label',
-  'legend',
-  'li',
-  'link',
-  'main',
-  'map',
-  'mark',
-  'menu',
-  'meta',
-  'meter',
-  'nav',
-  'noscript',
-  'object',
-  'ol',
-  'optgroup',
-  'option',
-  'output',
-  'p',
-  'param',
-  'picture',
-  'pre',
-  'progress',
-  'q',
-  'rp',
-  'rt',
-  'ruby',
-  's',
-  'samp',
-  'script',
-  'search',
-  'section',
-  'select',
-  'slot',
-  'small',
-  'source',
-  'span',
-  'strong',
-  'style',
-  'sub',
-  'summary',
-  'sup',
-  'table',
-  'tbody',
-  'td',
-  'template',
-  'textarea',
-  'tfoot',
-  'th',
-  'thead',
-  'time',
-  'title',
-  'tr',
-  'track',
-  'u',
-  'ul',
-  'var',
-  'video',
-  'wbr'
-]);
-
-/** True when a name folds case as HTML does: a native HTML element name
- *  spelled all-lowercase or all-uppercase (no mixed case). Those match
- *  case-insensitively — open, nested open and close together. Everything
- *  else — PascalCase components, kebab-case components, mixed-case HTML
- *  (`Link`) — matches case-sensitively. */
-function htmlCaseFolded(name) {
-  return (name === name.toLowerCase() || name === name.toUpperCase()) && HTML_TAGS.has(name.toLowerCase());
-}
-
 /**
  * True when any selector in `selectorList` targets the element `target`
  * (one simple selector such as `.ds-pill`) as its subject. Prefixes
@@ -742,18 +613,21 @@ function scanElements(template, matches) {
     }
     let end = j;
     const open = /^<([A-Za-z][\w.:-]*)/.exec(tag);
-    const name = open ? open[1] : null;
-    // A void element's span is the open tag alone. Case folds only for the
-    // all-lowercase / all-uppercase HTML spelling: a PascalCase Vue
-    // component named like a void element (`<Link>`, `<Source>`) has a
-    // close tag and must run the close scan.
-    const voidElement = name !== null && htmlCaseFolded(name) && VOID_ELEMENTS.has(name.toLowerCase());
-    if (name !== null && !voidElement && !tag.trimEnd().endsWith('/>')) {
-      // HTML-spelled names fold case for open, nested open and close
-      // together: `</DIV>` closes `<div>`, and a nested `<DIV>` counts.
-      const flags = htmlCaseFolded(name) ? 'i' : '';
-      const openRe = new RegExp(`^<${namePattern(name)}`, flags);
-      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`, flags);
+    if (!open) {
+      // A close-shaped tag matched by the predicate is not an element
+      // (e.g. `</foo class="a">` through elementsWithClass): skip it.
+      i = j;
+      continue;
+    }
+    const name = open[1];
+    // Vue SFC templates are case-sensitive — `<DIV>` is a component, not a
+    // native tag — so the void check compares the exact lowercase name: a
+    // component named like a void element (`<Link>`) has a close tag. A
+    // void element's span is the open tag alone.
+    const voidElement = VOID_ELEMENTS.has(name);
+    if (!voidElement && !tag.trimEnd().endsWith('/>')) {
+      const openRe = new RegExp(`^<${namePattern(name)}`);
+      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -798,7 +672,7 @@ function elementsOf(template, tagName) {
   if (typeof tagName !== 'string' || !/^[A-Za-z][\w.:-]*$/.test(tagName)) {
     throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
   }
-  const openRe = new RegExp(`^<${namePattern(tagName)}`, htmlCaseFolded(tagName) ? 'i' : '');
+  const openRe = new RegExp(`^<${namePattern(tagName)}`);
   return scanElements(template, (open) => openRe.test(open));
 }
 

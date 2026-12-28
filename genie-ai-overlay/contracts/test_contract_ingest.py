@@ -143,8 +143,19 @@ def test_html_selector_stack_extracts_text():
     pair, the slim image the CVE-fixed one) — the point is the PAIRING, not
     the version.
     """
-    bs4 = pytest.importorskip("bs4")
-    pytest.importorskip("soupsieve")
+    # NOT importorskip: a skip here would green the lane over the very
+    # condition the guard exists for (a lock that lost the pairing). The
+    # two contract lanes that run this test are the dataprep images, and
+    # both carry bs4 + soupsieve (the fat image the 2.9.2 pair, the slim
+    # the 4.1.6 one).
+    try:
+        import bs4
+        import soupsieve
+    except ImportError as exc:  # pragma: no cover - the guard's own branch
+        pytest.fail(
+            f"the dataprep lock must carry bs4 and soupsieve ({exc}) -- "
+            "the slim lock pins soupsieve 4.1.6 and the fat one 2.9.2"
+        )
 
     html = "<html><body><div class='wrap'><p>Hello <b>world</b></p></div></body></html>"
     soup = bs4.BeautifulSoup(html, "html.parser")

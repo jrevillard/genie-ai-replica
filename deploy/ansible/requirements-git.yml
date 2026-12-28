@@ -18,16 +18,21 @@
 # compared against what this file asks for. A SHA cannot move under us,
 # and galaxy's sha256 check on the artifact it downloads has no git
 # equivalent.
+#
+# Each SHA is the COMMIT its release tag points at, so the fallback
+# installs the same artifact galaxy serves for that release. A later
+# commit would carry the same version string with different content —
+# the version would match and the bytes would not.
 collections:
   - name: community.docker
     source: https://github.com/ansible-collections/community.docker.git
-    version: ade613b433b4511d918141ad926b88b5c623a207 # 5.4.2
+    version: c7f43ccd9d7bd1d16b5f9e4e55fa06e18a470b31 # 5.4.2
     type: git
   # community.general carries the `cartesian` lookup — see the note in
   # requirements.yml.
   - name: community.general
     source: https://github.com/ansible-collections/community.general.git
-    version: cc761228a823927e5e9e85a6d8b0683aa0269ddd # 14.1.0
+    version: 7e5f9f31ae23d0268fa57129c709d11bec5c248f # 14.1.0
     type: git
   # community.general 14.1.0 declares a runtime dependency on
   # community.library_inventory_filtering_v1 (>=1.0.0). Galaxy installed

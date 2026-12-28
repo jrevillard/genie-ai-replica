@@ -478,6 +478,27 @@ describe('scanElements — unclosed elements (#3242)', () => {
   test('a close-shaped tag carrying a static class is returned as-is, not a crash', () => {
     expect(elementsWithClass('</foo class="a">', 'a')).toEqual([{ tag: '</foo class="a">', html: '</foo class="a">' }]);
   });
+
+  test('mixed-case nesting of an HTML-spelled name keeps the depth balanced', () => {
+    // The case fold must apply to the nested OPEN and CLOSE together: a
+    // folded close against a case-sensitive open cut the outer element short.
+    const template = '<div>A<DIV>x</DIV>B</div>';
+    const rows = elementsOf(template, 'div');
+    expect(rows.map((r) => r.html)).toEqual([template, '<DIV>x</DIV>']);
+  });
+
+  test('an uppercase HTML-spelled open closes on a lowercase close', () => {
+    const template = '<DIV>x</div><p>after</p>';
+    const rows = elementsOf(template, 'DIV');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<DIV>x</div>');
+  });
+
+  test('elementsOf finds an HTML-spelled name written in another case', () => {
+    const rows = elementsOf('<DIV class="x">text</DIV>', 'div');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<DIV class="x">text</DIV>');
+  });
 });
 
 describe('elementsWithClass', () => {

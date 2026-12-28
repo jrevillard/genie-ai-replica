@@ -636,8 +636,9 @@ const VOID_ELEMENTS = new Set([
 
 /** The close tag of a void element, as it is written (lowercase): Vue
  *  ignores it — it closes nothing — so it never carries content (#3257).
- *  Built from the void set, so the two cannot drift. */
-const VOID_CLOSE_TAG = new RegExp(`</(?:${[...VOID_ELEMENTS].join('|')})\\s*>`, 'g');
+ *  Both spellings are covered (`</link>` and `</link/>`), so the invariant
+ *  has no hole. Built from the void set, so the two cannot drift. */
+const VOID_CLOSE_TAG = new RegExp(`</(?:${[...VOID_ELEMENTS].join('|')})\\s*/?\\s*>`, 'g');
 
 /** The tag name of a candidate tag text, open or close: `link` for `<link>`
  *  and for `</link>`. It reads the SHARED tag-name grammar, so the void skip

@@ -170,6 +170,8 @@ describe('consumerOffences', () => {
       // Vue ignores the close of a void tag: `<Link></link></Link>` gives
       // the component no child at all, so it renders empty.
       expect(scanAs('<Link></link></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
+      // the self-closing spelling is the same close
+      expect(scanAs('<Link></link/></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
     });
   });
 

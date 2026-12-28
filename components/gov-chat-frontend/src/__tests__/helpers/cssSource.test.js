@@ -688,6 +688,28 @@ describe('elementsWithClass', () => {
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 
+  test('a `=` that follows no attribute name opens no value', () => {
+    // HTML5: the `=` of `<div '</='>` belongs to the attribute name, so no
+    // value opens and the tag ends at its own '>' (Vue's compiler refuses
+    // this markup outright, but the reader must not swallow the template).
+    const template = '<div \'</=\'>x</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('whitespace may sit between the name and the `=` — the value still opens', () => {
+    // HTML5's after-attribute-name state: `a = "b"` is the attribute `a`
+    // with the value `b`, so the '>' inside the value does not end the tag.
+    const template = '<div a= "b>c">X</div>';
+    expect(elementsOf(template, 'div').map((e) => e.tag)).toEqual(['<div a= "b>c">']);
+  });
+
+  test('a quote inside an unquoted value opens no value', () => {
+    // HTML5: `a=b"c` is ONE unquoted value, so the quote is value text and
+    // opens nothing — the tag ends at its own '>'.
+    const template = '<div a=b"c>x</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
   test('a bound value is read up to its quote, and the next attribute with it', () => {
     // the escape removal is load-bearing here: the bound value ends at its
     // quote, so the sibling attribute is still read

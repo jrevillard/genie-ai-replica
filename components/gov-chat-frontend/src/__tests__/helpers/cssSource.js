@@ -710,7 +710,11 @@ function scanElements(template, matches) {
         // expression, not to the markup.
         if (c === quote) quote = null;
       } else if (c === '=') {
-        afterEquals = true;
+        // A `=` separates a value only after an attribute NAME (HTML5): the
+        // `=` of `<div '</='>` is part of the name, not a separator.
+        let k = j - 1;
+        while (k > at && /\s/.test(src[k])) k -= 1;
+        afterEquals = k > at && /[^\s=/>]/.test(src[k]);
       } else if (c === '"' || c === "'") {
         // A VALUE opens only right after an `=` — elsewhere a quote is an
         // attribute-name character (HTML5) and opens nothing. Opening one
@@ -821,13 +825,19 @@ function elementsOf(template, tagName) {
   return scanElements(template, (open) => openRe.test(open));
 }
 
-/** The open tag's attributes, read quote-aware — the value boundary paired
- *  with scanElements' tag boundary, so one rule answers both: a quoted
- *  value ends at its quote (HTML has no escape character), and a value
- *  opens only right after an `=`. A `title="see label=foo"` value is one
- *  value, and a valueless attribute (`<DsPill variant>`, which Prettier
- *  keeps and Vue passes as "") is seen. Values lose their quotes;
- *  `hasValue` is false when the attribute carries none. */
+/** The open tag's attributes, read quote-aware: a quoted value ends at its
+ *  quote (HTML has no escape character), and a value opens only right after
+ *  an `=`. A `title="see label=foo"` value is one value, and a valueless
+ *  attribute (`<DsPill variant>`, which Prettier keeps and Vue passes as "")
+ *  is seen. Values lose their quotes; `hasValue` is false when the
+ *  attribute carries none.
+ *
+ *  This reader's `=` rule is its own: the `=` must follow the attribute
+ *  name directly. scanElements applies HTML5's rule instead — the `=` may
+ *  sit after whitespace, as long as a name precedes it — because there the
+ *  value's end decides where the TAG ends. The two agree on `title="a"`
+ *  and differ on the padded `title = "a"`: here the value lands on an
+ *  empty attribute name (#3261). */
 function attributesOf(tag) {
   const attrs = [];
   const head = /^<[^\s/>]+/.exec(tag);

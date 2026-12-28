@@ -107,10 +107,12 @@ describe('consumerOffences', () => {
     test('a value ends at its quote — the escape belongs to the expression', () => {
       // HTML has no escape character, so a quoted value ends at its quote —
       // Vue's TOKENIZER reads it the same way. The escaped quote of a BOUND
-      // value's expression belongs to the expression: the tokenizer hands the
-      // expression to the JS parser, which rejects `:title='it\'s'` (an
-      // unparseable expression) while accepting the double-quoted spelling
-      // pinned here.
+      // value's expression belongs to the expression: the tokenizer accepts
+      // the double-quoted spelling (the escaped quote stays inside the
+      // expression) and rejects the single-quoted one outright (error 17),
+      // and `it\'s` is invalid JavaScript in either spelling — so neither
+      // markup compiles. The pin is about the READER: the value ends at its
+      // quote, so the attribute that follows is read as an attribute.
       expect(scan('<DsPill :title="it\\\'s" variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
     });
 

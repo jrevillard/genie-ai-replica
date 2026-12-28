@@ -720,10 +720,10 @@ function scanElements(template, matches) {
         // the `=` of `<div '</='>` belongs to the name, not to a separator.
         //
         // KNOWN DIVERGENCE (malformed markup only): HTML5 tolerates a name
-        // that directly follows another attribute (a parse error, but the
-        // value still opens) and Vue's tokenizer opens one on two shapes
-        // this rule does not — `<div a/b="x>y">` (the name `b` follows a
-        // `/`, which Vue flags with error 22) and `<div a="x"b="y>z">` (the
+        // that directly follows another attribute, or a `/` (a parse error,
+        // but the value still opens) and Vue's tokenizer opens one on two
+        // shapes this rule does not — `<div a/b="x>y">` (the name `b` follows
+        // a `/`, which Vue flags with error 22) and `<div a="x"b="y>z">` (the
         // name `b` follows a quoted value, which Vue accepts). The reader
         // then ends the tag at the `>` INSIDE the value and LOSES every
         // attribute after it: a dropped `class` drops the element from a
@@ -922,7 +922,11 @@ function attributesOf(tag) {
  *  empty, and a typo'd one answered [] silently — the consuming gate went
  *  green over a component it never checked (#3252). A well-formed name the
  *  template lacks is not an error: absence checks are a legitimate
- *  consumer. */
+ *  consumer.
+ *
+ *  The class attribute NAME is matched case-sensitively: `<div CLASS="x">`
+ *  is missed, while the browser lowercases the name (jsdom's classList
+ *  holds it) — the attribute-name grammar is #3261's. */
 function elementsWithClass(template, className) {
   if (!isClassName(className)) {
     throw new TypeError(`elementsWithClass: className must be a class name, got ${JSON.stringify(className)}`);

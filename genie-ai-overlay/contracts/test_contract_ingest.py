@@ -141,7 +141,11 @@ def test_html_selector_stack_extracts_text():
 
     It runs in BOTH dataprep contract lanes (the fat image carries the older
     pair, the slim image the CVE-fixed one) — the point is the PAIRING, not
-    the version.
+    the version. The VERSION is guarded elsewhere: the lock itself (reviewed
+    with its `.in`), the lock-verification job (the committed lock must be in
+    sync with the `.in`), and the census (a dropped pin re-opens the advisory
+    in the next scan). This test guards what those three cannot see: that the
+    two libraries still select and extract together.
     """
     # NOT importorskip: a skip here would green the lane over the very
     # condition the guard exists for (a lock that lost the pairing). The

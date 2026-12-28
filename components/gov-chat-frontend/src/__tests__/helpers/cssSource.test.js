@@ -340,6 +340,9 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.ds-pill:hover', '.ds-pill')).toBe(true);
     // a target that is nothing but a pseudo-class names no element
     expect(selectorTargets('.ds-pill', ':hover')).toBe(false);
+    // and a target that names a PSEUDO-ELEMENT names no element either —
+    // the rule side skips a pseudo-element rule the same way
+    expect(selectorTargets('.ds-pill', '.ds-pill::before')).toBe(false);
   });
 
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
@@ -663,6 +666,14 @@ describe('elementsWithClass', () => {
     // and the tag itself ends at its own '>' — the rest of the template is
     // not swallowed
     const template = '<div title="a\\">text</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('a bound value ends at its quote too', () => {
+    // the escape of a bound value's expression belongs to the EXPRESSION,
+    // not to the markup: the value ends at its quote, so the tag does not
+    // swallow the rest of the template (Vue's tokenizer reads it so)
+    const template = '<div :title="a\\">text</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 

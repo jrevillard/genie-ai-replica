@@ -104,8 +104,13 @@ describe('consumerOffences', () => {
       expect(scan('<DsPill :title="\'<DsPill variant=\\\'secondary\\\' />\'" variant="info">x</DsPill>')).toEqual([]);
     });
 
-    test('an escaped quote inside a single-quoted value does not truncate the tag', () => {
-      expect(scan("<DsPill :title='it\\'s' variant=\"secondary\">x</DsPill>")).toEqual(['variant="secondary"']);
+    test('a value ends at its quote — the escape belongs to the expression', () => {
+      // HTML has no escape character, so a quoted value ends at its quote —
+      // Vue's tokenizer reads it the same way. The escaped quote of a BOUND
+      // value's expression belongs to the expression: `<DsPill :title='it\'s'
+      // variant="secondary">` is markup Vue REJECTS (the expression is not
+      // parseable), so the reader no longer pins a reading of it.
+      expect(scan('<DsPill :title="it\\\'s" variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
     });
 
     test('a multi-line tag is read whole', () => {

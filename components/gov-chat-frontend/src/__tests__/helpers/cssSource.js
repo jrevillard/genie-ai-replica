@@ -397,19 +397,6 @@ function selectorIdentity(selector) {
   return compound;
 }
 
-/** The attribute name whose value opens at `at` — the name before the `=`
- *  before the quote. `null` when the quote opens no value. */
-function attrNameBefore(text, at) {
-  let i = at - 1;
-  while (i >= 0 && /\s/.test(text[i])) i -= 1;
-  if (i < 0 || text[i] !== '=') return null;
-  i -= 1;
-  while (i >= 0 && /\s/.test(text[i])) i -= 1;
-  const end = i + 1;
-  while (i >= 0 && /[^\s=/>]/.test(text[i])) i -= 1;
-  return text.slice(i + 1, end);
-}
-
 /** A literal string with its regex metacharacters escaped, for interpolation
  *  into a RegExp source. */
 function escapeRe(text) {
@@ -527,19 +514,21 @@ function isClassName(name) {
  * targets the `.ds-pill` element, and a target `.ds-pill:hover` must answer
  * for it. A target that is nothing BUT a pseudo-class (`:hover`) keeps its
  * text — it names no element of its own, and the stripped subject would
- * match anything.
+ * match anything. A target that names a PSEUDO-ELEMENT (`.ds-pill::before`)
+ * names no element either, and no rule reaches it — the rule side skips a
+ * pseudo-element rule the same way.
  */
 function selectorTargets(selectorList, target) {
   if (!(target instanceof RegExp) && !isSimpleSelector(target)) {
     throw new TypeError(`selectorTargets: target must be a simple selector or a RegExp, got ${JSON.stringify(target)}`);
   }
-  const text = target instanceof RegExp ? null : target.trim();
-  const bare = text === null ? null : stripPseudoClasses(text);
-  const subject = bare || text;
-  const re =
-    target instanceof RegExp
-      ? new RegExp(target.source, target.flags)
-      : new RegExp(SELECTOR_INTRODUCERS.includes(subject[0]) ? namePattern(subject) : `^${namePattern(subject)}`);
+  const isRegExp = target instanceof RegExp;
+  const text = isRegExp ? null : target.trim();
+  if (!isRegExp && hasPseudoElement(text)) return false;
+  const subject = isRegExp ? null : stripPseudoClasses(text) || text;
+  const re = isRegExp
+    ? new RegExp(target.source, target.flags)
+    : new RegExp(SELECTOR_INTRODUCERS.includes(subject[0]) ? namePattern(subject) : `^${namePattern(subject)}`);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -710,22 +699,17 @@ function scanElements(template, matches) {
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const tagEnd = (at) => {
     let quote = null;
-    let bound = false;
     for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
-        // A backslash escapes the NEXT character only in a BOUND value
-        // (`:title`, `v-bind:title`): that value carries a JS expression,
-        // whose escaped quote is value text, not the close. A PLAIN value has
-        // no escape character in HTML — the quote always closes it, so
-        // `title="a\"` ends at its quote and the next attribute is read
-        // (Vue's tokenizer reads it the same way).
-        if (bound && c === '\\') j += 1;
-        else if (c === quote) quote = null;
+        // A quoted value ends at the next matching quote: HTML has NO
+        // escape character, so a backslash is value text (`title="a\"` is a
+        // normally closed attribute) — Vue's tokenizer reads it the same way.
+        // The escape of a BOUND value's expression belongs to the
+        // expression, not to the markup.
+        if (c === quote) quote = null;
       } else if (c === '"' || c === "'") {
         quote = c;
-        const name = attrNameBefore(src, j);
-        bound = name !== null && (name.startsWith(':') || name.startsWith('v-bind:'));
       } else if (c === '>') {
         return j + 1;
       }
@@ -856,14 +840,10 @@ function attributesOf(tag) {
         const quote = tag[i];
         i += 1;
         const vstart = i;
-        // A backslash escapes the NEXT character only in a BOUND value
-        // (`:title`, `v-bind:title`): that value carries a JS expression,
-        // whose escaped quote is value text, not the close. A PLAIN value has
-        // no escape character in HTML — the quote always closes it, so
-        // `title="a\"` ends at its quote (Vue's tokenizer reads it so).
-        const bound = name.startsWith(':') || name.startsWith('v-bind:');
+        // A quoted value ends at the next matching quote: HTML has NO
+        // escape character, so a backslash is value text (`title="a\"` is a
+        // normally closed attribute) — Vue's tokenizer reads it the same way.
         while (i < tag.length && tag[i] !== quote) {
-          if (bound && tag[i] === '\\') i += 1;
           i += 1;
         }
         value = tag.slice(vstart, i);

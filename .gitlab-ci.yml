@@ -1396,7 +1396,11 @@ gemnasium-python-dataprep-slim:
     GEMNASIUM_LOCK_DIR: "genie-ai-overlay/dataprep"
     GEMNASIUM_LOCK_FILE: "requirements-slim.txt"
     # Scanned IN PLACE: the census's records for this lock are keyed to
-    # this path, and a copy would mint a new record per advisory.
+    # this path, and a copy would mint a new record per advisory (GitLab
+    # keys a dependency-scanning record by file, package, version and
+    # advisory). The analyzer resolves the FILENAME to the first match in
+    # the tree -- the dataprep's directory sorts first, and every trace
+    # confirms it.
     PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
 gemnasium-python-retriever-slim:
   extends: .gemnasium-per-lock-base

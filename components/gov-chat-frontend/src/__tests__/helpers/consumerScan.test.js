@@ -146,6 +146,23 @@ describe('consumerOffences', () => {
       // live slot template, so it never counts as empty
       expect(scan('<DsPill variant="info"><template></template></DsPill>')).toEqual([]);
     });
+
+    test('a colon-namespaced element is read whole (#3256)', () => {
+      // The reader's own tag grammar stopped at `:`, so `<svg:rect>` was
+      // read as `svg` and its close tag never stripped: the element was
+      // reported as carrying content when it carries none.
+      const scanAs = (body, spellings) =>
+        consumerOffences(`<template><div>${body}</div></template>`, DsPill, spellings, { emptyContent: true }).flatMap(
+          ([, what]) => what
+        );
+      expect(scanAs('<svg:rect></svg:rect>', ['svg:rect'])).toEqual(['empty element (no slot content)']);
+    });
+
+    test('a differently-cased close tag still closes the element (#3257)', () => {
+      // Vue's parser matches a close tag against the open stack
+      // case-insensitively: `<DsPill>…</dspill>` is a closed component.
+      expect(scan('<DsPill variant="info"></dspill>')).toEqual(['empty element (no slot content)']);
+    });
   });
 
   test('every spelling Vue resolves to the component is scanned (#3221)', () => {

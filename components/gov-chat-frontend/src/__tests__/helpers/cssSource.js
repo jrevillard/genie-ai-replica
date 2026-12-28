@@ -413,12 +413,42 @@ function namePattern(name) {
   return `${escapeRe(name)}(?![\\w-])`;
 }
 
+/** A literal TAG name as a whole-tag regex source: escaped, then
+ *  `(?![\w.:-])` — the anchor also rejects `.` and `:`, so `ds-pill` never
+ *  matches the distinct tag `ds-pill.foo` (#3253).
+ *
+ *  `namePattern` keeps the looser `(?![\w-])` anchor, and the two are
+ *  deliberately different: the selector matcher asks "does this rule reach
+ *  the element", and a compound `.a.b` (two classes) does reach a `.a`
+ *  element; the element scanners ask "is this the whole tag name", and
+ *  `.a.b` is not the tag `a`. */
+function tagNamePattern(name) {
+  return `${escapeRe(name)}(?![\\w.:-])`;
+}
+
 /** One tag-name grammar shared by the scanner's open-tag parse and
  *  elementsOf's validation: a letter first, then word chars, `.`, `:` and
  *  `-` (custom elements, namespaced tags). */
 const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
 const OPEN_TAG_NAME = new RegExp(`^<(${TAG_NAME_SRC})`);
 const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
+
+/** The tag name of an open tag, read with the shared grammar — or null when
+ *  the text does not open a tag. The one reader for the grammar, so a
+ *  sibling scanner cannot drift from it (#3256). */
+function tagNameOf(openTag) {
+  const m = OPEN_TAG_NAME.exec(openTag);
+  return m ? m[1] : null;
+}
+
+/** A class name: a CSS class, so one token of the class attribute — no
+ *  whitespace (the attribute splits on it), no `.` (in CSS a dot separates
+ *  two classes, so `ds-pill.foo` names no class at all). */
+const CLASS_NAME = /^[^\s.]+$/;
+
+/** A simple selector: one compound, so no whitespace (a combinator would
+ *  make it a selector list the matcher cannot read as one subject). */
+const SIMPLE_SELECTOR = /^[^\s]+$/;
 
 /**
  * True when any selector in `selectorList` targets the element `target`
@@ -432,8 +462,17 @@ const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
  * is read as what its compiler keeps. `target` may also be a RegExp, for a
  * family of spellings such as a component's variant classes; it is rebuilt on
  * every call, so a global one keeps no state from one call to the next.
+ *
+ * A target that is not a simple selector throws: an empty one matched every
+ * compound that starts with a non-word character (`.`, `:`…), so a gate
+ * driven by a missing constant answered TRUE instead of failing loudly
+ * (#3252). A well-formed target the stylesheet lacks is not an error: it
+ * answers false.
  */
 function selectorTargets(selectorList, target) {
+  if (!(target instanceof RegExp) && (typeof target !== 'string' || !SIMPLE_SELECTOR.test(target))) {
+    throw new TypeError(`selectorTargets: target must be a simple selector or a RegExp, got ${JSON.stringify(target)}`);
+  }
   const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : new RegExp(namePattern(target));
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
@@ -631,8 +670,13 @@ function scanElements(template, matches) {
     // component named like a void element (`<Link>`) has a close tag. A
     // void element's span is the open tag alone.
     if (!VOID_ELEMENTS.has(name) && !tag.trimEnd().endsWith('/>')) {
-      const openRe = new RegExp(`^<${namePattern(name)}`);
-      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
+      // The nesting counter compares names case-INSENSITIVELY, like Vue's
+      // parser: it matches a close tag against the open stack without regard
+      // to case (`<div>x</DIV>` is a closed div, `<DsPill>x</dspill>` a
+      // closed component) (#3257). The TOP-LEVEL selection stays
+      // case-sensitive: `<DIV>` is a component named DIV, not a native tag.
+      const openRe = new RegExp(`^<${tagNamePattern(name)}`, 'i');
+      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`, 'i');
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -677,7 +721,7 @@ function elementsOf(template, tagName) {
   if (typeof tagName !== 'string' || !TAG_NAME.test(tagName)) {
     throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
   }
-  const openRe = new RegExp(`^<${namePattern(tagName)}`);
+  const openRe = new RegExp(`^<${tagNamePattern(tagName)}`);
   return scanElements(template, (open) => openRe.test(open));
 }
 
@@ -729,12 +773,26 @@ function attributesOf(tag) {
 }
 
 /** Every element whose static `class="…"` attribute lists `className`: its
- *  open tag and its full markup. */
+ *  open tag and its full markup.
+ *
+ *  The class attribute is read quote-aware (a single-quoted `class='…'` is a
+ *  class attribute too, #3255) and the name must be one WHOLE token of it:
+ *  `ds-pill.foo` is one token, not `ds-pill` (#3253). A bound class
+ *  (`:class`, `v-bind:class`) is not a static one and never matches.
+ *
+ *  A class name that is empty or malformed throws: an empty one matched
+ *  every element whose class attribute started with whitespace or was
+ *  empty, and a typo'd one answered [] silently — the consuming gate went
+ *  green over a component it never checked (#3252). A well-formed name the
+ *  template lacks is not an error: absence checks are a legitimate
+ *  consumer. */
 function elementsWithClass(template, className) {
-  const classRe = new RegExp(`(^|\\s)${namePattern(className)}`);
+  if (typeof className !== 'string' || !CLASS_NAME.test(className)) {
+    throw new TypeError(`elementsWithClass: className must be a class name, got ${JSON.stringify(className)}`);
+  }
   return scanElements(template, (open) => {
-    const attr = /\sclass="([^"]*)"/.exec(open);
-    return Boolean(attr && classRe.test(attr[1]));
+    const attr = attributesOf(open).find((a) => a.name === 'class');
+    return Boolean(attr && attr.hasValue && attr.value.split(/\s+/).includes(className));
   });
 }
 
@@ -755,5 +813,7 @@ module.exports = {
   elementsWithClass,
   scanElements,
   attributesOf,
-  namePattern
+  tagNameOf,
+  tagNamePattern,
+  escapeRe
 };

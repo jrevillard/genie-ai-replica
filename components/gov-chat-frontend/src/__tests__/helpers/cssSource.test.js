@@ -280,6 +280,18 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.card .ds-pill--info', globalVariants)).toBe(true);
   });
 
+  test('selectorTargets throws on a target that is not a simple selector (#3252)', () => {
+    // An empty target matched every compound that starts with a
+    // non-word character (`.`, `:`…), so `selectorTargets('.ds-pill', '')`
+    // answered TRUE and a gate driven by a missing constant went green over
+    // a component it never checked.
+    for (const bad of ['', '   ', '.ds pill', undefined, null]) {
+      expect(() => selectorTargets('.ds-pill', bad)).toThrow();
+    }
+    // a well-formed target the stylesheet lacks is not an error
+    expect(selectorTargets('.ds-pill', '.ds-gone')).toBe(false);
+  });
+
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
     const style2 = styleBlock('<style>.a:is(.x, .y) { color: red; } .b, .c:not(.d, .e) { color: blue; }</style>');
     expect(rule(style2, '.a')).toBe(' color: red; ');
@@ -400,6 +412,23 @@ describe('elementsOf', () => {
     const template = '<DsPill class="real">new</DsPill>';
     expect(elementsOf(template, 'DsGone')).toEqual([]);
   });
+
+  test('a dotted custom element is not the element it starts with (#3253)', () => {
+    // `<ds-pill.foo>` is a distinct tag name: the tag anchor rejected
+    // `.` only as part of the name, so `ds-pill` matched it.
+    expect(elementsOf('<ds-pill.foo>x</ds-pill.foo>', 'ds-pill')).toEqual([]);
+    expect(elementsOf('<ds-pill>x</ds-pill>', 'ds-pill')).toHaveLength(1);
+  });
+
+  test('an element closes on a differently-cased close tag (#3257)', () => {
+    // Vue's parser matches a close tag against the open stack
+    // case-insensitively: `<div>x</DIV>` is a closed native div and
+    // `<DsPill>x</dspill>` a closed component. The reader compared the two
+    // case-sensitively, so a valid template read as unclosed — and an
+    // unclosed element spans to the end of the template.
+    expect(elementsOf('<div>x</DIV>tail', 'div').map((e) => e.html)).toEqual(['<div>x</DIV>']);
+    expect(elementsOf('<DsPill>x</dspill>tail', 'DsPill').map((e) => e.html)).toEqual(['<DsPill>x</dspill>']);
+  });
 });
 
 describe('scanElements — unclosed elements (#3242)', () => {
@@ -515,6 +544,30 @@ describe('elementsWithClass', () => {
       ].join('\n')
     );
     expect(elementsWithClass(template, 'row')).toEqual([]);
+  });
+
+  test('throws on a class name that is empty or malformed (#3252)', () => {
+    // An empty class name matched every element whose class attribute
+    // started with whitespace or was empty, and a typo'd one answered []
+    // silently — the gate went green over a component it never checked.
+    const template = '<div class="okf-x__row">x</div>';
+    for (const bad of ['', '   ', 'okf x', 'okf-x__row.other', undefined, null]) {
+      expect(() => elementsWithClass(template, bad)).toThrow();
+    }
+    // a well-formed name the template lacks is not an error
+    expect(elementsWithClass(template, 'okf-x__other')).toEqual([]);
+  });
+
+  test('a class token that only starts with the name is not the name (#3253)', () => {
+    // `ds-pill.foo` is ONE class token, not `ds-pill`.
+    expect(elementsWithClass('<div class="ds-pill.foo">x</div>', 'ds-pill')).toEqual([]);
+    expect(elementsWithClass('<div class="ds-pill">x</div>', 'ds-pill')).toHaveLength(1);
+  });
+
+  test('a single-quoted class attribute is read (#3255)', () => {
+    // the matcher read `\sclass="…"` only: a valid single-quoted class
+    // attribute was ignored and the element went missing.
+    expect(elementsWithClass("<div class='okf-x__row'>x</div>", 'okf-x__row')).toHaveLength(1);
   });
 });
 

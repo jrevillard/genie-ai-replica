@@ -41,7 +41,7 @@ releases taken from git:
 ```bash
 cd deploy/ansible
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline -r requirements-git.yml
+  || ansible-galaxy collection install --offline --force -r requirements-git.yml
 ```
 
 The first command stays the normal one: when galaxy answers it succeeds
@@ -89,7 +89,7 @@ cd deploy/ansible
 
 # 1. Install Ansible collections (the fallback covers a galaxy outage)
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline -r requirements-git.yml
+  || ansible-galaxy collection install --offline --force -r requirements-git.yml
 
 # 2. Create inventory for your environment
 cp inventory/inventory.example inventory/my-env.ini

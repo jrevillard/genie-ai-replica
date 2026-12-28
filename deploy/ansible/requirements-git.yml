@@ -12,6 +12,13 @@
 # fallback therefore installs the SAME artifacts the canonical manifest
 # would, not a different set.
 #
+# Every collection the canonical manifest declares must be declared here
+# too, and each one needs a public git repository — the assertion in the
+# docs:validate job enforces the first, and the second is the reason the
+# fallback cannot carry a galaxy-only collection. If the next collection
+# has no public repo, the fallback cannot stand in for it and the
+# fallback has to be rethought, not patched.
+#
 # The refs are COMMIT SHAs, not tags: a git tag is a mutable pointer, and
 # `version:` on a git source is only a git ref — the installed
 # collection's version is read from the repo's own metadata and never

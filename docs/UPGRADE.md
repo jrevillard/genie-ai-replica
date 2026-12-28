@@ -24,7 +24,7 @@ armed:
 ```bash
 cd deploy/ansible
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline -r requirements-git.yml
+  || ansible-galaxy collection install --offline --force -r requirements-git.yml
 ```
 
 The fallback installs the SAME releases the canonical manifest resolves to

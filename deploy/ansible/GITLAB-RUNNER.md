@@ -46,13 +46,24 @@ access to github.com**:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline -r requirements-git.yml
+  || ansible-galaxy collection install --offline --force -r requirements-git.yml
 ```
 
 The first command stays the normal one — when galaxy answers it succeeds
 and the fallback is not used. `--offline` keeps the fallback off galaxy
 entirely, so a fallback manifest that forgot a dependency fails naming
-the requirement it could not satisfy.
+the requirement it could not satisfy; `--force` makes the fallback work
+over a collection that is already installed, which is the normal state of
+a control machine.
+
+The control machine needs **ansible-core 2.19+** — the floor the
+collections declare, and the version that knows `--offline`.
+
+One deliberate difference from CI: CI falls back only when the failure
+names the galaxy endpoint, so a canonical manifest broken for another
+reason fails the job loudly. The command above falls back on any failure
+of the first command — if the fallback was not needed and the first
+command failed, read the error rather than assuming the outage.
 
 ### Target host
 
@@ -80,7 +91,7 @@ cd deploy/ansible
 
 # 1. Install Ansible collections (the fallback covers a galaxy outage)
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline -r requirements-git.yml
+  || ansible-galaxy collection install --offline --force -r requirements-git.yml
 
 # 2. Create inventory (or use existing gitlab-runner.ini)
 # Edit inventory/gitlab-runner.ini with your host IP

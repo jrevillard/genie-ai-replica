@@ -443,24 +443,36 @@ function tagNameOf(openTag) {
   return m ? m[1] : null;
 }
 
-/** A simple selector is one compound, so it carries no whitespace at all (a
- *  combinator would make it a selector list the matcher cannot read as one
- *  subject). */
-const ONE_TOKEN = /^[^\s]+$/;
-
-/** A class name: one token of the class attribute, so no ASCII whitespace
- *  (the attribute splits on it — the HTML whitespace, not the Unicode one)
- *  and no leading dot (a leading dot is a SELECTOR: the class name is the
- *  selector without its dot). An interior dot is part of the token. */
-const CLASS_NAME = /^(?!\.)[^\t\n\f\r ]+$/;
-
-/** A target that names a CLASS, an ID, an ATTRIBUTE, a pseudo-class or the
- *  universal selector carries its own introducer, so it can be found
- *  anywhere in the subject compound (`.ds-pill[data-x]` contains `.ds-pill`
- *  and `[data-x]`). A bare name is a TYPE selector, and a compound carries
- *  it FIRST — so it must match the start of the compound (`pill` is not the
- *  tail of `.ds-pill`). */
+/** The characters that introduce a CSS selector: a class, an id, an
+ *  attribute, a pseudo-class, the universal selector. */
 const SELECTOR_INTRODUCERS = '.#[*:';
+
+/** True when `target` is one SIMPLE selector: one compound, so no combinator
+ *  (`.a .b`, `.a>.b`), no selector list (`.a,.b`), and not empty. The
+ *  compound's own text may hold a quoted space (`[title="a b"]`) or a
+ *  functional pseudo-class (`:not(.a .b)`) — those are still one selector.
+ *
+ *  A target that is not a simple selector is refused loudly: an empty one
+ *  matched every compound that starts with a non-word character (`.`, `:`…),
+ *  so a gate driven by a missing constant answered TRUE instead of failing
+ *  (#3252). A well-formed target the stylesheet lacks is not an error: it
+ *  answers false. */
+function isSimpleSelector(target) {
+  if (typeof target !== 'string') return false;
+  const text = target.trim();
+  return text !== '' && splitSelectors(text).length === 1 && subjectText(text) === text;
+}
+
+/** True when `name` is a class name: one token of the class attribute, so no
+ *  ASCII whitespace (the attribute splits on it — the HTML whitespace, not
+ *  the Unicode one), and no selector introducer in front (`.ds-pill` is a
+ *  SELECTOR; the class name is the selector without its dot). An interior
+ *  dot is part of the token. */
+function isClassName(name) {
+  if (typeof name !== 'string' || name === '') return false;
+  if (SELECTOR_INTRODUCERS.includes(name[0])) return false;
+  return !/[\t\n\f\r ]/.test(name);
+}
 
 /**
  * True when any selector in `selectorList` targets the element `target`
@@ -492,13 +504,14 @@ const SELECTOR_INTRODUCERS = '.#[*:';
  * its own pattern carries its boundaries.
  */
 function selectorTargets(selectorList, target) {
-  if (!(target instanceof RegExp) && (typeof target !== 'string' || !ONE_TOKEN.test(target))) {
+  if (!(target instanceof RegExp) && !isSimpleSelector(target)) {
     throw new TypeError(`selectorTargets: target must be a simple selector or a RegExp, got ${JSON.stringify(target)}`);
   }
+  const text = target instanceof RegExp ? null : target.trim();
   const re =
     target instanceof RegExp
       ? new RegExp(target.source, target.flags)
-      : new RegExp(SELECTOR_INTRODUCERS.includes(target[0]) ? namePattern(target) : `^${namePattern(target)}`);
+      : new RegExp(SELECTOR_INTRODUCERS.includes(text[0]) ? namePattern(text) : `^${namePattern(text)}`);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -641,6 +654,13 @@ const VOID_ELEMENTS = new Set([
  *  stays conservative there — it reads such a close as content, where Vue
  *  ignores it. Built from the void set, so the two cannot drift. */
 const VOID_CLOSE_TAG = new RegExp(`</(?:${[...VOID_ELEMENTS].join('|')})\\s*/?\\s*>`, 'g');
+
+/** `text` without the close tags of void elements: they close nothing, so
+ *  they are never content (#3257). The pattern is rebuilt on every call, so
+ *  the shared module holds no regex state. */
+function stripVoidCloses(text) {
+  return text.replace(new RegExp(VOID_CLOSE_TAG.source, 'g'), '');
+}
 
 /** The tag name of a candidate tag text, open or close: `link` for `<link>`
  *  and for `</link>`. It reads the SHARED tag-name grammar, so the void skip
@@ -831,6 +851,9 @@ function attributesOf(tag) {
  *  tokens are the HTML ones — the attribute splits on ASCII whitespace
  *  only, so a non-breaking space is part of the token.
  *
+ *  The value is read RAW: a character reference is not decoded, so
+ *  `class="a&#32;b"` is ONE token here and two in the browser (#3260).
+ *
  *  A class name that is empty or malformed throws: an empty one matched
  *  every element whose class attribute started with whitespace or was
  *  empty, and a typo'd one answered [] silently — the consuming gate went
@@ -838,7 +861,7 @@ function attributesOf(tag) {
  *  template lacks is not an error: absence checks are a legitimate
  *  consumer. */
 function elementsWithClass(template, className) {
-  if (typeof className !== 'string' || !CLASS_NAME.test(className)) {
+  if (!isClassName(className)) {
     throw new TypeError(`elementsWithClass: className must be a class name, got ${JSON.stringify(className)}`);
   }
   return scanElements(template, (open) => {
@@ -867,5 +890,5 @@ module.exports = {
   tagNameOf,
   tagNamePattern,
   escapeRe,
-  VOID_CLOSE_TAG
+  stripVoidCloses
 };

@@ -285,11 +285,16 @@ describe('rule / allRules', () => {
     // non-word character (`.`, `:`…), so `selectorTargets('.ds-pill', '')`
     // answered TRUE and a gate driven by a missing constant went green over
     // a component it never checked.
-    for (const bad of ['', '   ', '.ds pill', undefined, null]) {
+    for (const bad of ['', '   ', '.ds pill', '.a,.b', '.a>.b', undefined, null]) {
       expect(() => selectorTargets('.ds-pill', bad)).toThrow();
     }
     // a well-formed target the stylesheet lacks is not an error
     expect(selectorTargets('.ds-pill', '.ds-gone')).toBe(false);
+    // a simple selector may carry a quoted space or a functional
+    // pseudo-class — those are still ONE selector
+    expect(() => selectorTargets('.ds-pill', '[title="a b"]')).not.toThrow();
+    expect(() => selectorTargets('.ds-pill', ':not(.a .b)')).not.toThrow();
+    expect(() => selectorTargets('.ds-pill', 'div.ds-pill')).not.toThrow();
   });
 
   test('a string target must be the START of the subject compound (#3252)', () => {
@@ -574,7 +579,9 @@ describe('elementsWithClass', () => {
     }
     // a SELECTOR is not a class name: the class name is the selector
     // without its dot, and the two must not be confused
-    expect(() => elementsWithClass(template, '.okf-x__row')).toThrow();
+    for (const selector of ['.okf-x__row', '#okf-x__row', ':hover', '[data-x]', '*']) {
+      expect(() => elementsWithClass(template, selector)).toThrow();
+    }
     // a well-formed name the template lacks is not an error
     expect(elementsWithClass(template, 'okf-x__other')).toEqual([]);
   });

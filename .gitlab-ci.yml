@@ -5110,13 +5110,23 @@ docs:validate:
     # masked by the fallback. When galaxy answers, the canonical manifest
     # is used again: nothing is switched back by hand.
     #
-    # The criterion is the galaxy ENDPOINT, not one sentence: every
-    # message ansible-core raises about the server names it (the versions
+    # The criterion is the galaxy ENDPOINT, and it is matched by the
+    # MESSAGE SHAPES ansible-core raises for it — not by the hostname.
+    # The hostname is not a safe signal: ansible-core prints the download
+    # URL on its routine progress line ("Downloading <url> to ..."), so a
+    # bare hostname would also match a failure that happens AFTER the
+    # download — a corrupted artifact or a sha256 mismatch — and swallow
+    # it into a green job. Those are the opposite of an outage.
+    #
+    # The shapes below are the endpoint failures (ansible-core raises them
+    # from galaxy/api.py and galaxy/collection/): the api-versions
     # endpoint answering an error, the collection endpoints answering 429
-    # or 502, a response that is not JSON, a connection that never
-    # answered), and a partial outage is exactly the case this fallback
-    # exists for. A collection galaxy does not carry is a DIFFERENT
-    # message — it names no server — and fails the job.
+    # or 502, the metadata endpoints, a response that is not JSON, a
+    # connection that never answered, a server skipped after an unexpected
+    # error, and a transport failure while fetching the artifact. A
+    # collection galaxy does not carry is NOT one of them — a 404 there
+    # yields an empty version list, and the failure names no server — so
+    # a broken canonical manifest still fails the job.
     #
     # The fallback installs with --offline, so its resolver never asks
     # galaxy for anything. An incomplete fallback manifest then fails
@@ -5130,7 +5140,7 @@ docs:validate:
       if ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1; then
         cat /tmp/collection-install.log
         MANIFEST=deploy/ansible/requirements.yml
-      elif grep -qE "galaxy\.ansible\.com|attempting to call Galaxy|Skipping Galaxy server|Failed to parse Galaxy response" /tmp/collection-install.log; then
+      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*urlopen error" /tmp/collection-install.log; then
         cat /tmp/collection-install.log
         echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
         ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
@@ -5171,7 +5181,8 @@ docs:validate:
     #    REPORTED, not asserted: its version moves with galaxy, so its
     #    floor moves too, and asserting it would turn every unrelated
     #    merge request red the day galaxy's newest release outruns this
-    #    job's controller. The drift is printed loudly so it never
+    #    job's controller. The drift is reported as a GitLab annotation, so
+    #    it surfaces in the merge request's pipeline view and never
     #    reaches the deploy hosts unnoticed.
     - |
       python3 - <<'PY'
@@ -5190,13 +5201,11 @@ docs:validate:
       fallback = pathlib.Path("deploy/ansible/requirements-git.yml")
 
       def entries_of(manifest):
-          """A manifest's text and its entries: one reader, two forms."""
-          text = manifest.read_text()
-          entries = {
+          """A manifest's entries: one reader for the format."""
+          return {
               entry["name"]: entry
-              for entry in yaml.safe_load(text)["collections"]
+              for entry in yaml.safe_load(manifest.read_text())["collections"]
           }
-          return text, entries
 
       def pins_of(text):
           """The pin of a git entry is `version: <sha> # <tag>`.
@@ -5260,8 +5269,9 @@ docs:validate:
               f"the one galaxy serves for that release"
           )
 
-      canonical_text, canonical_entries = entries_of(canonical)
-      fallback_text, fallback_entries = entries_of(fallback)
+      canonical_entries = entries_of(canonical)
+      fallback_text = fallback.read_text()
+      fallback_entries = entries_of(fallback)
 
       undeclared = set(canonical_entries) - set(fallback_entries)
       assert not undeclared, (
@@ -5278,6 +5288,16 @@ docs:validate:
       # The fallback's pins are verified on every pipeline, not only when
       # the fallback was the manifest installed.
       fallback_pins = pins_of(fallback_text)
+      # Coverage is asserted, not inferred: a pin the regex cannot parse
+      # (a truncated sha, a tag instead of a sha, a missing release
+      # comment) would otherwise be skipped in silence, and the tag lives
+      # ONLY in that comment - so an unpinned entry is an unverified one.
+      unpinned = set(fallback_entries) - set(fallback_pins)
+      assert not unpinned, (
+          f"{fallback} entries {sorted(unpinned)} have no "
+          f"`version: <sha> # <tag>` pin - the release tag lives only in "
+          f"that comment, so an entry without one cannot be verified"
+      )
       for fqcn, (sha, tag) in sorted(fallback_pins.items()):
           release_commit(fqcn, fallback_entries[fqcn], sha, tag)
 
@@ -5285,7 +5305,7 @@ docs:validate:
           pathlib.Path("/tmp/collections-manifest").read_text().strip()
       )
       manifest_text = manifest.read_text()
-      entries = entries_of(manifest)[1]
+      entries = entries_of(manifest)
       declared = set(entries)
       pins = pins_of(manifest_text)
 
@@ -5306,6 +5326,9 @@ docs:validate:
           path = root / namespace / name
 
           if entries[fqcn].get("type") == "git":
+              assert fqcn in pins, (
+                  f"{fqcn} has no `version: <sha> # <tag>` pin in {manifest}"
+              )
               sha, tag = pins[fqcn]
               version = yaml.safe_load(
                   (path / "MANIFEST.json").read_text()
@@ -5336,9 +5359,12 @@ docs:validate:
                   f"ansible-core {ANSIBLE_VERSION}"
               )
           elif not supported.contains(Version(ANSIBLE_VERSION).base_version):
+              # A GitLab annotation, not a bare print: it surfaces in the
+              # merge request's pipeline view, where a line in a green
+              # log does not.
               print(
-                  f"WARNING: {fqcn} requires ansible{spec} but this job runs "
-                  f"ansible-core {ANSIBLE_VERSION} — the collection does not "
+                  f"::warning::{fqcn} requires ansible{spec} but this job runs "
+                  f"ansible-core {ANSIBLE_VERSION} - the collection does not "
                   f"support this controller. ansible-core only excludes such a "
                   f"collection at install time from 2.21; below that it is a "
                   f"load-time warning, and the deploy host may be older still."

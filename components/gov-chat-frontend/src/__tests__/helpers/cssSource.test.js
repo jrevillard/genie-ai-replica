@@ -572,8 +572,18 @@ describe('elementsWithClass', () => {
     for (const bad of ['', '   ', 'okf x', undefined, null]) {
       expect(() => elementsWithClass(template, bad)).toThrow();
     }
+    // a SELECTOR is not a class name: the class name is the selector
+    // without its dot, and the two must not be confused
+    expect(() => elementsWithClass(template, '.okf-x__row')).toThrow();
     // a well-formed name the template lacks is not an error
     expect(elementsWithClass(template, 'okf-x__other')).toEqual([]);
+  });
+
+  test('the class tokens are the HTML ones — ASCII whitespace splits them (#3252)', () => {
+    // the attribute splits on ASCII whitespace only, so a non-breaking
+    // space is part of the token
+    expect(elementsWithClass('<div class="a\u00a0b">x</div>', 'a\u00a0b')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a\u00a0b">x</div>', 'a')).toEqual([]);
   });
 
   test('a class token that only starts with the name is not the name (#3253)', () => {

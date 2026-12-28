@@ -29,7 +29,7 @@
  * component, its tag spellings, its canary file and its self-test cases.
  */
 
-const { templateOf, elementsOf, attributesOf, tagNameOf, escapeRe } = require('./cssSource');
+const { templateOf, elementsOf, attributesOf, tagNameOf, escapeRe, VOID_CLOSE_TAG } = require('./cssSource');
 
 /** The string literals a bound expression can return (#3221): the whole
  *  value, a ternary arm, a `||` / `??` / `&&` fallback. The expression is
@@ -122,14 +122,16 @@ function variantSpellings(attrs) {
  *  The close tag is read with cssSource's tag grammar (a colon-namespaced
  *  name is a name, #3256), escaped (a tag name may carry a `.`) and
  *  matched case-insensitively (Vue's parser matches a close tag against the
- *  open stack case-insensitively, #3257). */
+ *  open stack case-insensitively, #3257). The close of a VOID element is
+ *  dropped before that: Vue ignores it — it closes nothing — so it is never
+ *  content, and a component closed by it renders empty (#3257). */
 function isEmptyElement(openTag, html) {
   const name = tagNameOf(openTag);
   let body = html.slice(openTag.length);
   if (name !== null) {
     body = body.replace(new RegExp(`</${escapeRe(name)}\\s*>\\s*$`, 'i'), '');
   }
-  body = body.replace(/<!--[\s\S]*?-->/g, '');
+  body = body.replace(VOID_CLOSE_TAG, '').replace(/<!--[\s\S]*?-->/g, '');
   if (/<template[\s>]/.test(body)) return false;
   return !/\S/.test(body);
 }

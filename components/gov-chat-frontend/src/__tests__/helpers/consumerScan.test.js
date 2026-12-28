@@ -22,6 +22,12 @@ describe('consumerOffences', () => {
     consumerOffences(`<template><div>${body}</div></template>`, DsPill, PILL_SPELLINGS, { emptyContent: true }).flatMap(
       ([, what]) => what
     );
+  // The same scan over other tag spellings (a colon-namespaced name, a
+  // component named like a void element).
+  const scanAs = (body, spellings) =>
+    consumerOffences(`<template><div>${body}</div></template>`, DsPill, spellings, { emptyContent: true }).flatMap(
+      ([, what]) => what
+    );
 
   describe('variant readings', () => {
     test('a static undeclared variant is named as written, in either quote style', () => {
@@ -151,10 +157,6 @@ describe('consumerOffences', () => {
       // The reader's own tag grammar stopped at `:`, so `<svg:rect>` was
       // read as `svg` and its close tag never stripped: the element was
       // reported as carrying content when it carries none.
-      const scanAs = (body, spellings) =>
-        consumerOffences(`<template><div>${body}</div></template>`, DsPill, spellings, { emptyContent: true }).flatMap(
-          ([, what]) => what
-        );
       expect(scanAs('<svg:rect></svg:rect>', ['svg:rect'])).toEqual(['empty element (no slot content)']);
     });
 
@@ -162,6 +164,12 @@ describe('consumerOffences', () => {
       // Vue's parser matches a close tag against the open stack
       // case-insensitively: `<DsPill>…</dspill>` is a closed component.
       expect(scan('<DsPill variant="info"></dspill>')).toEqual(['empty element (no slot content)']);
+    });
+
+    test('the close of a void element is never content (#3257)', () => {
+      // Vue ignores the close of a void tag: `<Link></link></Link>` gives
+      // the component no child at all, so it renders empty.
+      expect(scanAs('<Link></link></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
     });
   });
 

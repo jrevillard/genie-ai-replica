@@ -443,11 +443,16 @@ function tagNameOf(openTag) {
   return m ? m[1] : null;
 }
 
-/** One markup token: a class name is one token of the class attribute, a
- *  simple selector is one compound — neither carries whitespace (the class
- *  attribute splits on it, and a combinator would make a selector a list
- *  the matcher cannot read as one subject). */
+/** A simple selector is one compound, so it carries no whitespace at all (a
+ *  combinator would make it a selector list the matcher cannot read as one
+ *  subject). */
 const ONE_TOKEN = /^[^\s]+$/;
+
+/** A class name: one token of the class attribute, so no ASCII whitespace
+ *  (the attribute splits on it — the HTML whitespace, not the Unicode one)
+ *  and no leading dot (a leading dot is a SELECTOR: the class name is the
+ *  selector without its dot). An interior dot is part of the token. */
+const CLASS_NAME = /^(?!\.)[^\t\n\f\r ]+$/;
 
 /** A target that names a CLASS, an ID, an ATTRIBUTE, a pseudo-class or the
  *  universal selector carries its own introducer, so it can be found
@@ -629,9 +634,15 @@ const VOID_ELEMENTS = new Set([
   'wbr'
 ]);
 
+/** The close tag of a void element, as it is written (lowercase): Vue
+ *  ignores it — it closes nothing — so it never carries content (#3257).
+ *  Built from the void set, so the two cannot drift. */
+const VOID_CLOSE_TAG = new RegExp(`</(?:${[...VOID_ELEMENTS].join('|')})\\s*>`, 'g');
+
 /** The tag name of a candidate tag text, open or close: `link` for `<link>`
- *  and for `</link>`. */
-const CANDIDATE_NAME = /^<\/?([A-Za-z][\w.:-]*)/;
+ *  and for `</link>`. It reads the SHARED tag-name grammar, so the void skip
+ *  below cannot drift from the scanner's own parse (#3256). */
+const CANDIDATE_NAME = new RegExp(`^</?(${TAG_NAME_SRC})`);
 
 /** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
  *  comments are dropped, a `<` that does not open a tag (an expression such
@@ -824,7 +835,7 @@ function attributesOf(tag) {
  *  template lacks is not an error: absence checks are a legitimate
  *  consumer. */
 function elementsWithClass(template, className) {
-  if (typeof className !== 'string' || !ONE_TOKEN.test(className)) {
+  if (typeof className !== 'string' || !CLASS_NAME.test(className)) {
     throw new TypeError(`elementsWithClass: className must be a class name, got ${JSON.stringify(className)}`);
   }
   return scanElements(template, (open) => {
@@ -852,5 +863,6 @@ module.exports = {
   attributesOf,
   tagNameOf,
   tagNamePattern,
-  escapeRe
+  escapeRe,
+  VOID_CLOSE_TAG
 };

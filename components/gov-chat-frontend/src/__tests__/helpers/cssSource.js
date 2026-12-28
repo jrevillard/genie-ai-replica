@@ -397,6 +397,22 @@ function selectorIdentity(selector) {
   return compound;
 }
 
+/** A literal string with its regex metacharacters escaped, for interpolation
+ *  into a RegExp source. */
+function escapeRe(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** A literal tag or class name as a whole-token regex source: escaped, then
+ *  `(?![\w-])` — NOT `\b`, which fires before a hyphen and lets a
+ *  hyphen-suffixed sibling (`ds-pill-group`, `<button-group>`) match (#3238).
+ *  One helper so the escape and anchor idiom cannot drift between the
+ *  selector matcher and the element scanners (#3244). Callers add their own
+ *  leading boundary (`^<`, `(^|\s)`). */
+function namePattern(name) {
+  return `${escapeRe(name)}(?![\\w-])`;
+}
+
 /**
  * True when any selector in `selectorList` targets the element `target`
  * (one simple selector such as `.ds-pill`) as its subject. Prefixes
@@ -411,7 +427,7 @@ function selectorIdentity(selector) {
  * every call, so a global one keeps no state from one call to the next.
  */
 function selectorTargets(selectorList, target) {
-  const wholeName = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])');
+  const wholeName = (text) => new RegExp(namePattern(text));
   const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : wholeName(target);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
@@ -537,7 +553,6 @@ function declares(body, prop, value) {
  *  returned as well, and a `<` inside an interpolation (`{{ a<b }}`) is an
  *  operator, not a tag. */
 function scanElements(template, matches) {
-  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const raw = template.replace(/<!--[\s\S]*?-->/g, '');
   // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked
   const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, '\u0000'));
@@ -578,10 +593,9 @@ function scanElements(template, matches) {
     }
     let end = j;
     if (!tag.trimEnd().endsWith('/>')) {
-      const name = escapeRe(/^<([A-Za-z][\w.-]*)/.exec(tag)[1]);
-      // `(?![\w-])`, not `\b` — the hyphen-boundary rationale is on elementsOf (#3238)
-      const openRe = new RegExp(`^<${name}(?![\\w-])`);
-      const closeRe = new RegExp(`^<\\/${name}\\s*>`);
+      const name = /^<([A-Za-z][\w.-]*)/.exec(tag)[1];
+      const openRe = new RegExp(`^<${namePattern(name)}`);
+      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -614,9 +628,7 @@ function scanElements(template, matches) {
 }
 
 /** Every `<tagName>` element in a template: its open tag and its full markup.
- *  The name is anchored with `(?![\w-])`, not `\b` — `\b` fires before a
- *  hyphen, so a hyphen-suffixed sibling tag (`ds-pill-group`) would match
- *  the `ds-pill` pattern (#3238). The same idiom serves
+ *  The name is anchored through `namePattern` (#3238); the same idiom serves
  *  `elementsWithClass`'s class matcher.
  *  A name that cannot anchor a tag at all (empty, or not a tag-name shape)
  *  throws: it would otherwise answer [] — or, when empty, match the close
@@ -627,7 +639,7 @@ function elementsOf(template, tagName) {
   if (typeof tagName !== 'string' || !/^[A-Za-z][\w.-]*$/.test(tagName)) {
     throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
   }
-  const openRe = new RegExp(`^<${tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+  const openRe = new RegExp(`^<${namePattern(tagName)}`);
   return scanElements(template, (open) => openRe.test(open));
 }
 
@@ -681,7 +693,7 @@ function attributesOf(tag) {
 /** Every element whose static `class="…"` attribute lists `className`: its
  *  open tag and its full markup. */
 function elementsWithClass(template, className) {
-  const classRe = new RegExp(`(^|\\s)${className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+  const classRe = new RegExp(`(^|\\s)${namePattern(className)}`);
   return scanElements(template, (open) => {
     const attr = /\sclass="([^"]*)"/.exec(open);
     return Boolean(attr && classRe.test(attr[1]));

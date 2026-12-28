@@ -407,8 +407,10 @@ function escapeRe(text) {
  *  `(?![\w-])` — NOT `\b`, which fires before a hyphen and lets a
  *  hyphen-suffixed sibling (`ds-pill-group`, `<button-group>`) match (#3238).
  *  One helper so the escape and anchor idiom cannot drift between the
- *  selector matcher and the element scanners (#3244). Callers add their own
- *  leading boundary (`^<`, `(^|\s)`). */
+ *  selector matcher and the element scanners (#3244). The element scanners
+ *  use `tagNamePattern` instead (a stricter anchor, #3253); this one serves
+ *  the SELECTOR matcher, whose target is a compound the rule may reach
+ *  rather than a whole tag name. */
 function namePattern(name) {
   return `${escapeRe(name)}(?![\\w-])`;
 }
@@ -441,14 +443,19 @@ function tagNameOf(openTag) {
   return m ? m[1] : null;
 }
 
-/** A class name: a CSS class, so one token of the class attribute — no
- *  whitespace (the attribute splits on it), no `.` (in CSS a dot separates
- *  two classes, so `ds-pill.foo` names no class at all). */
-const CLASS_NAME = /^[^\s.]+$/;
+/** One markup token: a class name is one token of the class attribute, a
+ *  simple selector is one compound — neither carries whitespace (the class
+ *  attribute splits on it, and a combinator would make a selector a list
+ *  the matcher cannot read as one subject). */
+const ONE_TOKEN = /^[^\s]+$/;
 
-/** A simple selector: one compound, so no whitespace (a combinator would
- *  make it a selector list the matcher cannot read as one subject). */
-const SIMPLE_SELECTOR = /^[^\s]+$/;
+/** A target that names a CLASS, an ID, an ATTRIBUTE, a pseudo-class or the
+ *  universal selector carries its own introducer, so it can be found
+ *  anywhere in the subject compound (`.ds-pill[data-x]` contains `.ds-pill`
+ *  and `[data-x]`). A bare name is a TYPE selector, and a compound carries
+ *  it FIRST — so it must match the start of the compound (`pill` is not the
+ *  tail of `.ds-pill`). */
+const SELECTOR_INTRODUCERS = '.#[*:';
 
 /**
  * True when any selector in `selectorList` targets the element `target`
@@ -468,12 +475,25 @@ const SIMPLE_SELECTOR = /^[^\s]+$/;
  * driven by a missing constant answered TRUE instead of failing loudly
  * (#3252). A well-formed target the stylesheet lacks is not an error: it
  * answers false.
+ *
+ * A string target is matched against the subject compound with the
+ * boundaries of its own shape: a target that carries an introducer (`.`,
+ * `#`, `[`, `:`, `*`) is found anywhere in the compound, and a bare
+ * type-selector name must match the compound's START — so
+ * `selectorTargets('.ds-pill', 'pill')` — a target that names no class —
+ * answers false instead of matching the tail of `.ds-pill` (#3252). The
+ * RIGHT boundary stays loose: a compound `.a.b` does reach a `.a` element.
+ * A RegExp target is left unanchored: it names a family of spellings, and
+ * its own pattern carries its boundaries.
  */
 function selectorTargets(selectorList, target) {
-  if (!(target instanceof RegExp) && (typeof target !== 'string' || !SIMPLE_SELECTOR.test(target))) {
+  if (!(target instanceof RegExp) && (typeof target !== 'string' || !ONE_TOKEN.test(target))) {
     throw new TypeError(`selectorTargets: target must be a simple selector or a RegExp, got ${JSON.stringify(target)}`);
   }
-  const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : new RegExp(namePattern(target));
+  const re =
+    target instanceof RegExp
+      ? new RegExp(target.source, target.flags)
+      : new RegExp(SELECTOR_INTRODUCERS.includes(target[0]) ? namePattern(target) : `^${namePattern(target)}`);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -609,6 +629,10 @@ const VOID_ELEMENTS = new Set([
   'wbr'
 ]);
 
+/** The tag name of a candidate tag text, open or close: `link` for `<link>`
+ *  and for `</link>`. */
+const CANDIDATE_NAME = /^<\/?([A-Za-z][\w.:-]*)/;
+
 /** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
  *  comments are dropped, a `<` that does not open a tag (an expression such
  *  as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
@@ -688,6 +712,16 @@ function scanElements(template, matches) {
         }
         const e = tagEnd(n);
         const text = src.slice(n, e);
+        // A void element carries no content and has no close tag: Vue
+        // ignores both (`</link>` closes nothing, and `<link>` nests
+        // nothing), so neither may move the depth (#3257). The name is read
+        // as written: `<Link>` is a component named Link, the void element
+        // is `<link>`.
+        const candidate = CANDIDATE_NAME.exec(text);
+        if (candidate && VOID_ELEMENTS.has(candidate[1])) {
+          k = e;
+          continue;
+        }
         if (closeRe.test(text)) depth -= 1;
         else if (openRe.test(text) && !text.trimEnd().endsWith('/>')) depth += 1;
         k = e;
@@ -709,8 +743,9 @@ function scanElements(template, matches) {
 }
 
 /** Every `<tagName>` element in a template: its open tag and its full markup.
- *  The name is anchored through `namePattern` (#3238); the same idiom serves
- *  `elementsWithClass`'s class matcher.
+ *  The name is anchored through `tagNamePattern` (#3238, #3253), so a
+ *  hyphen-suffixed sibling (`ds-pill-group`) and a dotted custom element
+ *  (`ds-pill.foo`) never match.
  *  An empty name matched the close tags (crashing the scan on the first one)
  *  or answered [] on a close-tag-free template; a typo'd name answered []
  *  silently — either way the consuming gate went green over a component it
@@ -778,7 +813,9 @@ function attributesOf(tag) {
  *  The class attribute is read quote-aware (a single-quoted `class='…'` is a
  *  class attribute too, #3255) and the name must be one WHOLE token of it:
  *  `ds-pill.foo` is one token, not `ds-pill` (#3253). A bound class
- *  (`:class`, `v-bind:class`) is not a static one and never matches.
+ *  (`:class`, `v-bind:class`) is not a static one and never matches. The
+ *  tokens are the HTML ones — the attribute splits on ASCII whitespace
+ *  only, so a non-breaking space is part of the token.
  *
  *  A class name that is empty or malformed throws: an empty one matched
  *  every element whose class attribute started with whitespace or was
@@ -787,12 +824,12 @@ function attributesOf(tag) {
  *  template lacks is not an error: absence checks are a legitimate
  *  consumer. */
 function elementsWithClass(template, className) {
-  if (typeof className !== 'string' || !CLASS_NAME.test(className)) {
+  if (typeof className !== 'string' || !ONE_TOKEN.test(className)) {
     throw new TypeError(`elementsWithClass: className must be a class name, got ${JSON.stringify(className)}`);
   }
   return scanElements(template, (open) => {
     const attr = attributesOf(open).find((a) => a.name === 'class');
-    return Boolean(attr && attr.hasValue && attr.value.split(/\s+/).includes(className));
+    return Boolean(attr && attr.hasValue && attr.value.split(/[ \t\n\f\r]+/).includes(className));
   });
 }
 

@@ -292,6 +292,15 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.ds-pill', '.ds-gone')).toBe(false);
   });
 
+  test('a string target must be the START of the subject compound (#3252)', () => {
+    // A target that names no class (`pill` for the rule `.ds-pill`) matched
+    // the tail of the compound and answered TRUE.
+    expect(selectorTargets('.ds-pill', 'pill')).toBe(false);
+    expect(selectorTargets('.ds-pill', '.ds-pill')).toBe(true);
+    // the right boundary stays loose: a compound `.a.b` does reach a `.a`
+    expect(selectorTargets('.a.b', '.a')).toBe(true);
+  });
+
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
     const style2 = styleBlock('<style>.a:is(.x, .y) { color: red; } .b, .c:not(.d, .e) { color: blue; }</style>');
     expect(rule(style2, '.a')).toBe(' color: red; ');
@@ -429,6 +438,15 @@ describe('elementsOf', () => {
     expect(elementsOf('<div>x</DIV>tail', 'div').map((e) => e.html)).toEqual(['<div>x</DIV>']);
     expect(elementsOf('<DsPill>x</dspill>tail', 'DsPill').map((e) => e.html)).toEqual(['<DsPill>x</dspill>']);
   });
+
+  test('a void element closes nothing and nests nothing (#3257)', () => {
+    // Vue ignores the close of a void tag (`</link>` closes nothing) and a
+    // void element nests nothing (`<link>` is a leaf). The reader's
+    // case-insensitive counter matched both against a component named like
+    // the void element, so it closed early or never closed at all.
+    expect(elementsOf('<Link>a</link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</link>b</Link>']);
+    expect(elementsOf('<Link>text<link>x</Link>tail', 'Link').map((e) => e.html)).toEqual(['<Link>text<link>x</Link>']);
+  });
 });
 
 describe('scanElements — unclosed elements (#3242)', () => {
@@ -551,7 +569,7 @@ describe('elementsWithClass', () => {
     // started with whitespace or was empty, and a typo'd one answered []
     // silently — the gate went green over a component it never checked.
     const template = '<div class="okf-x__row">x</div>';
-    for (const bad of ['', '   ', 'okf x', 'okf-x__row.other', undefined, null]) {
+    for (const bad of ['', '   ', 'okf x', undefined, null]) {
       expect(() => elementsWithClass(template, bad)).toThrow();
     }
     // a well-formed name the template lacks is not an error
@@ -562,6 +580,8 @@ describe('elementsWithClass', () => {
     // `ds-pill.foo` is ONE class token, not `ds-pill`.
     expect(elementsWithClass('<div class="ds-pill.foo">x</div>', 'ds-pill')).toEqual([]);
     expect(elementsWithClass('<div class="ds-pill">x</div>', 'ds-pill')).toHaveLength(1);
+    // a dotted token IS a class of its own
+    expect(elementsWithClass('<div class="ds-pill.foo">x</div>', 'ds-pill.foo')).toHaveLength(1);
   });
 
   test('a single-quoted class attribute is read (#3255)', () => {

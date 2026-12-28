@@ -46,11 +46,13 @@ access to github.com**:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install -r requirements-git.yml
+  || ansible-galaxy collection install --offline -r requirements-git.yml
 ```
 
 The first command stays the normal one — when galaxy answers it succeeds
-and the fallback is not used.
+and the fallback is not used. `--offline` keeps the fallback off galaxy
+entirely, so a fallback manifest that forgot a dependency fails naming
+the requirement it could not satisfy.
 
 ### Target host
 
@@ -76,8 +78,9 @@ This token goes into the Ansible vault (see Quick Start below).
 ```bash
 cd deploy/ansible
 
-# 1. Install Ansible collections
-ansible-galaxy collection install -r requirements.yml
+# 1. Install Ansible collections (the fallback covers a galaxy outage)
+ansible-galaxy collection install -r requirements.yml \
+  || ansible-galaxy collection install --offline -r requirements-git.yml
 
 # 2. Create inventory (or use existing gitlab-runner.ini)
 # Edit inventory/gitlab-runner.ini with your host IP

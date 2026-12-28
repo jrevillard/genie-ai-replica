@@ -41,12 +41,23 @@ releases taken from git:
 ```bash
 cd deploy/ansible
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install -r requirements-git.yml
+  || ansible-galaxy collection install --offline -r requirements-git.yml
 ```
 
 The first command stays the normal one: when galaxy answers it succeeds
 and the fallback is not used. Nothing is switched back by hand when the
 outage ends — the fallback simply stops being reached.
+
+`--offline` keeps the fallback off galaxy entirely: its resolver never
+asks galaxy for a dependency, so a fallback manifest that forgot one
+fails naming the requirement it could not satisfy instead of a galaxy
+error that blames the outage.
+
+One deliberate difference from CI: CI falls back only when the failure
+names the galaxy endpoint, so a canonical manifest broken for another
+reason fails the job loudly. The command above falls back on any failure
+of the first command — if the fallback was not needed and the first
+command failed, read the error rather than assuming the outage.
 
 Two things to know about the fallback:
 
@@ -78,7 +89,7 @@ cd deploy/ansible
 
 # 1. Install Ansible collections (the fallback covers a galaxy outage)
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install -r requirements-git.yml
+  || ansible-galaxy collection install --offline -r requirements-git.yml
 
 # 2. Create inventory for your environment
 cp inventory/inventory.example inventory/my-env.ini

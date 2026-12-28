@@ -5116,6 +5116,11 @@ docs:validate:
     # error (the 503 of the maintenance) and a connection that never
     # answered. A collection that galaxy does not carry is a different
     # message, and fails the job.
+    #
+    # The fallback installs with --offline, so its resolver never asks
+    # galaxy for anything. An incomplete fallback manifest then fails
+    # naming the requirement it could not satisfy, instead of a galaxy
+    # error that blames the outage.
     - |
       if ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1; then
         cat /tmp/collection-install.log
@@ -5123,14 +5128,14 @@ docs:validate:
       elif grep -qE "Error when finding available api versions|Unknown error when attempting to call Galaxy" /tmp/collection-install.log; then
         cat /tmp/collection-install.log
         echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
-        ansible-galaxy collection install -r deploy/ansible/requirements-git.yml
+        ansible-galaxy collection install --offline -r deploy/ansible/requirements-git.yml
         MANIFEST=deploy/ansible/requirements-git.yml
       else
         cat /tmp/collection-install.log
         exit 1
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
-    # Three invariants of the install, asserted rather than assumed.
+    # Four invariants of the install, asserted rather than assumed.
     #
     # 1. Every collection the manifest that was used declares is
     #    installed. For a git source ansible-galaxy takes the collection's
@@ -5139,17 +5144,26 @@ docs:validate:
     #    silently. The `cartesian` probe below only proves
     #    community.general is present — this proves all of them are the
     #    ones declared.
-    # 2. A git-pinned collection is the RELEASE its pin names. The pin
-    #    is `version: <sha> # <tag>`, and the sha must be the commit that
-    #    tag points at: a later commit carries the same version string
-    #    with different content, so the version would match and the bytes
-    #    would not. A galaxy entry carries a range, not a release, so it
-    #    is not checked.
-    # 3. Every installed collection supports the controller running this
-    #    job. ansible-core only started EXCLUDING an incompatible
-    #    collection at install time in 2.21; before that the check was a
-    #    load-time warning, so a controller below a collection's floor
-    #    fails at run time on the deploy host. Here it fails in the job.
+    # 2. The fallback declares every collection the canonical one does.
+    #    The fallback stands in for the canonical manifest, so a
+    #    collection added to the canonical and forgotten in the fallback
+    #    would leave the fallback installing a strictly smaller set — and
+    #    the deploy would break during the outage, in exactly the way the
+    #    fallback's own dependency comment warns about.
+    # 3. A git-pinned collection is the RELEASE its pin names, at the
+    #    commit the release tag points at. A later commit carries the
+    #    same version string with different content, so the version would
+    #    match and the bytes would not; and an annotated tag's own SHA is
+    #    a tag object, not a commit.
+    # 4. The controller supports every PINNED collection. A pinned version
+    #    does not move, so its floor is a stable constraint;
+    #    ansible-core only started EXCLUDING an incompatible collection at
+    #    install time in 2.21, and before that the check was a load-time
+    #    warning — so a controller below the floor fails at run time on
+    #    the deploy host. Here it fails in the job. A GALAXY entry is not
+    #    checked: its version moves with galaxy, so its floor moves too,
+    #    and asserting it would turn unrelated merge requests red the day
+    #    galaxy's newest release outruns this job's controller.
     - |
       python3 - <<'PY'
       import pathlib
@@ -5162,6 +5176,25 @@ docs:validate:
 
       from ansible.constants import COLLECTIONS_PATHS
       from ansible.release import __version__ as ANSIBLE_VERSION
+
+      canonical = pathlib.Path("deploy/ansible/requirements.yml")
+      fallback = pathlib.Path("deploy/ansible/requirements-git.yml")
+
+      def entries_of(manifest):
+          text = manifest.read_text()
+          return {
+              entry["name"]: entry
+              for entry in yaml.safe_load(text)["collections"]
+          }
+
+      canonical_entries = entries_of(canonical)
+      fallback_entries = entries_of(fallback)
+      undeclared = set(canonical_entries) - set(fallback_entries)
+      assert not undeclared, (
+          f"{canonical} declares {sorted(canonical_entries)} but {fallback} "
+          f"is missing {sorted(undeclared)} — the fallback must declare "
+          f"every collection the canonical one does"
+      )
 
       manifest = pathlib.Path(
           pathlib.Path("/tmp/collections-manifest").read_text().strip()
@@ -5196,40 +5229,51 @@ docs:validate:
           namespace, _, name = fqcn.partition(".")
           path = root / namespace / name
 
-          if entries[fqcn].get("type") == "git":
-              sha, tag = pins[fqcn]
-              remote = subprocess.run(
-                  [
-                      "git",
-                      "ls-remote",
-                      "--tags",
-                      entries[fqcn]["source"],
-                      f"refs/tags/{tag}",
-                  ],
-                  capture_output=True,
-                  text=True,
-                  check=True,
-              ).stdout
-              refs = {}
-              for line in remote.splitlines():
-                  commit, _, ref = line.partition("\t")
-                  refs[ref] = commit
-              tagged = refs.get(
-                  f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}")
-              )
-              assert tagged == sha, (
-                  f"{fqcn} is pinned at {sha} but the {tag} tag points at "
-                  f"{tagged} — the pin must be the release commit, the one "
-                  f"galaxy serves for that release"
-              )
+          if entries[fqcn].get("type") != "git":
+              continue
 
-              version = yaml.safe_load(
-                  (path / "MANIFEST.json").read_text()
-              )["collection_info"]["version"]
-              assert version == tag, (
-                  f"{fqcn} installed at version {version}, but its pin names "
-                  f"{tag}"
-              )
+          assert fqcn in pins, (
+              f"{fqcn} has no `version: <sha> # <tag>` pin in {manifest}"
+          )
+          sha, tag = pins[fqcn]
+          source = entries[fqcn].get("source")
+          assert source, f"{fqcn} has no source in {manifest}"
+
+          # The pin must be the COMMIT the release tag points at. The
+          # peeled ref (`^{}`) is that commit; the plain ref is the tag
+          # object for an annotated tag.
+          remote = subprocess.run(
+              [
+                  "git",
+                  "ls-remote",
+                  "--tags",
+                  source,
+                  f"refs/tags/{tag}*",
+              ],
+              capture_output=True,
+              text=True,
+              check=True,
+          ).stdout
+          refs = {}
+          for line in remote.splitlines():
+              commit, _, ref = line.partition("\t")
+              refs[ref] = commit
+          tagged = refs.get(
+              f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}")
+          )
+          assert tagged == sha, (
+              f"{fqcn} is pinned at {sha} but the {tag} release commit is "
+              f"{tagged} — the pin must be the commit the tag points at, "
+              f"the one galaxy serves for that release"
+          )
+
+          version = yaml.safe_load(
+              (path / "MANIFEST.json").read_text()
+          )["collection_info"]["version"]
+          assert version == tag, (
+              f"{fqcn} installed at version {version}, but its pin names "
+              f"{tag}"
+          )
 
           runtime = path / "meta" / "runtime.yml"
           if not runtime.exists():

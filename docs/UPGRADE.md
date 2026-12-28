@@ -24,7 +24,7 @@ armed:
 ```bash
 cd deploy/ansible
 ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install -r requirements-git.yml
+  || ansible-galaxy collection install --offline -r requirements-git.yml
 ```
 
 The fallback installs the SAME releases the canonical manifest resolves to
@@ -32,6 +32,17 @@ today (`community.general` 14.1.0, `community.docker` 5.4.2), so it is not
 a different set of artifacts. When galaxy answers, the first command
 succeeds again and the fallback is not used — **nothing has to be switched
 back by hand**.
+
+`--offline` keeps the fallback off galaxy entirely: its resolver never asks
+galaxy for a dependency, so a fallback manifest that forgot one fails
+naming the requirement it could not satisfy instead of a galaxy error that
+blames the outage.
+
+One deliberate difference from CI: CI falls back only when the failure names
+the galaxy endpoint, so a canonical manifest broken for another reason fails
+the job loudly. The command above falls back on any failure of the first
+command — if the fallback was not needed and the first command failed, read
+the error rather than assuming the outage.
 
 Two details a controller that already installed the collections should know:
 

@@ -48,10 +48,11 @@ collections:
     source: https://github.com/ansible-collections/community.general.git
     version: cc761228a823927e5e9e85a6d8b0683aa0269ddd # 14.1.0
     type: git
-  # community.general 14.1.0 declares a runtime dependency on
-  # community.library_inventory_filtering_v1 (>=1.0.0). Galaxy installed
-  # that dependency on its own; a git source resolves nothing by itself,
-  # so the dependency is listed here. This is what keeps galaxy out of
+  # community.general 14.1.0 AND community.docker 5.4.2 both declare a
+  # runtime dependency on community.library_inventory_filtering_v1
+  # (>=1.0.0) — the resolver names either parent as the dependency's
+  # owner. Galaxy installed that dependency on its own; a git source
+  # resolves nothing by itself, so the dependency is listed here. This is what keeps galaxy out of
   # the install: an unlisted dependency sends ansible-galaxy back to
   # galaxy.ansible.com to resolve it, which is the call this file exists
   # to avoid. The install therefore runs WITHOUT --no-deps — the resolver

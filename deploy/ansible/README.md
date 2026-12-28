@@ -5,8 +5,9 @@ Automated Docker Swarm deployment for GENIE.AI using Ansible with per-environmen
 ## Prerequisites
 
 - **ansible-core 2.19+** (control machine) — the floor the community.general
-  release the range resolves to declares (>=2.19 for the 14.x line; see
-  [Collection install](#collection-install))
+  release the range resolves to declares (>=2.19 for the 14.x line). Below
+  it the collections still install and only warn at load time; see
+  [Collection install](#collection-install)
 - **community.docker 5.x** collection
 - **SSH access** to the target node (password or key-based)
 - **Ansible Vault password** per environment

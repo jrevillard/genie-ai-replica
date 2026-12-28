@@ -5093,10 +5093,9 @@ docs:validate:
   image: python:3.11-slim
   stage: lint
   before_script:
-    # git clones the collections when the install falls back to the
-    # git-pinned manifest: galaxy.ansible.com's API is unreachable (HTTP
-    # 503, official maintenance — #3263) and python:3.11-slim ships no
-    # git.
+    # git is needed on every run, not only on an outage day: the
+    # assertion below reads the upstream release tags to verify the
+    # fallback's pins, and python:3.11-slim ships no git.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
     # The controller is pinned, not floating: the collections are pinned
     # too, and an unpinned controller makes the pair drift with PyPI's
@@ -5111,11 +5110,13 @@ docs:validate:
     # masked by the fallback. When galaxy answers, the canonical manifest
     # is used again: nothing is switched back by hand.
     #
-    # The two markers are the galaxy-API failures themselves (ansible-core
-    # raises them from galaxy/api.py): the versions endpoint answering an
-    # error (the 503 of the maintenance) and a connection that never
-    # answered. A collection that galaxy does not carry is a different
-    # message, and fails the job.
+    # The criterion is the galaxy ENDPOINT, not one sentence: every
+    # message ansible-core raises about the server names it (the versions
+    # endpoint answering an error, the collection endpoints answering 429
+    # or 502, a response that is not JSON, a connection that never
+    # answered), and a partial outage is exactly the case this fallback
+    # exists for. A collection galaxy does not carry is a DIFFERENT
+    # message — it names no server — and fails the job.
     #
     # The fallback installs with --offline, so its resolver never asks
     # galaxy for anything. An incomplete fallback manifest then fails
@@ -5129,7 +5130,7 @@ docs:validate:
       if ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1; then
         cat /tmp/collection-install.log
         MANIFEST=deploy/ansible/requirements.yml
-      elif grep -qE "Error when finding available api versions|Unknown error when attempting to call Galaxy" /tmp/collection-install.log; then
+      elif grep -qE "galaxy\.ansible\.com|attempting to call Galaxy|Skipping Galaxy server|Failed to parse Galaxy response" /tmp/collection-install.log; then
         cat /tmp/collection-install.log
         echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
         ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
@@ -5139,7 +5140,7 @@ docs:validate:
         exit 1
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
-    # Four invariants of the install, asserted rather than assumed.
+    # Five invariants of the install, asserted rather than assumed.
     #
     # 1. Every collection the manifest that was used declares is
     #    installed. For a git source ansible-galaxy takes the collection's
@@ -5154,20 +5155,24 @@ docs:validate:
     #    would leave the fallback installing a strictly smaller set — and
     #    the deploy would break during the outage, in exactly the way the
     #    fallback's own dependency comment warns about.
-    # 3. A git-pinned collection is the RELEASE its pin names, at the
-    #    commit the release tag points at. A later commit carries the
-    #    same version string with different content, so the version would
-    #    match and the bytes would not; and an annotated tag's own SHA is
-    #    a tag object, not a commit.
+    # 3. The fallback's pins are the commits their release tags point at
+    #    — checked on EVERY pipeline, whether or not the fallback was the
+    #    manifest installed. A mistyped SHA, or one that is not the
+    #    release commit, must not sit undetected until the outage that
+    #    uses it. The peeled ref (`^{}`) is that commit; the plain ref is
+    #    the tag object of an annotated tag.
     # 4. The controller supports every PINNED collection. A pinned version
     #    does not move, so its floor is a stable constraint;
     #    ansible-core only started EXCLUDING an incompatible collection at
     #    install time in 2.21, and before that the check was a load-time
     #    warning — so a controller below the floor fails at run time on
-    #    the deploy host. Here it fails in the job. A GALAXY entry is not
-    #    checked: its version moves with galaxy, so its floor moves too,
-    #    and asserting it would turn unrelated merge requests red the day
-    #    galaxy's newest release outruns this job's controller.
+    #    the deploy host. Here it fails in the job.
+    # 5. A GALAXY entry whose floor the controller does not meet is
+    #    REPORTED, not asserted: its version moves with galaxy, so its
+    #    floor moves too, and asserting it would turn every unrelated
+    #    merge request red the day galaxy's newest release outruns this
+    #    job's controller. The drift is printed loudly so it never
+    #    reaches the deploy hosts unnoticed.
     - |
       python3 - <<'PY'
       import pathlib
@@ -5185,75 +5190,36 @@ docs:validate:
       fallback = pathlib.Path("deploy/ansible/requirements-git.yml")
 
       def entries_of(manifest):
+          """A manifest's text and its entries: one reader, two forms."""
           text = manifest.read_text()
-          return {
+          entries = {
               entry["name"]: entry
               for entry in yaml.safe_load(text)["collections"]
           }
+          return text, entries
 
-      canonical_entries = entries_of(canonical)
-      fallback_entries = entries_of(fallback)
-      for name, entry in fallback_entries.items():
-          assert entry.get("type") == "git" and entry.get("source"), (
-              f"{fallback} entry {name} is not a git source — the fallback "
-              f"is installed with --offline, which never reaches galaxy"
-          )
-      undeclared = set(canonical_entries) - set(fallback_entries)
-      assert not undeclared, (
-          f"{canonical} declares {sorted(canonical_entries)} but {fallback} "
-          f"is missing {sorted(undeclared)} — the fallback must declare "
-          f"every collection the canonical one does"
-      )
+      def pins_of(text):
+          """The pin of a git entry is `version: <sha> # <tag>`.
 
-      manifest = pathlib.Path(
-          pathlib.Path("/tmp/collections-manifest").read_text().strip()
-      )
-      manifest_text = manifest.read_text()
-      entries = entries_of(manifest)
-      declared = set(entries)
+          This is a SECOND, text-level reader of the manifest on purpose:
+          the release tag exists only in the YAML comment, which
+          yaml.safe_load drops, and deriving it from MANIFEST.json would
+          make the version==tag comparison tautological — the tag would
+          be DEFINED as the installed version. The release-commit check
+          would survive that: the upstream tag still has to point at the
+          pinned sha.
+          """
+          pins = {}
+          for block in re.split(r"(?m)^\s*-\s+name:\s*", text)[1:]:
+              pin = re.search(r"version:\s*([0-9a-f]{40})\s*#\s*(\S+)", block)
+              if pin:
+                  pins[block.split()[0]] = (pin.group(1), pin.group(2))
+          return pins
 
-      # The pin of a git entry is `version: <sha> # <tag>`. This is a
-      # SECOND, text-level reader of the manifest on purpose: the release
-      # tag exists only in the YAML comment, which yaml.safe_load drops,
-      # and deriving it from MANIFEST.json would make the version==tag
-      # comparison tautological — the tag would be DEFINED as the installed
-      # version. The release-commit check would survive that: the upstream
-      # tag still has to point at the pinned sha.
-      pins = {}
-      for block in re.split(r"(?m)^\s*-\s+name:\s*", manifest_text)[1:]:
-          pin = re.search(r"version:\s*([0-9a-f]{40})\s*#\s*(\S+)", block)
-          if pin:
-              pins[block.split()[0]] = (pin.group(1), pin.group(2))
-
-      root = pathlib.Path(COLLECTIONS_PATHS[0]) / "ansible_collections"
-      installed = {
-          f"{entry.parent.name}.{entry.name}"
-          for entry in root.glob("*/*")
-          if entry.is_dir()
-      }
-      missing = declared - installed
-      assert not missing, (
-          f"{manifest} declares {sorted(declared)} but "
-          f"{sorted(missing)} are not installed"
-      )
-
-      for fqcn in sorted(declared):
-          namespace, _, name = fqcn.partition(".")
-          path = root / namespace / name
-
-          if entries[fqcn].get("type") != "git":
-              continue
-
-          assert fqcn in pins, (
-              f"{fqcn} has no `version: <sha> # <tag>` pin in {manifest}"
-          )
-          sha, tag = pins[fqcn]
-          source = entries[fqcn].get("source")
-          assert source, f"{fqcn} has no source in {manifest}"
-
-          # The pin must be the COMMIT the release tag points at. The
-          # peeled ref (`^{}`) is that commit; the plain ref is the tag
-          # object for an annotated tag.
+      def release_commit(fqcn, entry, sha, tag):
+          """The commit the release tag points at, or a named failure."""
+          source = entry.get("source")
+          assert source, f"{fqcn} has no source"
           try:
               remote = subprocess.run(
                   [
@@ -5294,13 +5260,60 @@ docs:validate:
               f"the one galaxy serves for that release"
           )
 
-          version = yaml.safe_load(
-              (path / "MANIFEST.json").read_text()
-          )["collection_info"]["version"]
-          assert version == tag, (
-              f"{fqcn} installed at version {version}, but its pin names "
-              f"{tag}"
+      canonical_text, canonical_entries = entries_of(canonical)
+      fallback_text, fallback_entries = entries_of(fallback)
+
+      undeclared = set(canonical_entries) - set(fallback_entries)
+      assert not undeclared, (
+          f"{canonical} declares {sorted(canonical_entries)} but {fallback} "
+          f"is missing {sorted(undeclared)} — the fallback must declare "
+          f"every collection the canonical one does"
+      )
+      for name, entry in fallback_entries.items():
+          assert entry.get("type") == "git" and entry.get("source"), (
+              f"{fallback} entry {name} is not a git source — the fallback "
+              f"is installed with --offline, which never reaches galaxy"
           )
+
+      # The fallback's pins are verified on every pipeline, not only when
+      # the fallback was the manifest installed.
+      fallback_pins = pins_of(fallback_text)
+      for fqcn, (sha, tag) in sorted(fallback_pins.items()):
+          release_commit(fqcn, fallback_entries[fqcn], sha, tag)
+
+      manifest = pathlib.Path(
+          pathlib.Path("/tmp/collections-manifest").read_text().strip()
+      )
+      manifest_text = manifest.read_text()
+      entries = entries_of(manifest)[1]
+      declared = set(entries)
+      pins = pins_of(manifest_text)
+
+      root = pathlib.Path(COLLECTIONS_PATHS[0]) / "ansible_collections"
+      installed = {
+          f"{entry.parent.name}.{entry.name}"
+          for entry in root.glob("*/*")
+          if entry.is_dir()
+      }
+      missing = declared - installed
+      assert not missing, (
+          f"{manifest} declares {sorted(declared)} but "
+          f"{sorted(missing)} are not installed"
+      )
+
+      for fqcn in sorted(declared):
+          namespace, _, name = fqcn.partition(".")
+          path = root / namespace / name
+
+          if entries[fqcn].get("type") == "git":
+              sha, tag = pins[fqcn]
+              version = yaml.safe_load(
+                  (path / "MANIFEST.json").read_text()
+              )["collection_info"]["version"]
+              assert version == tag, (
+                  f"{fqcn} installed at version {version}, but its pin names "
+                  f"{tag}"
+              )
 
           runtime = path / "meta" / "runtime.yml"
           if not runtime.exists():
@@ -5317,10 +5330,19 @@ docs:validate:
                   f"{fqcn} declares an unreadable requires_ansible "
                   f"({spec!r}): {exc}"
               ) from exc
-          assert supported.contains(Version(ANSIBLE_VERSION).base_version), (
-              f"{fqcn} requires ansible{spec} but this job runs "
-              f"ansible-core {ANSIBLE_VERSION}"
-          )
+          if entries[fqcn].get("type") == "git":
+              assert supported.contains(Version(ANSIBLE_VERSION).base_version), (
+                  f"{fqcn} requires ansible{spec} but this job runs "
+                  f"ansible-core {ANSIBLE_VERSION}"
+              )
+          elif not supported.contains(Version(ANSIBLE_VERSION).base_version):
+              print(
+                  f"WARNING: {fqcn} requires ansible{spec} but this job runs "
+                  f"ansible-core {ANSIBLE_VERSION} — the collection does not "
+                  f"support this controller. ansible-core only excludes such a "
+                  f"collection at install time from 2.21; below that it is a "
+                  f"load-time warning, and the deploy host may be older still."
+              )
 
       print(f"OK {sorted(declared)} from {manifest} on ansible-core {ANSIBLE_VERSION}")
       PY

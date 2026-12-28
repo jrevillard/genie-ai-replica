@@ -397,6 +397,19 @@ function selectorIdentity(selector) {
   return compound;
 }
 
+/** The attribute name whose value opens at `at` — the name before the `=`
+ *  before the quote. `null` when the quote opens no value. */
+function attrNameBefore(text, at) {
+  let i = at - 1;
+  while (i >= 0 && /\s/.test(text[i])) i -= 1;
+  if (i < 0 || text[i] !== '=') return null;
+  i -= 1;
+  while (i >= 0 && /\s/.test(text[i])) i -= 1;
+  const end = i + 1;
+  while (i >= 0 && /[^\s=/>]/.test(text[i])) i -= 1;
+  return text.slice(i + 1, end);
+}
+
 /** A literal string with its regex metacharacters escaped, for interpolation
  *  into a RegExp source. */
 function escapeRe(text) {
@@ -472,12 +485,11 @@ function isSimpleSelector(target) {
 
 /** True when `name` is a class name: one token of the class attribute, so no
  *  ASCII whitespace (the attribute splits on it — the HTML whitespace, not
- *  the Unicode one), and no selector introducer in front (`.ds-pill` is a
- *  SELECTOR; the class name is the selector without its dot). An interior
- *  dot is part of the token. */
+ *  the Unicode one) and not empty. Any other token is a legal class name:
+ *  the HTML class attribute holds arbitrary tokens, so `:hover`, `.foo` and
+ *  `[hidden]` are class names like any other. */
 function isClassName(name) {
   if (typeof name !== 'string' || name === '') return false;
-  if (SELECTOR_INTRODUCERS.includes(name[0])) return false;
   return !/[\t\n\f\r ]/.test(name);
 }
 
@@ -509,16 +521,25 @@ function isClassName(name) {
  * RIGHT boundary stays loose: a compound `.a.b` does reach a `.a` element.
  * A RegExp target is left unanchored: it names a family of spellings, and
  * its own pattern carries its boundaries.
+ *
+ * The subject compound is read with its pseudo-classes stripped, so the
+ * TARGET's own pseudo-classes are stripped too: a rule `.ds-pill:hover`
+ * targets the `.ds-pill` element, and a target `.ds-pill:hover` must answer
+ * for it. A target that is nothing BUT a pseudo-class (`:hover`) keeps its
+ * text — it names no element of its own, and the stripped subject would
+ * match anything.
  */
 function selectorTargets(selectorList, target) {
   if (!(target instanceof RegExp) && !isSimpleSelector(target)) {
     throw new TypeError(`selectorTargets: target must be a simple selector or a RegExp, got ${JSON.stringify(target)}`);
   }
   const text = target instanceof RegExp ? null : target.trim();
+  const bare = text === null ? null : stripPseudoClasses(text);
+  const subject = bare || text;
   const re =
     target instanceof RegExp
       ? new RegExp(target.source, target.flags)
-      : new RegExp(SELECTOR_INTRODUCERS.includes(text[0]) ? namePattern(text) : `^${namePattern(text)}`);
+      : new RegExp(SELECTOR_INTRODUCERS.includes(subject[0]) ? namePattern(subject) : `^${namePattern(subject)}`);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -689,17 +710,22 @@ function scanElements(template, matches) {
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const tagEnd = (at) => {
     let quote = null;
+    let bound = false;
     for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
-        // a backslash inside a quoted value escapes the NEXT character
-        // (JS-string convention): `'don\'t'` is value text, not the close.
-        // A value ending in a lone backslash would swallow its own close —
-        // no Vue template carries that shape.
-        if (c === '\\') j += 1;
+        // A backslash escapes the NEXT character only in a BOUND value
+        // (`:title`, `v-bind:title`): that value carries a JS expression,
+        // whose escaped quote is value text, not the close. A PLAIN value has
+        // no escape character in HTML — the quote always closes it, so
+        // `title="a\"` ends at its quote and the next attribute is read
+        // (Vue's tokenizer reads it the same way).
+        if (bound && c === '\\') j += 1;
         else if (c === quote) quote = null;
       } else if (c === '"' || c === "'") {
         quote = c;
+        const name = attrNameBefore(src, j);
+        bound = name !== null && (name.startsWith(':') || name.startsWith('v-bind:'));
       } else if (c === '>') {
         return j + 1;
       }
@@ -830,8 +856,14 @@ function attributesOf(tag) {
         const quote = tag[i];
         i += 1;
         const vstart = i;
+        // A backslash escapes the NEXT character only in a BOUND value
+        // (`:title`, `v-bind:title`): that value carries a JS expression,
+        // whose escaped quote is value text, not the close. A PLAIN value has
+        // no escape character in HTML — the quote always closes it, so
+        // `title="a\"` ends at its quote (Vue's tokenizer reads it so).
+        const bound = name.startsWith(':') || name.startsWith('v-bind:');
         while (i < tag.length && tag[i] !== quote) {
-          if (tag[i] === '\\') i += 1;
+          if (bound && tag[i] === '\\') i += 1;
           i += 1;
         }
         value = tag.slice(vstart, i);

@@ -16,7 +16,8 @@ const {
   declarations,
   declares,
   elementsOf,
-  elementsWithClass
+  elementsWithClass,
+  stripVoidCloses
 } = require('./cssSource');
 
 describe('styleBlocks / styleBlock / templateOf', () => {
@@ -331,6 +332,16 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.a.b', '.a')).toBe(true);
   });
 
+  test("a target's own pseudo-classes are stripped, like the subject's", () => {
+    // the subject compound is read with its pseudo-classes stripped, so the
+    // target's must be too: the rule `.ds-pill:hover` targets the `.ds-pill`
+    // element, and the target `.ds-pill:hover` must answer for it
+    expect(selectorTargets('.ds-pill:hover', '.ds-pill:hover')).toBe(true);
+    expect(selectorTargets('.ds-pill:hover', '.ds-pill')).toBe(true);
+    // a target that is nothing but a pseudo-class names no element
+    expect(selectorTargets('.ds-pill', ':hover')).toBe(false);
+  });
+
   test('selector lists split on top-level commas only (:is/:not/:has keep their commas)', () => {
     const style2 = styleBlock('<style>.a:is(.x, .y) { color: red; } .b, .c:not(.d, .e) { color: blue; }</style>');
     expect(rule(style2, '.a')).toBe(' color: red; ');
@@ -457,6 +468,11 @@ describe('elementsOf', () => {
     // `.` only as part of the name, so `ds-pill` matched it.
     expect(elementsOf('<ds-pill.foo>x</ds-pill.foo>', 'ds-pill')).toEqual([]);
     expect(elementsOf('<ds-pill>x</ds-pill>', 'ds-pill')).toHaveLength(1);
+    // a colon-namespaced name is distinct too
+    expect(elementsOf('<ds-pill:foo>x</ds-pill:foo>', 'ds-pill')).toEqual([]);
+    // a dotted name that looks like a void element is not the void element:
+    // `<link.foo>` is one tag, and it closes on its own close tag
+    expect(elementsOf('<link.foo>x</link.foo>TAIL', 'link.foo').map((e) => e.html)).toEqual(['<link.foo>x</link.foo>']);
   });
 
   test('an element closes on a differently-cased close tag (#3257)', () => {
@@ -602,13 +618,21 @@ describe('elementsWithClass', () => {
     for (const bad of ['', '   ', 'okf x', undefined, null]) {
       expect(() => elementsWithClass(template, bad)).toThrow(TypeError);
     }
-    // a SELECTOR is not a class name: the class name is the selector
-    // without its dot, and the two must not be confused
+    // a selector-shaped token is still a legal class name: the HTML class
+    // attribute holds arbitrary tokens, so the guard must not refuse them
     for (const selector of ['.okf-x__row', '#okf-x__row', ':hover', '[data-x]', '*']) {
-      expect(() => elementsWithClass(template, selector)).toThrow();
+      expect(() => elementsWithClass(template, selector)).not.toThrow();
     }
     // a well-formed name the template lacks is not an error
     expect(elementsWithClass(template, 'okf-x__other')).toEqual([]);
+  });
+
+  test('any token of the class attribute is a class name', () => {
+    // the HTML class attribute holds arbitrary tokens — `:hover`, `.foo` and
+    // `[hidden]` are class names like any other (jsdom's classList agrees)
+    for (const name of [':hover', '.foo', '[hidden]', '*', '#id']) {
+      expect(elementsWithClass(`<div class="${name}">x</div>`, name)).toHaveLength(1);
+    }
   });
 
   test('the class tokens are the HTML ones — ASCII whitespace splits them (#3252)', () => {
@@ -630,6 +654,28 @@ describe('elementsWithClass', () => {
     // the matcher read `\sclass="…"` only: a valid single-quoted class
     // attribute was ignored and the element went missing.
     expect(elementsWithClass("<div class='okf-x__row'>x</div>", 'okf-x__row')).toHaveLength(1);
+  });
+
+  test('a plain value ends at its quote — HTML has no escape character', () => {
+    // `title="a\"` is a normally closed attribute: the quote closes it and
+    // the next attribute is read (Vue's tokenizer reads it so)
+    expect(elementsWithClass('<div title="a\\" class="ds-pill">x</div>', 'ds-pill')).toHaveLength(1);
+    // and the tag itself ends at its own '>' — the rest of the template is
+    // not swallowed
+    const template = '<div title="a\\">text</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('a bound class is not a static one', () => {
+    // `:class` carries an expression, not a static list of tokens
+    expect(elementsWithClass('<div :class="okf-x__row">x</div>', 'okf-x__row')).toEqual([]);
+    expect(elementsWithClass('<div v-bind:class="okf-x__row">x</div>', 'okf-x__row')).toEqual([]);
+  });
+
+  test('the void closes are stripped case-sensitively', () => {
+    // Vue's `isVoidTag` is case-sensitive: `</link>` is the void element's
+    // close, `</LINK>` is not
+    expect(stripVoidCloses('</LINK></link></br>')).toBe('</LINK>');
   });
 });
 

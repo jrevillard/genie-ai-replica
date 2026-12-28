@@ -123,7 +123,7 @@ function variantSpellings(attrs) {
  *  name is a name, #3256), escaped (a tag name may carry a `.`) and
  *  matched case-insensitively (Vue's parser matches a close tag against the
  *  open stack case-insensitively, #3257). The close of a VOID element is
- *  dropped before that: Vue ignores it — it closes nothing — so it is never
+ *  dropped too: Vue ignores it — it closes nothing — so it is never
  *  content, and a component left with nothing else renders empty (#3257). */
 function isEmptyElement(openTag, html) {
   const name = tagNameOf(openTag);

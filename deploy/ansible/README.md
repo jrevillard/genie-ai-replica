@@ -247,7 +247,7 @@ Set in `group_vars/<env>/vars.yml`:
 |----------|---------|-------------|
 | `deploy_opea` | `1` | Deploy OPEA/AI services (GPU) |
 
-> **Warning:** `deploy_opea` controls whether the `opea` profile's services (dataprep) are included in the stack, and whether the playbook installs the NVIDIA Container Toolkit on the GPU nodes. It does **not** configure GPU placement or remote GPU endpoints — those are handled by `gpu_node_host` and inventory groups. Setting `deploy_opea: "0"` does not imply "no GPU"; it means "no AI pipeline services".
+> **Warning:** `deploy_opea` controls whether the `opea` profile's services (dataprep) are included in the stack, the GPU-tier and dataprep replica counts on Swarm (`DEPLOY_OPEA`), and whether the playbook installs the NVIDIA Container Toolkit on the GPU nodes. It does **not** configure GPU placement or remote GPU endpoints — those are handled by `gpu_node_host` and inventory groups. Setting `deploy_opea: "0"` does not imply "no GPU"; it means "no AI pipeline services".
 | `enable_observability` | `0` | Deploy OTel Collector + VictoriaMetrics + VictoriaLogs + VictoriaTraces + Grafana |
 | `grafana_admin_user` | `admin` | Grafana admin username |
 | `victoriametrics_retention` | `30d` | VictoriaMetrics data retention period |

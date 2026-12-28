@@ -137,10 +137,11 @@ function styleBlock(source) {
 /**
  * The top-level <template> element of a component source (its markup only —
  * script blocks and HTML comments are dropped first, so a string in the
- * script cannot satisfy a template gate).
+ * script cannot satisfy a template gate). Pass `{ stripped: true }` when
+ * the caller has already dropped them (as `styleBlocks` does).
  */
-function templateOf(source) {
-  const markup = withoutScriptsAndComments(source);
+function templateOf(source, options = {}) {
+  const markup = options.stripped ? source : withoutScriptsAndComments(source);
   const open = markup.indexOf('<template');
   const close = markup.lastIndexOf('</template>');
   if (open !== -1 && close > open) return markup.slice(open, close + '</template>'.length);
@@ -240,6 +241,18 @@ function splitSelectors(selectorList) {
 const SCOPED_ESCAPE = /(["'])(?:\\.|(?!\1)[^\\])*\1|(::?v?-?(?:deep|global|slotted))\(((?:[^()]|\([^()]*\))*)\)/g;
 const CUT = '\u0000';
 
+/** The HTML (and CSS) whitespace: space, tab, newline, line feed, form
+ *  feed. One declaration, so the class-token split, the class-name guard
+ *  and the compound reader cannot drift apart. */
+const HTML_SPACE = ' \t\n\f\r';
+const HTML_SPACE_RE = new RegExp(`[${HTML_SPACE}]`);
+const HTML_SPACE_RUN_RE = new RegExp(`[${HTML_SPACE}]+`);
+
+/** The two tests the tag scanner runs per character, hoisted so its hot
+ *  loop allocates no regex. Neither carries state. */
+const WS = /\s/;
+const NOT_NAME = /[^\s=/>]/;
+
 /** `selector` with every scoped escape replaced by what Vue's compiler
  *  keeps of it. The escape names no element of its own: it lifts the scope
  *  of X. */
@@ -274,11 +287,7 @@ function subjectText(selector) {
     else if (c === ')' && depth > 0) depth -= 1;
     else if (c === '[') brackets += 1;
     else if (c === ']' && brackets > 0) brackets -= 1;
-    else if (
-      depth === 0 &&
-      brackets === 0 &&
-      (c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '>' || c === '+' || c === '~')
-    ) {
+    else if (depth === 0 && brackets === 0 && (HTML_SPACE_RE.test(c) || c === '>' || c === '+' || c === '~')) {
       start = i + 1;
     }
   }
@@ -403,6 +412,13 @@ function escapeRe(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** The close tag of `name` as a regex source: `</name\\s*>`. One
+ *  construction, so the element scanner and the consumer's own-close strip
+ *  cannot drift (#3256). */
+function closeTagPattern(name) {
+  return `</${escapeRe(name)}\\s*>`;
+}
+
 /** A literal tag or class name as a whole-token regex source: escaped, then
  *  `(?![\w-])` — NOT `\b`, which fires before a hyphen and lets a
  *  hyphen-suffixed sibling (`ds-pill-group`, `<button-group>`) match (#3238).
@@ -477,7 +493,7 @@ function isSimpleSelector(target) {
  *  `[hidden]` are class names like any other. */
 function isClassName(name) {
   if (typeof name !== 'string' || name === '') return false;
-  return !/[\t\n\f\r ]/.test(name);
+  return !HTML_SPACE_RE.test(name);
 }
 
 /**
@@ -675,18 +691,50 @@ const VOID_ELEMENTS = new Set([
  *  stays conservative there — it reads such a close as content, where Vue
  *  ignores it. Built from the void set, so the two cannot drift. */
 const VOID_CLOSE_TAG = `</(?:${[...VOID_ELEMENTS].join('|')})\\s*/?\\s*>`;
+const VOID_CLOSE_RE = new RegExp(VOID_CLOSE_TAG, 'g');
 
 /** `text` without the close tags of void elements: they close nothing, so
- *  they are never content (#3257). The pattern is rebuilt on every call, so
- *  the shared module holds no regex state. */
+ *  they are never content (#3257). The pattern is shared with the other
+ *  module-level ones; `String.replace` rewinds a global pattern, so the
+ *  shared instance keeps no state between calls. */
 function stripVoidCloses(text) {
-  return text.replace(new RegExp(VOID_CLOSE_TAG, 'g'), '');
+  return text.replace(VOID_CLOSE_RE, '');
 }
 
 /** The tag name of a candidate tag text, open or close: `link` for `<link>`
  *  and for `</link>`. It reads the SHARED tag-name grammar, so the void skip
  *  below cannot drift from the scanner's own parse (#3256). */
 const CANDIDATE_NAME = new RegExp(`^</?(${TAG_NAME_SRC})`);
+
+/** True when the `=` at `eqIndex` terminates an ATTRIBUTE name — the rule
+ *  for opening a value.
+ *
+ *  A `=` separates a value only after an attribute NAME — HTML5's rule,
+ *  APPROXIMATED: the name must start after whitespace. The tag name is not
+ *  an attribute name (`<div ="x">` opens no value), and the `=` of
+ *  `<div '</='>` belongs to the name, not to a separator.
+ *
+ *  KNOWN DIVERGENCE (malformed markup only): HTML5 tolerates a name that
+ *  directly follows another attribute, or a `/` — a parse error in both
+ *  cases, but the value still opens — and Vue's tokenizer opens one on two
+ *  shapes this rule does not — `<div a/b="x>y">` (the name `b` follows a
+ *  `/`, which Vue flags with error 22) and `<div a="x"b="y>z">` (the name
+ *  `b` follows a quoted value, which Vue accepts). The reader then ends
+ *  the tag at the `>` INSIDE the value and LOSES every attribute after it:
+ *  a dropped `class` drops the element from a class-scoped scan, a dropped
+ *  `variant` hides the offence it carries — a MISSED detection, not only a
+ *  bogus one. The pre-diff reader read those two families correctly, so
+ *  this rule TRADES them for the tag-name case; no shipped template
+ *  carries either shape. It also does not track an UNQUOTED value —
+ *  `<div a=b="x>y">` ends the tag where HTML5 ends it, right for the wrong
+ *  reason. The exact rule needs Vue's attribute state machine. */
+function hasAttributeNameBefore(src, at, eqIndex) {
+  let k = eqIndex - 1;
+  while (k > at && WS.test(src[k])) k -= 1;
+  let s = k;
+  while (s > at && NOT_NAME.test(src[s])) s -= 1;
+  return WS.test(src[s]);
+}
 
 /** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
  *  comments are dropped, a `<` that does not open a tag (an expression such
@@ -714,32 +762,7 @@ function scanElements(template, matches) {
         // expression, not to the markup.
         if (c === quote) quote = null;
       } else if (c === '=') {
-        // A `=` separates a value only after an attribute NAME — HTML5's
-        // rule, APPROXIMATED: the name must start after whitespace. The tag
-        // name is not an attribute name (`<div ="x">` opens no value), and
-        // the `=` of `<div '</='>` belongs to the name, not to a separator.
-        //
-        // KNOWN DIVERGENCE (malformed markup only): HTML5 tolerates a name
-        // that directly follows another attribute, or a `/` — a parse error
-        // in both cases, but the value still opens — and Vue's tokenizer
-        // opens one on two shapes this rule does not — `<div a/b="x>y">` (the
-        // name `b` follows a `/`, which Vue flags with error 22) and
-        // `<div a="x"b="y>z">` (the name `b` follows a quoted value, which
-        // Vue accepts). The reader
-        // then ends the tag at the `>` INSIDE the value and LOSES every
-        // attribute after it: a dropped `class` drops the element from a
-        // class-scoped scan, a dropped `variant` hides the offence it
-        // carries — a MISSED detection, not only a bogus one. The pre-diff
-        // reader read those two families correctly, so this rule TRADES them
-        // for the tag-name case; no shipped template carries either shape.
-        // It also does not track an UNQUOTED value — `<div a=b="x>y">` ends
-        // the tag where HTML5 ends it, right for the wrong reason. The exact
-        // rule needs Vue's attribute state machine.
-        let k = j - 1;
-        while (k > at && /\s/.test(src[k])) k -= 1;
-        let s = k;
-        while (s > at && /[^\s=/>]/.test(src[s])) s -= 1;
-        afterEquals = /\s/.test(src[s]);
+        afterEquals = hasAttributeNameBefore(src, at, j);
       } else if (c === '"' || c === "'") {
         // A VALUE opens only right after an `=` — elsewhere a quote is an
         // attribute-name character (HTML5) and opens nothing. Opening one
@@ -749,7 +772,7 @@ function scanElements(template, matches) {
         afterEquals = false;
       } else if (c === '>') {
         return j + 1;
-      } else if (!/\s/.test(c)) {
+      } else if (afterEquals && !WS.test(c)) {
         afterEquals = false;
       }
     }
@@ -790,7 +813,7 @@ function scanElements(template, matches) {
       // closed component) (#3257). The TOP-LEVEL selection stays
       // case-sensitive: `<DIV>` is a component named DIV, not a native tag.
       const openRe = new RegExp(`^<${tagNamePattern(name)}`, 'i');
-      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`, 'i');
+      const closeRe = new RegExp(`^${closeTagPattern(name)}`, 'i');
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -934,7 +957,7 @@ function elementsWithClass(template, className) {
   }
   return scanElements(template, (open) => {
     const attr = attributesOf(open).find((a) => a.name === 'class');
-    return Boolean(attr && attr.hasValue && attr.value.split(/[ \t\n\f\r]+/).includes(className));
+    return Boolean(attr && attr.hasValue && attr.value.split(HTML_SPACE_RUN_RE).includes(className));
   });
 }
 
@@ -949,6 +972,7 @@ module.exports = {
   splitSelectors,
   selectorIdentity,
   selectorTargets,
+  isSimpleSelector,
   declarations,
   declares,
   elementsOf,
@@ -956,7 +980,6 @@ module.exports = {
   scanElements,
   attributesOf,
   tagNameOf,
-  tagNamePattern,
-  escapeRe,
+  closeTagPattern,
   stripVoidCloses
 };

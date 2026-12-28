@@ -29,7 +29,7 @@
  * component, its tag spellings, its canary file and its self-test cases.
  */
 
-const { templateOf, elementsOf, attributesOf, tagNameOf, escapeRe, stripVoidCloses } = require('./cssSource');
+const { templateOf, elementsOf, attributesOf, tagNameOf, closeTagPattern, stripVoidCloses } = require('./cssSource');
 
 /** The string literals a bound expression can return (#3221): the whole
  *  value, a ternary arm, a `||` / `??` / `&&` fallback. The expression is
@@ -129,7 +129,7 @@ function isEmptyElement(openTag, html) {
   const name = tagNameOf(openTag);
   let body = html.slice(openTag.length);
   if (name !== null) {
-    body = body.replace(new RegExp(`</${escapeRe(name)}\\s*>\\s*$`, 'i'), '');
+    body = body.replace(new RegExp(`${closeTagPattern(name)}\\s*$`, 'i'), '');
   }
   body = stripVoidCloses(body).replace(/<!--[\s\S]*?-->/g, '');
   if (/<template[\s>]/.test(body)) return false;

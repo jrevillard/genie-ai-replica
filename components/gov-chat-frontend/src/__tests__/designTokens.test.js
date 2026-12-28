@@ -26,8 +26,7 @@ const {
   styleBlocks,
   withoutScriptsAndComments,
   stripComments,
-  scanElements,
-  tagNamePattern,
+  elementsOf,
   templateOf
 } = require('./helpers/cssSource');
 const { sourceFiles } = require('./helpers/sourceFiles');
@@ -118,14 +117,13 @@ function scanComponent(rel, src) {
   // count as a bypass.
   const markup = withoutScriptsAndComments(src);
   if (!rel.startsWith(DS_DIR + path.sep)) {
-    // The open tags are read through cssSource's tag scanner, so a `<button`
-    // inside a quoted attribute value is text and not a tag (#3254): the raw
-    // regex counted it as a native button. `tagNamePattern` is the shared
-    // anchor idiom: `(?![\w.:-])`, not `\b`, which fires before a hyphen and
-    // would count a hyphenated sibling tag (`<button-group>`) as a native
-    // button (#3243).
-    const buttonRe = new RegExp(`^<${tagNamePattern('button')}`);
-    found.push(...scanElements(templateOf(src), (open) => buttonRe.test(open)).map(() => `${rel} :: native-button`));
+    // The open tags are read through cssSource's element scanner, so a
+    // `<button` inside a quoted attribute value is text and not a tag
+    // (#3254): the raw regex counted it as a native button. The scanner
+    // anchors the name with `(?![\w.:-])`, not `\b`, which fires before a
+    // hyphen and would count a hyphenated sibling tag (`<button-group>`) as
+    // a native button (#3243).
+    found.push(...elementsOf(templateOf(markup, { stripped: true }), 'button').map(() => `${rel} :: native-button`));
   }
   for (const block of styleBlocks(markup, { stripped: true })) {
     const css = stripComments(block);

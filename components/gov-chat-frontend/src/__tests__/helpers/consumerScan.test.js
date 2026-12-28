@@ -18,13 +18,9 @@ describe('consumerOffences', () => {
   // load-bearing in its own describe; the other cases carry slot content so
   // the offence stays out of their verdicts.
   const PILL_SPELLINGS = ['DsPill', 'ds-pill', 'dsPill', 'Ds-Pill'];
-  const scan = (body) =>
-    consumerOffences(`<template><div>${body}</div></template>`, DsPill, PILL_SPELLINGS, { emptyContent: true }).flatMap(
-      ([, what]) => what
-    );
   // The same scan over other tag spellings (a colon-namespaced name, a
-  // component named like a void element).
-  const scanAs = (body, spellings) =>
+  // component named like a void element) passes its own spellings.
+  const scan = (body, spellings = PILL_SPELLINGS) =>
     consumerOffences(`<template><div>${body}</div></template>`, DsPill, spellings, { emptyContent: true }).flatMap(
       ([, what]) => what
     );
@@ -165,7 +161,7 @@ describe('consumerOffences', () => {
       // The reader's own tag grammar stopped at `:`, so `<svg:rect>` was
       // read as `svg` and its close tag never stripped: the element was
       // reported as carrying content when it carries none.
-      expect(scanAs('<svg:rect></svg:rect>', ['svg:rect'])).toEqual(['empty element (no slot content)']);
+      expect(scan('<svg:rect></svg:rect>', ['svg:rect'])).toEqual(['empty element (no slot content)']);
     });
 
     test('a differently-cased close tag still closes the element (#3257)', () => {
@@ -177,10 +173,10 @@ describe('consumerOffences', () => {
     test('the close of a void element is never content (#3257)', () => {
       // Vue ignores the close of a void tag: `<Link></link></Link>` gives
       // the component no child at all, so it renders empty.
-      expect(scanAs('<Link></link></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
+      expect(scan('<Link></link></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
       // the self-closing spelling is markup Vue REJECTS ("Invalid end tag"),
       // and the reader still reads it as content-free
-      expect(scanAs('<Link></link/></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
+      expect(scan('<Link></link/></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
     });
   });
 

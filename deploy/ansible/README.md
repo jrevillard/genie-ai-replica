@@ -4,15 +4,15 @@ Automated Docker Swarm deployment for GENIE.AI using Ansible with per-environmen
 
 ## Prerequisites
 
-- **Ansible 2.19+** / ansible-core 2.19+ (control machine) — the floor the
-  pinned collections declare, temporarily raised by the git switch (see
+- **ansible-core 2.19+** (control machine) — the floor the community.general
+  release the range resolves to declares (>=2.19 for the 14.x line; see
   [Collection install](#collection-install))
 - **community.docker 5.x** collection
 - **SSH access** to the target node (password or key-based)
 - **Ansible Vault password** per environment
 - **Git deploy key** on the target node (for `git clone`)
-- **git** on the control machine, and **network access to github.com** (the
-  collections are installed from git — see [Collection install](#collection-install))
+- **git** on the control machine, and **network access to github.com** — needed
+  only by the fallback install (see [Collection install](#collection-install))
 
 #### SSH Key Setup
 
@@ -33,41 +33,52 @@ Set `ansible_ssh_private_key_file` in your inventory `[all:vars]` if using a non
 
 #### Collection install
 
-`requirements.yml` pins each collection to a **git commit**, not to a
-galaxy version range, so the install needs `git` and reachability to
-`github.com` rather than to `galaxy.ansible.com`:
+The collections come from `galaxy.ansible.com`, from `requirements.yml`.
+While galaxy's API is unreachable (HTTP 503, official maintenance), the
+install **falls back** to `requirements-git.yml`, which carries the same
+releases taken from git:
 
 ```bash
 cd deploy/ansible
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install -r requirements.yml \
+  || ansible-galaxy collection install -r requirements-git.yml
 ```
 
-The command is unchanged. Two consequences worth knowing:
+The first command stays the normal one: when galaxy answers it succeeds
+and the fallback is not used. Nothing is switched back by hand when the
+outage ends — the fallback simply stops being reached.
 
-- **The controller floor is now stated, not discovered.** The previous
-  `">=4.0.0"` range let galaxy pick a release compatible with the
-  controller's ansible-core; a pin cannot. `community.general` 14.1.0
-  requires ansible-core **>=2.19** and `community.docker` 5.4.2 requires
-  **>=2.17**. On an older controller the install still succeeds but the
-  collection warns at runtime that it does not support that ansible-core.
-- **The pins are commits, so they are immutable.** A git tag can be moved;
-  a commit SHA cannot. Upgrading a collection is a deliberate edit of the
-  SHA in `requirements.yml`.
+Two things to know about the fallback:
 
-> **This is a temporary switch, not the normal install path.**
-> `galaxy.ansible.com` is under official maintenance and its API answers
-> HTTP 503, so the collections are installed from git until it is back. The
-> galaxy version ranges are restored in [#3265](https://gitlab.com/international-telecommunications-union/genie-ai/-/work_items/3265)
-> (deadline 2027-01-11). Both the git egress requirement and the raised
-> controller floor end with that restore.
+- **It installs the SAME releases the canonical manifest would.**
+  `requirements.yml` asks for `">=4.0.0"`, which resolves to the NEWEST
+  matching release — `community.general` 14.1.0 and `community.docker`
+  5.4.2 today. The fallback pins exactly those, so the fallback is not a
+  different set of artifacts.
+- **Its pins are commits, so they are immutable.** A git tag can be
+  moved; a commit SHA cannot. Upgrading the fallback's collections is a
+  deliberate edit of the SHA in `requirements-git.yml`.
+
+> **A galaxy version range does not adapt the install to your
+> controller.** It resolves the newest release matching it —
+> `community.general` 14.1.0 on every controller — and ansible-core only
+> started excluding a collection whose `requires_ansible` the controller
+> cannot satisfy in 2.21; before that the check was a load-time warning.
+> So `community.general` 14.x needs ansible-core **>=2.19** and
+> `community.docker` 5.4.2 needs **>=2.17**, wherever they are installed.
+> A controller below the floor installs them and the collection warns at
+> load time — measured on ansible-core 2.17.12, where the install
+> succeeds and the `cartesian` lookup resolves. Raise the controller to
+> the floor if you want the collection's own support.
 
 ## Quick Start
 
 ```bash
 cd deploy/ansible
 
-# 1. Install Ansible collections
-ansible-galaxy collection install -r requirements.yml
+# 1. Install Ansible collections (the fallback covers a galaxy outage)
+ansible-galaxy collection install -r requirements.yml \
+  || ansible-galaxy collection install -r requirements-git.yml
 
 # 2. Create inventory for your environment
 cp inventory/inventory.example inventory/my-env.ini

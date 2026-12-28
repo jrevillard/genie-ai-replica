@@ -5093,55 +5093,83 @@ docs:validate:
   image: python:3.11-slim
   stage: lint
   before_script:
-    # git clones the collections: requirements.yml pins them to git
-    # commits because galaxy.ansible.com is unreachable (HTTP 503,
-    # official maintenance — #3263), and python:3.11-slim ships no git.
+    # git clones the collections when the install falls back to the
+    # git-pinned manifest: galaxy.ansible.com's API is unreachable (HTTP
+    # 503, official maintenance — #3263) and python:3.11-slim ships no
+    # git.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
     # The controller is pinned, not floating: the collections are pinned
     # too, and an unpinned controller makes the pair drift with PyPI's
-    # release cadence instead of with this file. The range is the one
-    # python:3.11 can install — ansible-core 2.20+ needs python >=3.12.
-    - pip install 'ansible-core>=2.19,<2.20' yamllint packaging
-    # The install runs the operator's command verbatim — the same file,
-    # the same flags, no --no-deps — because that is the path this job
-    # exists to prove. requirements.yml lists every dependency
-    # explicitly, so the resolver finds them all locally and never asks
-    # galaxy.ansible.com for one; a requirements.yml that FORGOT a
-    # dependency fails here, exactly as it fails on the deploy host,
-    # instead of passing this job and breaking the deployment.
-    - ansible-galaxy collection install -r deploy/ansible/requirements.yml
-    # Two invariants of the install, asserted rather than assumed.
+    # release cadence instead of with this file. 2.19.15 is the newest
+    # ansible-core that python:3.11 can install — 2.20+ needs python
+    # >=3.12.
+    - pip install 'ansible-core==2.19.15' yamllint packaging
+    # The install tries the CANONICAL manifest first — the same command
+    # the operator runs — and falls back to the git-pinned one when, and
+    # only when, the failure names the galaxy endpoint. A canonical
+    # manifest broken for any other reason must fail this job, not be
+    # masked by the fallback. When galaxy answers, the canonical manifest
+    # is used again: nothing is switched back by hand.
     #
-    # 1. Every collection requirements.yml declares is installed. For a
-    #    git source ansible-galaxy takes the collection's NAME from the
-    #    repo's own metadata, not from the `name:` line in
-    #    requirements.yml, so a wrong name there installs something else
+    # The two markers are the galaxy-API failures themselves (ansible-core
+    # raises them from galaxy/api.py): the versions endpoint answering an
+    # error (the 503 of the maintenance) and a connection that never
+    # answered. A collection that galaxy does not carry is a different
+    # message, and fails the job.
+    - |
+      if ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1; then
+        cat /tmp/collection-install.log
+        MANIFEST=deploy/ansible/requirements.yml
+      elif grep -qE "Error when finding available api versions|Unknown error when attempting to call Galaxy" /tmp/collection-install.log; then
+        cat /tmp/collection-install.log
+        echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
+        ansible-galaxy collection install -r deploy/ansible/requirements-git.yml
+        MANIFEST=deploy/ansible/requirements-git.yml
+      else
+        cat /tmp/collection-install.log
+        exit 1
+      fi
+      echo "$MANIFEST" > /tmp/collections-manifest
+    # Three invariants of the install, asserted rather than assumed.
+    #
+    # 1. Every collection the manifest that was used declares is
+    #    installed. For a git source ansible-galaxy takes the collection's
+    #    NAME from the repo's own metadata, not from the `name:` line in
+    #    the manifest, so a wrong name there installs something else
     #    silently. The `cartesian` probe below only proves
     #    community.general is present — this proves all of them are the
     #    ones declared.
-    # 2. Every installed collection is compatible with the controller
-    #    running this job. A git pin cannot be downgraded by a resolver
-    #    the way a galaxy range is, so an incompatible controller fails
-    #    at runtime on the deploy host; here it fails in the job.
+    # 2. A git-pinned collection is the release its pin names. The name
+    #    is the trailing comment on the pin (`# 14.1.0`): a SHA cannot
+    #    move, so a pin whose release disagrees with its comment means the
+    #    comment — and every doc repeating it — went stale. A galaxy
+    #    entry carries a range, not a release, so it is not checked.
+    # 3. Every installed collection supports the controller running this
+    #    job. ansible-core only started EXCLUDING an incompatible
+    #    collection at install time in 2.21; before that the check was a
+    #    load-time warning, so a controller below a collection's floor
+    #    fails at run time on the deploy host. Here it fails in the job.
     - |
       python3 - <<'PY'
       import pathlib
 
       import yaml
-      from packaging.requirements import Requirement
+      from packaging.specifiers import SpecifierSet
       from packaging.version import Version
 
+      from ansible.constants import COLLECTIONS_PATHS
       from ansible.release import __version__ as ANSIBLE_VERSION
 
-      declared = {
-          entry["name"]
-          for entry in yaml.safe_load(
-              open("deploy/ansible/requirements.yml")
-          )["collections"]
-      }
-      root = (
-          pathlib.Path.home() / ".ansible" / "collections" / "ansible_collections"
+      manifest = pathlib.Path(
+          pathlib.Path("/tmp/collections-manifest").read_text().strip()
       )
+      manifest_text = manifest.read_text()
+      entries = {
+          entry["name"]: entry
+          for entry in yaml.safe_load(manifest_text)["collections"]
+      }
+      declared = set(entries)
+      root = pathlib.Path(COLLECTIONS_PATHS[0]) / "ansible_collections"
       installed = {
           f"{entry.parent.name}.{entry.name}"
           for entry in root.glob("*/*")
@@ -5149,13 +5177,24 @@ docs:validate:
       }
       missing = declared - installed
       assert not missing, (
-          f"requirements.yml declares {sorted(declared)} but "
+          f"{manifest} declares {sorted(declared)} but "
           f"{sorted(missing)} are not installed"
       )
 
       for fqcn in sorted(declared):
           namespace, _, name = fqcn.partition(".")
-          runtime = root / namespace / name / "meta" / "runtime.yml"
+          path = root / namespace / name
+
+          if entries[fqcn].get("type") == "git":
+              version = yaml.safe_load(
+                  (path / "MANIFEST.json").read_text()
+              )["collection_info"]["version"]
+              assert version in manifest_text, (
+                  f"{fqcn} installed at version {version}, which {manifest} "
+                  f"does not name — the pin and its release comment disagree"
+              )
+
+          runtime = path / "meta" / "runtime.yml"
           if not runtime.exists():
               continue
           spec = yaml.safe_load(runtime.read_text()).get("requires_ansible")
@@ -5163,14 +5202,19 @@ docs:validate:
               continue
           if isinstance(spec, list):
               spec = ",".join(spec)
-          assert Requirement(f"ansible-core{spec}").specifier.contains(
-              Version(ANSIBLE_VERSION)
-          ), (
+          try:
+              supported = SpecifierSet(spec)
+          except Exception as exc:
+              raise AssertionError(
+                  f"{fqcn} declares an unreadable requires_ansible "
+                  f"({spec!r}): {exc}"
+              ) from exc
+          assert supported.contains(Version(ANSIBLE_VERSION).base_version), (
               f"{fqcn} requires ansible{spec} but this job runs "
               f"ansible-core {ANSIBLE_VERSION}"
           )
 
-      print(f"OK {sorted(declared)} on ansible-core {ANSIBLE_VERSION}")
+      print(f"OK {sorted(declared)} from {manifest} on ansible-core {ANSIBLE_VERSION}")
       PY
   script:
     - ansible-playbook --syntax-check deploy/ansible/deploy.yml
@@ -5179,11 +5223,12 @@ docs:validate:
     # this line the collection is installed but never exercised.
     - ansible-playbook --syntax-check deploy/ansible/teardown.yml
     # The lookups the playbooks CALL, resolved for real. --syntax-check
-    # never evaluates a lookup (it only parses the YAML — proven: it
-    # passes with an empty collection path), so a lookup whose collection
-    # is missing from requirements.yml survived CI and died on the deploy
-    # host mid-run ("The lookup plugin 'ansible.builtin.cartesian' was
-    # not found" — it is only a REDIRECT to community.general.cartesian).
+    # never EVALUATES a lookup — it resolves module and action names (the
+    # teardown.yml line above is a missing community.docker caught that
+    # way) — so a lookup whose collection is missing from
+    # requirements.yml survived CI and died on the deploy host mid-run
+    # ("The lookup plugin 'ansible.builtin.cartesian' was not found" — it
+    # is only a REDIRECT to community.general.cartesian).
     # The job's before_script installs requirements.yml, so running the
     # lookup here proves that install actually delivered the plugin.
     - ansible localhost -c local -m ansible.builtin.debug -a "msg={{ lookup('ansible.builtin.cartesian', ['a'], ['b']) }}"

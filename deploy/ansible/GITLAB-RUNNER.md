@@ -39,19 +39,18 @@ Ansible playbook to install and configure a GitLab Runner with Docker executor f
 
 ### Control machine (where you run ansible-playbook)
 
-The collections are installed from git (`requirements.yml` pins each one
-to a commit), so the control machine needs **git** and **network access
-to github.com**:
+The collections come from `galaxy.ansible.com`. While its API is
+unreachable (HTTP 503, official maintenance), the install falls back to
+the git-pinned `requirements-git.yml`, which needs **git** and **network
+access to github.com**:
 
 ```bash
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install -r requirements.yml \
+  || ansible-galaxy collection install -r requirements-git.yml
 ```
 
-> This is a temporary switch, taken while `galaxy.ansible.com` is under
-> official maintenance and its API answers HTTP 503. The galaxy version
-> ranges are restored in
-> [#3265](https://gitlab.com/international-telecommunications-union/genie-ai/-/work_items/3265)
-> (deadline 2027-01-11).
+The first command stays the normal one — when galaxy answers it succeeds
+and the fallback is not used.
 
 ### Target host
 

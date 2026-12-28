@@ -40,7 +40,10 @@ RUN npm install --no-save arangojs@8.8.1 dotenv@16.6.1
 # Position: BELOW the dependency install - the install resolves its
 # transitive tree at build time (the image carries no lockfile of its own), so
 # an upgrade layer ABOVE it would silently change the runner's contents on
-# every rebuild - and still root (the USER drop comes at the end of the file).
+# every rebuild - and BEFORE the writes to package-owned paths (a package
+# that moves would restore its own files over ours), which is where the CI
+# gate's contract puts the layer - and still root (the USER drop comes at
+# the end of the file).
 #
 # `apk info -v busybox` prints the EXACT package version (with the Alpine -r
 # revision) into the build log: the build itself is the proof of what ships.

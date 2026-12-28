@@ -28,7 +28,8 @@ ARG CACHE_BUST=0
 RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
     CACHE_BUST=$CACHE_BUST DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --with-new-pkgs --fix-missing \
     -o Acquire::Retries=5 -o Dpkg::Options::=--force-confold && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
+    apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    (dpkg-query -W -f='${Package} ${Version}\n' libsqlite3-0 libssl3t64 openssl openssl-provider-legacy libc6 libc-bin 2>/dev/null || true)
 
 COPY server.py .
 

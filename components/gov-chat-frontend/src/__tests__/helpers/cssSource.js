@@ -714,23 +714,26 @@ function scanElements(template, matches) {
         // expression, not to the markup.
         if (c === quote) quote = null;
       } else if (c === '=') {
-        // A `=` separates a value only after an attribute NAME (HTML5): the
-        // `=` of `<div '</='>` is part of the name, not a separator. The tag
-        // name is not an attribute name either (`<div ="x">` opens no value),
-        // so the name must be one that starts after whitespace.
+        // A `=` separates a value only after an attribute NAME — HTML5's
+        // rule, APPROXIMATED: the name must start after whitespace. The tag
+        // name is not an attribute name (`<div ="x">` opens no value), and
+        // the `=` of `<div '</='>` belongs to the name, not to a separator.
         //
-        // KNOWN DIVERGENCE (malformed markup only): Vue's tokenizer opens a
-        // value on two shapes this rule does not — `<div a/b="x>y">` (the
-        // name `b` follows a `/`, which Vue flags with error 22) and
-        // `<div a="x"b="y>z">` (the name `b` follows a quoted value, which
-        // Vue accepts). The reader then ends the tag at the `>` INSIDE the
-        // value: it reads a shorter tag, and every attribute after the
-        // truncated value is LOST — a dropped `class` drops the element from
-        // a class-scoped scan, a dropped `variant` hides the offence it
-        // carries. So the divergence is a MISSED detection, not only a bogus
-        // one. No shipped template carries those shapes (Prettier always
-        // separates the attributes with a space); the exact rule needs Vue's
-        // attribute state machine.
+        // KNOWN DIVERGENCE (malformed markup only): HTML5 tolerates a name
+        // that directly follows another attribute (a parse error, but the
+        // value still opens) and Vue's tokenizer opens one on two shapes
+        // this rule does not — `<div a/b="x>y">` (the name `b` follows a
+        // `/`, which Vue flags with error 22) and `<div a="x"b="y>z">` (the
+        // name `b` follows a quoted value, which Vue accepts). The reader
+        // then ends the tag at the `>` INSIDE the value and LOSES every
+        // attribute after it: a dropped `class` drops the element from a
+        // class-scoped scan, a dropped `variant` hides the offence it
+        // carries — a MISSED detection, not only a bogus one. The pre-diff
+        // reader read those two families correctly, so this rule TRADES them
+        // for the tag-name case; no shipped template carries either shape.
+        // It also does not track an UNQUOTED value — `<div a=b="x>y">` ends
+        // the tag where HTML5 ends it, right for the wrong reason. The exact
+        // rule needs Vue's attribute state machine.
         let k = j - 1;
         while (k > at && /\s/.test(src[k])) k -= 1;
         let s = k;

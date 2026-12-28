@@ -629,7 +629,7 @@ describe('elementsWithClass', () => {
     // started with whitespace or was empty, and a typo'd one answered []
     // silently — the gate went green over a component it never checked.
     const template = '<div class="okf-x__row">x</div>';
-    for (const bad of ['', '   ', 'okf x', undefined, null]) {
+    for (const bad of ['', '   ', 'okf x', 'okf\tx', 'okf\nx', 'okf\fx', 'okf\rx', undefined, null]) {
       expect(() => elementsWithClass(template, bad)).toThrow(TypeError);
     }
     // a selector-shaped token is still a legal class name: the HTML class
@@ -654,6 +654,9 @@ describe('elementsWithClass', () => {
     // space is part of the token
     expect(elementsWithClass('<div class="a\u00a0b">x</div>', 'a\u00a0b')).toHaveLength(1);
     expect(elementsWithClass('<div class="a\u00a0b">x</div>', 'a')).toEqual([]);
+    // CR and FF are ASCII whitespace, so they split the token too
+    expect(elementsWithClass('<div class="a\rb">x</div>', 'b')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a\fb">x</div>', 'b')).toHaveLength(1);
   });
 
   test('a class token that only starts with the name is not the name (#3253)', () => {

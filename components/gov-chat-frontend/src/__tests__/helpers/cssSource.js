@@ -598,6 +598,13 @@ function scanElements(template, matches) {
         k = e;
         if (depth === 0) end = e;
       }
+      // The element never closed (the template ran out, or a close tag the
+      // close-syntax rejects): span to the template end instead of silently
+      // truncating to the open tag — a truncated html would make a
+      // downstream empty-content verdict fire against cut-off evidence
+      // (#3242). Malformed markup has no exact span; over-inclusion is the
+      // honest direction.
+      if (depth > 0) end = src.length;
     }
     out.push({ tag, html: raw.slice(lt, end) });
     // keep scanning inside the element, so a nested one is returned too
@@ -610,8 +617,16 @@ function scanElements(template, matches) {
  *  The name is anchored with `(?![\w-])`, not `\b` — `\b` fires before a
  *  hyphen, so a hyphen-suffixed sibling tag (`ds-pill-group`) would match
  *  the `ds-pill` pattern (#3238). The same idiom serves
- *  `elementsWithClass`'s class matcher. */
+ *  `elementsWithClass`'s class matcher.
+ *  A name that cannot anchor a tag at all (empty, or not a tag-name shape)
+ *  throws: it would otherwise answer [] — or, when empty, match the close
+ *  tags — silently, and the consuming gate would go green over a component
+ *  it never checked (#3241). A well-formed name the template lacks is not an
+ *  error: absence checks are a legitimate consumer. */
 function elementsOf(template, tagName) {
+  if (typeof tagName !== 'string' || !/^[A-Za-z][\w.-]*$/.test(tagName)) {
+    throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
+  }
   const openRe = new RegExp(`^<${tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
   return scanElements(template, (open) => openRe.test(open));
 }

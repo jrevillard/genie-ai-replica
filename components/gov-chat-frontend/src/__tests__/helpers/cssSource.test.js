@@ -384,6 +384,52 @@ describe('elementsOf', () => {
     expect(tags.map((p) => p.tag)).toEqual(['<ds-status-tag>']);
     expect(tags[0].html).toBe('<ds-status-tag><ds-status-tag-draft>x</ds-status-tag-draft>mid</ds-status-tag>');
   });
+
+  test('throws on a name that cannot anchor an open tag (#3241)', () => {
+    // A typo'd or empty name would otherwise answer [] silently and the
+    // consuming gate would pass over a component it never checked.
+    const template = '<DsPill class="real">new</DsPill>';
+    for (const bad of ['', '   ', 'Ds Pill', '<DsPill', 'pill(', undefined, null]) {
+      expect(() => elementsOf(template, bad)).toThrow();
+    }
+  });
+
+  test('a well-formed name with no match still answers [] (#3241)', () => {
+    // Absence checks are a legitimate consumer: the throw is for names that
+    // cannot anchor a tag at all, not for names the template lacks.
+    const template = '<DsPill class="real">new</DsPill>';
+    expect(elementsOf(template, 'DsGone')).toEqual([]);
+  });
+});
+
+describe('scanElements — unclosed elements (#3242)', () => {
+  test('an element with no close at all spans to the template end, not to its open tag', () => {
+    // A truncated html would make a downstream empty-content verdict fire
+    // against evidence the reader cut off.
+    const template = '<DsModal class="x">body text<dt>item</dt>tail';
+    const rows = elementsOf(template, 'DsModal');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe(template);
+  });
+
+  test('an element whose only close is rejected spans to the template end', () => {
+    // `</DsModal sloppy>` is no close this reader accepts (Prettier never
+    // emits it, a hand-written fixture can); the element is unclosed.
+    const template = '<DsModal>body</DsModal sloppy>tail<span/>';
+    const rows = elementsOf(template, 'DsModal');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe(template);
+  });
+
+  test('a well-formed element after an unclosed one is still found', () => {
+    const template = '<DsModal>unclosed<dt>x</dt><DsPill class="next">ok</DsPill>';
+    const rows = elementsOf(template, 'DsModal');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe(template);
+    const pills = elementsOf(template, 'DsPill');
+    expect(pills.map((p) => p.tag)).toEqual(['<DsPill class="next">']);
+    expect(pills[0].html).toBe('<DsPill class="next">ok</DsPill>');
+  });
 });
 
 describe('elementsWithClass', () => {

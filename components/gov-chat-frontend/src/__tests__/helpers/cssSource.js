@@ -397,6 +397,29 @@ function selectorIdentity(selector) {
   return compound;
 }
 
+/** A literal string with its regex metacharacters escaped, for interpolation
+ *  into a RegExp source. */
+function escapeRe(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** A literal tag or class name as a whole-token regex source: escaped, then
+ *  `(?![\w-])` — NOT `\b`, which fires before a hyphen and lets a
+ *  hyphen-suffixed sibling (`ds-pill-group`, `<button-group>`) match (#3238).
+ *  One helper so the escape and anchor idiom cannot drift between the
+ *  selector matcher and the element scanners (#3244). Callers add their own
+ *  leading boundary (`^<`, `(^|\s)`). */
+function namePattern(name) {
+  return `${escapeRe(name)}(?![\\w-])`;
+}
+
+/** One tag-name grammar shared by the scanner's open-tag parse and
+ *  elementsOf's validation: a letter first, then word chars, `.`, `:` and
+ *  `-` (custom elements, namespaced tags). */
+const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
+const OPEN_TAG_NAME = new RegExp(`^<(${TAG_NAME_SRC})`);
+const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
+
 /**
  * True when any selector in `selectorList` targets the element `target`
  * (one simple selector such as `.ds-pill`) as its subject. Prefixes
@@ -411,8 +434,7 @@ function selectorIdentity(selector) {
  * every call, so a global one keeps no state from one call to the next.
  */
 function selectorTargets(selectorList, target) {
-  const wholeName = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])');
-  const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : wholeName(target);
+  const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : new RegExp(namePattern(target));
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -528,6 +550,26 @@ function declares(body, prop, value) {
   return fold(normalize(effective)) === fold(normalize(value));
 }
 
+/** HTML void elements: they carry no close tag, so their markup span is the
+ *  open tag alone — the unclosed-element fallback in `scanElements` must not
+ *  apply to them. */
+const VOID_ELEMENTS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr'
+]);
+
 /** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
  *  comments are dropped, a `<` that does not open a tag (an expression such
  *  as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
@@ -537,7 +579,6 @@ function declares(body, prop, value) {
  *  returned as well, and a `<` inside an interpolation (`{{ a<b }}`) is an
  *  operator, not a tag. */
 function scanElements(template, matches) {
-  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const raw = template.replace(/<!--[\s\S]*?-->/g, '');
   // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked
   const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, '\u0000'));
@@ -572,16 +613,26 @@ function scanElements(template, matches) {
     }
     const j = tagEnd(lt);
     const tag = raw.slice(lt, j);
+    const open = OPEN_TAG_NAME.exec(tag);
+    if (!open) {
+      // A close-shaped tag is not an element (e.g. `</foo class="a">`): skip
+      // it before the predicate runs, so predicates only ever see open tags.
+      i = j;
+      continue;
+    }
     if (!matches(src.slice(lt, j))) {
       i = j;
       continue;
     }
     let end = j;
-    if (!tag.trimEnd().endsWith('/>')) {
-      const name = escapeRe(/^<([A-Za-z][\w.-]*)/.exec(tag)[1]);
-      // `(?![\w-])`, not `\b` — the hyphen-boundary rationale is on elementsOf (#3238)
-      const openRe = new RegExp(`^<${name}(?![\\w-])`);
-      const closeRe = new RegExp(`^<\\/${name}\\s*>`);
+    const name = open[1];
+    // Vue SFC templates are case-sensitive — `<DIV>` is a component, not a
+    // native tag — so the void check compares the exact lowercase name: a
+    // component named like a void element (`<Link>`) has a close tag. A
+    // void element's span is the open tag alone.
+    if (!VOID_ELEMENTS.has(name) && !tag.trimEnd().endsWith('/>')) {
+      const openRe = new RegExp(`^<${namePattern(name)}`);
+      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -598,6 +649,13 @@ function scanElements(template, matches) {
         k = e;
         if (depth === 0) end = e;
       }
+      // The element never closed (the template ran out, or a close tag the
+      // close-syntax rejects): span to the template end instead of silently
+      // truncating to the open tag — a truncated html would make a
+      // downstream empty-content verdict fire against cut-off evidence
+      // (#3242). Malformed markup has no exact span; over-inclusion is the
+      // honest direction.
+      if (depth > 0) end = src.length;
     }
     out.push({ tag, html: raw.slice(lt, end) });
     // keep scanning inside the element, so a nested one is returned too
@@ -607,12 +665,19 @@ function scanElements(template, matches) {
 }
 
 /** Every `<tagName>` element in a template: its open tag and its full markup.
- *  The name is anchored with `(?![\w-])`, not `\b` — `\b` fires before a
- *  hyphen, so a hyphen-suffixed sibling tag (`ds-pill-group`) would match
- *  the `ds-pill` pattern (#3238). The same idiom serves
- *  `elementsWithClass`'s class matcher. */
+ *  The name is anchored through `namePattern` (#3238); the same idiom serves
+ *  `elementsWithClass`'s class matcher.
+ *  An empty name matched the close tags (crashing the scan on the first one)
+ *  or answered [] on a close-tag-free template; a typo'd name answered []
+ *  silently — either way the consuming gate went green over a component it
+ *  never checked (#3241). A name that cannot anchor a tag at all (empty, or
+ *  not a tag-name shape) now throws; a well-formed name the template lacks
+ *  is not an error: absence checks are a legitimate consumer. */
 function elementsOf(template, tagName) {
-  const openRe = new RegExp(`^<${tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+  if (typeof tagName !== 'string' || !TAG_NAME.test(tagName)) {
+    throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
+  }
+  const openRe = new RegExp(`^<${namePattern(tagName)}`);
   return scanElements(template, (open) => openRe.test(open));
 }
 
@@ -666,7 +731,7 @@ function attributesOf(tag) {
 /** Every element whose static `class="…"` attribute lists `className`: its
  *  open tag and its full markup. */
 function elementsWithClass(template, className) {
-  const classRe = new RegExp(`(^|\\s)${className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+  const classRe = new RegExp(`(^|\\s)${namePattern(className)}`);
   return scanElements(template, (open) => {
     const attr = /\sclass="([^"]*)"/.exec(open);
     return Boolean(attr && classRe.test(attr[1]));
@@ -689,5 +754,6 @@ module.exports = {
   elementsOf,
   elementsWithClass,
   scanElements,
-  attributesOf
+  attributesOf,
+  namePattern
 };

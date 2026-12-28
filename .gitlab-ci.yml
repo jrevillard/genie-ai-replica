@@ -5123,9 +5123,11 @@ docs:validate:
     # endpoint answering an error, the collection endpoints answering 429
     # or 502, the metadata endpoints, a response that is not JSON, a
     # connection that never answered, a server skipped after an unexpected
-    # error, and an artifact download that fails with a connection or an
-    # HTTP-status error. A collection galaxy does not carry is NOT one of
-    # them — a 404 there yields an empty version list, and the failure
+    # error, and an artifact download that fails with a connection error
+    # or an HTTP 5xx status error. A 404 or a 429 at the artifact tier
+    # is NOT one of them: the trigger names the 5xx codes, so those
+    # stay loud. A collection galaxy does not carry is NOT one of them
+    # either — a 404 there yields an empty version list, and the failure
     # names no server — so a broken canonical manifest still fails the
     # job.
     #

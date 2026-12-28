@@ -430,6 +430,33 @@ describe('scanElements — unclosed elements (#3242)', () => {
     expect(pills.map((p) => p.tag)).toEqual(['<DsPill class="next">']);
     expect(pills[0].html).toBe('<DsPill class="next">ok</DsPill>');
   });
+
+  test('a void element spans its open tag only — it has no close tag to find', () => {
+    // The unclosed fallback must not apply to tags that are legitimately
+    // unclosed: an `<input>` or `<br>` would otherwise swallow the rest of
+    // the template.
+    const template = '<input class="x">tail<p>after</p>';
+    const rows = elementsOf(template, 'input');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<input class="x">');
+    expect(elementsOf('<BR class="x">tail', 'BR')[0].html).toBe('<BR class="x">');
+  });
+
+  test('a void element with a static class spans its open tag only', () => {
+    const template = '<img class="okf-x__row" src="a.png">rest<p>after</p>';
+    const rows = elementsWithClass(template, 'okf-x__row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<img class="okf-x__row" src="a.png">');
+  });
+
+  test('a colon-namespaced tag closes on its own close tag', () => {
+    // The name grammar stops at `:`, so `<svg:rect>` was read as `svg` and
+    // could never match its `</svg:rect>` close.
+    const template = '<svg:rect x="1">a</svg:rect>tail';
+    const rows = elementsOf(template, 'svg:rect');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<svg:rect x="1">a</svg:rect>');
+  });
 });
 
 describe('elementsWithClass', () => {

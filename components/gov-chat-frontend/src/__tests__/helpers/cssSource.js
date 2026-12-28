@@ -544,6 +544,26 @@ function declares(body, prop, value) {
   return fold(normalize(effective)) === fold(normalize(value));
 }
 
+/** HTML void elements: they carry no close tag, so their markup span is the
+ *  open tag alone — the unclosed-element fallback in `scanElements` must not
+ *  apply to them. */
+const VOID_ELEMENTS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr'
+]);
+
 /** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
  *  comments are dropped, a `<` that does not open a tag (an expression such
  *  as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
@@ -592,8 +612,8 @@ function scanElements(template, matches) {
       continue;
     }
     let end = j;
-    if (!tag.trimEnd().endsWith('/>')) {
-      const name = /^<([A-Za-z][\w.-]*)/.exec(tag)[1];
+    const name = /^<([A-Za-z][\w.:-]*)/.exec(tag)[1];
+    if (!tag.trimEnd().endsWith('/>') && !VOID_ELEMENTS.has(name.toLowerCase())) {
       const openRe = new RegExp(`^<${namePattern(name)}`);
       const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
       let depth = 1;
@@ -636,7 +656,7 @@ function scanElements(template, matches) {
  *  it never checked (#3241). A well-formed name the template lacks is not an
  *  error: absence checks are a legitimate consumer. */
 function elementsOf(template, tagName) {
-  if (typeof tagName !== 'string' || !/^[A-Za-z][\w.-]*$/.test(tagName)) {
+  if (typeof tagName !== 'string' || !/^[A-Za-z][\w.:-]*$/.test(tagName)) {
     throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
   }
   const openRe = new RegExp(`^<${namePattern(tagName)}`);

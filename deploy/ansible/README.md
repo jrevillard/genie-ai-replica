@@ -59,7 +59,7 @@ reason fails the job loudly. The command above falls back on any failure
 of the first command — if the fallback was not needed and the first
 command failed, read the error rather than assuming the outage.
 
-Two things to know about the fallback:
+Three things to know about the fallback:
 
 - **It installs the SAME releases the canonical manifest would.**
   `requirements.yml` asks for `">=4.0.0"`, which resolves to the NEWEST

@@ -5215,8 +5215,10 @@ docs:validate:
       # The pin of a git entry is `version: <sha> # <tag>`. This is a
       # SECOND, text-level reader of the manifest on purpose: the release
       # tag exists only in the YAML comment, which yaml.safe_load drops,
-      # and deriving it from MANIFEST.json would make the "the pin is the
-      # release commit" check circular.
+      # and deriving it from MANIFEST.json would make the version==tag
+      # comparison tautological — the tag would be DEFINED as the installed
+      # version. The release-commit check would survive that: the upstream
+      # tag still has to point at the pinned sha.
       pins = {}
       for block in re.split(r"(?m)^\s*-\s+name:\s*", manifest_text)[1:]:
           pin = re.search(r"version:\s*([0-9a-f]{40})\s*#\s*(\S+)", block)
@@ -5271,7 +5273,10 @@ docs:validate:
               subprocess.TimeoutExpired,
               OSError,
           ) as exc:
-              detail = (getattr(exc, "stderr", "") or "").strip()
+              detail = getattr(exc, "stderr", "") or ""
+              if isinstance(detail, bytes):
+                  detail = detail.decode(errors="replace")
+              detail = detail.strip()
               raise AssertionError(
                   f"{fqcn}: could not read the {tag} tag from {source} "
                   f"({detail or exc}) — the pinned repository is unreachable"

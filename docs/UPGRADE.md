@@ -44,7 +44,7 @@ the job loudly. The command above falls back on any failure of the first
 command — if the fallback was not needed and the first command failed, read
 the error rather than assuming the outage.
 
-Two details a controller that already installed the collections should know:
+Three details a controller that already installed the collections should know:
 
 - **A galaxy version range does not adapt the install to your controller.**
   The `">=4.0.0"` range resolves the NEWEST release matching it —

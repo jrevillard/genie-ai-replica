@@ -54,13 +54,13 @@ and the fallback is not used. `--offline` keeps the fallback off galaxy
 entirely, so a fallback manifest that forgot a dependency fails naming
 the requirement it could not satisfy; `--force` makes the fallback work
 over a collection that is already installed — the state a control machine
-is left in when the first command failed part-way through the set, and
-the state it is in after a pre-outage deploy when the installed version
-no longer satisfies the range.
+is left in when the first command failed part-way through the set, and the
+state it is in when the installed version no longer satisfies the range
+(a pre-outage deploy, before the range was tightened).
 
 The control machine needs **ansible-core 2.19+** — the floor
 `community.general` 14.1.0 declares (`--offline` itself is known to
-ansible-core since 2.15; the floor is the collection's, not the flag's). A
+ansible-core since 2.14; the floor is the collection's, not the flag's). A
 controller below the floor still installs the collection and only warns at
 load time that it does not support that ansible-core — see
 [Collection install](README.md#collection-install).

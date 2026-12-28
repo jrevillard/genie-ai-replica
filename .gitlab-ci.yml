@@ -1370,6 +1370,32 @@ gemnasium-python-dependency_scanning:
     - ': "${GEMNASIUM_LOCK_DIR:?GEMNASIUM_LOCK_DIR must be set by each job}"'
     - ': "${GEMNASIUM_LOCK_FILE:?GEMNASIUM_LOCK_FILE must be set by each job}"'
     - ': "${PIP_REQUIREMENTS_FILE:?PIP_REQUIREMENTS_FILE must be set by each job}"'
+  # The template's own scan, then the guard that makes "this job measured
+  # nothing" a FAILURE. The guard lives in the script phase on purpose: an
+  # after_script cannot change a job's exit code, so a missing report there
+  # would leave the job green over zero coverage -- the exact failure this
+  # base exists to repair (the retriever and reranker locks were unmeasured
+  # for weeks and nobody noticed).
+  # The template's own scan, spelled out so the guard can run in the SAME
+  # phase. The template's script is exactly `/analyzer run` on this instance
+  # (18.2.8-ee; the GA migration is tracked in #2244 -- re-check this line
+  # when the instance moves, and the guard below will report the drift
+  # loudly: a scanner that ran differently writes no report).
+  #
+  # The guard lives in the script phase on purpose: an after_script cannot
+  # change a job's exit code, so a missing report there would leave the job
+  # green over zero coverage -- the exact failure this base exists to
+  # repair (the retriever and reranker locks were unmeasured for weeks and
+  # nobody noticed). The repo's shell gate forbids YAML tags in script
+  # items, so !reference (GitLab's way to inherit a script) is not an
+  # option here.
+  script:
+    - /analyzer run
+    - |
+      if [ ! -f "$GEMNASIUM_LOCK_DIR/gl-dependency-scanning-report.json" ] && [ ! -f gl-dependency-scanning-report.json ]; then
+        echo "ERROR the analyzer produced no dependency-scanning report for ${GEMNASIUM_LOCK_DIR} - this job measured nothing"
+        exit 1
+      fi
     # The scan copy is made here and not per job: a job-level before_script
     # REPLACES the base's (GitLab merges the hash, not the arrays), so a
     # copy in the job would drop the guards above. The copy is skipped when
@@ -1387,9 +1413,10 @@ gemnasium-python-dependency_scanning:
     # there). The SBOM upload globs **/gl-sbom-*.cdx.json, so the SBOM
     # itself needs no move.
     - cd "$CI_PROJECT_DIR" && mv -f "$GEMNASIUM_LOCK_DIR/gl-dependency-scanning-report.json" ./ 2>/dev/null || true
-    # A silent no-op here would green three jobs over zero coverage -- the
-    # exact failure this base exists to repair. Say it loudly instead.
-    - test -f gl-dependency-scanning-report.json || echo "WARNING no gl-dependency-scanning-report.json at the project root - the analyzer wrote its report somewhere else, so this job measured nothing"
+    # The guard above already fails the job when there is no report at all;
+    # this is the diagnostic for the case where the report exists but the
+    # move did not land it at the project root the upload looks in.
+    - test -f gl-dependency-scanning-report.json || echo "WARNING no gl-dependency-scanning-report.json at the project root - the analyzer wrote its report somewhere else, so the upload will carry no dependency-scanning report"
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:

@@ -5193,6 +5193,11 @@ docs:validate:
 
       canonical_entries = entries_of(canonical)
       fallback_entries = entries_of(fallback)
+      for name, entry in fallback_entries.items():
+          assert entry.get("type") == "git" and entry.get("source"), (
+              f"{fallback} entry {name} is not a git source — the fallback "
+              f"is installed with --offline, which never reaches galaxy"
+          )
       undeclared = set(canonical_entries) - set(fallback_entries)
       assert not undeclared, (
           f"{canonical} declares {sorted(canonical_entries)} but {fallback} "
@@ -5207,7 +5212,11 @@ docs:validate:
       entries = entries_of(manifest)
       declared = set(entries)
 
-      # The pin of a git entry is `version: <sha> # <tag>`.
+      # The pin of a git entry is `version: <sha> # <tag>`. This is a
+      # SECOND, text-level reader of the manifest on purpose: the release
+      # tag exists only in the YAML comment, which yaml.safe_load drops,
+      # and deriving it from MANIFEST.json would make the "the pin is the
+      # release commit" check circular.
       pins = {}
       for block in re.split(r"(?m)^\s*-\s+name:\s*", manifest_text)[1:]:
           pin = re.search(r"version:\s*([0-9a-f]{40})\s*#\s*(\S+)", block)
@@ -5255,11 +5264,17 @@ docs:validate:
                   capture_output=True,
                   text=True,
                   check=True,
+                  timeout=60,
               ).stdout
-          except (subprocess.CalledProcessError, OSError) as exc:
+          except (
+              subprocess.CalledProcessError,
+              subprocess.TimeoutExpired,
+              OSError,
+          ) as exc:
+              detail = (getattr(exc, "stderr", "") or "").strip()
               raise AssertionError(
                   f"{fqcn}: could not read the {tag} tag from {source} "
-                  f"({exc}) — the pinned repository is unreachable"
+                  f"({detail or exc}) — the pinned repository is unreachable"
               ) from exc
           refs = {}
           for line in remote.splitlines():

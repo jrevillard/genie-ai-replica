@@ -61,6 +61,10 @@ Two details a controller that already installed the collections should know:
 - **The fallback's pins are commits, so they are immutable.** A git tag can
   be moved upstream; a commit SHA cannot. Upgrading the fallback's
   collections is a deliberate edit of the SHA in `requirements-git.yml`.
+- **After the outage, re-run the install with `-U`** to pick up the newest
+  release again: the `">=4.0.0"` range is satisfied by the pinned release,
+  so a plain re-run prints "Nothing to do" and leaves the deployment on
+  the fallback's version.
 
 ### The agentic path is the default answering path
 

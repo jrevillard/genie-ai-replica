@@ -6,6 +6,10 @@
 # The fallback is used only while galaxy itself is the thing that
 # failed; when galaxy answers, this file is used again — nothing has to
 # be switched back by hand.
+#
+# A collection added here must be declared in requirements-git.yml too,
+# and needs a public git repository: the fallback cannot install what has
+# no public source. The docs:validate job asserts the first half.
 collections:
   - name: community.docker
     version: ">=4.0.0"

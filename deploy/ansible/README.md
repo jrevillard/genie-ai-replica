@@ -69,6 +69,10 @@ Two things to know about the fallback:
 - **Its pins are commits, so they are immutable.** A git tag can be
   moved; a commit SHA cannot. Upgrading the fallback's collections is a
   deliberate edit of the SHA in `requirements-git.yml`.
+- **After the outage, re-run the install with `-U`** to pick up the
+  newest release again. The `">=4.0.0"` range is satisfied by the pinned
+  release, so a plain re-run prints "Nothing to do" and leaves the
+  operator on the fallback's version.
 
 > **A galaxy version range does not adapt the install to your
 > controller.** It resolves the newest release matching it —

@@ -18,20 +18,16 @@ jest.mock('https', () => ({
   Agent: jest.fn().mockReturnValue({})
 }));
 
-jest.mock('fs', () => ({
-  // The real fs carries ReadStream; `destroy` (compression's response-close
-  // path, reached since compression 1.8.2) does `stream instanceof
-  // fs.ReadStream`, and a mock without the class throws "Right-hand side of
-  // 'instanceof' is not an object". The class is never instantiated here —
-  // a response is not an fs read stream — so the mock stays faithful.
-  ReadStream: class ReadStream {},
-  createWriteStream: jest.fn(() => ({
-    on: jest.fn((event, cb) => {
-      if (event === 'finish') setTimeout(cb, 0);
-    }),
-    pipe: jest.fn()
-  }))
-}));
+jest.mock('fs', () =>
+  require('../../helpers/fsMock')({
+    createWriteStream: jest.fn(() => ({
+      on: jest.fn((event, cb) => {
+        if (event === 'finish') setTimeout(cb, 0);
+      }),
+      pipe: jest.fn()
+    }))
+  })
+);
 
 jest.mock(
   '../../../../shared-lib',

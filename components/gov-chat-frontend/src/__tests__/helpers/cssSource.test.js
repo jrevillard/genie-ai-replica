@@ -696,6 +696,23 @@ describe('elementsWithClass', () => {
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 
+  test('a `=` that follows the tag name opens no value', () => {
+    // HTML5: the tag name is not an attribute name, so `<div ="x">` opens no
+    // value — the tag ends at its own '>' and the sibling after it is still
+    // read (Vue reads that sibling too).
+    const template = '<div ="x>y</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+    expect(elementsWithClass(template, 'ds-pill')).toHaveLength(1);
+  });
+
+  test('the look-back for the attribute name stays inside the tag', () => {
+    // the tag's own '<' ends the look-back, so text before the tag cannot
+    // turn the tag name into an attribute name — Vue reads the sibling
+    // after it as a sibling too.
+    const template = 'hello <div ="x>y</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
   test('whitespace may sit between the name and the `=` — the value still opens', () => {
     // HTML5's after-attribute-name state: `a = "b"` is the attribute `a`
     // with the value `b`, so the '>' inside the value does not end the tag.

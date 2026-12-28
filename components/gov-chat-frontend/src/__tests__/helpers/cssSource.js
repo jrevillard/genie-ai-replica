@@ -506,6 +506,9 @@ function isClassName(name) {
  * `selectorTargets('.ds-pill', 'pill')` — a target that names no class —
  * answers false instead of matching the tail of `.ds-pill` (#3252). The
  * RIGHT boundary stays loose: a compound `.a.b` does reach a `.a` element.
+ * The match is TEXTUAL: a `*` target finds a rule whose subject compound
+ * CONTAINS `*` — it is not the universal selector, so a caller that wants
+ * every element asks with a RegExp.
  * A RegExp target is left unanchored: it names a family of spellings, and
  * its own pattern carries its boundaries.
  *
@@ -711,10 +714,14 @@ function scanElements(template, matches) {
         if (c === quote) quote = null;
       } else if (c === '=') {
         // A `=` separates a value only after an attribute NAME (HTML5): the
-        // `=` of `<div '</='>` is part of the name, not a separator.
+        // `=` of `<div '</='>` is part of the name, not a separator. The tag
+        // name is not an attribute name either (`<div ="x">` opens no value),
+        // so the name must be one that starts after whitespace.
         let k = j - 1;
         while (k > at && /\s/.test(src[k])) k -= 1;
-        afterEquals = k > at && /[^\s=/>]/.test(src[k]);
+        let s = k;
+        while (s > at && /[^\s=/>]/.test(src[s])) s -= 1;
+        afterEquals = /\s/.test(src[s]);
       } else if (c === '"' || c === "'") {
         // A VALUE opens only right after an `=` — elsewhere a quote is an
         // attribute-name character (HTML5) and opens nothing. Opening one

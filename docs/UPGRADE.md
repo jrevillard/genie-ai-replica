@@ -38,9 +38,9 @@ galaxy for a dependency, so a fallback manifest that forgot one fails
 naming the requirement it could not satisfy instead of a galaxy error that
 blames the outage.
 
-One deliberate difference from CI: CI falls back only when the failure names
-the galaxy endpoint, so a canonical manifest broken for another reason fails
-the job loudly. The command above falls back on any failure of the first
+One deliberate difference from CI: CI falls back only when the failure is one
+of the endpoint failure shapes ansible-core raises, so a canonical manifest
+broken for another reason fails the job loudly. The command above falls back on any failure of the first
 command — if the fallback was not needed and the first command failed, read
 the error rather than assuming the outage.
 

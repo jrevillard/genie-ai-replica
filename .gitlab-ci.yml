@@ -5140,7 +5140,7 @@ docs:validate:
       if ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1; then
         cat /tmp/collection-install.log
         MANIFEST=deploy/ansible/requirements.yml
-      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*urlopen error" /tmp/collection-install.log; then
+      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])" /tmp/collection-install.log; then
         cat /tmp/collection-install.log
         echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
         ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
@@ -5222,7 +5222,12 @@ docs:validate:
           for block in re.split(r"(?m)^\s*-\s+name:\s*", text)[1:]:
               pin = re.search(r"version:\s*([0-9a-f]{40})\s*#\s*(\S+)", block)
               if pin:
-                  pins[block.split()[0]] = (pin.group(1), pin.group(2))
+                  # The same key space as entries_of: the YAML name
+                  # without its quotes.
+                  pins[block.split()[0].strip("\"'")] = (
+                      pin.group(1),
+                      pin.group(2),
+                  )
           return pins
 
       def release_commit(fqcn, entry, sha, tag):

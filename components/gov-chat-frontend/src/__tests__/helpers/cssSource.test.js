@@ -229,6 +229,14 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.row :is(.other, .chip)', '.ds-pill')).toBe(true);
   });
 
+  test('a `*` target is textual, not the universal selector', () => {
+    // the match is textual: a `*` target finds a compound that carries a `*`
+    // no word character or hyphen follows — it does not reach every element
+    expect(selectorTargets('.ds-pill', '*')).toBe(false);
+    expect(selectorTargets('ab*', '*')).toBe(true);
+    expect(selectorTargets('a*b', '*')).toBe(false);
+  });
+
   test('a scoped escape is read as what its compiler keeps: it names no element of its own', () => {
     // compiled by @vue/compiler-sfc 3.5.44 with `scoped`: `.row :deep(.chip)`
     // becomes `.row[data-v-…] .chip`

@@ -507,9 +507,9 @@ function isClassName(name) {
  * answers false instead of matching the tail of `.ds-pill` (#3252). The
  * RIGHT boundary stays loose: a compound `.a.b` does reach a `.a` element.
  * The match is TEXTUAL: a `*` target finds a rule whose subject compound
- * carries a `*` as a whole token (a `*` inside a name, `a*b`, is not one) —
- * it is not the universal selector, so a caller that wants every element
- * asks with a RegExp.
+ * carries a `*` that no word character or hyphen follows (`ab*` carries
+ * one, `a*b` does not) — it is not the universal selector, so a caller
+ * that wants every element asks with a RegExp.
  * A RegExp target is left unanchored: it names a family of spellings, and
  * its own pattern carries its boundaries.
  *
@@ -724,10 +724,13 @@ function scanElements(template, matches) {
         // name `b` follows a `/`, which Vue flags with error 22) and
         // `<div a="x"b="y>z">` (the name `b` follows a quoted value, which
         // Vue accepts). The reader then ends the tag at the `>` INSIDE the
-        // value: it reads a shorter tag and a truncated attribute value — a
-        // false offence, never a missing element. No shipped template carries
-        // those shapes (Prettier always separates the attributes with a
-        // space); the exact rule needs Vue's attribute state machine.
+        // value: it reads a shorter tag, and every attribute after the
+        // truncated value is LOST — a dropped `class` drops the element from
+        // a class-scoped scan, a dropped `variant` hides the offence it
+        // carries. So the divergence is a MISSED detection, not only a bogus
+        // one. No shipped template carries those shapes (Prettier always
+        // separates the attributes with a space); the exact rule needs Vue's
+        // attribute state machine.
         let k = j - 1;
         while (k > at && /\s/.test(src[k])) k -= 1;
         let s = k;

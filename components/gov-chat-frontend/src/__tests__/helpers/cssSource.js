@@ -507,8 +507,9 @@ function isClassName(name) {
  * answers false instead of matching the tail of `.ds-pill` (#3252). The
  * RIGHT boundary stays loose: a compound `.a.b` does reach a `.a` element.
  * The match is TEXTUAL: a `*` target finds a rule whose subject compound
- * CONTAINS `*` — it is not the universal selector, so a caller that wants
- * every element asks with a RegExp.
+ * carries a `*` as a whole token (a `*` inside a name, `a*b`, is not one) —
+ * it is not the universal selector, so a caller that wants every element
+ * asks with a RegExp.
  * A RegExp target is left unanchored: it names a family of spellings, and
  * its own pattern carries its boundaries.
  *
@@ -717,6 +718,16 @@ function scanElements(template, matches) {
         // `=` of `<div '</='>` is part of the name, not a separator. The tag
         // name is not an attribute name either (`<div ="x">` opens no value),
         // so the name must be one that starts after whitespace.
+        //
+        // KNOWN DIVERGENCE (malformed markup only): Vue's tokenizer opens a
+        // value on two shapes this rule does not — `<div a/b="x>y">` (the
+        // name `b` follows a `/`, which Vue flags with error 22) and
+        // `<div a="x"b="y>z">` (the name `b` follows a quoted value, which
+        // Vue accepts). The reader then ends the tag at the `>` INSIDE the
+        // value: it reads a shorter tag and a truncated attribute value — a
+        // false offence, never a missing element. No shipped template carries
+        // those shapes (Prettier always separates the attributes with a
+        // space); the exact rule needs Vue's attribute state machine.
         let k = j - 1;
         while (k > at && /\s/.test(src[k])) k -= 1;
         let s = k;

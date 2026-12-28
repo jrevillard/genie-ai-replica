@@ -5093,8 +5093,16 @@ docs:validate:
   image: python:3.11-slim
   stage: lint
   before_script:
+    # git clones the collections: requirements.yml pins them to git tags
+    # because galaxy.ansible.com is unreachable (HTTP 503, official
+    # maintenance — #3263), and python:3.11-slim ships no git.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
     - pip install ansible-core yamllint
-    - ansible-galaxy collection install -r deploy/ansible/requirements.yml
+    # --no-deps: every dependency is listed explicitly in requirements.yml,
+    # so the resolver never has to ask galaxy.ansible.com for one (an
+    # unlisted dependency sends it back there — the call this file
+    # exists to avoid).
+    - ansible-galaxy collection install -r deploy/ansible/requirements.yml --no-deps
   script:
     - ansible-playbook --syntax-check deploy/ansible/deploy.yml
     - ansible-playbook --syntax-check deploy/ansible/deploy-gpu.yml

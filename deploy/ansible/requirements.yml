@@ -1,7 +1,13 @@
 ---
 collections:
+  # Pinned to git tags instead of a galaxy range: galaxy.ansible.com is
+  # unreachable (HTTP 503, official maintenance — #3263), and a pinned git
+  # source installs with no galaxy API call at all. The tags are the
+  # versions the ranges resolved to for a current controller.
   - name: community.docker
-    version: ">=4.0.0"
+    source: https://github.com/ansible-collections/community.docker.git
+    version: 5.4.2
+    type: git
   # community.general carries the `cartesian` lookup that
   # roles/config_bootstrap uses to pair each Keycloak theme with each
   # realm entrypoint. `ansible.builtin.cartesian` is only a REDIRECT to
@@ -9,8 +15,22 @@ collections:
   # so the collection must be installed on the controller: without it the
   # lookup fails with "The lookup plugin 'ansible.builtin.cartesian' was
   # not found" and the config_bootstrap role aborts the deploy.
-  # No upper bound: the collection's own requires_ansible metadata
-  # (>=2.19 for the 14.x line) makes galaxy resolve a version compatible
-  # with the controller's ansible-core.
+  # The pin states the controller floor the range used to discover at
+  # install time: community.general 14.1.0 requires ansible-core >=2.19
+  # and community.docker 5.4.2 requires >=2.17. A controller below that
+  # floor now gets a runtime "does not support Ansible version" warning
+  # instead of a galaxy-resolved downgrade.
   - name: community.general
-    version: ">=4.0.0"
+    source: https://github.com/ansible-collections/community.general.git
+    version: 14.1.0
+    type: git
+  # community.general 14.1.0 declares a runtime dependency on
+  # community.library_inventory_filtering_v1 (>=1.0.0). galaxy installed
+  # that dependency on its own; a git source resolves nothing by itself,
+  # so the dependency is listed here — an unlisted dependency sends
+  # ansible-galaxy back to galaxy.ansible.com, which is the call this
+  # file exists to avoid.
+  - name: community.library_inventory_filtering_v1
+    source: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    version: 1.1.5
+    type: git

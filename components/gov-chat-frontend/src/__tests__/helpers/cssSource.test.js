@@ -384,6 +384,108 @@ describe('elementsOf', () => {
     expect(tags.map((p) => p.tag)).toEqual(['<ds-status-tag>']);
     expect(tags[0].html).toBe('<ds-status-tag><ds-status-tag-draft>x</ds-status-tag-draft>mid</ds-status-tag>');
   });
+
+  test('throws on a name that cannot anchor an open tag (#3241)', () => {
+    // A typo'd or empty name would otherwise answer [] silently and the
+    // consuming gate would pass over a component it never checked.
+    const template = '<DsPill class="real">new</DsPill>';
+    for (const bad of ['', '   ', 'Ds Pill', '<DsPill', 'pill(', undefined, null]) {
+      expect(() => elementsOf(template, bad)).toThrow();
+    }
+  });
+
+  test('a well-formed name with no match still answers [] (#3241)', () => {
+    // Absence checks are a legitimate consumer: the throw is for names that
+    // cannot anchor a tag at all, not for names the template lacks.
+    const template = '<DsPill class="real">new</DsPill>';
+    expect(elementsOf(template, 'DsGone')).toEqual([]);
+  });
+});
+
+describe('scanElements — unclosed elements (#3242)', () => {
+  test('an element with no close at all spans to the template end, not to its open tag', () => {
+    // A truncated html would make a downstream empty-content verdict fire
+    // against evidence the reader cut off.
+    const template = '<DsModal class="x">body text<dt>item</dt>tail';
+    const rows = elementsOf(template, 'DsModal');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe(template);
+  });
+
+  test('an element whose only close is rejected spans to the template end', () => {
+    // `</DsModal sloppy>` is no close this reader accepts (Prettier never
+    // emits it, a hand-written fixture can); the element is unclosed.
+    const template = '<DsModal>body</DsModal sloppy>tail<span/>';
+    const rows = elementsOf(template, 'DsModal');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe(template);
+  });
+
+  test('a well-formed element after an unclosed one is still found', () => {
+    const template = '<DsModal>unclosed<dt>x</dt><DsPill class="next">ok</DsPill>';
+    const rows = elementsOf(template, 'DsModal');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe(template);
+    const pills = elementsOf(template, 'DsPill');
+    expect(pills.map((p) => p.tag)).toEqual(['<DsPill class="next">']);
+    expect(pills[0].html).toBe('<DsPill class="next">ok</DsPill>');
+  });
+
+  test('a void element spans its open tag only — it has no close tag to find', () => {
+    // The unclosed fallback must not apply to tags that are legitimately
+    // unclosed: an `<input>` or `<img>` would otherwise swallow the rest of
+    // the template.
+    const template = '<input class="x">tail<p>after</p>';
+    const rows = elementsOf(template, 'input');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<input class="x">');
+  });
+
+  test('a void element with a static class spans its open tag only', () => {
+    const template = '<img class="okf-x__row" src="a.png">rest<p>after</p>';
+    const rows = elementsWithClass(template, 'okf-x__row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<img class="okf-x__row" src="a.png">');
+  });
+
+  test('a colon-namespaced tag closes on its own close tag', () => {
+    // The name grammar stops at `:`, so `<svg:rect>` was read as `svg` and
+    // could never match its `</svg:rect>` close.
+    const template = '<svg:rect x="1">a</svg:rect>tail';
+    const rows = elementsOf(template, 'svg:rect');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<svg:rect x="1">a</svg:rect>');
+  });
+
+  test('a PascalCase component named like a void element keeps its full markup', () => {
+    // `<Link>` / `<Source>` are Vue components with close tags, not HTML
+    // void elements — only the lowercase void spelling is void.
+    const template = '<Link class="x">text</Link><p>after</p>';
+    const rows = elementsOf(template, 'Link');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<Link class="x">text</Link>');
+  });
+
+  test('a close-shaped tag carrying a static class is skipped, not returned as an element', () => {
+    expect(elementsWithClass('</foo class="a">', 'a')).toEqual([]);
+  });
+
+  test('a mixed-case nested component stays out of the native tag depth', () => {
+    // Vue resolves an all-uppercase tag as a component, not a native tag:
+    // `<DIV>` is a component named DIV, so the outer `<div>` closes on its
+    // own `</div>`.
+    const template = '<div>A<DIV>x</DIV>B</div>';
+    expect(elementsOf(template, 'div').map((r) => r.html)).toEqual([template]);
+  });
+
+  test('tag matching is case-sensitive, as Vue SFC templates are', () => {
+    // `<DIV>` is a component named DIV and `<Link>` is not `<link>`;
+    // matching them case-insensitively would attribute component markup
+    // (or a void-truncated component like `<LINK>`) to a native tag.
+    expect(elementsOf('<DIV class="x">text</DIV>', 'div')).toEqual([]);
+    expect(elementsOf('<Link>x</Link>', 'link')).toEqual([]);
+    expect(elementsOf('<LINK>label</LINK>', 'link')).toEqual([]);
+  });
 });
 
 describe('elementsWithClass', () => {

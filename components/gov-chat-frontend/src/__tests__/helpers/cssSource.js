@@ -612,10 +612,21 @@ function scanElements(template, matches) {
       continue;
     }
     let end = j;
-    const name = /^<([A-Za-z][\w.:-]*)/.exec(tag)[1];
-    if (!tag.trimEnd().endsWith('/>') && !VOID_ELEMENTS.has(name.toLowerCase())) {
+    const open = /^<([A-Za-z][\w.:-]*)/.exec(tag);
+    const name = open ? open[1] : null;
+    // A void element's span is the open tag alone. Case folds only for the
+    // all-lowercase / all-uppercase HTML spelling: a PascalCase Vue
+    // component named like a void element (`<Link>`, `<Source>`) has a
+    // close tag and must run the close scan.
+    const voidElement =
+      name !== null &&
+      (name === name.toLowerCase() || name === name.toUpperCase()) &&
+      VOID_ELEMENTS.has(name.toLowerCase());
+    if (name !== null && !voidElement && !tag.trimEnd().endsWith('/>')) {
       const openRe = new RegExp(`^<${namePattern(name)}`);
-      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
+      // Native HTML tag names are case-insensitive: `</DIV>` closes a
+      // lowercase `<div>`.
+      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`, name === name.toLowerCase() ? 'i' : '');
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -650,11 +661,12 @@ function scanElements(template, matches) {
 /** Every `<tagName>` element in a template: its open tag and its full markup.
  *  The name is anchored through `namePattern` (#3238); the same idiom serves
  *  `elementsWithClass`'s class matcher.
- *  A name that cannot anchor a tag at all (empty, or not a tag-name shape)
- *  throws: it would otherwise answer [] — or, when empty, match the close
- *  tags — silently, and the consuming gate would go green over a component
- *  it never checked (#3241). A well-formed name the template lacks is not an
- *  error: absence checks are a legitimate consumer. */
+ *  An empty name matched the close tags (crashing the scan on the first one)
+ *  or answered [] on a close-tag-free template; a typo'd name answered []
+ *  silently — either way the consuming gate went green over a component it
+ *  never checked (#3241). A name that cannot anchor a tag at all (empty, or
+ *  not a tag-name shape) now throws; a well-formed name the template lacks
+ *  is not an error: absence checks are a legitimate consumer. */
 function elementsOf(template, tagName) {
   if (typeof tagName !== 'string' || !/^[A-Za-z][\w.:-]*$/.test(tagName)) {
     throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);

@@ -457,6 +457,27 @@ describe('scanElements — unclosed elements (#3242)', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].html).toBe('<svg:rect x="1">a</svg:rect>');
   });
+
+  test('a PascalCase component named like a void element keeps its full markup', () => {
+    // `<Link>` / `<Source>` are Vue components with close tags, not HTML
+    // void elements — only the all-lowercase / all-uppercase HTML spelling
+    // is void.
+    const template = '<Link class="x">text</Link><p>after</p>';
+    const rows = elementsOf(template, 'Link');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<Link class="x">text</Link>');
+  });
+
+  test('a lowercase native close written in uppercase still closes the element', () => {
+    const template = '<div class="a">x</DIV><p>after</p>';
+    const rows = elementsOf(template, 'div');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].html).toBe('<div class="a">x</DIV>');
+  });
+
+  test('a close-shaped tag carrying a static class is returned as-is, not a crash', () => {
+    expect(elementsWithClass('</foo class="a">', 'a')).toEqual([{ tag: '</foo class="a">', html: '</foo class="a">' }]);
+  });
 });
 
 describe('elementsWithClass', () => {

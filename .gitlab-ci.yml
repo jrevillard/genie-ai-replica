@@ -1350,8 +1350,9 @@ gemnasium-python-dependency_scanning:
 # the findings the wave closed.
 #
 # So the dataprep job scans its lock IN PLACE (requirements-slim.txt --
-# the path the 2026-12-24 census recorded, and the path this wave's 118
-# resolutions and 910 dismissals are keyed to). The two locks the census
+# the path the 2026-12-24 census recorded: 173 of the census's 1187
+# entities sit on it, 158 resolved and 15 dismissed, and 52 of this
+# branch's own 86 version moves are on it). The two locks the census
 # never measured have no verdict to lose, so each copies its own lock to a
 # name unique in the TREE (the filename is what the analyzer resolves --
 # one name for all three jobs would resolve to the same file for all
@@ -1370,17 +1371,21 @@ gemnasium-python-dependency_scanning:
     - ': "${GEMNASIUM_LOCK_DIR:?GEMNASIUM_LOCK_DIR must be set by each job}"'
     - ': "${GEMNASIUM_LOCK_FILE:?GEMNASIUM_LOCK_FILE must be set by each job}"'
     - ': "${PIP_REQUIREMENTS_FILE:?PIP_REQUIREMENTS_FILE must be set by each job}"'
-  # The template's own scan, then the guard that makes "this job measured
-  # nothing" a FAILURE. The guard lives in the script phase on purpose: an
-  # after_script cannot change a job's exit code, so a missing report there
-  # would leave the job green over zero coverage -- the exact failure this
-  # base exists to repair (the retriever and reranker locks were unmeasured
-  # for weeks and nobody noticed).
+    # The scan copy is made HERE, before the analyzer runs: the analyzer
+    # resolves PIP_REQUIREMENTS_FILE against the project tree, so the file
+    # has to exist by then. It is made in the base and not per job because a
+    # job-level before_script REPLACES the base's (GitLab merges the hash,
+    # not the arrays), and a copy in the job would drop the guards above.
+    # The copy is skipped when the job scans its lock in place.
+    - |
+      if [ "$GEMNASIUM_LOCK_FILE" != "$PIP_REQUIREMENTS_FILE" ]; then
+        cp "$GEMNASIUM_LOCK_DIR/$GEMNASIUM_LOCK_FILE" "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"
+      fi
   # The template's own scan, spelled out so the guard can run in the SAME
   # phase. The template's script is exactly `/analyzer run` on this instance
   # (18.2.8-ee; the GA migration is tracked in #2244 -- re-check this line
-  # when the instance moves, and the guard below will report the drift
-  # loudly: a scanner that ran differently writes no report).
+  # when the instance moves, and the guard below reports the drift loudly: a
+  # scanner that ran differently writes no report).
   #
   # The guard lives in the script phase on purpose: an after_script cannot
   # change a job's exit code, so a missing report there would leave the job
@@ -1389,34 +1394,20 @@ gemnasium-python-dependency_scanning:
   # nobody noticed). The repo's shell gate forbids YAML tags in script
   # items, so !reference (GitLab's way to inherit a script) is not an
   # option here.
+  #
+  # The analyzer writes the report to its target directory, which the
+  # template points at the project root (upstream: the report goes to the
+  # root of the target directory, and the template expects it ONLY there).
   script:
     - /analyzer run
     - |
-      if [ ! -f "$GEMNASIUM_LOCK_DIR/gl-dependency-scanning-report.json" ] && [ ! -f gl-dependency-scanning-report.json ]; then
-        echo "ERROR the analyzer produced no dependency-scanning report for ${GEMNASIUM_LOCK_DIR} - this job measured nothing"
+      if [ ! -f gl-dependency-scanning-report.json ]; then
+        echo "ERROR the analyzer produced no dependency-scanning report - this job measured nothing"
         exit 1
-      fi
-    # The scan copy is made here and not per job: a job-level before_script
-    # REPLACES the base's (GitLab merges the hash, not the arrays), so a
-    # copy in the job would drop the guards above. The copy is skipped when
-    # the job scans the lock in place.
-    - |
-      if [ "$GEMNASIUM_LOCK_FILE" != "$PIP_REQUIREMENTS_FILE" ]; then
-        cp "$GEMNASIUM_LOCK_DIR/$GEMNASIUM_LOCK_FILE" "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"
       fi
   after_script:
     # A scan copy is not an artifact: drop it before the upload.
     - rm -f "$GEMNASIUM_LOCK_DIR"/requirements-slim-scan-*.txt
-    # The analyzer writes its report where it scans, but the security-report
-    # upload looks for gl-dependency-scanning-report.json at the PROJECT
-    # ROOT. Put it back there (a no-op when the analyzer already wrote it
-    # there). The SBOM upload globs **/gl-sbom-*.cdx.json, so the SBOM
-    # itself needs no move.
-    - cd "$CI_PROJECT_DIR" && mv -f "$GEMNASIUM_LOCK_DIR/gl-dependency-scanning-report.json" ./ 2>/dev/null || true
-    # The guard above already fails the job when there is no report at all;
-    # this is the diagnostic for the case where the report exists but the
-    # move did not land it at the project root the upload looks in.
-    - test -f gl-dependency-scanning-report.json || echo "WARNING no gl-dependency-scanning-report.json at the project root - the analyzer wrote its report somewhere else, so the upload will carry no dependency-scanning report"
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:

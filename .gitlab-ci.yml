@@ -5105,10 +5105,10 @@ docs:validate:
     - pip install 'ansible-core==2.19.15' yamllint packaging
     # The install tries the CANONICAL manifest first — the same command
     # the operator runs — and falls back to the git-pinned one when, and
-    # only when, the failure names the galaxy endpoint. A canonical
-    # manifest broken for any other reason must fail this job, not be
-    # masked by the fallback. When galaxy answers, the canonical manifest
-    # is used again: nothing is switched back by hand.
+    # only when, the failure matches one of the endpoint failure shapes
+    # below. A canonical manifest broken for any other reason must fail
+    # this job, not be masked by the fallback. When galaxy answers, the
+    # canonical manifest is used again: nothing is switched back by hand.
     #
     # The criterion is the galaxy ENDPOINT, and it is matched by the
     # MESSAGE SHAPES ansible-core raises for it — not by the hostname.
@@ -5123,10 +5123,20 @@ docs:validate:
     # endpoint answering an error, the collection endpoints answering 429
     # or 502, the metadata endpoints, a response that is not JSON, a
     # connection that never answered, a server skipped after an unexpected
-    # error, and a transport failure while fetching the artifact. A
-    # collection galaxy does not carry is NOT one of them — a 404 there
-    # yields an empty version list, and the failure names no server — so
-    # a broken canonical manifest still fails the job.
+    # error, and an artifact download that fails with a connection or an
+    # HTTP-status error. A collection galaxy does not carry is NOT one of
+    # them — a 404 there yields an empty version list, and the failure
+    # names no server — so a broken canonical manifest still fails the
+    # job.
+    #
+    # The artifact tier has a SECOND rendering, and it is not covered: a
+    # failure inside the body transfer (a read timeout, a truncated body,
+    # a reset mid-transfer) is raised outside urllib's own error
+    # wrapping, so ansible-core renders it as "due to the following
+    # unforeseen error: ...". The same branch renders the sha256
+    # mismatch, so matching that wording whole would swallow corruption
+    # into a green job. Such a failure stays loud instead — the safe
+    # direction. Tracked in #3270.
     #
     # The fallback installs with --offline, so its resolver never asks
     # galaxy for anything. An incomplete fallback manifest then fails

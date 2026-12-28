@@ -67,9 +67,10 @@ load time that it does not support that ansible-core — see
 
 One deliberate difference from CI: CI falls back only when the failure is
 one of the endpoint failure shapes ansible-core raises, so a canonical
-manifest broken for another reason fails the job loudly. The command above falls back on any failure
-of the first command — if the fallback was not needed and the first
-command failed, read the error rather than assuming the outage.
+manifest broken for another reason fails the job loudly. The command above
+falls back on any failure of the first command — if the fallback was not
+needed and the first command failed, read the error rather than assuming
+the outage.
 
 ### Target host
 

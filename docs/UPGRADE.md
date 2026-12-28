@@ -8,6 +8,42 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The Ansible collections install from git, not from galaxy
+
+`deploy/ansible/requirements.yml` pins each Ansible collection to a **git
+commit** instead of a galaxy version range. Galaxy's own API was unreachable
+(HTTP 503, official maintenance) while `docs:validate` — and every
+deployment that installs the collections — depends on it.
+
+**What to do**: on the control machine, make sure **git** is installed and
+**github.com** is reachable, then re-run the install. The command is
+unchanged:
+
+```bash
+cd deploy/ansible
+ansible-galaxy collection install -r requirements.yml
+```
+
+Two details a controller that already installed the collections should know:
+
+- **The controller floor is now stated instead of discovered.** The previous
+  `">=4.0.0"` range let galaxy resolve a release compatible with the
+  controller's ansible-core; a pin cannot. `community.general` 14.1.0 requires
+  ansible-core **>=2.19** and `community.docker` 5.4.2 requires **>=2.17**. On
+  an older controller the install still succeeds and the collection warns at
+  runtime that it does not support that ansible-core — the deploy itself is
+  unaffected.
+- **The pins are commits, so they are immutable.** A git tag can be moved
+  upstream; a commit SHA cannot. Upgrading a collection is now a deliberate
+  edit of the SHA in `requirements.yml`.
+
+This is a **temporary switch**, not the normal install path: galaxy's API is
+under official maintenance, and the galaxy version ranges come back when it
+answers. The restore is tracked in
+[#3265](https://gitlab.com/international-telecommunications-union/genie-ai/-/work_items/3265)
+(deadline 2027-01-11) — with it go away both the github.com egress
+requirement and the raised controller floor.
+
 ### The agentic path is the default answering path
 
 The legacy chatqna relay is retired from the default posture: `AGENT_ENABLED`

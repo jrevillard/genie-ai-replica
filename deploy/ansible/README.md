@@ -4,11 +4,15 @@ Automated Docker Swarm deployment for GENIE.AI using Ansible with per-environmen
 
 ## Prerequisites
 
-- **Ansible 2.15+** / ansible-core 2.15+ (control machine)
-- **community.docker 4.x** collection
+- **Ansible 2.19+** / ansible-core 2.19+ (control machine) — the floor the
+  pinned collections declare, temporarily raised by the git switch (see
+  [Collection install](#collection-install))
+- **community.docker 5.x** collection
 - **SSH access** to the target node (password or key-based)
 - **Ansible Vault password** per environment
 - **Git deploy key** on the target node (for `git clone`)
+- **git** on the control machine, and **network access to github.com** (the
+  collections are installed from git — see [Collection install](#collection-install))
 
 #### SSH Key Setup
 
@@ -26,6 +30,36 @@ ssh <user>@<host> "docker --version"
 Set `ansible_ssh_private_key_file` in your inventory `[all:vars]` if using a non-default key path (see `inventory/inventory.example`).
 
 > **WSL users:** If keys are on a Windows mount (permissions 777), SSH refuses them. Copy to WSL home: `cp -r /mnt/c/Users/<you>/.ssh ~/.ssh && chmod 700 ~/.ssh && chmod 600 ~/.ssh/*`
+
+#### Collection install
+
+`requirements.yml` pins each collection to a **git commit**, not to a
+galaxy version range, so the install needs `git` and reachability to
+`github.com` rather than to `galaxy.ansible.com`:
+
+```bash
+cd deploy/ansible
+ansible-galaxy collection install -r requirements.yml
+```
+
+The command is unchanged. Two consequences worth knowing:
+
+- **The controller floor is now stated, not discovered.** The previous
+  `">=4.0.0"` range let galaxy pick a release compatible with the
+  controller's ansible-core; a pin cannot. `community.general` 14.1.0
+  requires ansible-core **>=2.19** and `community.docker` 5.4.2 requires
+  **>=2.17**. On an older controller the install still succeeds but the
+  collection warns at runtime that it does not support that ansible-core.
+- **The pins are commits, so they are immutable.** A git tag can be moved;
+  a commit SHA cannot. Upgrading a collection is a deliberate edit of the
+  SHA in `requirements.yml`.
+
+> **This is a temporary switch, not the normal install path.**
+> `galaxy.ansible.com` is under official maintenance and its API answers
+> HTTP 503, so the collections are installed from git until it is back. The
+> galaxy version ranges are restored in [#3265](https://gitlab.com/international-telecommunications-union/genie-ai/-/work_items/3265)
+> (deadline 2027-01-11). Both the git egress requirement and the raised
+> controller floor end with that restore.
 
 ## Quick Start
 

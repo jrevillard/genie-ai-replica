@@ -5093,19 +5093,91 @@ docs:validate:
   image: python:3.11-slim
   stage: lint
   before_script:
-    # git clones the collections: requirements.yml pins them to git tags
-    # because galaxy.ansible.com is unreachable (HTTP 503, official
-    # maintenance — #3263), and python:3.11-slim ships no git.
+    # git clones the collections: requirements.yml pins them to git
+    # commits because galaxy.ansible.com is unreachable (HTTP 503,
+    # official maintenance — #3263), and python:3.11-slim ships no git.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-    - pip install ansible-core yamllint
-    # --no-deps: every dependency is listed explicitly in requirements.yml,
-    # so the resolver never has to ask galaxy.ansible.com for one (an
-    # unlisted dependency sends it back there — the call this file
-    # exists to avoid).
-    - ansible-galaxy collection install -r deploy/ansible/requirements.yml --no-deps
+    # The controller is pinned, not floating: the collections are pinned
+    # too, and an unpinned controller makes the pair drift with PyPI's
+    # release cadence instead of with this file. The range is the one
+    # python:3.11 can install — ansible-core 2.20+ needs python >=3.12.
+    - pip install 'ansible-core>=2.19,<2.20' yamllint packaging
+    # The install runs the operator's command verbatim — the same file,
+    # the same flags, no --no-deps — because that is the path this job
+    # exists to prove. requirements.yml lists every dependency
+    # explicitly, so the resolver finds them all locally and never asks
+    # galaxy.ansible.com for one; a requirements.yml that FORGOT a
+    # dependency fails here, exactly as it fails on the deploy host,
+    # instead of passing this job and breaking the deployment.
+    - ansible-galaxy collection install -r deploy/ansible/requirements.yml
+    # Two invariants of the install, asserted rather than assumed.
+    #
+    # 1. Every collection requirements.yml declares is installed. For a
+    #    git source ansible-galaxy takes the collection's NAME from the
+    #    repo's own metadata, not from the `name:` line in
+    #    requirements.yml, so a wrong name there installs something else
+    #    silently. The `cartesian` probe below only proves
+    #    community.general is present — this proves all of them are the
+    #    ones declared.
+    # 2. Every installed collection is compatible with the controller
+    #    running this job. A git pin cannot be downgraded by a resolver
+    #    the way a galaxy range is, so an incompatible controller fails
+    #    at runtime on the deploy host; here it fails in the job.
+    - |
+      python3 - <<'PY'
+      import pathlib
+
+      import yaml
+      from packaging.requirements import Requirement
+      from packaging.version import Version
+
+      from ansible.release import __version__ as ANSIBLE_VERSION
+
+      declared = {
+          entry["name"]
+          for entry in yaml.safe_load(
+              open("deploy/ansible/requirements.yml")
+          )["collections"]
+      }
+      root = (
+          pathlib.Path.home() / ".ansible" / "collections" / "ansible_collections"
+      )
+      installed = {
+          f"{entry.parent.name}.{entry.name}"
+          for entry in root.glob("*/*")
+          if entry.is_dir()
+      }
+      missing = declared - installed
+      assert not missing, (
+          f"requirements.yml declares {sorted(declared)} but "
+          f"{sorted(missing)} are not installed"
+      )
+
+      for fqcn in sorted(declared):
+          namespace, _, name = fqcn.partition(".")
+          runtime = root / namespace / name / "meta" / "runtime.yml"
+          if not runtime.exists():
+              continue
+          spec = yaml.safe_load(runtime.read_text()).get("requires_ansible")
+          if not spec:
+              continue
+          if isinstance(spec, list):
+              spec = ",".join(spec)
+          assert Requirement(f"ansible-core{spec}").specifier.contains(
+              Version(ANSIBLE_VERSION)
+          ), (
+              f"{fqcn} requires ansible{spec} but this job runs "
+              f"ansible-core {ANSIBLE_VERSION}"
+          )
+
+      print(f"OK {sorted(declared)} on ansible-core {ANSIBLE_VERSION}")
+      PY
   script:
     - ansible-playbook --syntax-check deploy/ansible/deploy.yml
     - ansible-playbook --syntax-check deploy/ansible/deploy-gpu.yml
+    # teardown.yml is the only consumer of community.docker, so without
+    # this line the collection is installed but never exercised.
+    - ansible-playbook --syntax-check deploy/ansible/teardown.yml
     # The lookups the playbooks CALL, resolved for real. --syntax-check
     # never evaluates a lookup (it only parses the YAML — proven: it
     # passes with an empty collection path), so a lookup whose collection

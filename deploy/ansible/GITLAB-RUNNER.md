@@ -39,9 +39,19 @@ Ansible playbook to install and configure a GitLab Runner with Docker executor f
 
 ### Control machine (where you run ansible-playbook)
 
+The collections are installed from git (`requirements.yml` pins each one
+to a commit), so the control machine needs **git** and **network access
+to github.com**:
+
 ```bash
 ansible-galaxy collection install -r requirements.yml
 ```
+
+> This is a temporary switch, taken while `galaxy.ansible.com` is under
+> official maintenance and its API answers HTTP 503. The galaxy version
+> ranges are restored in
+> [#3265](https://gitlab.com/international-telecommunications-union/genie-ai/-/work_items/3265)
+> (deadline 2027-01-11).
 
 ### Target host
 

@@ -720,11 +720,12 @@ function scanElements(template, matches) {
         // the `=` of `<div '</='>` belongs to the name, not to a separator.
         //
         // KNOWN DIVERGENCE (malformed markup only): HTML5 tolerates a name
-        // that directly follows another attribute, or a `/` (a parse error,
-        // but the value still opens) and Vue's tokenizer opens one on two
-        // shapes this rule does not — `<div a/b="x>y">` (the name `b` follows
-        // a `/`, which Vue flags with error 22) and `<div a="x"b="y>z">` (the
-        // name `b` follows a quoted value, which Vue accepts). The reader
+        // that directly follows another attribute, or a `/` — a parse error
+        // in both cases, but the value still opens — and Vue's tokenizer
+        // opens one on two shapes this rule does not — `<div a/b="x>y">` (the
+        // name `b` follows a `/`, which Vue flags with error 22) and
+        // `<div a="x"b="y>z">` (the name `b` follows a quoted value, which
+        // Vue accepts). The reader
         // then ends the tag at the `>` INSIDE the value and LOSES every
         // attribute after it: a dropped `class` drops the element from a
         // class-scoped scan, a dropped `variant` hides the offence it

@@ -111,7 +111,9 @@ function scanComponent(rel, src) {
   // count as a bypass.
   const markup = withoutScriptsAndComments(src);
   if (!rel.startsWith(DS_DIR + path.sep)) {
-    found.push(...Array.from(markup.matchAll(/<button\b/g), () => `${rel} :: native-button`));
+    // `(?![\w-])`, not `\b`: `\b` fires before a hyphen, so a hyphenated
+    // sibling tag (`<button-group>`) would count as a native button (#3243).
+    found.push(...Array.from(markup.matchAll(/<button(?![\w-])/g), () => `${rel} :: native-button`));
   }
   for (const block of styleBlocks(markup, { stripped: true })) {
     const css = stripComments(block);
@@ -230,6 +232,10 @@ describe('design tokens', () => {
     const cases = [
       // A native button is the bypass; DS primitives are where buttons belong.
       ['<button class="x">', ['components/Widget.vue :: native-button']],
+      // A hyphenated sibling tag is not a native button (#3243): `\b` would
+      // fire before the hyphen.
+      ['<button-group>', []],
+      ['<button-group><button class="x">', ['components/Widget.vue :: native-button']],
       ['<style>.x { gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: gap: 6px']],
       // A token with a px fallback is conformant; a non-spacing px is not a hit.
       ['<style>.x { gap: var(--space-xs, 4px); }</style>', []],

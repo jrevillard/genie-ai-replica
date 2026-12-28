@@ -277,7 +277,7 @@ function subjectText(selector) {
     else if (
       depth === 0 &&
       brackets === 0 &&
-      (c === ' ' || c === '\t' || c === '\n' || c === '>' || c === '+' || c === '~')
+      (c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '>' || c === '+' || c === '~')
     ) {
       start = i + 1;
     }
@@ -456,11 +456,18 @@ const SELECTOR_INTRODUCERS = '.#[*:';
  *  matched every compound that starts with a non-word character (`.`, `:`…),
  *  so a gate driven by a missing constant answered TRUE instead of failing
  *  (#3252). A well-formed target the stylesheet lacks is not an error: it
- *  answers false. */
+ *  answers false.
+ *
+ *  A scoped escape (`:deep(.chip)`) is not a simple selector either — it
+ *  names no element of its own — so it is refused too. */
 function isSimpleSelector(target) {
   if (typeof target !== 'string') return false;
   const text = target.trim();
-  return text !== '' && splitSelectors(text).length === 1 && subjectText(text) === text;
+  if (text === '') return false;
+  // the split must be LOSSLESS: `splitSelectors` drops an empty member, so
+  // `,.a` would look like one selector
+  const parts = splitSelectors(text);
+  return parts.length === 1 && parts[0] === text && subjectText(text) === text;
 }
 
 /** True when `name` is a class name: one token of the class attribute, so no
@@ -653,13 +660,13 @@ const VOID_ELEMENTS = new Set([
  *  close written with attributes (`</link foo>`) is not, and the reader
  *  stays conservative there — it reads such a close as content, where Vue
  *  ignores it. Built from the void set, so the two cannot drift. */
-const VOID_CLOSE_TAG = new RegExp(`</(?:${[...VOID_ELEMENTS].join('|')})\\s*/?\\s*>`, 'g');
+const VOID_CLOSE_TAG = `</(?:${[...VOID_ELEMENTS].join('|')})\\s*/?\\s*>`;
 
 /** `text` without the close tags of void elements: they close nothing, so
  *  they are never content (#3257). The pattern is rebuilt on every call, so
  *  the shared module holds no regex state. */
 function stripVoidCloses(text) {
-  return text.replace(new RegExp(VOID_CLOSE_TAG.source, 'g'), '');
+  return text.replace(new RegExp(VOID_CLOSE_TAG, 'g'), '');
 }
 
 /** The tag name of a candidate tag text, open or close: `link` for `<link>`

@@ -19,15 +19,15 @@
 #
 # FAT locks regenerate under CONSTRAINTS since wave W-A288
 # (#3284/#3285/#3286/#3287): `make lock-retriever` / `make lock-reranker`
-# compile against the module's `requirements-cpu.constraints.txt`, which
-# MIRRORS the committed lock (every package held at its committed
-# version), so a regen reproduces the lock byte-for-byte regardless of
-# upstream index drift. To move a family next wave: delete its lines from
-# the constraints file, pin the family in requirements.in (with the CVE
-# comment), re-run the target, then regenerate the mirror from the new
-# lock and commit both files. Model + rationale: the retriever
-# requirements.in header; the unconstrained-regeneration path is tracked
-# in #3286 / #3155.
+# compile against the module's `requirements-cpu.constraints.txt` — a
+# mirror of the committed lock — so a regen reproduces the lock
+# byte-for-byte; the target regenerates the mirror from the lock it
+# writes (scripts/overlay-lock-mirror.py), and CI refuses a tree where
+# the mirror no longer matches the lock. To move a family: delete its
+# lines from the mirror, pin it in requirements.in (with the CVE
+# comment), re-run the target, commit both files. Full model +
+# rationale: the retriever requirements.in header; the
+# unconstrained-regeneration path is tracked in #3286 / #3155.
 
 # uv pinned to CI's version (verify:overlay-locks uses uv==0.10.6) so a local
 # regen produces a lock CI's pinned uv accepts. Override with `make UV=uv ...`.
@@ -72,8 +72,7 @@ lock-retriever:
 	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
 	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/retriever
-	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt"
-	@echo "The constraints mirror matches the lock."
+	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt (the constraints mirror matches it)."
 	@echo "Commit it alongside any requirements.in change."
 
 lock-reranker:
@@ -84,8 +83,7 @@ lock-reranker:
 	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
 	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/reranker
-	@echo "Lock written to genie-ai-overlay/reranker/requirements-cpu.txt"
-	@echo "The constraints mirror matches the lock."
+	@echo "Lock written to genie-ai-overlay/reranker/requirements-cpu.txt (the constraints mirror matches it)."
 	@echo "Commit it alongside any requirements.in change."
 
 # Slim locks — the external-GPU (no-GPU) variant of each model-serving

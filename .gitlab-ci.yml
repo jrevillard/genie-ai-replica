@@ -5660,7 +5660,9 @@ docs:validate:
     # requirements.yml survived CI and died on the deploy host mid-run
     # ("The lookup plugin 'ansible.builtin.cartesian' was not found" — it
     # is only a REDIRECT to community.general.cartesian).
-    # The job's before_script installs requirements.yml, so running the
+    # The job's before_script installs the collections manifest (the
+    # canonical one, falling back to requirements-git.yml while galaxy is
+    # unreachable), so running the
     # lookup here proves that install actually delivered the plugin.
     - ansible localhost -c local -m ansible.builtin.debug -a "msg={{ lookup('ansible.builtin.cartesian', ['a'], ['b']) }}"
     # The collapsed deploy-gpu.yml carries both vendors' plays. Render the

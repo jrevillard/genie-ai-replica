@@ -21,4 +21,22 @@
 
 const ELIGIBLE_ROW = 'm.repo_id == @r AND m.index_status != "rejected"';
 
-module.exports = { ELIGIBLE_ROW };
+/**
+ * The ONE skip-exclusion clause (W3.2 #3288): a SKIPPED row (a typeless .md)
+ * is not a concept. ELIGIBLE_ROW_STRICT composes it, and the redrain reset
+ * (concept-meta-store requeueRepoForRedrain) interpolates it beside its own
+ * repo filter — the two spellings drift the moment one copy changes, so the
+ * clause is spelled here once.
+ */
+const NOT_SKIPPED_ROW = 'm.index_status != "skipped"';
+
+/**
+ * W3.2 (#3288): the STRICT variant — a SKIPPED row (a typeless .md) is not a
+ * concept. The PROCESSING readers compose this one (the LLM-curation pass,
+ * the whole-corpus topic-link pass, the frontmatter sample): lanes and
+ * author-graph edges must not be spent on non-concepts. The curator-facing
+ * pager stays on the BASE predicate — a skipped row stays visible for repair.
+ */
+const ELIGIBLE_ROW_STRICT = ELIGIBLE_ROW + ' AND ' + NOT_SKIPPED_ROW;
+
+module.exports = { ELIGIBLE_ROW, NOT_SKIPPED_ROW, ELIGIBLE_ROW_STRICT };

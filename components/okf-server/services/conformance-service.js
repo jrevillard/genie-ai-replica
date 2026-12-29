@@ -47,6 +47,7 @@ function build() {
   });
   Object.assign(STATIC_VALUES, {
     HARD_ERROR_CODES: domain.HARD_ERROR_CODES,
+    isTypelessOnlyHardError: domain.isTypelessOnlyHardError,
     validateConcept: promote('validateConcept'),
     persistConformanceIssues: promote('persistConformanceIssues'),
     getRepoMetrics: promote('getRepoMetrics'),

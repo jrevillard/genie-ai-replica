@@ -267,8 +267,22 @@ function createConformanceService(deps) {
     validateConcept,
     persistConformanceIssues,
     getRepoMetrics,
-    getDebtByRepos
+    getDebtByRepos,
+    // on the INSTANCE too: composition injects the factory product (not this
+    // module) into the ingest router — the typeless classification must ride
+    // every injected shape (the module export serves direct callers).
+    isTypelessOnlyHardError
   };
 }
 
-module.exports = { HARD_ERROR_CODES, createConformanceService };
+/**
+ * W3.2 (#3288, ADR D2): the TYPELESS classification — conformance owns the
+ * hard-error vocabulary, so the ingest router asks HERE whether the hard
+ * errors are exactly the missing-type case (an otherwise-parseable .md that
+ * skips instead of rejecting). Mechanics (persist/scan/route) stay ingest's.
+ */
+function isTypelessOnlyHardError(hardErrors) {
+  return Array.isArray(hardErrors) && hardErrors.length === 1 && hardErrors[0].code === 'MISSING_TYPE';
+}
+
+module.exports = { HARD_ERROR_CODES, isTypelessOnlyHardError, createConformanceService };

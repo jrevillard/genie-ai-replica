@@ -2,7 +2,9 @@
 # The FALLBACK install manifest: the same collections as requirements.yml,
 # taken from git instead of galaxy. It is used only while
 # galaxy.ansible.com's API is unreachable (HTTP 503, official
-# maintenance — #3263). The `docs:validate` job installs from
+# maintenance — #3263); when galaxy answers, this file and the CI arm
+# that reads it are REMOVED — the removal is tracked in #3272, not left
+# to be remembered. The `docs:validate` job installs from
 # requirements.yml and falls back to this file when, and only when, the
 # galaxy endpoint is the thing that failed; when galaxy answers,
 # requirements.yml is used again. Nothing is switched back by hand.

@@ -44,7 +44,9 @@ blames the outage.
 
 One deliberate difference from CI: CI falls back only when the failure is one
 of the endpoint failure shapes ansible-core raises, so a canonical manifest
-broken for another reason fails the job loudly. The command above falls back
+broken for another reason fails the job loudly — the contract and its
+rationale live in [`deploy/ansible/README.md`](deploy/ansible/README.md#collection-install).
+The command above falls back
 on any failure of the first command — if the fallback was not needed and the
 first command failed, read the error rather than assuming the outage.
 

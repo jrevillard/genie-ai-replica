@@ -5092,6 +5092,15 @@ mobile:scheme-coherence:
 docs:validate:
   image: python:3.11-slim
   stage: lint
+  cache:
+    # The pinned controller (~30 MB of wheels) re-downloads from PyPI on
+    # every run otherwise; the cache is the repo's own pattern
+    # (test:dependencies-scripts, lint:agent-service-ruff, ...).
+    - key: lint-docs-validate-pip
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - "lint-docs-validate-pip-$CI_DEFAULT_BRANCH"
   before_script:
     # git is needed on every run, not only on an outage day: the
     # assertion below reads the upstream release tags to verify the
@@ -5102,7 +5111,7 @@ docs:validate:
     # release cadence instead of with this file. 2.19.15 is the newest
     # ansible-core that python:3.11 can install — 2.20+ needs python
     # >=3.12.
-    - pip install 'ansible-core==2.19.15' yamllint packaging
+    - pip install --cache-dir .cache/pip 'ansible-core==2.19.15' yamllint packaging
     # The install tries the CANONICAL manifest first — the same command
     # the operator runs — and falls back to the git-pinned one when, and
     # only when, the failure matches one of the endpoint failure shapes
@@ -5163,61 +5172,18 @@ docs:validate:
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
     # Seven invariants of the install, asserted rather than assumed.
+    # The index is one line each; the rationale lives once, at the
+    # decision point that enforces the invariant.
     #
-    # 1. Every collection the manifest that was used declares is
-    #    installed. For a git source ansible-galaxy takes the collection's
-    #    NAME from the repo's own metadata, not from the `name:` line in
-    #    the manifest, so a wrong name there installs something else
-    #    silently. The `cartesian` probe below only proves
-    #    community.general is present — this proves all of them are the
-    #    ones declared.
-    # 2. The fallback declares every collection the canonical one does.
-    #    The fallback stands in for the canonical manifest, so a
-    #    collection added to the canonical and forgotten in the fallback
-    #    would leave the fallback installing a strictly smaller set — and
-    #    the deploy would break during the outage, in exactly the way the
-    #    fallback's own dependency comment warns about.
-    # 3. The fallback's pins are the commits their release tags point at
-    #    — checked on EVERY pipeline on which github.com is reachable,
-    #    whether or not the fallback was the manifest installed. A
-    #    mistyped SHA, or one that is not the release commit, must not sit
-    #    undetected until the outage that uses it. The peeled ref (`^{}`)
-    #    is that commit; the plain ref is the tag object of an annotated
-    #    tag. The check needs github.com, so it is SKIPPED (and the skip
-    #    announced) when github is unreachable: a job built to survive one
-    #    upstream outage must not become hostage to a second one.
-    # 4. The controller supports every PINNED collection. A pinned version
-    #    does not move, so its floor is a stable constraint;
-    #    ansible-core only started EXCLUDING an incompatible collection at
-    #    install time in 2.21, and before that the check was a load-time
-    #    warning — so a controller below the floor fails at run time on
-    #    the deploy host. Here it fails in the job.
-    # 5. A GALAXY entry whose floor the controller does not meet is
-    #    REPORTED, not asserted: its version moves with galaxy, so its
-    #    floor moves too, and asserting it would turn every unrelated
-    #    merge request red the day galaxy's newest release outruns this
-    #    job's controller. The drift is reported as a GitLab annotation,
-    #    so it surfaces in the merge request's pipeline view. It does NOT
-    #    reach the deploy hosts: the operator's own install resolves the
-    #    same newest release, and below ansible-core 2.21 the floor is a
-    #    load-time warning there — the annotation names the drift where
-    #    the merge request is read, it does not prevent the deploy.
-    # 6. The FALLBACK installs, on an ordinary day. The fallback is the
-    #    mechanism this job exists for, and it is exercised only while
-    #    galaxy is down — so nothing else would notice that it stopped
-    #    installing (an unlisted dependency, a mistyped source URL, a
-    #    renamed upstream repo). It is therefore installed here, into its
-    #    OWN path so it does not disturb the manifest's own collections,
-    #    and asserted like it — including invariant 4's floor, which
-    #    would otherwise be checked only on the outage day the fallback
-    #    is the manifest installed: a pin bumped to a release whose floor
-    #    outruns the controller must not sit undetected until then.
-    # 7. The fallback's pins versus the release galaxy resolves TODAY are
-    #    compared, and a difference is named. The fallback pins a DATE:
-    #    the day a newer release ships, the canonical path installs it and
-    #    the fallback installs the pinned one, so the two paths silently
-    #    diverge. The drift is reported as an annotation — bumping the
-    #    fallback's SHA is a deliberate edit, not something the job does.
+    # 1. declared == installed (for the manifest that was used).
+    # 2. the fallback declares every collection the canonical one does.
+    # 3. the pins are the release commits their tags point at (github-gated).
+    # 4. the controller supports every PINNED collection.
+    # 5. a GALAXY entry whose floor the controller does not meet is
+    #    REPORTED, not asserted.
+    # 6. the FALLBACK installs, on an ordinary day, into its own path.
+    # 7. the fallback's pins versus the release galaxy resolves TODAY are
+    #    compared, and a difference is named.
     - |
       python3 - <<'PY'
       import os
@@ -5314,6 +5280,43 @@ docs:validate:
               f"the one galaxy serves for that release"
           )
 
+      def installed_version(base, fqcn):
+          """The version an installed collection's MANIFEST.json declares.
+
+          `base` is the ansible_collections directory the install went to
+          (the same convention as `root` below).
+          """
+          namespace, _, name = fqcn.partition(".")
+          return yaml.safe_load(
+              (base / namespace / name / "MANIFEST.json").read_text()
+          )["collection_info"]["version"]
+
+      def requires_ansible_spec(base, fqcn):
+          """A collection's (spec TEXT, SpecifierSet), or None.
+
+          None means the collection declares no floor (no meta/runtime.yml,
+          or no requires_ansible in it). An UNREADABLE spec is a named
+          failure, not a skip. The text rides along because the messages
+          interpolate it verbatim, the way the collection declares it.
+          `base` is the ansible_collections directory, as in `root`.
+          """
+          namespace, _, name = fqcn.partition(".")
+          runtime = base / namespace / name / "meta" / "runtime.yml"
+          if not runtime.exists():
+              return None
+          spec = yaml.safe_load(runtime.read_text()).get("requires_ansible")
+          if not spec:
+              return None
+          if isinstance(spec, list):
+              spec = ",".join(spec)
+          try:
+              return spec, SpecifierSet(spec)
+          except Exception as exc:
+              raise AssertionError(
+                  f"{fqcn} declares an unreadable requires_ansible "
+                  f"({spec!r}): {exc}"
+              ) from exc
+
       def github_reachable():
           """Can this runner reach github.com? One cheap probe.
 
@@ -5349,6 +5352,12 @@ docs:validate:
       fallback_text = fallback.read_text()
       fallback_entries = entries_of(fallback)
 
+      # Invariant 2: the fallback declares every collection the canonical
+      # one does. The fallback stands in for the canonical manifest, so a
+      # collection added to the canonical and forgotten here would leave
+      # the fallback installing a strictly smaller set — and the deploy
+      # would break during the outage, in exactly the way the fallback's
+      # own dependency comment warns about.
       undeclared = set(canonical_entries) - set(fallback_entries)
       assert not undeclared, (
           f"{canonical} declares {sorted(canonical_entries)} but {fallback} "
@@ -5405,6 +5414,12 @@ docs:validate:
           for entry in root.glob("*/*")
           if entry.is_dir()
       }
+      # Invariant 1: declared == installed. For a git source
+      # ansible-galaxy takes the collection's NAME from the repo's own
+      # metadata, not from the `name:` line in the manifest, so a wrong
+      # name there installs something else silently — and the `cartesian`
+      # probe in `script:` only proves community.general is present, so
+      # nothing else would catch it.
       missing = declared - installed
       assert not missing, (
           f"{manifest} declares {sorted(declared)} but "
@@ -5504,54 +5519,31 @@ docs:validate:
               f"the fallback install produced {sorted(verified)} but "
               f"{fallback} declares {sorted(fallback_entries)}"
           )
+          # Invariant 4 for the PINNED collections, on every pipeline.
+          # A pinned version does not move, so its floor is a stable
+          # constraint; ansible-core only started EXCLUDING an
+          # incompatible collection at install time in 2.21, and before
+          # that the check was a load-time warning — so a controller below
+          # the floor fails at run time on the deploy host, and here it
+          # fails in the job instead. The declared loop below asserts the
+          # floor only when the fallback was the manifest installed, so
+          # without this a pin bumped to a release whose floor outruns the
+          # controller would sit undetected until the outage day it
+          # finally fires. The version and floor checks run here, over the
+          # verification install, before the network loop: a local defect
+          # fails before any ls-remote traffic.
           for fqcn, entry in sorted(fallback_entries.items()):
-              sha, tag = fallback_pins[fqcn]
-              namespace, _, name = fqcn.partition(".")
-              version = yaml.safe_load(
-                  (
-                      fallback_root
-                      / "ansible_collections"
-                      / namespace
-                      / name
-                      / "MANIFEST.json"
-                  ).read_text()
-              )["collection_info"]["version"]
+              tag = fallback_pins[fqcn][1]
+              version = installed_version(fallback_root / "ansible_collections", fqcn)
               assert version == tag, (
                   f"the fallback installed {fqcn} at version {version}, "
                   f"but its pin names {tag}"
               )
-          # Invariant 4 for the PINNED collections, on every pipeline:
-          # the declared loop below asserts the floor only when the
-          # fallback was the manifest installed, so without this a pin
-          # bumped to a release whose floor outruns the controller would
-          # sit undetected until the outage day it finally fires. The
-          # check mirrors the declared loop's git branch exactly.
-          for fqcn, entry in sorted(fallback_entries.items()):
-              namespace, _, name = fqcn.partition(".")
-              runtime = (
-                  fallback_root
-                  / "ansible_collections"
-                  / namespace
-                  / name
-                  / "meta"
-                  / "runtime.yml"
-              )
-              if not runtime.exists():
-                  continue
-              spec = yaml.safe_load(runtime.read_text()).get("requires_ansible")
-              if not spec:
-                  continue
-              if isinstance(spec, list):
-                  spec = ",".join(spec)
-              try:
-                  supported = SpecifierSet(spec)
-              except Exception as exc:
-                  raise AssertionError(
-                      f"{fqcn} declares an unreadable requires_ansible "
-                      f"({spec!r}): {exc}"
-                  ) from exc
-              assert supported.contains(Version(ANSIBLE_VERSION).base_version), (
-                  f"{fqcn} requires ansible{spec} but this job runs "
+              parsed = requires_ansible_spec(fallback_root / "ansible_collections", fqcn)
+              assert parsed is None or parsed[1].contains(
+                  Version(ANSIBLE_VERSION).base_version
+              ), (
+                  f"{fqcn} requires ansible{parsed[0]} but this job runs "
                   f"ansible-core {ANSIBLE_VERSION}"
               )
           for fqcn, entry in sorted(fallback_entries.items()):
@@ -5573,39 +5565,35 @@ docs:validate:
               assert fqcn in pins, (
                   f"{fqcn} has no `version: <sha> # <tag>` pin in {manifest}"
               )
-              sha, tag = pins[fqcn]
-              version = yaml.safe_load(
-                  (path / "MANIFEST.json").read_text()
-              )["collection_info"]["version"]
+              tag = pins[fqcn][1]
+              version = installed_version(root, fqcn)
               assert version == tag, (
                   f"{fqcn} installed at version {version}, but its pin names "
                   f"{tag}"
               )
 
-          runtime = path / "meta" / "runtime.yml"
-          if not runtime.exists():
+          parsed = requires_ansible_spec(root, fqcn)
+          if parsed is None:
               continue
-          spec = yaml.safe_load(runtime.read_text()).get("requires_ansible")
-          if not spec:
-              continue
-          if isinstance(spec, list):
-              spec = ",".join(spec)
-          try:
-              supported = SpecifierSet(spec)
-          except Exception as exc:
-              raise AssertionError(
-                  f"{fqcn} declares an unreadable requires_ansible "
-                  f"({spec!r}): {exc}"
-              ) from exc
+          spec, supported = parsed
           if entries[fqcn].get("type") == "git":
               assert supported.contains(Version(ANSIBLE_VERSION).base_version), (
                   f"{fqcn} requires ansible{spec} but this job runs "
                   f"ansible-core {ANSIBLE_VERSION}"
               )
           elif not supported.contains(Version(ANSIBLE_VERSION).base_version):
-              # A GitLab annotation, not a bare print: it surfaces in the
+              # Invariant 5: a GALAXY entry whose floor the controller
+              # does not meet is REPORTED, not asserted — its version
+              # moves with galaxy, so its floor moves too, and asserting
+              # it would turn every unrelated merge request red the day
+              # galaxy's newest release outruns this job's controller. A
+              # GitLab annotation, not a bare print: it surfaces in the
               # merge request's pipeline view, where a line in a green
-              # log does not.
+              # log does not. It does NOT reach the deploy hosts: the
+              # operator's own install resolves the same newest release,
+              # and below ansible-core 2.21 the floor is a load-time
+              # warning there — the annotation names the drift where the
+              # merge request is read, it does not prevent the deploy.
               print(
                   f"::warning::{fqcn} requires ansible{spec} but this job runs "
                   f"ansible-core {ANSIBLE_VERSION} - the collection does not "
@@ -5635,9 +5623,7 @@ docs:validate:
                       f"checked for it"
                   )
                   continue
-              resolved = yaml.safe_load(
-                  (path / "MANIFEST.json").read_text()
-              )["collection_info"]["version"]
+              resolved = installed_version(root, fqcn)
               if resolved != tag:
                   print(
                       f"::warning::galaxy resolved {fqcn} to {resolved} while "

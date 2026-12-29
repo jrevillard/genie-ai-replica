@@ -8,7 +8,7 @@ owner: "docs-stewards"
 last_reviewed: 2026-12-27
 ---
 
-> **For frontend developers.** The single source of truth for which `.vue` files exist, where they live, and which one to reach for when you need a pattern. Counts are verified against the current source tree.
+> **For frontend developers.** The single source of truth for which `.vue` files exist, where they live, and which one to reach for when you need a pattern. The headline counts and the Design System group are recomputed from the source tree by CI (#3231); the per-group rows are held by their arithmetic only.
 
 ## When to use this page
 
@@ -16,7 +16,7 @@ last_reviewed: 2026-12-27
 - You need to **locate the file** that owns a UI behaviour (search the section, then `grep` the file).
 - You are **onboarding to the codebase** and want a one-page map of every screen and dialog.
 
-Counts in the tables below come from `find components/gov-chat-frontend/src -name '*.vue' -not -path '*/__tests__/*' | wc -l` and add up to **110** files. Tests live under `src/__tests__/` and are intentionally not part of this inventory.
+Counts in the tables below come from `find components/gov-chat-frontend/src -name '*.vue' -not -path '*/__tests__/*' | wc -l` and add up to **110** files. CI verifies them against the TRACKED tree (`git ls-files`), so an untracked scratch file is not part of the count. Tests live under `src/__tests__/` and are intentionally not part of this inventory.
 
 ## Summary
 

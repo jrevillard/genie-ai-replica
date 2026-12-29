@@ -5930,7 +5930,13 @@ const GATE_OWNING_FILES = [
   // The credentials template is an INPUT to the credentials-ignore parity
   // gate (it asserts the template keeps a name the ignore rules do not
   // exclude), so a rename of the template must run that gate too.
-  'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example'
+  'components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example',
+  // The frontend CLAUDE.md is an INPUT to the DS inventory gate (#3231):
+  // the gate diffs its sketch and DS table against the recounted tree, so
+  // a doc-only edit must run the gate that verifies it. The file is named
+  // exactly on purpose — a wider trigger (the whole component) would run
+  // the job on every frontend change the src/ glob already covers.
+  'components/gov-chat-frontend/CLAUDE.md'
 ];
 
 // The gate's reads, taken from the suite's own source: `repo('...')` and

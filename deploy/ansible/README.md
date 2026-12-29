@@ -247,7 +247,7 @@ Set in `group_vars/<env>/vars.yml`:
 |----------|---------|-------------|
 | `deploy_opea` | `1` | Deploy OPEA/AI services (GPU) |
 
-> **Warning:** `deploy_opea` controls **only** whether AI/ML services (ChatQnA, Retriever, Reranker, vLLM, TEI) are included in the stack. It does **not** configure GPU placement or remote GPU endpoints — those are handled by `gpu_node_host` and inventory groups. Setting `deploy_opea: "0"` does not imply "no GPU"; it means "no AI pipeline services".
+> **Warning:** `deploy_opea` controls whether the `opea` profile's services (dataprep) are included in the stack, the GPU-tier and dataprep replica counts on Swarm (`DEPLOY_OPEA`), and whether the playbook installs the NVIDIA Container Toolkit on the GPU nodes. It does **not** configure GPU placement or remote GPU endpoints — those are handled by `gpu_node_host` and inventory groups. Setting `deploy_opea: "0"` does not imply "no GPU"; it means "no AI pipeline services".
 | `enable_observability` | `0` | Deploy OTel Collector + VictoriaMetrics + VictoriaLogs + VictoriaTraces + Grafana |
 | `grafana_admin_user` | `admin` | Grafana admin username |
 | `victoriametrics_retention` | `30d` | VictoriaMetrics data retention period |
@@ -264,7 +264,7 @@ Set in `group_vars/<env>/vars.yml`:
 ### Flag values
 
 The deployment compares its flags as strings, and a value written as a
-bare YAML integer (`agent_enabled: 1`) is an integer: `1 == '1'` is
+bare YAML integer (`okf_enabled: 1`) is an integer: `1 == '1'` is
 false, so a gate that read it raw would take the OFF branch and the
 deployment would run green with the tier silently dropped. Every
 profile-flag gate normalises the value it reads, so a quoted and an
@@ -276,9 +276,11 @@ in silence:
 
 | Flag | Accepted values |
 |------|-----------------|
-| `agent_enabled`, `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
-| `deploy_opea`, `deploy_legacy_query`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
+| `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
+| `deploy_opea`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
 | `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
+| `chat_streaming_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
+| `rocm_pooling` | `true` or `false` (or `1` / `0`), quoted or not (ROCm only; unset = pooling on; validated on the app host only) |
 
 An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
 value is refused like any other unreadable value.
@@ -359,7 +361,6 @@ The Compose side reads some of these same variables as a REPLICA count
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `embedding_server_endpoint` | `/v1/embeddings` | Embedding service API endpoint path |
 | `embedding_model_id` | `BAAI/bge-large-en-v1.5` | Embedding model for vector search |
 | `embedding_query_instructions` | _(unset — built-in table applies)_ | Per-model query-instruction overrides for contrastive / instruction-tuned embedders (issue #1035). Comma-separated `substring=instruction` pairs; substring matched case-insensitively against `TEI_EMBED_MODEL`. Built-in coverage: `BAAI/bge-{large,base,small}-{en,zh}-v1.5`, `hkunlp/instructor`, `nomic-ai/nomic-embed`. Trailing spaces in the instruction value are preserved; commas inside the instruction value are not supported. Example: `"my-org/bge-finetune=Custom instruction: "`. |
 | `reranker_model_id` | `BAAI/bge-reranker-v2-m3` | Reranking model |
@@ -375,15 +376,11 @@ The Compose side reads some of these same variables as a REPLICA count
 | `reranker_score_temperature` | `1.0` | Confidence: temperature for sigmoid calibration |
 | `llm_self_confidence_enabled` | `0` | Confidence: opt-in LLM self-grade (`[[CONF:0-100]]` → `self_confidence`); off by default |
 
-### ChatQnA Service
+### Chat streaming and multi-turn retrieval
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `chatqna_type` | `standard` | ChatQnA service type |
-| `chatqna_system_prompt` | (built-in) | LLM system prompt (optional, has built-in default) |
-| `chatqna_enforce_abstention` | `true` | Whether to enforce abstention |
-| `opea_streaming` | `true` | Enable SSE streaming for ChatQnA responses. Set to `false` to disable |
-| `chatqna_stream_timeout` | `3600000` | Timeout in milliseconds for ChatQnA streaming responses (default: 1 hour). Set to `300000` for 5 minutes |
+| `chat_streaming_enabled` | `true` | Enable SSE streaming for chat responses (`CHAT_STREAMING_ENABLED`). Set to `false` to disable; the web and mobile clients dial only the streaming route, so `false` makes every chat message fail with 501 |
 | `multi_turn_mode` | `blend` | Multi-turn retrieval strategy (issue #1091). `condense` = one short LLM call rewrites each follow-up into a standalone retrieval query (retrieval and rerank use the rewritten query); `blend` = the vector-space blending below. Only the exact value `condense` activates condense; a typo'd value skips condense and falls through to stateless retrieval unless the blend flag is on. `condense` overrides `multi_turn_blend_enabled` (a warning names both variables). Fail-closed: a failed rewrite fails the turn with HTTP 503. |
 | `multi_turn_condense_history_turns` | `8` | Conversation segments (USER and ASSISTANT messages) fed to the condense rewrite. `0` disables the rewrite (stateless retrieval). Independent of `multi_turn_history_turns` (blend's knob). |
 | `multi_turn_condense_max_tokens` | `256` | Output cap (tokens) for the condense rewrite LLM call. A rewrite longer than the cap truncates the guided JSON mid-string → `bad_body` → fail-closed 503. Raise if valid rewrites of multi-clause follow-ups keep failing. |
@@ -575,27 +572,20 @@ Shared variables in `group_vars/all.yml`:
 
 ### Agent Tier (agentic chat)
 
-The agent tier is parked by default on this surface (`agent_enabled:
-"0"`); `agent_enabled: "1"` turns it on. The switch is TRANSITIONAL — the
-retirement's Phase 2 removes it and the legacy family with it (#3142).
+The agent tier is always on (#3127 Phase 2: the agentic path is the only
+answering path).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `agent_enabled` | `"0"` | Run the agent tier (agent-service, its run-store one-shot, mock-scheduler, and with web search on: searxng + the PII sidecar) |
 | `agent_web_search_enabled` | `"0"` | Run the agent's web-search sub-tier (searxng + the PII sidecar) |
-| `agent_arango_password` | — | The agent run store's own ArangoDB credential (required when `agent_enabled` is `"1"`) |
-| `agent_audit_key` | — | The run store's integrity key (ADR-018 R9) — required when `agent_enabled` is `"1"`: a run whose evidence cannot be keyed is refused (503 naming the knob) |
-| `agent_runtime_id` | `custom-minimal-loop` | The runtime the agent-service serves (`custom-minimal-loop` / `pydantic-ai` / `deep-agents`); it must match the IMAGE the deployment pulls. The default names the BASE image's runtime — set it when the deployment pulls a VARIANT build; with the tier ON the deploy REFUSES an emptied value (it has no render step, so the refusal belongs there — the #2507 assert in `deploy.yml`), and with the tier off the compose block's `${VAR:-reference}` substitutes the reference back in |
+| `agent_arango_password` | — | The agent run store's own ArangoDB credential (required) |
+| `agent_audit_key` | — | The run store's integrity key (ADR-018 R9) — required: a run whose evidence cannot be keyed is refused (503 naming the knob) |
+| `agent_runtime_id` | `custom-minimal-loop` | The runtime the agent-service serves (`custom-minimal-loop` / `pydantic-ai` / `deep-agents`); it must match the IMAGE the deployment pulls. The default names the BASE image's runtime — set it when the deployment pulls a VARIANT build; the deploy REFUSES an emptied value (it has no render step, so the refusal belongs there — the #2507 assert in `deploy.yml`) |
 | `agent_run_max_*`, `agent_tool_*`, `agent_verdict_judge_timeout_ms` | the reference budget | The run's own budget (steps, model calls, tool calls, tokens, evidence bytes, wall clock) and the per-tool bounds. They ship with the deployment: a venue that switches the tier on needs the two credentials, not a hand-sized budget — override a knob in the venue's `group_vars` when it sizes its own runs. Sizing guidance: `docs/agent-budget-deadline-pairs.md` |
 | `agent_translation_max_tokens`, `agent_translation_max_calls` | `40000` / `34` | The backend's answer-translation allowances. The allowance is the TURN's budget — the run's own usage is spent from it — so the reference covers the run's own spend plus the translation's pass (the call side counts the run's charged calls, which the residual contract charges twice over for the auxiliary calls, plus the pass's core count); an allowance below the run's own spend leaves the translation nothing to spend (the answer silently stays English) |
 
 Three facts the operator needs:
 
-- **The compose profile follows the flag.** The tier's services are
-  `profiles: [agent]`, and `docker compose config` drops a profile-gated
-  service unless the profile is active — so the deploy play adds
-  `--profile agent` to its compose commands when `agent_enabled` is `"1"`.
-  Without it the deployment runs green and ships no agent tier at all.
 - **Swarm carries no ordering.** The resolved compose file the stack
   deploys has no `depends_on` (the play strips it — `docker stack deploy`
   rejects it): the agent-service may start before the run-store one-shot
@@ -775,7 +765,7 @@ ansible-playbook -i inventory/my-gpu.ini deploy-gpu.yml --vault-id my-gpu@prompt
 | `/llm/` | vLLM (LLM inference) | OpenAI-compatible chat completions |
 | `/translation/` | vLLM (Translation) | Translation model inference |
 | `/embed/` | TEI (Embedding) | Text embedding for vector search — the TEI request shape (`{inputs, truncate}`) |
-| `/v1/embeddings/` | TEI (Embedding) | The same embedder in the OpenAI request shape (`{model, input}`) — what the GPU pooling instance serves. The upstream is selectable per deployment: `tei-embedding:80` on NVIDIA, `vllm-embedding:8000` on ROCm (`gpu_embedding_upstream`) |
+| `/v1/embeddings/` | TEI (Embedding) | The same embedder in the OpenAI request shape (`{model, input}`) — what the GPU pooling instance serves. The upstream is selectable per deployment: `tei-embedding:80` on NVIDIA, `vllm-embedding:8000` on ROCm while `rocm_pooling` is true (`gpu_embedding_upstream`), and `tei-embedding:80` again when `rocm_pooling: false` |
 | `/rerank/` | TEI (Reranking) | Result reranking |
 | `/docling/` | docling-serve | Document extraction |
 
@@ -797,7 +787,7 @@ All services are behind nginx with TLS termination and API key authentication (d
 | `gpu_env_file` | `""` | GPU defaults file (empty = none) |
 | `gpu_node_host` | `""` | Remote GPU node hostname/IP (set in app node env to route AI services) |
 | `vllm_api_key` | `""` | API key for GPU node nginx auth (set in app node vault) |
-| `opea_ssl_skip_verify` | `""` | Disable SSL cert verification for OPEA services (`"1"` for self-signed certs, empty = verify) |
+| `model_ssl_skip_verify` | `""` | Disable SSL cert verification for model-calling services (`"1"` for self-signed certs, empty = verify) |
 | `opea_api_key` | `""` | API key injected into OPEA outbound HTTP calls (typically same as `vllm_api_key`) |
 
 #### Connect the App Node to the GPU Node
@@ -814,12 +804,12 @@ For manual setup (Compose mode), set in `.env` (Section 14):
 GPU_NODE_HOST=<gpu-node-host>       # GPU node IP or hostname
 GPU_MODEL_REPLICAS=0                # Skip local GPU containers
 VLLM_API_KEY=<your-api-key>         # API key from GPU node (sent as Authorization: Bearer)
-OPEA_SSL_SKIP_VERIFY=1              # If GPU node uses self-signed certs
+MODEL_SSL_SKIP_VERIFY=1             # If GPU node uses self-signed certs
 ```
 
-> **Note:** `OPEA_SSL_SKIP_VERIFY` is independent of `gpu_node_host`.
-> It controls SSL bypass baked into OPEA Docker images via `genie_ssl_patch.py`.
-> Use `OPEA_SSL_SKIP_VERIFY=1` only with self-signed certs — omit for Let's Encrypt or public CAs.
+> **Note:** `MODEL_SSL_SKIP_VERIFY` is independent of `gpu_node_host`.
+> It controls SSL bypass baked into the model-calling Docker images via `genie_ssl_patch.py`.
+> Use `MODEL_SSL_SKIP_VERIFY=1` only with self-signed certs — omit for Let's Encrypt or public CAs.
 
 #### Self-Signed Certificates — Decision Matrix
 
@@ -828,7 +818,7 @@ Three Ansible variables control TLS verification for self-signed certificates in
 | Ansible Variable | Environment Variable | Services | When to set |
 |---|---|---|---|
 | `node_tls_reject_unauthorized` | `NODE_TLS_REJECT_UNAUTHORIZED` | backend, document-repository | `self_signed_certs: true` (set to `"0"`) |
-| `opea_ssl_skip_verify` | `OPEA_SSL_SKIP_VERIFY` | OPEA Python services (7) | Remote GPU node uses self-signed cert |
+| `model_ssl_skip_verify` | `MODEL_SSL_SKIP_VERIFY` | model-calling services | Remote GPU node uses self-signed cert |
 | `keycloak_ssl_skip_verify` | `KEYCLOAK_SSL_SKIP_VERIFY` | dataprep-arango-service | Keycloak behind NGINX with self-signed cert |
 
 **Quick reference — which variables to set by scenario:**
@@ -854,7 +844,7 @@ vendor axis is the host's inventory group:
 cp inventory/gpu.ini.example inventory/gpu.ini     # add the node under [rocm_gpu_nodes]
 
 # 2. Non-secret config lives in vars/rocm_gpu_nodes.yml
-#    (image pins, GIDs, ports, gpu_rerank_upstream, TEI caps — edit per host)
+#    (image pins, GIDs, ports, gpu_embedding_upstream, TEI caps — edit per host)
 
 # 3. Encrypted secrets (ROCm GPU node vault)
 #    NOTE: this vault is NOT in the repository — the other environments'
@@ -871,17 +861,23 @@ ansible-playbook -i inventory/gpu.ini deploy-gpu.yml --tags install,prepare,depl
 
 The playbook renders the GPU-node stack from ONE template —
 `docker-compose.gpu.yaml.j2`, whose `gpu_vendor == 'rocm'` branch renders
-the image pins, the device rows, the pooling services (`vllm-reranker`,
-`vllm-embedding`) — plus the gpu-proxy template, whose `/rerank/` route
-flips its upstream to the vLLM reranker via `gpu_rerank_upstream` (default
-`vllm-reranker:8000`; the TEI ROCm image cannot run on gfx1151) and whose
-`/v1/embeddings/` route flips its upstream to the vLLM pooling instance
-via `gpu_embedding_upstream` (default `vllm-embedding:8000` — the node's
-FOURTH vLLM instance; the TEI-shaped `/embed/` route stays on the CPU
-TEI, because the OPEA embedding microservice and the okf-server's
+the image pins, the device rows, the pooling service (`vllm-embedding`) —
+plus the gpu-proxy template, whose `/rerank/` route stays on the TEI
+reranker (`tei-reranker:80`; the remaining caller is retrieval-service,
+which speaks the TEI `/rerank` shape) and whose `/v1/embeddings/` route
+flips its upstream to the vLLM pooling instance via
+`gpu_embedding_upstream` (default `vllm-embedding:8000` — the node's
+third vLLM instance; the TEI-shaped `/embed/` route stays on the CPU TEI,
+because retrieval-service's TEI embedding adapter and the okf-server's
 frontmatter service speak that shape and vLLM serves no TEI `/embed`
-route). The deploy plays pass `--profile rocm-models` (there is no
-COMPOSE_PROFILES shortcut — it is a CLI-level variable). The TEI batch
+route). The
+deploy plays pass `--profile rocm-models` when `rocm_pooling` is true
+(the default; there is no COMPOSE_PROFILES shortcut — it is a CLI-level
+variable). Every reader of the flag — these plays, the compose and proxy
+templates, and `env.j2` for the app `.env`'s embedding pin — applies the
+profile flags' spelling test, so `false` gates the same quoted or not.
+With `rocm_pooling: false` the template omits `vllm-embedding`
+and the proxy keeps `/v1/embeddings` on TEI. The TEI batch
 caps (`tei_embedding_max_batch_tokens`, `tei_reranking_max_batch_tokens`,
 `tei_reranking_max_concurrent_requests`) are mirrored in
 `vars/rocm_gpu_nodes.yml` — CPU TEI inflates candle buffers at the
@@ -894,19 +890,27 @@ sections in `templates/env.j2`):
 
 | Flag | Where | Renders | Notes |
 |------|-------|---------|-------|
-| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml` | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `OPEA_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, the Task-14 reranker trio (`RERANKER_BACKEND=vllm` + endpoint + model) and the embedding trio (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT` + `RAGAS_EMBED_BASE_URL`). Also **suppresses Section 20** (`opea_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
-| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`) | **Section 18** — remote endpoint overrides plus the same reranker and embedding trios (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
-The embedding trio moves all THREE embedding consumers onto the node's
-GPU pool: dataprep (the corpus), the retriever (its fallback branch) and
-chatqna (the query encoder — chatqna's RAG-graph `embedding` node reads
-the same `EMBEDDING_VLLM_ENDPOINT` base URL and derives its
-host/port/protocol/endpoint from it, so the query is encoded by the model
-that embedded the corpus). Unset = the NVIDIA path, byte-identical: the
-node keeps the CPU TEI and chatqna keeps the embedding microservice.
+| `rocm_gpu_node_local: true` (+ `gpu_https_port`) | the ROCm host's own `vars/rocm_gpu_nodes.yml`, mirrored in the app host's `group_vars` (`deploy.yml` does not read the vars file) | **Section 18B** — co-located endpoints (`https://<ansible_host>:<port>/...`), `MODEL_SSL_SKIP_VERIFY=1` (unconditional — the node cert is self-signed), `GPU_MODEL_REPLICAS=0`, and the embedding rows: the vLLM pair (`EMBEDDING_BACKEND=vllm` + `EMBEDDING_VLLM_ENDPOINT`) when `rocm_pooling` is true, plus `RAGAS_EMBED_BASE_URL` + `RAGAS_EMBED_API=openai` in both states. Also **suppresses Section 20** (`model_ssl_skip_verify`) so dotenv last-wins cannot undo the forced skip | single-server: app stack shares the host with the GPU-node stack |
+| `rocm_gpu_node_remote: true` | the APP host's `group_vars` (plus `gpu_node_host`, and `rocm_pooling` when disabling pooling) | **Section 18** — remote endpoint overrides plus the same embedding rows (forced SSL skip — the node cert is self-signed) | GPU node is a separate machine |
+The vLLM pair moves dataprep's corpus embedding onto the node's GPU
+pool (`EMBEDDING_VLLM_ENDPOINT`); retrieval-service's query embedding and
+reranking stay on the node's TEI endpoints (`EMBEDDING_SERVICE_URL` /
+`RERANKER_SERVICE_URL`, TEI shape). Unset = the NVIDIA path,
+byte-identical: the node keeps the CPU TEI and dataprep keeps the TEI
+embedding endpoint. With `rocm_pooling: false`, the vLLM pair is omitted
+and dataprep also stays on the TEI `/embed/` route.
+
+The RAGAS embedder follows the node's proxy: both sections render
+`RAGAS_EMBED_BASE_URL=<node>/v1` **with** `RAGAS_EMBED_API=openai`. The
+pair must move together — the shared default (`tei`) posts `{base}/embed`,
+and the proxy answers 404 on `/v1/embed`. The OpenAI dialect is right in
+both pooling states, because `/v1/embeddings` fronts the vLLM pooling
+instance while `rocm_pooling` is true and TEI's own OpenAI-compatible
+route when it is false.
 
 Section 19 (`node_tls_reject_unauthorized`) and Section 21
 (`keycloak_ssl_skip_verify`) behave as documented in the self-signed
-decision matrix above. Sizing (GTT claims, windows, the four-vLLM
+decision matrix above. Sizing (GTT claims, windows, the three-vLLM
 fleet): see the ROCm section of
 `site/content/en/docs/deploy/gpu.md`.
 

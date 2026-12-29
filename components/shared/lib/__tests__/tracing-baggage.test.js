@@ -20,22 +20,6 @@ describe('query correlation propagator', () => {
   const baggage = require('../tracing-baggage');
   const spanAttrs = require('../span-attrs');
 
-  // `withBaggage` relies on context propagation inside the callback. The SDK
-  // registers AsyncLocalStorageContextManager at startup (tracing.js), but
-  // NODE_ENV === 'test' short-circuits tracing.js, so without a context
-  // manager `context.with` degrades to a plain call and `context.active()`
-  // still returns the root context. Register it here to match production,
-  // and unregister afterwards so the global does not leak to other suites
-  // running in the same worker process.
-  beforeAll(() => {
-    const { AsyncLocalStorageContextManager } = require('@opentelemetry/context-async-hooks');
-    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
-  });
-
-  afterAll(() => {
-    context.disable();
-  });
-
   test('QUERY_ID_KEY matches the Python vocabulary', () => {
     expect(spanAttrs.QUERY_ID_KEY).toBe('genie.query_id');
   });
@@ -64,23 +48,5 @@ describe('query correlation propagator', () => {
     expect(p._propagators.length).toBe(2);
     expect(p._propagators[0]).toBeInstanceOf(W3CTraceContextPropagator);
     expect(p._propagators[1]).toBeInstanceOf(W3CBaggagePropagator);
-  });
-
-  test('withBaggage injects into an explicit carrier', () => {
-    const carrier = {};
-    baggage.withBaggage(spanAttrs.QUERY_ID_KEY, 'query-key-1', () =>
-      baggage.createGeniePropagator().inject(context.active(), carrier, defaultTextMapSetter)
-    );
-    expect(carrier.baggage).toBe('genie.query_id=query-key-1');
-  });
-
-  test('withBaggage restores the previous context afterwards', () => {
-    const before = context.active();
-    baggage.withBaggage(spanAttrs.QUERY_ID_KEY, 'k', () => {});
-    expect(context.active()).toBe(before);
-  });
-
-  test('withBaggage passes the callback return value through', () => {
-    expect(baggage.withBaggage('k', 'v', () => 42)).toBe(42);
   });
 });

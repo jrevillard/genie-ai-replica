@@ -736,7 +736,6 @@ deploy/ansible/
 
 - **`configs/keycloak/`**: Keycloak realm configurations, clients
 - **`configs/postgres/`**: PostgreSQL initialization scripts
-- **`configs/opea-config/`**: OPEA service configurations (prompts, model IDs)
 
 #### LLM Prompts
 

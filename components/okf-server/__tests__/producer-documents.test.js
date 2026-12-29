@@ -1014,7 +1014,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
     mockDocs({ f1: 'alpha.md' });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
     const dbService = require('../shared-lib/db-connection-service');
-    const crawlConversion = require('../services/crawl-conversion-service');
+    const crawlConversion = require('../src/host/composition').crawlConversionService;
     let closeWriteFailures = 0; // armed at the queued patch: the next N CLOSE WRITES fail
     let closeAttempts = 0;
     let runToken = null; // the started_at the queued write stamped — the run's token

@@ -92,16 +92,16 @@ sequenceDiagram
 |-------|----------|--------|
 | `messages` | yes | Trimmed conversation history (`MULTI_TURN_HISTORY_TURNS` default 1) |
 | `query` | yes | Current user message |
-| `stream` | yes | Mirrors `OPEA_STREAMING`; backend reads `OPEA_STREAMING` from env |
+| `stream` | yes | Mirrors `CHAT_STREAMING_ENABLED`; backend reads `CHAT_STREAMING_ENABLED` from env |
 | `top_n`, `reranking_strategy`, `reranking_threshold`, `traversal_max_depth`, `traversal_max_returned`, `traversal_score_threshold`, `distance_threshold`, `lambda_mult`, `score_threshold` | no | Top-level per-request override fields (no wrapper block) — see §5 |
 | Bearer token | yes | Forwarded from the user's request, validated independently in ChatQnA |
 | `traceparent` | yes | W3C trace context propagated from backend |
 
 ### What ChatQnA returns to the backend
 
-Two modes, controlled by `OPEA_STREAMING`:
+Two modes, controlled by `CHAT_STREAMING_ENABLED`:
 
-**Non-streaming** (`OPEA_STREAMING=false`):
+**Non-streaming** (`CHAT_STREAMING_ENABLED=false`):
 ```json
 {
   "text": "<final answer, internal markers stripped>",
@@ -118,7 +118,7 @@ Two modes, controlled by `OPEA_STREAMING`:
 }
 ```
 
-**Streaming** (`OPEA_STREAMING=true`):
+**Streaming** (`CHAT_STREAMING_ENABLED=true`):
 - A sequence of SSE events. Each non-terminal event is `data: {"text":"<delta>"}`.
 - A single metadata event (typically just before `[DONE]`) carries the `source_documents` and confidence metadata.
 - Terminal: `data: [DONE]`.

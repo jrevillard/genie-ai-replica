@@ -9,9 +9,9 @@
 //   { type: 'usage_record', record } — the terminal usage record
 //   { type: 'error', raw }           — anything else (logged, never forwarded)
 //
-// The parser discipline mirrors query-service.parseChatQnASSELine: a
-// discriminator, explicit defaults for the optional envelope fields, and a
-// `__proto__` exclusion — JSON.parse yields `__proto__` as an own property,
+// The parser discipline: a discriminator, explicit defaults for the optional
+// envelope fields, and a `__proto__` exclusion — JSON.parse yields
+// `__proto__` as an own property,
 // but ordinary assignment routes through the inherited setter and would
 // replace the result's prototype instead of copying the value. The seam is
 // deployment-internal, but the parser validates the envelope contract anyway:

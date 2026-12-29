@@ -5,7 +5,7 @@
 // The vendor axis lives in the BASE compose files: env.strixhalo pins the
 // images (VLLM_IMAGE, TEI_EMBEDDING_IMAGE, TEI_RERANKING_IMAGE), the device
 // paths (GPU_DEVICE_KFD, GPU_DEVICE_DRI) and the device-group GIDs, and the
-// two vLLM pooling services (vllm-embedding, vllm-reranker) sit behind the
+// vLLM pooling embedding service (vllm-embedding) sits behind the
 // `rocm-models` profile in the same files. The overlays that used to carry
 // all of this are gone — an unrendered overlay was exactly the hole this
 // gate existed to close: the config-validator suite parses the base files
@@ -70,9 +70,12 @@ const SECRET_PLACEHOLDERS = [
 // ABSENCE must be the only source on the NVIDIA render.
 const FILE_OWNED_KNOBS = [
   'EMBEDDING_BACKEND',
-  'RERANKER_BACKEND',
-  'RERANKER_VLLM_ENDPOINT',
   'EMBEDDING_VLLM_ENDPOINT',
+  'EMBEDDING_SERVICE_URL',
+  'RERANKER_SERVICE_URL',
+  'KEYCLOAK_DISCOVERY_URL',
+  'KEYCLOAK_JWKS_URL',
+  'VLLM_LLM_MODEL_ID',
   'NVIDIA_VISIBLE_DEVICES',
   'VLLM_IMAGE',
   'VLLM_TOOL_CALL_PARSER',
@@ -328,59 +331,35 @@ if (!compose.available) {
   );
 }
 
-// The family membership's data home is the chart's opea.legacyQuery.components
-// (#2376): the compose `legacy-query` profile ships the SAME family, so the
-// gates derive their list from the chart values through the per-component
-// compose-name projection below. A component added to or removed from
-// values.yaml fails the keys==components assertion and forces this projection
-// to be updated in the same change, instead of drifting silently. textgen and
-// guardrail ride with the family in compose but have no chart orchestrator
-// node (guardrail is disabled outright), so they stay an explicit
-// compose-only list. TOP LEVEL, deliberately: the two membership assertions
-// are static parses of values.yaml and docker-compose.yaml — they need no
-// compose binary and must run on every machine, unlike the render assertions
-// inside describeCompose below.
-const chartValues = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'charts/genieai-umbrella/values.yaml'), 'utf8'));
-// A missing data home must fail with the contract named, not a TypeError
-// about properties of undefined (the key is exactly what a follow-up
-// refactor might rename — #2376).
-const COMPONENTS = chartValues?.opea?.legacyQuery?.components;
-if (!Array.isArray(COMPONENTS)) {
-  throw new Error(
-    'opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this gate derives its family list from (#2376)'
-  );
-}
-const COMPONENT_TO_COMPOSE_SERVICES = {
-  chatqna: ['chatqna-xeon-backend-server', 'chatqna-xeon-ui-server', 'chatqna-xeon-nginx-server'],
-  retriever: ['retriever-arango-service'],
-  embedding: ['embedding'],
-  reranker: ['reranker'],
-  translation: ['translation']
-};
-const COMPOSE_ONLY_FAMILY = ['textgen', 'guardrail'];
-const unmapped = COMPONENTS.filter((c) => !(c in COMPONENT_TO_COMPOSE_SERVICES));
-if (unmapped.length > 0) {
-  throw new Error(
-    `opea.legacyQuery.components names ${unmapped.join(', ')} with no compose-name projection in COMPONENT_TO_COMPOSE_SERVICES - extend the mapping in this file (#2376)`
-  );
-}
-const LEGACY_FAMILY = [...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]), ...COMPOSE_ONLY_FAMILY];
+// #3142: the compose legacy-query family is deleted. The chart's
+// opea.legacyQuery values are still carried by the Helm chart until #3144;
+// compose no longer knows the profile or any of its nine services. Static
+// parses of docker-compose.yaml run on every machine, even without a
+// compose binary (describeCompose is skipped there).
+const RETIRED_LEGACY_SERVICES = [
+  'textgen',
+  'translation',
+  'guardrail',
+  'embedding',
+  'reranker',
+  'retriever-arango-service',
+  'chatqna-xeon-backend-server',
+  'chatqna-xeon-ui-server',
+  'chatqna-xeon-nginx-server'
+];
 
-test('the compose family mapping tracks the chart data home (#2376)', () => {
-  expect([...COMPONENTS].sort()).toEqual(Object.keys(COMPONENT_TO_COMPOSE_SERVICES).sort());
-});
-
-// The reciprocal direction (#2376): the mapping is checked against the
-// FILE, not only through the render — a compose service rename, a dropped
-// family service or a newly added one fails here with both sets named,
-// instead of the render assertions drifting on a stale mapping.
-test('the compose legacy-query profile membership tracks the mapping (#2376)', () => {
+test('no compose service carries the retired legacy-query profile or name (#3142)', () => {
   const composeFile = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.yaml'), 'utf8'));
   const profileMembers = Object.entries(composeFile.services)
     .filter(([, cfg]) => (cfg.profiles || []).includes('legacy-query'))
-    .map(([name]) => name)
-    .sort();
-  expect(profileMembers).toEqual([...LEGACY_FAMILY].sort());
+    .map(([name]) => name);
+  expect(profileMembers).toEqual([]);
+  for (const name of RETIRED_LEGACY_SERVICES) {
+    expect({ service: name, present: composeFile.services[name] !== undefined }).toEqual({
+      service: name,
+      present: false
+    });
+  }
 });
 
 describeCompose('ROCm compose render gate (single file set, vendor as values)', () => {
@@ -392,18 +371,17 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
   beforeAll(() => {
     // The ROCm shapes: the base files, the Strix Halo env, the rocm-models
     // profile. Nothing else — there is no overlay to merge anymore.
-    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'], {
+    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
       json: true
     });
     gpu = runComposeConfig(['docker-compose.gpu.yaml'], ['rocm-models'], { json: true });
     // The NVIDIA shapes: the SAME files, no Strix Halo env, no rocm-models
     // profile. These are the renders every existing NVIDIA deployment gets.
-    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf', 'legacy-query'], {
+    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf'], {
       json: true,
       envFile: null,
       env: {
         EMBEDDING_VLLM_ENDPOINT: '',
-        RERANKER_VLLM_ENDPOINT: '',
         VLLM_TOOL_CALL_PARSER: '',
         GPU_DEVICE_KFD: '',
         GPU_DEVICE_DRI: '',
@@ -437,68 +415,16 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     });
   });
 
-  describe('the opea / legacy-query profile split (#2359)', () => {
-    // The agentic path carries zero legacy-query services, so the `opea`
-    // profile must express "ingestion-only" on its own: `--profile opea`
-    // brings dataprep and NOTHING of the chatqna family. The family stays
-    // renderable through its own profile (the BFF legacy relay's rollback
-    // path), and the GPU-tier services stay on their own profiles — joining
-    // them to `opea` would start local vllm/tei containers on a remote-GPU
-    // compose deployment (a documented topology) and would pierce the ROCm
-    // pair's NVIDIA firewall (the rocm-models profile IS the firewall).
-    let legacy;
-
-    beforeAll(() => {
-      legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
-    });
-
-    // LEGACY_FAMILY and its derivation live at the top level, above
-    // describeCompose: the two membership assertions are static parses
-    // that run without the compose binary.
-
-    test('the opea profile alone renders dataprep and none of the legacy family', () => {
+  describe('the opea profile renders (#3142)', () => {
+    // The agentic path carries zero legacy-query services, and #3142 removed
+    // the family from the compose file altogether: the static test above
+    // pins that no service carries the profile or a retired name, so this
+    // render states only what the profile DOES bring.
+    test('the opea profile renders dataprep', () => {
       const ingestionOnly = runComposeConfig(['docker-compose.yaml'], ['opea'], { json: true });
       expect(ingestionOnly.status).toBe(0);
       const services = JSON.parse(ingestionOnly.stdout).services;
       expect(services['dataprep-arango-service']).toBeDefined();
-      for (const name of LEGACY_FAMILY) {
-        expect({ service: name, inOpeaRender: services[name] !== undefined }).toEqual({
-          service: name,
-          inOpeaRender: false
-        });
-      }
-    });
-
-    test('the legacy-query profile renders exactly the retired family', () => {
-      expect(legacy.status).toBe(0);
-      const services = JSON.parse(legacy.stdout).services;
-      for (const name of LEGACY_FAMILY) {
-        expect({ service: name, inLegacyRender: services[name] !== undefined }).toEqual({
-          service: name,
-          inLegacyRender: true
-        });
-      }
-      expect(services['dataprep-arango-service']).toBeUndefined();
-    });
-
-    test('the retired family defaults to zero replicas (retired, not deleted)', () => {
-      // DEPLOY_LEGACY_QUERY defaults to 0: the rollback path is the explicit
-      // opt-in, on both surfaces (Swarm ignores profiles — the replica gate
-      // IS its activation). A silent default of 1 would keep booting chatqna
-      // on every deployment that never heard of the split.
-      const services = JSON.parse(legacy.stdout).services;
-      for (const name of [
-        'textgen',
-        'embedding',
-        'reranker',
-        'retriever-arango-service',
-        'chatqna-xeon-backend-server'
-      ]) {
-        expect({ service: name, replicas: services[name].deploy.replicas }).toEqual({
-          service: name,
-          replicas: 0
-        });
-      }
     });
   });
 
@@ -531,11 +457,10 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect(single.status).toBe(0);
     });
 
-    test('the pooling services are in the render under the rocm-models profile', () => {
+    test('the pooling service is in the render under the rocm-models profile', () => {
       const services = JSON.parse(single.stdout).services;
-      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding', 'vllm-reranker']));
+      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding']));
       expect(services['vllm-embedding'].profiles).toContain('rocm-models');
-      expect(services['vllm-reranker'].profiles).toContain('rocm-models');
     });
 
     test('the image pins from env.strixhalo reach every GPU-tier service', () => {
@@ -544,19 +469,18 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect(services.vllm.image).toBe(rocmImage);
       expect(services['vllm-translation-guardrail'].image).toBe(rocmImage);
       expect(services['vllm-embedding'].image).toBe(rocmImage);
-      expect(services['vllm-reranker'].image).toBe(rocmImage);
       expect(services.tei.image).toBe(envValue(envValues, 'TEI_EMBEDDING_IMAGE'));
       expect(services.tei_reranker.image).toBe(envValue(envValues, 'TEI_RERANKING_IMAGE'));
     });
 
-    test('the pooling vLLM services carry the serve entrypoint (repairs the ROCm image)', () => {
+    test('the pooling vLLM service carries the serve entrypoint (repairs the ROCm image)', () => {
       // The ROCm image ships ENTRYPOINT=null, CMD=/bin/bash; the NVIDIA
       // image's own entrypoint IS `vllm serve`. One explicit entrypoint on
-      // each pooling service makes the flag `command:` attach on both
+      // the pooling service makes the flag `command:` attach on both
       // vendors from the same definition. The main `vllm` service carries
       // its own launcher (the derived-flags script, pinned below).
       const services = JSON.parse(single.stdout).services;
-      for (const name of ['vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
+      for (const name of ['vllm-translation-guardrail', 'vllm-embedding']) {
         expect({ service: name, entrypoint: services[name].entrypoint }).toEqual({
           service: name,
           entrypoint: ['vllm', 'serve']
@@ -607,7 +531,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
 
     test('the GPU device mappings come from env.strixhalo', () => {
       const services = JSON.parse(single.stdout).services;
-      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
+      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding']) {
         expect({ service: name, devices: deviceSources(services[name]) }).toEqual({
           service: name,
           devices: expect.arrayContaining(['/dev/kfd', '/dev/dri'])
@@ -618,7 +542,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     test('the device-group GIDs come from env.strixhalo', () => {
       const services = JSON.parse(single.stdout).services;
       const expected = [envValue(envValues, 'RENDER_GID'), envValue(envValues, 'VIDEO_GID')];
-      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding', 'vllm-reranker']) {
+      for (const name of ['vllm', 'vllm-translation-guardrail', 'vllm-embedding']) {
         expect({ service: name, groupAdd: services[name].group_add }).toEqual({
           service: name,
           groupAdd: expect.arrayContaining(expected)
@@ -628,14 +552,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
 
     test('the NVIDIA device variable is neutralized on every ROCm GPU-tier service', () => {
       const services = JSON.parse(single.stdout).services;
-      for (const name of [
-        'vllm',
-        'vllm-translation-guardrail',
-        'tei',
-        'tei_reranker',
-        'vllm-embedding',
-        'vllm-reranker'
-      ]) {
+      for (const name of ['vllm', 'vllm-translation-guardrail', 'tei', 'tei_reranker', 'vllm-embedding']) {
         expect({ service: name, nvidia: services[name].environment.NVIDIA_VISIBLE_DEVICES }).toEqual({
           service: name,
           nvidia: 'void'
@@ -643,54 +560,29 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       }
     });
 
-    test('the embedding and reranker backends switch to the GPU instances', () => {
-      // The base compose already wires these knobs with a `${VAR:-tei}`
-      // default, so the EFFECTIVE value is what env.strixhalo pins (the
-      // single-server profile documents EMBEDDING_BACKEND=vllm and
-      // RERANKER_BACKEND=vllm as its contract). A flip in either the env
-      // file or the base default silently demotes the whole ROCm profile to
-      // the TEI path - the gate catches it here.
+    test('the dataprep embedding backend switches to the GPU instance', () => {
+      // The base compose wires the knob with a `${VAR:-tei}` default, so the
+      // EFFECTIVE value is what env.strixhalo pins (the single-server
+      // profile documents EMBEDDING_BACKEND=vllm as its contract). A flip in
+      // either the env file or the base default silently demotes dataprep to
+      // the TEI path - the gate catches it here. #3142 retired the legacy
+      // retriever and chatqna consumers of the pooling instances.
       const services = JSON.parse(single.stdout).services;
       expect(services['dataprep-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services['retriever-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services.reranker.environment.RERANKER_BACKEND).toBe('vllm');
-      expect(services.reranker.environment.RERANKER_VLLM_MAX_MODEL_LEN).toBe(
-        envValue(envValues, 'VLLM_RERANKER_MAX_MODEL_LEN')
-      );
     });
 
-    test('the backend endpoints name services that exist in the render', () => {
+    test('the service endpoints name services that exist in the render', () => {
       // The endpoints address the pooling services by compose name. A
-      // renamed service leaves the wrapper pointing at a name that resolves
-      // to nothing - the container resolves at request time and fails every
-      // call, long after the render succeeded.
+      // renamed service leaves the consumer pointing at a name that
+      // resolves to nothing - the container resolves at request time and
+      // fails every call, long after the render succeeded.
       const services = JSON.parse(single.stdout).services;
       const hosts = (url) =>
         String(url || '')
           .replace(/^https?:\/\//, '')
           .split(':')[0];
-      expect(hosts(services.reranker.environment.RERANKER_VLLM_ENDPOINT)).toBe('vllm-reranker');
       expect(hosts(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT)).toBe('vllm-embedding');
-      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-reranker', 'vllm-embedding']));
-    });
-
-    test('the QUERY encoder moves to the GPU pool with the corpus encoder', () => {
-      // MR !968 review: "only two embedding consumers move to vLLM — the
-      // query encoder stays on the CPU TEI". chatqna's RAG graph encodes the
-      // query through its `embedding` node, which the base compose points at
-      // the OPEA embedding microservice — which fronts the CPU TEI. So the
-      // GPU embedder served ingestion only.
-      //
-      // All three consumers now read the same base URL:
-      //   - dataprep (corpus), the retriever's fallback branch, and
-      //   - chatqna's embedding node (the query).
-      const services = JSON.parse(single.stdout).services;
-      const gpuPool = 'http://vllm-embedding:8000';
-      expect(services['dataprep-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT).toBe(gpuPool);
-      expect(services['retriever-arango-service'].environment.EMBEDDING_BACKEND).toBe('vllm');
-      expect(services['retriever-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT).toBe(gpuPool);
-      expect(services['chatqna-xeon-backend-server'].environment.EMBEDDING_VLLM_ENDPOINT).toBe(gpuPool);
+      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding']));
     });
 
     test('the split-URL OIDC passthroughs carry the env values', () => {
@@ -733,7 +625,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // NVIDIA deployment exactly the stack it always was.
       const services = JSON.parse(singleNvidia.stdout).services;
       expect(services['vllm-embedding']).toBeUndefined();
-      expect(services['vllm-reranker']).toBeUndefined();
     });
 
     test('the vendor-axis deltas are the every-host defaults (inert by construction)', () => {
@@ -772,25 +663,14 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       }
     });
 
-    test('the reranker window pin reaches the wrapper only as the wrapper reads it', () => {
-      // RERANKER_VLLM_MAX_MODEL_LEN is new in the base render (the
-      // `${VAR:-${VLLM_RERANKER_MAX_MODEL_LEN:-8192}}` row). The TEI
-      // backend never reads it — this pins the VALUE the wrapper would see
-      // if a venue flipped RERANKER_BACKEND=vllm without setting anything
-      // else: the same window the pooling instance is started with.
+    test('the NVIDIA base render leaves dataprep on the TEI embedding path', () => {
+      // The NVIDIA-inertness proof: with EMBEDDING_VLLM_ENDPOINT unset,
+      // dataprep keeps the base compose's TEI backend and the vLLM row is
+      // empty, so the GPU derivation never fires. #3142 retired the legacy
+      // chatqna query encoder that this gate used to pin beside it.
       const services = JSON.parse(singleNvidia.stdout).services;
-      expect(services.reranker.environment.RERANKER_VLLM_MAX_MODEL_LEN).toBe('8192');
-      expect(services.reranker.environment.RERANKER_BACKEND).toBe('tei');
-    });
-
-    test('the NVIDIA base render leaves the query encoder on the microservice', () => {
-      // The NVIDIA-inertness proof: with EMBEDDING_VLLM_ENDPOINT unset, the
-      // chatqna code keeps the base compose's embedding microservice (TEI)
-      // — the row is empty, so the derivation never fires.
-      const services = JSON.parse(singleNvidia.stdout).services;
-      expect(services['chatqna-xeon-backend-server'].environment.EMBEDDING_VLLM_ENDPOINT).toBe('');
-      expect(services['chatqna-xeon-backend-server'].environment.EMBEDDING_SERVER_HOST_IP).toBe('embedding');
-      expect(String(services['chatqna-xeon-backend-server'].environment.EMBEDDING_SERVER_PORT)).toBe('6000');
+      expect(services['dataprep-arango-service'].environment.EMBEDDING_BACKEND).toBe('tei');
+      expect(services['dataprep-arango-service'].environment.EMBEDDING_VLLM_ENDPOINT).toBe('');
     });
 
     test('the split-URL OIDC passthroughs stay empty (the NVIDIA shape)', () => {
@@ -816,15 +696,11 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // the endpoint the Docker logging driver delivers every container's
       // stdout to. Activating rocm-models must not change that (the old
       // overlay once dropped it with a `ports: !override []`).
-      const withProfile = runComposeConfig(
-        ['docker-compose.yaml'],
-        ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'],
-        {
-          json: true,
-          envFile: null,
-          env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
-        }
-      );
+      const withProfile = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
+        json: true,
+        envFile: null,
+        env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
+      });
       const basePorts = JSON.parse(singleNvidia.stdout).services['otel-collector'].ports ?? null;
       const profiledPorts = JSON.parse(withProfile.stdout).services['otel-collector'].ports ?? null;
       expect({ service: 'otel-collector', ports: profiledPorts }).toEqual({
@@ -843,17 +719,16 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect(gpu.status).toBe(0);
     });
 
-    test('the pooling services are in the render under the rocm-models profile', () => {
+    test('the pooling service is in the render under the rocm-models profile', () => {
       const services = JSON.parse(gpu.stdout).services;
-      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding', 'vllm-reranker']));
+      expect(Object.keys(services)).toEqual(expect.arrayContaining(['vllm-embedding']));
       expect(services['vllm-embedding'].profiles).toContain('rocm-models');
-      expect(services['vllm-reranker'].profiles).toContain('rocm-models');
-      expect(services['vllm-reranker'].image).toBe(envValue(envValues, 'VLLM_IMAGE'));
+      expect(services['vllm-embedding'].image).toBe(envValue(envValues, 'VLLM_IMAGE'));
     });
 
     test('the GPU device mappings come from env.strixhalo', () => {
       const services = JSON.parse(gpu.stdout).services;
-      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-reranker', 'vllm-embedding']) {
+      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-embedding']) {
         expect({ service: name, devices: deviceSources(services[name]) }).toEqual({
           service: name,
           devices: expect.arrayContaining(['/dev/kfd', '/dev/dri'])
@@ -863,7 +738,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
 
     test('the vLLM services carry the serve entrypoint (repairs the ROCm image)', () => {
       const services = JSON.parse(gpu.stdout).services;
-      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-reranker', 'vllm-embedding']) {
+      for (const name of ['vllm-llm', 'vllm-translation', 'vllm-embedding']) {
         expect({ service: name, entrypoint: services[name].entrypoint }).toEqual({
           service: name,
           entrypoint: ['vllm', 'serve']
@@ -916,7 +791,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     test('the profile firewall: the pooling services do NOT render', () => {
       const services = JSON.parse(gpuNvidia.stdout).services;
       expect(services['vllm-embedding']).toBeUndefined();
-      expect(services['vllm-reranker']).toBeUndefined();
     });
 
     test('the vendor-axis deltas are the every-host defaults (inert by construction)', () => {

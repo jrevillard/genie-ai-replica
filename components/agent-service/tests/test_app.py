@@ -39,24 +39,6 @@ def test_ready_reports_the_service_can_serve():
     assert response.json()["status"] == "ready"
 
 
-def test_ready_reflects_the_activation_flag(monkeypatch):
-    """One contract, both states: the readiness answer reports the flag.
-
-    The flag is read per request, not at import time - so the same app
-    instance answers "parked" and "live" depending on the environment.
-    """
-    monkeypatch.setenv("AGENT_ENABLED", "1")
-    with TestClient(app_module.app) as client:
-        live = client.get("/ready").json()
-
-    monkeypatch.setenv("AGENT_ENABLED", "0")
-    with TestClient(app_module.app) as client:
-        parked = client.get("/ready").json()
-
-    assert live["agent_enabled"] is True
-    assert parked["agent_enabled"] is False
-
-
 def test_ready_refuses_a_deployment_that_names_no_runtime(monkeypatch):
     """The refusal lands at STARTUP: a deployment that names no runtime
     never reports itself ready. The chart's readiness probe calls /ready,

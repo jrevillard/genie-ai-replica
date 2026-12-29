@@ -584,7 +584,7 @@ def main(argv):
                 # The claim has TWO halves and only the first (the name
                 # is documented) was checked: Compose must leave the
                 # variable unset AND the chart must leave it unset too.
-                # A chart that renders a real value (OPEA_SSL_SKIP_VERIFY:
+                # A chart that renders a real value (MODEL_SSL_SKIP_VERIFY:
                 # 1) while Compose resolves it empty is exactly the
                 # divergence this category exists to catch — and the
                 # `continue` below skipped it.

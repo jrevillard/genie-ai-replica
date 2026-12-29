@@ -24,7 +24,7 @@ Application services emit OTel-compatible telemetry (traces and metrics) via the
 - **Kong**: OTel plugin forwards request traces (configured via restore script)
 - **W3C traceparent**: Cross-service trace propagation via standard `traceparent` header
 
-Trace flow: `Frontend → Kong → Backend → ChatQnA → Retriever → Reranker → LLM` — each hop emits spans linked by trace context.
+Trace flow on Compose: `Frontend → Kong → Backend`, then `agent-service` and `retrieval-service`, which extract an incoming `traceparent` and inject one on their outbound hops. The Kubernetes chart still renders the legacy line (`ChatQnA → Retriever → Reranker → LLM`) until #3144.
 
 ### Adding Tracing to New Code
 
@@ -85,7 +85,7 @@ Note: `ADMIN_LOGS_SOURCE` and `VL_FAIL_OPEN` are also gone from the runtime cont
 
 **Identity (hard-coded, no env override — per ops decision 2026-09-18):**
 - `service.namespace` = `genie-core` (backend, doc-repo) / `genieai` (OPEA overlay services)
-- `service.name` = per-service (e.g. `genieai-chatqna`, `backend`, `document-repository`)
+- `service.name` = per-service (e.g. `agent-service`, `backend`, `document-repository`)
 - `service.version` = `1.0.0`
 
 **Other:**

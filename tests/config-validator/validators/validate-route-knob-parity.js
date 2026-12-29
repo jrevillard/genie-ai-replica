@@ -9,8 +9,8 @@
 // silently:
 //
 //   components/okf-server/src/domain/route-knobs.js      the Lab's ONE loader (leaf wave L12 moved it out of services/)
-//   genie-ai-overlay/retriever/config.py                 the PRODUCTION authority
-//   docker-compose.yaml                                  the DELIVERY (both containers)
+//   genie-ai-overlay/retriever/config.py                 the authority mirrored by the Lab and the chart retriever template (chart rollback path until #3144)
+//   docker-compose.yaml                                  the DELIVERY to okf-server (the compose retriever service was retired by #3142)
 //   charts/genieai-umbrella/.../{okf-server,retriever}.yaml + values.yaml
 //
 // The failure this pin exists for is not a wrong number in one file — it is
@@ -38,7 +38,6 @@ const CHART_RETRIEVER_FILE = 'charts/genieai-umbrella/templates/opea/retriever.y
 const CHART_VALUES_FILE = 'charts/genieai-umbrella/values.yaml';
 
 const OKF_SERVER_COMPOSE_SERVICE = 'okf-server';
-const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
 
 /** The Lab's knob table in route-knobs.js: KNOB: numeric literal. */
 const JS_DEFAULTS_BLOCK = /ROUTE_KNOB_DEFAULTS\s*=\s*\{([\s\S]*?)\}/;
@@ -297,27 +296,23 @@ function validateRouteKnobParity(root) {
     checked.push(`${knob}: ${jsEnvName} = ${jsDefault}`);
   }
 
-  // 3. DELIVERY (Compose): the knobs must reach BOTH containers — the
-  //    retriever (which reads them) and the okf-server (which replays the
-  //    gate). A knob that reaches only one of them is the drift this whole
-  //    change set is about. And BOTH containers' compose defaults must
-  //    match the authority: a retriever row that drifts leaves the two
-  //    services on different thresholds while the Lab mirrors config.py.
+  // 3. DELIVERY (Compose): the knobs must reach the okf-server container,
+  //    which replays the gate. The compose retriever service was retired by
+  //    #3142 (the chart carries the legacy retriever template for its
+  //    legacyQuery rollback path until #3144, and step 4 keeps that template
+  //    and values.yaml in step with the authority). The okf-server compose
+  //    default must match the authority: a row that drifts leaves the Lab
+  //    and the container on different thresholds.
   const composeContent = read(root, COMPOSE_FILE);
   const contracts = parseComposeServiceContracts(path.join(root, COMPOSE_FILE));
   const okfEnv = contracts.find((c) => c.service === OKF_SERVER_COMPOSE_SERVICE)?.envVars || [];
-  const retrieverEnv = contracts.find((c) => c.service === RETRIEVER_COMPOSE_SERVICE)?.envVars || [];
   const okfComposeKnobs = parseComposeKnobs(composeServiceBlock(composeContent, OKF_SERVER_COMPOSE_SERVICE));
-  const retrieverComposeKnobs = parseComposeKnobs(composeServiceBlock(composeContent, RETRIEVER_COMPOSE_SERVICE));
   for (const [knob, jsEnvName] of jsEnv) {
     const authority = pythonKnobs.get(knob);
     if (!okfEnv.includes(jsEnvName)) {
       errors.push(
-        `${jsEnvName} does not reach the ${OKF_SERVER_COMPOSE_SERVICE} container — the Lab would score under the code defaults while the retriever uses the deployment's`
+        `${jsEnvName} does not reach the ${OKF_SERVER_COMPOSE_SERVICE} container — the Lab would score under the code defaults while the chart's legacy retriever (when enabled) uses the deployment's`
       );
-    }
-    if (!retrieverEnv.includes(jsEnvName)) {
-      errors.push(`${jsEnvName} does not reach the ${RETRIEVER_COMPOSE_SERVICE} container`);
     }
     const okfDefault = okfComposeKnobs.get(jsEnvName);
     if (okfDefault === undefined) {
@@ -329,18 +324,8 @@ function validateRouteKnobParity(root) {
         `${jsEnvName} defaults to ${okfDefault} in the ${OKF_SERVER_COMPOSE_SERVICE} compose block but ${authority.default} in the retriever`
       );
     }
-    const retrieverDefault = retrieverComposeKnobs.get(jsEnvName);
-    if (retrieverDefault === undefined) {
-      errors.push(
-        `${jsEnvName} is not piped in with a deployment default in the ${RETRIEVER_COMPOSE_SERVICE} compose block`
-      );
-    } else if (authority && !sameValue(retrieverDefault, authority.default, authority.type)) {
-      errors.push(
-        `${jsEnvName} defaults to ${retrieverDefault} in the ${RETRIEVER_COMPOSE_SERVICE} compose block but ${authority.default} in the retriever — the Lab would mirror config.py while the retriever ran the other value`
-      );
-    }
   }
-  checked.push(`compose delivery to ${OKF_SERVER_COMPOSE_SERVICE} and ${RETRIEVER_COMPOSE_SERVICE}`);
+  checked.push(`compose delivery to ${OKF_SERVER_COMPOSE_SERVICE}`);
 
   // 4. DELIVERY (Helm): both templates must export the knobs, and the
   //    chart's values.yaml must carry the same numbers the templates

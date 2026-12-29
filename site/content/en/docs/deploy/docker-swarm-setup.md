@@ -841,7 +841,7 @@ Set in the **app node's** `.env` (Section 14):
 GPU_NODE_HOST=<gpu-node-host>       # GPU node IP or hostname
 GPU_MODEL_REPLICAS=0                # Skip local GPU containers
 VLLM_API_KEY=<your-api-key>         # API key from GPU node admin (Authorization: Bearer)
-OPEA_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
+MODEL_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
 ```
 
 `GPU_MODEL_REPLICAS=0` tells Swarm to deploy 0 replicas of GPU-heavy
@@ -853,7 +853,7 @@ remote GPU node via override endpoints.
 `Authorization: Bearer`. All OpenAI-compatible clients send this natively —
 no custom injection needed.
 
-`OPEA_SSL_SKIP_VERIFY=1` disables SSL verification in OPEA services via a
+`MODEL_SSL_SKIP_VERIFY=1` disables SSL verification in OPEA services via a
 runtime patch (`configs/ssl/genie_ssl_patch.py`). Only use with self-signed
 certs. Omit if the GPU node uses Let's Encrypt or a public CA.
 
@@ -863,14 +863,14 @@ a self-signed certificate.
 
 #### Self-signed certificates — quick reference
 
-| Scenario | `NODE_TLS_REJECT_UNAUTHORIZED` | `OPEA_SSL_SKIP_VERIFY` | `KEYCLOAK_SSL_SKIP_VERIFY` |
+| Scenario | `NODE_TLS_REJECT_UNAUTHORIZED` | `MODEL_SSL_SKIP_VERIFY` | `KEYCLOAK_SSL_SKIP_VERIFY` |
 |---|---|---|---|
 | Swarm deploy, self-signed NGINX, no remote GPU | `0` | — | — |
 | Swarm deploy, remote GPU with self-signed cert | `0` | `1` | — |
 | Production, real CA certificates on all hosts | — | — | — |
 | Production/air-gapped, self-signed NGINX | `0` | `1` | `1` |
 
-`—` = use default (verify certs). For the remote-GPU row, `OPEA_SSL_SKIP_VERIFY=1`
+`—` = use default (verify certs). For the remote-GPU row, `MODEL_SSL_SKIP_VERIFY=1`
 is only needed if the remote GPU node itself uses a self-signed cert.
 
 Set these in `.env` before running Ansible (see `env` Section 14 for GPU

@@ -58,6 +58,7 @@ tests/
 **/coverage-json
 **/reports
 **/test-results
+**/__tests__
 **/pids
 **/arango_data
 **/database_backups

@@ -170,7 +170,9 @@ describe('Configuration Validation Suite', () => {
   // nothing, which is worse than the honest absence: an operator would believe
   // the knob works. Un-wired until a reader exists.
   const UNIMPLEMENTED_OKF_KNOBS = new Set([
-    'OKF_SEARCH_STYLE', // no reader: retriever/config.py does not read it (spec 1-6 unimplemented)
+    // spec 1-6 assigned OKF_SEARCH_STYLE to the legacy retriever, which
+    // retired with the family (#3143): no reader anywhere now.
+    'OKF_SEARCH_STYLE',
     'OKF_FRONTMATTER_TAG_BATCH_SIZE' // no reader: suggestTags concurrency is not configurable yet (spec 1-6)
   ]);
 

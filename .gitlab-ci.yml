@@ -5208,7 +5208,10 @@ docs:validate:
     #    installing (an unlisted dependency, a mistyped source URL, a
     #    renamed upstream repo). It is therefore installed here, into its
     #    OWN path so it does not disturb the manifest's own collections,
-    #    and asserted like it.
+    #    and asserted like it — including invariant 4's floor, which
+    #    would otherwise be checked only on the outage day the fallback
+    #    is the manifest installed: a pin bumped to a release whose floor
+    #    outruns the controller must not sit undetected until then.
     # 7. The fallback's pins versus the release galaxy resolves TODAY are
     #    compared, and a difference is named. The fallback pins a DATE:
     #    the day a newer release ships, the canonical path installs it and
@@ -5516,6 +5519,40 @@ docs:validate:
               assert version == tag, (
                   f"the fallback installed {fqcn} at version {version}, "
                   f"but its pin names {tag}"
+              )
+          # Invariant 4 for the PINNED collections, on every pipeline:
+          # the declared loop below asserts the floor only when the
+          # fallback was the manifest installed, so without this a pin
+          # bumped to a release whose floor outruns the controller would
+          # sit undetected until the outage day it finally fires. The
+          # check mirrors the declared loop's git branch exactly.
+          for fqcn, entry in sorted(fallback_entries.items()):
+              namespace, _, name = fqcn.partition(".")
+              runtime = (
+                  fallback_root
+                  / "ansible_collections"
+                  / namespace
+                  / name
+                  / "meta"
+                  / "runtime.yml"
+              )
+              if not runtime.exists():
+                  continue
+              spec = yaml.safe_load(runtime.read_text()).get("requires_ansible")
+              if not spec:
+                  continue
+              if isinstance(spec, list):
+                  spec = ",".join(spec)
+              try:
+                  supported = SpecifierSet(spec)
+              except Exception as exc:
+                  raise AssertionError(
+                      f"{fqcn} declares an unreadable requires_ansible "
+                      f"({spec!r}): {exc}"
+                  ) from exc
+              assert supported.contains(Version(ANSIBLE_VERSION).base_version), (
+                  f"{fqcn} requires ansible{spec} but this job runs "
+                  f"ansible-core {ANSIBLE_VERSION}"
               )
           for fqcn, entry in sorted(fallback_entries.items()):
               sha, tag = fallback_pins[fqcn]

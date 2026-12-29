@@ -1693,6 +1693,20 @@ def _shallow_release_line_push(tmp_path, name, landed_version):
     return before, checkout
 
 
+def _add_other_branch(source):
+    """Another branch in the fixture's source repository: the tip a
+    wildcard fetch would bring, whose presence (or absence) in the
+    checkout is how the wildcard-skip tests tell what the deepen loop
+    fetched. Returns the branch's tip in the SOURCE repo (the checkout
+    must fetch it itself to show it)."""
+    _git(source, "checkout", "-q", "-b", "other", "main")
+    _write(source, "README.md", "another line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the other line")
+    _git(source, "checkout", "-q", "main")
+    return _git(source, "rev-parse", "other")
+
+
 def test_a_cut_release_line_asks_for_more_history_when_the_version_may_be_below(
     tmp_path,
 ):
@@ -2416,11 +2430,7 @@ def test_the_deepen_loop_does_not_deepen_every_branch_on_a_release_line(tmp_path
         tmp_path, "release-line-fetch", "0.2.2"
     )
     source = tmp_path / "release-line-fetch-source"
-    _git(source, "checkout", "-q", "-b", "other", "main")
-    _write(source, "README.md", "another line\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "the other line")
-    _git(source, "checkout", "-q", "main")
+    _add_other_branch(source)
     tip = _git(checkout, "rev-parse", "HEAD")
     proc = _run_deepen_script(checkout, {
         "CI_COMMIT_BRANCH": PRD_LINE,
@@ -2456,11 +2466,7 @@ def test_the_deepen_loop_skips_the_wildcard_on_a_knob_declared_release_line(
         tmp_path, "knob-release-line-fetch", "0.2.2"
     )
     source = tmp_path / "knob-release-line-fetch-source"
-    _git(source, "checkout", "-q", "-b", "other", "main")
-    _write(source, "README.md", "another line\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "the other line")
-    _git(source, "checkout", "-q", "main")
+    _add_other_branch(source)
     tip = _git(checkout, "rev-parse", "HEAD")
     proc = _run_deepen_script(checkout, {
         "CI_COMMIT_BRANCH": "publish/canary",
@@ -2497,11 +2503,7 @@ def test_the_deepen_loop_reads_a_whitespace_only_knob_as_the_default(tmp_path):
         tmp_path, "whitespace-knob-fetch", "0.2.2"
     )
     source = tmp_path / "whitespace-knob-fetch-source"
-    _git(source, "checkout", "-q", "-b", "other", "main")
-    _write(source, "README.md", "another line\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "the other line")
-    _git(source, "checkout", "-q", "main")
+    _add_other_branch(source)
     tip = _git(checkout, "rev-parse", "HEAD")
     proc = _run_deepen_script(checkout, {
         "CI_COMMIT_BRANCH": PRD_LINE,

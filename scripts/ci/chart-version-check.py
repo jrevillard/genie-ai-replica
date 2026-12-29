@@ -915,6 +915,18 @@ def fail_unreadable_release_line(release_line):
     )
 
 
+def manifest_path(chart):
+    """The chart's own manifest — the version itself, not content.
+
+    The rule "the watched paths, minus this one" is ONE rule with ONE
+    home: both readers of content (the span's diff below, and the
+    collision check's fingerprints) must exclude the same file, or the
+    comparison that triggers a collision would answer paths that mean a
+    different content than the comparison (#3184 reviewed the drift).
+    """
+    return f"{chart}/Chart.yaml"
+
+
 def watched_diff(first, second, chart):
     """(returncode, the watched paths whose content differs between two states).
 
@@ -922,8 +934,9 @@ def watched_diff(first, second, chart):
     (the umbrella's appVersion deliberately mirrors it), so a commit
     that edits the manifest WITHOUT moving the version moves no release
     the overlay names.
-    The rule "the watched paths, minus that one" lives here so the
-    span's judgment and the collision check cannot drift apart.
+    The rule "the watched paths, minus that one" lives in
+    manifest_path(), shared with content_fingerprint — the span's
+    judgment and the collision check cannot drift apart.
     """
     rc, changed = git("diff", "--name-only", f"{first}..{second}", "--", *WATCHED)
     if rc != 0:
@@ -931,7 +944,7 @@ def watched_diff(first, second, chart):
     return rc, [
         name
         for name in changed.split("\n")
-        if name and name != f"{chart}/Chart.yaml"
+        if name and name != manifest_path(chart)
     ]
 
 
@@ -953,16 +966,16 @@ def content_fingerprint(sha, chart):
     states, and a diff per pair was quadratic in that group — 30 states
     sharing one number measured 1185 git processes).
 
-    The manifest's exclusion matches watched_diff's rule, so the
-    fingerprint comparison and the span's judgment cannot disagree about
-    what counts as content. An unreadable state (rc != 0) answers None:
-    the caller falls back to the pair's diff, preserving the old
-    semantics for a state ls-tree cannot read.
+    The manifest's exclusion is the SAME rule as watched_diff's
+    (manifest_path()), so the fingerprint comparison and the span's
+    judgment cannot disagree about what counts as content. An unreadable
+    state (rc != 0) answers None: the caller falls back to the pair's
+    diff, preserving the old semantics for a state ls-tree cannot read.
     """
     rc, out = git("ls-tree", "-r", "--full-tree", sha, "--", *WATCHED)
     if rc != 0:
         return None
-    manifest = f"\t{chart}/Chart.yaml"
+    manifest = "\t" + manifest_path(chart)
     lines = [line for line in out.split("\n") if line and not line.endswith(manifest)]
     return hashlib.sha256(
         "\n".join(lines).encode("utf-8", "replace")

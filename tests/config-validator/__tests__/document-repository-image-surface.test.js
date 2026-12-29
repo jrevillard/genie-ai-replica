@@ -4,7 +4,8 @@
 // #3308 — the document-repository image copies src/ wholesale
 // (`COPY document-repository/src/ ./src/`), so after #3294 removed the
 // devDependencies (jest itself) the src/__tests__/ tree still shipped:
-// 48 files, ~632 KB of dead weight nothing in the container can execute.
+// 48 files, ~466 KB of file content of dead weight nothing in the
+// container can execute.
 // The same defect class rode `COPY shared/lib ./shared-lib` into this
 // image and the backend and okf-server ones (shared/lib/__tests__/).
 //
@@ -90,15 +91,13 @@ describe('the document-repository image COPY surface (#3308)', () => {
     // patternmatcher port — the same arithmetic the real build runs.
     const rules = parseDockerignore(fs.readFileSync(CONTEXT_DOCKERIGNORE, 'utf8'));
     const files = trackedFiles('components').map((file) => file.replace(/^components\//, ''));
-    // The context-relative sources whose content ships in the runtime
-    // image (the shared-lib COPY is the line all three components-context
-    // images share).
-    const shipped = [
-      'document-repository/src/',
-      'document-repository/scripts/clamav-node.sh',
-      'shared/lib',
-      'document-repository/package*.json'
-    ];
+    // Derived from the parsed COPY sources, never restated: a runtime
+    // source added to the Dockerfile (and to the allow-list above) is
+    // judged by this assertion the day it lands, not never. All the
+    // tokens ship in the final image (the package files and shared-lib
+    // via the --from=builder copies, src/ and clamav-node.sh from the
+    // context).
+    const shipped = [...new Set(sources)].sort();
     for (const source of shipped) {
       const selected = resolveCopySourceSelection(source, files);
       const kept = selected.filter((file) => !dockerignoreMatches(rules, file));

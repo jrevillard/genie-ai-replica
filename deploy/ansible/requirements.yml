@@ -1,4 +1,15 @@
 ---
+# The canonical install manifest: the collections come from
+# galaxy.ansible.com. While galaxy's API is unreachable (HTTP 503,
+# official maintenance — #3263) the install FALLS BACK to
+# requirements-git.yml, which carries the same releases taken from git.
+# The fallback is used only while galaxy itself is the thing that
+# failed; when galaxy answers, this file is used again — nothing has to
+# be switched back by hand.
+#
+# A collection added here must be declared in requirements-git.yml too,
+# and needs a public git repository: the fallback cannot install what has
+# no public source. The docs:validate job asserts the first half.
 collections:
   - name: community.docker
     version: ">=4.0.0"
@@ -9,8 +20,11 @@ collections:
   # so the collection must be installed on the controller: without it the
   # lookup fails with "The lookup plugin 'ansible.builtin.cartesian' was
   # not found" and the config_bootstrap role aborts the deploy.
-  # No upper bound: the collection's own requires_ansible metadata
-  # (>=2.19 for the 14.x line) makes galaxy resolve a version compatible
-  # with the controller's ansible-core.
+  # No upper bound: the range resolves the NEWEST release matching it.
+  # It does NOT adapt the install to the controller — galaxy only started
+  # excluding a collection whose requires_ansible the controller cannot
+  # satisfy in ansible-core 2.21; before that the check was a load-time
+  # warning. community.general 14.x therefore needs ansible-core >=2.19
+  # wherever it is installed.
   - name: community.general
     version: ">=4.0.0"

@@ -1,0 +1,73 @@
+---
+# The FALLBACK install manifest: the same collections as requirements.yml,
+# taken from git instead of galaxy. It is used only while
+# galaxy.ansible.com's API is unreachable (HTTP 503, official
+# maintenance — #3263); when galaxy answers, this file and the CI arm
+# that reads it are REMOVED — the removal is tracked in #3272, not left
+# to be remembered. The `docs:validate` job installs from
+# requirements.yml and falls back to this file when, and only when, the
+# galaxy endpoint is the thing that failed; when galaxy answers,
+# requirements.yml is used again. Nothing is switched back by hand.
+#
+# The releases below are the ones the ranges in requirements.yml resolve
+# to today (community.general 14.1.0, community.docker 5.4.2). The
+# fallback therefore installs the SAME source release the canonical
+# manifest would, not a different set. The SHAs are a DATE, though: when
+# galaxy serves a newer release the two paths diverge, and the docs:validate
+# job names the difference on the merge request rather than leaving it to
+# be found during an outage.
+#
+# Every collection the canonical manifest declares must be declared here
+# too, and each one needs a public git repository — the assertion in the
+# docs:validate job enforces the first, and the second is the reason the
+# fallback cannot carry a galaxy-only collection. If the next collection
+# has no public repo, the fallback cannot stand in for it and the
+# fallback has to be rethought, not patched.
+#
+# The refs are COMMIT SHAs, not tags: a git tag is a mutable pointer, and
+# `version:` on a git source is only a git ref — the installed
+# collection's version is read from the repo's own metadata and never
+# compared against what this file asks for. A SHA cannot move under us,
+# and galaxy's sha256 check on the artifact it downloads has no git
+# equivalent.
+#
+# Each SHA is the COMMIT its release tag points at, so the fallback
+# installs the same artifact galaxy serves for that release. A later
+# commit would carry the same version string with different content —
+# the version would match and the bytes would not.
+#
+# The commit is the PEELED one. An annotated tag's own SHA is a tag
+# object, not a commit: it resolves to the same tree today, but it is
+# only reachable while the tag exists upstream, while a commit stays
+# reachable through the branch history. `git ls-remote --tags <repo>
+# 'refs/tags/<tag>*'` prints both; the one ending in `^{}` is the
+# commit.
+collections:
+  - name: community.docker
+    source: https://github.com/ansible-collections/community.docker.git
+    version: ade613b433b4511d918141ad926b88b5c623a207 # 5.4.2
+    type: git
+  # community.general carries the `cartesian` lookup — see the note in
+  # requirements.yml.
+  - name: community.general
+    source: https://github.com/ansible-collections/community.general.git
+    version: cc761228a823927e5e9e85a6d8b0683aa0269ddd # 14.1.0
+    type: git
+  # community.general 14.1.0 AND community.docker 5.4.2 both declare a
+  # runtime dependency on community.library_inventory_filtering_v1
+  # (>=1.0.0) — the resolver names either parent as the dependency's
+  # owner. Galaxy installed that dependency on its own; a git source
+  # resolves nothing by itself, so the dependency is listed here. This is
+  # what keeps galaxy out of the install: an unlisted dependency sends
+  # ansible-galaxy to galaxy.ansible.com to resolve it, which is the call
+  # this file exists to avoid. Under --offline the resolver never reaches
+  # galaxy at all: an unlisted dependency then fails naming the
+  # requirement it could not satisfy ("Could not satisfy the following
+  # requirements: ... of type 'galaxy' from Galaxy"), which is why the
+  # fallback installs with --offline. The install therefore runs WITHOUT
+  # --no-deps — the resolver is what proves the list is complete, and it
+  # is the same resolution the operator's command performs.
+  - name: community.library_inventory_filtering_v1
+    source: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f # 1.1.5
+    type: git

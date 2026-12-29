@@ -8,6 +8,70 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The Ansible collections fall back to git while galaxy is unreachable
+
+`galaxy.ansible.com`'s API answers HTTP 503 (official maintenance), and
+both `docs:validate` — and every deployment that installs the collections —
+depend on it. The install now **falls back**: the canonical
+`deploy/ansible/requirements.yml` (galaxy) is tried first, and
+`deploy/ansible/requirements-git.yml` — the same releases, taken from git —
+is used when the galaxy endpoint is the thing that failed.
+
+**What to do**: on the control machine, make sure **git** is installed and
+**github.com** is reachable, then re-run the install with the fallback
+armed:
+
+```bash
+cd deploy/ansible
+ansible-galaxy collection install -r requirements.yml \
+  || ansible-galaxy collection install --offline --force -r requirements-git.yml
+```
+
+The fallback installs the SAME source releases the canonical manifest resolves to
+today (`community.general` 14.1.0, `community.docker` 5.4.2), so it is not
+a different set of sources (the bytes differ — galaxy serves a signed
+tarball, the fallback builds the tree from the same commit). The pins are a
+DATE: when galaxy serves a newer release, the `docs:validate` job names the
+difference on the merge request, and bumping the pin stays a deliberate edit.
+When galaxy answers, the first command
+succeeds again and the fallback is not used — **nothing has to be switched
+back by hand**.
+
+`--offline` keeps the fallback off galaxy entirely: its resolver never asks
+galaxy for a dependency, so a fallback manifest that forgot one fails
+naming the requirement it could not satisfy instead of a galaxy error that
+blames the outage.
+
+One deliberate difference from CI: CI falls back only when the failure is one
+of the endpoint failure shapes ansible-core raises, so a canonical manifest
+broken for another reason fails the job loudly — the contract and its
+rationale live in [`deploy/ansible/README.md`](../deploy/ansible/README.md#collection-install).
+The command above falls back
+on any failure of the first command — if the fallback was not needed and the
+first command failed, read the error rather than assuming the outage.
+
+Three details a controller that already installed the collections should know:
+
+- **A galaxy version range does not adapt the install to your controller.**
+  The `">=4.0.0"` range resolves the NEWEST release matching it —
+  `community.general` 14.1.0, the newest release, on every controller — and
+  ansible-core only started excluding a collection whose `requires_ansible`
+  the controller cannot satisfy in 2.21; before that the check was a
+  load-time warning. So `community.general` 14.x requires ansible-core
+  **>=2.19** and `community.docker` 5.4.2 requires **>=2.17**, wherever they
+  are installed — the fallback does not raise your floor. A controller below
+  the floor installs them and the collection warns at load time — the deploy
+  itself is unaffected (measured on ansible-core 2.17.12: the install
+  succeeds and the `cartesian` lookup resolves). Raise the controller to the
+  floor if you want the collection's own support.
+- **The fallback's pins are commits, so they are immutable.** A git tag can
+  be moved upstream; a commit SHA cannot. Upgrading the fallback's
+  collections is a deliberate edit of the SHA in `requirements-git.yml`.
+- **After the outage, re-run the install with `-U`** to pick up the newest
+  release again: the `">=4.0.0"` range is satisfied by the pinned release,
+  so a plain re-run prints "Nothing to do" and leaves the deployment on
+  the fallback's version.
+
 ### The agentic path is the default answering path
 
 The legacy chatqna relay is retired from the default posture: `AGENT_ENABLED`

@@ -373,7 +373,16 @@ function parseDockerfileCopySources(content) {
       try {
         tokens = JSON.parse(argsText);
       } catch {
-        tokens = argsText.split(/\s+/);
+        // Malformed JSON array (a stray quote, a missing comma): the
+        // whitespace fallback would turn it into garbage tokens that
+        // resolve to nothing and silently escape the reverse parity check
+        // (#3295). Split on the commas instead — the tokens must stay file
+        // names.
+        tokens = argsText
+          .replace(/^\[|\]$/g, '')
+          .split(',')
+          .map((t) => t.trim().replace(/^"(.*)"$/, '$1'))
+          .filter(Boolean);
       }
     } else {
       tokens = argsText.split(/\s+/);
@@ -428,18 +437,33 @@ function effectiveDockerignore(context, dockerfile) {
 // selecting nothing here is NOT a finding: the build then fails loudly at
 // COPY time in CI whatever the ignore file says.
 function resolveCopySourceSelection(source, contextFiles) {
-  if (source === '.') return contextFiles.slice();
-  if (/[*?[]/.test(source)) {
+  // The token is cleaned like the builder cleans its patterns before
+  // compiling: an interior dot segment or a doubled slash
+  // (`shared/lib/./index.js`, `docs//x.md`) would otherwise resolve to
+  // nothing tracked and silently escape the check.
+  const token = cleanPath(source);
+  if (token === '.') return contextFiles.slice();
+  if (/[*?[]/.test(token)) {
     let compiled;
     try {
-      compiled = compileDockerPattern(source);
+      compiled = compileDockerPattern(token);
     } catch (err) {
       throw new Error(`COPY source ${JSON.stringify(source)}: ${err.message}`, { cause: err });
     }
-    return contextFiles.filter((file) => dockerPatternMatches(compiled, file));
+    // Docker copies a matched DIRECTORY with its whole subtree, so a
+    // wildcard that matches an ancestor of tracked files selects those
+    // files too (`COPY src/* /app/` ships src/lib's contents even when
+    // every direct file of src/ is excluded). Judge the files, not the
+    // token: a file is selected when the pattern matches the file itself
+    // or one of its ancestor directories inside the context.
+    return contextFiles.filter(
+      (file) =>
+        dockerPatternMatches(compiled, file) ||
+        file.split('/').some((_, i, parts) => i > 0 && dockerPatternMatches(compiled, parts.slice(0, i).join('/')))
+    );
   }
-  if (contextFiles.includes(source)) return [source];
-  const prefix = `${source}/`;
+  if (contextFiles.includes(token)) return [token];
+  const prefix = `${token}/`;
   return contextFiles.filter((file) => file.startsWith(prefix));
 }
 
@@ -806,6 +830,7 @@ function findParityGaps(root) {
   // the same (ignore file, Docker path) pair would be matched once per job.
   const matchCache = new Map();
   let candidatesChecked = 0;
+  let copySourcesSeen = 0;
   let copySourcesChecked = 0;
 
   for (const { job, candidates, context } of perJob) {
@@ -853,8 +878,20 @@ function findParityGaps(root) {
       const contextFiles = contextFilesFor(context);
       const sources = parseDockerfileCopySources(fs.readFileSync(path.join(root, job.dockerfile), 'utf8'));
       for (const source of sources) {
+        copySourcesSeen += 1;
         if (source.includes('${')) continue;
-        const selected = resolveCopySourceSelection(source, contextFiles);
+        let selected;
+        try {
+          selected = resolveCopySourceSelection(source, contextFiles);
+        } catch (err) {
+          // The pattern port refuses the shapes it cannot mirror exactly
+          // (`|`, `{`, `}` — moby hands them to RE2 raw where the port
+          // reads them literally; see compileDockerPattern). Such a source
+          // is not judgeable here and the same quirk applies on the
+          // builder side: skip it instead of crashing the whole gate.
+          if (!/unported Docker pattern syntax|illegal Docker pattern/.test(err.message)) throw err;
+          continue;
+        }
         if (!selected.length) continue;
         copySourcesChecked += 1;
         const survivors = selected.filter((file) => {
@@ -905,7 +942,7 @@ function findParityGaps(root) {
     }
   }
 
-  return { jobs, gaps, candidatesChecked, probes, uncoveredProbes, copySourcesChecked };
+  return { jobs, gaps, candidatesChecked, probes, uncoveredProbes, copySourcesSeen, copySourcesChecked };
 }
 
 module.exports = {

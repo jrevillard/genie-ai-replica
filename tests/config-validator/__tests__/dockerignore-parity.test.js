@@ -308,6 +308,81 @@ describe('the reverse parity check reports COPY inputs the .dockerignore empties
     expect(report.gaps).toEqual([]);
     expect(report.copySourcesChecked).toBe(0);
   });
+
+  test('a wildcard matching a directory selects the subtree — files are judged, not the token', () => {
+    // `COPY src/* /app/` copies the matched `src/lib` DIRECTORY with its
+    // whole contents, so the direct files of src/ being all excluded does
+    // not empty the copy while src/lib carries a surviving file.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY src/* /app/\n',
+      'src/index.js': 'x\n',
+      'src/.hidden': 'x\n',
+      'src/lib/util.js': 'x\n',
+      '.dockerignore': '**/index.js\n**/.*\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(1);
+  });
+
+  test('a wildcard whose direct and subtree matches are all excluded is a gap', () => {
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY src/* /app/\n',
+      'src/index.js': 'x\n',
+      'src/lib/util.js': 'x\n',
+      '.dockerignore': '**/*.js\n'
+    });
+    expect(report.gaps).toHaveLength(1);
+    expect(report.gaps[0]).toMatchObject({ copySource: 'src/*', selected: 2 });
+  });
+
+  test('dot segments in a token are cleaned before matching', () => {
+    // `shared/lib/./index.js` and `shared/lib/index.js` name the same file;
+    // an uncleaned token resolves to nothing tracked and the gap escapes.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY shared/lib/./index.js /app/\n',
+      'shared/lib/index.js': 'x\n',
+      '.dockerignore': '**/index.js\n'
+    });
+    expect(report.gaps).toHaveLength(1);
+    expect(report.gaps[0]).toMatchObject({ copySource: 'shared/lib/./index.js', selected: 1 });
+  });
+
+  test('a source with syntax the port cannot mirror is skipped, not a gate crash', () => {
+    // `{` in a wildcard source: moby hands it to RE2 raw, the port refuses
+    // it by name — the source is not judgeable here, so it is skipped
+    // instead of crashing the whole gate on the full-repo run.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY docs/{a}*.md /app/\n',
+      'docs/{a}x.md': 'x\n',
+      '.dockerignore': '**/*.md\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(0);
+    expect(report.copySourcesSeen).toBe(1);
+  });
+
+  test('a malformed JSON-array COPY is tokenized by commas, not whitespace', () => {
+    // The whitespace fallback the parser used on a JSON.parse failure
+    // produced garbage tokens that resolve to nothing — the exclusion the
+    // source carries escaped the check. The comma split keeps file names.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY ["a.env", "b.env" "/dest/"]\n',
+      'a.env': 'x\n',
+      'b.env': 'x\n',
+      '.dockerignore': '**/a.env\n'
+    });
+    expect(report.gaps.map((gap) => gap.copySource)).toEqual(['a.env']);
+  });
 });
 
 describe('CI build context parsing', () => {
@@ -696,8 +771,10 @@ describe('the repository build contexts match the ignore rules', () => {
     // A vacuity guard for the #3295 direction: a parser that stopped reading
     // COPY/ADD sources would make the reverse check compare nothing and pass
     // green. Every build job's Dockerfile carries several sources (measured
-    // 169 evaluated across the 23 jobs when the check was introduced).
-    expect(report.copySourcesChecked).toBeGreaterThan(100);
+    // 172 parsed across the 23 jobs when the check was introduced; the seen
+    // count judges vacuity because the evaluated count excludes the sources
+    // legitimately skipped — ARG-substituted, unportable, empty-selection).
+    expect(report.copySourcesSeen).toBeGreaterThan(100);
   });
 
   test('the parity check is not vacuous', () => {

@@ -624,10 +624,11 @@ function selectorTargets(selectorList, target) {
     : new RegExp(SELECTOR_INTRODUCERS.includes(subject[0]) ? namePattern(subject) : `^${namePattern(subject)}`);
   // the scan walks EVERY match, so it always carries the `g` flag; it is
   // built once per call, and its `lastIndex` is reset per selector. The
-  // reset is belt-and-suspenders today — `exec` resets `lastIndex` to 0 on
-  // a failed match, and every successful match returns out of the loop —
-  // so the line states the invariant instead of relying on that reasoning
-  // surviving a future edit to the loop.
+  // reset is belt-and-suspenders today: the loop leaves a selector only
+  // through a failed `exec` — which resets `lastIndex` to 0 — or through
+  // the `return true` on a match outside a value, so the line states the
+  // invariant instead of relying on that reasoning surviving a future edit
+  // to the loop.
   const scan = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);

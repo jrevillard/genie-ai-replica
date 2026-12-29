@@ -28,6 +28,7 @@ import os
 import pathlib
 import re
 import subprocess
+import time
 
 import yaml
 from packaging.specifiers import SpecifierSet
@@ -49,6 +50,49 @@ FALLBACK_PATH = pathlib.Path("deploy/ansible/requirements-git.yml")
 # what the manifest's install left behind.
 FALLBACK_ROOT = pathlib.Path("/tmp/fallback-collections")
 COLLECTIONS_MANIFEST_PATH = pathlib.Path("/tmp/collections-manifest")
+
+def run_with_retry(cmd, retry_timeout_expired, **run_kwargs):
+    """Run `cmd`, retrying ONCE on a transport failure (#3281).
+
+    The docs:validate probe decides github.com is reachable ONCE, and
+    the calls that follow a PASSED probe are where a partial transient
+    is treated as a manifest defect: a TLS reset or a dropped connection
+    on one ls-remote renders as `the pinned repository is unreachable`,
+    reds the MR with a message about a pin that is not implicated, and
+    a manual rerun is the only repair. One retry bounds the cost at one
+    extra attempt and keeps the verification coverage.
+
+    A transport failure is OSError (the OS or git layer),
+    CalledProcessError (git exited nonzero) and — only when
+    `retry_timeout_expired` — subprocess.TimeoutExpired. The probe
+    itself is NOT retried: its failure is the announced skip path,
+    correct by design. A real defect found in the RESULT (the
+    AssertionError release_commit raises on the tag comparison) is not
+    a transport failure and is never retried.
+
+    The verification install passes retry_timeout_expired=False: a hung
+    clone already burned its 900 s bound, a retry doubles the stall for
+    a failure mode a retry rarely repairs, and the TimeoutExpired
+    message already names the failure mode.
+    """
+    attempts = 2
+    for attempt in range(1, attempts + 1):
+        try:
+            return subprocess.run(cmd, **run_kwargs)
+        except subprocess.TimeoutExpired as exc:
+            if not retry_timeout_expired or attempt == attempts:
+                raise
+            notice = exc
+        except (subprocess.CalledProcessError, OSError) as exc:
+            if attempt == attempts:
+                raise
+            notice = exc
+        print(
+            f"transient transport failure on attempt {attempt} of "
+            f"{attempts}: {type(notice).__name__}: {notice} - retrying "
+            f"once in 5 s"
+        )
+        time.sleep(5)
 
 def entries_of(manifest):
     """A manifest's entries: one reader for the format."""
@@ -93,7 +137,7 @@ def release_commit(fqcn, entry, sha, tag):
     source = entry.get("source")
     assert source, f"{fqcn} has no source"
     try:
-        remote = subprocess.run(
+        remote = run_with_retry(
             [
                 "git",
                 "ls-remote",
@@ -101,6 +145,8 @@ def release_commit(fqcn, entry, sha, tag):
                 source,
                 f"refs/tags/{tag}*",
             ],
+            # A 60 s bound is cheap to retry even on a slow read.
+            retry_timeout_expired=True,
             capture_output=True,
             text=True,
             check=True,
@@ -202,6 +248,10 @@ def github_reachable():
 
 
 def main():
+    canonical = CANONICAL_PATH
+    fallback = FALLBACK_PATH
+    fallback_root = FALLBACK_ROOT
+
     canonical_entries = entries_of(canonical)
     fallback_text = fallback.read_text()
     fallback_entries = entries_of(fallback)
@@ -310,7 +360,7 @@ def main():
             # fails - then the failure is named, because "the
             # fallback does not install" is the one thing this
             # whole check exists to catch.
-            subprocess.run(
+            run_with_retry(
                 [
                     "ansible-galaxy",
                     "collection",
@@ -322,6 +372,10 @@ def main():
                     "-r",
                     str(fallback),
                 ],
+                # A hung clone already burned its 900 s bound: the timeout
+                # is not retried (see run_with_retry), the transport
+                # failures are.
+                retry_timeout_expired=False,
                 check=True,
                 capture_output=True,
                 text=True,

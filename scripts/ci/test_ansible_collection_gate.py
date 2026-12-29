@@ -271,3 +271,109 @@ def test_github_unreachable_skips_with_warning(gate, tmp_path, monkeypatch, caps
     out = capsys.readouterr().out
     assert "::warning::github.com is unreachable" in out
     assert not calls  # no verification install was attempted
+
+
+# --- the one retry on transport failures (#3281) ----------------------------
+
+def test_retry_once_then_success(gate, monkeypatch, capsys):
+    """One transport failure, then success: exactly one extra attempt, the
+    5 s sleep between them, and the notice on the log."""
+    sleeps = []
+    monkeypatch.setattr(gate.time, "sleep", sleeps.append)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            raise subprocess.CalledProcessError(128, cmd, output="", stderr="fatal: could not read from remote repository")
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"abc\trefs/tags/5.4.2\n", stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    proc = gate.run_with_retry(["git", "ls-remote", "--tags", "https://x.git", "refs/tags/5.4.2*"],
+                               retry_timeout_expired=True,
+                               capture_output=True, text=True, check=True, timeout=60)
+
+    assert len(calls) == 2 and sleeps == [5]
+    assert proc.stdout == "abc\trefs/tags/5.4.2\n"
+    assert "retrying once" in capsys.readouterr().out
+
+
+def test_retry_exhausted_reraises(gate, monkeypatch, capsys):
+    """Both attempts fail: the second failure propagates — the retry
+    absorbs a TRANSIENT, it does not mask a persistent one."""
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        raise OSError("[Errno 101] Network is unreachable")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    with pytest.raises(OSError, match="Network is unreachable"):
+        gate.run_with_retry(["git", "ls-remote", "https://x.git", "HEAD"],
+                            retry_timeout_expired=True)
+    assert len(calls) == 2
+
+
+def test_retry_timeout_expired_is_not_retried_when_disabled(gate, monkeypatch):
+    """A hung 900 s clone retried doubles the stall for a failure mode a
+    retry rarely repairs; with retry_timeout_expired=False the timeout
+    propagates on the first attempt."""
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, 900)
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        gate.run_with_retry(["ansible-galaxy", "collection", "install", "--offline"],
+                            retry_timeout_expired=False, timeout=900)
+    assert len(calls) == 1
+
+
+def test_release_commit_retries_a_transient_ls_remote(gate, tmp_path, monkeypatch):
+    """release_commit's git call is probe-guarded: a transient after the
+    probe passed is retried once, and the pin still verifies off the
+    second attempt."""
+    entry = {"source": "https://github.com/ansible-collections/community.docker.git"}
+    sha, tag = "1a2b3c4d5e6f708192a3b4c5d6e7f8a9b0c1d2e3", "5.4.2"
+    sleeps = []
+    monkeypatch.setattr(gate.time, "sleep", sleeps.append)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            raise subprocess.CalledProcessError(128, cmd, output="", stderr="fatal: the remote end hung up unexpectedly")
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=f"{sha}\trefs/tags/{tag}^{{}}\n", stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    gate.release_commit("community.docker", entry, sha, tag)  # no raise
+    assert len(calls) == 2 and sleeps == [5]
+
+
+def test_release_commit_pin_mismatch_is_never_retried(gate, tmp_path, monkeypatch):
+    """A pin that does not match the release commit is a REAL defect: the
+    AssertionError must surface on the first attempt, not after a retry."""
+    entry = {"source": "https://github.com/ansible-collections/community.docker.git"}
+    sleeps = []
+    monkeypatch.setattr(gate.time, "sleep", sleeps.append)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"deadbeef\trefs/tags/5.4.2^{{}}\n", stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    with pytest.raises(AssertionError, match="is pinned at"):
+        gate.release_commit("community.docker", entry,
+                            "1a2b3c4d5e6f708192a3b4c5d6e7f8a9b0c1d2e3", "5.4.2")
+    assert len(calls) == 1 and sleeps == []

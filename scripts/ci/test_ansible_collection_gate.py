@@ -377,3 +377,48 @@ def test_release_commit_pin_mismatch_is_never_retried(gate, tmp_path, monkeypatc
         gate.release_commit("community.docker", entry,
                             "1a2b3c4d5e6f708192a3b4c5d6e7f8a9b0c1d2e3", "5.4.2")
     assert len(calls) == 1 and sleeps == []
+
+
+# --- the ordinary-day installed-set equivalence (#3282) ---------------------
+
+def test_drift_canonical_drops_collection_fallback_keeps_fails(gate, tmp_path, monkeypatch):
+    """The reviewer's scenario: community.docker dropped from the canonical
+    manifest but forgotten in the fallback. Ordinary pipelines stay green
+    without this invariant; the next outage installs a collection nobody
+    declares any more. The INSTALLED sets are compared (the fallback
+    deliberately declares community.library_inventory_filtering_v1, which
+    galaxy provides transitively — a declared-set comparison would fail
+    every pipeline)."""
+    env = GateEnv(tmp_path)
+    env.write_manifests(
+        canonical_text="""\
+collections:
+  - name: community.general
+    version: ">=4.0.0"
+""")
+    # galaxy installed community.general PLUS its transitive dependency,
+    # but NOT community.docker — the canonical manifest no longer asks for it.
+    env.install_canonical({
+        "community.general": "14.1.0",
+        "community.library_inventory_filtering_v1": "1.1.5",
+    })
+    env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
+    env.fake_verification_install(monkeypatch, gate)  # the fallback still delivers docker
+
+    with pytest.raises(AssertionError, match="the two install paths must deliver"):
+        gate.main()
+
+
+def test_fallback_only_declared_collection_does_not_fail(gate, tmp_path, monkeypatch, capsys):
+    """The SHIPPED shape: the fallback declares one collection the canonical
+    manifest does not (the transitive dependency), but both installs deliver
+    the same three collections. The deliberate declared-set difference must
+    NOT fail the gate — that is the wrong proposed assert #3282 warns about."""
+    env = GateEnv(tmp_path)
+    env.write_manifests()
+    env.install_canonical({fqcn: tag for fqcn, (sha, tag) in FALLBACK_PINS.items()})
+    env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
+    env.fake_verification_install(monkeypatch, gate)
+
+    gate.main()  # no raise
+    assert "OK ['community.docker', 'community.general'" in capsys.readouterr().out

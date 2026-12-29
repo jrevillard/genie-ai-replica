@@ -427,6 +427,28 @@ def main():
             f"the fallback install produced {sorted(verified)} but "
             f"{fallback} declares {sorted(fallback_entries)}"
         )
+        # The reverse direction of invariant 2, on the INSTALLED sets
+        # (#3282): on an ordinary day the verification install must
+        # deliver the SAME collection set the canonical install did.
+        # Invariant 2 covers a collection ADDED to the canonical manifest
+        # and forgotten in the fallback; this covers the reviewer's
+        # scenario — a collection REMOVED from the canonical manifest but
+        # left in the fallback — which leaves the outage-day path
+        # installing a collection nobody declares any more. The declared
+        # sets are deliberately different (the fallback names
+        # community.library_inventory_filtering_v1, which galaxy provides
+        # transitively), so the comparison uses the installed sets: both
+        # are known only on an ordinary day (the canonical install does
+        # not exist on an outage day), which is exactly when the
+        # divergence would otherwise go unnoticed.
+        if canonical_used:
+            assert verified == installed, (
+                f"the fallback verification install produced {sorted(verified)} "
+                f"but the canonical install produced {sorted(installed)} — the "
+                f"two install paths must deliver the same collection set, so a "
+                f"collection dropped from one manifest but not the other is "
+                f"caught while it is still only a diff"
+            )
         # Invariant 4 for the PINNED collections, on every pipeline.
         # A pinned version does not move, so its floor is a stable
         # constraint; ansible-core only started EXCLUDING an

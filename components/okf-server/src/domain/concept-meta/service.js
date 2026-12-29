@@ -65,6 +65,13 @@ function contentChangedSince(existing, newer) {
   return hashChanged || fmChanged;
 }
 
+// W3.2 (#3288): the SETTLED index statuses — a row here is terminal by
+// conformance verdict, so an unchanged-content update must not un-settle it
+// (applyUpdate's upsert-family guard), and a conformance-relevant CHANGE
+// lifts it (patchConceptMeta's editor-path grant). 'failed' is deliberately
+// absent: it wants the retry on re-ingest.
+const SETTLED_INDEX_STATUSES = new Set(['indexed', 'rejected', 'skipped']);
+
 /** True iff the parsed input carries no concept payload (no frontmatter AND
  * no body) — a partial persist (e.g. conformance issues), not a re-ingest. */
 function isMinimalInput(parsed) {
@@ -315,14 +322,12 @@ function createConceptMetaService(deps) {
       if (existing.last_good_index_at != null && patch.last_good_index_at == null) {
         delete patch.last_good_index_at;
       }
-      if (existing.index_status === 'indexed' && patch.index_status === 'parsed' && !contentChanged) {
-        delete patch.index_status;
-      }
-      // Story 4.8-amend (2026-08-19): a REJECTED concept (hard conformance error)
-      // must not be silently un-rejected back to 'parsed' by a re-ingest of the
-      // SAME content — the steward fixes the frontmatter first, then the next
-      // ingest re-validates. Fixed content (hash changed) re-enters validation.
-      if (existing.index_status === 'rejected' && patch.index_status === 'parsed' && !contentChanged) {
+      // Story 4.8-amend (2026-08-19), widened (W3.2 #3288): a row in a SETTLED
+      // status must not be silently un-settled back to 'parsed' by a re-ingest
+      // of the SAME content — the steward fixes the frontmatter first, then the
+      // next content-changing ingest re-validates. ('failed' is deliberately
+      // NOT settled: it wants the retry on re-ingest.)
+      if (SETTLED_INDEX_STATUSES.has(existing.index_status) && patch.index_status === 'parsed' && !contentChanged) {
         delete patch.index_status;
       }
       // THE claim-stamp reset lives HERE, in the ONE update path that computes
@@ -851,6 +856,8 @@ function createConceptMetaService(deps) {
       root_title: (metaRows.find((m) => m.concept_id === root_id) || {}).title || null,
       root_is_index: (metaRows.find((m) => m.concept_id === root_id) || {}).is_index === true,
       indexed_count: metaRows.filter((m) => m.index_status === 'indexed').length,
+      // W3.2 (#3288): skipped typeless files are curator-visible as their own count
+      skipped_count: metaRows.filter((m) => m.index_status === 'skipped').length,
       rejected_count: metaRows.filter((m) => m.index_status === 'rejected').length,
       link_count: links.length
     };
@@ -1095,6 +1102,13 @@ function createConceptMetaService(deps) {
     }
     const newHash = contentHash(parsed.body || '');
     const hashChanged = existing.content_hash && existing.content_hash !== newHash;
+    // ONE evaluation of the shared predicate (#1859): it decides BOTH the
+    // settled-row escape below AND the claim reset — hoisted so the two
+    // decisions cannot drift onto different arguments.
+    const conformanceChanged = contentChangedSince(existing, {
+      content_hash: newHash,
+      frontmatter: parsed.frontmatter || {}
+    });
     const patch = {
       frontmatter: parsed.frontmatter || {},
       body: parsed.body || '',
@@ -1115,20 +1129,28 @@ function createConceptMetaService(deps) {
       content_hash: newHash,
       // Hash change → reset to 'parsed' so the worker re-indexes. Otherwise
       // leave index_status alone — preserving 'indexed' when only frontmatter
-      // (e.g. labels) changed avoids re-embedding unnecessarily.
-      index_status: hashChanged ? 'parsed' : existing.index_status,
+      // (e.g. labels) changed avoids re-embedding unnecessarily. W3.2
+      // (#3288) amendment: a SKIPPED/REJECTED row escapes its terminal state
+      // on a conformance-relevant FRONTMATTER change too (Autocorrect's
+      // type→topic or a Studio edit) — the 2026-09-01 applyUpdate rationale:
+      // the conformance gate reads frontmatter, so the fix is often
+      // frontmatter-only and a body-hash key stranded the row forever. A
+      // title-only patch on a live row still never forces a re-embed.
+      index_status:
+        hashChanged || (SETTLED_INDEX_STATUSES.has(existing.index_status) && conformanceChanged)
+          ? 'parsed'
+          : existing.index_status,
       // REVIEW FIX #9 (#1020), widened to the canonical five-field reset
       // (2026-11-14): a stale park OR claim OR spent attempt budget belongs to
       // the OLD drain cycle — the reaper keys on ingest_attempts >= 8, so a
       // hash-changing edit that left the budget spent would dead-letter content
       // that was never tried in its new form. See DRAIN_CLAIM_RESET.
       // #1859: keyed on the ONE shared predicate — a conformance-frontmatter
-      // (title/type) change counts too, matching applyUpdate. index_status
-      // above stays keyed on hashChanged alone: a title-only patch must not
-      // force a re-embed.
-      ...(contentChangedSince(existing, { content_hash: newHash, frontmatter: parsed.frontmatter || {} })
-        ? DRAIN_CLAIM_RESET
-        : {}),
+      // (title/type) change counts too, matching applyUpdate. ONE evaluation
+      // drives BOTH the escape above and this reset: the arguments must stay
+      // identical, or a frontmatter-only fix lifts the row WITHOUT a fresh
+      // drain budget.
+      ...(conformanceChanged ? DRAIN_CLAIM_RESET : {}),
       updated_at: nowIso()
     };
 

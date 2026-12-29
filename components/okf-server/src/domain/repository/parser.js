@@ -25,6 +25,7 @@
 'use strict';
 
 const { parseTimestamp } = require('../timestamps');
+const { classifyPathValue, resolvePathField, versionAllowsRootRetry, dirnamePosix } = require('./path-resolution');
 
 class ParseError extends Error {
   constructor(code, message, status) {
@@ -141,15 +142,34 @@ function extractCitationsFromBody(body) {
  * Wiki-style body links (David's link-resolution spec, 2026-09-05):
  * `[[entities/google_services.md|Google Inc.]]` → { to_concept_id, label }.
  * Used BOTH for body text and for frontmatter relation strings.
+ * W4.1: the fragment form resolves too (`[[other.md#intro]]` → `other`) and
+ * the §6 gate applies — an absolute URL in a wiki-link mints NO edge.
  */
 function extractWikiLinks(text) {
   const out = [];
-  const re = /\[\[([^\]|]+?\.md)(?:\|([^\]]*))?\]\]/g;
+  const re = /\[\[([^\]|]+?\.md(?:#[^\]|]*)?)(?:\|([^\]]*))?\]\]/g;
   let m;
   while ((m = re.exec(String(text || ''))) !== null) {
-    out.push({ to_concept_id: conceptIdFromPath(m[1]), label: (m[2] || '').trim() });
+    const cid = conceptIdFromReference(m[1]);
+    if (cid) out.push({ to_concept_id: cid, label: (m[2] || '').trim() });
   }
   return out;
+}
+
+/**
+ * W4.1 (§6): the ONE reference→concept-id gate, consumed by all THREE link
+ * sources (body hyperlinks, frontmatter links[], wiki-links/relations) so
+ * the §6 rules cannot drift per source. External values (absolute URLs,
+ * protocol-relative) mint no edge; in-bundle targets resolve from their RAW
+ * fragment-stripped form — links deliberately do NOT percent-decode: a
+ * stored id is verbatim data (D6), and a legacy bundle whose file is
+ * literally named `Report%201.md` must keep its resolving edge on re-parse.
+ * The decode belongs to the path-FIELD candidates (resolvePathField).
+ */
+function conceptIdFromReference(value) {
+  const c = classifyPathValue(value);
+  if (c.kind !== 'in-bundle' || !c.rawTarget.toLowerCase().endsWith('.md')) return null;
+  return conceptIdFromPath(c.rawTarget) || null;
 }
 
 function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp }) {
@@ -177,8 +197,9 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
     for (const fl of fmLinks) {
       if (!fl) continue;
       const target = typeof fl === 'string' ? fl : fl.target || (fl.to_concept_id ? fl.to_concept_id + '.md' : null);
-      if (typeof target !== 'string' || !target.toLowerCase().endsWith('.md')) continue;
-      const cid = conceptIdFromPath(target);
+      if (typeof target !== 'string') continue;
+      // W4.1 (§6): the ONE gate — see conceptIdFromReference (raw ids, D6).
+      const cid = conceptIdFromReference(target);
       if (cid && cid !== ownId)
         links.push({ to_concept_id: cid, label: (typeof fl === 'object' && (fl.label || fl.anchor)) || '' });
     }
@@ -238,8 +259,13 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
         const t = toks[i];
         if (t.type === 'link_open') {
           const href = getHref(t);
-          if (href && href.toLowerCase().endsWith('.md')) {
-            push(conceptIdFromPath(href), collectLabel(toks, i + 1));
+          // W4.1 (§6): the ONE gate — see conceptIdFromReference. The cheap
+          // `.md` prefilter runs FIRST (most real hrefs are anchors and
+          // external pages; a qualifying target must contain .md before any
+          // fragment), so classify never runs on a value it would discard.
+          if (href && href.toLowerCase().includes('.md')) {
+            const cid = conceptIdFromReference(href);
+            if (cid && cid !== ownId) push(cid, collectLabel(toks, i + 1));
           }
         }
         if (t.children && t.children.length) walk(t.children);
@@ -390,5 +416,12 @@ module.exports = {
   deriveTrustTier,
   conceptIdFromPath,
   extractCitationsFromBody,
-  extractWikiLinks
+  extractWikiLinks,
+  // W4.1 (§6): the path-resolution helper surface rides the parser module so
+  // the composition shim re-exports one authority (the domain module stays
+  // the owner; these are the same objects).
+  resolvePathField,
+  classifyPathValue,
+  versionAllowsRootRetry,
+  dirnamePosix
 };

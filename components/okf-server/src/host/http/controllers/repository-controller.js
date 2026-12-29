@@ -2555,12 +2555,13 @@ function createRepositoryController({
     try {
       const { repo_id } = req.params;
       const repo = await repoService.getById(repo_id, { authz: authzForService(req) });
-      const [conformance, parsed, indexed, failed, rejected] = await Promise.all([
+      const [conformance, parsed, indexed, failed, rejected, skipped] = await Promise.all([
         conformanceService.getRepoMetrics(repo_id),
         conceptMetaService.countByIndexStatus(repo_id, 'parsed'),
         conceptMetaService.countByIndexStatus(repo_id, 'indexed'),
         conceptMetaService.countByIndexStatus(repo_id, 'failed'),
-        conceptMetaService.countByIndexStatus(repo_id, 'rejected')
+        conceptMetaService.countByIndexStatus(repo_id, 'rejected'),
+        conceptMetaService.countByIndexStatus(repo_id, 'skipped') // W3.2 (#3288)
       ]);
       res.status(200).json({
         repo_id,
@@ -2569,7 +2570,7 @@ function createRepositoryController({
         conversion: repo.conversion || null,
         rag_drain_active: repo.rag_drain_active === true,
         rag_ingestion: repo.rag_ingestion || null,
-        indexing: { parsed, indexed, failed, rejected },
+        indexing: { parsed, indexed, failed, rejected, skipped },
         ...conformance
       });
     } catch (err) {

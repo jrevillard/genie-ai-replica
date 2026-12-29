@@ -58,7 +58,11 @@ describe('parser domain factory (L20 seam)', () => {
       'deriveTrustTier',
       'conceptIdFromPath',
       'extractCitationsFromBody',
-      'extractWikiLinks'
+      'extractWikiLinks',
+      'resolvePathField',
+      'classifyPathValue',
+      'versionAllowsRootRetry',
+      'dirnamePosix'
     ]) {
       expect(domainParser[k]).toBeDefined();
     }
@@ -273,5 +277,76 @@ describe('deriveTrustTier W2.1 currency (SPEC v0.3 section 5.3, ADR okf-046 #328
     const { svc } = make();
     const fm = svc.normalizeFrontmatter({ verified: [{ by: 'human:alice' }] }, '');
     expect(fm.trust_tier).toBe('unverified');
+  });
+});
+
+describe('W4.1 §6 link resolution (ADR okf-046 #3288)', () => {
+  test('body links: external URLs are NOT concept edges; fragments resolve, ids stay verbatim (§6/§6.1, D6)', () => {
+    const { svc } = make();
+    const links = svc.extractLinks(
+      [
+        'See [the neighbour](./other.md#intro).',
+        'The [customers table](/tables/customers.md) has the join key.',
+        'Read [the web page](https://example.org/x.md) online.',
+        'Also [a spaced target](my%20concept.md).'
+      ].join(' '),
+      'self'
+    );
+    const ids = links.map((l) => l.to_concept_id);
+    expect(ids).toContain('other'); // fragment stripped, ./ normalized
+    expect(ids).toContain('customers'); // root-joined target, same basename identity
+    expect(ids).toContain('my%20concept'); // links keep the RAW id (D6 — stored ids are verbatim data)
+    expect(ids).not.toContain('x'); // an absolute URL is NOT a concept edge — no spurious id
+    expect(links.some((l) => /example\.org/.test(l.to_concept_id))).toBe(false);
+  });
+
+  test('frontmatter links[]: an external target is skipped, a fragment target resolves', () => {
+    const { svc } = make();
+    const links = svc.extractConceptLinks(
+      'no body links here',
+      { links: [{ target: './a.md', label: 'rel' }, { target: 'https://elsewhere.org/b.md' }, '/c.md#part'] },
+      'self'
+    );
+    const ids = links.map((l) => l.to_concept_id);
+    expect(ids).toEqual(['a', 'c']); // https dropped, fragment stripped
+  });
+
+  test('parseConcept end-to-end: an external link in the body never lands in parsed.links', async () => {
+    const { svc } = make();
+    const raw = [
+      '---',
+      'concept_id: linker',
+      'title: Linker',
+      'type: service',
+      '---',
+      '',
+      'See [in-bundle](./linked.md) and [external](https://example.org/z.md).'
+    ].join('\n');
+    const parsed = await svc.parseConcept(raw, { repo_id: 'r1', path: 'linker.md' });
+    const ids = parsed.links.map((l) => l.to_concept_id);
+    expect(ids).toEqual(['linked']); // one edge, the in-bundle one
+  });
+});
+
+describe('W4.1 review round — the §6 gate covers ALL THREE link sources', () => {
+  test('wiki-links: an external target mints NO edge; a fragment target resolves (same grammar as the other sources)', () => {
+    const links = domainParser.extractWikiLinks(
+      // module-level fn (the factory product does not carry it)
+      'See [[https://example.org/x.md|the web one]] and [[other.md#intro|the fragment]] and [[real.md|the real one]].'
+    );
+    const ids = links.map((l) => l.to_concept_id);
+    expect(ids).not.toContain('x'); // no spurious basename edge from an absolute URL
+    expect(ids).toContain('other'); // fragment stripped, resolves
+    expect(ids).toContain('real');
+  });
+
+  test('relations entries ride the same gate (frontmatter relations → extractWikiLinks)', () => {
+    const { svc } = make();
+    const links = svc.extractConceptLinks(
+      'body',
+      { relations: { supersedes: ['[[https://old.example/y.md|old]]'] } },
+      'self'
+    );
+    expect(links).toEqual([]); // an absolute URL in a relation is not a concept edge
   });
 });

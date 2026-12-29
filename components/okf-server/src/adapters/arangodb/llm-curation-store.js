@@ -5,13 +5,13 @@
 // src/domain/llm-curation/service.js.
 
 const { PORT_MEMBERS } = require('../../ports/llm-curation-store');
-const { ELIGIBLE_ROW } = require('../../domain/eligible-row');
+const { ELIGIBLE_ROW_STRICT } = require('../../domain/eligible-row');
 const { assertPort } = require('../../domain/port-check');
 
 /** ONE authoritative count of labelled CURATABLE concepts for a repo, computed
  * in the database (COLLECT WITH COUNT — no documents crossing the wire). */
 const LABELLED_COUNT_AQL =
-  `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
+  `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW_STRICT} ` +
   'FILTER !m.is_index && IS_ARRAY(m.labels) && LENGTH(m.labels) > 0 ' +
   'COLLECT WITH COUNT INTO labelled RETURN labelled';
 
@@ -38,7 +38,9 @@ function createLlmCurationStore({ getDb }) {
     conceptRows: async (repoId) => {
       const db = await getDb('default');
       return (
-        await db.query(`FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} SORT m.concept_id RETURN m`, { r: repoId })
+        await db.query(`FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW_STRICT} SORT m.concept_id RETURN m`, {
+          r: repoId
+        })
       ).all();
     },
     conceptRowsForPropose: async (repoId, conceptId) => {

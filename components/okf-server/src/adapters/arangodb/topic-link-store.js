@@ -8,7 +8,7 @@
 
 const { PORT_MEMBERS } = require('../../ports/topic-link-store');
 const { assertPort } = require('../../domain/port-check');
-const { ELIGIBLE_ROW } = require('../../domain/eligible-row');
+const { ELIGIBLE_ROW_STRICT } = require('../../domain/eligible-row');
 
 const REPOS_COLLECTION = 'okf_repositories';
 
@@ -17,7 +17,7 @@ const REPOS_COLLECTION = 'okf_repositories';
 // database's own order on concept_id (unique per repository).
 const CONCEPT_PAGE = 400;
 const CONCEPTS_AQL =
-  `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
+  `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW_STRICT} ` +
   'AND m.concept_id > @last SORT m.concept_id LIMIT @page ' +
   'RETURN { concept_id: m.concept_id, title: m.title, summary: m.summary, labels: m.labels, ' +
   'tags: m.tags, links: m.links, is_index: m.is_index, body: m.body }';

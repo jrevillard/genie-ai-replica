@@ -32,7 +32,8 @@ jest.mock('../services/parser-service', () => ({
 }));
 jest.mock('../services/conformance-service', () => ({
   validateConcept: jest.fn(() => ({ issues: [], hardErrors: [], valid: true })),
-  persistConformanceIssues: jest.fn(async () => undefined)
+  persistConformanceIssues: jest.fn(async () => undefined),
+  isTypelessOnlyHardError: require('../src/domain/conformance/service').isTypelessOnlyHardError
 }));
 jest.mock('../services/concept-meta-service', () => ({
   // Real contentHash is exported by the 2.9.2 writer; the mock is
@@ -438,8 +439,8 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
 
   test('hard conformance error REJECTS the concept — recorded, never enqueued (Story 4.8-amend)', async () => {
     conformanceService.validateConcept.mockReturnValueOnce({
-      issues: [{ code: 'MISSING_TYPE', severity: 'error' }],
-      hardErrors: [{ code: 'MISSING_TYPE', severity: 'error' }],
+      issues: [{ code: 'MALFORMED_ACTOR', severity: 'error', message: 'Actor must be a non-empty string' }],
+      hardErrors: [{ code: 'MALFORMED_ACTOR', severity: 'error' }],
       valid: false
     });
     const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Bad')] }, ACTOR);
@@ -451,6 +452,48 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
     );
     expect(rejectUpsert).toBeTruthy();
     expect(authedAxios.post).not.toHaveBeenCalled();
+  });
+
+  test('W3.2 (#3288, ADR D2): a TYPELESS .md (only MISSING_TYPE hard) SKIPS — never rejected, never enqueued', async () => {
+    conformanceService.validateConcept.mockReturnValueOnce({
+      issues: [{ code: 'MISSING_TYPE', severity: 'error', message: 'Concept is missing a non-empty "type" field' }],
+      hardErrors: [{ code: 'MISSING_TYPE', severity: 'error' }],
+      valid: false
+    });
+    const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Readme')] }, ACTOR);
+    expect(summary.skipped).toBe(1);
+    expect(summary.rejected).toBe(0);
+    expect(summary.enqueued).toBe(0);
+    // the skip persists index_status='skipped' via the writer
+    const skipUpsert = conceptMeta.upsertConceptMeta.mock.calls.find(
+      (c) => c[2] && c[2].patch && c[2].patch.index_status === 'skipped'
+    );
+    expect(skipUpsert).toBeTruthy();
+    // the persisted issue is REWRITTEN to warning severity — curator-visible,
+    // but excluded from the severity-keyed publish-mint gate
+    const persisted = conformanceService.persistConformanceIssues.mock.calls.at(-1)[2];
+    expect(persisted[0]).toMatchObject({ code: 'MISSING_TYPE', severity: 'warning' });
+    expect(authedAxios.post).not.toHaveBeenCalled();
+    // the skipped row is STILL PII-SCANNED — an 'unknown' pii_state on a row
+    // that passes the mint gate would 409 the first publish forever
+    expect(piiService.scanConcept).toHaveBeenCalledWith(REPO, 'readme', expect.anything(), expect.anything());
+  });
+
+  test('W3.2: MISSING_TYPE + another hard error still REJECTS (the skip is the single-hard-error path)', async () => {
+    conformanceService.validateConcept.mockReturnValueOnce({
+      issues: [
+        { code: 'MISSING_TYPE', severity: 'error' },
+        { code: 'MALFORMED_ACTOR', severity: 'error' }
+      ],
+      hardErrors: [
+        { code: 'MISSING_TYPE', severity: 'error' },
+        { code: 'MALFORMED_ACTOR', severity: 'error' }
+      ],
+      valid: false
+    });
+    const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Broken')] }, ACTOR);
+    expect(summary.rejected).toBe(1);
+    expect(summary.skipped).toBe(0);
   });
 
   test('warning-only conformance still enqueues (recorded, gated at publish)', async () => {
@@ -628,6 +671,28 @@ describe('ingestService bundle-zip intake (Story 2.9.5 contract, pulled forward)
     const summary = await ingestService.ingestRepoConcepts(REPO, { zip: b64 }, ACTOR);
     expect(summary.total).toBe(1);
     expect(summary.enqueued).toBe(1);
+  });
+
+  test('W3.1 (#3288, SPEC §3.1): log.md is RESERVED at every level — never a concept, never an error', async () => {
+    const b64 = zipB64({
+      'log.md': '# Run log\n\nnot a concept',
+      'docs/log.md': '# Run log',
+      'deep/nested/log.md': '# Run log',
+      'ok.md': mdEntry('ok', 'Ok')
+    });
+    const summary = await ingestService.ingestRepoConcepts(REPO, { zip: b64 }, ACTOR);
+    expect(summary.total).toBe(1);
+    const ids = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[1].concept_id);
+    expect(ids).toEqual(['ok']);
+    // no issue rows for the reserved file — it simply is not there
+    expect(conformanceService.persistConformanceIssues.mock.calls.map((c) => c[1])).toEqual(['ok']);
+  });
+
+  test('W3.1: a zip of ONLY log.md is an empty bundle (VALIDATION_ERROR, not a silent success)', async () => {
+    const b64 = zipB64({ 'log.md': '# log', 'sub/log.md': '# log' });
+    await expect(ingestService.ingestRepoConcepts(REPO, { zip: b64 }, ACTOR)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR'
+    });
   });
 
   test('zip with NO .md entries → 400 VALIDATION_ERROR', async () => {

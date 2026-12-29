@@ -163,14 +163,16 @@ function conformanceCounts() {
 /** Token names defined ANYWHERE in the component tree (scoped overrides): a
  *  DS component consumes tokens its consumers declare, so a definition in a
  *  different file is by design. One walk, shared by the resolution checks.
- *  Blind to text the browser never parses, like the references (#3278): a
- *  `--x:` inside an HTML comment, a script string, a CSS comment or a quoted
- *  string must not resolve a live var(--x) — a commented-out definition
- *  would otherwise mask the phantom it was retired for. The style blocks are
- *  stripped of comments AND strings before the scan; the template markup is
- *  scanned as written, so a `:style` binding definition is kept (a lookalike
- *  in a template attribute's display text is the same documented conservative
- *  miss the reference reader carries). */
+ *  Blind to commented-out and quoted definitions, like the references
+ *  (#3278): a `--x:` inside an HTML comment, a script string, a CSS comment
+ *  or a quoted string must not resolve a live var(--x) — a commented-out
+ *  definition would otherwise mask the phantom it was retired for. The style
+ *  blocks are stripped of comments AND strings before the scan; the template
+ *  markup is scanned as written, so a STATIC inline `style="--x: …"`
+ *  attribute keeps its definition — but a `:style` binding key (`'--x': v`)
+ *  does not match the scan (the quote intervenes): the tree's two
+ *  binding-defined tokens sit in the ratchet baseline because of exactly
+ *  that, and the miss joins the documented conservative class. */
 const SCOPED_DEFINITIONS = (() => {
   const names = new Set();
   for (const file of COMPONENT_FILES) {

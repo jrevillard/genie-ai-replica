@@ -163,11 +163,10 @@ function styleBlock(source) {
  *  QUOTED url token is a string in url position — its content is URL text
  *  the browser never substitutes, so it drops with every other string; the
  *  UNQUOTED url form is copied verbatim (its quotes are part of the URL, not
- *  CSS structure) — `urlEnd` honours a quote inside it, so text AFTER a
- *  quote-carrying unquoted token (invalid CSS) is copied rather than parsed
- *  and a lookalike there can count; the tree carries none. An unbalanced
- *  quote drops the rest of the text, the way `stripComments` drops an
- *  unclosed comment. */
+ *  CSS structure): the token — quotes included — is copied up to its `)`
+ *  (or to EOF when its quote never closes), so a lookalike INSIDE it can
+ *  count; the tree carries none. An unbalanced quote drops the rest of the
+ *  text, the way `stripComments` drops an unclosed comment. */
 function withoutStrings(css) {
   let out = '';
   let quote = null;

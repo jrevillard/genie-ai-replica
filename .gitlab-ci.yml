@@ -5237,7 +5237,15 @@ docs:validate:
           return pins
 
       def release_commit(fqcn, entry, sha, tag):
-          """The commit the release tag points at, or a named failure."""
+          """The commit the release tag points at, or a named failure.
+
+          The peeled ref (`^{}`) is that commit; the plain ref names the
+          TAG OBJECT of an annotated tag, whose hash is never the release
+          commit — so the plain ref is only a fallback for lightweight
+          tags, and comparing against it would fail every annotated-tag
+          pin (or accept a pin equal to the tag-object hash, on the wrong
+          object).
+          """
           source = entry.get("source")
           assert source, f"{fqcn} has no source"
           try:

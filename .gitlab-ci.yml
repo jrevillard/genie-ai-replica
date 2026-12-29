@@ -6099,7 +6099,6 @@ chart:lint:
       /tmp/rendered-incluster-granite3.yaml
       /tmp/rendered-okf-incluster.yaml
       /tmp/rendered-opea-only.yaml
-     
       /tmp/rendered-tag-global.yaml
       /tmp/rendered-tag-variant.yaml
       /tmp/rendered-tag-pinned.yaml

@@ -234,6 +234,9 @@ describe('rule / allRules', () => {
     // and an attribute selector still names the compound that carries it
     expect(selectorTargets('[data-state="open"]', '[data-state="open"]')).toBe(true);
     expect(selectorTargets('.row [data-state="open"]', '[data-state="open"]')).toBe(true);
+    // a `\` escapes the next character inside the value, so the CSS string
+    // `"a\".ds-pill"` ends at its LAST quote and `.ds-pill` stays inside it
+    expect(selectorTargets('[title="a\\".ds-pill"]', '.ds-pill')).toBe(false);
     // a rule for one value does not answer for another: the reader asks
     // WHERE a match lands, so two values never collide
     expect(selectorTargets('[data-x="a"]', '[data-x="b"]')).toBe(false);
@@ -920,8 +923,8 @@ describe('elementsWithClass', () => {
   });
 
   test('tagNameOf answers the name of an open tag and null for anything else', () => {
-    // the consumer's own-close strip branches on this: a non-null name for
-    // non-markup would build a bogus close pattern
+    // the stack-aware parse reads the open tag's name through this helper,
+    // so a non-null name for non-markup would close elements on nothing
     expect(tagNameOf('<DsPill class="x">')).toBe('DsPill');
     expect(tagNameOf('text')).toBe(null);
     expect(tagNameOf('</DsPill>')).toBe(null);

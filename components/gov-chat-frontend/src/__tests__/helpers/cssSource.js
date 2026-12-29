@@ -9,6 +9,25 @@
  * specs had already drifted (#3162 matched anchored declarations while #3176
  * used substring needles) — so the mechanism lives here once and every spec
  * imports it.
+ *
+ * WHY THIS READER IS HAND-ROLLED WHEN THE COMPILER IS INSTALLED
+ *
+ * `@vue/compiler-dom` is in node_modules and the element spans this reader
+ * produces were verified IDENTICAL to its parser's on every template in
+ * src/. It is not used AS the reader, on purpose:
+ *
+ * - the reader's contract is SOURCE TEXT, not an AST: it answers with the
+ *   open tag, the markup span, the element's own text and its child count,
+ *   read out of a template whose comments are stripped and whose
+ *   interpolations are blanked. Those are derivable from the compiler's
+ *   spans, but the mapping is an adapter layer of its own;
+ * - using it would declare a devDependency this helper does not carry
+ *   (today it is transitive) — the same reason the entity decoder below is
+ *   the DOM's own rather than `entities/decode`;
+ * - the price is the drift this file's history records: every tokenizer
+ *   behaviour lands as a rule here plus a pin (`tagEnd` carries HTML5's
+ *   attribute states for that reason). The pin suite in cssSource.test.js
+ *   is the guard.
  */
 
 /** One source with every <script> block removed, block by block. A
@@ -250,6 +269,7 @@ const HTML_SPACE_RUN_RE = new RegExp(`[${HTML_SPACE}]+`);
 /** The test the tag scanner runs per character, hoisted so its hot loop
  *  allocates no regex. It carries no state. */
 const WS = /\s/;
+const HAS_TEXT = /\S/;
 
 /** `selector` with every scoped escape replaced by what Vue's compiler
  *  keeps of it. The escape names no element of its own: it lifts the scope
@@ -505,6 +525,13 @@ function valueRanges(text) {
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quote) {
+      // a `\` escapes the next character inside the value: the CSS string
+      // `"a\"b"` ends at its LAST quote, not at the escaped one — the same
+      // grammar every other quote scanner in this file reads
+      if (c === '\\') {
+        i += 1;
+        continue;
+      }
       if (c === quote) {
         if (start !== -1) ranges.push([start, i]);
         quote = null;
@@ -595,6 +622,10 @@ function selectorTargets(selectorList, target) {
   const re = isRegExp
     ? new RegExp(target.source, target.flags)
     : new RegExp(SELECTOR_INTRODUCERS.includes(subject[0]) ? namePattern(subject) : `^${namePattern(subject)}`);
+  // the scan walks EVERY match, so it always carries the `g` flag; it is
+  // built once per call, and its `lastIndex` is reset per selector, so no
+  // state carries from one member of the list to the next
+  const scan = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -604,7 +635,7 @@ function selectorTargets(selectorList, target) {
     // text there is a value, not a selector (#3266). Every match is tried,
     // not only the first one: a compound that names the class twice — once
     // in a value, once in the open — is named by the open one.
-    const scan = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    scan.lastIndex = 0;
     const ranges = valueRanges(name);
     let match = scan.exec(name);
     while (match) {
@@ -725,7 +756,7 @@ function declares(body, prop, value) {
 }
 
 /** HTML void elements: they carry no close tag, so their markup span is the
- *  open tag alone — the unclosed-element fallback in `scanElements` must not
+ *  open tag alone — the unclosed-element fallback in `parseElements` must not
  *  apply to them. */
 const VOID_ELEMENTS = new Set([
   'area',
@@ -923,7 +954,7 @@ function tagEnd(src, at) {
 function parseElements(template) {
   const raw = template.replace(/<!--[\s\S]*?-->/g, '');
   // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked
-  const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, '\u0000'));
+  const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, CUT));
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
   const stack = []; // the open elements, the most recent first
@@ -941,7 +972,7 @@ function parseElements(template) {
     // the text between the last tag and this one belongs to the innermost
     // open element
     const between = raw.slice(textEnd, lt);
-    if (stack.length && /\S/.test(between)) stack[0].text += between;
+    if (stack.length && HAS_TEXT.test(between)) stack[0].text += between;
     const j = tagEnd(src, lt);
     const tagText = src.slice(lt, j);
     textEnd = j;
@@ -951,17 +982,16 @@ function parseElements(template) {
       const close = CLOSE_TAG_NAME.exec(tagText);
       const closeName = close ? close[1] : '';
       if (closeName && !VOID_ELEMENTS.has(closeName)) {
-        const k = stack.findIndex((el) => el.name.toLowerCase() === closeName.toLowerCase());
+        const wanted = closeName.toLowerCase();
+        const k = stack.findIndex((el) => el.name.toLowerCase() === wanted);
         if (k !== -1) {
           // the elements opened inside it close with it, at the close tag's
           // own start — Vue's implied close
           for (let s = 0; s < k; s += 1) {
             stack[s].end = lt;
-            stack[s].contentEnd = lt;
           }
           const el = stack[k];
           el.end = j;
-          el.contentEnd = lt;
           stack.splice(0, k + 1);
         }
         // a close tag that matches nothing is dropped: Vue's "Invalid end tag"
@@ -977,7 +1007,6 @@ function parseElements(template) {
       start: lt,
       openEnd: j,
       end: j,
-      contentEnd: j,
       text: '',
       children: 0
     };
@@ -993,11 +1022,10 @@ function parseElements(template) {
   }
   // the text after the last tag belongs to the innermost open element
   const tail = raw.slice(textEnd, src.length);
-  if (stack.length && /\S/.test(tail)) stack[0].text += tail;
+  if (stack.length && HAS_TEXT.test(tail)) stack[0].text += tail;
   // the template ended with open elements: they close at the template end
   for (const el of stack) {
     el.end = src.length;
-    el.contentEnd = src.length;
   }
   return { elements, raw, src };
 }
@@ -1018,7 +1046,6 @@ function scanElements(template, matches) {
     .map((el) => ({
       tag: el.tag,
       html: raw.slice(el.start, el.end),
-      body: raw.slice(el.openEnd, el.contentEnd),
       text: el.text,
       children: el.children
     }));

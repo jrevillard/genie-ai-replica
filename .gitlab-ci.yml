@@ -6260,7 +6260,8 @@ chart:lint:
     # carries a second parent judges the merge result's FIRST parent
     # (the target tip the result was built from); otherwise the release
     # line under the ref the job fetched the target branch under
-    # (refs/remotes/origin/chart-target); and with no target branch
+    # (refs/remotes/target/chart-target, written by the deepen script's
+    # fetch — #3186); and with no target branch
     # carried under that ref (no target branch named, or the ref
     # absent), the measurement falls back to HEAD's first-parent
     # chain — the gate's THIRD carrier, the branch under its own name
@@ -6307,6 +6308,20 @@ chart:lint:
     # reached). Raise it as the lines grow — the budget message names the
     # depth the deepening reached next to the ceiling.
     CHART_HISTORY_MAX_DEPTH: "4000"
+    # The branches releases are published from, besides the default
+    # branch — ONE owner for the release-line list (#3183, #3191): the
+    # gate (chart-version-check.py) reads it for the judgment and the
+    # deepen script (chart-lint-deepen.sh) for its fetch plan.
+    # Whitespace-separated fnmatch globs. A new release line (a campaign
+    # branch, a new product release line) is a one-line change HERE — the
+    # place an operator looks when they open the line — not a code edit
+    # in two scripts. An EMPTY value means the default lines, never
+    # "none" (stripping them would judge every push as a feature
+    # branch's, with no collision check). The value below MUST equal the
+    # gate's DEFAULT_RELEASE_LINE_PATTERNS and the deepen script's
+    # fallback literal; test_the_release_line_lists_cannot_drift fails
+    # when the three copies drift.
+    CHART_RELEASE_LINE_PATTERNS: "*/prd release/*"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse

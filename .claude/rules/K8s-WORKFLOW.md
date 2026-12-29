@@ -139,6 +139,8 @@ Three answers, and the third one is not a failure:
 | 1 | the history the range needs could not be read, or the change spends a number the line already spent | the job fails, naming the cause |
 | 3 | the gate read too little to judge: the range's bound lies beyond the fetched history, the release line's history is CUT where the version may already have been spent, or the line is not carried by the checkout at all | the job deepens and asks again |
 
+On exit 3 the verdict's LAST two stdout lines are machine-readable (#3199): `needs: range` or `needs: line` (what the gate waits on), and `release-line: <ref>` naming the ref whose history it waits on, or `none`. The deepen loop acts on that published answer — the budget and the progress measure follow the named ref, and the unreachable stop fires only when the gate itself says the line is the wait it cannot satisfy — instead of re-deriving the gate's meaning from git state.
+
 A cut release line is refused on purpose: the states below the cut were
 not read, and one of them may carry the same number over a different chart
 content — the failure this check exists for. The gate does not answer over
@@ -148,7 +150,9 @@ whole.
 **In a FORK pipeline the release line must be fetched from the TARGET
 project.** The pipeline's `origin` is the fork there, and the fork's
 branch of the same name is a DIFFERENT line: the job fetches the target
-branch from the target project (as `refs/remotes/origin/chart-target`),
+branch from the target project (as `refs/remotes/target/chart-target` —
+a namespace outside `refs/remotes/origin/*`, so no fork-owned branch of
+the same name can occupy it, #3186),
 never from the fork, and the gate refuses to compare a change with the
 fork's states. A fork pipeline whose target fetch fails answers exit 3
 and says so — the fork's line is not carried under that ref, not judged
@@ -161,7 +165,7 @@ the chain the GATE judges — a checkout whose HEAD carries a second
 parent judges the merge result's first parent (the target tip the
 result was built from); otherwise the release line under the ref the
 job fetched the target branch under
-(`refs/remotes/origin/chart-target`); and with no release line carried
+(`refs/remotes/target/chart-target`); and with no release line carried
 under that ref (no target branch named, or the ref absent), the
 measurement falls back to HEAD's first-parent chain — the
 gate's THIRD carrier, the branch under its own name in the target

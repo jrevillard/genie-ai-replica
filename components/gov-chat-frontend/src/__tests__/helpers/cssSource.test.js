@@ -723,6 +723,15 @@ describe('elementsWithClass', () => {
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 
+  test('the look-back stops at the previous attribute’s `=`', () => {
+    // `a=b` is an unquoted value, so the SECOND `=` terminates the name `b`
+    // preceded by that `=` — no attribute name, no value: the quote after it
+    // is value text and the tag ends at its own '>'. A look-back that walked
+    // THROUGH the first `=` would arm a value here and swallow the sibling.
+    const template = '<div a=b="c>text</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
   test('whitespace may sit between the name and the `=` — the value still opens', () => {
     // HTML5's after-attribute-name state: `a = "b"` is the attribute `a`
     // with the value `b`, so the '>' inside the value does not end the tag.

@@ -5307,7 +5307,7 @@ docs:validate:
         exit 1
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
-    # The seven invariants of the install, asserted rather than assumed.
+    # The eight invariants of the install, asserted rather than assumed.
     # The gate and its rationale live in scripts/ci/ansible-collection-gate.py
     # (moved out of this heredoc by #3283, per the repo's gate convention),
     # with its pytest twin at scripts/ci/test_ansible_collection_gate.py.

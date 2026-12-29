@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the docs:validate collection gate (#3283).
 
-The gate proves seven invariants of the collection install; this twin
+The gate proves eight invariants of the collection install; this twin
 exercises its readers, its helpers and its verdicts OFFLINE — the way
 its siblings (test_chart_version_check.py, test_values_schema_bools_check.py)
 do — instead of mutation-testing-by-hand against a live 503 galaxy.

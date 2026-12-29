@@ -459,6 +459,12 @@ function tagNamePattern(name) {
  *  elementsOf's validation: a letter first, then word chars, `.`, `:` and
  *  `-` (custom elements, namespaced tags). */
 const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
+/** The close tag's name grammar: the shared one with `/` added to the
+ *  continuation — Vue's `stateInClosingTagName` ends the name on `>` or
+ *  whitespace only (#3291), so `</div/>` names `div/`, matches nothing and
+ *  is dropped. Declared BESIDE the shared grammar so a grammar change
+ *  revisits both (#3256). */
+const CLOSE_TAG_NAME_SRC = '[A-Za-z][\\w.:/-]*';
 const OPEN_TAG_NAME = new RegExp(`^<(${TAG_NAME_SRC})`);
 const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
 
@@ -779,18 +785,16 @@ const VOID_ELEMENTS = new Set([
   'wbr'
 ]);
 
-/** The tag name of a CLOSE tag: `link` for `</link>`. The grammar is the
- *  SHARED tag-name grammar (so the void skip below cannot drift from the
- *  scanner's own parse, #3256) extended with `/` in the continuation
- *  (#3291), kept inline ON PURPOSE — the close name is not read through
- *  `TAG_NAME_SRC`, because Vue's `stateInClosingTagName` ends the name on
- *  `>` or whitespace only: a `/` right after the name stays IN the name, so
- *  `</div/>` names `div/` — it matches nothing on the open stack and the
- *  tag is dropped, the way Vue drops an invalid end tag. The whitespace
- *  VUE's tokenizer allows between `</` and the name (HTML5 would treat
- *  `</ div>` as a bogus comment; Vue's `stateBeforeClosingTagName` skips it
- *  and reads the name) is allowed too — `</ div>` closes the div. */
-const CLOSE_TAG_NAME = new RegExp(`^</\\s*([A-Za-z][\\w.:/-]*)`);
+/** The tag name of a CLOSE tag: `link` for `</link>`. The name is read with
+ *  `CLOSE_TAG_NAME_SRC` (beside the shared grammar, for the `/` it adds and
+ *  why), so the void skip below cannot drift from the scanner's own parse
+ *  (#3256). The whitespace VUE's tokenizer allows between `</` and the name
+ *  (HTML5 would treat `</ div>` as a bogus comment; Vue's
+ *  `stateBeforeClosingTagName` skips it and reads the name) is allowed too —
+ *  `</ div>` closes the div. One carried imprecision, filed: the `\\s*` skip
+ *  is wider than Vue's ASCII five, so a lookalike byte after `</` is a
+ *  bogus comment in Vue and a skipped byte here (#3302). */
+const CLOSE_TAG_NAME = new RegExp(`^</\\s*(${CLOSE_TAG_NAME_SRC})`);
 
 /** The index just past the `>` that ends the tag opening at `at`, read with
  *  HTML5's attribute state machine (#3269).
@@ -942,36 +946,37 @@ function tagEnd(src, at) {
   return { end: src.length, selfClosed: false };
 }
 
-/** True when the open tag at `lt` (its name read as `name`) puts Vue's
- *  tokenizer in RCDATA mode: the name is `title` or `textarea`, spelled with
- *  the LOWERCASE first two bytes the tokenizer's dispatch compares raw
- *  (`t`, then `i` or `e`) and the rest of the name case-insensitively. So
- *  `<Title>`, `<TEXTAREA>` and `<tItle>` are normal elements — their bodies
- *  ARE parsed for markup, the way the oracle parses them — while `<tiTle>`
- *  and `<teXtarea>` enter RCDATA (#3290). A longer name (`<title2>`,
+/** True when the open tag's name `name` puts Vue's tokenizer in RCDATA
+ *  mode: the name is `title` or `textarea`, spelled with the LOWERCASE
+ *  first two bytes the tokenizer's dispatch compares raw (`t`, then `i` or
+ *  `e` — `name[0]` and `name[1]` ARE those bytes, the open-tag name is read
+ *  raw-case) and the rest of the name case-insensitively. So `<Title>`,
+ *  `<TEXTAREA>` and `<tItle>` are normal elements — their bodies ARE parsed
+ *  for markup, the way the oracle parses them — while `<tiTle>` and
+ *  `<teXtarea>` enter RCDATA (#3290). A longer name (`<title2>`,
  *  `<title.foo>`) fails the sequence's end check and is a normal element. */
-function entersRcdata(name, src, lt) {
+function entersRcdata(name) {
   const lower = name.toLowerCase();
-  if (lower !== 'title' && lower !== 'textarea') return false;
-  if (src[lt + 1] !== 't' || (src[lt + 2] !== 'i' && src[lt + 2] !== 'e')) return false;
-  return src[lt + 2] === 'i' ? lower === 'title' : lower === 'textarea';
+  if (lower === 'title') return name[0] === 't' && name[1] === 'i';
+  if (lower === 'textarea') return name[0] === 't' && name[1] === 'e';
+  return false;
 }
 
 /** The start of the close tag an RCDATA body ends on: `</name` matched
- *  case-insensitively (Vue's `(c | 32)` comparison), with the HTML
- *  whitespace or `>` right after the sequence — Vue's `isWhitespace` is the
- *  ASCII five exactly (`HTML_SPACE_RE`, not `WS`, whose `\s` also matches a
- *  U+00A0 or U+000B byte; a lookalike there resets to text, the way Vue's
- *  stateInRCDATA resets its sequence index, #3290). -1 when the close never
- *  comes: the body runs to the end of the template, the way Vue reads an
- *  unterminated RCDATA region. */
-function rcdataCloseStart(src, from, lower) {
-  const seq = `</${lower}`;
+ *  case-insensitively (Vue's `(c | 32)` comparison against the already
+ *  lowered sequence), with the HTML whitespace or `>` right after the
+ *  sequence — Vue's `isWhitespace` is the ASCII five exactly
+ *  (`HTML_SPACE_RE`, not `WS`, whose `\s` also matches a U+00A0 or U+000B
+ *  byte; a lookalike there resets to text, the way Vue's stateInRCDATA
+ *  resets its sequence index, #3290). -1 when the close never comes: the
+ *  body runs to the end of the template, the way Vue reads an unterminated
+ *  RCDATA region. */
+function rcdataCloseStart(src, from, name) {
+  const seq = `</${name.toLowerCase()}`;
   let k = from;
   while ((k = src.indexOf('<', k)) !== -1) {
-    if (k + seq.length > src.length) return -1;
     let n = 1;
-    while (n < seq.length && (src.charCodeAt(k + n) | 32) === (seq.charCodeAt(n) | 32)) n += 1;
+    while (n < seq.length && (src.charCodeAt(k + n) | 32) === seq.charCodeAt(n)) n += 1;
     if (n === seq.length) {
       const d = src[k + n];
       if (d === '>' || HTML_SPACE_RE.test(d)) return k;
@@ -1107,8 +1112,8 @@ function parseElements(template) {
     // and close handling take it from there. With no close the body runs
     // to the end of the template, as Vue reads an unterminated RCDATA
     // region.
-    if (entersRcdata(name, src, lt)) {
-      const m = rcdataCloseStart(src, j, name.toLowerCase());
+    if (entersRcdata(name)) {
+      const m = rcdataCloseStart(src, j, name);
       i = m === -1 ? src.length : m;
       continue;
     }

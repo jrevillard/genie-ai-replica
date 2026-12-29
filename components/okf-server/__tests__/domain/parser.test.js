@@ -330,7 +330,6 @@ describe('W4.1 §6 link resolution (ADR okf-046 #3288)', () => {
 
 describe('W4.1 review round — the §6 gate covers ALL THREE link sources', () => {
   test('wiki-links: an external target mints NO edge; a fragment target resolves (same grammar as the other sources)', () => {
-    const { svc } = make();
     const links = domainParser.extractWikiLinks(
       // module-level fn (the factory product does not carry it)
       'See [[https://example.org/x.md|the web one]] and [[other.md#intro|the fragment]] and [[real.md|the real one]].'

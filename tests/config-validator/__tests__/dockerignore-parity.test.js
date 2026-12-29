@@ -617,6 +617,10 @@ describe('the name-rule parity block is identical across .dockerignore files (#3
     // that omits it names itself here.
     expect(blocks.map((block) => block.file)).toEqual(files);
     const [first, ...rest] = blocks;
+    // Vacuity guard: the block carries ~45 rules; a parser change that
+    // stopped reading the block would make every file compare equal to
+    // every other at zero rules, a green test over no comparison.
+    expect(first.rules.length).toBeGreaterThan(40);
     for (const block of rest) {
       expect(block.rules).toEqual(first.rules);
     }

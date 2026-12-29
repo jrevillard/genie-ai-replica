@@ -5374,9 +5374,11 @@ docs:validate:
       # The OTHER direction of the same key space: a pin whose entry the
       # YAML reader never saw. Reachable when the manifest carries a
       # block scalar whose text contains a `- name:` line - the text
-      # reader cannot tell whether that line is a comment - and it would
-      # otherwise crash a downstream loop with a bare KeyError, or read a
-      # MANIFEST.json from a path no collection occupies.
+      # reader cannot tell whether that line is a comment. Without this
+      # assert the phantom pin escapes every check in SILENCE: the loops
+      # below walk the ENTRIES and look pins up, so nothing reads the
+      # phantom again, and on an outage day invariant 7 is skipped too -
+      # the gate would pass green with an unverified pin in the file.
       phantom = set(fallback_pins) - set(fallback_entries)
       assert not phantom, (
           f"{fallback} has pins for {sorted(phantom)} but declares no such "
@@ -5467,6 +5469,10 @@ docs:validate:
                   timeout=900,
               )
           except subprocess.TimeoutExpired as exc:
+              # A timeout carries the partial output too: print it, so a
+              # 900 s diagnosis does not start blind on WHICH clone hung.
+              print(exc.stdout or "")
+              print(exc.stderr or "")
               raise AssertionError(
                   f"the fallback install from {fallback} timed out after "
                   f"{exc.timeout} s - a hung clone is not a verified fallback"

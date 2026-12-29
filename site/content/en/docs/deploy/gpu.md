@@ -27,6 +27,13 @@ page is the GPU-specific layer on top of those.
 - **NVIDIA Driver** installed on the GPU node. See
   [NVIDIA Driver Installation Quickstart](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html#driver)
   for the current matrix.
+- **Ubuntu 22.04 (jammy) on the node.** The GPU play's `install` tag locks
+  the driver to a branch through NVIDIA's
+  `nvidia-driver-pinning-<branch>` package from the `ubuntu2204` CUDA pool
+  (the play adds the repository) and asserts the release before touching
+  anything. It never upgrades the driver itself — a branch switch is a
+  deliberate maintenance action; the runbook lives in
+  `deploy/ansible/README.md` § *NVIDIA driver branch locking*.
 - **NVIDIA Container Toolkit** installed and configured — see
   [NVIDIA Container Toolkit overview](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/overview.html).
   Verify with: `docker run --rm --gpus all nvidia/cuda:12.0-base nvidia-smi`.

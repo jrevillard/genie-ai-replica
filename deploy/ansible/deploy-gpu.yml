@@ -197,17 +197,40 @@
 # libs (the 580→620 apt conflict of 2026-12-29). The branch is
 # nvidia_driver_branch in group_vars/all.yml. This play does NOT install or
 # upgrade the driver: a branch change stays a deliberate maintenance action
-# (DKMS rebuild + reboot at a quiet moment).
+# (DKMS rebuild + reboot at a quiet moment). Branch-switch caveat (NVIDIA's
+# doc): up to and including branch 580 the packages keep the branch in their
+# names, so a pin swap alone cannot converge — explicitly install the new
+# branch's driver packages (nvidia-driver-<new>-open ...) after re-running
+# this play with the new nvidia_driver_branch. Only 590+ switches by pin
+# swap + upgrade alone.
 - name: GPU Node - NVIDIA Driver version locking
   hosts: itu_rtx_gpu_api
   tags: [install]
   become: true
   tasks:
+    - name: Assert the driver branch is defined
+      ansible.builtin.assert:
+        that:
+          - nvidia_driver_branch is defined and nvidia_driver_branch | length > 0
+        fail_msg: >-
+          nvidia_driver_branch (group_vars/all.yml) names the driver branch the
+          pinning package locks. No fallback: a silently-applied default branch
+          on a production GPU node hides a branch decision.
+
+    # Note: installing cuda-keyring adds the FULL CUDA apt repository to the
+    # node (driver family AND cuda-* toolkit) — required for the pinning
+    # package below, and already the driver's source on existing nodes.
     - name: Ensure CUDA repository keyring package (installs keyring + sources list)
       ansible.builtin.get_url:
         url: https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
         dest: /tmp/cuda-keyring_1.1-1_all.deb
         mode: '0644'
+        # The checksum closes the /tmp hole: without it, a pre-planted file
+        # with a fresh mtime is handed to the root deb install as-is
+        # (get_url skips the download when the destination looks current).
+        # NVIDIA rebuilding the deb makes this task fail loudly — update the
+        # hash then, never silence it.
+        checksum: sha256:d93190d50b98ad4699ff40f4f7af50f16a76dac3bb8da1eaaf366d47898ff8df
 
     - name: Install CUDA repository keyring
       ansible.builtin.apt:
@@ -215,14 +238,18 @@
 
     - name: Install NVIDIA driver branch pinning package
       ansible.builtin.apt:
-        name: "nvidia-driver-pinning-{{ nvidia_driver_branch | default('580') }}"
+        name: "nvidia-driver-pinning-{{ nvidia_driver_branch }}"
         update_cache: true
         state: present
 
     # apt config lists are REPLACED, not merged: this drop-in owns
     # Unattended-Upgrade::Package-Blacklist wholesale and shadows any manual
     # entry made in 50unattended-upgrades (whose block ships all-commented).
-    # Keep every blacklist entry in THIS file.
+    # Keep every blacklist entry in THIS file. Entries are prefix-matched
+    # REGEXES: "nvidia-" alone never matches libnvidia-* or
+    # xserver-xorg-video-nvidia — the bare libnvidia-* transitionals in the
+    # Ubuntu archive are exactly the unsuffixed-latest collision class the
+    # pinning package guards against.
     - name: Keep nvidia packages out of unattended-upgrades
       ansible.builtin.copy:
         content: |
@@ -230,6 +257,8 @@
           // REDEFINES the blacklist - see the play's comment in the playbook.
           Unattended-Upgrade::Package-Blacklist {
               "nvidia-";
+              "libnvidia-";
+              "xserver-xorg-video-nvidia";
           };
         dest: /etc/apt/apt.conf.d/51-nvidia-unattended-blacklist
         mode: '0644'

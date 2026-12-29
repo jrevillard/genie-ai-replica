@@ -68,7 +68,11 @@ nvidia_hold_packages:
 # need an unhold step before every upgrade. To change branch: set the new
 # number here, re-run the GPU play (--tags install), then upgrade the
 # driver itself as a maintenance action (DKMS rebuild + reboot at a quiet
-# moment).
+# moment). Branch-switch caveat (NVIDIA's doc): up to and including 580
+# the packages keep the branch in their names, so a pin swap alone cannot
+# converge — explicitly install the new branch's driver packages
+# (nvidia-driver-<new>-open ...) after the play. Only 590+ switches by pin
+# swap + upgrade alone.
 nvidia_driver_branch: "580"
 
 # =============================================================================

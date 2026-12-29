@@ -42,8 +42,8 @@ def pins(lock_text: str) -> list[str]:
     return [f"{name}=={version}" for name, version in seen.items()]
 
 
-def split_header(lines: list[str]) -> tuple[int, int]:
-    """The (header end, pin start) boundary of a constraints file.
+def header_end(lines: list[str]) -> int:
+    """The boundary between a constraints file's header and its pins.
 
     The header is every leading line that is a comment or blank; the pin
     section is everything after it.
@@ -51,7 +51,7 @@ def split_header(lines: list[str]) -> tuple[int, int]:
     index = 0
     while index < len(lines) and (lines[index].startswith("#") or not lines[index].strip()):
         index += 1
-    return index, index
+    return index
 
 
 def mirror(module_dir: Path) -> None:
@@ -62,11 +62,11 @@ def mirror(module_dir: Path) -> None:
     if not constraints_path.is_file():
         raise SystemExit(f"missing constraints file: {constraints_path}")
     text = constraints_path.read_text()
-    header_end, pin_start = split_header(text.splitlines())
+    boundary = header_end(text.splitlines())
     new_pins = pins(lock_path.read_text())
     if not new_pins:
         raise SystemExit(f"no pins found in {lock_path}")
-    body = "\n".join(text.splitlines()[:header_end]).rstrip("\n") + "\n" + "\n".join(new_pins) + "\n"
+    body = "\n".join(text.splitlines()[:boundary]).rstrip("\n") + "\n" + "\n".join(new_pins) + "\n"
     if text == body:
         print(f"mirror already current: {constraints_path} ({len(new_pins)} pins)")
         return

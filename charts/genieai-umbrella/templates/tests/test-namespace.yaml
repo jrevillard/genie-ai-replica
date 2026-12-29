@@ -85,11 +85,11 @@ derived defaults. */ -}}
 {{- $gpuSecretConsumers := list "dataprep" -}}
 {{- $gpuSecretOn := false -}}
 {{- range $node := $gpuSecretConsumers -}}
-{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" $node "Values" $.Values)) "true" -}}
+{{- if eq (include "genieai-umbrella.opeaGate" $.Values) "true" -}}
 {{- $gpuSecretOn = true -}}
 {{- end -}}
 {{- end -}}
-{{- $dataprepOn := eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
+{{- $dataprepOn := eq (include "genieai-umbrella.opeaGate" .Values) "true" -}}
 {{- /* The agent and OKF tiers' single switches: each renders a workload
        mounting vllm-api-key non-optionally (agent-service; okf-server and
        ragas-service). */ -}}

@@ -3541,9 +3541,9 @@ build:dataprep-arango:
     # and fails the build when the file is absent). The slim dataprep carries
     # no local model at all — the document conversion is delegated to a
     # remote docling-serve (DOCLING_ENDPOINT), the labelling to the remote
-    # vLLM and the embeddings to the remote TEI, exactly like the slim
-    # reranker and the slim retriever. That is why the PyTorch CPU index is
-    # not needed here.
+    # vLLM and the embeddings to the remote TEI (as the slim reranker and
+    # retriever lanes did before the legacy-query family deleted them,
+    # #3143). That is why the PyTorch CPU index is not needed here.
     #
     # The smoke test imports the MODULE-LEVEL imports of the vendored
     # `comps/dataprep/src/utils.py` — the surface the dataprep actually

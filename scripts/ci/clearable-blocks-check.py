@@ -331,9 +331,9 @@ def owns_drop(block, group, vanished):
     row forgives that workload's group: a row that carries no name of
     its own (a port, a model id) belongs to the same removal as the row
     that does, and judging it alone would report a legitimate
-    degradation — the backend losing the chatqna PORT because the OPEA
-    tier went off. Two workloads are never forgiven together: the drop
-    a second workload suffers is judged on its own.
+    degradation — the backend losing its derived translation endpoint
+    because the OPEA tier went off. Two workloads are never forgiven
+    together: the drop a second workload suffers is judged on its own.
     """
     segments = [_normalized(part) for part in block.split(".")]
     for key, value in group:

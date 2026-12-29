@@ -188,7 +188,7 @@ data:
            render gates call — so a rule edit cannot drift between the
            hook's validation and what actually renders. */}}
     {{- range $name, $deps := dig "dependencyGraph" "opea" dict $vals }}
-    {{- $_ := set $flat (printf "opea.%s.enabled" $name) (eq (include "genieai-umbrella.opeaGate" (dict "name" $name "Values" $vals)) "true") }}
+    {{- $_ := set $flat (printf "opea.%s.enabled" $name) (eq (include "genieai-umbrella.opeaGate" $vals) "true") }}
     {{- end }}
     {{- range $name, $deps := dig "dependencyGraph" "data" dict $vals }}
     {{- $_ := set $flat (printf "data.%s.enabled" $name) (dig "data" $name "enabled" false $vals) }}

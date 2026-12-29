@@ -1244,7 +1244,8 @@ expect_fail "the agent tier pinned below the two-replica floor" \
 #      the 503 instead of from the install. The render must refuse BY
 #      NAME before anything installs. The deployment's DECLARED CORPUS
 #      (AGENT_AUTHORIZED_GRAPHS) is not one of them: the chart derives
-#      it from the retriever's corpus graph, the way Compose derives it
+#      it from the deployment's corpus graph (the ONE home,
+#      genieai-umbrella.corpusGraphName), the way Compose derives it
 #      from ARANGO_GRAPH_NAME.
 #
 #      The knobs the operator sets under agent.server.env are the rows
@@ -1259,7 +1260,7 @@ expect_fail "the agent tier with nine of its ten mandatory knobs names only the 
   $(valid_flags) --set agent.server.env.AGENT_VERDICT_JUDGE_TIMEOUT_MS=""
 
 #      The declared corpus (AGENT_AUTHORIZED_GRAPHS) is DERIVED from the
-#      retriever's corpus graph, but an operator's row wins the merge — so
+#      deployment's corpus graph, but an operator's row wins the merge — so
 #      an emptied row must refuse at RENDER, like the ten budget knobs
 #      do: an empty corpus declares no graph and every run is refused at
 #      runtime instead, which is the later and weaker refusal.

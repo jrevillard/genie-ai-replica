@@ -1,22 +1,17 @@
 # GENIE.AI — convenience targets for Python dependency management.
 #
-# The overlay carries ONE lock now: dataprep's requirements-slim.in,
-# compiled by `make lock-dataprep-slim` into the hash-pinned
-# requirements-slim.txt the slim dataprep image installs with
-# `pip install --require-hashes`. (The retriever/reranker lock families
-# retired with the legacy-query family, #3143 — wave W-A288's constraints
-# mirror (#3284-#3287) migrated locks that this MR then deleted; the git
-# history keeps both layers.)
+# The overlay adopts OPEA v1.5's compiled-lock layout: `uv pip compile`
+# produces the hash-pinned requirements-slim.txt the slim dataprep Dockerfile
+# installs with `pip install --require-hashes`. Dataprep is the one module
+# that still ships locks (its fat requirements-cpu.txt is committed from the
+# v1.5 bump — the fat requirements.in lock pipeline was retired then; the
+# legacy-query family's module locks were deleted with the family, #3143).
 #
-# Note: dataprep's requirements.in was retired on the v1.5 bump (issue-834 lock
-# pipeline no longer needed — OPEA v1.5 ships a compiled requirements-cpu.txt
-# that the dataprep Dockerfile consumes directly).
-#
-# SLIM locks (issue #2000): the slim lock is the runtime versions, minus the
-# packages the service never imports. The local-model stacks (torch and
-# friends) are GONE from the slim lock (dataprep has carried zero torch pins
-# since the remote-endpoint delegation); the slim image is the one a
-# deployment without a GPU runs.
+# SLIM lock (issue #2000): the slim requirements-slim.txt is the runtime
+# versions minus the packages the service never imports. It carries zero
+# torch pins — the remote-endpoint delegation removed the local-model stack
+# — so the slim image is the one a deployment without a GPU runs, and the
+# fat one keeps the GPU path alive for the deployments that attach a GPU.
 
 # uv pinned to CI's version (verify:overlay-locks uses uv==0.10.6) so a local
 # regen produces a lock CI's pinned uv accepts. Override with `make UV=uv ...`.

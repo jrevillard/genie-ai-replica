@@ -144,7 +144,7 @@ overrides:
     justification: Prevents vendored comps/cores/proto/docarray.py from shadowing real PyPI docarray. Manipulates sys.path at site-init to ensure correct import resolution.
     added_in: v1.3
     last_validated: v1.5
-    test: contracts/test_contract_ingest.py, contracts/test_contract_e2e_pipeline.py, contracts/test_contract_nfrp_budgets.py, contracts/test_contract_orchestrator_wire.py
+    test: contracts/test_contract_ingest.py, contracts/test_contract_nfrp_budgets.py
   - override: build-patches.install_site_startup
     disposition: re-graft-to-new-API
     owner: genie-ai
@@ -158,7 +158,7 @@ overrides:
     justification: Contract test harness — dynamic docarray import with version-aware fallback. Handles docarray API changes between v1.3 and v1.5 (SearchedDoc, LLMParams).
     added_in: v1.5
     last_validated: v1.5
-    test: contracts/test_contract_ingest.py, contracts/test_contract_e2e_pipeline.py, contracts/test_contract_nfrp_budgets.py, contracts/test_contract_orchestrator_wire.py
+    test: contracts/test_contract_ingest.py, contracts/test_contract_nfrp_budgets.py
   - override: core.constants.MCPFuncType
     disposition: still-needed
     owner: genie-ai

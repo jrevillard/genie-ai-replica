@@ -127,7 +127,7 @@ spec:
     - port: redis
       interval: 30s
 {{ end }}
-{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" }}
+{{ if eq (include "genieai-umbrella.opeaGate" .Values) "true" }}
 {{- /* Every scrape follows its workload's own gate through
 the genieai-umbrella.opeaGate helper (opea.enabled) — a scrape for a
 Deployment that does not render is dead config the operator cannot

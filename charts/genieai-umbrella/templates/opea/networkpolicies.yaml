@@ -114,7 +114,7 @@ spec:
         - protocol: TCP
           port: {{ include "genieai-umbrella.otlpPort" . }}
 {{- end }}
-{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" }}
+{{ if eq (include "genieai-umbrella.opeaGate" .Values) "true" }}
 ---
 # dataprep (port 5000). Ingress: documentRepository. Egress: ArangoDB
 # (8529), keycloak (8080), document-repository, backend BFF,

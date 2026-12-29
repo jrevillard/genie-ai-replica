@@ -241,23 +241,23 @@ Signature: {{ include "genieai-umbrella.corpusGraphName" . }}
 {{- $dataprep | toString -}}
 {{- end -}}
 {{/*
-genieai-umbrella.opeaGate — the tier gate of one OPEA orchestrator,
-returns the string "true" or "false".
+genieai-umbrella.opeaGate — the OPEA tier gate, returns the string
+"true" or "false".
 
 Every node follows opea.enabled (#2359). The two-switch derivation died
 with the legacy-query family (#3144): the family membership list
-(opea.legacyQuery.components) and its switch were deleted with it, so the
-gate is now the tier switch alone. Callers: `eq (include
-"genieai-umbrella.opeaGate" (dict "name" "<node>" "Values" .Values))
+(opea.legacyQuery.components) and its per-node switch were deleted with
+it, so the gate is the tier switch alone and no longer takes a node
+name. Callers: `eq (include "genieai-umbrella.opeaGate" .Values)
 "true"`.
 
 Absent/nil values read OFF — an unexported toggle disables, never enables
 (the enabled.json rule).
 
-Signature: {{ include "genieai-umbrella.opeaGate" (dict "name" "<node>" "Values" .Values) }}
+Signature: {{ include "genieai-umbrella.opeaGate" .Values }}
 */}}
 {{- define "genieai-umbrella.opeaGate" -}}
-{{- $opea := .Values.opea | default dict -}}
+{{- $opea := .opea | default dict -}}
 {{- if $opea.enabled }}true{{ else }}false{{ end -}}
 {{- end -}}
 

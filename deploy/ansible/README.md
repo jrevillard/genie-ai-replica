@@ -569,7 +569,7 @@ Shared variables in `group_vars/all.yml`:
 | `deploy_stabilization_timeout` | `900` | Max seconds to wait for services |
 | `docker_version_pin` | `5:28.5.*` | Docker package version pin |
 | `nvidia_version_pin` | `1.18.*` | NVIDIA toolkit version pin |
-| `nvidia_driver_branch` | `"580"` | NVIDIA driver branch locked on the GPU node (pinning package — never upgrades the driver itself) |
+| `nvidia_driver_branch` | `"580"` | NVIDIA driver branch locked on the GPU node — selects the pinning package AND the driver meta installed when missing (never upgrades an installed driver) |
 
 ### Agent Tier (agentic chat)
 
@@ -950,12 +950,26 @@ metapackages included — to the branch. The play verifies the lock (the
 the driver family out of `unattended-upgrades` (the drop-in
 `51-nvidia-unattended-blacklist` owns the package blacklist via `#clear` —
 entries defined in earlier `apt.conf.d` files are wiped; migrate live entries
-into it). It does **not** upgrade the driver: a branch change stays a
-deliberate maintenance action (DKMS rebuild + reboot), and on branches ≤ 580
-it needs the new branch's packages installed explicitly after the play
-(`nvidia-driver-<new>-open`; from 590 the packages are unsuffixed). The play
-asserts the node runs Ubuntu 22.04 — the CUDA pool and pinning packages are
-release-pinned.
+into it). It also makes the driver **presence** declared state: the play
+installs the branch-appropriate driver meta when missing and marks it
+manual — its strict `Depends:` chain carries the whole family, so `apt
+autoremove` can never sweep the driver (it ships as auto-installed
+`cuda` dependents, and a toolkit jump orphans it — how the GPU node
+lost it, 2026-12-29; the old `cuda-*` toolkits keep being autoremovable,
+they name no nvidia package). It does **not** upgrade the driver: a
+branch change stays a deliberate maintenance action, and the play REFUSES
+(by design) when the installed branch differs from the knob — the refusal
+lands AFTER the pin has been swapped, and the message names the exact meta
+to install by hand. The branch-switch order is: edit
+`nvidia_driver_branch` → run the play (refuses, pin swapped) →
+`apt install` the printed driver meta (`nvidia-driver-<new>-open` below
+590; unsuffixed `nvidia-driver-open` from 590) → re-run the play (family
+converges, DKMS rebuilds, the play loads the module and proves
+`nvidia-smi` on a repaired node; a reboot at a quiet moment remains the
+clean path for a live driver change). The old branch's packages become
+`rc` dpkg tombstones — inert for the play's detection; purge them at
+leisure. The play asserts the node runs Ubuntu 22.04 — the CUDA pool and
+pinning packages are release-pinned.
 
 ## Post-Deploy Verification
 

@@ -195,15 +195,27 @@
 # nvidia-modprobe, nvidia-settings, nvidia-persistenced) that otherwise
 # track the repo's LATEST branch and collide with the installed -<branch>
 # libs (the 580→620 apt conflict of 2026-12-29). The branch is
-# nvidia_driver_branch in group_vars/all.yml. This play does NOT install or
-# upgrade the driver: a branch change stays a deliberate maintenance action,
-# and the branch-switch runbook (≤580 needs the new branch's packages
-# installed explicitly; 590+ switches by pin swap + upgrade alone) lives in
-# deploy/ansible/README.md § "NVIDIA driver branch locking".
+# nvidia_driver_branch in group_vars/all.yml. The play also makes the
+# driver PRESENCE declared state (see "Declared PRESENCE" at the detection
+# task below): installs the family when missing, marks it manual so `apt
+# autoremove` can never sweep it. It never UPGRADES the driver: an edit of
+# nvidia_driver_branch makes this play REFUSE at the branch guard (AFTER
+# the pin has been swapped) until the new branch's meta is installed by
+# hand — the refusal message prints the exact name. The branch-switch
+# runbook lives in deploy/ansible/README.md § "NVIDIA driver branch
+# locking".
 - name: GPU Node - NVIDIA Driver version locking
   hosts: itu_rtx_gpu_api
   tags: [install]
   become: true
+  vars:
+    # The driver meta: branch-suffixed below 590 (580, and any 58x class if
+    # NVIDIA ever ships one), unsuffixed from 590 — NVIDIA dropped the
+    # branch from the package names at 590 (pool index: nvidia-driver-open
+    # exists, nvidia-driver-590* does not). Flavor assumption: the -open
+    # DKMS flavor this repo provisions — a node running the proprietary
+    # meta is out of this play's contract.
+    nvidia_driver_meta: "{{ 'nvidia-driver-' ~ nvidia_driver_branch ~ '-open' if nvidia_driver_branch is version('590', '<') else 'nvidia-driver-open' }}"
   tasks:
     - name: Assert the node runs Ubuntu 22.04 (the CUDA pool is release-pinned)
       ansible.builtin.assert:
@@ -214,10 +226,26 @@
           ubuntu2204 CUDA pool — a hard prerequisite of this play. A node on
           another release needs ITS OWN pool URL, not this one.
 
-    # Note: installing cuda-keyring adds the FULL CUDA apt repository to the
-    # node (driver family AND cuda-* toolkit) — required for the pinning
-    # package below, and already the driver's source on existing nodes.
-    - name: Ensure CUDA repository keyring package (installs keyring + sources list)
+    # Two dpkg-sanity gates, BEFORE any package mutation in this play: the
+    # keyring deb and the pin install both run dpkg, and in exactly the
+    # states these gates were added for apt fails at its own entry
+    # ("Unmet dependencies", ConfigurePending re-running a failed postinst)
+    # with a generic message, after the keyring deb already landed on the
+    # node — the gates' named remedies would never be reached.
+    - name: Verify the dpkg dependency graph is intact before the driver install (apt-get check)
+      # state: present is a no-op while the meta is installed — a family
+      # member removed underneath it (failed transaction, partial removal)
+      # would stay broken and green. apt-get check fails on broken deps;
+      # the native rc!=0 failure prints apt's own unmet-dependency list
+      # (same inline-verdict shape as the compose-validate probes below).
+      ansible.builtin.command:
+        cmd: apt-get check
+      register: apt_check_result
+      changed_when: false
+      check_mode: false
+      failed_when: apt_check_result.rc != 0
+
+    - name: Fail on half-configured NVIDIA packages
       ansible.builtin.get_url:
         url: https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
         dest: /tmp/cuda-keyring_1.1-1_all.deb
@@ -249,7 +277,8 @@
     # The bare metas (nvidia-modprobe, nvidia-settings) carry EVERY branch,
     # so a pre-existing higher-priority pin steering them elsewhere (a
     # hand-made preferences.d stanza, the exact silent-defeat case) shows up
-    # here instead of passing green.
+    # here instead of passing green. This check runs BEFORE any driver
+    # mutation below: a defeated pin aborts the play before the family moves.
     - name: Verify the candidate of a bare meta matches the locked branch
       ansible.builtin.command:
         cmd: "apt-cache policy nvidia-modprobe"
@@ -262,6 +291,86 @@
         LC_ALL: C
       failed_when: >-
         (branch_pin_policy.stdout | regex_findall('Candidate: ' ~ nvidia_driver_branch ~ '([.]|$)')) | length == 0
+
+    # Declared PRESENCE: the driver family ships as AUTO-installed dependents
+    # of the `cuda` meta — a toolkit jump orphans it and the next `apt
+    # autoremove` sweeps the whole driver (bb-ai-gpu-01, 2026-12-29). The
+    # remedy is ONE flag on the meta: apt keeps every package a manual
+    # package strictly Depends on, and the driver meta Depends (= exact
+    # version) on the entire family (verified live via apt-cache show; a
+    # simulated autoremove on a manual-meta node removes nothing). The old
+    # cuda-* toolkits match no nvidia name — autoremove keeps cleaning them.
+    # `state: present` never requests an upgrade of the named package; its
+    # exact-version Depends still move the family when the version moves.
+    - name: Detect the installed NVIDIA driver stack (empty when none)
+      # ${db:Status-Abbrev} filters dpkg TOMBSTONES: dpkg-query lists an
+      # rc entry (removed, never purged) with its old version, and every
+      # ascending branch switch leaves the old meta in rc (apt Remv never
+      # Purge) — an unfiltered head -1 reads a stale branch forever. The
+      # globs must NOT reach nvidia-driver-pinning-* (the play's own
+      # "Install NVIDIA driver branch pinning package" task installs it —
+      # an unfiltered 'nvidia-driver-*' made the
+      # family-absent repair path unreachable: the pin is the only match,
+      # the flavor guard refused it, the install could never run). hi = a
+      # held-installed package still counts.
+      ansible.builtin.shell: |
+        dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package} ${Version}\n' \
+          'nvidia-driver-[0-9]*' 'nvidia-driver-open' 'nvidia-dkms-*' 'linux-modules-nvidia-*' 2>/dev/null \
+          | awk '$1 ~ /^[ih]i/ {print $2 " " $3}' | sort | head -1
+      register: installed_driver_stack
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Refuse an unsupported NVIDIA driver flavor
+      # The play provisions exactly one flavor: the DKMS -open family. A
+      # proprietary meta (nvidia-dkms-580, no -open), the archive's prebuilt
+      # kernel modules (linux-modules-nvidia-*) or any foreign stack would
+      # be silently swapped by the install below — apt-get -s proven to
+      # remove the other flavor and rebuild DKMS inside the transaction.
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} carries a foreign NVIDIA driver stack
+          ({{ installed_driver_stack.stdout | trim }}) — this play provisions the
+          DKMS -open flavor only. Remove or migrate the foreign flavor first.
+      when:
+        - installed_driver_stack.stdout | trim | length > 0
+        - (installed_driver_stack.stdout | trim).split(' ')[0] is not match('^nvidia-(driver|dkms)-([0-9]+-)?open$')
+
+    - name: Refuse an implicit driver branch switch
+      ansible.builtin.fail:
+        msg: >-
+          Installed driver branch {{ (installed_driver_stack.stdout | trim).split(' ')[1].split('.')[0] }}
+          differs from nvidia_driver_branch={{ nvidia_driver_branch }} — the play must not swap the
+          driver family implicitly. NOTE: the branch pin above has ALREADY been swapped;
+          the runbook order is: install the new branch's meta by hand
+          (apt install {{ nvidia_driver_meta }}), then re-run this play.
+          Full runbook: deploy/ansible/README.md § NVIDIA driver branch locking.
+      when:
+        - installed_driver_stack.stdout | trim | length > 0
+        - (installed_driver_stack.stdout | trim).split(' ')[1].split('.')[0] != (nvidia_driver_branch | string)
+
+    - name: Ensure the driver meta is installed (pulls the whole family)
+      # The apt module itself runs `apt-mark manual` for the packages it
+      # installs — including no-op installs of already-installed ones
+      # (apt.py:837-838, the mark runs on every non-check install call) —
+      # so the autoremove-proof flag rides this task. No separate mark task.
+      ansible.builtin.apt:
+        name: "{{ nvidia_driver_meta }}"
+        state: present
+      register: driver_install
+
+    # Package presence is not a loaded module: the postinst builds DKMS but
+    # loads nothing — a repaired node stays "could not communicate with the
+    # NVIDIA driver" until something modprobes (bb-ai-gpu-01 rebooted into
+    # exactly this state). nvidia-smi -L proves the module talks to the GPU;
+    # when it cannot, the node needs its reboot now.
+    - name: Load the module and prove the GPU answers after a fresh install
+      ansible.builtin.shell: |
+        modprobe nvidia
+        nvidia-smi -L
+      when: driver_install is changed
+      changed_when: false
 
     # apt config lists MERGE across apt.conf.d files (later files append, they
     # do not replace): the #clear directive is what makes this drop-in OWN the

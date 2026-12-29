@@ -66,11 +66,10 @@ nvidia_hold_packages:
 # https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/latest/version-locking.html
 # Deliberately NO dpkg holds here — the pin IS the lock, and holds would
 # need an unhold step before every upgrade. Changing the branch is a
-# deliberate maintenance action: set the new number, re-run the GPU play
-# (--tags install), then upgrade the driver itself (DKMS rebuild + reboot).
-# On branches ≤ 580 the pin swap alone cannot converge — the new branch's
-# driver packages must be installed explicitly (nvidia-driver-<new>-open;
-# from 590 the packages are unsuffixed). Full runbook:
+# deliberate maintenance action, and the play REFUSES at its branch guard
+# (after the pin has been swapped): edit this number → run the play →
+# apt install the meta name the refusal prints → re-run the play
+# (converges; DKMS rebuild + reboot at a quiet moment). Full runbook:
 # deploy/ansible/README.md § "NVIDIA driver branch locking".
 nvidia_driver_branch: "580"
 

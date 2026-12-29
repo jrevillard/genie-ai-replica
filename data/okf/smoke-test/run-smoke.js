@@ -33,7 +33,8 @@
 // okf-server internal endpoint (secret-gated). Chunks carry concept_id.
 //
 // The smoke runs TWO bundle paths (David, 2026-08-19): the SAD path (kenya-bundle
-// with bad_concept.md) proves the WP-A gate; the HAPPY path (kenya-bundle-clean,
+// with bad_actor.md + the W3 typeless/reserved fixtures) proves the WP-A gate
+// and the W3 intake rules; the HAPPY path (kenya-bundle-clean,
 // 5 conforming concepts) proves WP-C content-only end-to-end + mint succeeds.
 //
 // TOKEN LIFETIME (live-proven pitfall): user tokens are 5-min TTL and the
@@ -45,20 +46,24 @@
 //   1. All 6 concepts parse WITH frontmatter (title + type present on the
 //      5 conforming files — guards the escaped-fixture regression).
 //   2. The 5 conforming files produce ZERO conformance issues.
-//   3. bad_concept.md produces EXACTLY the two expected issues.
+//   3. bad_concept.md produces EXACTLY the two expected issues (MISSING_TYPE +
+//      the W2.2 actor WARNING); bad_actor.md produces the MALFORMED_ACTOR
+//      integrity ERROR.
 //   4. persistConformanceIssues (the G9 path) persists issues for every file;
-//      metrics then read concept_count=6, conformance_issue_count=2 from live
+//      metrics then read concept_count=8, conformance_issue_count=4 from live
 //      Arango — non-tautological proof the writer wrote and metrics compute.
-//   5. Every conforming concept scans pii_state='clean' (bad_concept is
-//      rejected pre-PII per WP-A — PII scan does not run).
+//   5. Every conforming concept scans pii_state='clean' (bad_actor is
+//      rejected pre-PII per WP-A — its PII scan does not run).
 //   6. After markRepoPiiScanned, the publish gate is OPEN (blocked=false).
 //   7. The 6.1 authz matrix holds (scoped read-only, default-deny, admin).
-//   8. SAD-PATH ZIP ingest: POST kenya-bundle.zip → 202 with total=6/parsed=6/
-//      rejected=1 (bad_concept, WP-A)/ enqueued=5; 6 meta rows — 5
+//   8. SAD-PATH ZIP ingest: POST kenya-bundle.zip → 202 with total=8 (log.md
+//      reserved at intake)/parsed=8/skipped=2 (README + bad_concept, W3.2)/
+//      rejected=1 (bad_actor, WP-A integrity)/ enqueued=5; 8 meta rows — 5
 //      parsed+graph-stamped (the PRODUCT's own graph name, resolved through
 //      workingGraphName — composing OKF_+repo_id was a second source of
-//      truth, #1568) + 1 rejected with 2 issues; PII clean on the 5
-//      conforming; ZERO per-concept files docs (WP-C content-only); bundle
+//      truth, #1568) + 2 skipped with warning-severity issues + 1 rejected;
+//      PII clean on the 5 conforming AND the 2 skipped (the 4d fall-through
+//      scans them); ZERO per-concept files docs (WP-C content-only); bundle
 //      zip stored as a file doc (repo-associated, graph-stamped, KH labels,
 //      is_bundle @ Pending — the sad repo is publish-gate-REFUSED by design,
 //      so Pending is its TERMINAL state; it can never drain and is never
@@ -80,12 +85,12 @@
 //      (the 4e dedup rule fires LIVE, on the happy repo post-drain), meta
 //      rows stay indexed (no downgrade).
 //  11. SAD-PATH MINT GATE (WP-A): mintVersion on the sad repo REFUSES
-//      (PUBLISH_GATE_BLOCKED — bad_concept is rejected); HAPPY-PATH publish
+//      (PUBLISH_GATE_BLOCKED — bad_actor is rejected); HAPPY-PATH publish
 //      SUCCEEDS (the lifecycle publish mints v1: manifest with 5 concepts +
 //      stored canonical hashes + okf:v1; repo.version stamped).
 //  12. Per-CONCEPT retraction is NOT asserted (removed post-WP-C, 2026-08-24
 //      — concepts are not files docs, nothing per-concept exists to retract;
-//      the natural candidate bad_concept has 0 chunks). Bundle-level
+//      the natural candidate bad_actor has 0 chunks). Bundle-level
 //      retraction (13) is the physical proof.
 //  13. Bundle-level retraction VERIFIED: repo delete DROPS the per-repo graph
 //      (definition + all 4 collections physically gone from ArangoDB) and
@@ -126,8 +131,14 @@ const dbService = require('./shared-lib/db-connection-service');
 const BUNDLE_DIR = process.env.OKF_SMOKE_BUNDLE_DIR || '/app/kenya-bundle';
 const BUNDLE_ZIP = process.env.OKF_SMOKE_BUNDLE_ZIP || '/app/kenya-bundle.zip';
 const REPO_ID = process.env.OKF_SMOKE_REPO_ID || 'smoke-kenya-repo-0001';
-const EXPECTED_CONCEPTS = 6; // 5 conforming + bad_concept.md
-const EXPECTED_ISSUES = 2; // MISSING_TYPE (hard) + MALFORMED_ACTOR (W2.2 warning) on bad_concept.md
+const EXPECTED_CONCEPTS = 6; // 5 conforming + bad_concept.md (README.md and log.md are W3 non-concepts)
+// W3 (#3288): bad_concept's only HARD error is now MISSING_TYPE (its actor
+// issue warned under W2.2), so it SKIPS like README; bad_actor.md carries the
+// MALFORMED_ACTOR integrity case and is the one REJECT.
+const EXPECTED_FILES = 9; // 5 conforming + bad_concept + bad_actor + README.md (typeless) + log.md (reserved)
+const EXPECTED_ZIP_INPUTS = 8; // the zip intake drops log.md (reserved); the rest parse
+const EXPECTED_META_ROWS = 8; // every parsed zip input lands a row (skipped rows included)
+const EXPECTED_ISSUES = 4; // bad_concept: MISSING_TYPE+MALFORMED_ACTOR(warn) · bad_actor: MALFORMED_ACTOR(error) · README: MISSING_TYPE(warn)
 const GOOD_FILES = [
   'index.md',
   'ecitizen_digital_payments.md',
@@ -371,20 +382,53 @@ async function main() {
     .readdirSync(BUNDLE_DIR)
     .filter((f) => f.endsWith('.md'))
     .sort();
-  if (files.length !== EXPECTED_CONCEPTS) {
-    fail(`expected ${EXPECTED_CONCEPTS} concept files, found ${files.length}`);
+  if (files.length !== EXPECTED_FILES) {
+    fail(`expected ${EXPECTED_FILES} bundle files, found ${files.length}`);
     process.exit(1);
   }
 
-  // 1-3: parse + conformance per file; frontmatter MUST parse.
+  // 1-3: parse + conformance per file; frontmatter MUST parse. W3 classes:
+  // log.md is RESERVED (never parsed, never written); README.md and
+  // bad_concept.md SKIP at import (their only hard error is MISSING_TYPE —
+  // the W2.2 actor warning made bad_concept's residual non-blocking);
+  // bad_actor.md is the one REJECT (the integrity case).
+  const RESERVED_FILES = ['log.md'];
+  const TYPELESS_FILES = ['README.md'];
   const perFile = [];
   for (const file of files) {
+    if (RESERVED_FILES.includes(file)) {
+      console.log(`  reserved (never a concept, never an error): ${file}`);
+      continue;
+    }
     const raw = fs.readFileSync(path.join(BUNDLE_DIR, file), 'utf8');
     const parsed = await parserService.parseConcept(raw, { repo_id: REPO_ID, path: file });
     const { issues } = conformanceService.validateConcept(parsed);
     const isGood = GOOD_FILES.includes(file);
     perFile.push({ file, parsed, issues, isGood });
 
+    if (TYPELESS_FILES.includes(file)) {
+      if (!issues.some((i) => i.code === 'MISSING_TYPE')) {
+        fail(`${file}: expected MISSING_TYPE (the W3.2 skip case), got [${issues.map((i) => i.code).join(',')}]`);
+      }
+      // the RAW validateConcept verdict is error severity — the WARNING
+      // downgrade is the ingest router's (pinned by the import summary:
+      // skipped=2 + the persisted-issue severities below), not the parser's.
+      const mt = issues.find((i) => i.code === 'MISSING_TYPE');
+      if (mt.severity !== 'error') {
+        fail(`${file}: raw MISSING_TYPE must be the native hard error, got ${mt.severity}`);
+      }
+      continue;
+    }
+    if (file === 'bad_actor.md') {
+      const actor = issues.find((i) => i.code === 'MALFORMED_ACTOR');
+      if (!actor || actor.severity !== 'error') {
+        fail(
+          `bad_actor.md: expected exactly the MALFORMED_ACTOR integrity ERROR, got ` +
+            JSON.stringify(issues.map((i) => [i.code, i.severity]))
+        );
+      }
+      continue;
+    }
     if (isGood) {
       if (!parsed.frontmatter || !parsed.frontmatter.title || !parsed.frontmatter.type) {
         fail(`${file}: frontmatter did NOT parse (title/type missing) — escaped-fixture regression`);
@@ -394,7 +438,7 @@ async function main() {
       }
     }
   }
-  const bad = perFile.find((p) => !p.isGood);
+  const bad = perFile.find((p) => p.file === 'bad_concept.md');
   if (!bad) {
     fail('bad_concept.md missing from bundle');
   } else {
@@ -419,8 +463,12 @@ async function main() {
   }
   const metrics = await conformanceService.getRepoMetrics(REPO_ID);
   console.log('Repo metrics:', JSON.stringify(metrics));
-  if (metrics.concept_count !== EXPECTED_CONCEPTS) {
-    fail(`metrics.concept_count: expected ${EXPECTED_CONCEPTS}, got ${metrics.concept_count}`);
+  // The RAW write-plane probe upserts everything PARSED per file — below the
+  // intake, so the typeless README and bad_actor land as rows here too (8 rows:
+  // 6 concepts + README + bad_actor; log.md never reaches the writer — it is
+  // not in perFile at all).
+  if (metrics.concept_count !== EXPECTED_CONCEPTS + 2) {
+    fail(`metrics.concept_count: expected ${EXPECTED_CONCEPTS + 2} (6 concepts + README + bad_actor rows), got ${metrics.concept_count}`);
   }
   if (metrics.conformance_issue_count !== EXPECTED_ISSUES) {
     fail(`metrics.conformance_issue_count: expected ${EXPECTED_ISSUES}, got ${metrics.conformance_issue_count}`);
@@ -881,15 +929,23 @@ async function ingestPhase(db) {
         r1.body.pii.clean +
         ')'
     );
-    if (r1.body.total !== EXPECTED_CONCEPTS)
-      fail('summary.total expected ' + EXPECTED_CONCEPTS + ', got ' + r1.body.total);
-    if (r1.body.parsed !== EXPECTED_CONCEPTS)
-      fail('summary.parsed expected ' + EXPECTED_CONCEPTS + ', got ' + r1.body.parsed);
-    // WP-A: bad_concept is hard-rejected at 4c and NEVER enqueued — the sad
-    // bundle enqueues EXPECTED_CONCEPTS - 1 (the conforming concepts).
+    if (r1.body.total !== EXPECTED_ZIP_INPUTS)
+      fail('summary.total expected ' + EXPECTED_ZIP_INPUTS + ' (log.md reserved at intake), got ' + r1.body.total);
+    if (r1.body.parsed !== EXPECTED_ZIP_INPUTS)
+      fail('summary.parsed expected ' + EXPECTED_ZIP_INPUTS + ', got ' + r1.body.parsed);
+    if (r1.body.skipped !== 2) fail('summary.skipped expected 2 (README.md + bad_concept.md, the W3.2 typeless cases), got ' + r1.body.skipped);
+    // W3.2 x W2.2: bad_concept's only HARD error is MISSING_TYPE (its actor
+    // issue is warned under W2.2), so it SKIPS; bad_actor.md (typed + empty
+    // actor) is the one integrity REJECT. Enqueued = the 5 conforming
+    // concepts (EXPECTED_CONCEPTS counts bad_concept; README/bad_actor are
+    // non-concepts) — skipped rows never enqueue.
+    if (r1.body.rejected !== 1) fail('summary.rejected expected 1 (bad_actor integrity), got ' + r1.body.rejected);
     if (r1.body.enqueued !== EXPECTED_CONCEPTS - 1)
       fail(
-        'summary.enqueued expected ' + (EXPECTED_CONCEPTS - 1) + ' (WP-A rejects bad_concept), got ' + r1.body.enqueued
+        'summary.enqueued expected ' +
+          (EXPECTED_CONCEPTS - 1) +
+          ' (the 5 conforming concepts; bad_actor rejects, the typeless pair skips), got ' +
+          r1.body.enqueued
       );
     if (r1.body.enqueue_errors.length !== 0)
       fail('unexpected enqueue_errors: ' + JSON.stringify(r1.body.enqueue_errors));
@@ -926,7 +982,7 @@ async function ingestPhase(db) {
         'bundle zip: stored as a file doc — repo-associated, graph-stamped, KH labels (' +
           JSON.stringify(bundleDoc.labels) +
           '), is_bundle=true @ Pending. The sad repo is publish-gate-REFUSED by ' +
-          'design (bad_concept), so Pending is its TERMINAL state — it never drains and is never asked to ' +
+          'design (bad_actor), so Pending is its TERMINAL state — it never drains and is never asked to ' +
           '(the happy repo below proves the full Pending → Ingesting → Ingested walk)'
       )
     : fail('bundle zip file doc: ' + JSON.stringify(bundleDoc));
@@ -985,11 +1041,11 @@ async function ingestPhase(db) {
       INGEST_REPO +
       "' RETURN KEEP(d, ['concept_id','title','bundle_version','index_status','graph_name','pii_state','conformance_issues','is_index'])"
   );
-  metaRows.length === EXPECTED_CONCEPTS
-    ? pass('meta rows: ' + metaRows.length + '/' + EXPECTED_CONCEPTS + ' bundle concepts (4b)')
+  metaRows.length === EXPECTED_META_ROWS
+    ? pass('meta rows: ' + metaRows.length + '/' + EXPECTED_META_ROWS + ' parsed zip inputs land a row (skipped included)')
     : fail(
         'meta rows: expected ' +
-          EXPECTED_CONCEPTS +
+          EXPECTED_META_ROWS +
           ', got ' +
           metaRows.length +
           ' (' +
@@ -1008,42 +1064,63 @@ async function ingestPhase(db) {
     ? pass('meta rows: bundle_version null pre-mint (unminted repo — the MINT phase stamps v1)')
     : fail('meta rows bundle_version: ' + JSON.stringify(metaRows.map((m) => [m.concept_id, m.bundle_version])));
   const allParsed = metaRows.every(
-    (m) => (m.index_status === 'parsed' || m.index_status === 'rejected') && m.graph_name === OKF_GRAPH
+    (m) => ['parsed', 'rejected', 'skipped'].includes(m.index_status) && m.graph_name === OKF_GRAPH
   );
   allParsed
     ? pass(
-        'meta rows: index_status ∈ {parsed, rejected} + graph_name=OKF_{repo} (WP-A: bad_concept is rejected, the 5 conforming are parsed)'
+        'meta rows: index_status ∈ {parsed, rejected, skipped} + graph_name=OKF_{repo} (W3: skipped rows are first-class)'
       )
-    : fail('meta rows: not all parsed-or-rejected/graph-stamped: ' + JSON.stringify(metaRows));
-  // WP-A: bad_concept is REJECTED at ingest (hard conformance errors) — the meta
-  // row carries index_status='rejected' + the 2 issues + last_error. It is NEVER
-  // chunked into the graph.
+    : fail('meta rows: not all settled-or-parsed/graph-stamped: ' + JSON.stringify(metaRows));
+  // W3.2: the typeless inputs (README.md + bad_concept.md) SKIP — their only
+  // hard error is MISSING_TYPE, persisted at warning severity; they never
+  // enqueue. bad_actor.md (typed + empty actor) is the one integrity REJECT.
+  const skippedRows = metaRows.filter((m) => m.index_status === 'skipped');
+  skippedRows.length === 2 &&
+  skippedRows.every((m) => ['README', 'bad_concept'].includes(m.concept_id)) &&
+  skippedRows.every((m) =>
+    (m.conformance_issues || []).every((i) => i.severity === 'warning')
+  )
+    ? pass('W3.2 typeless skip: 2 skipped rows (readme + bad_concept), issues persisted at warning severity')
+    : fail(
+        'W3.2: expected 2 skipped rows (readme, bad_concept) with warning-severity issues, got ' +
+          JSON.stringify(skippedRows.map((r) => [r.concept_id, r.conformance_issues]))
+      );
+  // WP-A: bad_actor is REJECTED at ingest (MALFORMED_ACTOR integrity error) —
+  // the meta row carries index_status='rejected' + the issue + last_error. It is
+  // NEVER chunked into the graph.
   const rejectedRows = metaRows.filter((m) => m.index_status === 'rejected');
-  rejectedRows.length === 1 && rejectedRows[0].concept_id === 'bad_concept'
-    ? pass('WP-A hard-gate: bad_concept REJECTED at ingest (' + rejectedRows.length + ' rejected, 2 issues recorded)')
-    : fail('WP-A: expected 1 rejected row (bad_concept), got ' + JSON.stringify(rejectedRows.map((r) => r.concept_id)));
+  rejectedRows.length === 1 && rejectedRows[0].concept_id === 'bad_actor'
+    ? pass('WP-A hard-gate: bad_actor REJECTED at ingest (integrity MALFORMED_ACTOR)')
+    : fail('WP-A: expected 1 rejected row (bad_actor), got ' + JSON.stringify(rejectedRows.map((r) => r.concept_id)));
   // WP-B (is_index root): index.md carries is_index: true on its meta row.
   const indexRow = metaRows.find((m) => m.concept_id === 'index');
   indexRow && indexRow.is_index === true
     ? pass('WP-B: index.md meta row carries is_index: true (root marker)')
     : fail('WP-B: index.md is_index: ' + JSON.stringify(indexRow && indexRow.is_index));
   const badRow = metaRows.find((m) => m.concept_id === 'bad_concept');
-  badRow && Array.isArray(badRow.conformance_issues) && badRow.conformance_issues.length === EXPECTED_ISSUES
-    ? pass('meta rows: bad_concept carries exactly ' + EXPECTED_ISSUES + ' conformance issues (4c)')
+  badRow && Array.isArray(badRow.conformance_issues) && badRow.conformance_issues.length === 2
+    ? pass('meta rows: bad_concept carries exactly 2 conformance issues (MISSING_TYPE warning + actor warning)')
     : fail('bad_concept conformance: ' + JSON.stringify(badRow && badRow.conformance_issues));
-  // WP-A: the rejected concept never reaches the 4d PII scan (skipped after
-  // the 4c hard-gate) — its pii_state stays 'unknown'. Only the CONFORMING
-  // concepts are scanned.
-  const cleanPii = metaRows.filter((m) => m.pii_state === 'clean').length;
-  cleanPii === EXPECTED_CONCEPTS - 1
-    ? pass('PII: all ' + (EXPECTED_CONCEPTS - 1) + ' conforming concepts clean (4d; bad_concept rejected pre-PII)')
-    : fail('PII clean count: ' + cleanPii + '/' + (EXPECTED_CONCEPTS - 1));
+  // W3: the SKIPPED rows still reach the 4d PII scan (the fall-through) —
+  // readme + bad_concept get a REAL pii_state (clean or hit — the fixtures'
+  // URL flags are the #2247 screening drift, #3292; the MECHANISM pin is that
+  // they were scanned at all). Only the REJECTED bad_actor skips the scan
+  // pre-PII (pii_state 'unknown').
+  const scanned = metaRows.filter((m) => m.pii_state !== 'unknown').length;
+  scanned === 7
+    ? pass('PII: 7 rows scanned at 4d (5 conforming + 2 W3-skipped — the fall-through; clean-or-hit per fixtures)')
+    : fail('PII scanned count: ' + scanned + '/7 (' + JSON.stringify(metaRows.map((m) => [m.concept_id, m.pii_state])) + ')');
+  const badActorRow = metaRows.find((m) => m.concept_id === 'bad_actor');
+  badActorRow && badActorRow.pii_state === 'unknown'
+    ? pass('PII: bad_actor pii_state unknown (rejected before the 4d scan)')
+    : fail('bad_actor pii_state: ' + JSON.stringify(badActorRow && badActorRow.pii_state));
 
   // ── (iv) CONTENT-ONLY chunking (WP-C): ZERO per-concept files docs ──
   // The bundle zip is the ONLY doc-repo artifact. The worker POSTs each concept's
   // markdown DIRECTLY to dataprep (no doc-repo round-trip), and the meta row's
-  // index_status='parsed' is the queue. The 5 conforming concepts are enqueued,
-  // bad_concept is REJECTED at ingest (WP-A, never chunked, never enqueued).
+  // index_status='parsed' is the queue. The 5 conforming concepts are enqueued;
+  // bad_actor is REJECTED and the 2 typeless rows SKIP (W3) — none of them
+  // chunk (WP-A never enqueues; W3 skipped rows are excluded from the drain).
   const fileDocs = await aqlAll(
     "FOR f IN files FILTER f.repo_id == '" +
       INGEST_REPO +
@@ -1074,7 +1151,7 @@ async function ingestPhase(db) {
   // The worker claims rows ONLY for repos with rag_drain_active == true, and
   // that flag is written by exactly ONE place: the lifecycle 'ingest'
   // transition (lifecycle-service armRagDrain) — which requires the repo to
-  // be PUBLISHED first. The sad repo can never publish (bad_concept is
+  // be PUBLISHED first. The sad repo can never publish (bad_actor is
   // rejected; the gate below proves the refusal), so it can never legally
   // drain. The old harness polled a drain that could not start and told the
   // reader to check OKF_INGEST_WORKER_ENABLED — the wrong remedy for a
@@ -1096,8 +1173,8 @@ async function ingestPhase(db) {
   // complete' with all concepts pii_state=clean.
   await piiService.markRepoPiiScanned(INGEST_REPO);
   // ── (ix-a) SAD-PATH PUBLISH GATE (WP-A / FR-25): this repo's bundle
-  // contains bad_concept (REJECTED + conformance issues) — mint MUST refuse.
-  // "No invalid concept reaches published."
+  // contains bad_actor (REJECTED on the MALFORMED_ACTOR integrity error) —
+  // mint MUST refuse. "No invalid concept reaches published."
   let sadGateRefused = null;
   try {
     await versionService.mintVersion(
@@ -1230,7 +1307,18 @@ async function ingestPhase(db) {
   r.status === 200 && r.body && r.body.lifecycle_state === 'approve'
     ? pass('happy lifecycle: approve → approve')
     : fail('happy lifecycle approve → ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 200));
-  r = await call('POST', BASE + '/api/okf/repos/' + INGEST_REPO + '/lifecycle', ADMIN, { action: 'publish' });
+  // Publish supplies the frontmatter EXPLICITLY (deterministic — E2E rules):
+  // the routing floor (≥3 topic + ≥1 forbidden) is checked against the
+  // supplied set and the LLM auto-suggest path never fires. Without it the
+  // publish 503s on FRONTMATTER_SUGGEST_FAILED whenever the remote LLM
+  // endpoint is down — a live-endpoint dependency no suite should carry.
+  r = await call('POST', BASE + '/api/okf/repos/' + INGEST_REPO + '/lifecycle', ADMIN, {
+    action: 'publish',
+    frontmatter: {
+      topic: ['Digital Government Services', 'eCitizen', 'Huduma Kenya', 'Public Service'],
+      forbidden: ['Personal opinions']
+    }
+  });
   if (r.status !== 200 || !r.body || r.body.bundle_version !== 1) {
     fail('happy lifecycle publish → ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 300));
     return;
@@ -1762,12 +1850,12 @@ async function ingestPhase(db) {
   conceptEntities.length >= HAPPY_COUNT
     ? pass(
         'edges: concept ENTITY vertices exist for the ' +
-          EXPECTED_CONCEPTS +
-          ' bundle concepts (' +
+          HAPPY_COUNT +
+          ' enqueued (conforming) concepts (' +
           conceptEntities.length +
-          ' c_ nodes)'
+          ' c_ nodes; skipped/rejected never chunk)'
       )
-    : fail('concept entity count: ' + conceptEntities.length + ' < ' + EXPECTED_CONCEPTS);
+    : fail('concept entity count: ' + conceptEntities.length + ' < ' + HAPPY_COUNT);
   // G22 (NON-tautological): every concept edge's `_to` must equal an EXISTING
   // concept ENTITY vertex `_id` in this repo — a cross-repo/dangling target
   // would reference a vertex id absent from the set.

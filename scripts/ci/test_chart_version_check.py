@@ -1727,6 +1727,82 @@ def test_a_cut_release_line_asks_for_more_history_whatever_the_change_lands(
     )
 
 
+def test_the_out_of_reach_range_answer_publishes_what_the_gate_waits_for(
+    tmp_path,
+):
+    """#3199: exit 3 carried three meanings, and the deepen loop
+    re-derived which one applied from git state it inspected itself — a
+    progress signature that grew a term per shape of progress and did not
+    always agree with the gate. The gate now PUBLISHES what it waits for
+    on stdout, machine-readably, and the loop acts on the published
+    answer. This is the RANGE case: the change's own bound sits beyond
+    the fetched history. The two trailer lines name the need (`range`)
+    and that no release line was named by this answer (`none`)."""
+    source = tmp_path / "publish-range-source"
+    source.mkdir()
+    _init_repo(source)
+    pre_push_tip = _git(source, "rev-parse", "HEAD")
+    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
+    for index in range(3):
+        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    checkout = tmp_path / "publish-range-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    code, output, _ = _run_env(checkout, _push_env(pre_push_tip))
+    assert code == 3
+    assert output.endswith(
+        "needs: range\nrelease-line: none"
+    ), output
+
+
+def test_the_uncarried_line_answer_publishes_needs_line_and_none(tmp_path):
+    """#3199, the LINE case where the line is not carried at all: a fork
+    pipeline whose target-project fetch has not brought the line. The
+    gate publishes `needs: line` (the fetch must bring the line) and
+    `release-line: none` (it resolved no line) — the loop's stop that
+    names a failed fetch reads exactly this pair, instead of re-deriving
+    the carrier rule in shell."""
+    repo = tmp_path / "publish-uncarried"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    _commit_step(repo, CHART_BUMP, 1, 0, "the change")
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "the-fork/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+    })
+    assert code == 3
+    assert output.endswith(
+        "needs: line\nrelease-line: none"
+    ), output
+
+
+def test_the_cut_line_answer_publishes_the_line_it_waits_on(tmp_path):
+    """#3199, the LINE case where the line IS carried but cut: the gate
+    publishes `needs: line` and names the ref whose history it waits on
+    (`release-line: HEAD` on a release-line push, whose line is the
+    pushed branch itself). The loop's progress measure and budget
+    measure watch the PUBLISHED ref — not a chain the gate never
+    reads."""
+    before, checkout = _shallow_release_line_push(
+        tmp_path, "publish-cut-line", "0.2.2"
+    )
+    code, output, _ = _run_env(checkout, _push_env(before, PRD_LINE))
+    assert code == 3
+    assert output.endswith(
+        "needs: line\nrelease-line: HEAD"
+    ), output
+
+
 def test_the_deepen_loop_spends_the_last_partial_step_before_the_budget_stop(
     tmp_path,
 ):

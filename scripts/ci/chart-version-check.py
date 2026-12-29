@@ -128,6 +128,14 @@ Exit codes:
      versions it spends cannot be compared with the change's.
      The chart:lint job deepens and retries on this code; it is not a
      verdict.
+
+On exit 3 the verdict's LAST two stdout lines are machine-readable
+(#3199): `needs: range` (this change's own bound sits beyond the
+fetched history) or `needs: line` (the release line is the wait — not
+carried at all, or carried but cut), and `release-line: <ref>` naming
+the ref whose history the gate waits on, or `none` when this answer
+named no line. The deepen loop acts on these lines instead of
+re-deriving the gate's meaning from git state it inspects itself.
 """
 
 import functools
@@ -1340,7 +1348,13 @@ def main():
             f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
             "commits); raise that knob when it is not enough. When the "
             "bound does not lie on this change's line at all, no depth "
-            "of history puts it there."
+            "of history puts it there.\n"
+            # The machine-readable trailer (#3199): what this answer
+            # waits on. Exit 3 alone carried three meanings; the loop
+            # acts on these two lines instead of inspecting git state
+            # itself. The trailer is LAST so the verdict's FIRST line
+            # stays the one a log scraper keys on.
+            "needs: range\nrelease-line: none"
         )
         return 3
     if change is UNREADABLE:
@@ -1473,7 +1487,8 @@ def main():
             f"{TARGET_LINE_REF} "
             "before the gate runs, and its deepen loop widens that fetch "
             "until the gate can read it; a checkout that never carries it "
-            "cannot be judged here."
+            "cannot be judged here.\n"
+            "needs: line\nrelease-line: none"
         )
         return 3
     chain = release_chain(release_line)
@@ -1510,7 +1525,9 @@ def main():
             f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
             "commits of history — the knob has to cover the LONGEST "
             "release line, which grows as the lines grow); raise it "
-            "when it is not enough."
+            "when it is not enough.\n"
+            "needs: line\n"
+            f"release-line: {release_line}"
         )
         return 3
     states = release_states(chain, chart)

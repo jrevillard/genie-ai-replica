@@ -42,8 +42,11 @@
 #     below it), so an exit 3 the deepening cannot mend would spin until
 #     the job's timeout. The measure is a SIGNATURE of what the checkout
 #     holds and of what the two chains the gate reads show: the object
-#     count (history_objects) AND the release line's chain AND this
-#     checkout's own chain (progress_signature). The loop deepens both
+#     count (history_objects) AND the chain the gate NAMED on its exit-3
+#     answer (release-line: <ref>, #3199 — the release line it waits on,
+#     its first parent on a merge result, or the pushed branch itself on
+#     a release-line push) AND this checkout's own chain
+#     (progress_signature). The loop deepens both
 #     chains and the gate can be waiting on either, so no single one of
 #     them says whether the round moved anything: a deepening that moves
 #     the shared shallow boundary can grow a chain while the object
@@ -53,12 +56,14 @@
 #   * THE RELEASE LINE UNREACHABLE — the line the gate compares with
 #     cannot be read AND the fetch that brings it failed. No depth
 #     brings a history that never arrives, so the loop stops at once
-#     and names the ACCESS, not the depth. The stop asks whether the
-#     line is CARRIED (the merge result's first parent, the ref the job
-#     fetched the target branch under, or — in the target project —
-#     the branch under its own name): a line the checkout carries is
-#     reachable, and the stop must not red a pipeline the gate would
-#     have judged.
+#     and names the ACCESS, not the depth. Whether the line is the
+#     blocker is the GATE's published answer (`needs: line` with
+#     `release-line: none`, #3199) — the loop does not re-derive the
+#     carrier rule in shell: a line the gate resolves (the merge
+#     result's first parent, the ref the job fetched the target branch
+#     under, or the branch under its own name in the target project)
+#     keeps this stop away, and a pipeline the gate would judge is
+#     never red here.
 #
 # The knob has to cover the LONGEST RELEASE LINE, not just this
 # change's range: a release line whose history is cut cannot be judged
@@ -151,31 +156,21 @@ in_target_project() {
 }
 
 line_is_carried() {
-  # Whether the checkout carries the line the GATE judges — the gate's
-  # own rule, in the gate's own order: a checkout whose HEAD carries a
-  # second parent judges the merge result's FIRST parent (the target
-  # tip the result was built from), which the checkout carries and the
-  # deepening grows; otherwise the line is read under the ref the job's
-  # fetch block writes, or — in the TARGET project — under its own
-  # name. A fork's same-named branch is a DIFFERENT branch, and the
-  # gate refuses it.
-  #
-  # The rule lives in the GATE (chart-version-check.py: target_branch_tip
-  # () and the merged_result test) and is restated here, in shell: the
-  # two copies are the drift this change's own review found (they read
-  # the name and the merge result differently). A gate that PUBLISHED
-  # the line it reads would settle it once — that is #3199.
-  if is_merge_result; then
-    return 0
-  fi
-  if [ -z "$target" ]; then
+  # Whether the LINE is carried — read from the GATE's published answer
+  # (#3199), not re-derived in shell: the gate says `needs: line` (the
+  # line is the wait) AND `release-line: none` (it resolved no line)
+  # exactly when the line is not carried. Every other shape is carried:
+  # a merge-result checkout makes the gate name HEAD^1, a
+  # carried-but-cut line makes it name the ref — neither produces this
+  # pair, so the merge-result carrier the shell used to re-derive here
+  # is inherited from the gate's answer, and the two spellings of the
+  # carrier rule (the drift #3199 records) cannot happen again. Before
+  # any gate answer the line reads as carried: no answer is not a
+  # verdict, and a pipeline the gate would judge must not be red here.
+  if [ "${gate_needs_line:-0}" = 1 ] && [ -z "${gate_named_line:-}" ]; then
     return 1
   fi
-  ref_exists "$CHART_TARGET_REF" && return 0
-  if in_target_project && ref_exists "refs/remotes/origin/$target"; then
-    return 0
-  fi
-  return 1
+  return 0
 }
 
 release_line_unreachable() {
@@ -270,16 +265,19 @@ chain_length() {
 
 release_chain_length() {
   # A chain the gate WAITS ON, for the PROGRESS measure: the ref the
-  # job's fetch block put the target branch under, else the default
-  # branch's remote tip, else this checkout's own chain. Not the
-  # budget's chain (judged_chain, below): the budget bounds the depth
-  # of the chain the gate must have WHOLE, while this asks what can
-  # GROW in a round. The default branch's tip is here because the
-  # wildcard fetch grows it — the feature-branch path's fetch brings
-  # every branch tip — so a fetch that brought nothing shows up as a
-  # chain that stands still.
+  # gate NAMED on its exit-3 answer (#3199) — no proxy chain the gate
+  # never reads (the old fallback preferred the default branch's remote
+  # tip, a chain the gate judged on no release-line push). Before any
+  # gate answer the pre-answer default applies: the ref the job's fetch
+  # block put the target branch under, else the default branch's remote
+  # tip, else this checkout's own chain — the wildcard fetch grows the
+  # default branch's tip (the feature-branch path's fetch brings every
+  # branch tip), so a fetch that brought nothing shows up as a chain
+  # that stands still.
   local ref
-  if ref_exists "$CHART_TARGET_REF"; then
+  if [ -n "${gate_named_line:-}" ]; then
+    ref="$gate_named_line"
+  elif ref_exists "$CHART_TARGET_REF"; then
     ref="$CHART_TARGET_REF"
   elif [ -n "${CI_DEFAULT_BRANCH:-}" ] \
       && ref_exists "refs/remotes/origin/$CI_DEFAULT_BRANCH"; then
@@ -308,6 +306,21 @@ progress_signature() {
   # nothing the gate can now read.
   echo "$(history_objects)/$(release_chain_length)/$(source_chain_length)"
 }
+
+answer_field() {
+  # $1 = the field name (`needs` | `release-line`), $2 = the gate's
+  # stdout. The value of the FIRST `field: value` line, or empty — a
+  # gate that answered 0 or 1 printed no trailer (#3199).
+  printf '%s\n' "$2" | awk -v field="$1" '$1 == field ":" { print $2; exit }'
+}
+
+# The gate's published answer for the CURRENT round (#3199): the ref it
+# waits on (`release-line: <ref>`, empty here when it named none) and
+# whether the line is the wait (`needs: line`). Consumed by
+# judged_chain, release_chain_length and line_is_carried. Reset every
+# round, before the gates run.
+gate_named_line=""
+gate_needs_line=0
 
 # The lines releases are published from: the default branch, the PRD
 # campaign line and the product release lines — ONE list, ONE owner
@@ -354,13 +367,15 @@ is_release_line() {
 # the message says so instead of quoting a depth of the wrong chain.
 # The variable is set by the loop, before any stop can read it.
 judged_chain() {
-  # The chain the gate must have WHOLE is the one it judges, and the
-  # gate names it: in a MERGED-RESULT checkout that is the merge
-  # result's FIRST parent — the target tip the result was built from
-  # (the gate reads the same way, and measures this chain so the budget
-  # and the gate's refusal speak of the same history). Otherwise, on a
-  # merge-request pipeline, it is the RELEASE LINE — the target branch
-  # the job fetched as $CHART_TARGET_REF. With the
+  # The chain the gate must have WHOLE is the one it judges — the gate
+  # NAMES it on every exit-3 answer (`release-line: <ref>`, #3199), and
+  # the budget follows the published name: the budget and the gate's
+  # refusal speak of the same history because it is the gate that named
+  # it. The derivation below is only the PRE-ANSWER default (the first
+  # budget check runs before any gate round): in a MERGED-RESULT
+  # checkout the gate will name the merge result's FIRST parent — the
+  # target tip the result was built from; on a merge-request pipeline,
+  # the RELEASE LINE under the ref the job fetched it under. With the
   # repository's rebase merge method the checkout's HEAD is the rebased
   # SOURCE branch, and measuring that would let the budget run out while
   # the target's chain is still cut.
@@ -370,7 +385,9 @@ judged_chain() {
   # reaches the parent — the budget message then names the fallback
   # ("HEAD") while quoting the release line's depth.
   local ref="HEAD"
-  if is_merge_result; then
+  if [ -n "${gate_named_line:-}" ]; then
+    ref="$gate_named_line"
+  elif is_merge_result; then
     ref="HEAD^1"
   elif [ -n "$target" ] && ref_exists "$CHART_TARGET_REF"; then
     ref="$CHART_TARGET_REF"
@@ -651,10 +668,31 @@ while :; do
   # watched paths (the identity release does not install what the
   # umbrella installs, so its changes demand no umbrella bump), and the
   # loop deepens while EITHER range is out of reach.
+  #
+  # The outputs are CAPTURED and echoed, so the trailer the gate prints
+  # on exit 3 (#3199) can be parsed while the operator still reads the
+  # verdicts in order.
+  gate_named_line=""
+  gate_needs_line=0
   status_u=0
-  python3 "$GATE" charts/genieai-umbrella || status_u=$?
+  gate_out_u="$(python3 "$GATE" charts/genieai-umbrella)" || status_u=$?
+  echo "$gate_out_u"
   status_i=0
-  python3 "$GATE" charts/genieai-identity-assets || status_i=$?
+  gate_out_i="$(python3 "$GATE" charts/genieai-identity-assets)" || status_i=$?
+  echo "$gate_out_i"
+  # The published answer, per release: `needs: range|line` and
+  # `release-line: <ref>|none`. Either gate naming a line publishes the
+  # line for the whole round; either gate waiting on the line makes the
+  # line the round's need.
+  for out in "$gate_out_u" "$gate_out_i"; do
+    line_named="$(answer_field release-line "$out")"
+    if [ -n "$line_named" ] && [ "$line_named" != none ] && [ -z "$gate_named_line" ]; then
+      gate_named_line="$line_named"
+    fi
+    if [ "$(answer_field needs "$out")" = line ]; then
+      gate_needs_line=1
+    fi
+  done
   for st in "$status_u" "$status_i"; do
     if [ "$st" -ne 3 ] && [ "$st" -ne 0 ]; then
       warn_fetch_failures "the gate returned exit $st"

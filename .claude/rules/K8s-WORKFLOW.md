@@ -139,6 +139,8 @@ Three answers, and the third one is not a failure:
 | 1 | the history the range needs could not be read, or the change spends a number the line already spent | the job fails, naming the cause |
 | 3 | the gate read too little to judge: the range's bound lies beyond the fetched history, the release line's history is CUT where the version may already have been spent, or the line is not carried by the checkout at all | the job deepens and asks again |
 
+On exit 3 the verdict's LAST two stdout lines are machine-readable (#3199): `needs: range` or `needs: line` (what the gate waits on), and `release-line: <ref>` naming the ref whose history it waits on, or `none`. The deepen loop acts on that published answer — the budget and the progress measure follow the named ref, and the unreachable stop fires only when the gate itself says the line is the wait it cannot satisfy — instead of re-deriving the gate's meaning from git state.
+
 A cut release line is refused on purpose: the states below the cut were
 not read, and one of them may carry the same number over a different chart
 content — the failure this check exists for. The gate does not answer over

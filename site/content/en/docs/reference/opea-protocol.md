@@ -141,7 +141,7 @@ OTel `service.name` attributes are passed as string literals to
 | `vllm` | _(external)_ | vLLM has its own telemetry |
 | `translation` | _(part of chatqna)_ | No standalone `translation/` service; translation is in chatqna |
 | `doc-repo` | _(Node.js — separate OTel init)_ | See `components/document-repository/` for instrumentation |
-| `backend` | `backend` | From `components/gov-chat-backend/tracing.js` (`serviceName='backend'` at `tracing.js:154`) |
+| `backend` | `backend` | From `components/gov-chat-backend/src/host/tracing.js` (`SERVICE_NAME = 'backend'` at line 18) |
 
 See [Reference → Service registry enum](/docs/reference/service-registry/).
 

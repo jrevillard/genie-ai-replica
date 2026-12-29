@@ -80,7 +80,7 @@ wired.
   backend log line carrying `trace_id`/`span_id` for the request). The chat
   HTTP response does **not** carry `traceparent` as a response header — the
   backend injects it only on the *outbound* request to OPEA services (see
-  `components/gov-chat-backend/services/query-service.js:641-644`).
+  `components/gov-chat-backend/src/host/chat/query-service.js:1777-1780`).
 
 ## Common problems
 

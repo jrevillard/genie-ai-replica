@@ -68,7 +68,7 @@ time guessing what is wrong.
 **For admin endpoints (`/api/admin/*`)**
 
 - A user with the realm role `admin` assigned (lowercase — verified in
-  `keycloak-auth-middleware.js:183`).
+  `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:260`).
 
 **Recommended**
 
@@ -158,7 +158,7 @@ a new one from Keycloak instead.
 | `GET /Uploads/*`                | Legacy static serving (Kong-enforced auth) |
 
 The Keycloak auth middleware explicitly bypasses JWT verification for these
-paths (`keycloak-auth-middleware.js:10-18`). Probes, documentation, and the
+paths (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:35-43`). Probes, documentation, and the
 OIDC redirect flow work without an access token.
 
 > **Do not assume these paths exist on the BFF.** `/api/auth/callback` and
@@ -194,7 +194,8 @@ Everything else requires a valid Keycloak JWT.
 | `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:373`                                                                                                                                                      |
 | `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:439` (an unexpected failure while the stream was set up)                                                                                                     |
 | `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
-| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275`), 404 fallback (`src/host/main.js:578`)                                                                                                     |
+| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275-300`) returns `{ "message": "Not Found" }`                                                                                              |
+| `Resource not found`   | 404    | 404 fallback (`src/host/main.js:578-584`) returns `{ "message": "Resource not found" }`                                                                                             |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
 > matching on it will silently break — match `UNAUTHENTICATED`.
@@ -213,7 +214,7 @@ Everything else requires a valid Keycloak JWT.
 ### Defense in depth (sensitive-path blocker)
 
 The BFF returns 404 for any path matching `/.<segment>` (e.g. `/.env`,
-`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`src/host/main.js:275-289`). The
+`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`src/host/main.js:276-301`). The
 matcher logs a `SECURITY: Blocked access to sensitive path` warning with the
 caller IP, method, and User-Agent, then returns:
 
@@ -250,7 +251,7 @@ only exposes the application-level logout.
 | ------ | --------- | ---- | --------------------------------------------------------------------------------------- |
 | POST   | `/logout` | Yes  | Logout — invalidate ArangoDB session, emit audit log, leave OIDC revocation to Keycloak |
 
-**Logout behaviour** (verified in `auth-routes.js` +
+**Logout behaviour** (verified in `components/gov-chat-backend/src/host/http/routers/auth-routes.js` +
 `authController.logout`):
 
 - The endpoint requires the Bearer token to identify the session to
@@ -281,7 +282,7 @@ populated from the JWT on first hit (JIT provisioning). Subsequent reads
 come from ArangoDB. Confirmed fields: `email`, `firstName`, `lastName`,
 `createdAt`, `updatedAt`, `iss_sub`, `roles`. Other fields (`avatarUrl`,
 `theme`, `locale`, and custom settings merged back from `customSettings` at
-`user-profile-service.js:148-162`) may be present depending on profile
+`components/gov-chat-backend/src/host/identity/user-profile-service.js:179-192`) may be present depending on profile
 state — request `/api-docs.json` for the canonical schema.
 
 **`GET /api/me/context`** — returns a sanitized subset of the profile for
@@ -300,10 +301,10 @@ re-bootstrap the user on the next login. This is the right endpoint for a
 Keycloak and nullifies PII in ArangoDB (`deleted=true`, all PII fields
 overwritten with `null`). The user cannot log in again; any cached JWTs
 will hit the `FORBIDDEN` path on subsequent requests (`req.user.deleted`
-check in `keycloak-auth-middleware.js:113`).
+check in `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:149`).
 
 **`PUT /api/me`** — multipart update. The route uses `upload.any()`
-(`user-routes.js:241`) which means it accepts arbitrary multipart fields;
+(`components/gov-chat-backend/src/host/http/routers/user-routes.js:285`) which means it accepts arbitrary multipart fields;
 in practice the frontend sends:
 
 - `firstName`, `lastName`, `email`, `username` → forwarded to Keycloak
@@ -312,7 +313,7 @@ in practice the frontend sends:
 - `locale`, `theme`, `avatarUrl`, and any custom fields → written to
   ArangoDB
 - `avatar` (image file, recommended) → max **10 MB** (multer limit at
-  `user-routes.js:38`)
+  `components/gov-chat-backend/src/host/http/routers/user-routes.js:24`)
 
 The cap is set in code, not by an env var; raising it requires a backend
 code change.
@@ -489,7 +490,7 @@ The optional body may carry `responseType` and `confidenceScore` overrides.
 **Route file**: `src/host/http/routers/chat-history-routes.js` **Mount**: `/api/chat`
 (Kong `chat-history-route`) — note that the router is also mounted at
 `/api/chat-history` in `src/host/main.js:199` but **Kong only exposes `/api/chat`**
-(`kong_config.json:376`). `/api/chat-history` is reachable only via the
+(`kong_config.json:497`). `/api/chat-history` is reachable only via the
 catch-all `/api` route. **Auth required**: **Yes** on every endpoint.
 
 | Method | Path                                               | Auth | Description                                                                   |
@@ -589,7 +590,7 @@ pagination as `/api/queries` (default `limit=20`, max 100).
 **Route file**: `src/host/http/routers/admin-routes.js` **Mount**: `/api/admin` (Kong
 `admin-route`) **Auth required**: **Yes + realm role `admin`**
 (lowercase). The router-level `requireAdmin` is applied at
-`admin-routes.js:44-45`.
+`components/gov-chat-backend/src/host/http/routers/admin-routes.js:57-58`.
 
 | Method | Path                            | Auth  | Description                                               |
 | ------ | ------------------------------- | ----- | --------------------------------------------------------- |
@@ -614,11 +615,11 @@ pagination as `/api/queries` (default `limit=20`, max 100).
 aliases. `/api/admin/database-operations/backup` and
 `/api/admin/database-operations/optimize` are handled by
 `adminService.backupDatabase()` / `adminService.optimizeDatabase()`
-(`services/admin-dashboard-service.js:601,656`), which export every
+(`components/gov-chat-backend/src/host/admin/admin-dashboard-service.js:655,760`), which export every
 collection as a single JSON file. The `/api/database/backup` and
 `/api/database/optimize` routes are handled by
 `databaseService.backupDatabase()` / `databaseService.optimizeDatabase()`
-(`services/database-operations-service.js:59,239`), which stream
+(`components/gov-chat-backend/src/host/admin/database-operations-service.js:91,353`), which stream
 JSON/JSONL to `BACKUP_DIR` with metadata. Use the admin-prefixed paths in
 client code (they require an admin role; `/api/database/*` is
 authenticated-only).
@@ -757,7 +758,7 @@ city within the lookup radius.
 **Route file**: `src/host/http/routers/database-operations-routes.js` **Mount**:
 `/api/database` (Kong `database-operations-route`) **Auth required**:
 **Yes — authenticated users only, not admin-restricted** (verified at
-`database-operations-routes.js:8`: only `authenticate`, no
+`components/gov-chat-backend/src/host/http/routers/database-operations-routes.js:8`: only `authenticate`, no
 `requireAdmin`). In practice these endpoints are still mostly invoked by
 admins, but a non-admin caller with a valid token will reach the handler.
 
@@ -1047,7 +1048,7 @@ Most files now live in document-repository; `/Uploads` is a legacy path.
 
 ### `keycloakAuthMiddleware.authenticate`
 
-**Location**: `components/gov-chat-backend/middleware/keycloak-auth-middleware.js`
+**Location**: `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`
 **Use**: validates the Bearer token, JIT-provisions (or refreshes) the
 ArangoDB user record, blocks soft-deleted users, attaches `req.user` and
 `req.claims` for downstream handlers.
@@ -1072,7 +1073,7 @@ service-category, translation, and weather routes; per-route for the
 
 ### `keycloakAuthMiddleware.requireAdmin`
 
-**Location**: same file, lines 178-194.
+**Location**: same file, lines 255-271.
 **Use**: rejects callers whose JWT `realm_access.roles` does not include
 the literal string `admin` (lowercase). Roles are read fresh from
 `req.claims.realm_access.roles` (set on every request from the verified
@@ -1082,18 +1083,19 @@ JWT), never from the cached ArangoDB user document.
 
 ### `authorizeRole(['Admin'])` (document-repository only)
 
-**Location**: `components/document-repository/src/middlewares/keycloak-auth-middleware.js:168`
+**Location**: `components/document-repository/src/middlewares/keycloak-auth-middleware.js:192`
 **Use**: equivalent gate on the document-repository side. The middleware
-reads `req.user.role` (singular, normalized to `Admin` at lines 57-60)
+reads `req.user.role` (singular, normalized to `Admin` by `mapRole` at
+lines 33-58)
 and compares case-insensitively against the allowed-roles list at line
-179, so functionally it accepts the same `admin` role as the BFF — only
+203, so functionally it accepts the same `admin` role as the BFF — only
 the spelling in route definitions differs. No runtime mismatch.
 
 ### Request body limits
 
 The BFF body parser (`src/host/main.js:363`) accepts up to **50 MB** JSON /
 urlencoded bodies. Multipart on `/api/me` is capped at **10 MB**
-(`user-routes.js:38`). Multipart on `/api/files/*` is capped at **50 MB**
+(`components/gov-chat-backend/src/host/http/routers/user-routes.js:24`). Multipart on `/api/files/*` is capped at **50 MB**
 per file by default (`MAX_FILE_SIZE`).
 
 ## Pagination & filters
@@ -1151,8 +1153,9 @@ GDPR right-to-erasure is satisfied by `POST /api/me/delete`.
 ### Some legacy endpoints return `{ message }` only
 
 A few older handlers return `{ "message": "..." }` without an `error`
-code (e.g. `user-routes.js:76`, `chat-history-routes.js` fall-throughs,
-the sensitive-path blocker, the 404 fallback at `src/host/main.js:578`). Clients
+code (e.g. `components/gov-chat-backend/src/host/http/routers/user-routes.js:91`,
+`components/gov-chat-backend/src/host/http/routers/chat-history-routes.js` fall-throughs,
+the sensitive-path blocker, the 404 fallback at `src/host/main.js:579`). Clients
 should treat HTTP status as the primary signal and parse either field.
 
 The full error-code table is in [Error codes](#error-codes) above.
@@ -1160,8 +1163,8 @@ The full error-code table is in [Error codes](#error-codes) above.
 ## Rate limiting
 
 Rate limiting is enforced by Kong's `rate-limiting` plugin
-(`api-gateway-solution/new-config/kong_config.json:427-446` is the
-chat-history-route plugin on the `/api/chat` route; `:757-777` is the
+(`api-gateway-solution/new-config/kong_config.json:560` is the
+chat-history-route plugin on the `/api/chat` route; `:1035` is the
 service-level plugin on `express-api`). The admin-route (`/api/admin`)
 has no route-level plugin — only the express-api service-level
 rate-limiting applies to it.
@@ -1205,15 +1208,15 @@ Interactive API documentation is served by the BFF itself (not by Kong):
 
 Swagger definitions are inline in route files using JSDoc comments
 (`@swagger`, `@summary`, `@tags`, etc.) — `swagger-jsdoc` reads
-`./routes/*.js` at module-load time and assembles the spec. To add a new
+`./http/routers/*.js` at module-load time (`src/host/main.js:59`) and assembles the spec. To add a new
 endpoint to the spec, write the `@swagger` block above the route
 definition; no separate spec file to edit.
 
 ## CORS configuration
 
 CORS is configured in the **backend**
-(`components/gov-chat-backend/src/host/main.js:124-129`), not Kong — the Kong
-`cors` plugin entries (`kong_config.json:394, 779`) are both
+(`components/gov-chat-backend/src/host/main.js:124-168`), not Kong — the Kong
+`cors` plugin entries (`kong_config.json:525, 1059`) are both
 `enabled: false`.
 
 | Setting                  | Value                                                                                                                    |
@@ -1237,7 +1240,7 @@ or ultra-lean stacks:
 
 | Env var                | Default                   | Effect                                                                       |
 | ---------------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `ENABLE_METRICS`       | `true`                    | When `false`, the metrics middleware is a no-op (`metrics-middleware.js:26`) |
+| `ENABLE_METRICS`       | `true`                    | When `false`, the metrics middleware is a no-op (`components/shared/lib/metrics-middleware.js:29`) |
 | `ENABLE_OBSERVABILITY` | `false` (compose default) | Enables the broader OTel Collector / Victoria* stack                         |
 
 `ENABLE_METRICS=false` is the right knob for a load test where every µs

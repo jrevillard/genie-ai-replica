@@ -97,9 +97,9 @@ calibrated reranker scores** of the chunks actually used for the answer.
 Rank-weighting is what makes rank 0 matter more than rank 1 — a strongly
 relevant top chunk contributes disproportionately to the displayed score.
 
-The implementation lives in `_display_confidence` (`genieai_chatqna.py:407-417`),
-`_rank_weighted_confidence` (`genieai_chatqna.py:390-404`), and the
-surrounding calibration block (`genieai_chatqna.py:340-389`):
+The implementation lives in `_display_confidence` (`genieai_chatqna.py:1886-1896`),
+`_rank_weighted_confidence` (`genieai_chatqna.py:1869-1883`), and the
+surrounding calibration block (`genieai_chatqna.py:1841-1866`):
 
 ```text
 weight_i       = exp(-rank_i × CONFIDENCE_RANK_DECAY)         # rank 0 = best
@@ -114,8 +114,8 @@ Why not an arithmetic mean? The plain arithmetic mean is
 **count-dependent and tail-sensitive**: the adaptive reranker strategy
 keeps low-scoring-but-novel chunks, each of which would drag the mean
 down, so richer context was *punished*. See the rank-weighted aggregate
-rationale documented at `genieai_chatqna.py:1677-1684`. (A historical
-D1 metadata-failure bug — documented at `genieai_chatqna.py:1647-1656` —
+rationale documented at `genieai_chatqna.py:3826-3831`. (A historical
+D1 metadata-failure bug — documented at `genieai_chatqna.py:3734-3740` —
 previously injected 0.0 scores into the aggregation when a
 document-repository metadata lookup failed; that path now skips the
 document instead.) Rank-weighted aggregate is more stable.

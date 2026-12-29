@@ -173,7 +173,7 @@ a duplicate rule.
 
 Beyond stack-health, deployments add SLO rules on the application metrics
 exported by the backend. The backend exports these instruments
-(`components/gov-chat-backend/src/host/http/middleware/metrics-middleware.js`):
+(`components/shared/lib/metrics-middleware.js`):
 
 - `http_requests_total{service_name, http_method, http_status_code, http_route}` —
   Counter, tagged with status code. **Error rate** =
@@ -181,7 +181,7 @@ exported by the backend. The backend exports these instruments
   `sum(rate(http_requests_total[5m]))`.
 - `http_request_duration_seconds` — Histogram, **p95 latency** =
   `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, http_route))`.
-- `log_record_dropped_total{reason}` — Counter from `tracing.js`. A non-zero
+- `log_record_dropped_total{reason}` — Counter from `components/gov-chat-backend/src/host/tracing.js`. A non-zero
   rate means logs are being lost before export (reasons: `queue_full`,
   `otlp_unreachable`, `observability_disabled`).
 

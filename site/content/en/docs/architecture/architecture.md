@@ -205,16 +205,16 @@ All test stages generate JUnit XML reports for GitLab to display in merge reques
 The backend uses a `createApp()` pattern to enable route testing without starting an HTTP server:
 
 ```javascript
-// index.js
-export function createApp() {
+// components/gov-chat-backend/src/host/main.js
+function createApp() {
   const app = express();
   // ... middleware and routes
   return app;
 }
 
-// __tests__/integration/chat.test.js
-import { createApp } from '../index';
-import request from 'supertest';
+// __tests__/routes/chat.test.js
+const { createApp } = require('../../src/host/main');
+const request = require('supertest');
 
 describe('POST /api/chat', () => {
   it('should return chat response', async () => {
@@ -336,7 +336,7 @@ Trace propagation chain:
 
 | Service | Instrumentation | Tracing Library | Key Spans |
 |---------|---------------|-----------------|-----------|
-| Backend | `tracing.js`, `tracing-db.js`, `metrics.js`; PII redaction in `shared/lib/tracing-pii.js` | `@opentelemetry/api` + `@opentelemetry/sdk-node` | HTTP requests, database queries, PII redaction |
+| Backend | `components/gov-chat-backend/src/host/tracing.js`, `components/gov-chat-backend/src/host/observability/db-tracing.js`, `components/shared/lib/metrics.js`; PII redaction in `components/shared/lib/tracing-pii.js` | `@opentelemetry/api` + `@opentelemetry/sdk-node` | HTTP requests, database queries, PII redaction |
 | OPEA ChatQnA | `genie-ai-overlay/tracing.py` | OpenTelemetry Python + FastAPI | Request processing, LLM calls, retries |
 | OPEA Retriever | OpenTelemetry Python | Vector search, graph queries |
 | OPEA Dataprep | OpenTelemetry Python | Ingestion, chunking, labeling |

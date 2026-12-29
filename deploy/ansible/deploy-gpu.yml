@@ -200,8 +200,10 @@
 # (DKMS rebuild + reboot at a quiet moment). Branch-switch caveat (NVIDIA's
 # doc): up to and including branch 580 the packages keep the branch in their
 # names, so a pin swap alone cannot converge — explicitly install the new
-# branch's driver packages (nvidia-driver-<new>-open ...) after re-running
-# this play with the new nvidia_driver_branch. Only 590+ switches by pin
+# branch's driver packages after re-running this play with the new
+# nvidia_driver_branch: nvidia-driver-<new>-open while <new> <= 580;
+# nvidia-driver-open from 590 on (NVIDIA dropped the branch from the names
+# at 590 — there is no nvidia-driver-590-open). Only 590+ switches by pin
 # swap + upgrade alone.
 - name: GPU Node - NVIDIA Driver version locking
   hosts: itu_rtx_gpu_api
@@ -267,6 +269,11 @@
         cmd: "apt-cache policy nvidia-modprobe"
       register: branch_pin_policy
       changed_when: false
+      # apt TRANSLATES the 'Candidate: ' label ('Kandidaat' in nl, 'Кандидат'
+      # in ru, ...): the regex below parses English, so pin the locale or the
+      # check fails on every run of a correctly-pinned localized node.
+      environment:
+        LC_ALL: C
       failed_when: >-
         (branch_pin_policy.stdout | regex_findall('Candidate: ' ~ nvidia_driver_branch ~ '([.]|$)')) | length == 0
 
@@ -279,7 +286,11 @@
     # prefix-matched REGEXES: "nvidia-" alone never matches libnvidia-* or
     # xserver-xorg-video-nvidia — the bare libnvidia-* transitionals in the
     # Ubuntu archive are exactly the unsuffixed-latest collision class the
-    # pinning package guards against.
+    # pinning package guards against. Assumption, stated: the DKMS driver
+    # flavor (nvidia-dkms-<branch>, what this repo provisions). Ubuntu's
+    # PREBUILT kernel modules (linux-modules-nvidia-<branch>-*,
+    # linux-signatures-nvidia-<branch>-*) live OUTSIDE every prefix above —
+    # a node provisioned from the archive flavor needs those names here too.
     - name: Keep nvidia packages out of unattended-upgrades
       ansible.builtin.copy:
         content: |

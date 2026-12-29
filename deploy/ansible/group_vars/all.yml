@@ -70,9 +70,10 @@ nvidia_hold_packages:
 # driver itself as a maintenance action (DKMS rebuild + reboot at a quiet
 # moment). Branch-switch caveat (NVIDIA's doc): up to and including 580
 # the packages keep the branch in their names, so a pin swap alone cannot
-# converge — explicitly install the new branch's driver packages
-# (nvidia-driver-<new>-open ...) after the play. Only 590+ switches by pin
-# swap + upgrade alone.
+# converge — explicitly install the new branch's driver packages after
+# the play: nvidia-driver-<new>-open while <new> <= 580; nvidia-driver-open
+# from 590 on (the branch left the names at 590 — no nvidia-driver-590-open
+# exists). Only 590+ switches by pin swap + upgrade alone.
 nvidia_driver_branch: "580"
 
 # =============================================================================

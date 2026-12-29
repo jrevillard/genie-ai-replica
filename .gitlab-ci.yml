@@ -5257,15 +5257,23 @@ docs:validate:
     # names no server — so a broken canonical manifest still fails the
     # job.
     #
-    # The artifact tier has a SECOND rendering, and it is not covered: a
+    # The artifact tier has a SECOND rendering, now covered (#3270): a
     # failure inside the body transfer (a read timeout, a truncated body,
-    # a reset mid-transfer) is raised outside urllib's own error
-    # wrapping, so ansible-core renders it as "due to the following
+    # a reset mid-transfer, a broken pipe) is raised outside urllib's own
+    # error wrapping, so ansible-core renders it as "due to the following
     # unforeseen error: ...". The same branch renders the sha256
-    # mismatch, so matching that wording whole would swallow corruption
-    # into a green job. Such a failure stays loud instead — the safe
-    # direction. Tracked in #3270.
+    # mismatch, so the guard names the TRANSPORT (the words the transfer
+    # failures render: "timed out", "N bytes read, M more expected",
+    # "Connection reset by peer", "Broken pipe") and not the branch — a
+    # hash mismatch is a corruption/tamper signal, the opposite of an
+    # outage, and stays loud.
     #
+    # A HANGING endpoint raises nothing to match: the canonical attempt
+    # carries a coreutils "timeout 900" bound and its exit status (124)
+    # routes into the fallback branch below, the way an erroring endpoint
+    # does (#3270). The shapes are pinned by
+    # tests/docs-validate/check-galaxy-trigger-shapes.sh, which reads the
+    # pattern from this file and asserts each fixture both ways.
     # The fallback installs with --offline, so its resolver never asks
     # galaxy for anything. An incomplete fallback manifest then fails
     # naming the requirement it could not satisfy, instead of a galaxy
@@ -5275,10 +5283,17 @@ docs:validate:
     # version through LooseVersion, which raises on a sha; --force skips
     # that comparison and reinstalls the pinned release.
     - |
-      if ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1; then
+      RC=0
+      timeout 900 ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1 || RC=$?
+      if [ "$RC" -eq 0 ]; then
         cat /tmp/collection-install.log
         MANIFEST=deploy/ansible/requirements.yml
-      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])" /tmp/collection-install.log; then
+      elif [ "$RC" -eq 124 ]; then
+        cat /tmp/collection-install.log
+        echo "the canonical install timed out after 900 s (a hanging endpoint raises nothing to match) - falling back to the git-pinned manifest"
+        ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
+        MANIFEST=deploy/ansible/requirements-git.yml
+      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])|Failed to download collection tar from .* due to the following unforeseen error: .*(timed out|bytes read, [0-9]+ more expected|Connection reset by peer|Broken pipe)" /tmp/collection-install.log; then
         cat /tmp/collection-install.log
         echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
         ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
@@ -5358,6 +5373,13 @@ docs:validate:
     # The gate expressions are EXTRACTED from the playbook and the .env
     # template and rendered through a real ansible run.
     - bash tests/ansible-flags/check-flag-gates.sh
+    # The galaxy trigger's shape gate (#3270): the fallback trigger is the
+    # one place where a widened pattern turns a failure into a silent
+    # pass. The gate reads the pattern from this file (never a copy) and
+    # asserts each endpoint-failure shape matches and each loud shape
+    # (the Downloading progress line, the artifact 404/429, the sha256
+    # mismatch, a collection galaxy does not carry) stays loud.
+    - bash tests/docs-validate/check-galaxy-trigger-shapes.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -5365,6 +5387,9 @@ docs:validate:
         - "docs/**/*"
         - "tests/ansible-non-root/**/*"
         - "tests/ansible-flags/**/*"
+        - "tests/docs-validate/**/*"
+        - "scripts/ci/ansible-collection-gate.py"
+        - "scripts/ci/test_ansible_collection_gate.py"
         - "CLAUDE.md"
         - ".gitlab-ci.yml"
       when: on_success

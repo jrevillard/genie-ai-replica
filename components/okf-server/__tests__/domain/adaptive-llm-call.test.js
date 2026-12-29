@@ -192,9 +192,7 @@ describe('adaptive-llm-call domain — layer 2, the budget ladder', () => {
     // past the rung's floor, so the RUNG — not the first post — is what the
     // budget gates, on any machine, at any load.
     const realNow = Date.now.bind(Date);
-    const clockSpy = jest
-      .spyOn(Date, 'now')
-      .mockImplementation(() => realNow() + (posts.length >= 1 ? 5000 : 0));
+    const clockSpy = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + (posts.length >= 1 ? 5000 : 0));
     let resp;
     try {
       resp = await svc.adaptiveChatCompletion({ url: 'http://x', body, timeoutMs: 5000, budgetMs: 5000 });

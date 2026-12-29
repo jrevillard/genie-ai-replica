@@ -10,14 +10,9 @@
 // depth, while Docker's moby/patternmatcher matches a slashless pattern
 // against the whole path, so a nested file needs the `**/` prefix.
 //
-// The reverse direction (#3295) is judged on the COPY/ADD sources themselves:
-// a source token that resolves to NOTHING — every context file it selects is
-// excluded by the effective .dockerignore — breaks the build at COPY time (an
-// exact file excluded) or silently copies an empty tree (a glob or a
-// directory whose matches are all excluded). The check judges files, not
-// patterns: a token is expanded against the tracked tree and the surviving
-// set decides, so an over-broad rule like `**/.*` next to a source that
-// selects more than hidden files does not false-alarm.
+// The reverse direction (#3295) — no COPY/ADD source of a Dockerfile may
+// resolve to nothing because the .dockerignore excludes every file it
+// selects — is judged in findParityGaps, where the full rules live.
 //
 // The forward direction is measured on concrete probe paths derived from every tracked
 // .gitignore rule over the WHOLE build context (what Docker receives, not only
@@ -119,9 +114,28 @@ function hasUnportedSyntax(pattern) {
 // Port of Pattern.compile in moby/patternmatcher/patternmatcher.go. Returns
 // the match kind and the value `Pattern.match` compares against: the cleaned
 // pattern for exact/prefix/suffix, a RegExp for regexp.
+
+// The refusal path of compileDockerPattern carries a MARKER, not a message
+// regex: a caller that must distinguish "this pattern cannot be judged here"
+// from a real bug checks `isRefusedDockerPattern` on the cause chain instead
+// of matching prose (a message rename would otherwise turn a legitimate skip
+// into a whole-gate crash).
+function refusedDockerPatternError(message, options) {
+  const err = new Error(message, options);
+  err.refusedDockerPattern = true;
+  return err;
+}
+
+function isRefusedDockerPattern(err) {
+  for (let cause = err; cause; cause = cause.cause) {
+    if (cause.refusedDockerPattern) return true;
+  }
+  return false;
+}
+
 function compileDockerPattern(pattern) {
   if (hasUnportedSyntax(pattern)) {
-    throw new Error(`unported Docker pattern syntax ${JSON.stringify(pattern)}`);
+    throw refusedDockerPatternError(`unported Docker pattern syntax ${JSON.stringify(pattern)}`);
   }
   let regStr = '^';
   let detectedType = 'exact';
@@ -191,7 +205,9 @@ function compileDockerPattern(pattern) {
       // Go's regexp refuses the same shapes (an unterminated class, a range
       // out of order). Name the pattern instead of failing on a bare
       // SyntaxError that carries neither the file nor the line.
-      throw new Error(`illegal Docker pattern ${JSON.stringify(cleaned)}: ${err.message}`, { cause: err });
+      throw refusedDockerPatternError(`illegal Docker pattern ${JSON.stringify(cleaned)}: ${err.message}`, {
+        cause: err
+      });
     }
     return { type: 'regexp', value };
   }
@@ -373,16 +389,13 @@ function parseDockerfileCopySources(content) {
       try {
         tokens = JSON.parse(argsText);
       } catch {
-        // Malformed JSON array (a stray quote, a missing comma): the
-        // whitespace fallback would turn it into garbage tokens that
-        // resolve to nothing and silently escape the reverse parity check
-        // (#3295). Split on the commas instead — the tokens must stay file
-        // names.
-        tokens = argsText
-          .replace(/^\[|\]$/g, '')
-          .split(',')
-          .map((t) => t.trim().replace(/^"(.*)"$/, '$1'))
-          .filter(Boolean);
+        // Malformed JSON array (a stray quote, a missing comma): the builder
+        // does not name the sources this line carries — it word-splits or
+        // refuses the instruction, and the CI build fails loudly at COPY
+        // time either way. Skip the instruction entirely rather than
+        // manufacturing judgments about sources the builder never sees (the
+        // same treatment as ${VAR} sources and unported pattern syntax).
+        continue;
       }
     } else {
       tokens = argsText.split(/\s+/);
@@ -442,7 +455,7 @@ function resolveCopySourceSelection(source, contextFiles) {
   // (`shared/lib/./index.js`, `docs//x.md`) would otherwise resolve to
   // nothing tracked and silently escape the check.
   const token = cleanPath(source);
-  if (token === '.') return contextFiles.slice();
+  if (token === '.') return contextFiles;
   if (/[*?[]/.test(token)) {
     let compiled;
     try {
@@ -453,18 +466,17 @@ function resolveCopySourceSelection(source, contextFiles) {
     // Docker copies a matched DIRECTORY with its whole subtree, so a
     // wildcard that matches an ancestor of tracked files selects those
     // files too (`COPY src/* /app/` ships src/lib's contents even when
-    // every direct file of src/ is excluded). Judge the files, not the
-    // token: a file is selected when the pattern matches the file itself
-    // or one of its ancestor directories inside the context.
-    return contextFiles.filter(
-      (file) =>
-        dockerPatternMatches(compiled, file) ||
-        file.split('/').some((_, i, parts) => i > 0 && dockerPatternMatches(compiled, parts.slice(0, i).join('/')))
-    );
+    // every direct file of src/ is excluded). One matcher serves both
+    // questions: a single positive rule through the ported
+    // MatchesOrParentMatches selects a file when the pattern matches the
+    // file itself or one of its ancestor directories — the same moby
+    // semantics, not a second hand-rolled walk.
+    return contextFiles.filter((file) => dockerignoreMatches([{ negated: false, compiled }], file));
   }
-  if (contextFiles.includes(token)) return [token];
+  // One pass for the exact token: the file itself, or the whole tracked
+  // subtree of the directory it names.
   const prefix = `${token}/`;
-  return contextFiles.filter((file) => file.startsWith(prefix));
+  return contextFiles.filter((file) => file === token || file.startsWith(prefix));
 }
 
 // --- gitignore probes -----------------------------------------------------
@@ -792,22 +804,8 @@ function findParityGaps(root) {
         candidates.push({ repoPath: file, dockerPath: relativeTo(context, file), probes: [] });
       }
     }
-    return { job, candidates, context };
+    return { job, candidates };
   });
-
-  // The tracked files of each build context, as Docker paths (context
-  // -relative): what the COPY/ADD sources of that context's Dockerfiles are
-  // resolved against. Several jobs share one context; compute it once.
-  const contextFilesCache = new Map();
-  const contextFilesFor = (context) => {
-    if (!contextFilesCache.has(context)) {
-      contextFilesCache.set(
-        context,
-        trackedFiles.filter((file) => isAncestor(context, file)).map((file) => relativeTo(context, file))
-      );
-    }
-    return contextFilesCache.get(context);
-  };
 
   const allRepoPaths = perJob.flatMap((entry) => entry.candidates.map((c) => c.repoPath));
   const ignored = gitIgnoredPaths(
@@ -833,7 +831,7 @@ function findParityGaps(root) {
   let copySourcesSeen = 0;
   let copySourcesChecked = 0;
 
-  for (const { job, candidates, context } of perJob) {
+  for (const { job, candidates } of perJob) {
     // What CI checks out decides: an ignore file that exists only in this
     // working tree is not the one the build will read.
     const ignoreFile = effectiveDockerignore(job.context, job.dockerfile).find((file) => tracked.has(file));
@@ -875,7 +873,12 @@ function findParityGaps(root) {
     // track never runs in CI — the build fails on the missing `-f` input
     // before any ignore file is consulted — so it is not judged either.
     if (tracked.has(job.dockerfile)) {
-      const contextFiles = contextFilesFor(context);
+      // The tracked files of the context, as Docker paths: the SAME
+      // projection the forward check just materialized into the candidate
+      // list (every tracked context file was appended there), not a second
+      // scan of the tracked tree with its own cache — one enumeration per
+      // context, and the two checks cannot drift onto different file sets.
+      const contextFiles = candidates.filter((c) => tracked.has(c.repoPath)).map((c) => c.dockerPath);
       const sources = parseDockerfileCopySources(fs.readFileSync(path.join(root, job.dockerfile), 'utf8'));
       for (const source of sources) {
         copySourcesSeen += 1;
@@ -889,17 +892,20 @@ function findParityGaps(root) {
           // reads them literally; see compileDockerPattern). Such a source
           // is not judgeable here and the same quirk applies on the
           // builder side: skip it instead of crashing the whole gate.
-          if (!/unported Docker pattern syntax|illegal Docker pattern/.test(err.message)) throw err;
+          if (!isRefusedDockerPattern(err)) throw err;
           continue;
         }
         if (!selected.length) continue;
         copySourcesChecked += 1;
-        const survivors = selected.filter((file) => {
+        // Early exit: the first surviving file decides "not a gap" — the
+        // whole selection is only re-read in the gap branch below, where
+        // every file was evaluated anyway.
+        const notExcluded = (file) => {
           const key = `${ignoreFile}\0${file}`;
           if (!matchCache.has(key)) matchCache.set(key, dockerignoreMatches(rules, file));
           return !matchCache.get(key);
-        });
-        if (survivors.length) continue;
+        };
+        if (selected.some(notExcluded)) continue;
         gaps.push({
           job: job.name,
           imageName: job.imageName,

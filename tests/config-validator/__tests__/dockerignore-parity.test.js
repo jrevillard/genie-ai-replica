@@ -179,28 +179,36 @@ describe('COPY source resolution against the tracked tree (#3295)', () => {
   });
 });
 
-describe('the reverse parity check reports COPY inputs the .dockerignore empties (#3295)', () => {
-  const ci = [
-    'build:synthetic:',
-    '  variables:',
-    '    IMAGE_NAME: "synthetic"',
-    '    CONTEXT: "."',
-    '    DOCKERFILE: "Dockerfile"',
-    '  script:',
-    '    - "true"',
-    ''
-  ].join('\n');
-  const run = (files, untracked = {}) =>
-    withTree('dockerignore-parity-', files, (root) => {
-      execFileSync('git', ['init', '-q'], { cwd: root });
-      execFileSync('git', ['add', '-A'], { cwd: root });
-      for (const [name, content] of Object.entries(untracked)) {
-        fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-        fs.writeFileSync(path.join(root, name), content);
-      }
-      return findParityGaps(root);
-    });
+// Shared synthetic-repository scaffolding for the two findParityGaps
+// describes below: one CI fixture, one git-scratch `run`. `untracked` files
+// are written AFTER `git add -A`, so git reads them but the repository does
+// not track them; `infoExclude` is appended to the repository's
+// .git/info/exclude — an ignore source of the machine, not of the tree.
+const ci = [
+  'build:synthetic:',
+  '  variables:',
+  '    IMAGE_NAME: "synthetic"',
+  '    CONTEXT: "."',
+  '    DOCKERFILE: "Dockerfile"',
+  '  script:',
+  '    - "true"',
+  ''
+].join('\n');
+const run = (files, untracked = {}, infoExclude) =>
+  withTree('dockerignore-parity-', files, (root) => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    for (const [name, content] of Object.entries(untracked)) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), content);
+    }
+    if (infoExclude !== undefined) {
+      fs.appendFileSync(path.join(root, '.git/info/exclude'), infoExclude);
+    }
+    return findParityGaps(root);
+  });
 
+describe('the reverse parity check reports COPY inputs the .dockerignore empties (#3295)', () => {
   test('an exact COPY source fully excluded by the .dockerignore is a gap', () => {
     const report = run({
       '.gitignore': '',
@@ -369,19 +377,22 @@ describe('the reverse parity check reports COPY inputs the .dockerignore empties
     expect(report.copySourcesSeen).toBe(1);
   });
 
-  test('a malformed JSON-array COPY is tokenized by commas, not whitespace', () => {
-    // The whitespace fallback the parser used on a JSON.parse failure
-    // produced garbage tokens that resolve to nothing — the exclusion the
-    // source carries escaped the check. The comma split keeps file names.
+  test('a malformed JSON-array COPY is skipped, not judged', () => {
+    // The builder does not name the sources of a malformed JSON array — it
+    // word-splits or refuses the instruction, and the CI build fails loudly
+    // at COPY time either way. No tokens are manufactured for it (an early
+    // fix comma-split the text and judged sources the builder never saw).
     const report = run({
       '.gitignore': '',
       '.gitlab-ci.yml': ci,
-      Dockerfile: 'FROM node:22\nCOPY ["a.env", "b.env" "/dest/"]\n',
+      Dockerfile: 'FROM node:22\nCOPY ["a.env", "b.env" "/dest/"]\nCOPY b.env /app/\n',
       'a.env': 'x\n',
       'b.env': 'x\n',
       '.dockerignore': '**/a.env\n'
     });
-    expect(report.gaps.map((gap) => gap.copySource)).toEqual(['a.env']);
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesSeen).toBe(1);
+    expect(report.copySourcesChecked).toBe(1);
   });
 });
 
@@ -487,34 +498,6 @@ describe('CI build context parsing', () => {
 });
 
 describe('findParityGaps reports real gaps on a synthetic repository', () => {
-  const ci = [
-    'build:synthetic:',
-    '  variables:',
-    '    IMAGE_NAME: "synthetic"',
-    '    CONTEXT: "."',
-    '    DOCKERFILE: "Dockerfile"',
-    '  script:',
-    '    - "true"',
-    ''
-  ].join('\n');
-  // `untracked` files are written AFTER `git add -A`, so git reads them but
-  // the repository does not track them. `infoExclude` is appended to the
-  // repository's .git/info/exclude: an ignore source of the machine, not of
-  // the tree.
-  const run = (files, untracked = {}, infoExclude) =>
-    withTree('dockerignore-parity-', files, (root) => {
-      execFileSync('git', ['init', '-q'], { cwd: root });
-      execFileSync('git', ['add', '-A'], { cwd: root });
-      for (const [name, content] of Object.entries(untracked)) {
-        fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-        fs.writeFileSync(path.join(root, name), content);
-      }
-      if (infoExclude !== undefined) {
-        fs.appendFileSync(path.join(root, '.git/info/exclude'), infoExclude);
-      }
-      return findParityGaps(root);
-    });
-
   test('a build context with no .dockerignore is a gap', () => {
     const report = run({
       '.gitignore': 'secret.txt\n',

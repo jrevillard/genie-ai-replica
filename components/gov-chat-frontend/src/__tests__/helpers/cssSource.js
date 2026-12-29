@@ -973,6 +973,9 @@ function parseElements(template) {
     }
     i = j;
   }
+  // the text after the last tag belongs to the innermost open element
+  const tail = raw.slice(textEnd, src.length);
+  if (stack.length && /\S/.test(tail)) stack[0].text += tail;
   // the template ended with open elements: they close at the template end
   for (const el of stack) {
     el.end = src.length;

@@ -17,6 +17,7 @@ const {
   declares,
   elementsOf,
   elementsWithClass,
+  scanElements,
   attributesOf,
   tagNameOf
 } = require('./cssSource');
@@ -663,6 +664,16 @@ describe('scanElements — the element span follows Vue’s parser (#3259, #3262
     // Vue ignores the close of a void tag: `</link>` closes nothing, so the
     // component stays open until its own close comes.
     expect(elementsOf('<Link>a</link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</link>b</Link>']);
+  });
+
+  test('the text after the last tag is the open element’s own (#3242)', () => {
+    // the element is never closed and the template ends right after its
+    // text: the text is still the element's own, so the element renders
+    // content and the reader must not report it empty
+    const rows = scanElements('<DsPill>text', () => true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toBe('text');
+    expect(rows[0].children).toBe(0);
   });
 });
 

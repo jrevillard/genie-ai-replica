@@ -234,6 +234,10 @@ describe('rule / allRules', () => {
     // and an attribute selector still names the compound that carries it
     expect(selectorTargets('[data-state="open"]', '[data-state="open"]')).toBe(true);
     expect(selectorTargets('.row [data-state="open"]', '[data-state="open"]')).toBe(true);
+    // a rule for one value does not answer for another: the reader asks
+    // WHERE a match lands, so two values never collide
+    expect(selectorTargets('[data-x="a"]', '[data-x="b"]')).toBe(false);
+    expect(selectorTargets('[data-state="open"]', '[data-state="closed"]')).toBe(false);
   });
 
   test('selectorTargets never matches a pseudo-element rule, and always matches a subject that is only pseudo-classes', () => {
@@ -674,6 +678,24 @@ describe('scanElements — the element span follows Vue’s parser (#3259, #3262
     expect(rows).toHaveLength(1);
     expect(rows[0].text).toBe('text');
     expect(rows[0].children).toBe(0);
+  });
+
+  test('a `<` that opens no tag is text, and it is counted once (#3242)', () => {
+    // `a < b` is an expression, not a tag: the `<` is part of the text, and
+    // the text belongs to the element that is open
+    const rows = scanElements('<div>a < b</div>', () => true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toBe('a < b');
+    // the same at the end of the template, where no tag follows
+    expect(scanElements('<div>x < y', () => true)[0].text).toBe('x < y');
+  });
+
+  test('a close tag may carry whitespace after the `</` (#3262)', () => {
+    // HTML5 allows it and Vue's tokenizer accepts it: `</ div>` closes the
+    // div, so the sibling after it is the div's SIBLING and not its content
+    const template = '<div>x</ div><p>y</p>';
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div>x</ div>']);
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p>y</p>']);
   });
 });
 

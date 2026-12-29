@@ -487,64 +487,59 @@ function isClassName(name) {
   return !HTML_SPACE_RE.test(name);
 }
 
-/** The text with the content of every attribute value masked: a value is a
- *  value, not a selector (#3266). A target that carries a class name INSIDE
- *  an attribute value (`[data-label=".ds-pill"]`) names no element, so the
- *  mask keeps it from answering for a `.ds-pill` element.
+/** The ranges of `text` that hold an attribute VALUE's content: the text
+ *  between the quotes of an attribute selector, or after the `=` of an
+ *  unquoted one. A class name inside one of those ranges is a VALUE, not a
+ *  selector (#3266).
  *
- *  The mask keeps the LENGTH, so the reader's other answers do not move,
- *  and the target and the subject compound are masked the SAME way — a
- *  compound that merely carries an attribute selector is still named by
- *  that selector (`[data-state="open"]` still answers for
- *  `[data-state="open"]`). Only the text inside a value is masked. */
-function maskValues(text) {
-  if (!text.includes('[')) return text;
-  let out = '';
+ *  The ranges are read, not blanked: blanking the content would make two
+ *  values of the same length collide, so a rule for `[data-x="a"]` would
+ *  claim to style `[data-x="b"]`. The reader asks WHERE a match lands
+ *  instead — a match that starts inside a value names no element. */
+function valueRanges(text) {
+  if (!text.includes('[')) return [];
+  const ranges = [];
   let bracket = 0;
   let quote = null;
-  let inValue = false;
+  let start = -1;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quote) {
       if (c === quote) {
+        if (start !== -1) ranges.push([start, i]);
         quote = null;
-        inValue = false;
-        out += c;
-      } else out += CUT;
+        start = -1;
+      }
       continue;
     }
     if (c === '[') {
       bracket += 1;
-      inValue = false;
-      out += c;
       continue;
     }
     if (c === ']' && bracket > 0) {
       bracket -= 1;
-      inValue = false;
-      out += c;
+      if (start !== -1) {
+        ranges.push([start, i]);
+        start = -1;
+      }
       continue;
     }
     if (bracket > 0 && (c === '"' || c === "'")) {
       quote = c;
-      out += c;
+      start = i + 1;
       continue;
     }
     if (bracket > 0 && c === '=') {
-      inValue = true;
-      out += c;
+      start = i + 1;
       continue;
     }
-    if (bracket > 0 && inValue) {
-      if (WS.test(c)) inValue = false;
-      else {
-        out += CUT;
-        continue;
-      }
+    if (bracket > 0 && start !== -1 && WS.test(c)) {
+      ranges.push([start, i]);
+      start = -1;
     }
-    out += c;
   }
-  return out;
+  if (start !== -1) ranges.push([start, text.length]);
+  return ranges;
 }
 
 /**
@@ -594,17 +589,22 @@ function selectorTargets(selectorList, target) {
     throw new TypeError(`selectorTargets: target must be a simple selector or a RegExp, got ${JSON.stringify(target)}`);
   }
   const isRegExp = target instanceof RegExp;
-  const text = isRegExp ? null : maskValues(target.trim());
+  const text = isRegExp ? null : target.trim();
   if (!isRegExp && hasPseudoElement(text)) return false;
   const subject = isRegExp ? null : stripPseudoClasses(text) || text;
   const re = isRegExp
     ? new RegExp(target.source, target.flags)
     : new RegExp(SELECTOR_INTRODUCERS.includes(subject[0]) ? namePattern(subject) : `^${namePattern(subject)}`);
   return splitSelectors(selectorList).some((selector) => {
-    const compound = maskValues(subjectText(selector));
+    const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
     const name = stripPseudoClasses(compound);
-    return name === '' || re.test(name);
+    if (name === '') return true;
+    const match = re.exec(name);
+    if (!match) return false;
+    // A match that starts INSIDE an attribute value names no element: the
+    // text there is a value, not a selector (#3266).
+    return !valueRanges(name).some(([from, to]) => match.index >= from && match.index < to);
   });
 }
 
@@ -735,10 +735,12 @@ const VOID_ELEMENTS = new Set([
   'wbr'
 ]);
 
-/** The tag name of a candidate tag text, open or close: `link` for `<link>`
- *  and for `</link>`. It reads the SHARED tag-name grammar, so the void skip
- *  below cannot drift from the scanner's own parse (#3256). */
-const CANDIDATE_NAME = new RegExp(`^</?(${TAG_NAME_SRC})`);
+/** The tag name of a CLOSE tag: `link` for `</link>`. It reads the SHARED
+ *  tag-name grammar, so the void skip below cannot drift from the scanner's
+ *  own parse (#3256), and it allows the whitespace HTML5 allows between `</`
+ *  and the name — `</ div>` closes the div, the way Vue's tokenizer reads
+ *  it. */
+const CLOSE_TAG_NAME = new RegExp(`^</\\s*(${TAG_NAME_SRC})`);
 
 /** The index just past the `>` that ends the tag opening at `at`, read with
  *  HTML5's attribute state machine (#3269).
@@ -916,21 +918,23 @@ function parseElements(template) {
   while (i < src.length) {
     const lt = src.indexOf('<', i);
     if (lt === -1) break;
+    if (!startsTag(lt)) {
+      // a `<` that opens no tag is TEXT (an expression such as `a < b`),
+      // and it belongs to the region the next tag closes
+      i = lt + 1;
+      continue;
+    }
     // the text between the last tag and this one belongs to the innermost
     // open element
     const between = raw.slice(textEnd, lt);
     if (stack.length && /\S/.test(between)) stack[0].text += between;
-    if (!startsTag(lt)) {
-      i = lt + 1;
-      continue;
-    }
     const j = tagEnd(src, lt);
     const tagText = src.slice(lt, j);
     textEnd = j;
     const name = tagNameOf(tagText);
     if (name === null) {
       // a close tag: its name is read with the shared grammar
-      const close = CANDIDATE_NAME.exec(tagText);
+      const close = CLOSE_TAG_NAME.exec(tagText);
       const closeName = close ? close[1] : '';
       if (closeName && !VOID_ELEMENTS.has(closeName)) {
         const k = stack.findIndex((el) => el.name.toLowerCase() === closeName.toLowerCase());
@@ -989,9 +993,10 @@ function parseElements(template) {
  *  as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
  *  quoted attribute values (a `>` inside an expression does not end the
  *  tag), the closing-tag scan accepts the multiline `</Tag >` Prettier
- *  produces and counts nested same-name elements, a nested element is
- *  returned as well, and a `<` inside an interpolation (`{{ a<b }}`) is an
- *  operator, not a tag. */
+ *  produces, a nested element is returned as well, and a `<` inside an
+ *  interpolation (`{{ a<b }}`) is an operator, not a tag. Where an element's
+ *  markup ends is the stack-aware scan's answer, not a count of same-name
+ *  tags — see `parseElements`. */
 function scanElements(template, matches) {
   const { elements, raw, src } = parseElements(template);
   return elements
@@ -1036,10 +1041,10 @@ function elementsOf(template, tagName) {
  *  case-sensitive (`<DsPill VARIANT="x">` sets no `variant` prop), so the
  *  consumer decides which spelling it reads.
  *
- *  This reader's `=` rule is its own: the `=` must follow the attribute
- *  name. scanElements applies HTML5's rule instead — the name may be
- *  followed by whitespace before the `=` — because there the value's end
- *  decides where the TAG ends. */
+ *  This reader and the tag scanner now agree on the padded `=`: both read
+ *  `class = "a"` as the attribute `class` with the value `a`. What they do
+ *  with it differs, and that is the point: here the value is the value,
+ *  while there the value's end decides where the TAG ends. */
 function attributesOf(tag) {
   const attrs = [];
   const head = /^<[^\s/>]+/.exec(tag);
@@ -1099,7 +1104,13 @@ function attributesOf(tag) {
  *
  *  A literal `"` in the value is escaped first: it cannot end the attribute
  *  it is put in, and the parser decodes the escape back to the same
- *  character. */
+ *  character.
+ *
+ *  The decoding needs a DOM: this reader is a source-text reader, and the
+ *  browser's own decoding is the one it follows. Jest runs the frontend
+ *  under jsdom, so the DOM is there — a reader run outside a DOM sees a
+ *  `document is not defined` on a value that carries a reference, which is
+ *  loud rather than a silent divergence. */
 function decodeAttributeValue(value) {
   if (!value.includes('&')) return value;
   const holder = document.createElement('div');

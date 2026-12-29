@@ -258,13 +258,28 @@ describe('autocorrect stale_after (#1037)', () => {
     });
   }
 
-  test('plan: full ISO timestamp normalizes to the YYYY-MM-DD spec form', async () => {
+  test('plan W2.3: a conforming date-time-with-offset is kept verbatim; a Date artifact normalizes to date-only', async () => {
     await seed({ stale_after: '2026-09-30T10:00:00.000Z' });
     programQuery();
     const out = await conceptMeta.autocorrectRepo('repoA', true);
-    const change = out.changes[0].changes.find((c) => c.reason === 'STALE_AFTER_FORMAT');
-    expect(change).toBeDefined();
-    expect(change.after).toBe('2026-09-30');
+    // v0.3 spec form (ADR okf-046): the authorial value is conforming now —
+    // the panel must NOT squash it to date-only anymore
+    const change = out.changes[0].changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeUndefined();
+    // the Date-artifact normalize branch keeps its coverage (#1037 original)
+    await mockDb.collection('okf_concepts_meta').save({
+      _key: 'p2',
+      repo_id: 'repoA',
+      concept_id: 'p2',
+      frontmatter: { title: 'P2', type: 'topic', stale_after: new Date(Date.UTC(2026, 8, 30, 10, 0, 0)) },
+      body: '# P2\n',
+      conformance_issues: []
+    });
+    programQuery();
+    const out2 = await conceptMeta.autocorrectRepo('repoA', true);
+    const fmt = out2.changes.find((c) => c.concept_id === 'p2').changes.find((c) => c.reason === 'STALE_AFTER_FORMAT');
+    expect(fmt).toBeDefined();
+    expect(fmt.after).toBe('2026-09-30');
   });
 
   test('plan: a non-date string is cleared with a visible warning', async () => {
@@ -301,11 +316,27 @@ describe('autocorrect stale_after (#1037)', () => {
     expect(out.changes).toHaveLength(0);
   });
 
-  test('apply: the normalized value lands on the frontmatter', async () => {
+  test('apply W2.3: a conforming value keeps its frontmatter verbatim; the Date-artifact normalization lands', async () => {
     await seed({ stale_after: '2026-09-30T10:00:00.000Z' });
     programQuery();
     const out = await conceptMeta.autocorrectRepo('repoA', false);
-    expect(out.applied).toBe(1);
-    expect(mockDb._stores.okf_concepts_meta.p1.frontmatter.stale_after).toBe('2026-09-30');
+    // no stale_after change was planned for the conforming value — whatever
+    // else the panel applied (status hygiene etc.) never touched it
+    expect(out.changes[0].changes.find((c) => c.field === 'stale_after')).toBeUndefined();
+    expect(mockDb._stores.okf_concepts_meta.p1.frontmatter.stale_after).toBe('2026-09-30T10:00:00.000Z');
+    // the artifact branch still lands the normalized date-only form
+    await mockDb.collection('okf_concepts_meta').save({
+      _key: 'p2',
+      repo_id: 'repoA',
+      concept_id: 'p2',
+      frontmatter: { title: 'P2', type: 'topic', stale_after: new Date(Date.UTC(2026, 8, 30, 10, 0, 0)) },
+      body: '# P2\n',
+      conformance_issues: []
+    });
+    programQuery();
+    const out2 = await conceptMeta.autocorrectRepo('repoA', false);
+    const p2Apply = out2.changes.find((c) => c.concept_id === 'p2');
+    expect(p2Apply.changes.find((c) => c.field === 'stale_after')).toBeDefined();
+    expect(mockDb._stores.okf_concepts_meta.p2.frontmatter.stale_after).toBe('2026-09-30');
   });
 });

@@ -748,16 +748,23 @@ describe('the autocorrect planner', () => {
     expect(bad.warnings.find((w) => w.rule === 'INVALID_STATUS')).toBeTruthy();
   });
 
-  test('stale_after normalizes a parseable date to YYYY-MM-DD and clears an unparseable one', () => {
+  test('stale_after W2.3: a conforming date-time-with-offset is kept verbatim; a Date artifact normalizes; an unparseable one clears', () => {
     const svc = createConceptMetaService(makeDeps());
-    const good = svc.planAutocorrectForConcept({
+    const conforming = svc.planAutocorrectForConcept({
       frontmatter: { type: 'topic', stale_after: '2026-01-02T03:04:05Z' },
       body: '',
       path: 'x.md',
       concept_id: 'x'
     });
-    const c = good.changes.find((ch) => ch.field === 'stale_after');
-    expect(c.after).toBe('2026-01-02');
+    // v0.3 spec form — the authorial value is no longer "wrong", no change
+    expect(conforming.changes.find((ch) => ch.field === 'stale_after')).toBeUndefined();
+    const artifact = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)) },
+      body: '',
+      path: 'x.md',
+      concept_id: 'x'
+    });
+    expect(artifact.changes.find((ch) => ch.field === 'stale_after').after).toBe('2026-01-02');
     const badOne = svc.planAutocorrectForConcept({
       frontmatter: { type: 'topic', stale_after: 'not-a-date' },
       body: '',
@@ -824,5 +831,116 @@ describe('the adapters', () => {
     for (const op of STORE_OPS) expect(typeof store[op]).toBe('function');
     await store.findConceptDoc('r1', 'c1');
     expect(getDb).toHaveBeenCalled();
+  });
+});
+
+describe('W2.3 stale_after_instant persistence (ADR okf-046, #3276)', () => {
+  test('buildMetaDoc (via upsert create) carries stale_after_instant from the parse', async () => {
+    const store = seeded();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k1', _id: 'id1', _rev: 'r1' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'c1',
+      frontmatter: { title: 'T', type: 'topic' },
+      body: 'B',
+      path: 'c1.md',
+      stale_after: '2027-03-01',
+      stale_after_instant: 1796326400000
+    });
+    const doc = store.saveRow.mock.calls[0][0];
+    expect(doc.stale_after).toBe('2027-03-01');
+    expect(doc.stale_after_instant).toBe(1796326400000);
+  });
+
+  test('upsert without stale_after_instant persists null (additive field always present)', async () => {
+    const store = seeded();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k1', _id: 'id1', _rev: 'r1' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'c1',
+      frontmatter: { title: 'T', type: 'topic' },
+      body: 'B',
+      path: 'c1.md'
+    });
+    expect(store.saveRow.mock.calls[0][0].stale_after_instant).toBeNull();
+  });
+
+  test('patchConceptMeta carries stale_after_instant (legacy rows without it stay legacy until patched)', async () => {
+    const store = seeded({
+      findConceptDoc: async () => EXISTING,
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: { title: 'Old', type: 'topic', labels: ['Health'] },
+      body: 'old body',
+      stale_after: '2026-12-29T10:30:00+07:00',
+      stale_after_instant: 1795913400000
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.stale_after).toBe('2026-12-29T10:30:00+07:00');
+    expect(patch.stale_after_instant).toBe(1795913400000);
+  });
+
+  test('autocorrect: a date-time-with-offset stale_after is ALREADY conforming — no change proposed', () => {
+    const svc = createConceptMetaService(makeDeps());
+    const plan = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: '2026-12-29T10:30:00+07:00' },
+      body: '',
+      path: 'p/x.md',
+      concept_id: 'x'
+    });
+    expect(plan.changes.find((c) => c.field === 'stale_after')).toBeUndefined();
+  });
+
+  test('autocorrect: date-only stale_after stays untouched (v0.2 regression)', () => {
+    const svc = createConceptMetaService(makeDeps());
+    const plan = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: '2027-03-01' },
+      body: '',
+      path: 'p/x.md',
+      concept_id: 'x'
+    });
+    expect(plan.changes.find((c) => c.field === 'stale_after')).toBeUndefined();
+  });
+
+  test('autocorrect: an offset-less date-time normalizes to date-only with a change note', () => {
+    const svc = createConceptMetaService(makeDeps());
+    const plan = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: '2026-12-29T10:30:00' },
+      body: '',
+      path: 'p/x.md',
+      concept_id: 'x'
+    });
+    const change = plan.changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeDefined();
+    expect(change.after).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(change.after).toBe('2026-12-29');
+  });
+
+  test('autocorrect: a Date-instance stale_after still normalizes to date-only (js-yaml artifact, kept)', () => {
+    const svc = createConceptMetaService(makeDeps());
+    const plan = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: new Date(Date.UTC(2026, 11, 29, 15, 0, 0)) },
+      body: '',
+      path: 'p/x.md',
+      concept_id: 'x'
+    });
+    const change = plan.changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeDefined();
+    expect(change.after).toBe('2026-12-29');
+  });
+
+  test('autocorrect: garbage stale_after is still cleared (unchanged)', () => {
+    const svc = createConceptMetaService(makeDeps());
+    const plan = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: 'eventually' },
+      body: '',
+      path: 'p/x.md',
+      concept_id: 'x'
+    });
+    const change = plan.changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeDefined();
+    expect(change.after).toBeNull();
   });
 });

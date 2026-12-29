@@ -81,27 +81,50 @@ const REGEX_SPECIAL = new Set(['.', '+', '(', ')', '|', '{', '}', '$']);
 // the builder compiles and to this port (#3297). The pairs both engines
 // read alike are an allowlist, so the family stays closed: the control
 // escapes (`\f \n \r \t \v`), the ASCII classes (`\d \D \w \W`), the
-// word-boundary pair (`\b \B`), hex (`\x##`) and octal carry the same
-// meaning on both sides — octal meaning `\0` alone and a two-digit run
-// (`\041`, `\12`): a lone `\1`–`\7` is a backreference attempt and Go's
-// regexp refuses the whole file on it, where this port compiles it as a
-// legacy octal escape. So does escaping a non-word character (punctuation,
-// space, an escaped backslash). Everything else is refused: the RE2-only
-// escapes JavaScript does not understand (`\p{…}`, `\P{…}`, `\A`, `\z`,
-// `\Q…\E` literal quoting, `\C` one-byte match, and `\a`, which is a bell
-// there and a literal `a` here), the escapes whose meaning diverges on
-// non-ASCII input (`\s`/`\S`: JavaScript matches Unicode spaces — NBSP,
-// U+3000 — where RE2's ASCII class does not; RE2 compiles the pair, so the
-// divergence is a silently different matcher, not a refused file), the
-// escapes only JavaScript assigns a meaning (`\c` control char, `\u`
-// unicode, `\8`/`\9` backreferences — RE2 refuses backreferences) and the
-// remaining identity escapes Go's regexp refuses outright (`\e`, `\g`, … —
-// a pattern Docker would reject the whole file on, where this port would
-// silently judge a file the builder will never read). The `\x{…}` brace
-// form is RE2-only hex and refused as well. No tracked .dockerignore of
-// this repository uses any refused shape; a new one fails the gate naming
-// the pattern instead of matching something else silently.
+// word-boundary pair (`\b \B`) and hex (`\x##`) carry the same meaning on
+// both sides, and so does escaping a non-word character (punctuation,
+// space, an escaped backslash). Octal carries the same character only in
+// the forms both engines read identically: `\0` alone and every run whose
+// value stays ≤ `\377` (`\12`, `\041`, `\377`). Everything else is
+// refused: the RE2-only escapes JavaScript does not understand (`\p{…}`,
+// `\P{…}`, `\A`, `\z`, `\Q…\E` literal quoting, `\C` one-byte match, and
+// `\a`, which is a bell there and a literal `a` here), the escapes whose
+// meaning diverges on non-ASCII input (`\s`/`\S`: JavaScript matches
+// Unicode spaces — NBSP, U+3000 — where RE2's ASCII class does not; RE2
+// compiles the pair, so the divergence is a silently different matcher,
+// not a refused file), the escapes only JavaScript assigns a meaning
+// (`\c` control char, `\u` unicode, `\8`/`\9` backreferences — RE2
+// refuses backreferences) and the remaining identity escapes Go's regexp
+// refuses outright (`\e`, `\g`, … — a pattern Docker would reject the
+// whole file on, where this port would silently judge a file the builder
+// will never read). The `\x{…}` brace form is RE2-only hex and refused as
+// well.
+//
+// INSIDE a bracket expression the other unported letters stay accepted
+// (every character is literal for this port there — the `[a\p]` contract
+// from #3250) — but the two divergences above are refused inside a class
+// too, because Go parses an escape pair the same way there: `\s`/`\S`
+// keep their Unicode/ASCII mismatch, and the octal forms the engines read
+// differently (a lone `\1`–`\7` is a backreference attempt Go refuses the
+// whole file on, and a three-digit `\4##`–`\7##` is U+0100–U+01FF in Go
+// where this port reads a two-digit escape plus a literal digit) would
+// make the class a different matcher.
+//
+// No tracked .dockerignore of this repository uses any refused shape; a
+// new one fails the gate naming the pattern instead of matching something
+// else silently.
 const SHARED_ESCAPE_LETTERS = /[fnrtvdDwWbBx]/;
+
+// The octal escape forms the Go regexp and this port read differently.
+// `after` is the pattern text following the escape pair.
+function octalDiverges(next, after) {
+  // A lone `\1`–`\7`: a backreference attempt Go refuses the whole file on.
+  if (/[1-7]/.test(next) && !/[0-7]/.test(after[0] ?? '')) return true;
+  // `\400`–`\777`: U+0100–U+01FF in Go, a two-digit escape plus a literal
+  // digit in this port (JS legacy octal caps at `\377`).
+  return /[4-7]/.test(next) && /[0-7]/.test(after[0] ?? '') && /[0-7]/.test(after[1] ?? '');
+}
+
 function hasUnportedSyntax(pattern) {
   let inClass = false;
   for (let i = 0; i < pattern.length; i += 1) {
@@ -114,9 +137,9 @@ function hasUnportedSyntax(pattern) {
         const literal = !/[A-Za-z0-9]/.test(next); // punctuation, space, an escaped backslash
         if (!shared && !literal) return true;
         if (next === 'x' && pattern[i + 2] === '{') return true; // \x{…}: RE2-only brace hex
-        // A lone `\1`–`\7` is a backreference attempt: Go refuses the file,
-        // this port compiles a legacy octal escape — judged silently dead.
-        if (/[1-7]/.test(next) && !/[0-7]/.test(pattern[i + 2] ?? '')) return true;
+        if (octalDiverges(next, pattern.slice(i + 2))) return true;
+      } else if (next === 's' || next === 'S' || octalDiverges(next, pattern.slice(i + 2))) {
+        return true;
       }
       i += 1;
       continue;

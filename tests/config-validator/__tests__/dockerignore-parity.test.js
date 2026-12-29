@@ -141,15 +141,17 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     // RE2 literal quoting, `\C` a RE2 one-byte match, `\a` a bell there and
     // a literal `a` here, `\s` and `\S` match Unicode spaces here and only
     // ASCII spaces there (RE2 compiles the pair, so the divergence is a
-    // silently different matcher), `\c` and `\u` exist only in JavaScript,
-    // `\8` is a backreference RE2 refuses, a lone `\7` is a backreference
-    // attempt Go's regexp refuses the whole file on (while this port
-    // compiles it as a legacy octal escape), `\x{…}` the RE2-only brace
-    // hex, and `\g` stands for the identity escapes Go's regexp refuses
-    // outright (a pattern Docker would reject the whole file on). The
-    // shared pairs — control escapes, ASCII classes, `\b` word boundary,
-    // `\x##` hex, `\0` alone, two-digit octal, punctuation, space and an
-    // escaped backslash — stay accepted.
+    // silently different matcher — inside a class too), `\c` and `\u` exist
+    // only in JavaScript, `\8` is a backreference RE2 refuses, a lone `\7`
+    // is a backreference attempt Go's regexp refuses the whole file on
+    // (while this port compiles it as a legacy octal escape), a three-digit
+    // `\4##`–`\7##` octal is U+0100–U+01FF in Go and a two-digit escape
+    // plus a literal digit here (JS legacy octal caps at `\377`), `\x{…}`
+    // the RE2-only brace hex, and `\g` stands for the identity escapes Go's
+    // regexp refuses outright (a pattern Docker would reject the whole file
+    // on). The shared pairs — control escapes, ASCII classes, `\b` word
+    // boundary, `\x##` hex, `\0` alone, octal runs ≤ `\377`, punctuation,
+    // space and an escaped backslash — stay accepted.
     for (const pattern of [
       'prefix\\Qa*b\\E',
       'byte\\C',
@@ -157,6 +159,11 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
       'space\\s',
       'negated\\S',
       'octal\\7',
+      'wide\\400',
+      'wide\\777',
+      '[class\\s].txt',
+      '[class\\S].txt',
+      '[classOct\\600].txt',
       'ctrl\\cf',
       'uni\\u0041',
       'ref\\8',
@@ -165,8 +172,10 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     ]) {
       expect(() => parseDockerignore(`${pattern}\n`)).toThrow('unported Docker pattern syntax');
     }
-    const shared = parseDockerignore('my\\ name\\ d\\d\\w\\b\\x41\\041\\12\\0\\-a\\\\b.txt\n');
-    expect(shared[0].pattern).toBe('my\\ name\\ d\\d\\w\\b\\x41\\041\\12\\0\\-a\\\\b.txt');
+    const shared = parseDockerignore('my\\ name\\ d\\d\\w\\b\\x41\\041\\12\\0\\377\\-a\\\\b.txt\n');
+    expect(shared[0].pattern).toBe('my\\ name\\ d\\d\\w\\b\\x41\\041\\12\\0\\377\\-a\\\\b.txt');
+    // The octal runs the engines agree on work inside a class as well.
+    expect(parseDockerignore('[a\\40].txt\n')[0].pattern).toBe('[a\\40].txt');
     // A shared pair carries its RE2 meaning through the port: `\d` in the
     // name rule `data\d.txt` is the digit class, not a literal `d`.
     const digits = rules('data\\d.txt\n');

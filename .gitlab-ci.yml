@@ -8176,6 +8176,53 @@ verify:values-schema-bools-check:
         paths: *values_schema_bools_check_changes
 
 
+# The docs:validate collection gate's own paths: the gate AND the test
+# file that drives its branches (#3283 moved the ~456-line heredoc into
+# scripts/ci/ per the gate convention — an MR that loosens the gate must
+# run its twin offline, not mutation-test against a live galaxy).
+.ansible_collection_gate_changes: &ansible_collection_gate_changes
+  [
+    "scripts/ci/ansible-collection-gate.py",
+    "scripts/ci/test_ansible_collection_gate.py",
+    ".gitlab-ci.yml"
+  ]
+
+verify:ansible-collection-gate:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  cache:
+    # The pinned controller (~30 MB of wheels) re-downloads from PyPI on
+    # every run otherwise; the cache is the repo's own pattern
+    # (lint-docs-validate-pip, test:dependencies-scripts, ...).
+    - key: verify-ansible-collection-gate-pip
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - "verify-ansible-collection-gate-pip-$CI_DEFAULT_BRANCH"
+  before_script:
+    # The gate imports the pinned controller (COLLECTIONS_PATHS,
+    # __version__) and parses the manifests' YAML; its floor helper reads
+    # packaging's SpecifierSet. The pin matches docs:validate's
+    # before_script — the pair must not drift with PyPI's cadence.
+    - pip install --cache-dir .cache/pip "pytest==${PYTEST_VERSION}" "ansible-core==2.19.15" "pyyaml==6.0.2" packaging
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_ansible_collection_gate.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *ansible_collection_gate_changes
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        paths: *ansible_collection_gate_changes
+
+
 # The SLIM locks (issue #2000) are verified for all three modules in ONE job:
 # each slim lock must resolve without re-resolution (uv pip sync --dry-run),
 # and each slim requirements.in must be covered by its slim lock — the same

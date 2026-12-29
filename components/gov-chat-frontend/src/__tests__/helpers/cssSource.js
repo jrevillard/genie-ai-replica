@@ -163,8 +163,11 @@ function styleBlock(source) {
  *  QUOTED url token is a string in url position — its content is URL text
  *  the browser never substitutes, so it drops with every other string; the
  *  UNQUOTED url form is copied verbatim (its quotes are part of the URL, not
- *  CSS structure). An unbalanced quote drops the rest of the text, the way
- *  `stripComments` drops an unclosed comment. */
+ *  CSS structure) — `urlEnd` honours a quote inside it, so text AFTER a
+ *  quote-carrying unquoted token (invalid CSS) is copied rather than parsed
+ *  and a lookalike there can count; the tree carries none. An unbalanced
+ *  quote drops the rest of the text, the way `stripComments` drops an
+ *  unclosed comment. */
 function withoutStrings(css) {
   let out = '';
   let quote = null;
@@ -803,12 +806,16 @@ function declarations(body, prop) {
 const SPACING_PROPERTY = /^(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-gap|(?:padding|margin)(?:-[a-z-]+)?)$/;
 
 /**
- * Every spacing declaration of the style text — at any rule depth — as
- * `{ prop, value }`, in source order, `prop` lowercased and `value` trimmed
- * with a trailing `!important` removed. Read through the shared parser
- * (`allRules` + `splitDeclarations`), so a spacing-lookalike inside a quoted
- * string (`content: "gap: 6px"`) is not a declaration and a logical longhand
- * is (#3279).
+ * Every spacing declaration inside a RULE of the style text — at any rule
+ * depth — as `{ prop, value }`, in source order, `prop` lowercased and
+ * `value` trimmed with a trailing `!important` removed. Read through the
+ * shared parser (`allRules` + `splitDeclarations`), so a spacing-lookalike
+ * inside a quoted string (`content: "gap: 6px"`) is not a declaration and a
+ * logical longhand is (#3279). At-rule frames are containers (allRules drops
+ * them), so a declaration written directly in an at-rule body
+ * (`@page { margin: 20mm }`) is NOT scanned — the guard's former local regex
+ * matched it, and the tree carries none; widen the reader before relying on
+ * that shape.
  */
 function spacingDeclarations(style) {
   const out = [];

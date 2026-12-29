@@ -163,15 +163,23 @@ function conformanceCounts() {
 /** Token names defined ANYWHERE in the component tree (scoped overrides): a
  *  DS component consumes tokens its consumers declare, so a definition in a
  *  different file is by design. One walk, shared by the resolution checks.
- *  Comment-blind like the references (#3278): a `--x:` inside an HTML
- *  comment, a script string or a JS object literal must not resolve a live
- *  var(--x). The markup without scripts and comments is scanned as written,
- *  so a template `:style` binding definition is kept. */
+ *  Blind to text the browser never parses, like the references (#3278): a
+ *  `--x:` inside an HTML comment, a script string, a CSS comment or a quoted
+ *  string must not resolve a live var(--x) — a commented-out definition
+ *  would otherwise mask the phantom it was retired for. The style blocks are
+ *  stripped of comments AND strings before the scan; the template markup is
+ *  scanned as written, so a `:style` binding definition is kept (a lookalike
+ *  in a template attribute's display text is the same documented conservative
+ *  miss the reference reader carries). */
 const SCOPED_DEFINITIONS = (() => {
   const names = new Set();
   for (const file of COMPONENT_FILES) {
     const markup = withoutScriptsAndComments(sourceOf(file));
-    for (const m of markup.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
+    for (const block of styleBlocks(markup, { stripped: true })) {
+      const css = withoutStrings(stripComments(block));
+      for (const m of css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
+    }
+    for (const m of templateOf(markup).matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
   }
   return names;
 })();
@@ -189,12 +197,14 @@ const SCOPED_DEFINITIONS = (() => {
 function varReferences(src) {
   const markup = withoutScriptsAndComments(src);
   const refs = [];
+  // CSS function names are case-insensitive: VAR( resolves like var( —
+  // the same rule withoutVar applies below.
   for (const block of styleBlocks(markup, { stripped: true })) {
     const css = withoutStrings(stripComments(block));
-    for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) refs.push(m[1]);
+    for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/gi)) refs.push(m[1]);
   }
   const template = templateOf(markup);
-  for (const m of template.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) refs.push(m[1]);
+  for (const m of template.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/gi)) refs.push(m[1]);
   return refs;
 }
 
@@ -340,7 +350,7 @@ describe('design tokens', () => {
       const markup = withoutScriptsAndComments(sourceOf(file));
       for (const block of styleBlocks(markup, { stripped: true })) {
         const css = withoutStrings(stripComments(block));
-        for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
+        for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/gi)) {
           if (unresolved(m[1])) offenders.push(`${path.relative(SRC, file)} -> ${m[0]}`);
         }
       }

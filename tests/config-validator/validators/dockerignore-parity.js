@@ -10,7 +10,16 @@
 // depth, while Docker's moby/patternmatcher matches a slashless pattern
 // against the whole path, so a nested file needs the `**/` prefix.
 //
-// The parity is measured on concrete probe paths derived from every tracked
+// The reverse direction (#3295) is judged on the COPY/ADD sources themselves:
+// a source token that resolves to NOTHING — every context file it selects is
+// excluded by the effective .dockerignore — breaks the build at COPY time (an
+// exact file excluded) or silently copies an empty tree (a glob or a
+// directory whose matches are all excluded). The check judges files, not
+// patterns: a token is expanded against the tracked tree and the surviving
+// set decides, so an over-broad rule like `**/.*` next to a source that
+// selects more than hidden files does not false-alarm.
+//
+// The forward direction is measured on concrete probe paths derived from every tracked
 // .gitignore rule over the WHOLE build context (what Docker receives, not only
 // the files a Dockerfile happens to COPY):
 //   - git decides whether a probe is ignored (its own `check-ignore
@@ -410,6 +419,30 @@ function effectiveDockerignore(context, dockerfile) {
   return candidates;
 }
 
+// The context-relative files a COPY/ADD source token selects, among the files
+// CI checks out (the tracked tree — what the build context receives). An
+// exact token is one tracked file or the whole tracked subtree of one
+// directory; a token with a wildcard (`*`, `?`, a bracket class, `**`) is
+// expanded with the same moby pattern compiler the builder uses for COPY
+// sources (`instructions` resolves them through moby/patternmatcher). A token
+// selecting nothing here is NOT a finding: the build then fails loudly at
+// COPY time in CI whatever the ignore file says.
+function resolveCopySourceSelection(source, contextFiles) {
+  if (source === '.') return contextFiles.slice();
+  if (/[*?[]/.test(source)) {
+    let compiled;
+    try {
+      compiled = compileDockerPattern(source);
+    } catch (err) {
+      throw new Error(`COPY source ${JSON.stringify(source)}: ${err.message}`, { cause: err });
+    }
+    return contextFiles.filter((file) => dockerPatternMatches(compiled, file));
+  }
+  if (contextFiles.includes(source)) return [source];
+  const prefix = `${source}/`;
+  return contextFiles.filter((file) => file.startsWith(prefix));
+}
+
 // --- gitignore probes -----------------------------------------------------
 
 function classContains(body, ch) {
@@ -735,8 +768,22 @@ function findParityGaps(root) {
         candidates.push({ repoPath: file, dockerPath: relativeTo(context, file), probes: [] });
       }
     }
-    return { job, candidates };
+    return { job, candidates, context };
   });
+
+  // The tracked files of each build context, as Docker paths (context
+  // -relative): what the COPY/ADD sources of that context's Dockerfiles are
+  // resolved against. Several jobs share one context; compute it once.
+  const contextFilesCache = new Map();
+  const contextFilesFor = (context) => {
+    if (!contextFilesCache.has(context)) {
+      contextFilesCache.set(
+        context,
+        trackedFiles.filter((file) => isAncestor(context, file)).map((file) => relativeTo(context, file))
+      );
+    }
+    return contextFilesCache.get(context);
+  };
 
   const allRepoPaths = perJob.flatMap((entry) => entry.candidates.map((c) => c.repoPath));
   const ignored = gitIgnoredPaths(
@@ -759,8 +806,9 @@ function findParityGaps(root) {
   // the same (ignore file, Docker path) pair would be matched once per job.
   const matchCache = new Map();
   let candidatesChecked = 0;
+  let copySourcesChecked = 0;
 
-  for (const { job, candidates } of perJob) {
+  for (const { job, candidates, context } of perJob) {
     // What CI checks out decides: an ignore file that exists only in this
     // working tree is not the one the build will read.
     const ignoreFile = effectiveDockerignore(job.context, job.dockerfile).find((file) => tracked.has(file));
@@ -788,6 +836,50 @@ function findParityGaps(root) {
     }
     const rules = dockerignoreCache.get(ignoreFile);
 
+    // The reverse check (#3295): a COPY/ADD source that resolves to NOTHING —
+    // every tracked context file it selects is excluded by the .dockerignore
+    // — breaks the build at COPY time (an exact file excluded) or silently
+    // copies an empty tree (a glob or directory whose matches are all
+    // excluded). Judged on files, not patterns: the token is expanded against
+    // the tracked tree and the surviving set decides, so an over-broad rule
+    // like `**/.*` does not false-alarm a source that selects more than
+    // hidden files. A token the Dockerfile fills from an ARG (`${VAR}`) is
+    // not statically resolvable and is skipped, and so is a source that
+    // selects nothing tracked (the build fails loudly at COPY time in CI,
+    // whatever the ignore file says). A Dockerfile the repository does not
+    // track never runs in CI — the build fails on the missing `-f` input
+    // before any ignore file is consulted — so it is not judged either.
+    if (tracked.has(job.dockerfile)) {
+      const contextFiles = contextFilesFor(context);
+      const sources = parseDockerfileCopySources(fs.readFileSync(path.join(root, job.dockerfile), 'utf8'));
+      for (const source of sources) {
+        if (source.includes('${')) continue;
+        const selected = resolveCopySourceSelection(source, contextFiles);
+        if (!selected.length) continue;
+        copySourcesChecked += 1;
+        const survivors = selected.filter((file) => {
+          const key = `${ignoreFile}\0${file}`;
+          if (!matchCache.has(key)) matchCache.set(key, dockerignoreMatches(rules, file));
+          return !matchCache.get(key);
+        });
+        if (survivors.length) continue;
+        gaps.push({
+          job: job.name,
+          imageName: job.imageName,
+          dockerfile: job.dockerfile,
+          context: job.context,
+          dockerignore: ignoreFile,
+          gitignore: null,
+          gitPattern: null,
+          path: null,
+          dockerPath: null,
+          copySource: source,
+          selected: selected.length,
+          reason: `the COPY/ADD source ${JSON.stringify(source)} resolves to nothing: every file it selects is excluded by ${ignoreFile}`
+        });
+      }
+    }
+
     for (const candidate of candidates) {
       const matched = ignored.get(candidate.repoPath);
       if (!matched) continue;
@@ -813,7 +905,7 @@ function findParityGaps(root) {
     }
   }
 
-  return { jobs, gaps, candidatesChecked, probes, uncoveredProbes };
+  return { jobs, gaps, candidatesChecked, probes, uncoveredProbes, copySourcesChecked };
 }
 
 module.exports = {
@@ -821,6 +913,7 @@ module.exports = {
   parseDockerignore,
   parseGitlabCiBuildContexts,
   parseDockerfileCopySources,
+  resolveCopySourceSelection,
   runtimeStageLines,
   findParityGaps
 };

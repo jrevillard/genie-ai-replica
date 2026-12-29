@@ -126,27 +126,19 @@ and `reranker/` modules each ship a `requirements.in` and a locked
 `requirements-cpu.txt`. Update by running `make lock-retriever` or
 `make lock-reranker` from the **repo root** — the Makefile lives at the
 project root and does the `cd` into the module itself. The underlying
-`uv pip compile` invocation is:
+`uv pip compile` invocation is (run it through the `make lock-*` targets —
+they carry the index flags the committed locks were built with):
 
 ```bash
-# the retriever
 uv pip compile requirements.in \
   --generate-hashes \
-  --python-version 3.11.5 \
+  --python-version <FLOOR> \
   --python-platform x86_64-manylinux_2_31 \
   --output-file requirements-cpu.txt
 ```
 
-```bash
-# the reranker
-uv pip compile requirements.in \
-  --generate-hashes \
-  --python-version 3.11 \
-  --python-platform x86_64-manylinux_2_31 \
-  --output-file requirements-cpu.txt
-```
-
-The two floors differ: the retriever's lock carries a `soupsieve` CVE pin, and
+The floor differs per module: the **retriever** passes `3.11.5`, the
+**reranker** `3.11`. The retriever's lock carries a `soupsieve` CVE pin, and
 `soupsieve >= 3.0.2` requires Python `>= 3.11.5` — the runtime image is
 `python:3.11-slim` (the current 3.11.x), so the floor is honest. The
 dataprep's lock follows the same rule.

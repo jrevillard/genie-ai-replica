@@ -100,7 +100,7 @@ formatting nit (Prettier / Ruff).
 |---|---|---|
 | `glab mr create` asks for an SSH password | glab not authenticated | `glab auth login --hostname gitlab.com` |
 | CI fails on `lint` | Prettier / Ruff found a style nit | `npm run format && npm run format:py` then re-push |
-| CI fails on `verify:overlay-locks:retriever` or `verify:overlay-locks:reranker` | `genie-ai-overlay/{retriever,reranker}/requirements-cpu.txt` out of date | Run `make lock-retriever` or `make lock-reranker`, commit the updated `requirements-cpu.txt`, and re-push — but read the hand-pinning note first: these locks are pinned by hand between waves, so a regeneration is a reviewable change, not a routine step. See [Contribute → Dev workflow](/docs/contribute/dev-workflow/#dependencies) |
+| CI fails on `verify:overlay-locks:retriever` or `verify:overlay-locks:reranker` | `genie-ai-overlay/{retriever,reranker}/requirements-cpu.txt` out of date | Run `make lock-retriever` or `make lock-reranker`, commit the updated `requirements-cpu.txt`, and re-push — these locks are hand-pinned between waves, so read [Contribute → Dev workflow](/docs/contribute/dev-workflow/#dependencies) first. |
 | MR shows `Draft` | Template didn't auto-fill | Add the **What & why** + **How to test** sections manually |
 | Branch protection blocked your push to `main` | Expected — never push to protected branches | Open a MR instead |
 

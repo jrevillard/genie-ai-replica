@@ -883,6 +883,53 @@ describe('W2.3 stale_after_instant persistence (ADR okf-046, #3276)', () => {
   });
 });
 
+describe('W2.1 verified persistence — the F1 fix (ADR okf-046 #3288)', () => {
+  // the stored row's tier input is STALE relative to the incoming parse
+  const EXISTING_V = {
+    ...EXISTING,
+    frontmatter: { title: 'Old', type: 'topic', verified: [{ by: 'human:carol', at: '2026-01-01' }] },
+    verified: [{ by: 'human:carol', at: '2026-01-01' }],
+    trust_tier: 'human-reviewed'
+  };
+
+  const patchStore = () =>
+    seeded({
+      findConceptDoc: async () => EXISTING_V,
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+
+  test('patchConceptMeta carries the NEW verified beside the recomputed trust_tier', async () => {
+    const store = patchStore();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: {
+        title: 'New',
+        type: 'topic',
+        labels: ['Health'],
+        verified: [{ by: 'machine:bot', at: '2026-06-01' }]
+      },
+      body: 'old body',
+      // parseConcept carries the normalized families at the TOP level
+      verified: [{ by: 'machine:bot', at: '2026-06-01' }],
+      trust_tier: 'machine-confirmed'
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.verified).toEqual([{ by: 'machine:bot', at: '2026-06-01' }]);
+    expect(patch.trust_tier).toBe('machine-confirmed');
+  });
+
+  test('frontmatter that DROPS verified clears the column (it mirrors the wholesale frontmatter replace)', async () => {
+    const store = patchStore();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: { title: 'New', type: 'topic', labels: ['Health'] },
+      body: 'old body',
+      trust_tier: 'unverified'
+    });
+    expect(store.updateRow.mock.calls[0][1].verified).toBeNull();
+  });
+});
+
 // planFor — the only varying input in the W2.3 autocorrect block is
 // stale_after itself; the boilerplate is stated once (module scope: two
 // describes share it).

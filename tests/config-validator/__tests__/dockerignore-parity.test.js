@@ -775,6 +775,10 @@ describe('the repository build contexts match the ignore rules', () => {
     // count judges vacuity because the evaluated count excludes the sources
     // legitimately skipped — ARG-substituted, unportable, empty-selection).
     expect(report.copySourcesSeen).toBeGreaterThan(100);
+    // The repo-scale guard on the evaluated count stays: a regression that
+    // made every selection collapse to empty (checked = 0) must not pass
+    // under the seen pin alone (measured 169 evaluated on the repo today).
+    expect(report.copySourcesChecked).toBeGreaterThan(100);
   });
 
   test('the parity check is not vacuous', () => {

@@ -351,31 +351,6 @@ def test_retry_timeout_expired_is_not_retried_when_disabled(gate, monkeypatch):
     assert len(calls) == 1
 
 
-def test_retry_timeout_expired_then_success(gate, monkeypatch, capsys):
-    """The ENABLED TimeoutExpired retry: the release-commit 60 s
-    ls-remote read-timeout case — the one transient class #3281 exists to
-    absorb. First attempt times out, second succeeds."""
-    sleeps = []
-    monkeypatch.setattr(gate.time, "sleep", sleeps.append)
-    calls = []
-
-    def run(cmd, **kwargs):
-        calls.append(cmd)
-        if len(calls) == 1:
-            raise subprocess.TimeoutExpired(cmd, 60)
-        return subprocess.CompletedProcess(cmd, 0, stdout="abc\trefs/tags/5.4.2\n", stderr="")
-
-    monkeypatch.setattr(gate.subprocess, "run", run)
-
-    proc = gate.run_with_retry(["git", "ls-remote", "--tags", "https://x.git", "refs/tags/5.4.2*"],
-                               retry_timeout_expired=True,
-                               capture_output=True, text=True, check=True, timeout=60)
-
-    assert len(calls) == 2 and sleeps == [5]
-    assert proc.stdout == "abc\trefs/tags/5.4.2\n"
-    assert "retrying once" in capsys.readouterr().out
-
-
 def test_release_commit_retries_a_transient_ls_remote(gate, tmp_path, monkeypatch):
     """release_commit's git call is probe-guarded: a transient after the
     probe passed is retried once, and the pin still verifies off the

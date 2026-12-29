@@ -27,8 +27,8 @@
 #   ansible-playbook -i inventory/gpu.ini deploy-gpu.yml --tags deploy --vault-id gpu@prompt
 #
 # Tags:
-#   install  - Docker; NVIDIA Container Toolkit (itu_rtx_gpu_api) or
-#              ROCm device verification (rocm_gpu_nodes)
+#   install  - Docker; NVIDIA Container Toolkit + driver version locking
+#              (itu_rtx_gpu_api) or ROCm device verification (rocm_gpu_nodes)
 #   prepare  - Directories, template rendering (nginx config, API keys,
 #              compose, sizing env)
 #   deploy   - Compose up, smoke tests
@@ -208,6 +208,15 @@
   tags: [install]
   become: true
   tasks:
+    - name: Assert the node runs Ubuntu 22.04 (the CUDA pool is release-pinned)
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution_release == 'jammy'
+        fail_msg: >-
+          The cuda-keyring deb and the pinning packages below come from the
+          ubuntu2204 CUDA pool — a hard prerequisite of this play. A node on
+          another release needs ITS OWN pool URL, not this one.
+
     - name: Assert the driver branch is defined
       ansible.builtin.assert:
         that:
@@ -246,12 +255,16 @@
         update_cache: true
         state: present
 
-    # Prove the lock took effect: a pre-existing higher-priority pin on
-    # nvidia-* (a hand-made preferences.d stanza) would silently defeat this
-    # one while the play stays green. The candidate must name the branch.
-    - name: Verify the driver candidate matches the locked branch
+    # Prove the lock took effect — on a BRANCH-AGNOSTIC package. A branch-
+    # suffixed name (nvidia-driver-<branch>-open) only ever carries <branch>
+    # versions, so its candidate matches by construction and proves nothing.
+    # The bare metas (nvidia-modprobe, nvidia-settings) carry EVERY branch,
+    # so a pre-existing higher-priority pin steering them elsewhere (a
+    # hand-made preferences.d stanza, the exact silent-defeat case) shows up
+    # here instead of passing green.
+    - name: Verify the candidate of a bare meta matches the locked branch
       ansible.builtin.command:
-        cmd: "apt-cache policy nvidia-driver-{{ nvidia_driver_branch }}-open"
+        cmd: "apt-cache policy nvidia-modprobe"
       register: branch_pin_policy
       changed_when: false
       failed_when: >-
@@ -259,7 +272,10 @@
 
     # apt config lists MERGE across apt.conf.d files (later files append, they
     # do not replace): the #clear directive is what makes this drop-in OWN the
-    # Unattended-Upgrade::Package-Blacklist wholesale. Entries are
+    # Unattended-Upgrade::Package-Blacklist wholesale. Consequence, stated
+    # plainly: entries defined in lexically-earlier files (50unattended-
+    # upgrades customizations) are WIPED by this drop-in — migrate any live
+    # entry from there into THIS file when provisioning a node. Entries are
     # prefix-matched REGEXES: "nvidia-" alone never matches libnvidia-* or
     # xserver-xorg-video-nvidia — the bare libnvidia-* transitionals in the
     # Ubuntu archive are exactly the unsuffixed-latest collision class the

@@ -244,6 +244,12 @@ describe('rule / allRules', () => {
     expect(selectorTargets('[data-label=".ds-pill"].ds-pill', '.ds-pill')).toBe(true);
     // and a global RegExp carries no state from one selector to the next
     expect(selectorTargets('[data-label=".ds-pill--info"], .ds-pill--info', /\.ds-pill--[\w-]+/g)).toBe(true);
+    // a ZERO-WIDTH target: `(?<=")` matches inside the value (after the
+    // opening quote) and outside it (after the closing one), so the scan
+    // must advance past the refused empty match — V8's exec does not move
+    // lastIndex on an empty match, and a scan that retries the same
+    // position hangs instead of answering
+    expect(selectorTargets('[data-x="a"]', /(?<=")/)).toBe(true);
   });
 
   test('selectorTargets never matches a pseudo-element rule, and always matches a subject that is only pseudo-classes', () => {

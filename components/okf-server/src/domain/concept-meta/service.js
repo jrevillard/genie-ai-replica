@@ -1349,7 +1349,11 @@ function createConceptMetaService(deps) {
         if (fm.stale_after instanceof Date) {
           normalized = DateTime.fromJSDate(fm.stale_after).toUTC().toISODate();
         } else {
-          const dt = DateTime.fromISO(String(fm.stale_after).trim());
+          // zone:'utc' pins the interpretation (the W2.3 contract anchors at
+          // UTC — a host-local zone would shift the date across TZ lines);
+          // the space separator is normalized to T so the space form gets
+          // the SAME normalization remedy as the T form (not a clear).
+          const dt = DateTime.fromISO(String(fm.stale_after).trim().replace(/\s+/, 'T'), { zone: 'utc' });
           if (dt.isValid) normalized = dt.toUTC().toISODate();
         }
         if (normalized) {

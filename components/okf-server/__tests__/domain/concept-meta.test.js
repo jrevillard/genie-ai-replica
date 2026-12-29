@@ -944,3 +944,33 @@ describe('W2.3 stale_after_instant persistence (ADR okf-046, #3276)', () => {
     expect(change.after).toBeNull();
   });
 });
+
+describe('autocorrect review fixes (round 1, ADR okf-046 W2.3)', () => {
+  test('the space-separated offset-less form normalizes like the T form (same remedy, not a clear)', () => {
+    const svc = createConceptMetaService(makeDeps());
+    const plan = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: '2026-12-29 10:30:00' },
+      body: '',
+      path: 'p/x.md',
+      concept_id: 'x'
+    });
+    const change = plan.changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeDefined();
+    expect(change.after).toBe('2026-12-29'); // normalized, NOT cleared
+  });
+
+  test('normalization is TZ-independent: the same value yields the same date at any host zone', () => {
+    // 00:30 on the 30th interpreted host-locally at UTC+6 lands on the 29th;
+    // the zone:'utc' pin keeps it on the 30th everywhere
+    const svc = createConceptMetaService(makeDeps());
+    const plan = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: '2026-12-30T00:30:00' },
+      body: '',
+      path: 'p/x.md',
+      concept_id: 'x'
+    });
+    const change = plan.changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeDefined();
+    expect(change.after).toBe('2026-12-30');
+  });
+});

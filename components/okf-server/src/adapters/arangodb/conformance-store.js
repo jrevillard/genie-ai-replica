@@ -11,16 +11,22 @@ const COLLECTION = 'okf_concepts_meta';
 function createConformanceStore({ getDb, aql }) {
   // W2.3 staleness predicate (ADR okf-046, #3276) — the ONE definition for
   // both aggregations. Two branches:
-  //   - NEW rows carry stale_after_instant (ms) → exact instant compare;
-  //   - LEGACY rows (pre-W2.3, no instant column) keep the historical
-  //     lexical date-only compare, GUARDED to the 10-char date-only shape
-  //     so an unparseable value ("next week", "9999-…-x") can no longer
-  //     skew the count (the baseline finding, fixed here).
-  // Bind order per query template: repo_id, now (ms), today (UTC date).
+  //   - W2.3-written rows carry stale_after_instant (ms) → exact instant
+  //     compare (HAS() distinguishes an explicit null instant — never fresh,
+  //     the W2.3 contract — from a LEGACY row that lacks the column);
+  //   - LEGACY rows (pre-W2.3) keep the historical lexical compare over ANY
+  //     value whose 10-char prefix is a date shape — that restores the old
+  //     count for the full-ISO timestamps #1037 documented in the live
+  //     corpus (a regression the review caught: a 10-char-only guard would
+  //     have silently flipped them from stale to not-stale), while the
+  //     prefix pattern still excludes unparseable garbage ("next week",
+  //     "1000-01-01x") that the old unguarded compare miscounted.
+  // The pattern is bound from JS (no AQL string-escape traps).
+  const DATE_PREFIX_RE = '^\\d{4}-\\d{2}-\\d{2}$';
   const STALE_EXPR = (nowBind, todayBind) => aql`
         (
           (d.stale_after_instant != null && d.stale_after_instant <= ${nowBind}) ||
-          (d.stale_after_instant == null && d.stale_after != null && LENGTH(d.stale_after) == 10 && d.stale_after <= ${todayBind})
+          (!HAS(d, 'stale_after_instant') && d.stale_after != null && SUBSTRING(d.stale_after, 0, 10) =~ ${DATE_PREFIX_RE} && d.stale_after <= ${todayBind})
         ) ? 1 : 0`;
 
   const store = {

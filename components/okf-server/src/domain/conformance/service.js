@@ -86,7 +86,7 @@ function createConformanceService(deps) {
     // tolerance, the value is simply never fresh. stale_after garbage keeps
     // the historical UNPARSEABLE_STALE_AFTER code (vocabulary unchanged);
     // a valid date-time-with-offset or date-only warns nothing.
-    if (p.stale_after !== undefined && p.stale_after !== null && p.stale_after !== '') {
+    if (p.stale_after !== undefined && p.stale_after !== null) {
       const sp = parseTimestamp(p.stale_after);
       if (!sp.ok) {
         if (sp.reason === 'no-offset') {

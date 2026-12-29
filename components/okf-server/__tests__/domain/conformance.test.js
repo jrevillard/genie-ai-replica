@@ -199,13 +199,20 @@ describe('the arangodb adapter', () => {
     expect(metrics.text).toContain('COLLECT AGGREGATE');
     expect(metrics.text).toContain('FILTER d.repo_id ==');
     expect(metrics.text).toContain('stale_after_instant'); // the W2.3 instant branch
-    expect(metrics.text).toContain('LENGTH(d.stale_after) == 10'); // the guarded legacy branch
+    // the guarded legacy branch: HAS() (column ABSENT = legacy; explicit
+    // null = W2.3 never-fresh) + the 10-char date prefix + lexical compare
+    // — full-ISO legacy rows keep counting (the review's #1 fix)
+    expect(metrics.text).toContain("!HAS(d, 'stale_after_instant')");
+    expect(metrics.text).toContain('SUBSTRING(d.stale_after, 0, 10)');
+    expect(metrics.text).toContain('=~');
+    expect(metrics.vals).toContain('^\\d{4}-\\d{2}-\\d{2}$'); // the bound prefix pattern
     const debt = query.mock.calls[1][0];
     expect(debt.vals[0]).toEqual(['a']);
     const debtRendered = renderMock(debt);
     expect(debtRendered.vals).toContain(1767000000000);
     expect(debtRendered.text).toContain('COLLECT repo = d.repo_id');
     expect(debtRendered.text).toContain('stale_after_instant');
+    expect(debtRendered.text).toContain('SUBSTRING(d.stale_after, 0, 10)');
   });
 });
 
@@ -264,5 +271,13 @@ describe('validateConcept W2.3 timestamp forms (ADR okf-046, #3276)', () => {
       verified: [{ by: 'human:a', at: '2026-06-02' }]
     });
     expect(codes(out)).toEqual([]);
+  });
+});
+
+describe('validateConcept review fixes (round 1)', () => {
+  test('an empty-string stale_after keeps its historical UNPARSEABLE_STALE_AFTER warning', () => {
+    const svc = createConformanceService(makeDeps());
+    const out = svc.validateConcept({ frontmatter: { type: 'doc' }, stale_after: '' });
+    expect(out.issues.map((i) => i.code)).toContain('UNPARSEABLE_STALE_AFTER');
   });
 });

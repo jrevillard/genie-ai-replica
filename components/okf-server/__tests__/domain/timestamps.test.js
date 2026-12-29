@@ -95,3 +95,11 @@ describe('timestamps.parseTimestamp (W2.3 shared helper)', () => {
     expect(r.reason).toBe('unparseable');
   });
 });
+
+describe('review fixes (round 1, ADR okf-046 W2.3)', () => {
+  test('canonical is the UNTRIMMED original for strings (verbatim contract)', () => {
+    const r = parseTimestamp('  2027-03-01  ');
+    expect(r.ok).toBe(true);
+    expect(r.canonical).toBe('  2027-03-01  ');
+  });
+});

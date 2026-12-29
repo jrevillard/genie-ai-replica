@@ -61,8 +61,9 @@ function offsetMsOf(tail) {
  * @param {*} value the raw frontmatter value (string, Date, or anything else)
  * @returns {{ok: true, form: 'date'|'datetime', canonical: string, instantMs: number}
  *          |{ok: false, reason: 'no-offset'|'unparseable'}}
- *   canonical is VERBATIM for strings (the authorial form is preserved —
- *   consumer tolerance) and ISO-8601 UTC for Date instances.
+ *   canonical is the UNTRIMMED original for strings (the authorial form is
+ *   preserved verbatim — consumer tolerance) and ISO-8601 UTC for Date
+ *   instances; only surrounding whitespace is ignored for the match itself.
  */
 function parseTimestamp(value) {
   if (value instanceof Date) {
@@ -77,7 +78,7 @@ function parseTimestamp(value) {
   if (dateOnly) {
     const ms = utcMsStrict(Number(dateOnly[1]), Number(dateOnly[2]), Number(dateOnly[3]), 0, 0, 0, 0);
     if (ms === null) return { ok: false, reason: 'unparseable' };
-    return { ok: true, form: 'date', canonical: s, instantMs: ms };
+    return { ok: true, form: 'date', canonical: value, instantMs: ms };
   }
 
   // Split a trailing offset off FIRST (Z/z or ±hh[:mm]) — the date-time
@@ -106,7 +107,7 @@ function parseTimestamp(value) {
     Number((dt[7] || '').padEnd(3, '0') || 0)
   );
   if (base === null) return { ok: false, reason: 'unparseable' };
-  return { ok: true, form: 'datetime', canonical: s, instantMs: base - offMs };
+  return { ok: true, form: 'datetime', canonical: value, instantMs: base - offMs };
 }
 
 module.exports = { parseTimestamp };

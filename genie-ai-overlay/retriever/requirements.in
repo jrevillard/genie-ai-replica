@@ -1,7 +1,20 @@
 # GENIE.AI fork of OPEA v1.5 comps/retrievers/src/requirements.in.
 # Source: https://raw.githubusercontent.com/opea-project/GenAIComps/v1.5/comps/retrievers/src/requirements.in
 # Regenerate the lock with:
-#   uv pip compile --generate-hashes --python-version 3.11 --python-platform x86_64-manylinux_2_31 requirements.in -o requirements-cpu.txt
+#   uv pip compile --generate-hashes --python-version 3.11.5 --python-platform x86_64-manylinux_2_31 requirements.in -o requirements-cpu.txt
+#
+# The recipe resolves against Python 3.11.5, not 3.11: the soupsieve CVE pin
+# below needs >= 3.11.5 (the runtime image is python:3.11-slim, i.e. the
+# current 3.11.x, so the floor is honest). Same rule as the dataprep lock's
+# recipe (make lock-dataprep-slim).
+#
+# THE COMMITTED LOCK IS HAND-PINNED between waves: the CVE pins land as
+# surgical edits (version + the distribution's published hashes), not as a
+# re-resolve. A full `make lock-retriever` re-resolves the transitive set
+# and lands 188 packages away from the committed lock (measured 2026-12-29),
+# so a regeneration is a REVIEWABLE change, not a routine step. The
+# dataprep's fat-lock regeneration path is tracked in #3155; this lock's own
+# is #3286.
 #
 # Deltas vs upstream (compiled-lock source, PRD FR-4 / arch decision D7):
 #   - docling/docling-core/langchain/fastapi/docarray pinned to the versions
@@ -16,7 +29,12 @@ aiofiles
 # file-descriptor advisories; 3.14.5 closes them.
 aiohttp==3.14.5
 bs4
-cairosvg
+# cairosvg: CVE pin (#3267). 2.9.0 carried the quadratic-time DoS advisory in
+# SVG <path> parsing (GHSA-c3jg-qh8m-j3h2 / CVE-2026-107378); 2.9.1 closes
+# it. The pin is explicit because the requirement is a DIRECT one: a bare
+# `cairosvg` floats to whatever the index serves, and nothing else in the
+# tree holds the fix in place.
+cairosvg==2.9.1
 decord
 docarray[full]==0.41.0
 docling==2.55.1
@@ -97,6 +115,17 @@ qdrant-haystack
 redis
 sentence_transformers
 shortuuid
+# soupsieve: CVE pin (#3267). 2.9.2 carried four advisories — the quadratic
+# sibling-combinator match (GHSA-4j63-6c4x-wfg4), the exponential ReDoS in
+# selector compilation (GHSA-6655-6qjp-jx7x), the uncontrolled recursion in
+# the CSS parser (GHSA-7g44-g9rc-x53w) and the polynomial-time descendant
+# combinator (GHSA-mmhr-3c5m-f64f). Their fixes land at 2.10.0, 3.0.2 and
+# 4.0.0; 4.1.6 closes all four and is the version the dataprep's SLIM lock
+# already ships (its FAT lock still carries 2.9.2 — #3155 tracks that one).
+# The pin is explicit because the transitive constraint (beautifulsoup4
+# 4.15.0 requires soupsieve>=1.6.1) lets this package float back below the
+# fix.
+soupsieve==4.1.6
 tiktoken
 uvicorn
 

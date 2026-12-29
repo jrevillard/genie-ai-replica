@@ -19,7 +19,7 @@ reload** all work.
 |---|---|---|
 | Node.js | 22.x | Backend, frontend, doc-repo |
 | npm | 10.x | Bundled with Node 22 |
-| Python | 3.11 | OPEA overlay development |
+| Python | 3.11.5+ | OPEA overlay development (the retriever's lock recipe needs >= 3.11.5) |
 | Docker Engine | 23+ with Compose v2 | Dependency stack (ArangoDB, Redis, Keycloak) |
 | Flutter | 3.10+ | Mobile dev (optional) |
 | git | 2.40+ | Branch / rebase |
@@ -126,21 +126,34 @@ and `reranker/` modules each ship a `requirements.in` and a locked
 `requirements-cpu.txt`. Update by running `make lock-retriever` or
 `make lock-reranker` from the **repo root** — the Makefile lives at the
 project root and does the `cd` into the module itself. The underlying
-`uv pip compile` invocation is:
+`uv pip compile` invocation is (run it through the `make lock-*` targets —
+they carry the index flags the committed locks were built with):
 
 ```bash
 uv pip compile requirements.in \
   --generate-hashes \
-  --python-version 3.11 \
+  --python-version <FLOOR> \
   --python-platform x86_64-manylinux_2_31 \
   --output-file requirements-cpu.txt
 ```
+
+The floor differs per module: the **retriever** passes `3.11.5`, the
+**reranker** `3.11`. The retriever's lock carries a `soupsieve` CVE pin, and
+`soupsieve >= 3.0.2` requires Python `>= 3.11.5` — the runtime image is
+`python:3.11-slim` (the current 3.11.x), so the floor is honest. The
+dataprep's lock follows the same rule.
 
 ```bash
 # From the repo root
 make lock-retriever   # or: make lock-reranker
 git add genie-ai-overlay/retriever/requirements-cpu.txt
 ```
+
+The committed locks are **hand-pinned** between waves: the CVE pins land as
+surgical edits (the version plus the distribution's published hashes), not as
+a re-resolve. A full `make lock-retriever` re-resolves the transitive set and
+lands far from the committed lock — a regeneration is a reviewable change,
+not a routine step.
 
 The CI `verify:overlay-locks:retriever` and `verify:overlay-locks:reranker`
 jobs fail if the lock is out of sync with the corresponding `.in` file.

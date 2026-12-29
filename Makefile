@@ -55,7 +55,7 @@ chart-dashboards:
 lock-retriever:
 	cd genie-ai-overlay/retriever && $(UV) pip compile requirements.in \
 	  --generate-hashes \
-	  --python-version 3.11 \
+	  --python-version 3.11.5 \
 	  --python-platform x86_64-manylinux_2_31 \
 	  --output-file requirements-cpu.txt
 	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt"

@@ -215,7 +215,7 @@ shortuuid==1.0.13
 # It rides beautifulsoup4 (whose own requirement is only ">1.2") and
 # 2.10 carried three selector-parsing advisories (the CSS_ESCAPES ReDoS,
 # the uncontrolled recursion, the polynomial descendant combinator).
-# 4.1.6 closes all three and is API-compatible with the bs4 4.15.0 pin
+# 4.1.6 closes all three and is API-compatible with the beautifulsoup4 4.15.0 pin
 # above (verified: select() and get_text() on the same tree).
 soupsieve==4.1.6
 transformers==4.57.6

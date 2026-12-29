@@ -253,6 +253,21 @@ describe('upsertConceptMeta', () => {
     expect(patch.updated_at).toBeTruthy();
   });
 
+  test('W3.2 (#3288): a SKIPPED row is not silently un-skipped by an unchanged-content re-import', async () => {
+    // the mirror of the Story-4.8-amend rejected protection: the curator adds
+    // a `type:` and the NEXT content-changing import re-validates; the same
+    // unchanged content re-skips instead of flipping to parsed between 4b/4c.
+    const store = seeded({ findConceptDoc: async () => ({ ...EXISTING, index_status: 'skipped' }) });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'c1',
+      frontmatter: { title: 'Old', type: 'topic', labels: ['Health'] },
+      body: 'old body'
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.index_status).toBeUndefined();
+  });
+
   test('a content CHANGED update unlocks index_status parsed AND applies DRAIN_CLAIM_RESET', async () => {
     const store = seeded({ findConceptDoc: async () => EXISTING });
     const svc = createConceptMetaService(makeDeps({ store }));
@@ -491,6 +506,8 @@ describe('the manifest family', () => {
       root_title: 'Root',
       root_is_index: true,
       indexed_count: 1,
+      // W3.2 (#3288): skipped typeless files are curator-visible as their own count
+      skipped_count: 0,
       rejected_count: 1,
       link_count: 1
     });
@@ -637,6 +654,42 @@ describe('the patch family', () => {
     expect(patch.content_hash).toBe(svc.contentHash('changed body'));
     expect(patch).toEqual(expect.objectContaining({ ingest_attempts: 0 })); // claim reset on change
     expect(out).toEqual(expect.objectContaining({ concept_id: 'c1' }));
+  });
+
+  test('W3.2 (#3288): a conformance-FRONTMATTER change lifts a skip through the editor path too', async () => {
+    // the mirror of the 2026-09-01 applyUpdate amendment: Autocorrect (type→topic)
+    // or a Studio frontmatter edit changes NO body hash, but it re-enters
+    // validation — the row must return to 'parsed' and re-drain, not sit
+    // skipped beside a now-empty issue list.
+    const store = seeded({
+      findConceptDoc: async () => ({
+        ...EXISTING,
+        index_status: 'skipped',
+        frontmatter: { title: 'Old', labels: ['Health'] } // the TYPELESS row
+      }),
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: { title: 'Old', type: 'topic', labels: ['Health'] }, // gains the type
+      body: 'old body' // hash UNCHANGED
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.index_status).toBe('parsed'); // re-validated → re-drains
+    expect(patch.ingest_attempts).toBe(0); // the claim reset rode the change
+  });
+
+  test('W3.2: a skipped row survives a frontmatter-UNchanged patch (verbatim no-op write)', async () => {
+    const fm = { title: 'Old', type: 'topic', labels: ['Health'] };
+    const store = seeded({
+      findConceptDoc: async () => ({ ...EXISTING, index_status: 'skipped', frontmatter: fm }),
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', { frontmatter: fm, body: 'old body' });
+    // unchanged conformance surface → the row is NOT lifted (the patch
+    // re-writes the existing value verbatim — a no-op store write)
+    expect(store.updateRow.mock.calls[0][1].index_status).toBe('skipped');
   });
 
   test('patchConceptMeta answers null for an absent row (404 at the controller)', async () => {

@@ -58,9 +58,19 @@ const ALL_TYPES = [...CONTENT_TYPES, ...RESERVED_INDEX_TYPES];
  */
 const STATUS_VALUES = ['draft', 'stable', 'deprecated'];
 
+/**
+ * SPEC v0.3 §3.1 reserved basenames that are NEVER a concept: `log.md` is
+ * the crawl/bundle run log at every level, and the zip intake drops it
+ * silently (never a concept, never an error). `index.md` is ALSO reserved —
+ * but as IDENTITY (the bundle root imports as a concept, concept_id
+ * 'index'), so it deliberately does NOT appear in this intake-filter set.
+ */
+const RESERVED_NON_CONCEPT_BASENAMES = ['log.md'];
+
 module.exports = {
   CONTENT_TYPES,
   RESERVED_INDEX_TYPES,
   ALL_TYPES,
-  STATUS_VALUES
+  STATUS_VALUES,
+  RESERVED_NON_CONCEPT_BASENAMES
 };

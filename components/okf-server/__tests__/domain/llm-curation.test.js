@@ -12,6 +12,7 @@
 
 const { createLlmCuration, TYPE_ENUM, NO_LABEL } = require('../../src/domain/llm-curation/service');
 const { createLlmCurationStore } = require('../../src/adapters/arangodb/llm-curation-store');
+const { ELIGIBLE_ROW_STRICT } = require('../../src/domain/eligible-row');
 
 // A query router: matches the AQL text each caller sends and answers
 // from a table of fixtures keyed by a recognizable fragment.
@@ -156,10 +157,7 @@ describe('llm-curation domain factory (L15)', () => {
       { _key: 'k3', concept_id: 'b', is_index: false, labels: ['authorial'] }
     ];
     const routes = [
-      [
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
-        rows
-      ],
+      [`FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW_STRICT} SORT m.concept_id RETURN m`, rows],
       ['FOR c IN serviceCategories', CATS],
       ['FOR s IN services FILTER', ['Crop advisory', 'Livestock health']],
       ['COLLECT WITH COUNT INTO labelled', [{ labelled: 1 }]]
@@ -184,10 +182,7 @@ describe('llm-curation domain factory (L15)', () => {
   test('llm pass: an unparseable verdict and a throwing chat both degrade with typed resolved_by', async () => {
     const rows = [{ _key: 'k1', concept_id: 'a', is_index: false, labels: [], type: null, title: 'T', body: 'B' }];
     const routes = [
-      [
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
-        rows
-      ],
+      [`FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW_STRICT} SORT m.concept_id RETURN m`, rows],
       ['FOR c IN serviceCategories', CATS],
       ['FOR s IN services FILTER', ['Crop advisory']],
       ['COLLECT WITH COUNT INTO labelled', [{ labelled: 0 }]]

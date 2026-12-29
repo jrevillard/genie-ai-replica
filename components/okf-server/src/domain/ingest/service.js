@@ -17,6 +17,7 @@
 const { assertPort } = require('../port-check');
 
 const { PORT_MEMBERS } = require('../../ports/ingest-store');
+const { RESERVED_NON_CONCEPT_BASENAMES } = require('../repository/okf-vocabulary');
 
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
  * orchestrator is the sole injector (a caller must not re-scope concepts). */
@@ -261,13 +262,17 @@ function createIngestService(deps) {
       const msg = parseErrMessage(err);
       throw new IngestError('BAD_ZIP', `bundle zip could not be read: ${msg}`, 400);
     }
-    const kept = entries.filter(
-      (e) =>
-        !e.isDirectory &&
-        e.entryName.endsWith('.md') &&
-        !e.entryName.startsWith('__MACOSX/') &&
-        !e.entryName.split('/').pop().startsWith('.')
-    );
+    const kept = entries.filter((e) => {
+      if (e.isDirectory || !e.entryName.endsWith('.md') || e.entryName.startsWith('__MACOSX/')) return false;
+      const base = e.entryName.split('/').pop();
+      if (base.startsWith('.')) return false;
+      // W3.1 (#3288, SPEC §3.1): the reserved non-concept basenames (log.md at
+      // EVERY level) drop silently — never a concept, never an error; a zip of
+      // nothing but reserved files refuses below as empty. The set lives in
+      // the vocabulary leaf (okf-vocabulary.js) beside index.md's identity rule.
+      if (RESERVED_NON_CONCEPT_BASENAMES.includes(base.toLowerCase())) return false;
+      return true;
+    });
     entries = kept;
     if (entries.length === 0) {
       throw new IngestError('VALIDATION_ERROR', 'bundle zip contains no .md concept files', 400);
@@ -480,14 +485,30 @@ function createIngestService(deps) {
       return { parse_ok: true, meta_error: err.message, id: parsed.concept_id };
     }
 
-    // [4c] conformance — validate then persist (patch-only via the writer).
-    // ALWAYS after 4b (the 2.9.2 clobber-proof order). HARD errors REJECT the
-    // concept at ingest — recorded with index_status='rejected' + the issues,
-    // and NEVER chunked into the graph. Warning-only concepts proceed.
+    // [4c] conformance — validate, route, then persist (patch-only via the
+    // writer). ALWAYS after 4b (the 2.9.2 clobber-proof order). HARD errors
+    // REJECT the concept at ingest — recorded with index_status='rejected' +
+    // the issues, and NEVER chunked into the graph. Warning-only concepts
+    // proceed. W3.2 (#3288, ADR D2): the SINGLE MISSING_TYPE hard error on an
+    // otherwise-parseable .md is the TYPELESS-file case — the file skips
+    // (index_status='skipped', the issue persisted at WARNING severity so the
+    // severity-keyed publish gate passes) instead of rejecting: identical
+    // data outcome to v0.2 (a typeless file never became a concept), only
+    // the error surface softens so v0.3 bundles carrying README/CONTRIBUTING
+    // import cleanly. Any OTHER hard-error family (or MISSING_TYPE beside
+    // one) still rejects.
     let issues = [];
     let hardErrors = [];
+    let typelessSkip = false;
     try {
       ({ issues, hardErrors } = conformanceService.validateConcept(parsed));
+      // ONE spelling of the route predicate (the conformance module owns the
+      // classification — see isTypelessOnlyHardError); it drives the severity
+      // rewrite AND the index_status routing below.
+      typelessSkip = conformanceService.isTypelessOnlyHardError(hardErrors);
+      if (typelessSkip) {
+        issues = issues.map((i) => (i && i.code === 'MISSING_TYPE' ? { ...i, severity: 'warning' } : i));
+      }
       await conformanceService.persistConformanceIssues(repo_id, parsed.concept_id, issues);
     } catch (err) {
       logger.error('Import 4c conformance persist failed (non-fatal)', {
@@ -502,22 +523,34 @@ function createIngestService(deps) {
           repo_id,
           { concept_id: parsed.concept_id, repo_id },
           {
-            patch: { index_status: 'rejected', conformance_issues: issues }
+            patch: { index_status: typelessSkip ? 'skipped' : 'rejected', conformance_issues: issues }
           }
         );
       } catch (err) {
-        logger.error('Import 4c reject persist failed (non-fatal)', {
+        logger.error('Import 4c ' + (typelessSkip ? 'skip' : 'reject') + ' persist failed (non-fatal)', {
           repo_id,
           concept_id: parsed.concept_id,
           error: err.message
         });
       }
-      logger.warn('Import 4c rejected a non-conformant concept (hard errors — never chunked)', {
-        repo_id,
-        concept_id: parsed.concept_id,
-        hard_errors: hardErrors.map((e) => e.code)
-      });
-      return { parse_ok: true, action, rejected: true, id: parsed.concept_id };
+      if (typelessSkip) {
+        // The skip FALLS THROUGH to 4d: the row is curator-visible and passes
+        // the severity-keyed mint gate, so it MUST carry a real pii_state —
+        // an 'unknown' skipped row would hold the repo's unscanned count above
+        // zero forever and 409 the first publish (code-review round, W3).
+        // It returns right after 4d: no dedup shortcut, no enqueue.
+        logger.warn('Import 4c skipped a typeless .md (W3.2 — curator-visible warning, never chunked)', {
+          repo_id,
+          concept_id: parsed.concept_id
+        });
+      } else {
+        logger.warn('Import 4c rejected a non-conformant concept (hard errors — never chunked)', {
+          repo_id,
+          concept_id: parsed.concept_id,
+          hard_errors: hardErrors.map((e) => e.code)
+        });
+        return { parse_ok: true, action, rejected: true, id: parsed.concept_id };
+      }
     }
 
     // [4d] PII scan — fail-closed: 'error' state blocks publish later; an
@@ -533,6 +566,15 @@ function createIngestService(deps) {
         concept_id: parsed.concept_id,
         error: err.message
       });
+    }
+
+    // [4d-always] a SKIPPED row still carries its real pii_state (the scan
+    // above persists it on the row) — the return lives between 4d and 4e: no
+    // dedup, no enqueue. The summarizer consumes only the skipped flag (its
+    // pii/curation tallies run after the skip `continue`), so the op carries
+    // nothing else.
+    if (typelessSkip) {
+      return { parse_ok: true, action, skipped: true, id: parsed.concept_id };
     }
 
     // [4e] content-hash dedup on the PRE-upsert doc: unchanged hash AND already
@@ -701,6 +743,9 @@ function createIngestService(deps) {
       created: 0,
       updated: 0,
       skipped_dedup: 0,
+      // W3.2 (#3288): typeless .md files (only MISSING_TYPE hard) skip instead
+      // of rejecting — curator-visible, never chunked, never mint-blocking.
+      skipped: 0,
       rejected: 0,
       pii: { clean: 0, hit: 0, error: 0 },
       enqueued: 0,
@@ -830,6 +875,10 @@ function createIngestService(deps) {
         continue;
       }
       summary[o.action] += 1;
+      if (o.skipped) {
+        summary.skipped += 1;
+        continue;
+      }
       if (o.rejected) {
         summary.rejected += 1;
         continue;
@@ -997,6 +1046,7 @@ function createIngestService(deps) {
       span.setAttribute('okf.ingest.parsed', summary.parsed);
       span.setAttribute('okf.ingest.enqueued', summary.enqueued);
       span.setAttribute('okf.ingest.skipped_dedup', summary.skipped_dedup);
+      span.setAttribute('okf.ingest.skipped', summary.skipped); // W3.2 (#3288)
       span.setAttribute('okf.ingest.pii_error', summary.pii.error);
     }
     recordOp('ingest', allEnqueuesFailed ? 'error' : summary.enqueue_errors.length === 0 ? 'accepted' : 'partial');
@@ -1015,6 +1065,7 @@ function createIngestService(deps) {
       parsed: summary.parsed,
       enqueued: summary.enqueued,
       skipped_dedup: summary.skipped_dedup,
+      skipped: summary.skipped,
       rejected: summary.rejected,
       error_count: summary.enqueue_errors.length,
       errors: summary.enqueue_errors.slice(0, 10).map((e) => ({
@@ -1065,6 +1116,8 @@ function createIngestService(deps) {
           ' stored as parsed rows (RAG preparation waits for the ingest transition), ' +
           summary.skipped_dedup +
           ' deduplicated, ' +
+          summary.skipped +
+          ' skipped (typeless), ' +
           summary.rejected +
           ' rejected, ' +
           summary.enqueue_errors.length +
@@ -1098,6 +1151,7 @@ function createIngestService(deps) {
           total: summary.total,
           enqueued: summary.enqueued,
           skipped_dedup: summary.skipped_dedup,
+          skipped: summary.skipped,
           rejected: summary.rejected,
           error_count: summary.enqueue_errors.length,
           curation: {
@@ -1182,6 +1236,7 @@ function createIngestService(deps) {
         created: 0,
         updated: 0,
         skipped_dedup: 0,
+        skipped: 0,
         rejected: 0,
         enqueued: 0,
         enqueue_errors: [],

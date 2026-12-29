@@ -177,6 +177,27 @@ describe('parser-service — conceptIdFromPath', () => {
   });
 });
 
+describe('parser-service — the W4.1 §6 resolution surface rides the shim (composition parity)', () => {
+  // The live-smoke lesson (W3): composition injects the factory PRODUCT, not
+  // the module — a helper the flat services consume must exist on the shim,
+  // or it vanishes in the container while the unit suite stays green.
+  const svc = require('../src/host/composition').parserService;
+  test('resolvePathField + classifyPathValue + versionAllowsRootRetry + dirnamePosix are on the shim', () => {
+    for (const k of ['resolvePathField', 'classifyPathValue', 'versionAllowsRootRetry', 'dirnamePosix']) {
+      expect(typeof svc[k]).toBe('function');
+    }
+  });
+  test('the shim helper answers §6 + §12.1 end-to-end', () => {
+    expect(svc.resolvePathField('b.md', { containingDir: 'sub', declaredVersion: '0.2' })).toEqual({
+      kind: 'relative',
+      candidates: ['sub/b.md', 'b.md']
+    });
+    expect(svc.resolvePathField('https://x/y.md', {})).toEqual({ kind: 'external', candidates: [] });
+    expect(svc.versionAllowsRootRetry('0.3')).toBe(false);
+    expect(svc.dirnamePosix('sub/a.md')).toBe('sub');
+  });
+});
+
 describe('LINK RESOLUTION (David 2026-09-05): self-loops dropped, wiki-links + relations parsed', () => {
   test('self-references are DROPPED (the 444/999 wikipedia self-loop defect)', () => {
     const body = 'See [Krakatoa](./1883-eruption-of-krakatoa.md) and [Sport](./sport-of-athletics.md).';
@@ -245,5 +266,17 @@ describe('extractConceptLinks (#1856) — the ONE three-source composition, shar
     const { extractConceptLinks } = require('../src/host/composition').parserService;
     expect(extractConceptLinks('', null, 'own')).toEqual([]);
     expect(extractConceptLinks('plain text', {}, 'own')).toEqual([]);
+  });
+});
+
+describe('W4.1 review round — the LEGACY shim surface carries the helpers too (W3 lesson)', () => {
+  // services/parser-service.js is the proxy the flat services require; its
+  // STATIC_VALUES must carry every name the composition shim carries, or the
+  // helper vanishes on that surface while this suite stays green.
+  const legacy = require('../services/parser-service');
+  test('resolvePathField + classifyPathValue + versionAllowsRootRetry + dirnamePosix on the legacy proxy', () => {
+    for (const k of ['resolvePathField', 'classifyPathValue', 'versionAllowsRootRetry', 'dirnamePosix']) {
+      expect(typeof legacy[k]).toBe('function');
+    }
   });
 });

@@ -44,6 +44,10 @@ test('the module exports the pure surface', () => {
   // renamed MALFORMED_ACTOR (integrity only); the vocabulary residual warns.
   expect(domain.HARD_ERROR_CODES).toEqual(new Set(['MISSING_TYPE', 'MALFORMED_ACTOR']));
   expect(domain.STATUS_VALUES).toBeUndefined(); // injected, never imported (C1)
+  // W3.2 (#3288): the typeless classification rides the FACTORY INSTANCE too —
+  // composition injects the product, not the module (the live-smoke round:
+  // a module-only export TypeError'd the whole 4c block into rejects).
+  expect(createConformanceService(makeDeps()).isTypelessOnlyHardError).toBe(domain.isTypelessOnlyHardError);
 });
 
 describe('validateConcept (pure, no DB)', () => {

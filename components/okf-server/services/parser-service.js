@@ -49,7 +49,14 @@ function build() {
     deriveTrustTier: domainParser.deriveTrustTier,
     conceptIdFromPath: domainParser.conceptIdFromPath,
     extractCitationsFromBody: domainParser.extractCitationsFromBody,
-    extractWikiLinks: domainParser.extractWikiLinks
+    extractWikiLinks: domainParser.extractWikiLinks,
+    // W4.1 (#3288): the §6 helper surface — the SAME names the composition
+    // shim carries. A name missing here resolves to undefined on THIS
+    // surface while the unit suite stays green (the W3 live-smoke lesson).
+    resolvePathField: domainParser.resolvePathField,
+    classifyPathValue: domainParser.classifyPathValue,
+    versionAllowsRootRetry: domainParser.versionAllowsRootRetry,
+    dirnamePosix: domainParser.dirnamePosix
   });
 
   const svc = domainParser.createOkfParser({

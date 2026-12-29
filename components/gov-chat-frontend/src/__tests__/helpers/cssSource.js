@@ -600,11 +600,20 @@ function selectorTargets(selectorList, target) {
     if (hasPseudoElement(compound)) return false;
     const name = stripPseudoClasses(compound);
     if (name === '') return true;
-    const match = re.exec(name);
-    if (!match) return false;
     // A match that starts INSIDE an attribute value names no element: the
-    // text there is a value, not a selector (#3266).
-    return !valueRanges(name).some(([from, to]) => match.index >= from && match.index < to);
+    // text there is a value, not a selector (#3266). Every match is tried,
+    // not only the first one: a compound that names the class twice — once
+    // in a value, once in the open — is named by the open one.
+    const scan = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    const ranges = valueRanges(name);
+    let match = scan.exec(name);
+    while (match) {
+      const inValue = ranges.some(([from, to]) => match.index >= from && match.index < to);
+      if (!inValue) return true;
+      if (match[0].length === 0) scan.lastIndex += 1;
+      match = scan.exec(name);
+    }
+    return false;
   });
 }
 
@@ -905,7 +914,12 @@ function tagEnd(src, at) {
  *    template (#3242).
  *
  *  Each element carries its own text and its child elements, so a consumer
- *  can ask what Vue would render inside it without a second parse. */
+ *  can ask what Vue would render inside it without a second parse.
+ *
+ *  A text region is attributed ONCE, to the innermost open element, when the
+ *  next real tag closes it: a `<` that opens no tag is text, and it belongs
+ *  to the region it sits in — the text after the LAST tag of a template
+ *  belongs to the element that is still open there. */
 function parseElements(template) {
   const raw = template.replace(/<!--[\s\S]*?-->/g, '');
   // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked

@@ -237,7 +237,13 @@ describe('rule / allRules', () => {
     // a rule for one value does not answer for another: the reader asks
     // WHERE a match lands, so two values never collide
     expect(selectorTargets('[data-x="a"]', '[data-x="b"]')).toBe(false);
+    expect(selectorTargets('[data-x=a]', '[data-x=b]')).toBe(false);
     expect(selectorTargets('[data-state="open"]', '[data-state="closed"]')).toBe(false);
+    // a compound that names the class TWICE — once in a value, once in the
+    // open — is named by the open one
+    expect(selectorTargets('[data-label=".ds-pill"].ds-pill', '.ds-pill')).toBe(true);
+    // and a global RegExp carries no state from one selector to the next
+    expect(selectorTargets('[data-label=".ds-pill--info"], .ds-pill--info', /\.ds-pill--[\w-]+/g)).toBe(true);
   });
 
   test('selectorTargets never matches a pseudo-element rule, and always matches a subject that is only pseudo-classes', () => {
@@ -668,6 +674,8 @@ describe('scanElements — the element span follows Vue’s parser (#3259, #3262
     // Vue ignores the close of a void tag: `</link>` closes nothing, so the
     // component stays open until its own close comes.
     expect(elementsOf('<Link>a</link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</link>b</Link>']);
+    // with the whitespace the close-tag reader allows, too
+    expect(elementsOf('<Link>a</ link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</ link>b</Link>']);
   });
 
   test('the text after the last tag is the open element’s own (#3242)', () => {

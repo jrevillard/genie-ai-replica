@@ -73,7 +73,7 @@ lock-retriever:
 	  --output-file requirements-cpu.txt
 	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/retriever
 	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt"
-	@echo "The constraints mirror was regenerated from it."
+	@echo "The constraints mirror matches the lock."
 	@echo "Commit it alongside any requirements.in change."
 
 lock-reranker:
@@ -85,7 +85,7 @@ lock-reranker:
 	  --output-file requirements-cpu.txt
 	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/reranker
 	@echo "Lock written to genie-ai-overlay/reranker/requirements-cpu.txt"
-	@echo "The constraints mirror was regenerated from it."
+	@echo "The constraints mirror matches the lock."
 	@echo "Commit it alongside any requirements.in change."
 
 # Slim locks — the external-GPU (no-GPU) variant of each model-serving

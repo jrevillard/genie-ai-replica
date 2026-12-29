@@ -7,7 +7,8 @@
 # whole transitive set (the retriever's measured 188+ — see that header),
 # and even a single free package can flap with the index (the same regen
 # command resolved certifi 2026.11.20 / 2026.7.22 / 2026.11.20 on three
-# runs during the wave — the flap this mirror prevents).
+# runs during the wave — the flap this mirror prevents; the reranker's
+# committed lock carried the stale value until the review caught it).
 #
 # TO MOVE A FAMILY: delete its lines HERE and pin the family in
 # requirements.in (with the CVE comment), then re-run the target and commit

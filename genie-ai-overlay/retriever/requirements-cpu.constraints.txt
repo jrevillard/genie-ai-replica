@@ -6,8 +6,9 @@
 # regardless of upstream index drift. An unconstrained resolve floats the
 # whole transitive set (188+ packages on the retriever's requirements.in,
 # measured 2026-12-29), and even a single free package can flap with the
-# index: the same regen command resolved certifi 2026.11.20 / 2026.7.22 /
-# 2026.11.20 on three runs during the wave.
+# index: a wave regen command resolved certifi 2026.11.20 / 2026.7.22 /
+# 2026.11.20 on three runs during the wave (the reranker's committed lock
+# carried the stale value until the review caught it).
 #
 # TO MOVE A FAMILY: delete its lines HERE and pin the family in
 # requirements.in (with the CVE comment), then re-run the target and commit

@@ -32,7 +32,10 @@ same way — it is its own release; and the two shared-dependency changes
 change what BOTH releases install/render, so they bump BOTH versions.
 The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job), run
 once per release against each chart's own watched paths: it fails when
-the content moved without the version moving.
+the content moved without the version moving, and when the version the
+change lands is one the release line already spent over a different
+chart tree. The full contract — the release line, the exit codes and
+the knob — is in `.claude/rules/K8s-WORKFLOW.md`.
 
 The bump is **two repositories, two commits, always together**:
 

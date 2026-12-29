@@ -39,8 +39,9 @@
 //
 // Embedding fidelity: chatqna embeds production queries WITH the
 // model's query-instruction prefix ("Represent this sentence for
-// searching relevant passages: " for BAAI/bge-large-en-v1.5 —
-// genie-ai-overlay/core/embedding_query_prefix.py:28,36). The legacy
+// searching relevant passages: " for BAAI/bge-large-en-v1.5 — the table
+// ported from the retired genie-ai-overlay/core/embedding_query_prefix.py,
+// deleted with the legacy-query family #3143). The legacy
 // probe scripts skipped the prefix (known fidelity gap); this service
 // applies it, with an env override for deployer-specific models.
 
@@ -218,9 +219,11 @@ function createHeadTest({
   env
 }) {
   assertPort(store, 'head-test-store', PORT_MEMBERS);
-  // Mirrors genie-ai-overlay/core/embedding_query_prefix.py (builtin
-  // table; trailing space is part of the protocol). Unknown models get
-  // NO prefix (the Python side behaves the same for unknown ids).
+  // Builtin table ported from the retired
+  // genie-ai-overlay/core/embedding_query_prefix.py (deleted with the
+  // legacy-query family #3143; trailing space is part of the protocol).
+  // Unknown models get NO prefix (the ported source behaved the same for
+  // unknown ids).
   const QUERY_INSTRUCTIONS = {
     'bge-large-en-v1.5': 'Represent this sentence for searching relevant passages: ',
     'bge-base-en-v1.5': 'Represent this sentence for searching relevant passages: '

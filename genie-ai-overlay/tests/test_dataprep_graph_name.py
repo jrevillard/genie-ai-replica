@@ -338,16 +338,18 @@ class TestEnsureGraphCollections:
         ]
 
 
-class TestBm25AnalyzerParity:
-    """The view's analyzer contract lives as ONE env name + default pair.
-    While the retriever service lived, dataprep linked the view with it and
-    the retriever's BM25 queries tokenized with it, and a drift in either
-    module (name or default) made every view answer zero rows to every BM25
-    query — pinned here because the constants are plain os.getenv reads and
-    no import can see them together. The retriever leg left with the retired
-    service; the pin stays so the name and default keep moving together."""
+class TestBm25AnalyzerPin:
+    """The view's analyzer contract lives as ONE env name + default pair,
+    pinned to dataprep's own os.getenv read. While the retriever service
+    lived, dataprep linked the view with it and the retriever's BM25
+    queries tokenized with it, and a drift in either module (name or
+    default) made every view answer zero rows to every BM25 query — pinned
+    here because the constants are plain os.getenv reads and no import can
+    see them together. The retriever leg left with the retired service
+    (#3143); dataprep is the contract's one remaining reader, and this pin
+    keeps its name and default moving together."""
 
-    def test_dataprep_reads_the_shared_analyzer_env_pair(self):
+    def test_dataprep_reads_the_analyzer_env_pair(self):
         import ast
         import pathlib
 
@@ -372,7 +374,7 @@ class TestBm25AnalyzerParity:
             for node in hits:
                 default = node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else None
                 assert default == expected_default, (
-                    f"{rel} reads {expected_env} with default {default!r} — dataprep links the view "
-                    f"with its copy and the retriever tokenized queries with its own; a drift "
-                    f"between the two defaults silently answers zero rows to every BM25 query"
+                    f"{rel} reads {expected_env} with default {default!r} — the view must be "
+                    f"linked with the analyzer the BM25 queries tokenize with; a drifted pair "
+                    f"silently answers zero rows to every BM25 query"
                 )

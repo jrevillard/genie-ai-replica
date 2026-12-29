@@ -1,7 +1,7 @@
 {{- $services := .Values.services | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
-{{- /* The legacy-query family's flag (#2359): the BFF legacy relay dials the
-agent-service Service. */ -}}
+{{- /* The OPEA tier the backend reads (#2359's relay surface, now the
+agent tier alone): the BFF dials the agent-service Service. */ -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $data := .Values.data | default dict -}}
 {{- $dataKeycloak := $data.keycloak | default dict -}}

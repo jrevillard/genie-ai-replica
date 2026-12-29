@@ -9038,11 +9038,21 @@ config:docs-links:
     - cd ${CI_PROJECT_DIR}/site && node scripts/check-links.mjs
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      # The checker reads the whole tree: a page may pin a line of any
+      # tracked file, and a pin goes stale as soon as that file moves, so a
+      # change anywhere in the repository can break the gate (#3216, #3233).
+      # The two patterns are the halves of "every tracked file": GitLab
+      # evaluates `rules:changes` with Ruby's File.fnmatch under FNM_PATHNAME,
+      # where `*` matches one path segment (a file at the repository root)
+      # and `**/*` matches a file under a directory.  The root `.env*` entries
+      # the checker leaves out are gitignored, so they never reach a diff.
+      # A list of roots was the narrower alternative, and it drifts: a new
+      # root, or a new pin on a root the list does not name, silently drops
+      # the gate for that file.  The job is a plain node run with no install
+      # (seconds), so it runs on every merge request.
       changes:
-        - "site/content/**/*"
-        - "site/scripts/**/*"
-        - "site/hugo.toml"
-        - ".gitlab-ci.yml"
+        - "*"
+        - "**/*"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success

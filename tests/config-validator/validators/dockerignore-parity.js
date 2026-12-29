@@ -84,8 +84,9 @@ const REGEX_SPECIAL = new Set(['.', '+', '(', ')', '|', '{', '}', '$']);
 // word-boundary pair (`\b \B`) and hex (`\x##`) carry the same meaning on
 // both sides, and so does escaping a non-word character (punctuation,
 // space, an escaped backslash). Octal carries the same character only in
-// the forms both engines read identically: `\0` alone and every run whose
-// value stays ≤ `\377` (`\12`, `\041`, `\377`). Everything else is
+// the forms both engines read identically: `\0` alone and every run of two
+// digits, or three digits whose value stays ≤ `\377` (`\12`, `\041`,
+// `\377`). Everything else is
 // refused: the RE2-only escapes JavaScript does not understand (`\p{…}`,
 // `\P{…}`, `\A`, `\z`, `\Q…\E` literal quoting, `\C` one-byte match, and
 // `\a`, which is a bell there and a literal `a` here), the escapes whose

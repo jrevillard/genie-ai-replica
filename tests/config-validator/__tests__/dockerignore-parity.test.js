@@ -150,8 +150,9 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     // the RE2-only brace hex, and `\g` stands for the identity escapes Go's
     // regexp refuses outright (a pattern Docker would reject the whole file
     // on). The shared pairs — control escapes, ASCII classes, `\b` word
-    // boundary, `\x##` hex, `\0` alone, octal runs ≤ `\377`, punctuation,
-    // space and an escaped backslash — stay accepted.
+    // boundary, `\x##` hex, `\0` alone, octal runs of two digits or of
+    // three digits ≤ `\377`, punctuation, space and an escaped backslash —
+    // stay accepted.
     for (const pattern of [
       'prefix\\Qa*b\\E',
       'byte\\C',

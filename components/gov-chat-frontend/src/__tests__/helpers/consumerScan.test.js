@@ -147,7 +147,11 @@ describe('consumerOffences', () => {
       expect(scan('<DsPill variant="info" />')).toEqual(['empty element (no slot content)']);
       expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
       // whitespace-only slot content is no content either: Vue's compiler
-      // condenses it away, so the pill renders empty
+      // condenses it away, so the pill renders empty. The verdict is a PAIR:
+      // the parse attributes no text for a whitespace-only region, and
+      // isEmptyElement tests the text with /\S/ — no single edit of either
+      // guard turns this pin red, only the pair falling out of step does,
+      // and that pair is what the gate reads
       expect(scan('<DsPill variant="info"> </DsPill>')).toEqual(['empty element (no slot content)']);
     });
 

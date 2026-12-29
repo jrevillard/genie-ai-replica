@@ -679,12 +679,21 @@ describe('scanElements — the element span follows Vue’s parser (#3259, #3262
     expect(elementsOf('<Link>a</LINK>b', 'Link').map((e) => e.html)).toEqual(['<Link>a</LINK>']);
   });
 
-  test('the close of a void element closes nothing (#3257)', () => {
-    // Vue ignores the close of a void tag: `</link>` closes nothing, so the
-    // component stays open until its own close comes.
-    expect(elementsOf('<Link>a</link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</link>b</Link>']);
-    // with the whitespace the close-tag reader allows, too
+  test('the close of a void element closes nothing even with whitespace (#3257)', () => {
+    // the close-tag reader allows whitespace after `</` — `</ link>` is the
+    // void element's close all the same, and closes nothing
     expect(elementsOf('<Link>a</ link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</ link>b</Link>']);
+  });
+
+  test('a parent’s close implies the close of EVERY element it leaves open (#3259)', () => {
+    // `<div><b><span>x</div>` leaves two elements open when the div closes:
+    // Vue closes both of them THERE, at the div's close tag — not only the
+    // innermost one. The reader closed only the innermost and let the outer
+    // one run past its parent.
+    const template = '<div><b><span>x</div>after';
+    expect(elementsOf(template, 'span').map((e) => e.html)).toEqual(['<span>x']);
+    expect(elementsOf(template, 'b').map((e) => e.html)).toEqual(['<b><span>x']);
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div><b><span>x</div>']);
   });
 
   test('the text after the last tag is the open element’s own (#3242)', () => {

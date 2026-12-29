@@ -146,6 +146,9 @@ describe('consumerOffences', () => {
     test('an element with no slot content is flagged', () => {
       expect(scan('<DsPill variant="info" />')).toEqual(['empty element (no slot content)']);
       expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
+      // whitespace-only slot content is no content either: Vue's compiler
+      // condenses it away, so the pill renders empty
+      expect(scan('<DsPill variant="info"> </DsPill>')).toEqual(['empty element (no slot content)']);
     });
 
     test('an attribute value holding the text <template> is not content', () => {

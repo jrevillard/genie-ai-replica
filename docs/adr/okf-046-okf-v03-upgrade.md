@@ -143,7 +143,14 @@ This initiative lands THROUGH the okf-hexagonal program's discipline, not beside
    (9506f310, plus post-v0.3 errata through f097ae8e 2026-11-18), fetched and re-read at
    the start of each wave that touches a spec clause.
 
-## Wave plan (sequenced; every wave = code+tests via MR, coverage non-decreasing, deploy-local-build before merge)
+## Wave plan (sequenced; every wave = code+tests, coverage non-decreasing, deploy-local-build before merge)
+
+**MR mechanics (operator ruling, 2026-12-28):** this MR (!1793, branch
+`docs/okf-046-v03-upgrade`) is the initiative's **integration MR** — it carries this ADR and
+the work plan AND accumulates all development. Every slice gets its own branch **cut from
+this branch** with its own MR **targeting this branch**; slice MRs merge into here
+(squash per convention), and this MR merges to `main` only when its slices are done — the
+docs never merge alone (no doc-only MRs, standing rule).
 
 | Wave | Scope | Size | Status |
 |---|---|---|---|

@@ -824,7 +824,10 @@ const SPACING_PROPERTY = /^(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-
  * matched it, and the tree carries none; widen the reader before relying on
  * that shape. Nested CSS counts each declaration once: splitDeclarations
  * never fragments a nested rule's body into declaration-shaped ghosts, and
- * the brace-skip below refuses any fragment that still carries braces.
+ * the brace-skip below refuses any fragment that still carries braces — a
+ * declaration written AFTER a nested rule in the same enclosing body is the
+ * documented miss (its remainder joins the brace-carrying part; the
+ * cssSource.test pin records it).
  */
 function spacingDeclarations(style) {
   const out = [];

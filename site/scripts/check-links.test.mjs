@@ -29,11 +29,13 @@ function write(root, rel, body) {
   writeFileSync(file, body);
 }
 
-/** A fixture that mirrors the real content tree: a section with a page, and a
- *  legacy alias kept for a page that moved. */
+/** A fixture that mirrors the real content tree: a section with a page, a
+ *  legacy alias kept for a page that moved, and a site configuration every
+ *  test invocation reads — the checker refuses to run without one. */
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'check-links-'));
   fixtureRoots.push(root);
+  write(root, 'hugo.toml', 'baseURL = "https://example.org/"\n');
   write(root, 'docs/_index.md', '---\ntitle: "Docs"\n---\n\n# Docs\n');
   write(root, 'docs/operate/_index.md', '---\ntitle: "Operations"\n---\n\n# Ops\n');
   write(root, 'docs/operate/page.md', '---\ntitle: "Page"\naliases:\n  - /docs/operations/page/\n---\n\n# Page\n');
@@ -180,6 +182,7 @@ test('rejects a link to the project on the wrong GitLab host', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /wrong GitLab host/);
   assert.match(r.out, /gitlab\.com\/un\/itu\/genie-ai/);
+  assert.ok(r.out.includes('use https://gitlab.com/international-telecommunications-union/genie-ai'), r.out);
 });
 
 test('accepts a link to the project on the self-hosted GitLab', () => {
@@ -312,14 +315,59 @@ test('accepts a relref shortcode that points at an existing page', () => {
   assert.equal(r.code, 0, r.out);
 });
 
-test('rejects a site configuration the checker cannot model', () => {
+// One hostile configuration per condition the guard reads. Each row is its own
+// test: a condition whose branch is removed fails that test and no other.
+for (const [condition, config, setting] of [
+  ['uglyURLs', 'uglyURLs = true\n', /uglyURLs/],
+  ['a [permalinks] table', '[permalinks]\npost = "/:slug/"\n', /permalinks/],
+  ['a permalinks key', 'permalinks = { post = "/:slug/" }\n', /permalinks/],
+  ['a non-github anchor style', '[markup.goldmark.parser]\nautoIDType = "blackfriday"\n', /autoIDType/],
+  ['more than one language', '[languages.en]\ntitle = "English"\n\n[languages.fr]\ntitle = "Français"\n', /languages/]
+]) {
+  test(`rejects a site configuration the checker cannot model: ${condition}`, () => {
+    const root = fixture();
+    writeFileSync(join(root, 'hugo.toml'), config);
+    const r = run(root);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /site configuration/);
+    assert.match(r.out, setting);
+  });
+}
+
+test('accepts the guarded settings when they carry the value the site runs on', () => {
   const root = fixture();
-  const config = join(root, 'hugo.toml');
-  writeFileSync(config, 'baseURL = "https://example.org/"\nuglyURLs = true\n');
-  const r = run(root, { config });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /uglyURLs/);
+  writeFileSync(join(root, 'hugo.toml'), 'uglyURLs = false\n[markup.goldmark.parser]\nautoIDType = "github"\n');
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
 });
+
+for (const [what, configPath] of [
+  ['missing', (root) => join(root, 'nowhere', 'hugo.toml')],
+  ['a directory', (root) => root]
+]) {
+  test(`fails loudly when the site configuration is ${what}`, () => {
+    const root = fixture();
+    const config = configPath(root);
+    const r = run(root, { config });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /site configuration/);
+    assert.ok(r.out.includes(config), r.out);
+  });
+}
+
+for (const [what, repoRootPath] of [
+  ['missing', (root) => join(root, 'nowhere')],
+  ['a file', (root) => join(root, 'hugo.toml')]
+]) {
+  test(`fails loudly when the repository root is ${what}`, () => {
+    const root = fixture();
+    const repoRoot = repoRootPath(root);
+    const r = run(root, { repoRoot });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /repository root/);
+    assert.ok(r.out.includes(repoRoot), r.out);
+  });
+}
 
 // Nothing here may create `components/gov-chat-backend/src/host/ghost`: the
 // placeholder test relies on that directory NOT existing, otherwise the
@@ -371,6 +419,7 @@ test('rejects a source line pin past the end of the file', () => {
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /past the end/);
+  assert.equal(r.out.match(/past the end/g).length, 1, 'a path under the backend root is reported once');
 });
 
 test('rejects zero and reversed source line pins', () => {
@@ -406,6 +455,7 @@ test('validates #L line pins on existing files', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /line 441 is past the end/);
   assert.doesNotMatch(r.out, /line 440 is past the end/);
+  assert.equal(r.out.match(/line 441 is past the end/g).length, 1, 'a blob link to the backend is reported once');
 });
 
 test('resolves backend-relative src paths against the backend root', () => {
@@ -461,4 +511,99 @@ test('still reports a dead source path followed by a Markdown footnote marker', 
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /src\/host\/missing\.js/);
+});
+
+// A line pin is checked wherever it is attached to a path written from the
+// repository root, whatever the root. The files below cover four shapes: a
+// root file with an extension, one without, a tracked dot-entry of the root,
+// and paths nested under other roots.
+const ROOTED_FILES = [
+  'docker-compose.yaml',
+  'env',
+  '.gitlab-ci.yml',
+  'genie-ai-overlay/chatqna/genieai_chatqna.py',
+  'api-gateway-solution/new-config/kong_config.json',
+  'configs/keycloak/genie-realm.yaml'
+];
+
+function rootedPage(body) {
+  const root = sourcePage(body);
+  // Both dotfiles of the root: the checker exempts the whole `.env*` family, not one name.
+  for (const path of [...ROOTED_FILES, '.env', '.env.local']) write(root, path, 'line\n'.repeat(10));
+  return root;
+}
+
+test('rejects a line pin past the end of any repository-rooted file', () => {
+  const root = rootedPage(`See ${ROOTED_FILES.map((path) => `\`${path}:11\``).join(', ')}.\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  for (const path of ROOTED_FILES) assert.ok(r.out.includes(`${path}:11`), r.out);
+});
+
+test('accepts every line pin that is valid or that the repository root cannot attribute', () => {
+  const valid = ROOTED_FILES.map((path) => `\`${path}:1-10\``).join(', ');
+  const root = rootedPage(
+    `Valid ${valid}. Bare \`kong_config.json:99999\`, dotfiles \`.env:99999\` and \`.env.local:99999\`, image \`quay.io/keycloak/keycloak:26\`, host \`localhost:99999\`, relative \`../env:99999\`, placeholder \`configs/keycloak/.../x.yaml:12\`, dependency \`components/gov-chat-frontend/node_modules/pkg/index.js:1\`.\n`
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+const BLOB_LINK =
+  'international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L11';
+
+// One blob link to this project per row: as a Markdown link with its host, and
+// as a path written without it.
+for (const [form, link] of [
+  ['with its host', `[kong](https://gitlab.com/${BLOB_LINK})`],
+  ['without its host', `\`${BLOB_LINK}\``]
+]) {
+  test(`rejects an invalid line pin in a GitLab blob link to this project, ${form}`, () => {
+    const root = rootedPage(`${link}\n`);
+    const r = run(root, { repoRoot: root });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /past the end/);
+    assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L11'), r.out);
+  });
+}
+
+test('leaves a GitLab blob link to another repository alone', () => {
+  const root = rootedPage(
+    '[deploy](https://gitlab.com/international-telecommunications-union/genie-ai-deploy/-/blob/main/configs/keycloak/removed.yaml#L5) and [fork](https://gitlab.com/someone/genie-ai/-/blob/main/env#L99999)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('leaves a port or a version written after the name of a root directory alone', () => {
+  const root = rootedPage('Serve `site:1313`, `deploy:8080`, `charts:0.2.149`.\n');
+  for (const dir of ['site', 'deploy', 'charts']) mkdirSync(join(root, dir));
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('rejects a line pin attached to a directory under a repository root', () => {
+  const root = rootedPage('`configs/keycloak:11`\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /attached to a directory/);
+});
+
+test('rejects a blob link whose path is a directory of the root', () => {
+  const root = rootedPage('`international-telecommunications-union/genie-ai/-/blob/main/configs#L11`\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /attached to a directory/);
+});
+
+test('checks a line pin on a path written under another component', () => {
+  const root = rootedPage(
+    'Frontend `components/gov-chat-frontend/src/host/removed.js:3` and `components/gov-chat-frontend/shared/lib/removed.js:3`.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('components/gov-chat-frontend/src/host/removed.js'), r.out);
+  assert.ok(r.out.includes('components/gov-chat-frontend/shared/lib/removed.js'), r.out);
 });

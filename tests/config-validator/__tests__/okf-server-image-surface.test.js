@@ -20,7 +20,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseDockerfileCopySources } = require('../validators/dockerignore-parity');
+const { parseDockerfileCopySources, runtimeStageLines } = require('../validators/dockerignore-parity');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const DOCKERFILE = path.join(ROOT, 'components/okf-server/Dockerfile');
@@ -28,15 +28,7 @@ const DOCKERFILE = path.join(ROOT, 'components/okf-server/Dockerfile');
 describe('the okf-server image COPY surface (#3251)', () => {
   const content = fs.readFileSync(DOCKERFILE, 'utf8');
   const sources = parseDockerfileCopySources(content);
-  // The stage Docker ships is the last one, whatever it is called: the tests
-  // below read it from its `FROM` line to the end of the file.
-  const stages = [...content.matchAll(/^FROM\s.*$/gm)];
-  const lastStage = stages[stages.length - 1];
-  const runtimeStage = lastStage ? content.slice(lastStage.index) : '';
-  const runtimeLines = runtimeStage
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const { stages, lastStage, lines: runtimeLines } = runtimeStageLines(content);
 
   test('there are two stages and the final one is the slim base', () => {
     // The base images are not pinned here: a base-image bump is not a change

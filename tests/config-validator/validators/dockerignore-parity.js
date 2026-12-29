@@ -288,10 +288,10 @@ function dockerignoreMatches(rules, filePath) {
 const YAML_PARSE_OPTIONS = { maxAliasCount: 10000, merge: true };
 
 // Parse the CI file once for both consumers (context discovery and the
-// build-line coverage guard of findParityGaps). Merge keys must be enabled
-// explicitly: without `merge: true` the yaml package keeps `<<` as a literal
-// key and a job that receives its `variables` through `<<: *anchor` looks
-// variable-less (#3250).
+// build-line coverage guard of findParityGaps share the one document).
+// Merge keys must be enabled explicitly: without `merge: true` the yaml
+// package keeps `<<` as a literal key and a job that receives its
+// `variables` through `<<: *anchor` looks variable-less (#3250).
 function parseGitlabCiDocument(content) {
   return YAML.parse(content, YAML_PARSE_OPTIONS);
 }
@@ -303,9 +303,9 @@ function parseGitlabCiDocument(content) {
 // discovery pin that counted literal `CONTEXT:` lines. Hidden keys
 // (`.template`) are templates, not jobs; a `parallel:matrix` job's
 // per-dimension variables are not resolvable here and are caught by the
-// build-line coverage guard instead.
-function parseGitlabCiBuildContexts(content) {
-  const document = parseGitlabCiDocument(content);
+// build-line coverage guard instead. Accepts a pre-parsed document so a
+// caller that also needs the document does not parse the file twice.
+function parseGitlabCiBuildContexts(content, document = parseGitlabCiDocument(content)) {
   const jobs = [];
   for (const [name, job] of Object.entries(document || {})) {
     if (name.startsWith('.')) continue;
@@ -380,6 +380,24 @@ function parseDockerfileCopySources(content) {
     }
   }
   return sources;
+}
+
+// The stage Docker ships is the LAST one (no --target is used by the CI
+// builds these gates cover), read from its `FROM` line to the end of the
+// file. The image-surface tests consume this: the FROM-line grammar (flags,
+// AS casing, what counts as a stage) lives here, in one place.
+function runtimeStageLines(content) {
+  const stages = [...content.matchAll(/^FROM\s.*$/gm)];
+  const lastStage = stages[stages.length - 1];
+  const runtimeStage = lastStage ? content.slice(lastStage.index) : '';
+  return {
+    stages,
+    lastStage,
+    lines: runtimeStage
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+  };
 }
 
 // Dockerfile-specific ignore file wins over the context-root one.
@@ -674,8 +692,9 @@ function findCiBuildLineGaps(document, jobs) {
 // The full real-tree check. `root` is the repository root.
 function findParityGaps(root) {
   const ciText = fs.readFileSync(path.join(root, '.gitlab-ci.yml'), 'utf8');
-  const jobs = parseGitlabCiBuildContexts(ciText);
-  const gaps = findCiBuildLineGaps(parseGitlabCiDocument(ciText), jobs);
+  const ciDocument = parseGitlabCiDocument(ciText);
+  const jobs = parseGitlabCiBuildContexts(ciText, ciDocument);
+  const gaps = findCiBuildLineGaps(ciDocument, jobs);
 
   let trackedFiles;
   try {
@@ -802,5 +821,6 @@ module.exports = {
   parseDockerignore,
   parseGitlabCiBuildContexts,
   parseDockerfileCopySources,
+  runtimeStageLines,
   findParityGaps
 };

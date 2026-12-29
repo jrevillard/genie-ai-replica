@@ -124,12 +124,14 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     // Inside a bracket expression `|`, `{` and `}` are literal — moby's
     // bracket parser and RE2 both read `[a|b]` as the class of `a`, `|` and
     // `b`, exactly what the port compiles — so they stay accepted there, as
-    // does an escape pair (`\\p` is an escaped backslash then a literal p).
-    expect(parseDockerignore('logs/[a|b]/*.tmp\n')[0].pattern).toBe('logs/[a|b]/*.tmp');
+    // does an escape pair (`\\p` is an escaped backslash then a literal p),
+    // inside a class or out.
     const classRules = parseDockerignore('logs/[a|b]/*.tmp\n');
+    expect(classRules[0].pattern).toBe('logs/[a|b]/*.tmp');
     expect(dockerignoreMatches(classRules, 'logs/a/x.tmp')).toBe(true);
     expect(dockerignoreMatches(classRules, 'logs/b/x.tmp')).toBe(true);
     expect(dockerignoreMatches(classRules, 'logs/c/x.tmp')).toBe(false);
+    expect(parseDockerignore('[a\\p]\n')[0].pattern).toBe('[a\\p]');
     expect(parseDockerignore('dir\\\\path\n')[0].pattern).toBe('dir\\\\path');
   });
 });
@@ -323,8 +325,9 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
   test('build lines in before_script and through an extends chain are judged (#3250)', () => {
     // GitLab resolves `extends:` on its own side — the yaml package only
     // resolves `<<:` — so a job that inherits its build lines from a hidden
-    // template through extends, or runs them in before_script, must still
-    // be judged by the coverage guard.
+    // template through extends (string or array form), or runs them in
+    // before_script, must still be judged by the coverage guard. A parent
+    // name with no matching key is skipped, not a crash.
     const report = run({
       '.gitignore': '',
       '.gitlab-ci.yml': [
@@ -335,13 +338,22 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
         '    - docker buildx build -f Dockerfile.tpl .',
         'build:extends:',
         '  extends: .build-template',
+        'build:extends-array:',
+        '  extends:',
+        '    - .build-template',
+        '  variables:',
+        '    IMAGE_NAME: inherited',
         'build:before:',
         '  before_script:',
         '    - docker build -t x .',
+        'build:missing-parent:',
+        '  extends: .does-not-exist',
+        '  script:',
+        '    - echo no build line here',
         ''
       ].join('\n')
     });
-    expect(report.gaps.map((gap) => gap.job).sort()).toEqual(['build:before', 'build:extends']);
+    expect(report.gaps.map((gap) => gap.job).sort()).toEqual(['build:before', 'build:extends', 'build:extends-array']);
     expect(report.gaps.every((gap) => gap.reason.includes('no CONTEXT/DOCKERFILE'))).toBe(true);
   });
 
@@ -571,31 +583,34 @@ describe('the repository build contexts match the ignore rules', () => {
 
 describe('the name-rule parity block is identical across .dockerignore files (#3250)', () => {
   test('every file carrying the block carries the same rule list', () => {
-    // The parity block (the `# Name-rule parity` comment through its last
-    // rule, `**/certs`) is duplicated in every tracked .dockerignore; two
-    // files carry `**/google-credentials*.json` before the block instead of
-    // inside it, and the root context appends its own rules after it. What
-    // must not drift is the rule list itself: this file's block is written
-    // by copy, so a rule edited in one copy and not the others silently
-    // narrowed one build context's parity. Comments and blank lines are
-    // dropped; only the `**/` rules are compared, minus the credentials
-    // glob (its own gate — credentials-ignore-parity — pins where it sits).
+    // The parity block (the `# Name-rule parity` comment through its rule
+    // list, ended structurally at the first blank line after the marker)
+    // is duplicated in every tracked .dockerignore; two files carry
+    // `**/google-credentials*.json` before the block instead of inside it,
+    // and the root context appends its own sections after the blank line.
+    // What must not drift is the rule list itself: each file's block is
+    // written by copy, so a rule edited in one copy and not the others
+    // silently narrowed one build context's parity. The blank line is the
+    // boundary on purpose — a rule appended after `**/certs` but before it
+    // is inside the block and must be caught, which a sentinel anchored on
+    // `**/certs` would miss. Rules are read with parseDockerignore (the
+    // parser under test, so the comparison cannot disagree with what
+    // Docker reads); only `**/` patterns are compared, minus the
+    // credentials glob (its own gate — credentials-ignore-parity — pins
+    // where it sits).
     const files = trackedFiles().filter((file) => file.endsWith('.dockerignore'));
     const blocks = [];
     for (const file of files) {
       const content = fs.readFileSync(path.join(ROOT, file), 'utf8');
-      if (!content.includes('# Name-rule parity')) continue;
       const start = content.indexOf('# Name-rule parity');
-      const end = content.indexOf('**/certs', start);
-      // The block ends at its last rule; a truncated block is drift too,
-      // not a file to skip.
-      expect(end).toBeGreaterThan(start);
+      if (start === -1) continue;
+      const blockEnd = content.indexOf('\n\n', start);
+      const blockText = blockEnd === -1 ? content.slice(start) : content.slice(start, blockEnd);
       blocks.push({
         file,
-        rules: content
-          .slice(start, end + '**/certs'.length)
-          .split('\n')
-          .filter((line) => line.startsWith('**/') && line.trim() !== '**/google-credentials*.json')
+        rules: parseDockerignore(blockText)
+          .map((rule) => rule.pattern)
+          .filter((pattern) => pattern.startsWith('**/') && pattern !== '**/google-credentials*.json')
       });
     }
     // Every tracked .dockerignore carries the block: a new context file

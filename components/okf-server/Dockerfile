@@ -36,19 +36,14 @@ WORKDIR /app
 COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/shared-lib ./shared-lib
-# Copy only what okf-server serves (#3251), same doctrine as the backend
-# image (#3180): the component tree also carries the 232-file __tests__/ tree
-# and agent instruction files, and a whole-tree COPY would bake any file
-# sitting there into a layer — a secret under a name no ignore glob knows
-# included. src/ requires services/ (the ../../../../services/*-service
-# imports), so the runtime surface is the two directories together — plus
-# scripts/, which DOES ship deliberately: its operator tools
-# (check-okf-repo.js, republish-with-tags.js, migrate-frontmatter-to-repo-doc.js)
-# resolve shared-lib through the in-container '../shared-lib' spelling (their
-# dev-checkout runs take the ../../shared/lib fallback), so they are written
-# to run inside this image. The shared-lib import contract
+# Copy only the runtime surface (#3251), same doctrine as the backend image
+# (#3180): src/ requires services/, and scripts/ ships deliberately (its
+# operator tools resolve shared-lib through the in-container '../shared-lib'
+# spelling). The full rationale, and the gate pinning these exact lines:
+# tests/config-validator/__tests__/okf-server-image-surface.test.js; the
+# shared-lib import contract
 # (components/shared/lib/__tests__/shared-lib-import-contract.test.js)
-# derives the image layout from these COPY lines.
+# derives the image layout from these COPY lines too.
 COPY okf-server/src ./src
 COPY okf-server/services ./services
 COPY okf-server/scripts ./scripts

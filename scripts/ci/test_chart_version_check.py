@@ -260,6 +260,20 @@ def _scrubbed_env(env_extra=None):
     return env
 
 
+def _load_gate_module():
+    """The gate as an importable module, for tests that count its git
+    invocations (a subprocess cannot be counted from here). The module
+    runs nothing at import: main() is behind the __main__ guard."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "chart_version_check_under_test", SCRIPT
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _merge_result_checkout(checkout, ref):
     """Turn a checkout into the merge-result shape an MR pipeline tests
     against: the identity configured, the branch merged in."""
@@ -1409,6 +1423,69 @@ def test_the_release_line_lists_cannot_drift():
     )
     ci_patterns = sorted(variables["CHART_RELEASE_LINE_PATTERNS"].split())
     assert ci_patterns == gate_patterns == shell_patterns
+
+
+def test_the_collision_check_diffs_one_pair_not_every_pair(tmp_path, monkeypatch):
+    """#3184: the collision check compared every candidate pair with ONE
+    `git diff` process each — quadratic in the version group (a carried
+    number lives on many states of a line: 30 states sharing one number
+    measured 1185 diff processes). The comparison is FINGERPRINTS now:
+    one `git ls-tree` per state, compared in Python, with the ONE
+    reported pair still diffed (its changed-path list is part of the
+    verdict). This fixture: three landed states carrying the same
+    number over three different chart contents. The verdict must be the
+    pair the rule reports, and the diff count must stay at ONE — a
+    return to per-pair diffing fails this test."""
+    repo = tmp_path / "fingerprint-group"
+    repo.mkdir()
+    _init_repo(repo)
+    shas = []
+    for index in range(3):
+        _write(repo, f"{CHART}/values.yaml", f"a: {index}\n")
+        _write(
+            repo, f"{CHART}/Chart.yaml",
+            "name: genieai-umbrella\nversion: 0.2.2\n",
+        )
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", f"three states, one number {index}")
+        shas.append(_git(repo, "rev-parse", "HEAD"))
+    gate = _load_gate_module()
+    # The module's git() helper runs in the PROCESS's working directory:
+    # the fixture repo is the cwd the pair comparison must read.
+    monkeypatch.chdir(repo)
+    calls = []
+    real_git = gate.git
+
+    def counting_git(*args):
+        calls.append(args[0])
+        return real_git(*args)
+
+    gate.git = counting_git
+    try:
+        reuse = gate.spent_number(
+            [],
+            [(sha, "0.2.2") for sha in shas],
+            CHART,
+        )
+    finally:
+        gate.git = real_git
+    assert reuse is not None
+    first, second, version, changed, case = reuse
+    assert case == "landed"
+    assert version == "0.2.2"
+    # The verdict's changed paths still come from ONE git diff of the
+    # reported pair.
+    assert calls.count("diff") == 1, (
+        "the collision check must diff only the pair it reports — a diff "
+        "per candidate pair is the quadratic cost #3184 removed"
+    )
+    # The fingerprints: at most one ls-tree per state — never one per
+    # pair (the first collision short-circuits the walk, so a group of
+    # three may fingerprint only its first two states).
+    assert calls.count("ls-tree") <= len(shas), (
+        "the fingerprints must be computed at most once per state, not "
+        "per pair"
+    )
 
 
 def test_a_push_that_sets_a_spent_number_back_without_touching_the_content_fails(

@@ -132,6 +132,7 @@ Exit codes:
 
 import functools
 import fnmatch
+import hashlib
 import os
 import subprocess
 import sys
@@ -931,6 +932,35 @@ def content_differs(first, second, chart):
     return watched_diff(first, second, chart)[1]
 
 
+def content_fingerprint(sha, chart):
+    """The chart content's fingerprint at one state, or None when the
+    state cannot be read.
+
+    The content is the watched paths minus the chart's own manifest —
+    the SAME set watched_diff diffs — captured as one ls-tree listing
+    (mode, object, path per blob). Two states carry the same content
+    exactly when their fingerprints are equal, so the collision check
+    can compare states without diffing each PAIR (#3184: the version is
+    carried forward along a release line, one number lives on many
+    states, and a diff per pair was quadratic in that group — 30 states
+    sharing one number measured 1185 git processes).
+
+    The manifest's exclusion matches watched_diff's rule, so the
+    fingerprint comparison and the span's judgment cannot disagree about
+    what counts as content. An unreadable state (rc != 0) answers None:
+    the caller falls back to the pair's diff, preserving the old
+    semantics for a state ls-tree cannot read.
+    """
+    rc, out = git("ls-tree", "-r", "--full-tree", sha, "--", *WATCHED)
+    if rc != 0:
+        return None
+    manifest = f"\t{chart}/Chart.yaml"
+    lines = [line for line in out.split("\n") if line and not line.endswith(manifest)]
+    return hashlib.sha256(
+        "\n".join(lines).encode("utf-8", "replace")
+    ).hexdigest()
+
+
 def spent_number(states, new_states, chart):
     """The pair of states that spend one version number on two chart trees.
 
@@ -942,12 +972,38 @@ def spent_number(states, new_states, chart):
     A state that carries NO version (the chart does not exist there)
     spends no number and is never compared.
 
+    The comparison is FINGERPRINTS (#3184): one `git ls-tree` per state,
+    compared in Python — a diff process per candidate pair was quadratic
+    in the version group. Only the ONE pair a collision is reported for
+    is diffed (its changed paths are part of the verdict, and the paths
+    must be the real ones). A state whose fingerprint cannot be read
+    falls back to the pair's diff, so the verdicts are the ones the
+    per-pair comparison would have answered.
+
     Returns (first, second, version, changed paths, case) for the first
     collision, or None when the landed states spend every number once.
     The case is "landed" when the collision is between two states this
     change lands (two commits of one push) and "existing" when it is
     between a landed state and one the line already held.
     """
+    fingerprints = {}
+
+    def fingerprint(sha):
+        # One ls-tree per state for the whole check, not one per pair.
+        if sha not in fingerprints:
+            fingerprints[sha] = content_fingerprint(sha, chart)
+        return fingerprints[sha]
+
+    def pair_differs(first, second):
+        """The two states carry different chart content. Fingerprints
+        first; a state that cannot be fingerprinted falls back to the
+        pair's diff."""
+        first_fp = fingerprint(first)
+        second_fp = fingerprint(second)
+        if first_fp is None or second_fp is None:
+            return bool(content_differs(first, second, chart))
+        return first_fp != second_fp
+
     landed = {sha for sha, _ in new_states}
     existing = [(sha, version) for sha, version in states if sha not in landed]
     # Two landed states against each other: a push lands every commit it
@@ -960,8 +1016,8 @@ def spent_number(states, new_states, chart):
         for other, other_version in new_states[index + 1:]:
             if other_version is None or other_version != version:
                 continue
-            changed = content_differs(sha, other, chart)
-            if changed:
+            if pair_differs(sha, other):
+                changed = content_differs(sha, other, chart)
                 return sha, other, version, changed, "landed"
     # A landed state against the states the line already holds.
     #
@@ -982,8 +1038,8 @@ def spent_number(states, new_states, chart):
         if not same:
             continue
         other = same[-1]
-        changed = content_differs(other, sha, chart)
-        if changed:
+        if pair_differs(other, sha):
+            changed = content_differs(other, sha, chart)
             return other, sha, version, changed, "existing"
     return None
 

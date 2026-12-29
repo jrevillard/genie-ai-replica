@@ -786,8 +786,11 @@ const VOID_ELEMENTS = new Set([
  *  comment; Vue's `stateBeforeClosingTagName` skips the whitespace and
  *  reads the name)
  *  and the name — `</ div>` closes the div, the way Vue's tokenizer reads
- *  it. */
-const CLOSE_TAG_NAME = new RegExp(`^</\\s*(${TAG_NAME_SRC})`);
+ *  it. A `/` right after the name stays IN the name (#3291): Vue's
+ *  `stateInClosingTagName` ends the name on `>` or whitespace only, so
+ *  `</div/>` names `div/` — it matches nothing on the open stack and the
+ *  tag is dropped, the way Vue drops an invalid end tag. */
+const CLOSE_TAG_NAME = new RegExp(`^</\\s*([A-Za-z][\\w.:/-]*)`);
 
 /** The index just past the `>` that ends the tag opening at `at`, read with
  *  HTML5's attribute state machine (#3269).
@@ -808,7 +811,15 @@ const CLOSE_TAG_NAME = new RegExp(`^</\\s*(${TAG_NAME_SRC})`);
  *  after-attribute-value and self-closing. A quote away from a value is an
  *  attribute-NAME character (it opens nothing), and an `=` that follows no
  *  name STARTS one — so `<div ="x>y">` opens no value and the tag ends at
- *  its own `>`, as HTML5 and Vue read it. */
+ *  its own `>`, as HTML5 and Vue read it.
+ *
+ *  The return carries the tag's end AND the self-closing verdict — the
+ *  machine's own answer, not a suffix test on the tag text (#3289): an
+ *  UNQUOTED value ending in `/` (`<div a=1/>`) rides the `/` as value text,
+ *  so the `>` closes a plain open tag where the old `endsWith('/>')` read a
+ *  self-closing one. The verdict is true only when the `>` is reached IN
+ *  the self-closing state; a `/` followed by anything else is HTML5's
+ *  unexpected solidus and continues as an attribute. */
 function tagEnd(src, at) {
   let state = 'name';
   let j = at + 1;
@@ -819,7 +830,7 @@ function tagEnd(src, at) {
         if (WS.test(c)) {
           state = 'before-attr-name';
           j += 1;
-        } else if (c === '>') return j + 1;
+        } else if (c === '>') return { end: j + 1, selfClosed: false };
         else if (c === '/') {
           state = 'self-closing';
           j += 1;
@@ -830,7 +841,7 @@ function tagEnd(src, at) {
           j += 1;
           continue;
         }
-        if (c === '>') return j + 1;
+        if (c === '>') return { end: j + 1, selfClosed: false };
         if (c === '/') {
           state = 'self-closing';
           j += 1;
@@ -848,7 +859,7 @@ function tagEnd(src, at) {
         } else if (c === '/') {
           state = 'self-closing';
           j += 1;
-        } else if (c === '>') return j + 1;
+        } else if (c === '>') return { end: j + 1, selfClosed: false };
         else if (c === '=') {
           state = 'before-attr-value';
           j += 1;
@@ -869,7 +880,7 @@ function tagEnd(src, at) {
           j += 1;
           continue;
         }
-        if (c === '>') return j + 1;
+        if (c === '>') return { end: j + 1, selfClosed: false };
         // a name may follow another attribute directly — HTML5 opens a new
         // attribute here, with no whitespace between them
         state = 'attr-name';
@@ -889,7 +900,7 @@ function tagEnd(src, at) {
           j += 1;
           continue;
         }
-        if (c === '>') return j + 1;
+        if (c === '>') return { end: j + 1, selfClosed: false };
         state = 'value-unquoted';
         continue;
       case 'value-dq':
@@ -914,21 +925,59 @@ function tagEnd(src, at) {
           j += 1;
           continue;
         }
-        if (c === '>') return j + 1;
+        if (c === '>') return { end: j + 1, selfClosed: false };
         j += 1;
         continue;
       case 'after-attr-value':
         state = 'before-attr-name';
         continue;
       case 'self-closing':
-        if (c === '>') return j + 1;
+        if (c === '>') return { end: j + 1, selfClosed: true };
         state = 'before-attr-name';
         continue;
       default:
-        return src.length;
+        return { end: src.length, selfClosed: false };
     }
   }
-  return src.length;
+  return { end: src.length, selfClosed: false };
+}
+
+/** True when the open tag at `lt` (its name read as `name`) puts Vue's
+ *  tokenizer in RCDATA mode: the name is `title` or `textarea`, spelled with
+ *  the LOWERCASE first two bytes the tokenizer's dispatch compares raw
+ *  (`t`, then `i` or `e`) and the rest of the name case-insensitively. So
+ *  `<Title>`, `<TEXTAREA>` and `<tItle>` are normal elements — their bodies
+ *  ARE parsed for markup, the way the oracle parses them — while `<tiTle>`
+ *  and `<teXtarea>` enter RCDATA (#3290). A longer name (`<title2>`,
+ *  `<title.foo>`) fails the sequence's end check and is a normal element. */
+function entersRcdata(name, src, lt) {
+  const lower = name.toLowerCase();
+  if (lower !== 'title' && lower !== 'textarea') return false;
+  if (src[lt + 1] !== 't' || (src[lt + 2] !== 'i' && src[lt + 2] !== 'e')) return false;
+  return src[lt + 2] === 'i' ? lower === 'title' : lower === 'textarea';
+}
+
+/** The start of the close tag an RCDATA body ends on: `</name` matched
+ *  case-insensitively (Vue's `(c | 32)` comparison), with a whitespace or
+ *  `>` right after the sequence — a lookalike close (`</textareaX>`,
+ *  `</textarea/>`) resets to text, the way Vue's stateInRCDATA resets its
+ *  sequence index (#3290). -1 when the close never comes: the body runs to
+ *  the end of the template, the way Vue reads an unterminated RCDATA
+ *  region. */
+function rcdataCloseStart(src, from, lower) {
+  const seq = `</${lower}`;
+  let k = from;
+  while ((k = src.indexOf('<', k)) !== -1) {
+    if (k + seq.length > src.length) return -1;
+    let n = 1;
+    while (n < seq.length && (src.charCodeAt(k + n) | 32) === (seq.charCodeAt(n) | 32)) n += 1;
+    if (n === seq.length) {
+      const d = src[k + n];
+      if (d === '>' || WS.test(d)) return k;
+    }
+    k += 1;
+  }
+  return -1;
 }
 
 /** Every element of `template`, with the span Vue's parser gives it.
@@ -951,17 +1000,19 @@ function tagEnd(src, at) {
  *  - an element whose own close never comes is closed at the close tag of
  *    the element that encloses it — an implied close, at that close tag's
  *    start (#3259) — or, with no enclosing close either, at the end of the
- *    template (#3242).
- *
- *  KNOWN DIVERGENCES from Vue's parser, none of which a template Prettier
- *  emits reaches, all filed rather than approximated silently:
- *  #3289 — an UNQUOTED attribute value ending in `/` (`<div a=1/>`) is read
- *  as self-closing where Vue keeps the element open and consumes the `/` as
- *  value text; #3290 — the RCDATA body of a `<textarea>`/`<title>` is parsed
- *  for elements where Vue reads it as one text node; #3291 — a `/` inside a
- *  close tag's name (`</div/>`) is dropped from the name where Vue folds it
- *  into the name and rejects the tag. All three are behaviour this reader
- *  carried over from its depth-counter predecessor.
+ *    template (#3242);
+ *  - a `/` right after a close tag's name folds INTO the name, the way
+ *    Vue's `stateInClosingTagName` keeps it: `</div/>` names `div/`,
+ *    matches nothing and is dropped as an invalid end tag, so the element
+ *    stays open (#3291);
+ *  - after an open `<textarea>`/`<title>` (the lowercase-first-two-bytes
+ *    spelling the tokenizer's dispatch requires — `entersRcdata`) the
+ *    tokenizer is in RCDATA: the body is ONE text node, read to the
+ *    matching case-insensitive close and never parsed for elements
+ *    (#3290), and a self-closing `<textarea/>` enters no RCDATA;
+ *  - self-closing is the attribute machine's own verdict (`tagEnd`, #3289):
+ *    an unquoted value ending in `/` (`<div a=1/>`) rides the `/` as value
+ *    text and the element stays open, the way Vue reads it.
  *
  *  Each element carries its own text and its child elements, so a consumer
  *  can ask what Vue would render inside it without a second parse.
@@ -992,7 +1043,7 @@ function parseElements(template) {
     // open element
     const between = raw.slice(textEnd, lt);
     if (stack.length && HAS_TEXT.test(between)) stack[0].text += between;
-    const j = tagEnd(src, lt);
+    const { end: j, selfClosed } = tagEnd(src, lt);
     let tagText = src.slice(lt, j);
     textEnd = j;
     const name = tagNameOf(tagText);
@@ -1041,9 +1092,24 @@ function parseElements(template) {
     const parent = stack[0];
     if (parent) parent.children += 1;
     // A void element carries no content and has no close tag, and a
-    // self-closing tag closes itself: neither stays on the stack.
-    if (!VOID_ELEMENTS.has(name) && !tagText.trimEnd().endsWith('/>')) {
-      stack.unshift(el);
+    // self-closing tag closes itself: neither stays on the stack. The
+    // self-closing verdict is tagEnd's own (#3289) — the machine's answer,
+    // not the tag text's suffix.
+    if (VOID_ELEMENTS.has(name) || selfClosed) {
+      i = j;
+      continue;
+    }
+    stack.unshift(el);
+    // Vue's tokenizer enters RCDATA after a `<textarea>`/`<title>` open
+    // tag: the body is ONE text node, never parsed for elements (#3290).
+    // The scan jumps to the matching close; the loop's own text attribution
+    // and close handling take it from there. With no close the body runs
+    // to the end of the template, as Vue reads an unterminated RCDATA
+    // region.
+    if (entersRcdata(name, src, lt)) {
+      const m = rcdataCloseStart(src, j, name.toLowerCase());
+      i = m === -1 ? src.length : m;
+      continue;
     }
     i = j;
   }

@@ -734,6 +734,103 @@ describe('scanElements — the element span follows Vue’s parser (#3259, #3262
   });
 });
 
+describe('scanElements — the reader-shape divergences follow Vue’s tokenizer (#3289, #3290, #3291)', () => {
+  test('an unquoted value ending in `/` is value text, not a self-closing tag (#3289)', () => {
+    // Vue's stateInAttrValueNoQuotes ends an unquoted value on whitespace or
+    // `>` only: the `/` of `<div a=1/>` rides the value and the element stays
+    // open, with the text after it as its content. The suffix check read the
+    // tag as self-closing and cut the element at its open tag.
+    expect(elementsOf('<div a=1/>text</div>', 'div').map((e) => e.html)).toEqual(['<div a=1/>text</div>']);
+    expect(scanElements('<div a=1/>text</div>', () => true)[0].text).toBe('text');
+    // whitespace after the `/` keeps the element open the same way
+    expect(elementsOf('<div a=1/ >text</div>', 'div').map((e) => e.html)).toEqual(['<div a=1/ >text</div>']);
+    // a QUOTED value ending in `/` before whitespace never was
+    // self-closing either — the suffix check said it was
+    expect(elementsOf('<div a="b/" >text</div>', 'div').map((e) => e.html)).toEqual(['<div a="b/" >text</div>']);
+  });
+
+  test('a real self-closing tag still closes itself (#3289)', () => {
+    expect(elementsOf('<div class="a"/>x</div>', 'div').map((e) => e.html)).toEqual(['<div class="a"/>']);
+    expect(elementsOf('<div />text</div>', 'div').map((e) => e.html)).toEqual(['<div />']);
+    expect(elementsOf('<br a=1/>', 'br').map((e) => e.html)).toEqual(['<br a=1/>']);
+    // a `/` right after the name is the attribute machine's unexpected
+    // solidus: `<div/x>` opens the div and reads `x` as an attribute name
+    expect(elementsOf('<div/x>t</div>', 'div').map((e) => e.html)).toEqual(['<div/x>t</div>']);
+  });
+
+  test('a `/` inside a close tag’s name folds into the name and the tag is dropped (#3291)', () => {
+    // Vue's stateInClosingTagName ends the name on `>` or whitespace only,
+    // so `</div/>` names `div/` — it matches nothing on the open stack and is
+    // dropped as an invalid end tag (error 23), leaving the element open.
+    // The reader read `div` and closed the element early.
+    expect(elementsOf('<div>x</div/>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div/>y</div>']);
+    expect(elementsOf('<div>x</div/y>z</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div/y>z</div>']);
+    expect(elementsOf('<div>x</ div/>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</ div/>y</div>']);
+    expect(elementsOf('<div>x</div/ >y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div/ >y</div>']);
+    // a `/`-free close with attributes still closes (#3268's pin, unchanged)
+    expect(elementsOf('<div>x</div foo>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div foo>']);
+  });
+
+  test('the RCDATA body of a textarea/title is one text node, not markup (#3290)', () => {
+    // Vue's tokenizer reads the body to the matching close as text and never
+    // parses it for elements: the span answers for no element here. The
+    // reader parsed the body as markup and reported a child the browser
+    // never renders.
+    expect(elementsWithClass('<textarea><span class="x"></span></textarea>', 'x')).toEqual([]);
+    const ta = scanElements('<textarea><span class="x"></span></textarea>', () => true);
+    expect(ta).toHaveLength(1);
+    expect(ta[0].text).toBe('<span class="x"></span>');
+    expect(ta[0].children).toBe(0);
+    expect(ta[0].html).toBe('<textarea><span class="x"></span></textarea>');
+    expect(elementsOf('<title><span class="x"></span></title>', 'span')).toEqual([]);
+    expect(scanElements('<title><span class="x"></span></title>', () => true)[0].text).toBe('<span class="x"></span>');
+    // a `<` inside the body that opens no close tag is body text
+    expect(scanElements('<textarea>a<b and c</textarea>', () => true)[0].text).toBe('a<b and c');
+    // attributes on the open tag read the same
+    expect(scanElements('<textarea class="x">body</textarea>', () => true)[0].text).toBe('body');
+    // the close may carry attributes; the tail after it is outside
+    expect(elementsOf('<textarea>a</textarea foo>b</textarea>', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea>a</textarea foo>'
+    ]);
+    // the close matches case-insensitively
+    expect(elementsOf('<textarea>a</TEXTAREA>b', 'textarea').map((e) => e.html)).toEqual(['<textarea>a</TEXTAREA>']);
+    // the FIRST close ends the body: a nested open is body text
+    expect(scanElements('<textarea><textarea></textarea></textarea>', () => true)[0].text).toBe('<textarea>');
+  });
+
+  test('a lookalike close is body text, and a missing close runs to the template end (#3290)', () => {
+    // Vue's stateInRCDATA resets to text when the delimiter after `</textarea`
+    // is neither whitespace nor `>`
+    expect(scanElements('<textarea>a</textareaX>b</textarea>', () => true)[0].text).toBe('a</textareaX>b');
+    expect(scanElements('<textarea>a</textarea/>b</textarea>', () => true)[0].text).toBe('a</textarea/>b');
+    // unterminated RCDATA: the body runs to the end, the element with it
+    const rows = scanElements('<textarea>unclosed tail', () => true);
+    expect(rows[0].text).toBe('unclosed tail');
+    expect(rows[0].html).toBe('<textarea>unclosed tail');
+  });
+
+  test('the RCDATA entry follows the tokenizer’s exact dispatch, not a case-insensitive name test (#3290)', () => {
+    // the dispatch compares the RAW BYTES after `<`: a lowercase `t`, then a
+    // lowercase `i`/`e`, the rest of the name case-insensitively. `<Title>`
+    // and `<tItle>` fail the byte test and are normal elements — their
+    // bodies ARE parsed for markup, the way the oracle parses them.
+    expect(elementsOf('<Title><span class="x"></span></Title>', 'span')).toHaveLength(1);
+    expect(elementsOf('<tItle><span class="x"></span></tItle>', 'span')).toHaveLength(1);
+    // the mixed-case spellings that pass the byte test enter RCDATA
+    expect(elementsOf('<tiTle><span class="x"></span></tiTle>', 'span')).toEqual([]);
+    expect(elementsOf('<teXtarea><span class="x"></span></teXtarea>', 'span')).toEqual([]);
+    // a longer name never matches the sequence
+    expect(elementsOf('<title2><span></span></title2>', 'span')).toHaveLength(1);
+    expect(elementsOf('<title.foo><span></span></title.foo>', 'span')).toHaveLength(1);
+  });
+
+  test('a self-closing textarea/title enters no RCDATA (#3290)', () => {
+    // Vue's stateInSelfClosingTag clears the RCDATA mode: the element closes
+    // on its own `/>` and the `</textarea>` after it is a dropped end tag
+    expect(elementsOf('<textarea/>x</textarea>', 'textarea').map((e) => e.html)).toEqual(['<textarea/>']);
+  });
+});
+
 describe('elementsWithClass', () => {
   test('returns the elements whose static class attribute lists the class', () => {
     const template = [

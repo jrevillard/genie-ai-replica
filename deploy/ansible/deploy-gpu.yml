@@ -186,6 +186,54 @@
         name: docker
         state: restarted
 
+# Version locking for the DRIVER (the toolkit block above pins only the
+# container-toolkit family). NVIDIA's official mechanism (Driver
+# Installation Guide → "Version locking",
+# https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/latest/version-locking.html):
+# the nvidia-driver-pinning-<branch> package pins the WHOLE driver family —
+# the suffixed -<branch> libs AND the bare metas (nvidia-open,
+# nvidia-modprobe, nvidia-settings, nvidia-persistenced) that otherwise
+# track the repo's LATEST branch and collide with the installed -<branch>
+# libs (the 580→620 apt conflict of 2026-12-29). The branch is
+# nvidia_driver_branch in group_vars/all.yml. This play does NOT install or
+# upgrade the driver: a branch change stays a deliberate maintenance action
+# (DKMS rebuild + reboot at a quiet moment).
+- name: GPU Node - NVIDIA Driver version locking
+  hosts: itu_rtx_gpu_api
+  tags: [install]
+  become: true
+  tasks:
+    - name: Ensure CUDA repository keyring package (installs keyring + sources list)
+      ansible.builtin.get_url:
+        url: https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+        dest: /tmp/cuda-keyring_1.1-1_all.deb
+        mode: '0644'
+
+    - name: Install CUDA repository keyring
+      ansible.builtin.apt:
+        deb: /tmp/cuda-keyring_1.1-1_all.deb
+
+    - name: Install NVIDIA driver branch pinning package
+      ansible.builtin.apt:
+        name: "nvidia-driver-pinning-{{ nvidia_driver_branch | default('580') }}"
+        update_cache: true
+        state: present
+
+    # apt config lists are REPLACED, not merged: this drop-in owns
+    # Unattended-Upgrade::Package-Blacklist wholesale and shadows any manual
+    # entry made in 50unattended-upgrades (whose block ships all-commented).
+    # Keep every blacklist entry in THIS file.
+    - name: Keep nvidia packages out of unattended-upgrades
+      ansible.builtin.copy:
+        content: |
+          // Owned by deploy-gpu.yml (GPU Node - NVIDIA Driver version locking).
+          // REDEFINES the blacklist - see the play's comment in the playbook.
+          Unattended-Upgrade::Package-Blacklist {
+              "nvidia-";
+          };
+        dest: /etc/apt/apt.conf.d/51-nvidia-unattended-blacklist
+        mode: '0644'
+
 - name: GPU Node - Project preparation and template rendering
   hosts: itu_rtx_gpu_api
   tags: [prepare]

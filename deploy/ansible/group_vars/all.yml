@@ -57,6 +57,20 @@ nvidia_hold_packages:
   - libnvidia-container-tools
   - libnvidia-container1
 
+# DRIVER branch locking (deploy-gpu.yml installs the pinning package):
+# nvidia-driver-pinning-<nvidia_driver_branch> pins the WHOLE driver family
+# to the branch — including the bare metas (nvidia-open, nvidia-modprobe,
+# nvidia-settings, nvidia-persistenced) that otherwise track the repo's
+# latest branch and collide with the -<branch> libs (the 580→620 apt
+# conflict of 2026-12-29). Official mechanism:
+# https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/latest/version-locking.html
+# Deliberately NO dpkg holds here — the pin IS the lock, and holds would
+# need an unhold step before every upgrade. To change branch: set the new
+# number here, re-run the GPU play (--tags install), then upgrade the
+# driver itself as a maintenance action (DKMS rebuild + reboot at a quiet
+# moment).
+nvidia_driver_branch: "580"
+
 # =============================================================================
 # STACK CONFIGURATION
 # =============================================================================

@@ -110,6 +110,10 @@ describe('consumerOffences', () => {
       // markup compiles. The pin is about the READER: the value ends at its
       // quote, so the attribute that follows is read as an attribute.
       expect(scan('<DsPill :title="it\\\'s" variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
+      // the shape that discriminates: the escaped DOUBLE quote closes the
+      // value in HTML, so the attribute after it is read — a reader that
+      // honoured the escape would swallow it and report no offence.
+      expect(scan('<DsPill :title="a\\" variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
     });
 
     test('a multi-line tag is read whole', () => {

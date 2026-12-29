@@ -137,11 +137,10 @@ function styleBlock(source) {
 /**
  * The top-level <template> element of a component source (its markup only —
  * script blocks and HTML comments are dropped first, so a string in the
- * script cannot satisfy a template gate). Pass `{ stripped: true }` when
- * the caller has already dropped them (as `styleBlocks` does).
+ * script cannot satisfy a template gate).
  */
-function templateOf(source, options = {}) {
-  const markup = options.stripped ? source : withoutScriptsAndComments(source);
+function templateOf(source) {
+  const markup = withoutScriptsAndComments(source);
   const open = markup.indexOf('<template');
   const close = markup.lastIndexOf('</template>');
   if (open !== -1 && close > open) return markup.slice(open, close + '</template>'.length);

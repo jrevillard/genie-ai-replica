@@ -18,6 +18,7 @@ const {
   elementsOf,
   elementsWithClass,
   attributesOf,
+  tagNameOf,
   stripVoidCloses
 } = require('./cssSource');
 
@@ -401,7 +402,9 @@ describe('elementsOf', () => {
     const pills = elementsOf(template, 'DsPill');
     expect(pills).toHaveLength(3);
     expect(pills[0].tag).toBe('<DsPill :title="a > b" class="chip">');
-    expect(pills[0].html).toContain('<span>text</span>');
+    // the WHOLE span, so the close tag's own whitespace tolerance (`</DsPill\n>`)
+    // is pinned: a scanner that stopped matching it would span past the parent
+    expect(pills[0].html).toBe('<DsPill :title="a > b" class="chip">\n  <span>text</span>\n</DsPill\n>');
     expect(pills[1].tag).toBe('<DsPill class="self-closing" />');
     expect(pills[2].html).toBe('<DsPill class="second">two</DsPill>');
   });
@@ -681,14 +684,10 @@ describe('elementsWithClass', () => {
     // not swallowed
     const template = '<div title="a\\">text</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
-  });
-
-  test('a bound value ends at its quote too', () => {
-    // the escape of a bound value's expression belongs to the EXPRESSION,
-    // not to the markup: the value ends at its quote, so the tag does not
-    // swallow the rest of the template (Vue's tokenizer reads it so)
-    const template = '<div :title="a\\">text</div><p class="ds-pill">second</p>';
-    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+    // the BOUND spelling walks the same path: the scanner never reads the
+    // attribute name, so `:title` behaves like `title`
+    const bound = '<div :title="a\\">text</div><p class="ds-pill">second</p>';
+    expect(elementsOf(bound, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 
   test('a quote away from an `=` opens no value', () => {
@@ -757,6 +756,14 @@ describe('elementsWithClass', () => {
     // Vue's `isVoidTag` is case-sensitive: `</link>` is the void element's
     // close, `</LINK>` is not
     expect(stripVoidCloses('</LINK></link></br>')).toBe('</LINK>');
+  });
+
+  test('tagNameOf answers the name of an open tag and null for anything else', () => {
+    // the consumer's own-close strip branches on this: a non-null name for
+    // non-markup would build a bogus close pattern
+    expect(tagNameOf('<DsPill class="x">')).toBe('DsPill');
+    expect(tagNameOf('text')).toBe(null);
+    expect(tagNameOf('</DsPill>')).toBe(null);
   });
 });
 

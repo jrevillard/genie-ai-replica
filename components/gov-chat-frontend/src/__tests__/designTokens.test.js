@@ -123,7 +123,7 @@ function scanComponent(rel, src) {
     // anchors the name with `(?![\w.:-])`, not `\b`, which fires before a
     // hyphen and would count a hyphenated sibling tag (`<button-group>`) as
     // a native button (#3243).
-    found.push(...elementsOf(templateOf(markup, { stripped: true }), 'button').map(() => `${rel} :: native-button`));
+    found.push(...elementsOf(templateOf(src), 'button').map(() => `${rel} :: native-button`));
   }
   for (const block of styleBlocks(markup, { stripped: true })) {
     const css = stripComments(block);

@@ -121,6 +121,16 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     // A trailing `\\` (an escaped backslash, an even count) is a valid
     // literal pattern: the builder accepts it and so does the gate.
     expect(parseDockerignore('ends\\\\with\\\\\n')[0].pattern).toBe('ends\\\\with\\\\');
+    // Inside a bracket expression `|`, `{` and `}` are literal — moby's
+    // bracket parser and RE2 both read `[a|b]` as the class of `a`, `|` and
+    // `b`, exactly what the port compiles — so they stay accepted there, as
+    // does an escape pair (`\\p` is an escaped backslash then a literal p).
+    expect(parseDockerignore('logs/[a|b]/*.tmp\n')[0].pattern).toBe('logs/[a|b]/*.tmp');
+    const classRules = parseDockerignore('logs/[a|b]/*.tmp\n');
+    expect(dockerignoreMatches(classRules, 'logs/a/x.tmp')).toBe(true);
+    expect(dockerignoreMatches(classRules, 'logs/b/x.tmp')).toBe(true);
+    expect(dockerignoreMatches(classRules, 'logs/c/x.tmp')).toBe(false);
+    expect(parseDockerignore('dir\\\\path\n')[0].pattern).toBe('dir\\\\path');
   });
 });
 
@@ -308,6 +318,31 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
         reason: 'the job runs a docker build but the gate discovered no CONTEXT/DOCKERFILE for it'
       })
     ]);
+  });
+
+  test('build lines in before_script and through an extends chain are judged (#3250)', () => {
+    // GitLab resolves `extends:` on its own side — the yaml package only
+    // resolves `<<:` — so a job that inherits its build lines from a hidden
+    // template through extends, or runs them in before_script, must still
+    // be judged by the coverage guard.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': [
+        '.build-template:',
+        '  before_script:',
+        '    - echo preparing',
+        '  script:',
+        '    - docker buildx build -f Dockerfile.tpl .',
+        'build:extends:',
+        '  extends: .build-template',
+        'build:before:',
+        '  before_script:',
+        '    - docker build -t x .',
+        ''
+      ].join('\n')
+    });
+    expect(report.gaps.map((gap) => gap.job).sort()).toEqual(['build:before', 'build:extends']);
+    expect(report.gaps.every((gap) => gap.reason.includes('no CONTEXT/DOCKERFILE'))).toBe(true);
   });
 
   test('an untracked .dockerignore is not the file the build reads', () => {

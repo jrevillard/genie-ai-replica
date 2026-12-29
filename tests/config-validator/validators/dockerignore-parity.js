@@ -65,24 +65,53 @@ function cleanPath(p) {
 // literally. No ignore file of this repository uses them.
 const REGEX_SPECIAL = new Set(['.', '+', '(', ')', '|', '{', '}', '$']);
 
+// Refuse, by name, the syntax this port cannot mirror exactly instead of
+// compiling it into a different matcher (#3250). Outside a bracket
+// expression, `|`, `{` and `}` reach the Go regexp RAW (moby's shouldEscape
+// bitmap loses the bit of every character at or above 64, so they arrive as
+// RE2 alternation and repetition where the port would read them literally);
+// `\p{…}`, `\P{…}`, `\A` and `\z` are RE2-only escapes JavaScript does not
+// understand; `[:…:]` is a POSIX class; and a dangling escape (an ODD
+// number of trailing backslashes) is a `filepath.Match` syntax error the
+// builder refuses the whole file on. INSIDE a bracket expression these
+// characters are literal — moby's bracket parser and RE2 both read
+// `[a|b]` as the class of `a`, `|` and `b`, exactly what the port compiles
+// — so they stay accepted there. An escape pair is atomic (`\\p` is an
+// escaped backslash followed by a literal `p`, valid everywhere); an
+// escape pair carrying an unported escape letter (`\p`, `\P`, `\A`, `\z`)
+// is refused outside a class. No tracked .dockerignore of this repository
+// uses any refused shape; a new one fails the gate naming the pattern
+// instead of matching something else silently.
+function hasUnportedSyntax(pattern) {
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (next === undefined) return true; // dangling escape
+      if (!inClass && /[pPzA]/.test(next)) return true;
+      i += 1;
+      continue;
+    }
+    if (ch === '[' && pattern[i + 1] === ':') return true; // POSIX class — only meaningful inside a bracket, refused wherever it appears
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === '|' || ch === '{' || ch === '}') return true;
+  }
+  return false;
+}
+
 // Port of Pattern.compile in moby/patternmatcher/patternmatcher.go. Returns
 // the match kind and the value `Pattern.match` compares against: the cleaned
 // pattern for exact/prefix/suffix, a RegExp for regexp.
 function compileDockerPattern(pattern) {
-  // Refuse, by name, the syntax this port cannot mirror exactly instead of
-  // compiling it into a different matcher (#3250). moby's `shouldEscape`
-  // bitmap loses the bit of every character at or above 64, so `|`, `{` and
-  // `}` reach the Go regexp RAW (RE2 alternation and repetition) where the
-  // port would read them literally; `\p{…}`, `\P{…}`, `\A` and `\z` are
-  // RE2-only escapes JavaScript does not understand; `[:…:]` is a POSIX
-  // class; and a lone trailing backslash is a `filepath.Match` syntax error
-  // the builder refuses the whole file on. No tracked .dockerignore of this
-  // repository uses any of them; a new one fails the gate naming the
-  // pattern instead of matching something else silently. A dangling escape
-  // is an ODD number of trailing backslashes — an escaped backslash (`\\`)
-  // is a valid literal pattern and must stay accepted.
-  const trailingBackslashes = pattern.length - pattern.replace(/\\+$/, '').length;
-  if (/[|{}]|\\[pPzA]|\[[:]/.test(pattern) || trailingBackslashes % 2 === 1) {
+  if (hasUnportedSyntax(pattern)) {
     throw new Error(`unported Docker pattern syntax ${JSON.stringify(pattern)}`);
   }
   let regStr = '^';
@@ -587,11 +616,27 @@ function candidatesForContext(context, gitignores) {
   return [...candidates.values()];
 }
 
-// The script lines of one resolved job (a string or a list of strings).
-function jobScriptLines(job) {
-  const script = job && typeof job === 'object' ? job.script : null;
-  if (Array.isArray(script)) return script.map((line) => String(line));
-  return script ? [String(script)] : [];
+// The script lines one job (or template) contributes: `script`,
+// `before_script` and `after_script`, each a string or a list of strings.
+// The extends chain resolves here too: GitLab resolves `extends:` on ITS
+// side (the yaml package only resolves `<<:` merge keys), so a job that
+// receives its build lines from an extends parent is judged on the union of
+// the chain — a build line anywhere in it makes the job a build job.
+function jobScriptLines(job, document, seen = new Set()) {
+  if (!job || typeof job !== 'object' || seen.has(job)) return [];
+  seen.add(job);
+  const lines = [];
+  for (const key of ['before_script', 'script', 'after_script']) {
+    const value = job[key];
+    if (Array.isArray(value)) lines.push(...value.map((line) => String(line)));
+    else if (value) lines.push(String(value));
+  }
+  const parents = Array.isArray(job.extends) ? job.extends : job.extends ? [job.extends] : [];
+  for (const parent of parents) {
+    if (typeof parent !== 'string' || !document || typeof document[parent] !== 'object') continue;
+    lines.push(...jobScriptLines(document[parent], document, seen));
+  }
+  return lines;
 }
 
 const BUILD_LINE = /\b(?:docker\s+(?:buildx\s+)?build|buildx\s+build)\b/;
@@ -599,17 +644,17 @@ const BUILD_LINE = /\b(?:docker\s+(?:buildx\s+)?build|buildx\s+build)\b/;
 // Every job whose RESOLVED script runs a docker/buildx build must be one the
 // context discovery above found: a build job whose CONTEXT / DOCKERFILE ride
 // in through a branch the merge key cannot resolve (a `parallel:matrix`
-// dimension, an unknown template shape) would otherwise build an image this
-// gate never judged (#3250). Hidden keys are templates; the concrete jobs
-// that merge a build template carry the same script lines through
-// `merge: true`.
+// dimension, an `extends:` whose variables stayed in the hidden template)
+// would otherwise build an image this gate never judged (#3250). Hidden keys
+// are templates; the concrete jobs that merge a build template carry the
+// same script lines through `merge: true`.
 function findCiBuildLineGaps(document, jobs) {
   const discovered = new Set(jobs.map((job) => job.name));
   const gaps = [];
   for (const [name, job] of Object.entries(document || {})) {
     if (name.startsWith('.')) continue;
     if (discovered.has(name)) continue;
-    if (!jobScriptLines(job).some((line) => BUILD_LINE.test(line))) continue;
+    if (!jobScriptLines(job, document).some((line) => BUILD_LINE.test(line))) continue;
     gaps.push({
       job: name,
       imageName: null,

@@ -70,18 +70,32 @@ const REGEX_SPECIAL = new Set(['.', '+', '(', ')', '|', '{', '}', '$']);
 // expression, `|`, `{` and `}` reach the Go regexp RAW (moby's shouldEscape
 // bitmap loses the bit of every character at or above 64, so they arrive as
 // RE2 alternation and repetition where the port would read them literally);
-// `\p{…}`, `\P{…}`, `\A` and `\z` are RE2-only escapes JavaScript does not
-// understand; `[:…:]` is a POSIX class; and a dangling escape (an ODD
-// number of trailing backslashes) is a `filepath.Match` syntax error the
-// builder refuses the whole file on. INSIDE a bracket expression these
-// characters are literal — moby's bracket parser and RE2 both read
-// `[a|b]` as the class of `a`, `|` and `b`, exactly what the port compiles
-// — so they stay accepted there. An escape pair is atomic (`\\p` is an
-// escaped backslash followed by a literal `p`, valid everywhere); an
-// escape pair carrying an unported escape letter (`\p`, `\P`, `\A`, `\z`)
-// is refused outside a class. No tracked .dockerignore of this repository
+// `[:…:]` is a POSIX class; and a dangling escape (an ODD number of trailing
+// backslashes) is a `filepath.Match` syntax error the builder refuses the
+// whole file on. INSIDE a bracket expression these characters are literal —
+// moby's bracket parser and RE2 both read `[a|b]` as the class of `a`, `|`
+// and `b`, exactly what the port compiles — so they stay accepted there, as
+// does every escape pair (`\\p` is an escaped backslash then a literal `p`).
+//
+// Outside a class, an escape pair must mean the same thing to the Go regexp
+// the builder compiles and to this port (#3297). The pairs both engines
+// read alike are an allowlist, so the family stays closed: the control
+// escapes (`\f \n \r \t \v`), the ASCII classes (`\d \D \s \S \w \W`), the
+// word-boundary pair (`\b \B`), hex (`\x##`) and octal (`\0`–`\7`) carry
+// the same meaning on both sides, and so does escaping a non-word
+// character (punctuation, space, an escaped backslash). Everything else is
+// refused: the RE2-only escapes JavaScript does not understand (`\p{…}`,
+// `\P{…}`, `\A`, `\z`, `\Q…\E` literal quoting, `\C` one-byte match, and
+// `\a`, which is a bell there and a literal `a` here), the escapes only
+// JavaScript assigns a meaning (`\c` control char, `\u` unicode, `\8`/`\9`
+// backreferences — RE2 refuses backreferences) and the remaining identity
+// escapes Go's regexp refuses outright (`\e`, `\g`, … — a pattern Docker
+// would reject the whole file on, where this port would silently judge a
+// file the builder will never read). The `\x{…}` brace form is RE2-only
+// hex and refused as well. No tracked .dockerignore of this repository
 // uses any refused shape; a new one fails the gate naming the pattern
 // instead of matching something else silently.
+const SHARED_ESCAPE_LETTERS = /[fnrtvdDsSwWbBx]/;
 function hasUnportedSyntax(pattern) {
   let inClass = false;
   for (let i = 0; i < pattern.length; i += 1) {
@@ -89,7 +103,12 @@ function hasUnportedSyntax(pattern) {
     if (ch === '\\') {
       const next = pattern[i + 1];
       if (next === undefined) return true; // dangling escape
-      if (!inClass && /[pPzA]/.test(next)) return true;
+      if (!inClass) {
+        const shared = SHARED_ESCAPE_LETTERS.test(next) || /[0-7]/.test(next);
+        const literal = !/[A-Za-z0-9]/.test(next); // punctuation, space, an escaped backslash
+        if (!shared && !literal) return true;
+        if (next === 'x' && pattern[i + 2] === '{') return true; // \x{…}: RE2-only brace hex
+      }
       i += 1;
       continue;
     }
@@ -285,7 +304,46 @@ function dockerignoreMatches(rules, filePath) {
 
 // --- .gitlab-ci.yml -------------------------------------------------------
 
-const YAML_PARSE_OPTIONS = { maxAliasCount: 10000, merge: true };
+// GitLab's third inheritance mechanism, `!reference [.template, key]`,
+// travels as a YAML custom tag. The yaml package cannot resolve it: an
+// undeclared tag arrives as the literal value (the array `[".t",
+// "script"]`) with only a stderr TAG_RESOLVE_FAILED warning — never a
+// throw — so a build line carried behind the tag was invisible to
+// jobScriptLines and the coverage guard judged a script the job does not
+// run (#3297). Declaring the tag makes the resolve throw instead, and the
+// composer turns the throw into a document ERROR the parse re-throws with
+// the tag's position: the gate refuses the file loudly, the same posture
+// as the `<<:` merge keys the options below enable and the `extends:`
+// chain jobScriptLines already follows. GitLab's grammar always applies
+// the tag to a sequence; the sequence and map spellings each need their
+// own declaration (the composer looks tags up by collection type), and a
+// collection-less entry covers the stray scalar spelling.
+const REFERENCE_TAG_MESSAGE =
+  '!reference: the coverage gate cannot resolve GitLab reference tags — inline the referenced values (#3297)';
+const REFERENCE_TAGS = [
+  {
+    tag: '!reference',
+    collection: 'seq',
+    resolve() {
+      throw new Error(REFERENCE_TAG_MESSAGE);
+    }
+  },
+  {
+    tag: '!reference',
+    collection: 'map',
+    resolve() {
+      throw new Error(REFERENCE_TAG_MESSAGE);
+    }
+  },
+  {
+    tag: '!reference',
+    resolve() {
+      throw new Error(REFERENCE_TAG_MESSAGE);
+    }
+  }
+];
+
+const YAML_PARSE_OPTIONS = { maxAliasCount: 10000, merge: true, customTags: REFERENCE_TAGS };
 
 // Parse the CI file once for both consumers (context discovery and the
 // build-line coverage guard of findParityGaps share the one document).
@@ -659,6 +717,25 @@ function jobScriptLines(job, document, seen = new Set()) {
 
 const BUILD_LINE = /\b(?:docker\s+(?:buildx\s+)?build|buildx\s+build)\b/;
 
+// The script lines GitLab's `default:` block contributes: `before_script`
+// and `after_script` run in every job that does not override them (#3297).
+// `script` is not a valid `default:` key. The union is over-inclusive on
+// purpose, like the extends chain: a default carrying a docker build line
+// makes every concrete job a build job in the guard's eyes, so a job the
+// discovery never saw cannot hide its build behind the block. The repository
+// carries no `default:` block today — this keeps the latent hole closed.
+function defaultScriptLines(document) {
+  const def = document && typeof document === 'object' ? document.default : null;
+  if (!def || typeof def !== 'object' || Array.isArray(def)) return [];
+  const lines = [];
+  for (const key of ['before_script', 'after_script']) {
+    const value = def[key];
+    if (Array.isArray(value)) lines.push(...value.map((line) => String(line)));
+    else if (value) lines.push(String(value));
+  }
+  return lines;
+}
+
 // Every job whose RESOLVED script runs a docker/buildx build must be one the
 // context discovery above found: a build job whose CONTEXT / DOCKERFILE ride
 // in through a branch the merge key cannot resolve (a `parallel:matrix`
@@ -670,9 +747,16 @@ function findCiBuildLineGaps(document, jobs) {
   const discovered = new Set(jobs.map((job) => job.name));
   const gaps = [];
   for (const [name, job] of Object.entries(document || {})) {
-    if (name.startsWith('.')) continue;
+    // `default` is configuration, not a job: its lines are judged through
+    // every concrete job via defaultScriptLines, never as a "job" of its own.
+    if (name.startsWith('.') || name === 'default') continue;
     if (discovered.has(name)) continue;
-    if (!jobScriptLines(job, document).some((line) => BUILD_LINE.test(line))) continue;
+    if (
+      !jobScriptLines(job, document)
+        .concat(defaultScriptLines(document))
+        .some((line) => BUILD_LINE.test(line))
+    )
+      continue;
     gaps.push({
       job: name,
       imageName: null,

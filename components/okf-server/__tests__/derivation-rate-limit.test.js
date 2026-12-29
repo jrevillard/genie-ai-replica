@@ -41,16 +41,16 @@ const request = require('supertest');
 
 const DERIVATION = '/api/okf/authz/graphs';
 
-// The FIRST test of this file pays the module graph's one-time load cost:
-// its freshApp() is the first jest.resetModules() + require of
-// src/host/main, and that first require transforms and evaluates the whole
-// app graph — measured 7.3 s with a cold transform cache locally and
-// 11.9 s under the CI job's --coverage, past jest's 5 s default per-test
-// timeout (#3271). Every later re-require costs ~0.5 s, so the raised
-// ceiling only needs to cover that first load; it is file-level because
-// the cost belongs to the file's first module load, not to one test's
-// logic.
-jest.setTimeout(30000);
+// The FIRST freshApp() pays the module graph's one-time load cost: the
+// first require of src/host/main transforms and evaluates the whole app
+// graph — measured 7.3 s with a cold transform cache locally and 11.9 s
+// under the CI job's --coverage, past jest's 5 s default per-test timeout
+// (#3271). Pay it once here, in a hook with its own ceiling: every
+// freshApp() afterwards re-requires the warm graph in ~0.5 s, so each
+// test keeps jest's default assertion window.
+beforeAll(() => {
+  require('../src/host/main');
+}, 30000);
 
 /**
  * A fresh app against a freshly-read knob value: the budget middleware

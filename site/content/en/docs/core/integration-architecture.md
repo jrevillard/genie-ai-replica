@@ -309,52 +309,46 @@ const redis = createRedisCacheClient();
 
 ---
 
-### 5. Backend ↔ ChatQnA (AI/ML Layer)
+### 5. Backend ↔ agent service (AI/ML Layer)
 
 **Protocol:** HTTP (REST API + SSE streaming).
 
-**Backend implementation:** Worker threads via `components/gov-chat-backend/src/adapters/opea/worker.js`
-(avoids blocking the Node.js event loop during LLM inference).
+**Backend implementation:** in-process async axios via `components/gov-chat-backend/services/agent-frame-writer.js`
+(the ChatQnA worker-thread relay, `services/opea-worker.js` before the hexagon, was retired with the
+legacy-query family, #3142).
 
-**ChatQnA service:** Python FastAPI (`genie-ai-overlay/chatqna/genieai_chatqna.py`),
-port `8888` (`MEGA_SERVICE_PORT`).
+**Agent service:** Python (`components/agent-service/`), port `8010` (backend side
+`AGENT_SERVICE_URL`, default `http://agent-service:8010`).
 
 **Request flow**
 
 ```
-Backend QueryService
+Backend QueryService (src/host/chat/query-service.js)
   ↓
-POST http://chatqna-xeon-backend-server:8888/v1/chatqna
-  ↓ (worker thread for non-blocking)
-ChatQnA Service
+POST ${AGENT_SERVICE_URL}/v1/runs — prior turns assembled from the persisted
+messages (AGENT_TURNS_MAX_MESSAGES / AGENT_TURNS_MAX_CHARS); SSE frames
+consumed by services/agent-frame-writer.js
   ↓
-OPEA Microservice Orchestration:
-  1. Embedding Service (TEI + BAAI/bge-large-en-v1.5)
-  2. Retriever Service (ArangoDB vector + graph traversal)
-  3. Reranker Service (Cross-encoder model)
-  4. LLM Service (vLLM + meta-llama/Meta-Llama-3.1-8B-Instruct;
-                  recommended ibm-granite/granite-4.1-8b for guided JSON labelling)
+Agent Service (components/agent-service/) — the agentic run, with its own
+retrieval and LLM legs
   ↓
-Response → Backend → Client (SSE chunks or JSON)
+Frames → Backend → Client (SSE chunks or JSON)
 ```
 
-**Request payload (sent to ChatQnA)**
+**Request payload (sent to the agent service)**
 
 ```json
 {
-  "query": "User question text",
-  "user_id": "keycloak-sub-uuid",
-  "conversation_id": "optional-conv-id",
-  "category_id": "optional-category-filter",
-  "language": "en",
-  "chat_history": [
+  "question": "User question text",
+  "turns": [
     { "role": "user", "content": "previous question" },
     { "role": "assistant", "content": "previous answer" }
   ]
 }
 ```
 
-**Response (SSE events — `components/gov-chat-backend/src/host/http/routers/query-routes.js`)**
+**Response (SSE events — `components/gov-chat-backend/src/host/http/routers/query-routes.js`,
+`components/gov-chat-backend/services/agent-frame-writer.js`)**
 
 ```javascript
 // Incremental LLM token
@@ -377,31 +371,19 @@ data: {"type":"error","message":"Error description"}
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `OPEA_HOST` | ChatQnA host (backend side) | `chatqna-xeon-backend-server` (compose) |
-| `OPEA_PORT` | ChatQnA port (backend side) | `8888` |
-| `MEGA_SERVICE_PORT` | ChatQnA port (server-side, ChatQnA bind) | `8888` |
-| `LLM_SERVER_HOST_IP` | vLLM host | `vllm` *(compose override; code default `0.0.0.0`)* |
-| `LLM_SERVER_PORT` | vLLM port | `8000` *(compose override; code default `80`)* |
-| `EMBEDDING_SERVER_HOST_IP` | Embedding host | `embedding` *(compose override; code default `0.0.0.0`)* |
-| `EMBEDDING_SERVER_PORT` | Embedding port | `6000` *(compose override; code default `80`)* |
-| `EMBEDDING_SERVER_ENDPOINT` | Embedding API path | `/v1/embeddings` |
-| `RETRIEVER_SERVICE_HOST_IP` | Retriever host | `retriever-arango-service` *(compose override; code default `0.0.0.0`)* |
-| `RETRIEVER_SERVICE_PORT` | Retriever port | `7000` *(compose override; code default `7025`)* |
-| `RERANK_SERVER_HOST_IP` | Reranker host | `reranker` *(compose override; code default `0.0.0.0`)* |
-| `RERANK_SERVER_PORT` | Reranker port | `8000` *(compose override; code default `80`)* |
-| `RERANKING_STRATEGY` | Slice / threshold / knee_threshold / adaptive | `slice` (compose default; ChatQnA code default `adaptive`) |
-| `RERANKER_TOP_N` | Chunks kept for slice strategy | `3` |
-| `RERANKING_THRESHOLD` | Min reranker score for the `threshold` / `slice_threshold` strategies only (`adaptive` ignores it) | `0.9` (ChatQnA default) |
-| `CONFIDENCE_RANK_DECAY` | Exponential weight decay per rank | `0.5` |
-| `MULTI_TURN_BLEND_ENABLED` | Vector-space blending of multi-turn history | `false` |
-| `MULTI_TURN_BLEND_ALPHA` | Query weight α (1.0 = query-only) | `0.7` |
+| `AGENT_SERVICE_URL` | Agent service base URL (backend side) | `http://agent-service:8010` (compose) |
+| `AGENT_UPSTREAM_TIMEOUT_MS` | Upstream run timeout (deadline + axios bound; a value below the reserves falls back to the default with a warning) | `3600000` |
+| `AGENT_TURNS_MAX_MESSAGES` | Prior turns carried to the run | `8` |
+| `AGENT_TURNS_MAX_CHARS` | Char bound on the carried turns | `12000` |
+| `CHAT_STREAMING_ENABLED` | SSE streaming switch (backend side) | enabled (only the literal `false` disables) |
 
 **Service code**
 
-- Backend: `components/gov-chat-backend/src/adapters/opea/worker.js`,
+- Backend: `components/gov-chat-backend/services/agent-frame-writer.js`,
+  `components/gov-chat-backend/services/agent-json-result.js`,
   `components/gov-chat-backend/src/host/http/routers/query-routes.js`,
   `components/gov-chat-backend/src/host/chat/query-service.js`.
-- ChatQnA: `genie-ai-overlay/chatqna/genieai_chatqna.py`.
+- Agent service: `components/agent-service/`.
 
 ---
 
@@ -766,7 +748,7 @@ All synchronous request-response communication uses REST APIs over
 HTTP/HTTPS:
 
 - Frontend/Mobile → Backend: Axios (JS), `http` package (Dart).
-- Backend → ChatQnA: Axios (Node.js).
+- Backend → Agent service: Axios (Node.js).
 - Backend → Document Repository: Axios (Node.js).
 - Backend → Keycloak: Axios (Node.js).
 - Backend → Translation: Axios (Node.js).
@@ -1150,18 +1132,14 @@ app.use((err, req, res, _next) => {
 });
 ```
 
-**OPEA worker error handling** (`components/gov-chat-backend/src/adapters/opea/worker.js`):
+**Agent leg error handling** (`components/gov-chat-backend/services/agent-frame-writer.js`):
 
 ```javascript
-try {
-  const response = await axios.post(chatqnaUrl, payload, { timeout: 120000 });
-  return response.data;
-} catch (error) {
-  if (error.code === 'ECONNABORTED') {
-    throw new Error('AI service timeout');
-  }
-  throw new Error(`AI service error: ${error.message}`);
+if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
+  res.status(504).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_TIMEOUT_MESSAGE });
+  return;
 }
+res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_UNAVAILABLE_MESSAGE });
 ```
 
 ### Timeout configurations
@@ -1170,16 +1148,16 @@ try {
 |---|---|---|
 | Kong → Backend | 60s (read) | Standard API calls |
 | Kong → Backend (stream) | 3600s (1h) | SSE long-running queries |
-| Backend → ChatQnA | 120s | LLM inference time |
+| Backend → Agent service | 3600s (1h) | The upstream run timeout (`AGENT_UPSTREAM_TIMEOUT_MS`, default `3600000`) |
 | Backend → Translation | 3600s (1h) | Long documents (default `TRANSLATION_TIMEOUT_MS`, from `TRANSLATION_TIMEOUT_DEFAULT_MS = 3600000` at `components/shared/lib/translation-timeout-knob.js:16`, parsed at `components/gov-chat-backend/src/host/chat/translation-service.js:45`) |
 | Backend → ArangoDB | 30s | Database queries |
 
 ### Retry logic
 
-**Backend → OPEA services:** no retry logic is implemented today. The
-OPEA worker (`components/gov-chat-backend/src/adapters/opea/worker.js`) uses a
-hard 120s axios timeout (`timeout: 120000`). Add retries only when there
-is a real outage to mitigate.
+**Backend → Agent service:** no retry logic is implemented today. The
+frame writer (`components/gov-chat-backend/services/agent-frame-writer.js`) dials the
+run with the effective upstream timeout (`AGENT_UPSTREAM_TIMEOUT_MS`, default `3600000`).
+Add retries only when there is a real outage to mitigate.
 
 **Kong → Backend:** passive retry (mark unhealthy, retry after health check
 passes).

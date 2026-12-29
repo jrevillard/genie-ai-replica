@@ -261,7 +261,7 @@ components/gov-chat-backend/
 - **Keycloak:** OIDC authentication middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`), shared verifier (`components/shared/lib/keycloak-auth-service.js`), Admin API proxy (`components/gov-chat-backend/src/host/identity/keycloak-proxy-service.js`)
 - **ArangoDB:** Adapters under `components/gov-chat-backend/src/adapters/arangodb/`, wired by `components/gov-chat-backend/src/host/main.js`
 - **Redis:** Translation cache and user-provisioning invalidation pub/sub (`components/gov-chat-backend/src/adapters/redis/cache-client.js`) — not used for sessions or general caching
-- **OPEA ChatQnA:** Chat query orchestration (`components/gov-chat-backend/src/host/chat/query-service.js` → `components/gov-chat-backend/src/adapters/opea/llm-chat.js` → `components/gov-chat-backend/src/adapters/opea/worker.js` → `genie-ai-overlay/chatqna/`)
+- **Agent service:** Chat query orchestration (`components/gov-chat-backend/src/host/chat/query-service.js` → `components/gov-chat-backend/services/agent-frame-writer.js` / `components/gov-chat-backend/services/agent-json-result.js` → `components/agent-service/`)
 - **Document Repository:** File upload proxy (`components/gov-chat-backend/src/host/admin/security-scan-service.js` → `components/document-repository/`)
 - **Translation Service:** Translation backend proxy (`components/gov-chat-backend/src/host/chat/translation-service.js` → `components/gov-chat-backend/src/adapters/cpu-translation/translation.js` / `components/gov-chat-backend/src/adapters/vllm/translation.js`)
 

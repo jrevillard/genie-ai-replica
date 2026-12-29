@@ -27,6 +27,7 @@ const {
   parseDockerignore,
   parseGitlabCiBuildContexts,
   parseDockerfileCopySources,
+  resolveCopySourceSelection,
   findParityGaps
 } = require('../validators/dockerignore-parity');
 
@@ -225,6 +226,242 @@ describe('Dockerfile COPY source parsing', () => {
   });
 });
 
+describe('COPY source resolution against the tracked tree (#3295)', () => {
+  const files = ['a.txt', 'src/index.js', 'src/lib/util.js', 'src/.hidden', 'docs/readme.md', 'docs/deep/x.md'];
+
+  test('an exact token selects one file or the whole tracked subtree of a directory', () => {
+    expect(resolveCopySourceSelection('a.txt', files)).toEqual(['a.txt']);
+    expect(resolveCopySourceSelection('src', files)).toEqual(['src/index.js', 'src/lib/util.js', 'src/.hidden']);
+    expect(resolveCopySourceSelection('docs/deep', files)).toEqual(['docs/deep/x.md']);
+  });
+
+  test('a wildcard token is expanded with the moby matcher, `.` selects everything', () => {
+    expect(resolveCopySourceSelection('docs/*.md', files)).toEqual(['docs/readme.md']);
+    expect(resolveCopySourceSelection('**/*.md', files)).toEqual(['docs/readme.md', 'docs/deep/x.md']);
+    expect(resolveCopySourceSelection('src/**', files)).toEqual(['src/index.js', 'src/lib/util.js', 'src/.hidden']);
+    expect(resolveCopySourceSelection('docs/**/*.md', files)).toEqual(['docs/readme.md', 'docs/deep/x.md']);
+    expect(resolveCopySourceSelection('.', files)).toEqual(files);
+    expect(resolveCopySourceSelection('absent/*', files)).toEqual([]);
+  });
+});
+
+// Shared synthetic-repository scaffolding for the two findParityGaps
+// describes below: one CI fixture, one git-scratch `run`. `untracked` files
+// are written AFTER `git add -A`, so git reads them but the repository does
+// not track them; `infoExclude` is appended to the repository's
+// .git/info/exclude — an ignore source of the machine, not of the tree.
+const ci = [
+  'build:synthetic:',
+  '  variables:',
+  '    IMAGE_NAME: "synthetic"',
+  '    CONTEXT: "."',
+  '    DOCKERFILE: "Dockerfile"',
+  '  script:',
+  '    - "true"',
+  ''
+].join('\n');
+const run = (files, untracked = {}, infoExclude) =>
+  withTree('dockerignore-parity-', files, (root) => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    for (const [name, content] of Object.entries(untracked)) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), content);
+    }
+    if (infoExclude !== undefined) {
+      fs.appendFileSync(path.join(root, '.git/info/exclude'), infoExclude);
+    }
+    return findParityGaps(root);
+  });
+
+describe('the reverse parity check reports COPY inputs the .dockerignore empties (#3295)', () => {
+  test('an exact COPY source fully excluded by the .dockerignore is a gap', () => {
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY secret.env /app/\n',
+      'secret.env': 'K=v\n',
+      '.dockerignore': '**/secret.env\n'
+    });
+    expect(report.gaps).toEqual([
+      expect.objectContaining({
+        job: 'build:synthetic',
+        copySource: 'secret.env',
+        selected: 1,
+        dockerignore: '.dockerignore',
+        reason:
+          'the COPY/ADD source "secret.env" resolves to nothing: every file it selects is excluded by .dockerignore'
+      })
+    ]);
+    expect(report.copySourcesChecked).toBe(1);
+  });
+
+  test('a glob whose every match is excluded is a gap (the silent empty copy)', () => {
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY docs/*.md /app/\n',
+      'docs/a.md': 'a\n',
+      'docs/b.md': 'b\n',
+      '.dockerignore': '**/*.md\n'
+    });
+    expect(report.gaps).toHaveLength(1);
+    expect(report.gaps[0]).toMatchObject({ copySource: 'docs/*.md', selected: 2 });
+  });
+
+  test('a directory source with one surviving file is not a gap — files are judged, not patterns', () => {
+    // `**/.*` is the over-broad rule of components/.dockerignore: it must not
+    // empty a source that carries plain files beside hidden ones.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY shared/lib /app/lib\n',
+      'shared/lib/index.js': 'module.exports = {};\n',
+      'shared/lib/.eslintrc.json': '{}\n',
+      '.dockerignore': '**/.*\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(1);
+  });
+
+  test('a directory source whose tracked files are all hidden IS a gap', () => {
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY shared/hidden /app/hidden\n',
+      'shared/hidden/.a': 'a\n',
+      'shared/hidden/.b': 'b\n',
+      '.dockerignore': '**/.*\n'
+    });
+    expect(report.gaps).toHaveLength(1);
+    expect(report.gaps[0]).toMatchObject({ copySource: 'shared/hidden', selected: 2 });
+  });
+
+  test('a source with surviving files is not a gap; only fully-excluded ones are', () => {
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY src /app/src\n',
+      'src/keep.js': 'x\n',
+      'src/drop.log': 'x\n',
+      '.dockerignore': '**/*.log\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(1);
+  });
+
+  test('an ARG-substituted token is skipped, even when a tracked file bears its literal name', () => {
+    // Without the `${` skip the token would resolve to the tracked file named
+    // `src/${FILE}` and the exclusion would be reported against a source the
+    // Dockerfile never really names.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY src/${FILE} /app/\n',
+      'src/${FILE}': 'x\n',
+      '.dockerignore': '**/*.json\nsrc/**\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(0);
+  });
+
+  test('a source selecting nothing tracked, and an untracked Dockerfile, are not judged', () => {
+    // A source selecting nothing tracked breaks the CI build loudly at COPY
+    // time (the checkout has no such file) whatever the ignore file says; a
+    // Dockerfile the repository does not track never runs in CI at all.
+    const report = run(
+      {
+        '.gitignore': '',
+        '.gitlab-ci.yml': ci,
+        Dockerfile: 'FROM node:22\nCOPY absent.txt /app/\n',
+        'present.txt': 'x\n',
+        '.dockerignore': '**/absent.txt\n'
+      },
+      { Dockerfile2: 'FROM node:22\nCOPY present.txt /app/\n' }
+    );
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(0);
+  });
+
+  test('a wildcard matching a directory selects the subtree — files are judged, not the token', () => {
+    // `COPY src/* /app/` copies the matched `src/lib` DIRECTORY with its
+    // whole contents, so the direct files of src/ being all excluded does
+    // not empty the copy while src/lib carries a surviving file.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY src/* /app/\n',
+      'src/index.js': 'x\n',
+      'src/.hidden': 'x\n',
+      'src/lib/util.js': 'x\n',
+      '.dockerignore': '**/index.js\n**/.*\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(1);
+  });
+
+  test('a wildcard whose direct and subtree matches are all excluded is a gap', () => {
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY src/* /app/\n',
+      'src/index.js': 'x\n',
+      'src/lib/util.js': 'x\n',
+      '.dockerignore': '**/*.js\n'
+    });
+    expect(report.gaps).toHaveLength(1);
+    expect(report.gaps[0]).toMatchObject({ copySource: 'src/*', selected: 2 });
+  });
+
+  test('dot segments in a token are cleaned before matching', () => {
+    // `shared/lib/./index.js` and `shared/lib/index.js` name the same file;
+    // an uncleaned token resolves to nothing tracked and the gap escapes.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY shared/lib/./index.js /app/\n',
+      'shared/lib/index.js': 'x\n',
+      '.dockerignore': '**/index.js\n'
+    });
+    expect(report.gaps).toHaveLength(1);
+    expect(report.gaps[0]).toMatchObject({ copySource: 'shared/lib/./index.js', selected: 1 });
+  });
+
+  test('a source with syntax the port cannot mirror is skipped, not a gate crash', () => {
+    // `{` in a wildcard source: moby hands it to RE2 raw, the port refuses
+    // it by name — the source is not judgeable here, so it is skipped
+    // instead of crashing the whole gate on the full-repo run.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY docs/{a}*.md /app/\n',
+      'docs/{a}x.md': 'x\n',
+      '.dockerignore': '**/*.md\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesChecked).toBe(0);
+    expect(report.copySourcesSeen).toBe(1);
+  });
+
+  test('a malformed JSON-array COPY is skipped, not judged', () => {
+    // The builder does not name the sources of a malformed JSON array — it
+    // word-splits or refuses the instruction, and the CI build fails loudly
+    // at COPY time either way. No tokens are manufactured for it (an early
+    // fix comma-split the text and judged sources the builder never saw).
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': ci,
+      Dockerfile: 'FROM node:22\nCOPY ["a.env", "b.env" "/dest/"]\nCOPY b.env /app/\n',
+      'a.env': 'x\n',
+      'b.env': 'x\n',
+      '.dockerignore': '**/a.env\n'
+    });
+    expect(report.gaps).toEqual([]);
+    expect(report.copySourcesSeen).toBe(1);
+    expect(report.copySourcesChecked).toBe(1);
+  });
+});
+
 describe('CI build context parsing', () => {
   test('derives one entry per job declaring CONTEXT and DOCKERFILE', () => {
     const yaml = [
@@ -327,34 +564,6 @@ describe('CI build context parsing', () => {
 });
 
 describe('findParityGaps reports real gaps on a synthetic repository', () => {
-  const ci = [
-    'build:synthetic:',
-    '  variables:',
-    '    IMAGE_NAME: "synthetic"',
-    '    CONTEXT: "."',
-    '    DOCKERFILE: "Dockerfile"',
-    '  script:',
-    '    - "true"',
-    ''
-  ].join('\n');
-  // `untracked` files are written AFTER `git add -A`, so git reads them but
-  // the repository does not track them. `infoExclude` is appended to the
-  // repository's .git/info/exclude: an ignore source of the machine, not of
-  // the tree.
-  const run = (files, untracked = {}, infoExclude) =>
-    withTree('dockerignore-parity-', files, (root) => {
-      execFileSync('git', ['init', '-q'], { cwd: root });
-      execFileSync('git', ['add', '-A'], { cwd: root });
-      for (const [name, content] of Object.entries(untracked)) {
-        fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-        fs.writeFileSync(path.join(root, name), content);
-      }
-      if (infoExclude !== undefined) {
-        fs.appendFileSync(path.join(root, '.git/info/exclude'), infoExclude);
-      }
-      return findParityGaps(root);
-    });
-
   test('a build context with no .dockerignore is a gap', () => {
     const report = run({
       '.gitignore': 'secret.txt\n',
@@ -650,6 +859,20 @@ describe('the repository build contexts match the ignore rules', () => {
 
   test('no git-ignored path enters a build context', () => {
     expect(report.gaps).toEqual([]);
+  });
+
+  test('the reverse check judges the COPY inputs, and is not vacuous (#3295)', () => {
+    // A vacuity guard for the #3295 direction: a parser that stopped reading
+    // COPY/ADD sources would make the reverse check compare nothing and pass
+    // green. Every build job's Dockerfile carries several sources (measured
+    // 172 parsed across the 23 jobs when the check was introduced; the seen
+    // count judges vacuity because the evaluated count excludes the sources
+    // legitimately skipped — ARG-substituted, unportable, empty-selection).
+    expect(report.copySourcesSeen).toBeGreaterThan(100);
+    // The repo-scale guard on the evaluated count stays: a regression that
+    // made every selection collapse to empty (checked = 0) must not pass
+    // under the seen pin alone (measured 169 evaluated on the repo today).
+    expect(report.copySourcesChecked).toBeGreaterThan(100);
   });
 
   test('the parity check is not vacuous', () => {

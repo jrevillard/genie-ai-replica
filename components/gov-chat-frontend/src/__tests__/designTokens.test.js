@@ -26,6 +26,7 @@ const {
   styleBlocks,
   withoutScriptsAndComments,
   stripComments,
+  spacingDeclarations,
   elementsOf,
   templateOf
 } = require('./helpers/cssSource');
@@ -47,6 +48,8 @@ function definedTokens() {
   for (const m of css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
   return names;
 }
+
+const tokens = definedTokens();
 
 // One walk and one read per component: several scans below share them.
 const COMPONENT_ROOT = path.resolve(SRC, 'components');
@@ -80,8 +83,8 @@ function sourceOf(file) {
 // DS_BASELINE_UPDATE=1 when a change legitimately moves a count.
 const DS_DIR = path.join('components', 'ds');
 const CONFORMANCE_BASELINE = path.resolve(__dirname, 'designTokens.baseline.json');
-const SPACING_DECL =
-  /(?<![\w-])(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-gap|padding|padding-[a-z-]+|margin|margin-[a-z-]+)\s*:\s*([^;{}]+)(?=;|})/gi;
+// The unresolved-token inventory the resolution ratchet below carries (#3278).
+const UNRESOLVED_BASELINE = path.resolve(__dirname, 'designTokens.unresolved-tokens.json');
 
 /** The value with every var(...) reference removed (balanced parentheses). */
 function withoutVar(value) {
@@ -125,14 +128,21 @@ function scanComponent(rel, src) {
     // a native button (#3243).
     found.push(...elementsOf(templateOf(src), 'button').map(() => `${rel} :: native-button`));
   }
+  // The spacing declarations are read through cssSource's shared parser
+  // (#3279) — one CSS parser in the tree: a spacing-lookalike inside a
+  // quoted string is not a declaration, and the logical longhands
+  // (padding-block-start, margin-inline-end, …) are in the family. The key
+  // carries (file, property) + a COUNT (#3277), mirroring the native-button
+  // half: a NEW declaration raises the count, a removed one lowers it, and a
+  // reformat or value rewording stops reddening the ratchet — at the price
+  // that two different px values of one property in one file merge into one
+  // count.
   for (const block of styleBlocks(markup, { stripped: true })) {
-    const css = stripComments(block);
-    for (const m of css.matchAll(SPACING_DECL)) {
-      const value = m[2].trim();
+    for (const { prop, value } of spacingDeclarations(block)) {
       // A token reference is conformant even when it carries a px fallback;
       // any px literal left OUTSIDE a var() is the bypass.
       if (!/\d+px/i.test(withoutVar(value))) continue;
-      found.push(`${rel} :: spacing-px :: ${m[1]}: ${value}`);
+      found.push(`${rel} :: spacing-px :: ${prop}`);
     }
   }
   return found;
@@ -149,9 +159,41 @@ function conformanceCounts() {
   return counts;
 }
 
-describe('design tokens', () => {
-  const tokens = definedTokens();
+/** Token names defined ANYWHERE in the component tree (scoped overrides): a
+ *  DS component consumes tokens its consumers declare, so a definition in a
+ *  different file is by design. One walk, shared by the resolution checks. */
+const SCOPED_DEFINITIONS = (() => {
+  const names = new Set();
+  for (const file of COMPONENT_FILES) {
+    for (const m of sourceOf(file).matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
+  }
+  return names;
+})();
 
+/** Every var() reference the component's CSS actually carries, read so a
+ *  documentation comment naming or showing a token never counts (#3278):
+ *  HTML comments and script blocks are dropped first, and the CSS comments
+ *  inside the style blocks are stripped. The template's inline style
+ *  attributes carry var() too and are read. */
+function varReferences(src) {
+  const markup = withoutScriptsAndComments(src);
+  const refs = [];
+  for (const block of styleBlocks(markup, { stripped: true })) {
+    const css = stripComments(block);
+    for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) refs.push(m[1]);
+  }
+  const template = templateOf(markup);
+  for (const m of template.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) refs.push(m[1]);
+  return refs;
+}
+
+/** True when the token `name` resolves nowhere: not in the global vocabulary
+ *  and not a scoped override in the tree. */
+function unresolved(name) {
+  return !tokens.has(name) && !SCOPED_DEFINITIONS.has(name);
+}
+
+describe('design tokens', () => {
   test('the theme defines a usable vocabulary', () => {
     // A guard that passes because the parser found nothing is worse than none.
     expect(tokens.size).toBeGreaterThan(50);
@@ -179,17 +221,11 @@ describe('design tokens', () => {
     const files = COMPONENT_FILES.filter((f) => f.startsWith(path.join(COMPONENT_ROOT, 'okf') + path.sep));
     expect(files.length).toBeGreaterThan(5);
 
-    const scoped = new Set();
-    for (const file of COMPONENT_FILES) {
-      const src = sourceOf(file);
-      for (const m of src.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) scoped.add(m[1]);
-    }
-
     const offenders = [];
     for (const file of files) {
       const src = sourceOf(file);
       for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
-        if (!tokens.has(m[1]) && !scoped.has(m[1])) {
+        if (unresolved(m[1])) {
           offenders.push(`${path.relative(SRC, file)} -> ${m[1]}`);
         }
       }
@@ -197,39 +233,62 @@ describe('design tokens', () => {
     expect(offenders).toEqual([]);
   });
 
-  test('the specific !1069 phantoms are gone', () => {
-    const phantom = /^--(color-(surface|text|border|danger|success|focus))/;
-    const found = [];
+  test('every var() reference resolves somewhere in the tree (!1069 phantom class)', () => {
+    // RESOLUTION, not a name list (#3278): !1069's defect class is a var()
+    // reference nothing defines — the declaration falls back to its initial
+    // value and the styling vanishes, invisible in review. The former rule
+    // grepped six frozen prefixes in the RAW source: a documentation comment
+    // naming a token redded the gate (comment-blind), and a phantom outside
+    // the list (`--color-info`) escaped (prefix-incomplete). Reading the
+    // var() REFERENCES out of the real CSS and resolving each catches the
+    // whole class, whatever the name.
+    //
+    // The tree-wide scan surfaces 22 unresolved references outside OKF
+    // (measured 2026-12-29, at the conversion) — a separate inventory
+    // decision, carried as a ratchet: a NEW unresolved reference fails, and
+    // paying one down regenerates the baseline in the same change.
+    const offenders = new Set();
     for (const file of COMPONENT_FILES) {
-      const src = sourceOf(file);
-      for (const m of src.matchAll(/(--[a-zA-Z0-9-]+)/g)) {
-        if (phantom.test(m[1])) found.push(`${path.relative(SRC, file)} -> ${m[1]}`);
+      for (const name of varReferences(sourceOf(file))) {
+        if (unresolved(name)) offenders.add(`${path.relative(SRC, file)} -> ${name}`);
       }
     }
-    expect(found).toEqual([]);
+    if (process.env.TOKEN_BASELINE_UPDATE === '1') {
+      fs.writeFileSync(UNRESOLVED_BASELINE, JSON.stringify([...offenders].sort(), null, 2) + '\n');
+    }
+    const known = JSON.parse(fs.readFileSync(UNRESOLVED_BASELINE, 'utf8'));
+    const knownSet = new Set(known);
+    const grown = [...offenders].filter((key) => !knownSet.has(key));
+    const stale = known.filter((key) => !offenders.has(key));
+    expect(grown).toEqual([]);
+    // Exact match, not a ceiling: a stale entry would keep a paid-down
+    // offence authorized. Regenerate with TOKEN_BASELINE_UPDATE=1 in the
+    // same change that pays the debt down.
+    expect(stale).toEqual([]);
   });
 
-  test('frontmatter styling has no hardcoded light-mode colour fallbacks', () => {
-    // A `var(--token, #fff)` fallback never fires while the token is defined,
-    // so it is dead weight — but if the token is ever removed it silently
-    // restores a white background in dark mode. The OKF frontmatter surfaces
-    // must rely on the token alone.
+  test('no style block carries a live hardcoded light-mode colour fallback', () => {
+    // A `var(--token, #fff)` fallback never fires while the token is defined
+    // — dead weight — but if the token is ever removed it silently restores
+    // a hardcoded light-mode colour in dark mode. RESOLUTION decides live
+    // versus dead weight (#3278): the offender is the fallback whose token
+    // resolves NOWHERE. The former rule listed three files, so the same
+    // shape elsewhere (7 measured) escaped it; a tree-wide scan over the
+    // real style blocks covers the corpus. When a token dies, the
+    // resolution ratchet above goes red on the reference and this one on
+    // the fallback that fed it.
     //
     // Scoped to <style> blocks on purpose. ConceptEditor also sets an inline
     // style from script for the transient PII flash — that one is tokenized
     // too (round 18, #80491: var(--warning)/var(--warning-ink), replacing a
     // hardcoded #111 that was unreadable on the dark theme).
-    const files = [
-      path.resolve(SRC, 'components/okf/FrontmatterPanel.vue'),
-      path.resolve(SRC, 'components/okf/editor/ConceptEditor.vue'),
-      path.resolve(SRC, 'components/okf/editor/PiiOccurrences.vue')
-    ];
     const offenders = [];
-    for (const file of files) {
-      const src = sourceOf(file);
-      for (const block of styleBlocks(src)) {
-        for (const m of block.matchAll(/var\(\s*--[a-zA-Z0-9-]+\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
-          offenders.push(`${path.basename(file)} -> ${m[0]}`);
+    for (const file of COMPONENT_FILES) {
+      const markup = withoutScriptsAndComments(sourceOf(file));
+      for (const block of styleBlocks(markup, { stripped: true })) {
+        const css = stripComments(block);
+        for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
+          if (unresolved(m[1])) offenders.push(`${path.relative(SRC, file)} -> ${m[0]}`);
         }
       }
     }
@@ -246,7 +305,17 @@ describe('design tokens', () => {
       // fire before the hyphen.
       ['<button-group>', []],
       ['<button-group><button class="x">', ['components/Widget.vue :: native-button']],
-      ['<style>.x { gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: gap: 6px']],
+      ['<style>.x { gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: gap']],
+      // The key carries (file, property) + a count (#3277): two different px
+      // values of one property merge into one key — the accepted trade for a
+      // ratchet that a reformat or value rewording cannot redden.
+      [
+        '<style>.x { gap: 6px; gap: 8px; }</style>',
+        ['components/Widget.vue :: spacing-px :: gap', 'components/Widget.vue :: spacing-px :: gap']
+      ],
+      // A spacing-lookalike inside a quoted string is not a declaration: the
+      // local regex flagged it, the shared parser answers [] (#3279).
+      ['<style>.x { content: "gap: 6px"; }</style>', []],
       // A token with a px fallback is conformant; a non-spacing px is not a hit.
       ['<style>.x { gap: var(--space-xs, 4px); }</style>', []],
       ['<style>.x { width: 6px; }</style>', []],
@@ -273,24 +342,18 @@ describe('design tokens', () => {
       // uppercase unit, a grid longhand, and a px literal beside a token.
       [
         '<style>.x { padding-block-start: 6px }</style>',
-        ['components/Widget.vue :: spacing-px :: padding-block-start: 6px']
+        ['components/Widget.vue :: spacing-px :: padding-block-start']
       ],
-      ['<style>.x { gap: 4PX; }</style>', ['components/Widget.vue :: spacing-px :: gap: 4PX']],
-      ['<style>.x { grid-column-gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: grid-column-gap: 6px']],
-      [
-        '<style>.x { margin: var(--space-md) 6px; }</style>',
-        ['components/Widget.vue :: spacing-px :: margin: var(--space-md) 6px']
-      ],
+      ['<style>.x { gap: 4PX; }</style>', ['components/Widget.vue :: spacing-px :: gap']],
+      ['<style>.x { grid-column-gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: grid-column-gap']],
+      ['<style>.x { margin: var(--space-md) 6px; }</style>', ['components/Widget.vue :: spacing-px :: margin']],
       // A commented-out declaration and a case-insensitive VAR() are not bypasses.
       ['<style>/* gap: 6px; */</style>', []],
       ['<style>.x { gap: VAR(--space-xs, 4px); }</style>', []],
       // toLowerCase() can change a string's length (İ): a lowered copy indexed
       // with the original offsets would swallow the px after the var() and miss
       // this bypass entirely.
-      [
-        '<style>.x { gap: İ var(--space-xs) 4px; }</style>',
-        ['components/Widget.vue :: spacing-px :: gap: İ var(--space-xs) 4px']
-      ]
+      ['<style>.x { gap: İ var(--space-xs) 4px; }</style>', ['components/Widget.vue :: spacing-px :: gap']]
     ];
     for (const [src, expected] of cases) {
       expect(scanComponent('components/Widget.vue', src)).toEqual(expected);

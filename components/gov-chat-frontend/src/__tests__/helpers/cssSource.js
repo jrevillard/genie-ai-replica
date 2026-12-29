@@ -750,6 +750,36 @@ function declarations(body, prop) {
   return declarationEntries(body, prop).map((entry) => entry.value);
 }
 
+/** The spacing properties the design-token guard gates (#3279): the gap
+ *  family, and padding/margin with EVERY longhand — the LOGICAL ones
+ *  included (`padding-block-start`, `margin-inline-end`, …), which the
+ *  guard's former local regex carried and a per-name reader list missed.
+ *  One declaration, so the family cannot drift between consumers. */
+const SPACING_PROPERTY = /^(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-gap|(?:padding|margin)(?:-[a-z-]+)?)$/;
+
+/**
+ * Every spacing declaration of the style text — at any rule depth — as
+ * `{ prop, value }`, in source order, `prop` lowercased and `value` trimmed
+ * with a trailing `!important` removed. Read through the shared parser
+ * (`allRules` + `splitDeclarations`), so a spacing-lookalike inside a quoted
+ * string (`content: "gap: 6px"`) is not a declaration and a logical longhand
+ * is (#3279).
+ */
+function spacingDeclarations(style) {
+  const out = [];
+  for (const r of allRules(style)) {
+    for (const part of splitDeclarations(r.body)) {
+      const colon = part.indexOf(':');
+      if (colon === -1) continue;
+      const prop = part.slice(0, colon).trim().toLowerCase();
+      if (!SPACING_PROPERTY.test(prop)) continue;
+      const raw = part.slice(colon + 1).trim();
+      out.push({ prop, value: raw.replace(/\s*!important\s*$/i, '').trim() });
+    }
+  }
+  return out;
+}
+
 /**
  * True when the EFFECTIVE declaration of `prop` in the rule body is exactly
  * `value` (whitespace normalized, unquoted keyword case folded): `!important`
@@ -1484,6 +1514,7 @@ module.exports = {
   selectorTargets,
   isSimpleSelector,
   declarations,
+  spacingDeclarations,
   declares,
   elementsOf,
   elementsWithClass,

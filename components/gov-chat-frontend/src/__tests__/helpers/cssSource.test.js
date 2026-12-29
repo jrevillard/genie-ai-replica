@@ -744,9 +744,10 @@ describe('scanElements — the reader-shape divergences follow Vue’s tokenizer
     expect(scanElements('<div a=1/>text</div>', () => true)[0].text).toBe('text');
     // whitespace after the `/` keeps the element open the same way
     expect(elementsOf('<div a=1/ >text</div>', 'div').map((e) => e.html)).toEqual(['<div a=1/ >text</div>']);
-    // a QUOTED value ending in `/` before whitespace never was
-    // self-closing either — the suffix check said it was
-    expect(elementsOf('<div a="b/" >text</div>', 'div').map((e) => e.html)).toEqual(['<div a="b/" >text</div>']);
+    // a QUOTED value ending in `/` with the `>` right after was misread too:
+    // the tag text ends `/>' and the suffix check read a self-closing tag
+    // where Vue closes the value at its quote and the `>` opens nothing
+    expect(elementsOf('<div a="b/">text</div>', 'div').map((e) => e.html)).toEqual(['<div a="b/">text</div>']);
   });
 
   test('a real self-closing tag still closes itself (#3289)', () => {
@@ -800,9 +801,11 @@ describe('scanElements — the reader-shape divergences follow Vue’s tokenizer
 
   test('a lookalike close is body text, and a missing close runs to the template end (#3290)', () => {
     // Vue's stateInRCDATA resets to text when the delimiter after `</textarea`
-    // is neither whitespace nor `>`
+    // is neither whitespace nor `>` — and its whitespace is the ASCII five,
+    // so a lookalike byte (\u000b, \u00a0) resets to text as well
     expect(scanElements('<textarea>a</textareaX>b</textarea>', () => true)[0].text).toBe('a</textareaX>b');
     expect(scanElements('<textarea>a</textarea/>b</textarea>', () => true)[0].text).toBe('a</textarea/>b');
+    expect(scanElements('<textarea>a</textarea\u000b>b</textarea>', () => true)[0].text).toBe('a</textarea\u000b>b');
     // unterminated RCDATA: the body runs to the end, the element with it
     const rows = scanElements('<textarea>unclosed tail', () => true);
     expect(rows[0].text).toBe('unclosed tail');

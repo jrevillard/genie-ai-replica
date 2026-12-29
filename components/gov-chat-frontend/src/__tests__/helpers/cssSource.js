@@ -779,17 +779,17 @@ const VOID_ELEMENTS = new Set([
   'wbr'
 ]);
 
-/** The tag name of a CLOSE tag: `link` for `</link>`. It reads the SHARED
- *  tag-name grammar, so the void skip below cannot drift from the scanner's
- *  own parse (#3256), and it allows the whitespace VUE's tokenizer allows
- *  between `</` and the name (HTML5 would treat `</ div>` as a bogus
- *  comment; Vue's `stateBeforeClosingTagName` skips the whitespace and
- *  reads the name)
- *  and the name — `</ div>` closes the div, the way Vue's tokenizer reads
- *  it. A `/` right after the name stays IN the name (#3291): Vue's
- *  `stateInClosingTagName` ends the name on `>` or whitespace only, so
+/** The tag name of a CLOSE tag: `link` for `</link>`. The grammar is the
+ *  SHARED tag-name grammar (so the void skip below cannot drift from the
+ *  scanner's own parse, #3256) extended with `/` in the continuation
+ *  (#3291), kept inline ON PURPOSE — the close name is not read through
+ *  `TAG_NAME_SRC`, because Vue's `stateInClosingTagName` ends the name on
+ *  `>` or whitespace only: a `/` right after the name stays IN the name, so
  *  `</div/>` names `div/` — it matches nothing on the open stack and the
- *  tag is dropped, the way Vue drops an invalid end tag. */
+ *  tag is dropped, the way Vue drops an invalid end tag. The whitespace
+ *  VUE's tokenizer allows between `</` and the name (HTML5 would treat
+ *  `</ div>` as a bogus comment; Vue's `stateBeforeClosingTagName` skips it
+ *  and reads the name) is allowed too — `</ div>` closes the div. */
 const CLOSE_TAG_NAME = new RegExp(`^</\\s*([A-Za-z][\\w.:/-]*)`);
 
 /** The index just past the `>` that ends the tag opening at `at`, read with
@@ -958,12 +958,13 @@ function entersRcdata(name, src, lt) {
 }
 
 /** The start of the close tag an RCDATA body ends on: `</name` matched
- *  case-insensitively (Vue's `(c | 32)` comparison), with a whitespace or
- *  `>` right after the sequence — a lookalike close (`</textareaX>`,
- *  `</textarea/>`) resets to text, the way Vue's stateInRCDATA resets its
- *  sequence index (#3290). -1 when the close never comes: the body runs to
- *  the end of the template, the way Vue reads an unterminated RCDATA
- *  region. */
+ *  case-insensitively (Vue's `(c | 32)` comparison), with the HTML
+ *  whitespace or `>` right after the sequence — Vue's `isWhitespace` is the
+ *  ASCII five exactly (`HTML_SPACE_RE`, not `WS`, whose `\s` also matches a
+ *  U+00A0 or U+000B byte; a lookalike there resets to text, the way Vue's
+ *  stateInRCDATA resets its sequence index, #3290). -1 when the close never
+ *  comes: the body runs to the end of the template, the way Vue reads an
+ *  unterminated RCDATA region. */
 function rcdataCloseStart(src, from, lower) {
   const seq = `</${lower}`;
   let k = from;
@@ -973,7 +974,7 @@ function rcdataCloseStart(src, from, lower) {
     while (n < seq.length && (src.charCodeAt(k + n) | 32) === (seq.charCodeAt(n) | 32)) n += 1;
     if (n === seq.length) {
       const d = src[k + n];
-      if (d === '>' || WS.test(d)) return k;
+      if (d === '>' || HTML_SPACE_RE.test(d)) return k;
     }
     k += 1;
   }

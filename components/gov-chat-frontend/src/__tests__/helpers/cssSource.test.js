@@ -1143,8 +1143,6 @@ describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
       { name: 'a', value: '', hasValue: false },
       { name: 'b', value: 'x>y', hasValue: true }
     ]);
-    // the tag reader already agreed (the #3269 pin's shape, unchanged)
-    expect(elementsOf('<div a/b="x>y">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a/b="x>y">']);
   });
 
   test('the pairing guard reads regions in order, not the nearest < alone', () => {

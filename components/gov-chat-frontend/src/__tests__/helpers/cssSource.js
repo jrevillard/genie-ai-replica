@@ -1070,6 +1070,26 @@ function commentSpans(text) {
   return ends;
 }
 
+/** The end of the `<!`/`<?` region (not a comment) opening at `lt` — the ONE
+ *  reader for the declaration / processing-instruction / CDATA grammar, so
+ *  the scan's skip and the pairing guard cannot drift (#3304): a CDATA
+ *  section (`<![CDATA[…]]>`) ends at its own `]]>`, a `>` inside being
+ *  section text, and is dropped whole in HTML mode; every other `<!` and a
+ *  `<?` end at their first `>`. `textFrom` is where the trailing-data text
+ *  emit starts when the region never terminates (the bytes after the
+ *  `!`/`?` become the element's text to the end of the template); an
+ *  unterminated CDATA section is dropped whole, with no text. */
+function declarationRegion(text, lt) {
+  if (text.startsWith('<![CDATA[', lt)) {
+    const term = text.indexOf(']]>', lt + 9);
+    const end = term === -1 ? text.length : term + 3;
+    return { end, textFrom: end };
+  }
+  const gt = text.indexOf('>', lt + 2);
+  const end = gt === -1 ? text.length : gt + 1;
+  return { end, textFrom: gt === -1 ? lt + 2 : end };
+}
+
 /** True when a `{{` at `at` sits inside a tag's markup: the tokenizer is in
  *  a tag state there and the `{{` is name/attribute text, where the
  *  interpolation dispatch never fires (it lives in the text states only —
@@ -1077,15 +1097,15 @@ function commentSpans(text) {
  *  form is closed or unclosed). The regions are read FORWARD, the way the
  *  loop consumes them: an open tag ends where `tagEnd` says, a close tag at
  *  its first `>` (#3268), a bogus comment / declaration / processing
- *  instruction at its `>`, a CDATA section at its `]]>`, a comment at the
- *  one comment reader's close. A `<` INTERIOR to a region (a tag shape
- *  inside a quoted value, inside a comment or a CDATA section) is never
- *  classified — the walk jumps past the region it sits in, so an
- *  unterminated tag shape inside a section cannot extend the section past
- *  it, and an interior close cannot end the enclosing tag's region early
- *  (a backward nearest-`<` walk answered both wrongly). Only a `<` the
- *  pairing did not blank can open a region — a CUT is invisible to the
- *  loop the same way. */
+ *  instruction at its `>` (the one `declarationRegion` reader), a CDATA
+ *  section at its `]]>`, a comment at the one comment reader's close. A `<`
+ *  INTERIOR to a region (a tag shape inside a quoted value, inside a
+ *  comment or a CDATA section) is never classified — the walk jumps past
+ *  the region it sits in, so an unterminated tag shape inside a section
+ *  cannot extend the section past it, and an interior close cannot end the
+ *  enclosing tag's region early (a backward nearest-`<` walk answered both
+ *  wrongly). Only a `<` the pairing did not blank can open a region — a CUT
+ *  is invisible to the loop the same way. */
 function inTagMarkup(text, chars, at, commentEnds) {
   let i = 0;
   for (;;) {
@@ -1101,13 +1121,7 @@ function inTagMarkup(text, chars, at, commentEnds) {
         end = close === -1 ? text.length : close + 3;
       }
     } else if (c === '!' || c === '?') {
-      if (text.startsWith('<![CDATA[', lt)) {
-        const term = text.indexOf(']]>', lt + 9);
-        end = term === -1 ? text.length : term + 3;
-      } else {
-        const gt = text.indexOf('>', lt + 2);
-        end = gt === -1 ? text.length : gt + 1;
-      }
+      end = declarationRegion(text, lt).end;
     } else if (c === '/') {
       const gt = text.indexOf('>', lt);
       end = gt === -1 ? text.length : gt + 1;
@@ -1158,23 +1172,18 @@ function blankInterpolations(text, from, spans = [], commentEnds = null) {
       continue;
     }
     const close = text.indexOf('}}', i + 2);
-    if (close === -1) {
-      // no terminator: the interpolation runs to the end of the text, so
-      // every `<` from the `{{` on is protected and can open no tag (#3306)
-      let p = text.indexOf('<', i);
-      while (p !== -1) {
-        chars[p] = CUT;
-        changed = true;
-        p = text.indexOf('<', p + 1);
-      }
-      break;
-    }
+    // the blanking window is the pairing itself: a closed pairing protects
+    // the `<`s up to its `}}`, an unterminated one the rest of the text —
+    // the interpolation runs to EOF and no `<` after the `{{` can open a
+    // tag (#3306). ONE walk for both.
+    const limit = close === -1 ? text.length : close + 2;
     let p = text.indexOf('<', i);
-    while (p !== -1 && p < close + 2) {
+    while (p !== -1 && p < limit) {
       chars[p] = CUT;
       changed = true;
       p = text.indexOf('<', p + 1);
     }
+    if (close === -1) break;
     i = text.indexOf('{{', close + 2);
   }
   return changed ? chars.join('') : text;
@@ -1331,28 +1340,15 @@ function parseElements(template) {
       // comment opener) sits in Vue's declaration state, and a `<?…>` in the
       // processing-instruction state (an error in HTML, XML-only): the bytes
       // are consumed to their terminator and emit NOTHING — no node, no text
-      // (#3304). A CDATA section (`<![CDATA[…]]>`) ends at its own `]]>`, a
-      // `>` inside being section text, and is dropped whole in HTML mode.
-      // With no terminator, the tokenizer's trailing-data emit makes the
-      // bytes AFTER the `!`/`?` the element's text to the end of the
-      // template; an unterminated CDATA section is dropped whole, with no
-      // text. The text before is attributed first, the way a comment's is,
-      // and the bytes stay in the span.
+      // (#3304); the one `declarationRegion` reader carries the terminators
+      // (the pairing guard reads the same regions). The text before is
+      // attributed first, the way a comment's is, the trailing-data text
+      // emit (`textFrom`) starts where the region says, and the bytes stay
+      // in the span.
       attributeText(lt);
-      if (src.startsWith('<![CDATA[', lt)) {
-        const term = src.indexOf(']]>', lt + 9);
-        i = term === -1 ? src.length : term + 3;
-        textEnd = i;
-        continue;
-      }
-      const gt = src.indexOf('>', lt + 2);
-      if (gt === -1) {
-        textEnd = lt + 2;
-        i = src.length;
-        continue;
-      }
-      i = gt + 1;
-      textEnd = i;
+      const region = declarationRegion(src, lt);
+      i = region.end;
+      textEnd = region.textFrom;
       continue;
     }
     if (!startsTag(lt)) {

@@ -154,6 +154,40 @@ function styleBlock(source) {
   return stripComments(styleBlocks(source).join('\n'));
 }
 
+/** The CSS text with every quoted string removed, quotes and content both: a
+ *  `var(--x, #hex)` or any other lookalike inside a string is display text,
+ *  not CSS structure (#3278 — the same class the spacing reader stops
+ *  counting, #3279). Run it AFTER `stripComments`: the comment reader
+ *  preserves strings (a `/*` inside a string is string content, not a
+ *  comment), and a quote inside a comment would otherwise open one here. An
+ *  unquoted url() token is copied verbatim — its quotes and parens are part
+ *  of the URL, not CSS structure. An unbalanced quote drops the rest of the
+ *  text, the way `stripComments` drops it. */
+function withoutStrings(css) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if (isUrlOpen(css, i)) {
+      const end = urlEnd(css, i);
+      out += css.slice(i, end);
+      i = end - 1;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 /**
  * The top-level <template> element of a component source (its markup only —
  * script blocks and HTML comments are dropped first, so a string in the
@@ -1507,6 +1541,7 @@ module.exports = {
   templateOf,
   withoutScriptsAndComments,
   stripComments,
+  withoutStrings,
   rule,
   allRules,
   splitSelectors,

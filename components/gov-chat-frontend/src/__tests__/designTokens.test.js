@@ -26,6 +26,7 @@ const {
   styleBlocks,
   withoutScriptsAndComments,
   stripComments,
+  withoutStrings,
   spacingDeclarations,
   elementsOf,
   templateOf
@@ -161,25 +162,35 @@ function conformanceCounts() {
 
 /** Token names defined ANYWHERE in the component tree (scoped overrides): a
  *  DS component consumes tokens its consumers declare, so a definition in a
- *  different file is by design. One walk, shared by the resolution checks. */
+ *  different file is by design. One walk, shared by the resolution checks.
+ *  Comment-blind like the references (#3278): a `--x:` inside an HTML
+ *  comment, a script string or a JS object literal must not resolve a live
+ *  var(--x). The markup without scripts and comments is scanned as written,
+ *  so a template `:style` binding definition is kept. */
 const SCOPED_DEFINITIONS = (() => {
   const names = new Set();
   for (const file of COMPONENT_FILES) {
-    for (const m of sourceOf(file).matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
+    const markup = withoutScriptsAndComments(sourceOf(file));
+    for (const m of markup.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
   }
   return names;
 })();
 
 /** Every var() reference the component's CSS actually carries, read so a
  *  documentation comment naming or showing a token never counts (#3278):
- *  HTML comments and script blocks are dropped first, and the CSS comments
- *  inside the style blocks are stripped. The template's inline style
- *  attributes carry var() too and are read. */
+ *  HTML comments and script blocks are dropped first, and inside the style
+ *  blocks both the CSS comments and the quoted strings are removed before
+ *  the references are read — `content: "var(--undef)"` is display text, the
+ *  same lookalike class the spacing scan stops counting (#3279). The
+ *  template's inline style attributes carry var() too and are read as
+ *  written: a lookalike in a template attribute's display text is a
+ *  documented conservative miss (reading it needs attribute-aware parsing);
+ *  the corpus carries none (measured 2026-12-29). */
 function varReferences(src) {
   const markup = withoutScriptsAndComments(src);
   const refs = [];
   for (const block of styleBlocks(markup, { stripped: true })) {
-    const css = stripComments(block);
+    const css = withoutStrings(stripComments(block));
     for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) refs.push(m[1]);
   }
   const template = templateOf(markup);
@@ -212,21 +223,21 @@ describe('design tokens', () => {
     // purely global check produces false positives on that pattern; the defect
     // condition is a token with no definition in EITHER scope.
     //
-    // Scoped to the OKF tree, which is !1069's blast radius. The same scan over
-    // the whole component tree reports 47 further undefined tokens in
-    // AdminDashboard, FileDetailsDialog and several ds/ components — real
-    // instances of this class, filed separately as they each need a per-token
-    // decision about the intended value, and none of them render invisibly the
-    // way the frontmatter panel did.
+    // Scoped to the OKF tree, which is !1069's blast radius. The tree-wide
+    // counterpart of this scan is the resolution ratchet below, which
+    // carries the unresolved inventory outside OKF as a ratchet baseline —
+    // the per-token decisions are filed separately, and none of those
+    // offenders render invisibly the way the frontmatter panel did. The
+    // references are read through the same comment-blind reader the ratchet
+    // uses, so a documentation comment showing a token reddens nothing.
     const files = COMPONENT_FILES.filter((f) => f.startsWith(path.join(COMPONENT_ROOT, 'okf') + path.sep));
     expect(files.length).toBeGreaterThan(5);
 
     const offenders = [];
     for (const file of files) {
-      const src = sourceOf(file);
-      for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
-        if (unresolved(m[1])) {
-          offenders.push(`${path.relative(SRC, file)} -> ${m[1]}`);
+      for (const name of varReferences(sourceOf(file))) {
+        if (unresolved(name)) {
+          offenders.push(`${path.relative(SRC, file)} -> ${name}`);
         }
       }
     }
@@ -243,28 +254,62 @@ describe('design tokens', () => {
     // var() REFERENCES out of the real CSS and resolving each catches the
     // whole class, whatever the name.
     //
-    // The tree-wide scan surfaces 22 unresolved references outside OKF
-    // (measured 2026-12-29, at the conversion) — a separate inventory
-    // decision, carried as a ratchet: a NEW unresolved reference fails, and
-    // paying one down regenerates the baseline in the same change.
-    const offenders = new Set();
+    // The tree-wide scan surfaces the unresolved references outside OKF
+    // (22 tokens over 26 occurrences, measured 2026-12-29 at the
+    // conversion) — a separate inventory decision, carried as a ratchet: a
+    // NEW unresolved reference fails, and paying one down regenerates the
+    // baseline in the same change.
+    //
+    // The ratchet counts OCCURRENCES per (file, token), like the DS
+    // conformance ratchet below: a first reference raises 0 -> 1, a further
+    // one raises the count — a unique-key Set would let a SECOND use of an
+    // already-baselined token land unseen.
+    const counts = new Map();
     for (const file of COMPONENT_FILES) {
       for (const name of varReferences(sourceOf(file))) {
-        if (unresolved(name)) offenders.add(`${path.relative(SRC, file)} -> ${name}`);
+        if (unresolved(name)) {
+          const key = `${path.relative(SRC, file)} -> ${name}`;
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
       }
     }
     if (process.env.TOKEN_BASELINE_UPDATE === '1') {
-      fs.writeFileSync(UNRESOLVED_BASELINE, JSON.stringify([...offenders].sort(), null, 2) + '\n');
+      const sorted = Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+      fs.writeFileSync(UNRESOLVED_BASELINE, JSON.stringify(sorted, null, 2) + '\n');
     }
-    const known = JSON.parse(fs.readFileSync(UNRESOLVED_BASELINE, 'utf8'));
-    const knownSet = new Set(known);
-    const grown = [...offenders].filter((key) => !knownSet.has(key));
-    const stale = known.filter((key) => !offenders.has(key));
+    const baseline = JSON.parse(fs.readFileSync(UNRESOLVED_BASELINE, 'utf8'));
+    const grown = [];
+    for (const [key, count] of counts) {
+      const known = baseline[key] || 0;
+      if (count > known) grown.push(`${key} (${count}, baseline ${known})`);
+    }
     expect(grown).toEqual([]);
     // Exact match, not a ceiling: a stale entry would keep a paid-down
     // offence authorized. Regenerate with TOKEN_BASELINE_UPDATE=1 in the
     // same change that pays the debt down.
+    const stale = Object.keys(baseline)
+      .filter((key) => (counts.get(key) || 0) !== baseline[key])
+      .map((key) => `${key} (${counts.get(key) || 0}, baseline ${baseline[key]})`);
     expect(stale).toEqual([]);
+  });
+
+  test('the reference reader is comment-, script- and string-blind', () => {
+    // The resolution ratchet above flags what varReferences() returns: a
+    // lookalike in text the browser never parses as CSS must not become an
+    // offender (a documentation comment redded the former !1069 grep,
+    // #3278, and a quoted string is display text — the same class the
+    // spacing reader stops counting, #3279).
+    expect(varReferences('<template><p /></template>\n<style>.x { color: var(--real); }</style>')).toEqual(['--real']);
+    expect(varReferences('<!-- var(--phantom) was here -->')).toEqual([]);
+    expect(varReferences('<script>const s = "var(--phantom)";</script>')).toEqual([]);
+    expect(varReferences('<style>/* var(--phantom) */</style>')).toEqual([]);
+    expect(varReferences('<style>.x { content: "var(--phantom)"; color: var(--real); }</style>')).toEqual(['--real']);
+    // an unquoted url() token is not a string: skipping it wholesale keeps a
+    // quote-carrying URL from blanking the declarations after it
+    expect(varReferences('<style>.x { background: url(a"b.png); color: var(--real); }</style>')).toEqual(['--real']);
+    // the reader only READS: a name nothing defines is returned, and the
+    // ratchet decides resolution
+    expect(varReferences('<style>.x { border: var(--phantom); }</style>')).toEqual(['--phantom']);
   });
 
   test('no style block carries a live hardcoded light-mode colour fallback', () => {
@@ -286,7 +331,7 @@ describe('design tokens', () => {
     for (const file of COMPONENT_FILES) {
       const markup = withoutScriptsAndComments(sourceOf(file));
       for (const block of styleBlocks(markup, { stripped: true })) {
-        const css = stripComments(block);
+        const css = withoutStrings(stripComments(block));
         for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
           if (unresolved(m[1])) offenders.push(`${path.relative(SRC, file)} -> ${m[0]}`);
         }

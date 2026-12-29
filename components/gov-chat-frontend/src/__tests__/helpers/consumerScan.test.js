@@ -18,8 +18,10 @@ describe('consumerOffences', () => {
   // load-bearing in its own describe; the other cases carry slot content so
   // the offence stays out of their verdicts.
   const PILL_SPELLINGS = ['DsPill', 'ds-pill', 'dsPill', 'Ds-Pill'];
-  const scan = (body) =>
-    consumerOffences(`<template><div>${body}</div></template>`, DsPill, PILL_SPELLINGS, { emptyContent: true }).flatMap(
+  // The same scan over other tag spellings (a colon-namespaced name, a
+  // component named like a void element) passes its own spellings.
+  const scan = (body, spellings = PILL_SPELLINGS) =>
+    consumerOffences(`<template><div>${body}</div></template>`, DsPill, spellings, { emptyContent: true }).flatMap(
       ([, what]) => what
     );
 
@@ -98,8 +100,20 @@ describe('consumerOffences', () => {
       expect(scan('<DsPill :title="\'<DsPill variant=\\\'secondary\\\' />\'" variant="info">x</DsPill>')).toEqual([]);
     });
 
-    test('an escaped quote inside a single-quoted value does not truncate the tag', () => {
-      expect(scan("<DsPill :title='it\\'s' variant=\"secondary\">x</DsPill>")).toEqual(['variant="secondary"']);
+    test('a value ends at its quote — the escape belongs to the expression', () => {
+      // HTML has no escape character, so a quoted value ends at its quote —
+      // Vue's TOKENIZER reads it the same way. The escaped quote of a BOUND
+      // value's expression belongs to the expression: the tokenizer accepts
+      // the double-quoted spelling (the escaped quote stays inside the
+      // expression) and rejects the single-quoted one outright (error 17),
+      // and `it\'s` is invalid JavaScript in either spelling — so neither
+      // markup compiles. The pin is about the READER: the value ends at its
+      // quote, so the attribute that follows is read as an attribute.
+      expect(scan('<DsPill :title="it\\\'s" variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
+      // the shape that discriminates: the escaped DOUBLE quote closes the
+      // value in HTML, so the attribute after it is read — a reader that
+      // honoured the escape would swallow it and report no offence.
+      expect(scan('<DsPill :title="a\\" variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
     });
 
     test('a multi-line tag is read whole', () => {
@@ -145,6 +159,28 @@ describe('consumerOffences', () => {
       // a childless <template> child is content too — the element renders a
       // live slot template, so it never counts as empty
       expect(scan('<DsPill variant="info"><template></template></DsPill>')).toEqual([]);
+    });
+
+    test('a colon-namespaced element is read whole (#3256)', () => {
+      // The reader's own tag grammar stopped at `:`, so `<svg:rect>` was
+      // read as `svg` and its close tag never stripped: the element was
+      // reported as carrying content when it carries none.
+      expect(scan('<svg:rect></svg:rect>', ['svg:rect'])).toEqual(['empty element (no slot content)']);
+    });
+
+    test('a differently-cased close tag still closes the element (#3257)', () => {
+      // Vue's parser matches a close tag against the open stack
+      // case-insensitively: `<DsPill>…</dspill>` is a closed component.
+      expect(scan('<DsPill variant="info"></dspill>')).toEqual(['empty element (no slot content)']);
+    });
+
+    test('the close of a void element is never content (#3257)', () => {
+      // Vue ignores the close of a void tag: `<Link></link></Link>` gives
+      // the component no child at all, so it renders empty.
+      expect(scan('<Link></link></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
+      // the self-closing spelling is markup Vue REJECTS ("Invalid end tag"),
+      // and the reader still reads it as content-free
+      expect(scan('<Link></link/></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
     });
   });
 

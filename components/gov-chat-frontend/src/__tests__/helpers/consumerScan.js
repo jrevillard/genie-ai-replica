@@ -29,7 +29,7 @@
  * component, its tag spellings, its canary file and its self-test cases.
  */
 
-const { templateOf, elementsOf, attributesOf } = require('./cssSource');
+const { templateOf, elementsOf, attributesOf, tagNameOf, closeTagPattern, stripVoidCloses } = require('./cssSource');
 
 /** The string literals a bound expression can return (#3221): the whole
  *  value, a ternary arm, a `||` / `??` / `&&` fallback. The expression is
@@ -117,13 +117,21 @@ function variantSpellings(attrs) {
  *  closing `\S` scan (any body matching `/<template[\s>]/` carries `<`,
  *  which `/\S/` matches) — kept as the contract statement: a <template>
  *  child means content, so a future change to the body normalization
- *  cannot silently flip the verdict (#3240). */
+ *  cannot silently flip the verdict (#3240).
+ *
+ *  The close tag is read with cssSource's tag grammar (a colon-namespaced
+ *  name is a name, #3256), escaped (a tag name may carry a `.`) and
+ *  matched case-insensitively (Vue's parser matches a close tag against the
+ *  open stack case-insensitively, #3257). The close of a VOID element is
+ *  dropped too: Vue ignores it — it closes nothing — so it is never
+ *  content, and a component left with nothing else renders empty (#3257). */
 function isEmptyElement(openTag, html) {
-  const name = /^<([\w.-]+)/.exec(openTag)[1];
-  const body = html
-    .slice(openTag.length)
-    .replace(new RegExp(`</${name}\\s*>\\s*$`), '')
-    .replace(/<!--[\s\S]*?-->/g, '');
+  const name = tagNameOf(openTag);
+  let body = html.slice(openTag.length);
+  if (name !== null) {
+    body = body.replace(new RegExp(`${closeTagPattern(name)}\\s*$`, 'i'), '');
+  }
+  body = stripVoidCloses(body).replace(/<!--[\s\S]*?-->/g, '');
   if (/<template[\s>]/.test(body)) return false;
   return !/\S/.test(body);
 }

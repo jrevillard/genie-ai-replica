@@ -240,6 +240,18 @@ function splitSelectors(selectorList) {
 const SCOPED_ESCAPE = /(["'])(?:\\.|(?!\1)[^\\])*\1|(::?v?-?(?:deep|global|slotted))\(((?:[^()]|\([^()]*\))*)\)/g;
 const CUT = '\u0000';
 
+/** The HTML (and CSS) whitespace: space, tab, newline, line feed, form
+ *  feed. One declaration, so the class-token split, the class-name guard
+ *  and the compound reader cannot drift apart. */
+const HTML_SPACE = ' \t\n\f\r';
+const HTML_SPACE_RE = new RegExp(`[${HTML_SPACE}]`);
+const HTML_SPACE_RUN_RE = new RegExp(`[${HTML_SPACE}]+`);
+
+/** The two tests the tag scanner runs per character, hoisted so its hot
+ *  loop allocates no regex. Neither carries state. */
+const WS = /\s/;
+const NOT_NAME = /[^\s=/>]/;
+
 /** `selector` with every scoped escape replaced by what Vue's compiler
  *  keeps of it. The escape names no element of its own: it lifts the scope
  *  of X. */
@@ -274,11 +286,7 @@ function subjectText(selector) {
     else if (c === ')' && depth > 0) depth -= 1;
     else if (c === '[') brackets += 1;
     else if (c === ']' && brackets > 0) brackets -= 1;
-    else if (
-      depth === 0 &&
-      brackets === 0 &&
-      (c === ' ' || c === '\t' || c === '\n' || c === '>' || c === '+' || c === '~')
-    ) {
+    else if (depth === 0 && brackets === 0 && (HTML_SPACE_RE.test(c) || c === '>' || c === '+' || c === '~')) {
       start = i + 1;
     }
   }
@@ -403,14 +411,36 @@ function escapeRe(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** The close tag of `name` as a regex source: `</name\\s*>`. One
+ *  construction, so the element scanner and the consumer's own-close strip
+ *  cannot drift (#3256). */
+function closeTagPattern(name) {
+  return `</${escapeRe(name)}\\s*>`;
+}
+
 /** A literal tag or class name as a whole-token regex source: escaped, then
  *  `(?![\w-])` — NOT `\b`, which fires before a hyphen and lets a
  *  hyphen-suffixed sibling (`ds-pill-group`, `<button-group>`) match (#3238).
  *  One helper so the escape and anchor idiom cannot drift between the
- *  selector matcher and the element scanners (#3244). Callers add their own
- *  leading boundary (`^<`, `(^|\s)`). */
+ *  selector matcher and the element scanners (#3244). The element scanners
+ *  use `tagNamePattern` instead (a stricter anchor, #3253); this one serves
+ *  the SELECTOR matcher, whose target is a compound the rule may reach
+ *  rather than a whole tag name. */
 function namePattern(name) {
   return `${escapeRe(name)}(?![\\w-])`;
+}
+
+/** A literal TAG name as a whole-tag regex source: escaped, then
+ *  `(?![\w.:-])` — the anchor also rejects `.` and `:`, so `ds-pill` never
+ *  matches the distinct tag `ds-pill.foo` (#3253).
+ *
+ *  `namePattern` keeps the looser `(?![\w-])` anchor, and the two are
+ *  deliberately different: the selector matcher asks "does this rule reach
+ *  the element", and a compound `.a.b` (two classes) does reach a `.a`
+ *  element; the element scanners ask "is this the whole tag name", and
+ *  `.a.b` is not the tag `a`. */
+function tagNamePattern(name) {
+  return `${escapeRe(name)}(?![\\w.:-])`;
 }
 
 /** One tag-name grammar shared by the scanner's open-tag parse and
@@ -419,6 +449,51 @@ function namePattern(name) {
 const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
 const OPEN_TAG_NAME = new RegExp(`^<(${TAG_NAME_SRC})`);
 const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
+
+/** The tag name of an open tag, read with the shared grammar — or null when
+ *  the text does not open a tag. The one reader for the grammar, so a
+ *  sibling scanner cannot drift from it (#3256). */
+function tagNameOf(openTag) {
+  const m = OPEN_TAG_NAME.exec(openTag);
+  return m ? m[1] : null;
+}
+
+/** The characters that introduce a CSS selector: a class, an id, an
+ *  attribute, a pseudo-class, the universal selector. */
+const SELECTOR_INTRODUCERS = '.#[*:';
+
+/** True when `target` is one SIMPLE selector: one compound, so no combinator
+ *  (`.a .b`, `.a>.b`), no selector list (`.a,.b`), and not empty. The
+ *  compound's own text may hold a quoted space (`[title="a b"]`) or a
+ *  functional pseudo-class (`:not(.a .b)`) — those are still one selector.
+ *
+ *  A target that is not a simple selector is refused loudly: an empty one
+ *  matched every compound that starts with a non-word character (`.`, `:`…),
+ *  so a gate driven by a missing constant answered TRUE instead of failing
+ *  (#3252). A well-formed target the stylesheet lacks is not an error: it
+ *  answers false.
+ *
+ *  A scoped escape (`:deep(.chip)`) is not a simple selector either — it
+ *  names no element of its own — so it is refused too. */
+function isSimpleSelector(target) {
+  if (typeof target !== 'string') return false;
+  const text = target.trim();
+  if (text === '') return false;
+  // the split must be LOSSLESS: `splitSelectors` drops an empty member, so
+  // `,.a` would look like one selector
+  const parts = splitSelectors(text);
+  return parts.length === 1 && parts[0] === text && subjectText(text) === text;
+}
+
+/** True when `name` is a class name: one token of the class attribute, so no
+ *  ASCII whitespace (the attribute splits on it — the HTML whitespace, not
+ *  the Unicode one) and not empty. Any other token is a legal class name:
+ *  the HTML class attribute holds arbitrary tokens, so `:hover`, `.foo` and
+ *  `[hidden]` are class names like any other. */
+function isClassName(name) {
+  if (typeof name !== 'string' || name === '') return false;
+  return !HTML_SPACE_RE.test(name);
+}
 
 /**
  * True when any selector in `selectorList` targets the element `target`
@@ -432,9 +507,47 @@ const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
  * is read as what its compiler keeps. `target` may also be a RegExp, for a
  * family of spellings such as a component's variant classes; it is rebuilt on
  * every call, so a global one keeps no state from one call to the next.
+ *
+ * A target that is not a simple selector throws: an empty one matched every
+ * compound that starts with a non-word character (`.`, `:`…), so a gate
+ * driven by a missing constant answered TRUE instead of failing loudly
+ * (#3252). A well-formed target the stylesheet lacks is not an error: it
+ * answers false.
+ *
+ * A string target is matched against the subject compound with the
+ * boundaries of its own shape: a target that carries an introducer (`.`,
+ * `#`, `[`, `:`, `*`) is found anywhere in the compound, and a bare
+ * type-selector name must match the compound's START — so
+ * `selectorTargets('.ds-pill', 'pill')` — a target that names no class —
+ * answers false instead of matching the tail of `.ds-pill` (#3252). The
+ * RIGHT boundary stays loose: a compound `.a.b` does reach a `.a` element.
+ * The match is TEXTUAL: a `*` target finds a rule whose subject compound
+ * carries a `*` that no word character or hyphen follows (`ab*` carries
+ * one, `a*b` does not) — it is not the universal selector, so a caller
+ * that wants every element asks with a RegExp.
+ * A RegExp target is left unanchored: it names a family of spellings, and
+ * its own pattern carries its boundaries.
+ *
+ * The subject compound is read with its pseudo-classes stripped, so the
+ * TARGET's own pseudo-classes are stripped too: a rule `.ds-pill:hover`
+ * targets the `.ds-pill` element, and a target `.ds-pill:hover` must answer
+ * for it. A target that is nothing BUT a pseudo-class (`:hover`) keeps its
+ * text — it names no element of its own, and the stripped subject would
+ * match anything. A target that names a PSEUDO-ELEMENT (`.ds-pill::before`)
+ * names no element either, and no rule reaches it — the rule side skips a
+ * pseudo-element rule the same way.
  */
 function selectorTargets(selectorList, target) {
-  const re = target instanceof RegExp ? new RegExp(target.source, target.flags) : new RegExp(namePattern(target));
+  if (!(target instanceof RegExp) && !isSimpleSelector(target)) {
+    throw new TypeError(`selectorTargets: target must be a simple selector or a RegExp, got ${JSON.stringify(target)}`);
+  }
+  const isRegExp = target instanceof RegExp;
+  const text = isRegExp ? null : target.trim();
+  if (!isRegExp && hasPseudoElement(text)) return false;
+  const subject = isRegExp ? null : stripPseudoClasses(text) || text;
+  const re = isRegExp
+    ? new RegExp(target.source, target.flags)
+    : new RegExp(SELECTOR_INTRODUCERS.includes(subject[0]) ? namePattern(subject) : `^${namePattern(subject)}`);
   return splitSelectors(selectorList).some((selector) => {
     const compound = subjectText(selector);
     if (hasPseudoElement(compound)) return false;
@@ -570,6 +683,58 @@ const VOID_ELEMENTS = new Set([
   'wbr'
 ]);
 
+/** The close tag of a void element, as it is written (lowercase): Vue
+ *  ignores it — it closes nothing — so it never carries content (#3257).
+ *  The two common spellings are covered (`</link>` and `</link/>`); a void
+ *  close written with attributes (`</link foo>`) is not, and the reader
+ *  stays conservative there — it reads such a close as content, where Vue
+ *  ignores it. Built from the void set, so the two cannot drift. */
+const VOID_CLOSE_TAG = `</(?:${[...VOID_ELEMENTS].join('|')})\\s*/?\\s*>`;
+const VOID_CLOSE_RE = new RegExp(VOID_CLOSE_TAG, 'g');
+
+/** `text` without the close tags of void elements: they close nothing, so
+ *  they are never content (#3257). The pattern is shared with the other
+ *  module-level ones; `String.replace` rewinds a global pattern, so the
+ *  shared instance keeps no state between calls. */
+function stripVoidCloses(text) {
+  return text.replace(VOID_CLOSE_RE, '');
+}
+
+/** The tag name of a candidate tag text, open or close: `link` for `<link>`
+ *  and for `</link>`. It reads the SHARED tag-name grammar, so the void skip
+ *  below cannot drift from the scanner's own parse (#3256). */
+const CANDIDATE_NAME = new RegExp(`^</?(${TAG_NAME_SRC})`);
+
+/** True when the `=` at `eqIndex` terminates an ATTRIBUTE name — the rule
+ *  for opening a value.
+ *
+ *  A `=` separates a value only after an attribute NAME — HTML5's rule,
+ *  APPROXIMATED: the name must start after whitespace. The tag name is not
+ *  an attribute name (`<div ="x">` opens no value), and the `=` of
+ *  `<div '</='>` belongs to the name, not to a separator.
+ *
+ *  KNOWN DIVERGENCE (malformed markup only): HTML5 tolerates a name that
+ *  directly follows another attribute, or a `/` — a parse error in both
+ *  cases, but the value still opens — and Vue's tokenizer opens one on two
+ *  shapes this rule does not — `<div a/b="x>y">` (the name `b` follows a
+ *  `/`, which Vue flags with error 22) and `<div a="x"b="y>z">` (the name
+ *  `b` follows a quoted value, which Vue accepts). The reader then ends
+ *  the tag at the `>` INSIDE the value and LOSES every attribute after it:
+ *  a dropped `class` drops the element from a class-scoped scan, a dropped
+ *  `variant` hides the offence it carries — a MISSED detection, not only a
+ *  bogus one. The pre-diff reader read those two families correctly, so
+ *  this rule TRADES them for the tag-name case; no shipped template
+ *  carries either shape. It also does not track an UNQUOTED value —
+ *  `<div a=b="x>y">` ends the tag where HTML5 ends it, right for the wrong
+ *  reason. The exact rule needs Vue's attribute state machine. */
+function hasAttributeNameBefore(src, at, eqIndex) {
+  let k = eqIndex - 1;
+  while (k > at && WS.test(src[k])) k -= 1;
+  let s = k;
+  while (s > at && NOT_NAME.test(src[s])) s -= 1;
+  return WS.test(src[s]);
+}
+
 /** The scanning rules shared by `elementsOf` and `elementsWithClass`: HTML
  *  comments are dropped, a `<` that does not open a tag (an expression such
  *  as `{{ a < b }}`) is skipped on its own, the open-tag scan respects
@@ -585,19 +750,29 @@ function scanElements(template, matches) {
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const tagEnd = (at) => {
     let quote = null;
+    let afterEquals = false;
     for (let j = at + 1; j < src.length; j++) {
       const c = src[j];
       if (quote) {
-        // a backslash inside a quoted value escapes the NEXT character
-        // (JS-string convention): `'don\'t'` is value text, not the close.
-        // A value ending in a lone backslash would swallow its own close —
-        // no Vue template carries that shape.
-        if (c === '\\') j += 1;
-        else if (c === quote) quote = null;
+        // A quoted value ends at the next matching quote: HTML has NO
+        // escape character, so a backslash is value text (`title="a\"` is a
+        // normally closed attribute) — Vue's tokenizer reads it the same way.
+        // The escape of a BOUND value's expression belongs to the
+        // expression, not to the markup.
+        if (c === quote) quote = null;
+      } else if (c === '=') {
+        afterEquals = hasAttributeNameBefore(src, at, j);
       } else if (c === '"' || c === "'") {
+        // A VALUE opens only right after an `=` — elsewhere a quote is an
+        // attribute-name character (HTML5) and opens nothing. Opening one
+        // there would swallow the '>' that ends the tag.
+        if (!afterEquals) continue;
         quote = c;
+        afterEquals = false;
       } else if (c === '>') {
         return j + 1;
+      } else if (afterEquals && !WS.test(c)) {
+        afterEquals = false;
       }
     }
     return src.length;
@@ -631,8 +806,13 @@ function scanElements(template, matches) {
     // component named like a void element (`<Link>`) has a close tag. A
     // void element's span is the open tag alone.
     if (!VOID_ELEMENTS.has(name) && !tag.trimEnd().endsWith('/>')) {
-      const openRe = new RegExp(`^<${namePattern(name)}`);
-      const closeRe = new RegExp(`^<\\/${escapeRe(name)}\\s*>`);
+      // The nesting counter compares names case-INSENSITIVELY, like Vue's
+      // parser: it matches a close tag against the open stack without regard
+      // to case (`<div>x</DIV>` is a closed div, `<DsPill>x</dspill>` a
+      // closed component) (#3257). The TOP-LEVEL selection stays
+      // case-sensitive: `<DIV>` is a component named DIV, not a native tag.
+      const openRe = new RegExp(`^<${tagNamePattern(name)}`, 'i');
+      const closeRe = new RegExp(`^${closeTagPattern(name)}`, 'i');
       let depth = 1;
       let k = j;
       while (k < src.length && depth > 0) {
@@ -644,6 +824,16 @@ function scanElements(template, matches) {
         }
         const e = tagEnd(n);
         const text = src.slice(n, e);
+        // A void element carries no content and has no close tag: Vue
+        // ignores both (`</link>` closes nothing, and `<link>` nests
+        // nothing), so neither may move the depth (#3257). The name is read
+        // as written: `<Link>` is a component named Link, the void element
+        // is `<link>`.
+        const candidate = CANDIDATE_NAME.exec(text);
+        if (candidate && VOID_ELEMENTS.has(candidate[1])) {
+          k = e;
+          continue;
+        }
         if (closeRe.test(text)) depth -= 1;
         else if (openRe.test(text) && !text.trimEnd().endsWith('/>')) depth += 1;
         k = e;
@@ -665,8 +855,9 @@ function scanElements(template, matches) {
 }
 
 /** Every `<tagName>` element in a template: its open tag and its full markup.
- *  The name is anchored through `namePattern` (#3238); the same idiom serves
- *  `elementsWithClass`'s class matcher.
+ *  The name is anchored through `tagNamePattern` (#3238, #3253), so a
+ *  hyphen-suffixed sibling (`ds-pill-group`) and a dotted custom element
+ *  (`ds-pill.foo`) never match.
  *  An empty name matched the close tags (crashing the scan on the first one)
  *  or answered [] on a close-tag-free template; a typo'd name answered []
  *  silently — either way the consuming gate went green over a component it
@@ -677,17 +868,23 @@ function elementsOf(template, tagName) {
   if (typeof tagName !== 'string' || !TAG_NAME.test(tagName)) {
     throw new TypeError(`elementsOf: tagName must be a tag name, got ${JSON.stringify(tagName)}`);
   }
-  const openRe = new RegExp(`^<${namePattern(tagName)}`);
+  const openRe = new RegExp(`^<${tagNamePattern(tagName)}`);
   return scanElements(template, (open) => openRe.test(open));
 }
 
-/** The open tag's attributes, read quote-aware — the value boundary paired
- *  with scanElements' tag boundary, so one escape convention answers both
- *  (a backslash inside a quoted value escapes the next character, the
- *  `tagEnd` rule). A `title="see label=foo"` value is one value, and a
- *  valueless attribute (`<DsPill variant>`, which Prettier keeps and Vue
- *  passes as "") is seen. Values lose their quotes; `hasValue` is false when
- *  the attribute carries none. */
+/** The open tag's attributes, read quote-aware: a quoted value ends at its
+ *  quote (HTML has no escape character), and a value opens only right after
+ *  an `=`. A `title="see label=foo"` value is one value, and a valueless
+ *  attribute (`<DsPill variant>`, which Prettier keeps and Vue passes as "")
+ *  is seen. Values lose their quotes; `hasValue` is false when the
+ *  attribute carries none.
+ *
+ *  This reader's `=` rule is its own: the `=` must follow the attribute
+ *  name directly. scanElements applies HTML5's rule instead — the `=` may
+ *  sit after whitespace, as long as a name precedes it — because there the
+ *  value's end decides where the TAG ends. The two agree on `title="a"`
+ *  and differ on the padded `title = "a"`: here the value lands on an
+ *  empty attribute name (#3261). */
 function attributesOf(tag) {
   const attrs = [];
   const head = /^<[^\s/>]+/.exec(tag);
@@ -710,8 +907,10 @@ function attributesOf(tag) {
         const quote = tag[i];
         i += 1;
         const vstart = i;
+        // A quoted value ends at the next matching quote: HTML has NO
+        // escape character, so a backslash is value text (`title="a\"` is a
+        // normally closed attribute) — Vue's tokenizer reads it the same way.
         while (i < tag.length && tag[i] !== quote) {
-          if (tag[i] === '\\') i += 1;
           i += 1;
         }
         value = tag.slice(vstart, i);
@@ -729,12 +928,35 @@ function attributesOf(tag) {
 }
 
 /** Every element whose static `class="…"` attribute lists `className`: its
- *  open tag and its full markup. */
+ *  open tag and its full markup.
+ *
+ *  The class attribute is read quote-aware (a single-quoted `class='…'` is a
+ *  class attribute too, #3255) and the name must be one WHOLE token of it:
+ *  `ds-pill.foo` is one token, not `ds-pill` (#3253). A bound class
+ *  (`:class`, `v-bind:class`) is not a static one and never matches. The
+ *  tokens are the HTML ones — the attribute splits on ASCII whitespace
+ *  only, so a non-breaking space is part of the token.
+ *
+ *  The value is read RAW: a character reference is not decoded, so
+ *  `class="a&#32;b"` is ONE token here and two in the browser (#3260).
+ *
+ *  A class name that is empty or malformed throws: an empty one matched
+ *  every element whose class attribute started with whitespace or was
+ *  empty, and a typo'd one answered [] silently — the consuming gate went
+ *  green over a component it never checked (#3252). A well-formed name the
+ *  template lacks is not an error: absence checks are a legitimate
+ *  consumer.
+ *
+ *  The class attribute NAME is matched case-sensitively: `<div CLASS="x">`
+ *  is missed, while the browser lowercases the name (jsdom's classList
+ *  holds it) — the attribute-name grammar is #3261's. */
 function elementsWithClass(template, className) {
-  const classRe = new RegExp(`(^|\\s)${namePattern(className)}`);
+  if (!isClassName(className)) {
+    throw new TypeError(`elementsWithClass: className must be a class name, got ${JSON.stringify(className)}`);
+  }
   return scanElements(template, (open) => {
-    const attr = /\sclass="([^"]*)"/.exec(open);
-    return Boolean(attr && classRe.test(attr[1]));
+    const attr = attributesOf(open).find((a) => a.name === 'class');
+    return Boolean(attr && attr.hasValue && attr.value.split(HTML_SPACE_RUN_RE).includes(className));
   });
 }
 
@@ -749,11 +971,14 @@ module.exports = {
   splitSelectors,
   selectorIdentity,
   selectorTargets,
+  isSimpleSelector,
   declarations,
   declares,
   elementsOf,
   elementsWithClass,
   scanElements,
   attributesOf,
-  namePattern
+  tagNameOf,
+  closeTagPattern,
+  stripVoidCloses
 };

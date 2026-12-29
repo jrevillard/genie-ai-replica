@@ -1376,12 +1376,39 @@ describe('W5.1 bundle metadata landing (SPEC §8.1, ADR okf-046 D3, #3288)', () 
     );
   });
 
-  test('a SUBFOLDER index.md is a section index, not the bundle root — no landing', async () => {
+  test('a WRAPPED bundle root (kenya-okf/index.md) lands its metadata — the folder is a wrapper, not a section', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    // code-review round: the live Kenya class imports flattened, dir
+    // 'kenya-okf' — the ROOT identity is concept_id 'index' (uniquifySlug
+    // guarantees exactly ONE entry per import carries it), not dir ''.
+    zip.addFile(
+      'kenya-okf/index.md',
+      Buffer.from('---\nokf_version: "0.3"\ntitle: Wrapped Root\ntype: index\n---\n\n# Root')
+    );
+    zip.addFile('kenya-okf/a.md', Buffer.from('---\ntitle: A\ntype: topic\n---\n\n# A'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledWith(
+      REPO,
+      { okf_version: '0.3', title: 'Wrapped Root', type: 'index' },
+      null
+    );
+  });
+
+  test('TWO index.md entries: only the one whose concept_id stayed bare lands (the other is uniquified)', async () => {
     const AdmZip = require('adm-zip');
     const zip = new AdmZip();
     zip.addFile('sub/index.md', Buffer.from('---\nokf_version: "9.9"\ntitle: Section\ntype: index\n---\n\n# Section'));
+    zip.addFile('index.md', Buffer.from('---\nokf_version: "0.3"\ntitle: Root\ntype: index\n---\n\n# Root'));
     await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
-    expect(repositoryService.ingestBundleMetadata).not.toHaveBeenCalled();
+    // exactly one landing, carrying the ROOT's declaration (the section copy
+    // becomes concept_id 'index-<hash>' and never lands)
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledTimes(1);
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledWith(
+      REPO,
+      expect.objectContaining({ okf_version: '0.3', title: 'Root' }),
+      null
+    );
   });
 
   test('a repositoryService failure stays fail-soft — the import still completes', async () => {

@@ -106,7 +106,10 @@ function createBundleExport(deps) {
     // stamp only fills the absence. No declaration → byte-identical index.
     let indexFm = indexRow.frontmatter || {};
     if (opts.okf_version && indexFm.okf_version == null) {
-      indexFm = { okf_version: opts.okf_version, ...indexFm };
+      // Declared LAST: an authorial `okf_version: null` (an empty save under
+      // the 1.2 core engine) is an ABSENCE, not a value — it must not
+      // re-nullify the stamp the guard just decided to add.
+      indexFm = { ...indexFm, okf_version: opts.okf_version };
     }
     const zip = zipFactory();
     zip.addFile('index.md', Buffer.from(stringifyFn(indexRow.body || '', indexFm), 'utf8'));

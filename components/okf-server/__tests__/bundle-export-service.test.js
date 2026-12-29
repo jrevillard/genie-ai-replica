@@ -274,3 +274,23 @@ describe('W5.1 okf_version stamp on the exported index (SPEC §8.1, ADR okf-046 
     expect(unzipIndex(buffer)).not.toContain('okf_version');
   });
 });
+
+describe('W5.1 review round — an explicit null okf_version does not nullify the stamp (#3288)', () => {
+  const unzipIndex = (buffer) => new AdmZip(buffer).readAsText('index.md');
+
+  test('a curator-saved `okf_version:` (null) is treated as ABSENT — the declared version stamps', async () => {
+    programMeta([
+      {
+        concept_id: 'zeta',
+        title: 'T',
+        frontmatter: { type: 'index', title: 'T', okf_version: null },
+        body: '# zeta',
+        is_index: true
+      }
+    ]);
+    const { buffer } = await bundleExportService.buildBundleZip(REPO, { okf_version: '0.3' });
+    const index = unzipIndex(buffer);
+    expect(index).toContain("okf_version: '0.3'");
+    expect(index).not.toContain('null');
+  });
+});

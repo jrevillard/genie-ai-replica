@@ -502,14 +502,12 @@ function createIngestService(deps) {
     // platform legitimately regenerates — `type` (the reserved vocabulary
     // value) and `sources` (THIS run's provenance, born-right #1651).
     // Index-ONLY: a non-index concept's re-import still replaces wholesale.
-    // Same root identity as the metadata landing below (no containing dir).
-    if (
-      raw.dir === '' &&
-      parsed.path === 'index.md' &&
-      preDoc &&
-      preDoc.frontmatter &&
-      typeof preDoc.frontmatter === 'object'
-    ) {
+    // ROOT identity: concept_id 'index' — the zip intake's uniquifySlug
+    // guarantees exactly ONE entry per import carries it (a second index.md
+    // anywhere in the tree gets a hash suffix), so this is the BUNDLE ROOT
+    // whatever folder the producer wrapped it in (the live Kenya class:
+    // kenya-okf/index.md imports flattened with dir 'kenya-okf').
+    if (parsed.concept_id === 'index' && preDoc && preDoc.frontmatter && typeof preDoc.frontmatter === 'object') {
       const REGENERATED = ['type', 'sources']; // the two keys the platform re-mints every run
       const authorial = {};
       for (const [k, v] of Object.entries(preDoc.frontmatter)) {
@@ -542,7 +540,10 @@ function createIngestService(deps) {
     // the repository service, so the authorial value never gets re-spelled
     // here. FAIL-SOFT (§12 best-effort): metadata never fails an import — the
     // authorial frontmatter is still curator-visible on the row either way.
-    if (raw.dir === '' && parsed.path === 'index.md') {
+    // Same ROOT identity as the §8.1 merge above (concept_id 'index' —
+    // unique per import even when the producer wrapped the bundle in a
+    // folder; a section index never carries the bare id).
+    if (parsed.concept_id === 'index') {
       try {
         await repositoryService.ingestBundleMetadata(repo_id, parsed.frontmatter, null);
       } catch (err) {

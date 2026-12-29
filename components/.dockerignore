@@ -24,6 +24,13 @@ data/
 # matches the whole path only).
 **/google-credentials*.json
 
+# Agent instruction files (#3249, #3251): checkout tooling for coding agents,
+# not runtime sources. The backend, okf-server and document-repository images
+# build from this context; a COPY that reaches a source directory would
+# otherwise bake them into a layer.
+**/CLAUDE.md
+**/AGENTS.md
+
 # IDE
 .vscode
 .idea

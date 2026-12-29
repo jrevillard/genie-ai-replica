@@ -149,7 +149,11 @@ const cloneSchema = Joi.object({
 // way, the canonical store is okf_repositories.frontmatter.
 const lifecycleSchema = Joi.object({
   action: Joi.string().valid('submit', 'approve', 'publish', 'ingest', 'retract', 'unpublish').required(),
-  frontmatter: frontmatterSchema
+  frontmatter: frontmatterSchema,
+  // W5.1 (SPEC section 8.1, ADR okf-046 D3): the 'declare v0.3' operator
+  // action rides the publish payload. Without the key here Joi would strip
+  // it and the declaration would be a silent no-op for every HTTP caller.
+  declare_okf_version: Joi.string().min(1)
 });
 
 // Steward PII acknowledgement (2026-08-30): { acknowledge: true|false }.

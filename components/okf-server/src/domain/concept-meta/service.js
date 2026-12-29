@@ -21,6 +21,7 @@
 
 const { assertPort } = require('../port-check');
 const { parseTimestamp } = require('../timestamps');
+const { dirnamePosix, normalizeBundlePath } = require('../repository/path-resolution');
 
 const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 
@@ -234,6 +235,15 @@ function createConceptMetaService(deps) {
       repo_id,
       concept_id: p.concept_id,
       path,
+      // W4.1 (§6, ADR okf-046 D1): the containing directory — the §6 anchor
+      // for relative path fields and links. The INTAKE carries the real one
+      // (the zip entry's folder / the authorial path's dirname), because the
+      // stored `path` flattens to a basename before this line runs; a caller
+      // without one (editor create) falls back to the path's own dirname,
+      // which is '' for the flat rows every existing repository stores.
+      // Additive: older rows simply lack it, and the basename fallback keeps
+      // them resolving unchanged.
+      dir: typeof p.dir === 'string' ? normalizeBundlePath(p.dir).join('/') : dirnamePosix(path),
       // Born-right (David, 2026-08-31): the enqueueing ingest passes the repo's
       // CURRENT versioned graph name so the worker drains into the SAME graph
       // dataprep writes. The OKF_{repo_id} default is the legacy anchor only.

@@ -1042,3 +1042,33 @@ describe('autocorrect review fixes (round 1, ADR okf-046 W2.3)', () => {
     expect(change.after).toBe('2026-12-30');
   });
 });
+
+describe('W4.1 per-concept dir (ADR okf-046 #3288)', () => {
+  test('create derives dir from the stored path (subdirectory file)', async () => {
+    const store = seeded({ findConceptDoc: async () => null });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k1', _id: 'id1', _rev: 'r1' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'a',
+      frontmatter: { title: 'A', type: 'topic' },
+      body: 'B',
+      path: 'sub/deep/a.md'
+    });
+    const doc = store.saveRow.mock.calls[0][0];
+    expect(doc.path).toBe('sub/deep/a.md');
+    expect(doc.dir).toBe('sub/deep');
+  });
+
+  test('a bundle-root file carries an empty dir; the value is additive (patch keeps it)', async () => {
+    const store = seeded({ findConceptDoc: async () => null });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k2', _id: 'id2', _rev: 'r2' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'idx',
+      frontmatter: { title: 'I', type: 'index' },
+      body: 'B',
+      path: 'index.md'
+    });
+    expect(store.saveRow.mock.calls[0][0].dir).toBe('');
+  });
+});

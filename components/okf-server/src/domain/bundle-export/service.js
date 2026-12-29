@@ -93,14 +93,26 @@ function createBundleExport(deps) {
    * concept. Returns { buffer, concept_count }. Throws EXPORT_FAILED when the
    * repo has no concept rows (a published repo with an empty bundle is a bug —
    * the lifecycle publish gate refuses this earlier). */
-  async function buildBundleZip(repoId) {
+  async function buildBundleZip(repoId, opts = {}) {
     const allRows = await rows.fetchConceptRows(repoId);
     if (!allRows.length) {
       throw new ExportError('EXPORT_EMPTY', `repository ${repoId} has no concepts to bundle`, 409);
     }
     const indexRow = allRows.find((r) => r.is_index) || allRows[0];
+    // W5.1 (SPEC §8.1, ADR okf-046 D3): the export stamps the repo's DECLARED
+    // okf_version onto the bundle-root index WHEN the authorial frontmatter
+    // lacks one — a producer regenerating index.md MUST keep the existing
+    // frontmatter, so an authorial value (any string) wins verbatim and the
+    // stamp only fills the absence. No declaration → byte-identical index.
+    let indexFm = indexRow.frontmatter || {};
+    if (opts.okf_version && indexFm.okf_version == null) {
+      // Declared LAST: an authorial `okf_version: null` (an empty save under
+      // the 1.2 core engine) is an ABSENCE, not a value — it must not
+      // re-nullify the stamp the guard just decided to add.
+      indexFm = { ...indexFm, okf_version: opts.okf_version };
+    }
     const zip = zipFactory();
-    zip.addFile('index.md', Buffer.from(stringifyFn(indexRow.body || '', indexRow.frontmatter || {}), 'utf8'));
+    zip.addFile('index.md', Buffer.from(stringifyFn(indexRow.body || '', indexFm), 'utf8'));
     for (const row of allRows) {
       if (row.concept_id === indexRow.concept_id) continue;
       zip.addFile(
@@ -138,7 +150,7 @@ function createBundleExport(deps) {
       span.setAttribute('okf.repo_id', repoId);
       span.setAttribute('okf.bundle_version', bundleVersion);
 
-      const { buffer, concept_count } = await buildBundleZip(repoId);
+      const { buffer, concept_count } = await buildBundleZip(repoId, { okf_version: repo.okf_version });
       const bundleBytes = buffer.length;
       const fileName = bundleFileName(repo, bundleVersion);
       // The bundle represents version N — its graph_name metadata records the

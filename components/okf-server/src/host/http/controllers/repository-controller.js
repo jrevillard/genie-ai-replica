@@ -2479,11 +2479,12 @@ function createRepositoryController({
     try {
       const { repo_id } = req.params;
       const body = validate(lifecycleSchema, req.body || {});
-      const { action, frontmatter } = body;
+      const { action, frontmatter, declare_okf_version } = body;
       await repoService.getById(repo_id, { authz: authzForService(req) });
-      const result = await lifecycleService.transition(repo_id, action, actorFrom(req), {
-        payload: frontmatter ? { frontmatter } : {}
-      });
+      const payload = {};
+      if (frontmatter) payload.frontmatter = frontmatter;
+      if (declare_okf_version) payload.declare_okf_version = declare_okf_version; // W5.1: the declare action
+      const result = await lifecycleService.transition(repo_id, action, actorFrom(req), { payload });
       res.status(200).json(result);
     } catch (err) {
       next(err);
@@ -2499,7 +2500,7 @@ function createRepositoryController({
   async function exportRepoZip(req, res, next) {
     try {
       const repo = await repoService.getById(req.params.repo_id, { authz: authzForService(req) });
-      const { buffer } = await bundleExportService.buildBundleZip(repo.repo_id);
+      const { buffer } = await bundleExportService.buildBundleZip(repo.repo_id, { okf_version: repo.okf_version });
       const fileName = bundleExportService.bundleFileName(repo, repo.version || 0);
       // AUDIT (David, 2026-08-31: every repository action is traceable) — an
       // export hands the full content to the caller; it belongs in the log.

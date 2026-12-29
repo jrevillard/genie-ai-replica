@@ -294,7 +294,7 @@
       # ascending branch switch leaves the old meta in rc (apt Remv never
       # Purge) — an unfiltered head -1 reads a stale branch forever. The
       # globs must NOT reach nvidia-driver-pinning-* (the play installs it
-      # itself, 6 tasks up — an unfiltered 'nvidia-driver-*' made the
+      # itself, 2 tasks up — an unfiltered 'nvidia-driver-*' made the
       # family-absent repair path unreachable: the pin is the only match,
       # the flavor guard refused it, the install could never run). hi = a
       # held-installed package still counts.
@@ -362,7 +362,9 @@
       # Status-Abbrev): benign states are installed (i), not-installed (n)
       # and config-files (c) — the node itself carries `in` on
       # libnvidia-cfg1 (a leftover selection, benign). U/F/H/W/t need
-      # `dpkg --configure -a`; a 3-char abbrev carries the reinstreq flag.
+      # `dpkg --configure -a` (H and the reinstreq flag need
+      # `apt-get install --reinstall <pkg>` — dpkg itself names it); a
+      # 3-char abbrev carries the reinstreq flag.
       ansible.builtin.shell: |
         dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 'nvidia-*' 'libnvidia-*' 2>/dev/null \
           | awk 'substr($1,2,1) !~ /^[inc]$/ || length($1) > 2 {print}'
@@ -399,7 +401,8 @@
 
     # The apt module itself runs `apt-mark manual` for the packages it
     # installs — including no-op installs of already-installed ones
-    # (apt.py:837-838, python3-apt path): the autoremove-proof flag rides
+    # (apt.py:837-838, the mark runs on every non-check install call): the
+    # autoremove-proof flag rides
     # the install task above. No separate mark task.
 
     # apt config lists MERGE across apt.conf.d files (later files append, they

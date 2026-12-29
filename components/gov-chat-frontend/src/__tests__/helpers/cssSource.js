@@ -954,12 +954,14 @@ function tagEnd(src, at) {
  *    template (#3242).
  *
  *  KNOWN DIVERGENCES from Vue's parser, none of which a template Prettier
- *  emits reaches: an UNQUOTED attribute value ending in `/` (`<div a=1/>`)
- *  is read as self-closing where Vue keeps the element open and consumes
- *  the `/` as value text; the RCDATA body of a `<textarea>`/`<title>` is
- *  parsed for elements where Vue reads it as one text node. Both are
- *  behaviour this reader carried over from its depth-counter predecessor,
- *  filed rather than approximated silently.
+ *  emits reaches, all filed rather than approximated silently:
+ *  #3289 — an UNQUOTED attribute value ending in `/` (`<div a=1/>`) is read
+ *  as self-closing where Vue keeps the element open and consumes the `/` as
+ *  value text; #3290 — the RCDATA body of a `<textarea>`/`<title>` is parsed
+ *  for elements where Vue reads it as one text node; #3291 — a `/` inside a
+ *  close tag's name (`</div/>`) is dropped from the name where Vue folds it
+ *  into the name and rejects the tag. All three are behaviour this reader
+ *  carried over from its depth-counter predecessor.
  *
  *  Each element carries its own text and its child elements, so a consumer
  *  can ask what Vue would render inside it without a second parse.

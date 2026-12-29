@@ -19,7 +19,7 @@ reload** all work.
 |---|---|---|
 | Node.js | 22.x | Backend, frontend, doc-repo |
 | npm | 10.x | Bundled with Node 22 |
-| Python | 3.11 | OPEA overlay development |
+| Python | 3.11.5+ | OPEA overlay development (the retriever's lock recipe needs >= 3.11.5) |
 | Docker Engine | 23+ with Compose v2 | Dependency stack (ArangoDB, Redis, Keycloak) |
 | Flutter | 3.10+ | Mobile dev (optional) |
 | git | 2.40+ | Branch / rebase |

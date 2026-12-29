@@ -12,8 +12,9 @@
 # surgical edits (version + the distribution's published hashes), not as a
 # re-resolve. A full `make lock-retriever` re-resolves the transitive set
 # and lands 188 packages away from the committed lock (measured 2026-12-29),
-# so a regeneration is a REVIEWABLE change, not a routine step — the
-# regeneration path for the fat locks is tracked in #3155.
+# so a regeneration is a REVIEWABLE change, not a routine step. The
+# dataprep's fat-lock regeneration path is tracked in #3155; this lock's own
+# is #3286.
 #
 # Deltas vs upstream (compiled-lock source, PRD FR-4 / arch decision D7):
 #   - docling/docling-core/langchain/fastapi/docarray pinned to the versions

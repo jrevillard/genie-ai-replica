@@ -85,7 +85,7 @@ stage fails.
 | MR pipeline stuck on `pending` | Runner offline | Check `glab ci status`; ping a maintainer |
 | `lint` fails on `prettier` | Unformatted code | `npm run format` then re-push |
 | `test` fails on a single test you didn't touch | Flaky test (most often backend `supertest`) | Re-run the job; if persistent, fix the flake in a separate MR |
-| `verify:overlay-locks:retriever` (or `:reranker`) fails | `genie-ai-overlay/<module>/requirements-cpu.txt` out of date | `cd genie-ai-overlay/<module> && make lock-<module>` (requires `uv`); commit the regenerated `requirements-cpu.txt` |
+| `verify:overlay-locks:retriever` (or `:reranker`) fails | `genie-ai-overlay/<module>/requirements-cpu.txt` out of date | `cd genie-ai-overlay/<module> && make lock-<module>` (requires `uv`); commit the regenerated `requirements-cpu.txt` — these locks are pinned by hand between waves, so a regeneration is a reviewable change (see [Dev workflow → Dependencies](/docs/contribute/dev-workflow/#dependencies)) |
 | Reviewer requests changes after 5 days | Normal cadence | Ping a maintainer or self-merge after rebase |
 
 ## Related

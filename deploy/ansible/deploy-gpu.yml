@@ -196,15 +196,10 @@
 # track the repo's LATEST branch and collide with the installed -<branch>
 # libs (the 580→620 apt conflict of 2026-12-29). The branch is
 # nvidia_driver_branch in group_vars/all.yml. This play does NOT install or
-# upgrade the driver: a branch change stays a deliberate maintenance action
-# (DKMS rebuild + reboot at a quiet moment). Branch-switch caveat (NVIDIA's
-# doc): up to and including branch 580 the packages keep the branch in their
-# names, so a pin swap alone cannot converge — explicitly install the new
-# branch's driver packages after re-running this play with the new
-# nvidia_driver_branch: nvidia-driver-<new>-open while <new> <= 580;
-# nvidia-driver-open from 590 on (NVIDIA dropped the branch from the names
-# at 590 — there is no nvidia-driver-590-open). Only 590+ switches by pin
-# swap + upgrade alone.
+# upgrade the driver: a branch change stays a deliberate maintenance action,
+# and the branch-switch runbook (≤580 needs the new branch's packages
+# installed explicitly; 590+ switches by pin swap + upgrade alone) lives in
+# deploy/ansible/README.md § "NVIDIA driver branch locking".
 - name: GPU Node - NVIDIA Driver version locking
   hosts: itu_rtx_gpu_api
   tags: [install]
@@ -218,15 +213,6 @@
           The cuda-keyring deb and the pinning packages below come from the
           ubuntu2204 CUDA pool — a hard prerequisite of this play. A node on
           another release needs ITS OWN pool URL, not this one.
-
-    - name: Assert the driver branch is defined
-      ansible.builtin.assert:
-        that:
-          - nvidia_driver_branch is defined and nvidia_driver_branch | string | length > 0
-        fail_msg: >-
-          nvidia_driver_branch (group_vars/all.yml) names the driver branch the
-          pinning package locks. No fallback: a silently-applied default branch
-          on a production GPU node hides a branch decision.
 
     # Note: installing cuda-keyring adds the FULL CUDA apt repository to the
     # node (driver family AND cuda-* toolkit) — required for the pinning

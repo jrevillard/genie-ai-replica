@@ -33,7 +33,7 @@ page is the GPU-specific layer on top of those.
   (the play adds the repository) and asserts the release before touching
   anything. It never upgrades the driver itself — a branch switch is a
   deliberate maintenance action; the runbook lives in
-  `deploy/ansible/group_vars/all.yml` (`nvidia_driver_branch`).
+  `deploy/ansible/README.md` § *NVIDIA driver branch locking*.
 - **NVIDIA Container Toolkit** installed and configured — see
   [NVIDIA Container Toolkit overview](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/overview.html).
   Verify with: `docker run --rm --gpus all nvidia/cuda:12.0-base nvidia-smi`.

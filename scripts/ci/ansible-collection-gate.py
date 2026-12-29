@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The docs:validate collection gate — eight invariants of the collection
-install, asserted rather than assumed (#3263; moved out of the job's
+"""The docs:validate collection gate — the collection install's
+invariants, asserted rather than assumed (#3263; moved out of the job's
 heredoc into scripts/ci/ by #3283, per the repo's gate convention).
 
 The index is one line each; the rationale lives once, at the decision
@@ -77,24 +77,22 @@ def run_with_retry(cmd, retry_timeout_expired, **run_kwargs):
     a failure mode a retry rarely repairs, and the TimeoutExpired
     message already names the failure mode.
     """
-    attempts = 2
-    for attempt in range(1, attempts + 1):
-        try:
-            return subprocess.run(cmd, **run_kwargs)
-        except subprocess.TimeoutExpired as exc:
-            if not retry_timeout_expired or attempt == attempts:
-                raise
-            notice = exc
-        except (subprocess.CalledProcessError, OSError) as exc:
-            if attempt == attempts:
-                raise
-            notice = exc
-        print(
-            f"transient transport failure on attempt {attempt} of "
-            f"{attempts}: {type(notice).__name__}: {notice} - retrying "
-            f"once in 5 s"
-        )
-        time.sleep(5)
+    try:
+        return subprocess.run(cmd, **run_kwargs)
+    except subprocess.TimeoutExpired as exc:
+        if not retry_timeout_expired:
+            raise
+        notice = exc
+    except (subprocess.CalledProcessError, OSError) as exc:
+        notice = exc
+    print(
+        f"transient transport failure on attempt 1 of 2: "
+        f"{type(notice).__name__}: {notice} - retrying once in 5 s"
+    )
+    time.sleep(5)
+    # The second attempt is unguarded: whatever it raises is the final
+    # failure the caller's own handler renders.
+    return subprocess.run(cmd, **run_kwargs)
 
 def entries_of(manifest):
     """A manifest's entries: one reader for the format."""
@@ -452,9 +450,7 @@ def main():
         # day upstream moves. A repo-side drift (the reviewer's scenario)
         # is still named on every pipeline until it is fixed.
         if canonical_used:
-            extra = sorted(installed - verified)
-            missing = sorted(verified - installed)
-            if extra or missing:
+            if installed != verified:
                 print(
                     f"::warning::the two install paths deliver DIFFERENT "
                     f"collection sets on this ordinary day: the canonical "

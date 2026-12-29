@@ -69,6 +69,20 @@ PINS=$(grep -o 'ansible-core==[0-9.]*' "$CIFILE" | sort -u || true)
 [ "$(printf '%s\n' "$PINS" | grep -c .)" -eq 1 ] ||
   fail "the ansible-core pin is carried as more than one distinct literal in $CIFILE ($(printf '%s' "$PINS" | tr '\n' ' ')) - docs:validate and its verify twin must not drift"
 
+# The fixtures below are ansible-core 2.19.15's renderings, read from the
+# pinned controller's own source (galaxy/api.py,
+# galaxy/collection/concrete_artifact_manager.py, galaxy_api_proxy.py). A
+# controller bump changes what ansible-core actually prints, so the bump
+# must pass through here and re-derive the fixture set — the tripwire
+# keeps the fixtures from validating a stale contract.
+grep -q 'ansible-core==2.19.15' "$CIFILE" ||
+  fail "the fixtures this gate pins were derived from ansible-core 2.19.15, but $CIFILE carries a different pin ($(printf '%s' "$PINS" | tr '\n' ' ')) - re-derive the MUST_MATCH/MUST_NOT_MATCH fixtures from the new controller's source, then update this tripwire"
+
+# The fallback install body exists ONCE (both failure branches call the
+# same function): a flag edit cannot land in one branch and miss the other.
+[ "$(grep -c -- '--offline --force -r deploy/ansible/requirements-git.yml' "$CIFILE")" -eq 1 ] ||
+  fail "the fallback install body is carried more than once in $CIFILE - the RC-124 branch and the endpoint-shape branch must call the same fallback_install function, or the two copies drift"
+
 # --- the fixture set ---------------------------------------------------------
 
 MUST_MATCH=(
@@ -133,4 +147,5 @@ done
 echo "OK: ${#MUST_MATCH[@]} endpoint-failure shapes match the trigger and ${#MUST_NOT_MATCH[@]} loud shapes stay loud;"
 echo "OK: the pattern is read from .gitlab-ci.yml (a restructured job fails this gate loudly, not silently);"
 echo "OK: the canonical install is bounded by 'timeout 900' and its exit 124 routes into the fallback branch;"
-echo "OK: the ansible-core pin is one literal across docs:validate and its verify twin."
+echo "OK: the ansible-core pin is one literal across docs:validate and its verify twin, and it is the version the fixtures were derived from;"
+echo "OK: the fallback install body exists once (the two failure branches call the same function)."

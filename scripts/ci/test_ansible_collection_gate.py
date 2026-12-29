@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the docs:validate collection gate (#3283).
 
-The gate proves eight invariants of the collection install; this twin
+The gate proves the collection install's invariants; this twin
 exercises its readers, its helpers and its verdicts OFFLINE — the way
 its siblings (test_chart_version_check.py, test_values_schema_bools_check.py)
 do — instead of mutation-testing-by-hand against a live 503 galaxy.
@@ -160,6 +160,11 @@ FALLBACK_PINS = {
     "community.library_inventory_filtering_v1": ("0f1e2d3c4b5a69788796a5b4c3d2e1f00918f7e6", "1.1.5"),
 }
 
+# The tags alone, for the install simulations: what galaxy's canonical
+# install left behind (transitive dependency included) is keyed by the
+# collection and carries the version the fallback's pin names.
+PIN_TAGS = {fqcn: tag for fqcn, (_, tag) in FALLBACK_PINS.items()}
+
 
 class GateEnv:
     """The gate's fixed inputs, rebuilt per test under tmp_path."""
@@ -220,7 +225,7 @@ def test_ordinary_day_ok(gate, tmp_path, monkeypatch, capsys):
     env = GateEnv(tmp_path)
     env.write_manifests()
     # galaxy installed the declared two PLUS the transitive dependency.
-    env.install_canonical({fqcn: tag for fqcn, (sha, tag) in FALLBACK_PINS.items()})
+    env.install_canonical(PIN_TAGS)
     env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
     env.fake_verification_install(monkeypatch, gate)
 
@@ -235,7 +240,7 @@ def test_outage_day_ok(gate, tmp_path, monkeypatch, capsys):
     env.write_manifests()
     # The fallback WAS the manifest installed: the default path carries its
     # entries (pins resolved to their tags).
-    env.install_canonical({fqcn: tag for fqcn, (sha, tag) in FALLBACK_PINS.items()})
+    env.install_canonical(PIN_TAGS)
     env.monkeypatch(monkeypatch, gate, env.fallback, github=True)
     env.fake_verification_install(monkeypatch, gate)
 
@@ -259,7 +264,7 @@ def test_invariant_1_missing_install_fails_named(gate, tmp_path, monkeypatch):
 def test_github_unreachable_skips_with_warning(gate, tmp_path, monkeypatch, capsys):
     env = GateEnv(tmp_path)
     env.write_manifests()
-    env.install_canonical({fqcn: tag for fqcn, (sha, tag) in FALLBACK_PINS.items()})
+    env.install_canonical(PIN_TAGS)
     env.monkeypatch(monkeypatch, gate, env.canonical, github=False)
 
     calls = []
@@ -274,9 +279,20 @@ def test_github_unreachable_skips_with_warning(gate, tmp_path, monkeypatch, caps
 
 # --- the one retry on transport failures (#3281) ----------------------------
 
-def test_retry_once_then_success(gate, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "exc_factory",
+    [
+        lambda cmd: subprocess.CalledProcessError(
+            128, cmd, output="", stderr="fatal: could not read from remote repository"),
+        lambda cmd: subprocess.TimeoutExpired(cmd, 60),
+    ],
+    ids=["called_process_error", "read_timeout_expired"],
+)
+def test_retry_once_then_success(gate, monkeypatch, capsys, exc_factory):
     """One transport failure, then success: exactly one extra attempt, the
-    5 s sleep between them, and the notice on the log."""
+    5 s sleep between them, and the notice on the log. Both transient
+    classes #3281 exists to absorb are covered: a TLS-reset-shaped
+    CalledProcessError and the release-commit 60 s read-timeout."""
     sleeps = []
     monkeypatch.setattr(gate.time, "sleep", sleeps.append)
     calls = []
@@ -284,7 +300,7 @@ def test_retry_once_then_success(gate, monkeypatch, capsys):
     def run(cmd, **kwargs):
         calls.append(cmd)
         if len(calls) == 1:
-            raise subprocess.CalledProcessError(128, cmd, output="", stderr="fatal: could not read from remote repository")
+            raise exc_factory(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout=f"abc\trefs/tags/5.4.2\n", stderr="")
 
     monkeypatch.setattr(gate.subprocess, "run", run)
@@ -466,7 +482,7 @@ def test_fallback_only_declared_collection_does_not_fail(gate, tmp_path, monkeyp
     NOT fail the gate — that is the wrong proposed assert #3282 warns about."""
     env = GateEnv(tmp_path)
     env.write_manifests()
-    env.install_canonical({fqcn: tag for fqcn, (sha, tag) in FALLBACK_PINS.items()})
+    env.install_canonical(PIN_TAGS)
     env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
     env.fake_verification_install(monkeypatch, gate)
 

@@ -5287,6 +5287,13 @@ docs:validate:
     # version through LooseVersion, which raises on a sha; --force skips
     # that comparison and reinstalls the pinned release.
     - |
+      # The fallback install exists ONCE: both failure branches (the
+      # timeout bound and the endpoint shapes) call the same function, so
+      # a flag edit cannot land in one branch and miss the other.
+      fallback_install() {
+        ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
+        MANIFEST=deploy/ansible/requirements-git.yml
+      }
       RC=0
       timeout 900 ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1 || RC=$?
       if [ "$RC" -eq 0 ]; then
@@ -5295,19 +5302,17 @@ docs:validate:
       elif [ "$RC" -eq 124 ]; then
         cat /tmp/collection-install.log
         echo "the canonical install timed out after 900 s (a hanging endpoint raises nothing to match) - falling back to the git-pinned manifest"
-        ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
-        MANIFEST=deploy/ansible/requirements-git.yml
+        fallback_install
       elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])|Failed to download collection tar from .* due to the following unforeseen error: .*(timed out|bytes read, [0-9]+ more expected|Connection reset by peer|Broken pipe)" /tmp/collection-install.log; then
         cat /tmp/collection-install.log
         echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
-        ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
-        MANIFEST=deploy/ansible/requirements-git.yml
+        fallback_install
       else
         cat /tmp/collection-install.log
         exit 1
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
-    # The eight invariants of the install, asserted rather than assumed.
+    # The install's invariants, asserted rather than assumed.
     # The gate and its rationale live in scripts/ci/ansible-collection-gate.py
     # (moved out of this heredoc by #3283, per the repo's gate convention),
     # with its pytest twin at scripts/ci/test_ansible_collection_gate.py.

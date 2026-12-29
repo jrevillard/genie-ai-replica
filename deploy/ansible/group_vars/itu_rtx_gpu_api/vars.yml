@@ -13,3 +13,12 @@ certbot_email: admin@assembly.govstack.global
 # pre-MR !510, raised to handle k=20 batch saturation under old --max-batch-tokens=1024
 # cap; with the new --max-batch-tokens=8192 + --auto-truncate=false the saturation
 # pattern differs (4xx oversize → typed exception path, no permit starvation).
+
+# Served-model ids — MANDATORY since #2119 (the preflight play refuses the
+# run without them; the template carries NO default, by design: a missing
+# value used to silently substitute a smaller model). Not secrets — public
+# HF model ids, read back from the live containers (2026-12-29).
+# vllm_tool_call_parser stays UNSET: derived from the id in
+# templates/docker-compose.gpu.yaml.j2 ('granite4' for a granite-4 id).
+vllm_llm_model_id: ibm-granite/granite-4.1-8b
+vllm_translation_model_id: google/gemma-3-4b-it

@@ -18,9 +18,10 @@
  *
  * - the reader's contract is SOURCE TEXT, not an AST: it answers with the
  *   open tag, the markup span, the element's own text and its child count,
- *   read out of a template whose comments are stripped and whose
- *   interpolations are blanked. Those are derivable from the compiler's
- *   spans, but the mapping is an adapter layer of its own;
+ *   read out of a template whose markup comments are dropped (they stay the
+ *   text of an RCDATA/RAWTEXT body, where Vue parses no comment — #3299)
+ *   and whose interpolations are blanked. Those are derivable from the
+ *   compiler's spans, but the mapping is an adapter layer of its own;
  * - using it would declare a devDependency this helper does not carry
  *   (today it is transitive) — the same reason the entity decoder below is
  *   the DOM's own rather than `entities/decode`;
@@ -459,12 +460,15 @@ function tagNamePattern(name) {
  *  elementsOf's validation: a letter first, then word chars, `.`, `:` and
  *  `-` (custom elements, namespaced tags). */
 const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
-/** The close tag's name grammar: the shared one with `/` added to the
- *  continuation — Vue's `stateInClosingTagName` ends the name on `>` or
- *  whitespace only (#3291), so `</div/>` names `div/`, matches nothing and
- *  is dropped. Declared BESIDE the shared grammar so a grammar change
- *  revisits both (#3256). */
-const CLOSE_TAG_NAME_SRC = '[A-Za-z][\\w.:/-]*';
+/** The close tag's name grammar: a letter first, then EVERY byte that is
+ *  neither the ASCII-five whitespace nor `>` — Vue's `stateInClosingTagName`
+ *  folds all of them into the name (#3301, of which #3291's `/` is one
+ *  case), so `</div/>` names `div/` and `</div!>` names `div!`; both match
+ *  nothing on the open stack and are dropped. The class is built from
+ *  `HTML_SPACE`, so the file's one whitespace declaration carries here too.
+ *  Declared BESIDE the shared grammar so a grammar change revisits both
+ *  (#3256). */
+const CLOSE_TAG_NAME_SRC = `[A-Za-z][^${HTML_SPACE}>]*`;
 const OPEN_TAG_NAME = new RegExp(`^<(${TAG_NAME_SRC})`);
 const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
 
@@ -786,15 +790,15 @@ const VOID_ELEMENTS = new Set([
 ]);
 
 /** The tag name of a CLOSE tag: `link` for `</link>`. The name is read with
- *  `CLOSE_TAG_NAME_SRC` (beside the shared grammar, for the `/` it adds and
- *  why), so the void skip below cannot drift from the scanner's own parse
- *  (#3256). The whitespace VUE's tokenizer allows between `</` and the name
- *  (HTML5 would treat `</ div>` as a bogus comment; Vue's
- *  `stateBeforeClosingTagName` skips it and reads the name) is allowed too —
- *  `</ div>` closes the div. One carried imprecision, filed: the `\\s*` skip
- *  is wider than Vue's ASCII five, so a lookalike byte after `</` is a
- *  bogus comment in Vue and a skipped byte here (#3302). */
-const CLOSE_TAG_NAME = new RegExp(`^</\\s*(${CLOSE_TAG_NAME_SRC})`);
+ *  `CLOSE_TAG_NAME_SRC` (beside the shared grammar, for the junk bytes it
+ *  folds and why), so the void skip below cannot drift from the scanner's
+ *  own parse (#3256). The whitespace VUE's tokenizer allows between `</` and
+ *  the name is the ASCII five — the same class `HTML_SPACE` carries
+ *  (#3302): HTML5 would treat `</ div>` as a bogus comment; Vue's
+ *  `stateBeforeClosingTagName` skips those five and reads the name, and a
+ *  lookalike byte (U+000B, U+00A0) falls to the bogus-comment state, so
+ *  `</\u000bdiv>` closes nothing here either. */
+const CLOSE_TAG_NAME = new RegExp(`^</[${HTML_SPACE}]*(${CLOSE_TAG_NAME_SRC})`);
 
 /** The index just past the `>` that ends the tag opening at `at`, read with
  *  HTML5's attribute state machine (#3269).
@@ -937,6 +941,15 @@ function tagEnd(src, at) {
         continue;
       case 'self-closing':
         if (c === '>') return { end: j + 1, selfClosed: true };
+        if (HTML_SPACE_RE.test(c)) {
+          // Vue's stateInSelfClosingTag stays in the state on whitespace,
+          // so `<div / >` self-closes at its `>` (#3300) — the HTML5 rule
+          // (any non-`>` falls back to attribute reading) would read an
+          // open tag there. The test is the ASCII five: a lookalike byte is
+          // an attribute-NAME character, the way Vue reads it.
+          j += 1;
+          continue;
+        }
         state = 'before-attr-name';
         continue;
       default:
@@ -946,31 +959,44 @@ function tagEnd(src, at) {
   return { end: src.length, selfClosed: false };
 }
 
-/** True when the open tag's name `name` puts Vue's tokenizer in RCDATA
- *  mode: the name is `title` or `textarea`, spelled with the LOWERCASE
- *  first two bytes the tokenizer's dispatch compares raw (`t`, then `i` or
- *  `e` — `name[0]` and `name[1]` ARE those bytes, the open-tag name is read
- *  raw-case) and the rest of the name case-insensitively. So `<Title>`,
- *  `<TEXTAREA>` and `<tItle>` are normal elements — their bodies ARE parsed
- *  for markup, the way the oracle parses them — while `<tiTle>` and
- *  `<teXtarea>` enter RCDATA (#3290). A longer name (`<title2>`,
- *  `<title.foo>`) fails the sequence's end check and is a normal element. */
-function entersRcdata(name) {
-  const lower = name.toLowerCase();
-  if (lower === 'title') return name[0] === 't' && name[1] === 'i';
-  if (lower === 'textarea') return name[0] === 't' && name[1] === 'e';
-  return false;
+/** The raw-text body mode an open tag's name `name` puts Vue's tokenizer
+ *  in: `'rcdata'` for `title`/`textarea`, `'rawtext'` for `style`/`script`,
+ *  null for a normal element. Each entry is spelled with the LOWERCASE
+ *  first two bytes the tokenizer's dispatch compares raw (`name[0]` and
+ *  `name[1]` ARE those bytes, the open-tag name is read raw-case), the rest
+ *  of the name case-insensitively. So `<Title>`, `<TEXTAREA>` and `<tItle>`
+ *  are normal elements — their bodies ARE parsed for markup, the way the
+ *  oracle parses them — while `<tiTle>` and `<teXtarea>` enter RCDATA
+ *  (#3290); `<Style>`, `<STYLE>`, `<sTyle>` and `<Script>` fail the byte
+ *  test the same way while `<style>` and `<script>` enter RAWTEXT (#3298).
+ *  A longer name (`<title2>`, `<title.foo>`) fails the sequence's end check
+ *  and is a normal element. RCDATA and RAWTEXT differ exactly in
+ *  entity/interpolation handling: the reader decodes no text and reads no
+ *  interpolation, so the only mechanical difference is WHERE the body scan
+ *  reads from (see `parseElements`). */
+const BODY_MODES = Object.assign(Object.create(null), {
+  title: ['t', 'i', 'rcdata'],
+  textarea: ['t', 'e', 'rcdata'],
+  style: ['s', 't', 'rawtext'],
+  script: ['s', 'c', 'rawtext']
+});
+function bodyMode(name) {
+  const entry = BODY_MODES[name.toLowerCase()];
+  return entry && name[0] === entry[0] && name[1] === entry[1] ? entry[2] : null;
 }
 
-/** The start of the close tag an RCDATA body ends on: `</name` matched
- *  case-insensitively (Vue's `(c | 32)` comparison against the already
- *  lowered sequence), with the HTML whitespace or `>` right after the
- *  sequence — Vue's `isWhitespace` is the ASCII five exactly
+/** The start of the close tag an RCDATA/RAWTEXT body ends on: `</name`
+ *  matched case-insensitively (Vue's `(c | 32)` comparison against the
+ *  already lowered sequence), with the HTML whitespace or `>` right after
+ *  the sequence — Vue's `isWhitespace` is the ASCII five exactly
  *  (`HTML_SPACE_RE`, not `WS`, whose `\s` also matches a U+00A0 or U+000B
  *  byte; a lookalike there resets to text, the way Vue's stateInRCDATA
  *  resets its sequence index, #3290). -1 when the close never comes: the
  *  body runs to the end of the template, the way Vue reads an unterminated
- *  RCDATA region. */
+ *  RCDATA region. The caller picks WHICH copy of the template the scan
+ *  reads (same length either way): the blanked one for RCDATA, whose
+ *  tokenizer protects a close sequence inside `{{ }}`, the raw one for
+ *  RAWTEXT, which tracks no interpolation (#3298). */
 function rcdataCloseStart(src, from, name) {
   const seq = `</${name.toLowerCase()}`;
   let k = from;
@@ -984,6 +1010,62 @@ function rcdataCloseStart(src, from, name) {
     k += 1;
   }
   return -1;
+}
+
+/** The comment spans of one template, read the way the scan consumes them:
+ *  a comment opens at `<!--` and closes at the FIRST `-->` after it — the
+ *  abrupt `<!-->`/`<!--->` included, which a lazy-strip regex can never see
+ *  (its `-->` overlaps the opener) — and with no close it runs to the end
+ *  of the text. ONE reader for the grammar: the scan's skip and the
+ *  pairing-suppression spans below both consume this Map (start → end), so
+ *  a comment-grammar change cannot land in one place and not the other. */
+function commentSpans(text) {
+  const ends = new Map();
+  let i = 0;
+  let at;
+  while ((at = text.indexOf('<!--', i)) !== -1) {
+    const close = text.indexOf('-->', at + 2);
+    const end = close === -1 ? text.length : close + 3;
+    ends.set(at, end);
+    i = end;
+  }
+  return ends;
+}
+
+/** CUT-blank every `<` inside a `{{`…`}}` pairing that opens at or after
+ *  `from` — inside a pairing the tokenizer tracks the expression and reads
+ *  no tag — returning `text` unchanged when no pairing carries a `<`. A
+ *  `{{` that OPENS inside one of `spans` (the comment spans, sorted) starts
+ *  no pairing — the markup tokenizer's comment state consumes it, so a
+ *  lookalike inside a comment can never pair with a real `}}` after it and
+ *  blank the real markup between — while the RCDATA body's pairing passes
+ *  no spans (its tokenizer reads no comment state). Same length either
+ *  way, so offsets hold. */
+function blankInterpolations(text, from, spans = []) {
+  let i = text.indexOf('{{', from);
+  if (i === -1) return text;
+  let s = 0; // the monotonic cursor over the sorted spans
+  const chars = text.split('');
+  let changed = false;
+  while (i !== -1) {
+    while (s < spans.length && spans[s][1] <= i) s += 1;
+    if (s < spans.length && i >= spans[s][0]) {
+      // inside a comment span: no pairing starts here — the next candidate
+      // is the next `{{` after the lookalike
+      i = text.indexOf('{{', i + 2);
+      continue;
+    }
+    const close = text.indexOf('}}', i + 2);
+    if (close === -1) break;
+    let p = text.indexOf('<', i);
+    while (p !== -1 && p < close + 2) {
+      chars[p] = CUT;
+      changed = true;
+      p = text.indexOf('<', p + 1);
+    }
+    i = text.indexOf('{{', close + 2);
+  }
+  return changed ? chars.join('') : text;
 }
 
 /** Every element of `template`, with the span Vue's parser gives it.
@@ -1010,12 +1092,32 @@ function rcdataCloseStart(src, from, name) {
  *  - a `/` right after a close tag's name folds INTO the name, the way
  *    Vue's `stateInClosingTagName` keeps it: `</div/>` names `div/`,
  *    matches nothing and is dropped as an invalid end tag, so the element
- *    stays open (#3291);
+ *    stays open (#3291). Every other junk byte folds the same way —
+ *    `</div!>` names `div!` and is dropped too (#3301) — and the skip
+ *    after `</` accepts the ASCII five only, so `</\u000bdiv>` is a bogus
+ *    comment in Vue and closes nothing here (#3302);
  *  - after an open `<textarea>`/`<title>` (the lowercase-first-two-bytes
- *    spelling the tokenizer's dispatch requires — `entersRcdata`) the
- *    tokenizer is in RCDATA: the body is ONE text node, read to the
- *    matching case-insensitive close and never parsed for elements
- *    (#3290), and a self-closing `<textarea/>` enters no RCDATA;
+ *    spelling the tokenizer's dispatch requires — `bodyMode`) the tokenizer
+ *    is in RCDATA: the body is ONE text node, read to the matching
+ *    case-insensitive close and never parsed for elements (#3290), and a
+ *    self-closing `<textarea/>` enters no RCDATA;
+ *  - after an open `<style>`/`<script>` (the same byte dispatch —
+ *    `bodyMode`) the body is ONE text node the same way (#3298): the
+ *    production path strips `<script>` blocks before this scan
+ *    (`templateOf`), so the RAWTEXT reading answers for the direct-call
+ *    case; RAWTEXT tracks no interpolation, so its body scan reads the
+ *    RAW text — a close sequence inside `{{ }}` still ends the body —
+ *    where the RCDATA scan reads its own pairing-blanked copy;
+ *  - whitespace inside the self-closing state stays there, the way Vue's
+ *    `stateInSelfClosingTag` keeps it: `<div / >` self-closes at its `>`
+ *    (#3300);
+ *  - an HTML comment in a MARKUP region is no content: skipped by the scan
+ *    (so no element hides inside one), attributed to no text region, and
+ *    its bytes stay in the span the way the oracle's span carries them —
+ *    while a comment inside an RCDATA/RAWTEXT body is the body's own text
+ *    (#3299), because Vue parses no comment there. The one comment reader
+ *    (`commentSpans`) also closes the abrupt `<!-->` at its `>`; the
+ *    pairing suppression consumes the same spans;
  *  - self-closing is the attribute machine's own verdict (`tagEnd`, #3289):
  *    an unquoted value ending in `/` (`<div a=1/>`) rides the `/` as value
  *    text and the element stays open, the way Vue reads it.
@@ -1028,17 +1130,81 @@ function rcdataCloseStart(src, from, name) {
  *  to the region it sits in — the text after the LAST tag of a template
  *  belongs to the element that is still open there. */
 function parseElements(template) {
-  const raw = template.replace(/<!--[\s\S]*?-->/g, '');
-  // same length as `raw`, so offsets hold; `<` inside an interpolation is blanked
-  const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, CUT));
+  // `raw` is the template as written; `src` is the MARKUP scan copy — same
+  // length as `raw`, so offsets hold. A markup comment is NOT pre-stripped
+  // anywhere: the scan skips it in markup regions only (the spans it reads
+  // are the ones `blankInterpolations` suppresses pairings with), so an
+  // RCDATA/RAWTEXT body keeps the comment bytes that are its own text
+  // (#3299)
+  const raw = template;
+  const commentEnds = commentSpans(raw);
+  const spans = Array.from(commentEnds);
+  const src = blankInterpolations(raw, 0, spans);
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
   const stack = []; // the open elements, the most recent first
+  /** The close-tag handling the loop and the RAWTEXT body share: match the
+   *  name against the open stack case-insensitively, implied-close the
+   *  elements opened inside it at the close tag's start, and drop a close
+   *  that matches nothing (or a void's). */
+  const applyClose = (at, closeEnd, closeName) => {
+    if (!closeName || VOID_ELEMENTS.has(closeName)) return;
+    const wanted = closeName.toLowerCase();
+    const k = stack.findIndex((el) => el.name.toLowerCase() === wanted);
+    if (k === -1) return;
+    // the elements opened inside it close with it, at the close tag's own
+    // start — Vue's implied close
+    for (let s = 0; s < k; s += 1) stack[s].end = at;
+    stack[k].end = closeEnd;
+    stack.splice(0, k + 1);
+  };
+  /** The text region before `upTo`, attributed to the innermost open
+   *  element — the one rule every site (tag, comment, body close, tail)
+   *  shares. */
+  const attributeText = (upTo) => {
+    const between = raw.slice(textEnd, upTo);
+    if (stack.length && HAS_TEXT.test(between)) stack[0].text += between;
+  };
+  /** The close-tag step the loop and the body branch share, read from
+   *  `copy`: the tag ends at its FIRST `>` (#3268), the name is read with
+   *  `CLOSE_TAG_NAME`, and a close that matches nothing (or a void's) is
+   *  dropped — the close's end is returned for the text bookkeeping. */
+  const applyCloseFrom = (copy, at) => {
+    const gt = copy.indexOf('>', at);
+    const closeEnd = gt === -1 ? copy.length : gt + 1;
+    const close = CLOSE_TAG_NAME.exec(copy.slice(at, closeEnd));
+    applyClose(at, closeEnd, close ? close[1] : '');
+    return closeEnd;
+  };
   let i = 0;
   let textEnd = 0; // the end of the last tag: the text before the next one
   while (i < src.length) {
     const lt = src.indexOf('<', i);
     if (lt === -1) break;
+    if (commentEnds.has(lt) || src.startsWith('<!--', lt)) {
+      // a markup comment is no content: skipped the way Vue's tokenizer
+      // drops it, and attributed to no text region. The text before it is
+      // attributed first, then `textEnd` moves past the comment — unlike a
+      // `<` that opens no tag (which stays text), a comment's bytes vanish.
+      // The loop never runs inside an RCDATA/RAWTEXT body — the body scan
+      // jumped over it — so the comment bytes there stay the body's own
+      // text (#3299). The span comes from the one comment reader
+      // (`commentSpans`): the first `-->` after the opener, the abrupt
+      // `<!-->` included; with none, to the template end. A `<!--` whose
+      // opener the pairing blanked is a map miss (its span was never
+      // reached) — the branch still fires on the bytes and reads the first
+      // close the loop's own way, so an interior comment never leaks as
+      // text.
+      attributeText(lt);
+      let end = commentEnds.get(lt);
+      if (end === undefined) {
+        const close = src.indexOf('-->', lt + 2);
+        end = close === -1 ? src.length : close + 3;
+      }
+      i = end;
+      textEnd = i;
+      continue;
+    }
     if (!startsTag(lt)) {
       // a `<` that opens no tag is TEXT (an expression such as `a < b`),
       // and it belongs to the region the next tag closes
@@ -1047,10 +1213,9 @@ function parseElements(template) {
     }
     // the text between the last tag and this one belongs to the innermost
     // open element
-    const between = raw.slice(textEnd, lt);
-    if (stack.length && HAS_TEXT.test(between)) stack[0].text += between;
+    attributeText(lt);
     const { end: j, selfClosed } = tagEnd(src, lt);
-    let tagText = src.slice(lt, j);
+    const tagText = src.slice(lt, j);
     textEnd = j;
     const name = tagNameOf(tagText);
     if (name === null) {
@@ -1059,27 +1224,9 @@ function parseElements(template) {
       // everything else, so an attribute value holding a `>` ends the tag
       // there, the way Vue reads it (#3268). tagEnd's attribute-value
       // machine serves OPEN tags only.
-      const gt = src.indexOf('>', lt);
-      const closeEnd = gt === -1 ? src.length : gt + 1;
-      tagText = src.slice(lt, closeEnd);
+      const closeEnd = applyCloseFrom(src, lt);
       textEnd = closeEnd;
-      const close = CLOSE_TAG_NAME.exec(tagText);
-      const closeName = close ? close[1] : '';
-      if (closeName && !VOID_ELEMENTS.has(closeName)) {
-        const wanted = closeName.toLowerCase();
-        const k = stack.findIndex((el) => el.name.toLowerCase() === wanted);
-        if (k !== -1) {
-          // the elements opened inside it close with it, at the close tag's
-          // own start — Vue's implied close
-          for (let s = 0; s < k; s += 1) {
-            stack[s].end = lt;
-          }
-          const el = stack[k];
-          el.end = closeEnd;
-          stack.splice(0, k + 1);
-        }
-        // a close tag that matches nothing is dropped: Vue's "Invalid end tag"
-      }
+      // a close tag that matches nothing is dropped: Vue's "Invalid end tag".
       // the close of a void element closes nothing
       i = closeEnd;
       continue;
@@ -1106,22 +1253,52 @@ function parseElements(template) {
       continue;
     }
     stack.unshift(el);
-    // Vue's tokenizer enters RCDATA after a `<textarea>`/`<title>` open
-    // tag: the body is ONE text node, never parsed for elements (#3290).
-    // The scan jumps to the matching close; the loop's own text attribution
-    // and close handling take it from there. With no close the body runs
-    // to the end of the template, as Vue reads an unterminated RCDATA
-    // region.
-    if (entersRcdata(name)) {
-      const m = rcdataCloseStart(src, j, name);
-      i = m === -1 ? src.length : m;
+    // Vue's tokenizer enters RCDATA after a `<textarea>`/`<title>` open tag
+    // and RAWTEXT after a `<style>`/`<script>` one (#3298): the body is ONE
+    // text node, never parsed for elements (#3290). The scan jumps to the
+    // matching close; the loop's own text attribution and close handling
+    // take it from there. With no close the body runs to the end of the
+    // template, as Vue reads an unterminated region. WHICH copy the body
+    // scan reads is the one behavioral difference (#3298): RAWTEXT tracks
+    // nothing (the raw text); RCDATA tracks interpolations — but from the
+    // BODY start only, the way the tokenizer's state machine reads them: a
+    // `{{` inside the open tag's attribute region is tag-state text and
+    // opens no pairing, while a `{{` in the body still protects a close
+    // sequence inside it (the body's pairing copy reads no comment state —
+    // the oracle spans `<textarea><!-- {{ x --> </textarea> y }} z</textarea>`
+    // over the whole input). The copies are the same length as `raw`, so
+    // the index answers for the loop.
+    const mode = bodyMode(name);
+    if (mode) {
+      const rawtext = mode === 'rawtext';
+      const bodySrc = rawtext ? raw : blankInterpolations(raw, j);
+      const m = rcdataCloseStart(bodySrc, j, name);
+      if (m === -1) {
+        i = src.length;
+        continue;
+      }
+      if (src[m] === '<') {
+        // the loop's own copy has the real `<`: it takes over from here —
+        // the body is attributed as the text before the close tag, and the
+        // close handling runs as usual
+        i = m;
+        continue;
+      }
+      // The close sits where the MARKUP copy carries CUT for the `<` (a
+      // body-internal pairing the loop could never see) — the close is
+      // applied here, the way the loop would: the body is the element's own
+      // text, and the close is read from the copy the body scan anchored
+      // on.
+      attributeText(m);
+      const closeEnd = applyCloseFrom(bodySrc, m);
+      textEnd = closeEnd;
+      i = closeEnd;
       continue;
     }
     i = j;
   }
   // the text after the last tag belongs to the innermost open element
-  const tail = raw.slice(textEnd, src.length);
-  if (stack.length && HAS_TEXT.test(tail)) stack[0].text += tail;
+  attributeText(src.length);
   // the template ended with open elements: they close at the template end
   for (const el of stack) {
     el.end = src.length;

@@ -7982,6 +7982,18 @@ e2e:playwright:
           exit 1
         fi
       done < requirements.in
+      # Mirror gate (wave W-A288): the constraints mirror must match the
+      # lock it mirrors — regenerate it in place and refuse a tree where
+      # the rewrite would differ (a hand-edited lock without a mirror
+      # regen would compile against stale pins on the next `make lock-*`).
+      # The script is read-only when the mirror is current (idempotent).
+      # The comparison is a content hash, NOT `git diff`: this job's image
+      # is python:3.11-slim, which ships no git (the first version of this
+      # gate died on `git: command not found`, pipeline 3261586523).
+      mirror_hash_before=$(sha256sum requirements-cpu.constraints.txt)
+      python3 "${CI_PROJECT_DIR}/scripts/overlay-lock-mirror.py" "${CI_PROJECT_DIR}/genie-ai-overlay/${MOD}"
+      [ "$mirror_hash_before" = "$(sha256sum requirements-cpu.constraints.txt)" ] \
+        || { echo "MIRROR DRIFT: regenerating requirements-cpu.constraints.txt would change it — run 'make lock-${MOD}' and commit the regenerated mirror alongside the lock"; exit 1; }
       echo "genie-ai-overlay/${MOD}/requirements-cpu.txt in sync"
 
 verify:overlay-locks:retriever:
@@ -7999,6 +8011,7 @@ verify:overlay-locks:retriever:
         paths:
           - "genie-ai-overlay/retriever/requirements.*"
           - "genie-ai-overlay/retriever/Dockerfile-*"
+          - "scripts/overlay-lock-mirror.py"
           - ".gitlab-ci.yml"
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -8006,12 +8019,14 @@ verify:overlay-locks:retriever:
         paths:
           - "genie-ai-overlay/retriever/requirements.*"
           - "genie-ai-overlay/retriever/Dockerfile-*"
+          - "scripts/overlay-lock-mirror.py"
           - ".gitlab-ci.yml"
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths:
           - "genie-ai-overlay/retriever/requirements.*"
           - "genie-ai-overlay/retriever/Dockerfile-*"
+          - "scripts/overlay-lock-mirror.py"
           - ".gitlab-ci.yml"
 
 verify:overlay-locks:reranker:
@@ -8029,18 +8044,21 @@ verify:overlay-locks:reranker:
         paths:
           - "genie-ai-overlay/reranker/requirements.*"
           - "genie-ai-overlay/reranker/Dockerfile-*"
+          - "scripts/overlay-lock-mirror.py"
           - ".gitlab-ci.yml"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
         paths:
           - "genie-ai-overlay/reranker/requirements.*"
           - "genie-ai-overlay/reranker/Dockerfile-*"
+          - "scripts/overlay-lock-mirror.py"
           - ".gitlab-ci.yml"
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths:
           - "genie-ai-overlay/reranker/requirements.*"
           - "genie-ai-overlay/reranker/Dockerfile-*"
+          - "scripts/overlay-lock-mirror.py"
           - ".gitlab-ci.yml"
 
 

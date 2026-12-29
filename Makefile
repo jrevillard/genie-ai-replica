@@ -16,6 +16,18 @@
 # zero torch pins since the remote-endpoint delegation); the slim images
 # are the ones a deployment without a GPU runs; the fat ones keep the GPU
 # path alive for the deployments that attach a GPU.
+#
+# FAT locks regenerate under CONSTRAINTS since wave W-A288
+# (#3284/#3285/#3286/#3287): `make lock-retriever` / `make lock-reranker`
+# compile against the module's `requirements-cpu.constraints.txt` — a
+# mirror of the committed lock — so a regen reproduces the lock
+# byte-for-byte; the target regenerates the mirror from the lock it
+# writes (scripts/overlay-lock-mirror.py), and CI refuses a tree where
+# the mirror no longer matches the lock. To move a family: delete its
+# lines from the mirror, pin it in requirements.in (with the CVE
+# comment), re-run the target, commit both files. Full model +
+# rationale: the retriever requirements.in header; the
+# unconstrained-regeneration path is tracked in #3286 / #3155.
 
 # uv pinned to CI's version (verify:overlay-locks uses uv==0.10.6) so a local
 # regen produces a lock CI's pinned uv accepts. Override with `make UV=uv ...`.
@@ -57,8 +69,10 @@ lock-retriever:
 	  --generate-hashes \
 	  --python-version 3.11.5 \
 	  --python-platform x86_64-manylinux_2_31 \
+	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
-	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt"
+	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/retriever
+	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt (the constraints mirror matches it)."
 	@echo "Commit it alongside any requirements.in change."
 
 lock-reranker:
@@ -66,8 +80,10 @@ lock-reranker:
 	  --generate-hashes \
 	  --python-version 3.11 \
 	  --python-platform x86_64-manylinux_2_31 \
+	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
-	@echo "Lock written to genie-ai-overlay/reranker/requirements-cpu.txt"
+	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/reranker
+	@echo "Lock written to genie-ai-overlay/reranker/requirements-cpu.txt (the constraints mirror matches it)."
 	@echo "Commit it alongside any requirements.in change."
 
 # Slim locks — the external-GPU (no-GPU) variant of each model-serving

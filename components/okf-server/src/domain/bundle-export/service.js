@@ -92,7 +92,10 @@ function createBundleExport(deps) {
   /** Build the zip in memory: index.md at the root + concepts/<id>.md per
    * concept. Returns { buffer, concept_count }. Throws EXPORT_FAILED when the
    * repo has no concept rows (a published repo with an empty bundle is a bug —
-   * the lifecycle publish gate refuses this earlier). */
+   * the lifecycle publish gate refuses this earlier).
+   * opts.okf_version — the repo's DECLARED version to stamp onto the bundle
+   * root index when its authorial frontmatter lacks one (W5.1, §8.1 MUST);
+   * omitting it yields an unstamped index (fail-soft, pre-W5.1 shape). */
   async function buildBundleZip(repoId, opts = {}) {
     const allRows = await rows.fetchConceptRows(repoId);
     if (!allRows.length) {

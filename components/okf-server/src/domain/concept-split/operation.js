@@ -316,8 +316,10 @@ function createConceptSplitOperation({
       // path is the flattened basename, so buildMetaDoc's dirname fallback
       // would persist dir="" for a foldered concept's parts (the zip's
       // containing directory is the ORIGINAL row's knowledge, not the
-      // path's). Additive: a legacy row without dir stamps no key.
-      ...(typeof meta.dir === 'string' ? { dir: meta.dir } : {}),
+      // path's). Carried RAW — the same spelling as ingest's raw.dir carry:
+      // buildMetaDoc's typeof guard treats absent/undefined identically
+      // (writer derives from the path), so no extra key-shape guard here.
+      dir: meta.dir,
       // Frontmatter carries to every part (title lineage suffixed on 2..N);
       // sources[] carried UNCHANGED to all parts — provenance is not
       // partitioned (David, 2026-11-14). The lineage string comes from the

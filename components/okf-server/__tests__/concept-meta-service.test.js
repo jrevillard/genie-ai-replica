@@ -1004,9 +1004,9 @@ describe('patchConceptMeta — F1 round-trip: the parse families reach the store
     });
     await conceptMeta.patchConceptMeta('r1', 'docs/rt', parsed);
     const doc = await mockDb.collection('okf_concepts_meta').document('r1|docs/rt');
-    // the NEW evidence (the js-yaml Date artifact normalized through toIso),
+    // the NEW evidence (W5.2: the authorial date string, verbatim — no Date artifact).
     // never the stored carol row
-    expect(doc.verified).toEqual([{ by: 'human:alice', at: '2026-06-02T00:00:00.000Z' }]);
+    expect(doc.verified).toEqual([{ by: 'human:alice', at: '2026-06-02' }]);
     expect(doc.trust_tier).toBe('human-reviewed');
   });
 });

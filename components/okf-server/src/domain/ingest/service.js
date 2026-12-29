@@ -17,7 +17,7 @@
 const { assertPort } = require('../port-check');
 
 const { PORT_MEMBERS } = require('../../ports/ingest-store');
-const { RESERVED_NON_CONCEPT_BASENAMES } = require('../repository/okf-vocabulary');
+const { RESERVED_NON_CONCEPT_BASENAMES, isRootConceptId } = require('../repository/okf-vocabulary');
 const { dirnamePosix } = require('../repository/path-resolution');
 
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
@@ -502,17 +502,13 @@ function createIngestService(deps) {
     // platform legitimately regenerates — `type` (the reserved vocabulary
     // value) and `sources` (THIS run's provenance, born-right #1651).
     // Index-ONLY: a non-index concept's re-import still replaces wholesale.
-    // ROOT identity: concept_id 'index' — the zip intake's uniquifySlug
-    // guarantees exactly ONE entry per import carries it (a second index.md
-    // anywhere in the tree gets a hash suffix), so this is the BUNDLE ROOT
-    // whatever folder the producer wrapped it in (the live Kenya class:
-    // kenya-okf/index.md imports flattened with dir 'kenya-okf').
-    if (parsed.concept_id === 'index' && preDoc && preDoc.frontmatter && typeof preDoc.frontmatter === 'object') {
-      const REGENERATED = ['type', 'sources']; // the two keys the platform re-mints every run
-      const authorial = {};
-      for (const [k, v] of Object.entries(preDoc.frontmatter)) {
-        if (!REGENERATED.includes(k)) authorial[k] = v;
-      }
+    // ROOT identity: isRootConceptId (the vocabulary leaf owns the rule — the
+    // bare 'index' id is unique per import even when the producer wrapped the
+    // bundle in a folder; a section index never carries it).
+    if (isRootConceptId(parsed.concept_id) && preDoc && preDoc.frontmatter && typeof preDoc.frontmatter === 'object') {
+      const authorial = { ...preDoc.frontmatter };
+      delete authorial.type; // regenerated every run (the reserved vocabulary value)
+      delete authorial.sources; // regenerated every run (THIS run's provenance, #1651)
       parsed.frontmatter = { ...(parsed.frontmatter || {}), ...authorial };
     }
 
@@ -534,16 +530,13 @@ function createIngestService(deps) {
     // W5.1 (SPEC §8.1, ADR okf-046 D3): the BUNDLE-ROOT index.md carries the
     // bundle's metadata frontmatter ({okf_version,title,description,license}) —
     // land it on the registry doc (additive `bundle_metadata` + a DECLARED
-    // okf_version). ONLY the root: the intake dir is empty and the path is the
-    // bare index.md; a section index (subfolder index.md) is not the bundle.
-    // The parsed frontmatter rides VERBATIM — the §8.1 key picking happens in
-    // the repository service, so the authorial value never gets re-spelled
-    // here. FAIL-SOFT (§12 best-effort): metadata never fails an import — the
-    // authorial frontmatter is still curator-visible on the row either way.
-    // Same ROOT identity as the §8.1 merge above (concept_id 'index' —
-    // unique per import even when the producer wrapped the bundle in a
-    // folder; a section index never carries the bare id).
-    if (parsed.concept_id === 'index') {
+    // okf_version). ONLY the root (isRootConceptId — same identity as the §8.1
+    // merge above). The parsed frontmatter rides VERBATIM — the §8.1 key
+    // picking happens in the repository service, so the authorial value never
+    // gets re-spelled here. FAIL-SOFT (§12 best-effort): metadata never fails
+    // an import — the authorial frontmatter is still curator-visible on the
+    // row either way.
+    if (isRootConceptId(parsed.concept_id)) {
       try {
         await repositoryService.ingestBundleMetadata(repo_id, parsed.frontmatter, null);
       } catch (err) {

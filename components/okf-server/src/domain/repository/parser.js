@@ -52,21 +52,22 @@ class ParseError extends Error {
  * spec (a future-dated event stays current; recorded). Compared as
  * instantMs, never as strings. Tier can only go DOWN versus v0.2 behavior
  * (stale/junk events stop counting) — D4: derive-time only, no recalc job.
- * TWO recorded adjudications (review round, #3288):
- * - QUOTING ASYMMETRY, deliberate: an authorial offset-less `at` QUOTED in
- *   YAML ("2026-06-01T11:00:00") stays a string → never current; the
- *   IDENTICAL value unquoted is js-yaml-coerced into a Date artifact and
- *   (like every legacy Date artifact) parses → current. The strict form
- *   would collapse the tier of nearly every real v0.2 bundle (YAML 1.1
- *   coerces unquoted timestamps into Dates wholesale) — the D6
- *   backward-compat invariant forbids it. This mirrors the landed W2.3
- *   precedent: conformance warns on the offset-less STRING form only, Date
- *   artifacts stay silent but functional.
+ * TWO recorded adjudications (review round, #3288), both amended by W5.2:
+ * - QUOTING ASYMMETRY, deliberate — RETIRED by the W5.2 engine: under the
+ *   YAML 1.2 core front-matter engine (SPEC §4) NO timestamp coerces to a
+ *   Date anymore; quoted and unquoted offset-less forms both stay strings
+ *   and both are never current (the W2.3 rule, now uniform). The strict
+ *   form the D6 invariant once forbade is what §5 itself declares: an
+ *   offset-less date-time is INVALID in v0.3, and treating it as
+ *   never-current is the spec's own consumer rule. Legacy rows keep their
+ *   stored tiers (D4: derive-time only — no value moves until its concept
+ *   is next written), and the W5.2 corpus audit names every offset-less
+ *   value a re-import would demote BEFORE the operator re-imports.
  * - A DATE-ONLY at anchors at 00:00 UTC (SPEC §5), so a same-day
  *   verification loses to a later-same-day generated.at. Spec anchoring,
  *   recorded — not worth a date-component comparison on an advisory field.
  * Defensive: a bare-object `verified` is normalized to an array; Date
- * instances (js-yaml artifacts) parse.
+ * instances (the pre-W5.2 artifacts, still sitting in stored rows) parse.
  */
 function deriveTrustTier(verified, generated) {
   const list = Array.isArray(verified) ? verified : verified ? [verified] : [];

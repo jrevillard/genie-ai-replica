@@ -5471,8 +5471,15 @@ docs:validate:
           except subprocess.TimeoutExpired as exc:
               # A timeout carries the partial output too: print it, so a
               # 900 s diagnosis does not start blind on WHICH clone hung.
-              print(exc.stdout or "")
-              print(exc.stderr or "")
+              # On POSIX the exception attaches the streams as BYTES even
+              # under text=True (the decode happens on the success path
+              # only), so they are decoded here, the way release_commit
+              # decodes its own stderr.
+              for stream in (exc.stdout, exc.stderr):
+                  if isinstance(stream, bytes):
+                      print(stream.decode(errors="replace"))
+                  else:
+                      print(stream or "")
               raise AssertionError(
                   f"the fallback install from {fallback} timed out after "
                   f"{exc.timeout} s - a hung clone is not a verified fallback"

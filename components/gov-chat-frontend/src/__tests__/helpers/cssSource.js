@@ -154,6 +154,69 @@ function styleBlock(source) {
   return stripComments(styleBlocks(source).join('\n'));
 }
 
+/** The CSS text with every quoted string removed, quotes and content both: a
+ *  `var(--x, #hex)` or any other lookalike inside a string is display text,
+ *  not CSS structure (#3278 — the same class the spacing reader stops
+ *  counting, #3279). Run it AFTER `stripComments`: the comment reader
+ *  preserves strings (a `/*` inside a string is string content, not a
+ *  comment), and a quote inside a comment would otherwise open one here. A
+ *  QUOTED url token is a string in url position — its content is URL text
+ *  the browser never substitutes, so it drops with every other string; the
+ *  UNQUOTED url form is copied verbatim (its quotes are part of the URL, not
+ *  CSS structure): the token — quotes included — is copied up to its `)`
+ *  (or to EOF when its quote never closes), so a lookalike INSIDE it can
+ *  count; the tree carries none. An unbalanced quote drops the rest of the
+ *  text, the way `stripComments` drops an unclosed comment. */
+function withoutStrings(css) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if (isUrlOpen(css, i)) {
+      // `url(` then optional whitespace, then a quote: the quoted string
+      // form of the url token — drop its content like any string
+      let k = i + 4;
+      while (k < css.length && HTML_SPACE_RE.test(css[k])) k += 1;
+      if (css[k] === '"' || css[k] === "'") {
+        quote = css[k];
+        i = k;
+        continue;
+      }
+      const end = urlEnd(css, i);
+      out += css.slice(i, end);
+      i = end - 1;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+/** The CSS text as the browser would PARSE it: comments and quoted strings
+ *  removed, in that order — the order is load-bearing (a quote inside a
+ *  comment would otherwise open a string here and eat the rest of the
+ *  text), so every consumer composes the two through this one entry instead
+ *  of re-encoding the order at each call site. */
+function cssText(css) {
+  return withoutStrings(stripComments(css));
+}
+
+/** Every style block of the already-stripped markup, read as live CSS: one
+ *  `cssText` per block, in document order. The one composition the
+ *  block-level scans (references, definitions, fallbacks) share. */
+function cleanStyleBlocks(markup) {
+  return styleBlocks(markup, { stripped: true }).map((block) => cssText(block));
+}
+
 /**
  * The top-level <template> element of a component source (its markup only —
  * script blocks and HTML comments are dropped first, so a string in the
@@ -693,12 +756,18 @@ function rule(style, selector) {
 /**
  * The declaration parts of a rule body, split on top-level semicolons only:
  * a semicolon inside a quoted string, inside parentheses (a data URI, a
- * quoted value) or inside a url() token does not end a declaration.
+ * quoted value), inside a url() token or inside a NESTED RULE's braces does
+ * not end a declaration. The brace test keeps a nested rule's body from
+ * fragmenting into declaration-shaped ghosts of the enclosing rule (CSS
+ * nesting): `.a { color: red; .b { margin: 2px; gap: 6px } }` yields
+ * `color: red` and one unparseable remainder, never `.b`'s declarations as
+ * `.a`'s own.
  */
 function splitDeclarations(body) {
   const parts = [];
   let start = 0;
   let depth = 0;
+  let braces = 0;
   let quote = null;
   for (let i = 0; i < body.length; i++) {
     const c = body[i];
@@ -712,13 +781,29 @@ function splitDeclarations(body) {
     } else if (c === '"' || c === "'") quote = c;
     else if (c === '(') depth += 1;
     else if (c === ')' && depth > 0) depth -= 1;
-    else if (c === ';' && depth === 0) {
+    else if (c === '{') braces += 1;
+    else if (c === '}' && braces > 0) braces -= 1;
+    else if (c === ';' && depth === 0 && braces === 0) {
       parts.push(body.slice(start, i));
       start = i + 1;
     }
   }
   parts.push(body.slice(start));
   return parts;
+}
+
+/** One declaration part (`prop: value`) parsed: `prop` lowercased, `value`
+ *  trimmed, the trailing `!important` split off (the flag is kept for
+ *  `declares()`). The one parse of the declaration grammar, so the
+ *  value-side rules cannot drift between the per-property and the
+ *  family-aware readers. Null when the part carries no colon. */
+function parseDeclarationPart(part) {
+  const colon = part.indexOf(':');
+  if (colon === -1) return null;
+  const prop = part.slice(0, colon).trim().toLowerCase();
+  const raw = part.slice(colon + 1).trim();
+  const important = /\s*!important\s*$/i.test(raw);
+  return { prop, value: raw.replace(/\s*!important\s*$/i, '').trim(), important };
 }
 
 /** Every declaration of `prop` in a rule body, with the value trimmed and a
@@ -730,12 +815,9 @@ function declarationEntries(body, prop) {
   const wanted = prop.toLowerCase();
   const out = [];
   for (const part of splitDeclarations(body)) {
-    const colon = part.indexOf(':');
-    if (colon === -1) continue;
-    if (part.slice(0, colon).trim().toLowerCase() === wanted) {
-      const raw = part.slice(colon + 1).trim();
-      const important = /\s*!important\s*$/i.test(raw);
-      out.push({ value: raw.replace(/\s*!important\s*$/i, '').trim(), important });
+    const parsed = parseDeclarationPart(part);
+    if (parsed && parsed.prop === wanted) {
+      out.push({ value: parsed.value, important: parsed.important });
     }
   }
   return out;
@@ -748,6 +830,48 @@ function declarationEntries(body, prop) {
  */
 function declarations(body, prop) {
   return declarationEntries(body, prop).map((entry) => entry.value);
+}
+
+/** The spacing properties the design-token guard gates (#3279): the gap
+ *  family, and padding/margin with EVERY longhand — the LOGICAL ones
+ *  included (`padding-block-start`, `margin-inline-end`, …), which the
+ *  guard's former local regex carried and a per-name reader list missed.
+ *  One declaration, so the family cannot drift between consumers. */
+const SPACING_PROPERTY = /^(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-gap|(?:padding|margin)(?:-[a-z-]+)?)$/;
+
+/**
+ * Every spacing declaration inside a RULE of the style text — at any rule
+ * depth — as `{ prop, value }`, in source order, `prop` lowercased and
+ * `value` trimmed with a trailing `!important` removed. Read through the
+ * shared parser (`allRules` + `splitDeclarations`), so a spacing-lookalike
+ * inside a quoted string (`content: "gap: 6px"`) is not a declaration and a
+ * logical longhand is (#3279). At-rule frames are containers (allRules drops
+ * them), so a declaration written directly in an at-rule body
+ * (`@page { margin: 20mm }`) is NOT scanned — the guard's former local regex
+ * matched it, and the tree carries none; widen the reader before relying on
+ * that shape. Nested CSS counts each declaration once: splitDeclarations
+ * never fragments a nested rule's body into declaration-shaped ghosts, and
+ * the brace-skip below refuses any fragment that still carries braces — a
+ * declaration written AFTER a nested rule in the same enclosing body is the
+ * documented miss (its remainder joins the brace-carrying part; the
+ * cssSource.test pin records it).
+ */
+function spacingDeclarations(style) {
+  const out = [];
+  for (const r of allRules(style)) {
+    for (const part of splitDeclarations(r.body)) {
+      // Belt for a fragment that still carries braces (e.g. the whole of a
+      // nested rule read as one part): its property text is a selector, so
+      // it can never be a spacing declaration. A spacing VALUE legitimately
+      // carrying a brace does not exist.
+      if (part.includes('{') || part.includes('}')) continue;
+      const parsed = parseDeclarationPart(part);
+      if (parsed && SPACING_PROPERTY.test(parsed.prop)) {
+        out.push({ prop: parsed.prop, value: parsed.value });
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -1477,6 +1601,9 @@ module.exports = {
   templateOf,
   withoutScriptsAndComments,
   stripComments,
+  withoutStrings,
+  cssText,
+  cleanStyleBlocks,
   rule,
   allRules,
   splitSelectors,
@@ -1484,6 +1611,7 @@ module.exports = {
   selectorTargets,
   isSimpleSelector,
   declarations,
+  spacingDeclarations,
   declares,
   elementsOf,
   elementsWithClass,

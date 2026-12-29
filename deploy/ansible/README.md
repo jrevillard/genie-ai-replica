@@ -569,7 +569,7 @@ Shared variables in `group_vars/all.yml`:
 | `deploy_stabilization_timeout` | `900` | Max seconds to wait for services |
 | `docker_version_pin` | `5:28.5.*` | Docker package version pin |
 | `nvidia_version_pin` | `1.18.*` | NVIDIA toolkit version pin |
-| `nvidia_driver_branch` | `"580"` | NVIDIA driver branch locked on the GPU node (pinning package — never upgrades the driver itself) |
+| `nvidia_driver_branch` | `"580"` | NVIDIA driver branch locked on the GPU node — selects the pinning package AND the driver meta installed when missing (never upgrades an installed driver) |
 
 ### Agent Tier (agentic chat)
 

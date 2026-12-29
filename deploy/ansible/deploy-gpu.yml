@@ -256,33 +256,14 @@
         update_cache: true
         state: present
 
-    # Declared PRESENCE: the driver family ships as AUTO-installed dependents
-    # of the `cuda` meta — a toolkit jump orphans it and the next `apt
-    # autoremove` sweeps the whole driver (bb-ai-gpu-01, 2026-12-29). The
-    # remedy is ONE flag on the meta: apt keeps every package a manual
-    # package strictly Depends on, and nvidia-driver-<branch>-open Depends
-    # (= exact version) on the entire family (verified live via apt-cache
-    # show). The old cuda-* toolkits match no nvidia name — autoremove keeps
-    # cleaning them. `state: present` never upgrades an installed package.
-    - name: Ensure the driver meta is installed
-      ansible.builtin.apt:
-        name: "{{ nvidia_driver_meta }}"
-        state: present
-
-    - name: Keep the driver meta manual (its Depends chain survives autoremove)
-      ansible.builtin.command:
-        cmd: "apt-mark manual {{ nvidia_driver_meta }}"
-      register: driver_manual
-      changed_when: >-
-        ('set to manually installed' in driver_manual.stdout) and ('already' not in driver_manual.stdout)
-
     # Prove the lock took effect — on a BRANCH-AGNOSTIC package. A branch-
     # suffixed name (nvidia-driver-<branch>-open) only ever carries <branch>
     # versions, so its candidate matches by construction and proves nothing.
     # The bare metas (nvidia-modprobe, nvidia-settings) carry EVERY branch,
     # so a pre-existing higher-priority pin steering them elsewhere (a
     # hand-made preferences.d stanza, the exact silent-defeat case) shows up
-    # here instead of passing green.
+    # here instead of passing green. This check runs BEFORE any driver
+    # mutation below: a defeated pin aborts the play before the family moves.
     - name: Verify the candidate of a bare meta matches the locked branch
       ansible.builtin.command:
         cmd: "apt-cache policy nvidia-modprobe"
@@ -295,6 +276,60 @@
         LC_ALL: C
       failed_when: >-
         (branch_pin_policy.stdout | regex_findall('Candidate: ' ~ nvidia_driver_branch ~ '([.]|$)')) | length == 0
+
+    # Declared PRESENCE: the driver family ships as AUTO-installed dependents
+    # of the `cuda` meta — a toolkit jump orphans it and the next `apt
+    # autoremove` sweeps the whole driver (bb-ai-gpu-01, 2026-12-29). The
+    # remedy is ONE flag on the meta: apt keeps every package a manual
+    # package strictly Depends on, and the driver meta Depends (= exact
+    # version) on the entire family (verified live via apt-cache show; a
+    # simulated autoremove on a manual-meta node removes nothing). The old
+    # cuda-* toolkits match no nvidia name — autoremove keeps cleaning them.
+    # `state: present` never requests an upgrade of the named package; its
+    # exact-version Depends still move the family when the version moves.
+    - name: Detect the installed driver branch (empty when no driver present)
+      ansible.builtin.shell: |
+        { dpkg-query -W -f='${Version}\n' 'nvidia-driver-[0-9]*-open' 2>/dev/null
+          dpkg-query -W -f='${Version}\n' 'nvidia-driver-open' 2>/dev/null; } \
+          | grep -v '^$' | head -1 | cut -d. -f1
+      register: installed_driver_branch
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    # A branch knob edit must NOT become a live driver swap: installing a
+    # different branch's meta removes the installed family and rebuilds DKMS
+    # inside the apt transaction (apt-get -s proven), and no reboot follows
+    # in this play — every new process would hit an NVML driver/library
+    # mismatch. A switch is deliberate maintenance: the runbook in
+    # deploy/ansible/README.md § "NVIDIA driver branch locking".
+    - name: Refuse an implicit driver branch switch
+      ansible.builtin.fail:
+        msg: >-
+          Installed driver branch {{ installed_driver_branch.stdout }} differs from
+          nvidia_driver_branch={{ nvidia_driver_branch }} — the play must not swap the
+          driver family implicitly. Perform the branch-switch runbook
+          (deploy/ansible/README.md § NVIDIA driver branch locking), or correct
+          nvidia_driver_branch in group_vars/all.yml.
+      when:
+        - installed_driver_branch.stdout | trim | length > 0
+        - installed_driver_branch.stdout | trim != (nvidia_driver_branch | string)
+
+    - name: Ensure the driver meta is installed (pulls the whole family)
+      ansible.builtin.apt:
+        name: "{{ nvidia_driver_meta }}"
+        state: present
+
+    - name: Keep the driver meta manual (its Depends chain survives autoremove)
+      ansible.builtin.command:
+        cmd: "apt-mark manual {{ nvidia_driver_meta }}"
+      register: driver_manual
+      # apt-mark TRANSLATES its output ('était déjà marqué...' in fr): parse
+      # English under a pinned locale, like the candidate check above.
+      environment:
+        LC_ALL: C
+      changed_when: >-
+        ('set to manually installed' in driver_manual.stdout) and ('already' not in driver_manual.stdout)
 
     # apt config lists MERGE across apt.conf.d files (later files append, they
     # do not replace): the #clear directive is what makes this drop-in OWN the

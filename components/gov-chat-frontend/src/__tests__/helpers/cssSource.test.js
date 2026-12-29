@@ -9,6 +9,7 @@ const {
   styleBlocks,
   styleBlock,
   templateOf,
+  withoutScriptsAndComments,
   rule,
   allRules,
   selectorIdentity,
@@ -101,8 +102,19 @@ describe('styleBlocks / styleBlock / templateOf', () => {
     expect(declarations(rule(style, '.a'), 'margin')).toEqual(['1px 2px']);
   });
 
-  test('styleBlocks accepts already-stripped markup', () => {
-    expect(styleBlocks('<style>.a { color: red; }</style>', { stripped: true })).toEqual(['.a { color: red; }']);
+  test('styleBlocks honours {stripped:true} — the caller’s own strip is trusted, not redone', () => {
+    // The fixture carries a script so the option DISCRIMINATES (#3280): on a
+    // script-free source the flag is undetectable, which is why the former
+    // fixture pinned nothing. The round-trip is the contract a consumer
+    // relies on: passing the flag AFTER its own strip answers what the
+    // default answers on the raw source.
+    const raw =
+      '<template><p /></template>\n<script>const s = "<style>.fake { color: red; }</style>";</script>\n<style>.a { color: red; }</style>';
+    expect(styleBlocks(raw)).toEqual(['.a { color: red; }']);
+    // stripped:true scans the text as-is: the script's fake block is seen —
+    // the flag must not silently re-strip, or the option is dead weight
+    expect(styleBlocks(raw, { stripped: true })).toEqual(['.fake { color: red; }', '.a { color: red; }']);
+    expect(styleBlocks(withoutScriptsAndComments(raw), { stripped: true })).toEqual(styleBlocks(raw));
   });
 
   test('templateOf returns the whole source when there is no template or style block', () => {
@@ -136,15 +148,8 @@ describe('rule / allRules', () => {
     expect(rule(style, '.a')).toBe(' display: flex; flex-wrap: wrap; ');
   });
 
-  test('rule never lets a modifier answer for its base (and vice versa)', () => {
+  test('rule answers a modifier class with its own body, not its base’s', () => {
     expect(rule(style, '.a--modifier')).toBe(' display: block; ');
-    expect(rule(style, '.does-not-exist')).toBeNull();
-  });
-
-  test('allRules includes rules nested inside an at-rule', () => {
-    const selectors = allRules(style).map((r) => r.selector);
-    expect(selectors).toContain('.a, .b');
-    expect(selectors).toContain('.nested');
   });
 
   test('allRules returns leaf rules only — at-rule frames are containers', () => {
@@ -186,6 +191,9 @@ describe('rule / allRules', () => {
     expect(rule('.row:hover { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
     // a pseudo-class argument may carry spaces: the selector is still one compound
     expect(rule('.row:nth-child(2n + 1) { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
+    // and a selector the stylesheet lacks ENTIRELY — no textual trace —
+    // answers null: every consumer gate reads null as "not styled here"
+    expect(rule('.row { display: flex; }', '.does-not-exist')).toBeNull();
   });
 
   test('a pseudo-element never answers for its base selector', () => {
@@ -1270,5 +1278,20 @@ describe('declarations / declares', () => {
     const overridden = ' max-width: 100%; max-width: none; ';
     expect(declares(overridden, 'max-width', '100%')).toBe(false);
     expect(declares(overridden, 'max-width', 'none')).toBe(true);
+  });
+
+  test("a nested rule body never fragments into the enclosing rule's declarations", () => {
+    // splitDeclarations splits on semicolons at brace depth 0: a nested
+    // rule's own declarations are its rule's, not the enclosing rule's — and
+    // the brace-blind split used to read them as ghost fragments with
+    // garbage values (`gap: 6px } padding: 4px`). A declaration written
+    // AFTER a nested rule inside the same body is a documented conservative
+    // miss (the remainder stops at the nested rule; the tree carries no
+    // nested-rule bodies).
+    const body = ' color: red; .b { margin: 2px; gap: 6px } padding: 4px ';
+    expect(declarations(body, 'color')).toEqual(['red']);
+    expect(declarations(body, 'margin')).toEqual([]);
+    expect(declarations(body, 'gap')).toEqual([]);
+    expect(declarations(body, 'padding')).toEqual([]);
   });
 });

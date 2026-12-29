@@ -814,12 +814,19 @@ const SPACING_PROPERTY = /^(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-
  * them), so a declaration written directly in an at-rule body
  * (`@page { margin: 20mm }`) is NOT scanned — the guard's former local regex
  * matched it, and the tree carries none; widen the reader before relying on
- * that shape.
+ * that shape. A nested rule's fragment inside an outer body is skipped (the
+ * brace-carrying parts), so nested CSS counts each declaration once.
  */
 function spacingDeclarations(style) {
   const out = [];
   for (const r of allRules(style)) {
     for (const part of splitDeclarations(r.body)) {
+      // A nested rule's body is re-read as a fragment of the outer rule's
+      // (splitDeclarations is brace-blind): `.a { .b { margin: 2px } }`
+      // would yield `margin: 2px` twice — once from the leaf .b, once as a
+      // ghost part of .a's own body. Skip the brace-carrying fragments; a
+      // spacing VALUE legitimately carrying a brace does not exist.
+      if (part.includes('{') || part.includes('}')) continue;
       const colon = part.indexOf(':');
       if (colon === -1) continue;
       const prop = part.slice(0, colon).trim().toLowerCase();

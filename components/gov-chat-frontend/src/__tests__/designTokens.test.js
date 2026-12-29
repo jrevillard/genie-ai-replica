@@ -42,7 +42,10 @@ const THEME_VARS = path.resolve(SRC, '..', 'public', 'config', 'theme-variables.
 
 /** Token names actually DEFINED by the design system. */
 function definedTokens() {
-  const css = fs.readFileSync(THEME_VARS, 'utf8');
+  // The theme file is read like the component CSS (#3278): a commented-out
+  // or quoted `--x:` must not resolve a live var(--x) — retiring a token by
+  // commenting it out would otherwise mask every phantom referencing it.
+  const css = withoutStrings(stripComments(fs.readFileSync(THEME_VARS, 'utf8')));
   const names = new Set();
   // Matches `--name:` at any indentation, in every theme block (light, dark,
   // high-contrast) so a token defined only in a dark block still counts.
@@ -172,7 +175,8 @@ function conformanceCounts() {
  *  attribute keeps its definition — but a `:style` binding key (`'--x': v`)
  *  does not match the scan (the quote intervenes): the tree's two
  *  binding-defined tokens sit in the ratchet baseline because of exactly
- *  that, and the miss joins the documented conservative class. */
+ *  that, and the miss joins the documented conservative class (so does a
+ *  `--x:` in display copy — a text node scans as written). */
 const SCOPED_DEFINITIONS = (() => {
   const names = new Set();
   for (const file of COMPONENT_FILES) {
@@ -193,9 +197,10 @@ const SCOPED_DEFINITIONS = (() => {
  *  the references are read — `content: "var(--undef)"` is display text, the
  *  same lookalike class the spacing scan stops counting (#3279). The
  *  template's inline style attributes carry var() too and are read as
- *  written: a lookalike in a template attribute's display text is a
- *  documented conservative miss (reading it needs attribute-aware parsing);
- *  the corpus carries none (measured 2026-12-29). */
+ *  written: a lookalike in a template attribute's display text or in a text
+ *  node (display copy naming a token) is a documented conservative miss
+ *  (reading it needs attribute-aware parsing); the corpus carries none
+ *  (measured 2026-12-29). */
 function varReferences(src) {
   const markup = withoutScriptsAndComments(src);
   const refs = [];
@@ -381,6 +386,13 @@ describe('design tokens', () => {
       // A spacing-lookalike inside a quoted string is not a declaration: the
       // local regex flagged it, the shared parser answers [] (#3279).
       ['<style>.x { content: "gap: 6px"; }</style>', []],
+      // Nested CSS: the inner rule's declarations count once — the outer
+      // body re-reads them as brace-carrying ghost fragments, which are
+      // skipped (the C3 review measured the double count).
+      [
+        '<style>.x { .y { gap: 6px; padding: 4px } }</style>',
+        ['components/Widget.vue :: spacing-px :: gap', 'components/Widget.vue :: spacing-px :: padding']
+      ],
       // A token with a px fallback is conformant; a non-spacing px is not a hit.
       ['<style>.x { gap: var(--space-xs, 4px); }</style>', []],
       ['<style>.x { width: 6px; }</style>', []],

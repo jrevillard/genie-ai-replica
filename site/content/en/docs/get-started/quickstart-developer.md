@@ -320,18 +320,9 @@ per-component commands (installs, venv, one-file runs) are in
 
 ```bash
 (cd components/gov-chat-frontend && npm ci && npm test)     # Jest
+(cd components/document-repository && npm ci && npm test)   # Jest
 (cd genie-ai-overlay && source .venv/bin/activate && pytest)  # venv setup: see Testing
 (cd mobile/genie_ai_mobile && flutter test)
-```
-
-One image still carries its suite — a known outlier, not the doctrine:
-the document-repository image copies `src/__tests__` and jest into the
-image (the convergence with the runtime-only surface of the backend and
-okf-server images is tracked as #3294), so its tests
-run in the container until then:
-
-```bash
-docker compose exec document-repository npm test
 ```
 
 A green run ends with `Test Suites: N passed, N total` (Jest),

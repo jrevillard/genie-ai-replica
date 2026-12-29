@@ -18,7 +18,6 @@ test touches github.com, galaxy or ansible-galaxy.
 import importlib.util
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -336,6 +335,31 @@ def test_retry_timeout_expired_is_not_retried_when_disabled(gate, monkeypatch):
     assert len(calls) == 1
 
 
+def test_retry_timeout_expired_then_success(gate, monkeypatch, capsys):
+    """The ENABLED TimeoutExpired retry: the release-commit 60 s
+    ls-remote read-timeout case — the one transient class #3281 exists to
+    absorb. First attempt times out, second succeeds."""
+    sleeps = []
+    monkeypatch.setattr(gate.time, "sleep", sleeps.append)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(cmd, 60)
+        return subprocess.CompletedProcess(cmd, 0, stdout="abc\trefs/tags/5.4.2\n", stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+
+    proc = gate.run_with_retry(["git", "ls-remote", "--tags", "https://x.git", "refs/tags/5.4.2*"],
+                               retry_timeout_expired=True,
+                               capture_output=True, text=True, check=True, timeout=60)
+
+    assert len(calls) == 2 and sleeps == [5]
+    assert proc.stdout == "abc\trefs/tags/5.4.2\n"
+    assert "retrying once" in capsys.readouterr().out
+
+
 def test_release_commit_retries_a_transient_ls_remote(gate, tmp_path, monkeypatch):
     """release_commit's git call is probe-guarded: a transient after the
     probe passed is retried once, and the pin still verifies off the
@@ -381,14 +405,14 @@ def test_release_commit_pin_mismatch_is_never_retried(gate, tmp_path, monkeypatc
 
 # --- the ordinary-day installed-set equivalence (#3282) ---------------------
 
-def test_drift_canonical_drops_collection_fallback_keeps_fails(gate, tmp_path, monkeypatch):
+def test_drift_canonical_drops_collection_fallback_keeps_warns(gate, tmp_path, monkeypatch, capsys):
     """The reviewer's scenario: community.docker dropped from the canonical
-    manifest but forgotten in the fallback. Ordinary pipelines stay green
-    without this invariant; the next outage installs a collection nobody
-    declares any more. The INSTALLED sets are compared (the fallback
-    deliberately declares community.library_inventory_filtering_v1, which
-    galaxy provides transitively — a declared-set comparison would fail
-    every pipeline)."""
+    manifest but forgotten in the fallback. The INSTALLED sets are compared
+    and the drift is NAMED on every pipeline (::warning::, like invariants
+    5 and 7) — reported, not asserted, because the same difference can
+    move from the galaxy side alone (a newest release that gains or drops
+    a runtime dependency) with no repo edit, and a hard assert would red
+    every unrelated merge request the day upstream moves."""
     env = GateEnv(tmp_path)
     env.write_manifests(
         canonical_text="""\
@@ -405,8 +429,34 @@ collections:
     env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
     env.fake_verification_install(monkeypatch, gate)  # the fallback still delivers docker
 
-    with pytest.raises(AssertionError, match="the two install paths must deliver"):
-        gate.main()
+    gate.main()  # no raise: the drift is reported, not fatal
+
+    out = capsys.readouterr().out
+    assert "::warning::the two install paths deliver DIFFERENT collection sets" in out
+    assert "'community.docker'" in out  # the dropped collection is named
+
+
+def test_galaxy_side_dependency_drift_warns_without_repo_edit(gate, tmp_path, monkeypatch, capsys):
+    """The false-positive class a hard assert would red on: galaxy's newest
+    release gains a runtime dependency the pinned fallback does not
+    declare. No repo edit happened; the difference is galaxy-side, so the
+    gate must complete (green) and still name the divergence."""
+    env = GateEnv(tmp_path)
+    env.write_manifests()
+    env.install_canonical({
+        "community.docker": "5.4.2",
+        "community.general": "14.1.0",
+        "community.library_inventory_filtering_v1": "1.1.5",
+        "community.newdep": "2.0.0",  # a dependency the newest release gained
+    })
+    env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
+    env.fake_verification_install(monkeypatch, gate)
+
+    gate.main()  # no raise
+
+    out = capsys.readouterr().out
+    assert "::warning::the two install paths deliver DIFFERENT collection sets" in out
+    assert "'community.newdep'" in out
 
 
 def test_fallback_only_declared_collection_does_not_fail(gate, tmp_path, monkeypatch, capsys):
@@ -421,4 +471,7 @@ def test_fallback_only_declared_collection_does_not_fail(gate, tmp_path, monkeyp
     env.fake_verification_install(monkeypatch, gate)
 
     gate.main()  # no raise
-    assert "OK ['community.docker', 'community.general'" in capsys.readouterr().out
+
+    out = capsys.readouterr().out
+    assert "OK ['community.docker', 'community.general'" in out
+    assert "DIFFERENT collection sets" not in out  # the sets match: no drift named

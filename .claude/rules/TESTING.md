@@ -102,6 +102,7 @@ an unwired, undocumented directory is how the drift starts.
 | `config/ssl/` | `genie_ssl_patch` unit tests | CI `test:sitecustomize` |
 | `config-validator/` | env coverage, e2e executed-set pin, tree gates (venue-origin, handle-locators, stray-copy) | CI `config:validate` |
 | `dependencies/` | licence-detector tests (`scripts/dependencies/` script) | CI `test:dependencies-scripts` |
+| `docs-validate/` | the docs:validate galaxy-trigger shape gate (`check-galaxy-trigger-shapes.sh` — reads the fallback trigger's pattern out of `.gitlab-ci.yml` and pins the endpoint-failure shapes that must match and the loud shapes that must not) | CI `docs:validate` |
 | `e2e/` | Playwright suite — NO CI resources (operator decision 2026-11-10) | local `tests/e2e/run/run-local-e2e.sh` |
 | `integration-helpers/` | the shared real-service scaffolding of the integration suites (`arango.js` + its Python twin `arango.py`: readiness wait with caller probe, throwaway-database lifecycle; `check_report.py`: JUnit anti-skip guard; `agent_store_provision.js`: real provisioner bridge); JS components consume it via a one-line re-export at `__tests__/integration/helpers/arango.js` | consumed by each component's integration suites, all served by the one `test:integration` CI job |
 | `legacy/` | archived manual harnesses (2026-03 RAG parameter-grid sweep) — renamed off `*_test.py` so a bare pytest never collects them | nothing; revive manually if the grid sweep is needed |

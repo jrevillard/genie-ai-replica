@@ -5271,7 +5271,11 @@ docs:validate:
     # A HANGING endpoint raises nothing to match: the canonical attempt
     # carries a coreutils "timeout 900" bound and its exit status (124)
     # routes into the fallback branch below, the way an erroring endpoint
-    # does (#3270). The shapes are pinned by
+    # does (#3270). Exit 124 is what coreutils timeout reports for a hung
+    # child — and also what a child that exits 124 on its own reports;
+    # ansible-galaxy does not use that code (it exits 1 on failure), so
+    # the 124 branch engages the fallback only on a genuine bound. The
+    # shapes are pinned by
     # tests/docs-validate/check-galaxy-trigger-shapes.sh, which reads the
     # pattern from this file and asserts each fixture both ways.
     # The fallback installs with --offline, so its resolver never asks

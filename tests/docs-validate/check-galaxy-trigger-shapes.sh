@@ -55,6 +55,18 @@ grep -q 'timeout 900 ansible-galaxy collection install -r deploy/ansible/require
 grep -q '\[ "$RC" -eq 124 \]' "$CIFILE" ||
   fail "the timeout exit status (124) is not routed into the fallback branch in $CIFILE - a hung endpoint would fail the job instead of engaging the fallback"
 
+# --- the twin's controller pin matches the gate's ----------------------------
+
+# docs:validate and its verify lane each carry the pinned controller as a
+# literal; the pytest twin validates the collection floors against a
+# controller docs:validate never runs the day one literal moves alone
+# (a floor the twin's controller satisfies but the job's does not — or
+# the reverse — would desync the two verdicts). The pin must be ONE
+# literal across the file.
+PINS=$(grep -o 'ansible-core==[0-9.]*' "$CIFILE" | sort -u)
+[ "$(printf '%s\n' "$PINS" | grep -c .)" -eq 1 ] ||
+  fail "the ansible-core pin is carried as more than one distinct literal in $CIFILE ($(printf '%s' "$PINS" | tr '\n' ' ')) - docs:validate and its verify twin must not drift"
+
 # --- the fixture set ---------------------------------------------------------
 
 MUST_MATCH=(
@@ -118,4 +130,5 @@ done
 
 echo "OK: ${#MUST_MATCH[@]} endpoint-failure shapes match the trigger and ${#MUST_NOT_MATCH[@]} loud shapes stay loud;"
 echo "OK: the pattern is read from .gitlab-ci.yml (a restructured job fails this gate loudly, not silently);"
-echo "OK: the canonical install is bounded by 'timeout 900' and its exit 124 routes into the fallback branch."
+echo "OK: the canonical install is bounded by 'timeout 900' and its exit 124 routes into the fallback branch;"
+echo "OK: the ansible-core pin is one literal across docs:validate and its verify twin."

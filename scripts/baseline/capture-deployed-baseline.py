@@ -5,6 +5,12 @@ The record this script
 renders is the reference E01 measures against: it must describe the
 system that actually serves traffic, not the one the repository assumes.
 
+The workload set is the post-#3143/#3144 tier: the legacy-query OPEA family
+(chatqna, retriever, embedding, reranker, translation orchestrator) left the
+chart, so the capture compares the ingestion tier (dataprep), the OKF tier
+beside it (pii-service, okf-server, ragas-service) and the application tier's
+model ids.
+
 Read-only. The script creates, patches and deletes nothing on the cluster, and
 never writes a secret into the record.
 
@@ -54,26 +60,23 @@ USER_AGENT = "genieai-baseline-capture/1.0"
 
 # The chart section each OPEA workload is rendered from. The component label
 # is what the chart puts on the workload; the file is the template that
-# declares the workload's environment. The scope is the retrieval and
-# ingestion tier the acceptance criteria name, plus the OKF tier the chart
-# renders beside it (the PII sidecar, the OKF server, the RAGAS judge): the
+# declares the workload's environment. The scope is the tier the chart still
+# renders after #3143/#3144: the ingestion tier (dataprep) and the OKF tier
+# the chart renders beside it (the PII sidecar, the OKF server, the RAGAS
+# judge). The legacy query family's workloads (chatqna, retriever, embedding,
+# reranker, translation orchestrator) left the chart with #3143/#3144; the
 # application tier (backend, frontend, document repository) is compared for
 # its model ids only.
 OPEA_WORKLOADS = {
-    "chatqna": "chatqna.yaml",
-    "retriever": "retriever.yaml",
     "dataprep": "dataprep.yaml",
-    "embedding": "embedding.yaml",
-    "reranker": "reranker.yaml",
-    "translation": "translation.yaml",
     "pii-service": "pii-service.yaml",
     "okf-server": "okf-server.yaml",
     "ragas-service": "ragas-service.yaml",
 }
 
-# The values path each workload's operator env map lives at. The retrieval
-# tier's map is its own chart section's `env`; the OKF tier's map sits under
-# the OKF section, one path per workload.
+# The values path each workload's operator env map lives at. Dataprep's map
+# is its own chart section's `env`; the OKF tier's map sits under the OKF
+# section, one path per workload.
 WORKLOAD_ENV_MAPS = {
     "pii-service": "okf.pii.env",
     "okf-server": "okf.server.env",
@@ -90,35 +93,29 @@ MODEL_VARIABLES = {
 # The model roles the record reports. Each role names the chart path that
 # declares it and the (workload, variable) pairs that may carry it, in a
 # fixed order so the reported value never depends on kubectl's item order.
+# The embedding and reranker roles left with the legacy query family
+# (#3143/#3144): the embedding role's chart path (`opea.embedding.modelId`)
+# is no longer a values leaf, and no surviving workload carries or probes a
+# reranker model id.
 MODEL_ROLES = (
-    ("embedding", "opea.embedding.modelId", (("embedding", "EMBEDDING_MODEL_ID"),)),
-    ("reranker", "opea.models.reranker.modelId", ()),
-    ("llm", "opea.models.llm.modelId", (("chatqna", "LLM_MODEL"), ("dataprep", "VLLM_MODEL_ID"))),
+    ("llm", "opea.models.llm.modelId", (("dataprep", "VLLM_MODEL_ID"),)),
     (
         "translation",
         "opea.translation.modelId",
-        (("translation", "LLM_MODEL_ID"), ("chatqna", "VLLM_TRANSLATION_MODEL_ID")),
+        (("backend", "VLLM_TRANSLATION_MODEL_ID"),),
     ),
 )
 
 # The values the chart COMPUTES from other values. Those rows are the ones a
 # baseline is strictest about (the model node it talks to, the public origin
 # the realm pins) and they are derived exactly as the chart's helpers derive
-# them (templates/_lib/_opea.tpl, templates/_lib/_urls.tpl).
+# them (templates/_lib/_opea.tpl, templates/_lib/_urls.tpl). The surviving
+# rows are dataprep's and the backend's translation endpoint; the deleted
+# query family's rows left with #3143/#3144.
 DERIVED_VARIABLES = {
-    ("chatqna", "VLLM_LLM_ENDPOINT"): [("derived", "gpu.endpoint.llm")],
-    ("chatqna", "VLLM_TRANSLATION_ENDPOINT"): [("derived", "gpu.endpoint.translation")],
-    ("chatqna", "GPU_NODE_HOST"): [("derived", "gpu.hostname")],
-    ("chatqna", "KEYCLOAK_URL"): [("derived", "public.issuer")],
     ("dataprep", "VLLM_ENDPOINT"): [("derived", "gpu.endpoint.llm")],
     ("dataprep", "TEI_EMBEDDING_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
     ("dataprep", "GPU_NODE_HOST"): [("derived", "gpu.hostname")],
-    ("retriever", "VLLM_ENDPOINT"): [("derived", "gpu.endpoint.llm")],
-    ("retriever", "TEI_EMBEDDING_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
-    ("retriever", "GPU_NODE_HOST"): [("derived", "gpu.hostname")],
-    ("embedding", "EMBEDDING_MODEL_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
-    ("embedding", "TEI_EMBEDDING_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
-    ("reranker", "TEI_RERANKING_ENDPOINT"): [("derived", "gpu.endpoint.reranker")],
     # The backend names its translation endpoint explicitly when the
     # operator does; otherwise it falls back to the GPU's translation
     # endpoint, exactly as the template does.
@@ -503,7 +500,7 @@ def _variable_prefix(variable):
 
     `$dataKeycloak` is `data.keycloak`; a variable the chart does not use
     as a values pointer maps to nothing. The template's own assignments
-    carry the rest (`$opeaChatqna := $opea.chatqna`), so no table of
+    carry the rest (`$opeaDataprep := $opea.dataprep`), so no table of
     section names is kept here: a renamed template local would make such
     a table answer with a path that no longer exists.
     """
@@ -551,8 +548,7 @@ def _expression_chain(expression, locals_map=None):
                 (found.start(), "path", f"{prefix}.{found.group(2)}.{found.group(3)}")
             )
 
-    # Dotted variable + index: index ($opea.retriever | default dict) "key"
-    #   or index ($okf.server | default dict) "url"
+    # Dotted variable + index: index ($okf.server | default dict) "url"
     for found in re.finditer(
         r'index \(?\$([A-Za-z]+)\.([A-Za-z0-9]+)(?:\s*\|\s*default\s+dict\))?\s*\"([A-Za-z0-9]+)\"',
         expression,
@@ -1069,8 +1065,8 @@ def attested_chart(storage_namespaces, release, revision):
 def env_map_path(component, section):
     """The values path of a workload's operator env map.
 
-    The retrieval tier's map is its own chart section's `env`; the OKF
-    tier's map lives under the OKF section, one path per workload.
+    Dataprep's map is its own chart section's `env`; the OKF tier's map
+    lives under the OKF section, one path per workload.
     """
     if component in WORKLOAD_ENV_MAPS:
         return WORKLOAD_ENV_MAPS[component]
@@ -1683,10 +1679,8 @@ def capture_models(namespace, env_by_component):
 
     The credential is the node's `vllm-api-key`. The GPU front door
     answers 401 without a bearer, and it accepts this key as well as the
-    deployment's own `HF_TOKEN` (which the retriever's TEI call carries;
-    the reranker's client sends no `Authorization` header at all). The
-    probe therefore authenticates against the front door, not by
-    mirroring one client.
+    deployment's own `HF_TOKEN`. The probe therefore authenticates
+    against the front door, not by mirroring one client.
     """
     api_key = cluster_secret(namespace, "vllm-api-key", "VLLM_API_KEY")
 
@@ -1704,10 +1698,8 @@ def capture_models(namespace, env_by_component):
         return ssl_skip == "1" or env.get("NODE_TLS_REJECT_UNAUTHORIZED") == "0"
 
     probes = {
-        "embedding": endpoint_for("retriever", "TEI_EMBEDDING_ENDPOINT"),
-        "reranker": endpoint_for("reranker", "TEI_RERANKING_ENDPOINT"),
-        "llm": endpoint_for("chatqna", "VLLM_LLM_ENDPOINT"),
-        "translation": endpoint_for("chatqna", "VLLM_TRANSLATION_ENDPOINT"),
+        "llm": endpoint_for("dataprep", "VLLM_ENDPOINT"),
+        "translation": endpoint_for("backend", "VLLM_TRANSLATION_ENDPOINT"),
     }
 
     served = {}
@@ -1716,32 +1708,18 @@ def capture_models(namespace, env_by_component):
             served[role] = {"error": "no endpoint declared in the deployment"}
             continue
         base = endpoint.rstrip("/")
-        flavour = "tei" if role in ("embedding", "reranker") else "openai"
         try:
-            if flavour == "tei":
-                info = http_json(
-                    f"{base}/info", api_key, insecure=insecure_for(component)
-                )
-                served[role] = {
-                    "model_id": info.get("model_id"),
-                    "dtype": info.get("model_dtype"),
-                    "max_input_length": info.get("max_input_length"),
-                    "server_version": info.get("version"),
-                    "commit": info.get("sha"),
-                    "endpoint": endpoint,
-                }
-            else:
-                listing = http_json(
-                    f"{base}/v1/models", api_key, insecure=insecure_for(component)
-                )
-                models = listing.get("data", [])
-                first = models[0] if models else {}
-                served[role] = {
-                    "model_id": first.get("id"),
-                    "max_model_len": first.get("max_model_len"),
-                    "server": "vLLM",
-                    "endpoint": endpoint,
-                }
+            listing = http_json(
+                f"{base}/v1/models", api_key, insecure=insecure_for(component)
+            )
+            models = listing.get("data", [])
+            first = models[0] if models else {}
+            served[role] = {
+                "model_id": first.get("id"),
+                "max_model_len": first.get("max_model_len"),
+                "server": "vLLM",
+                "endpoint": endpoint,
+            }
         except (urllib.error.URLError, OSError, ValueError) as error:
             served[role] = {"endpoint": endpoint, "error": str(error)}
     return served

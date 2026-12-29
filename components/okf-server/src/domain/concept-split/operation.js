@@ -321,7 +321,13 @@ function createConceptSplitOperation({
       links: safeLinks(plan.bodies[i], meta.frontmatter, part.concept_id),
       sources: meta.sources,
       status: meta.lifecycle_status, // never downgrade a row's lifecycle below what it held
-      trust_tier: meta.trust_tier
+      trust_tier: meta.trust_tier,
+      // F1 class (#3288, W2.1): the tier's evidence travels WITH the carried
+      // tier — buildMetaDoc nulls `p.verified ?? null`, so omitting it here
+      // wrote a tier beside no evidence (the split's part-1 overwrite of the
+      // ORIGINAL row included). Provenance is not partitioned, same as
+      // sources[] above.
+      verified: meta.verified
     }));
     const upsertOpts = {
       graph_name: graphName, // born-right: index_status 'parsed' + the current graph, drains immediately

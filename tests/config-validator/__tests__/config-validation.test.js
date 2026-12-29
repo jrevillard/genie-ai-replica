@@ -5938,7 +5938,13 @@ const GATE_OWNING_FILES = [
   // a doc-only edit must run the gate that verifies it. The file is named
   // exactly on purpose — a wider trigger (the whole component) would run
   // the job on every frontend change the src/ glob already covers.
-  'components/gov-chat-frontend/CLAUDE.md'
+  'components/gov-chat-frontend/CLAUDE.md',
+  // The mobile CLAUDE.md is an INPUT to the mobile DS census gate (#3239):
+  // the gate diffs its design-system sketch against the recounted tree, so
+  // a doc-only edit must run the gate that verifies it. The file is named
+  // exactly on purpose — a wider trigger (the whole mobile tree) would run
+  // the job on every mobile change nothing else here covers.
+  'mobile/genie_ai_mobile/CLAUDE.md'
 ];
 
 // The gate's reads, taken from the suite's own source: `repo('...')` and

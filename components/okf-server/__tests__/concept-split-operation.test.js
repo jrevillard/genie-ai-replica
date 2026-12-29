@@ -734,3 +734,24 @@ describe('splitConcept controller — CAP-4: the write surface holds', () => {
     expect(upsertConceptMeta).not.toHaveBeenCalled();
   });
 });
+
+describe('W5.1 review round — the split carries the intake dir (code-review finding, #3288)', () => {
+  test('every part inherits the ORIGINAL row dir (the flattened path would re-derive "")', async () => {
+    getConceptMeta.mockResolvedValue(META_ROW({ dir: 'sub/deep' }));
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    const calls = upsertConceptMeta.mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2); // a real split happened
+    for (const call of calls) {
+      expect(call[1].dir).toBe('sub/deep'); // never clobbered to '', not even on the part-1 overwrite
+    }
+  });
+
+  test('a row with NO dir field (legacy) still splits cleanly (no undefined dir stamped)', async () => {
+    getConceptMeta.mockResolvedValue(META_ROW({}));
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    for (const call of upsertConceptMeta.mock.calls) {
+      // the parsed part carries NO dir key — buildMetaDoc falls back to the path's dirname
+      expect(Object.prototype.hasOwnProperty.call(call[1], 'dir')).toBe(false);
+    }
+  });
+});

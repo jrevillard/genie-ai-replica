@@ -766,6 +766,30 @@ function createLifecycle({
               409
             );
           }
+          // W5.1 — the "declare v0.3" OPERATOR action (SPEC §8.1 via ADR okf-046
+          // D3, #3288): the publish payload MAY carry `declare_okf_version` (a
+          // quoted-string version) and the registry declaration flips to it —
+          // this is how an existing '0.2' repo declares without re-importing.
+          // BEFORE the no-change gate: a declaration is not content, so a declare
+          // on an unchanged repo is recorded AND the publish still answers
+          // PUBLISH_NO_CHANGES for the version. Integrity-only validation
+          // (non-empty string) — the value is stored VERBATIM, never parsed
+          // (§12 best-effort; consumers gate conservatively on what they cannot
+          // read). Garbage here is the operator's deliberate declaration.
+          const declared = opts && opts.payload && opts.payload.declare_okf_version;
+          if (declared != null) {
+            if (typeof declared !== 'string' || declared.length === 0) {
+              throw new LifecycleError('VALIDATION_ERROR', 'declare_okf_version must be a non-empty string', 400);
+            }
+            if (declared !== repo.okf_version) {
+              await store.patchRepo(repoId, { okf_version: declared, updated_at: nowIso() });
+              logger.info('[OKF-PUBLISH] okf_version declared', {
+                repo_id: repoId,
+                from: repo.okf_version || null,
+                to: declared
+              });
+            }
+          }
           // PUBLISH IDEMPOTENCY (live 2026-10-12: Bali minted v18/v19/v20 in
           // eight seconds from three clicks, each requeuing all 1001 meta rows
           // for a full re-drain, while an ingest was running). Nothing changed

@@ -312,6 +312,12 @@ function createConceptSplitOperation({
     const parsedParts = plan.parts.map((part, i) => ({
       concept_id: part.concept_id,
       path: part.path,
+      // W5.1 review round: the intake dir travels with the split — the stored
+      // path is the flattened basename, so buildMetaDoc's dirname fallback
+      // would persist dir="" for a foldered concept's parts (the zip's
+      // containing directory is the ORIGINAL row's knowledge, not the
+      // path's). Additive: a legacy row without dir stamps no key.
+      ...(typeof meta.dir === 'string' ? { dir: meta.dir } : {}),
       // Frontmatter carries to every part (title lineage suffixed on 2..N);
       // sources[] carried UNCHANGED to all parts — provenance is not
       // partitioned (David, 2026-11-14). The lineage string comes from the

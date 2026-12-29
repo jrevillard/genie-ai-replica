@@ -5271,6 +5271,7 @@ test:rag-benchmarks:
       junit:
         - reports/rag-benchmarks-report.xml
         - reports/rag-benchmarks-capture-report.xml
+        - reports/rag-benchmarks-v03capture-report.xml
         - reports/rag-benchmarks-protocol-report.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'

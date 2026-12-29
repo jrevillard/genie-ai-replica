@@ -5,14 +5,21 @@
 # The gate (chart-version-check.py) answers exit 3 — "this change's
 # commit range starts beyond the fetched history" — while the checkout
 # is too shallow to read the range, and 0 (verdict: pass) or 1 (verdict:
-# fail) once it can. This script deepens the chains the job's fetch
-# block fetched and asks again, until BOTH chart releases' gates answer,
+# fail) once it can. This script owns the chart:lint job's WHOLE fetch
+# plan (#3198): the initial fetches the job's script used to carry
+# live at the top of this script, and the loop below reuses the same
+# helpers — one refspec, one URL chain, one fork-vs-origin rule, one
+# wildcard exemption. It deepens the chains the plan fetched and asks
+# again, until BOTH chart releases' gates answer,
 # or the history budget is spent — then it fails loudly naming the knob
 # (CHART_HISTORY_MAX_DEPTH, an ABSOLUTE ceiling on the depth of the
 # JUDGED chain — the one measured_depth() reads, HEAD's first-parent
 # chain; the other chains a round deepens are not part of the
 # measurement), together with the cause a raised knob cannot fix: a
-# bound that does not lie on this change's line at all.
+# bound that does not lie on this change's line at all, or a fetch that
+# failed (every fetch's outcome is recorded, warned on immediately and
+# summarized before every exit that can follow a fetch, and the budget
+# stop names the failed one).
 #
 # The depth counter is MEASURED fresh every round — never accumulated.
 # The first cut added BOTH of a round's deepens to the count, but on a
@@ -62,17 +69,6 @@ if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
   esac
 fi
 
-measured_depth() {
-  # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
-  # commits to a ref's chain, so the counter counts first-parent
-  # commits. Counting every reachable commit would read a merge-heavy
-  # history as far deeper than any deepen can explain (on this
-  # repository: 205 first-parent at depth 200, 552 reachable) and spend
-  # the bound before the loop starts.
-  git rev-list --first-parent --count HEAD 2>/dev/null \
-    || echo "${CHART_HISTORY_DEPTH:-200}"
-}
-
 step=50
 max="${CHART_HISTORY_MAX_DEPTH:-}"
 case "$max" in
@@ -87,6 +83,237 @@ case "${CHART_HISTORY_DEPTH:-200}" in
     exit 1
     ;;
 esac
+# decimal, never octal: `08` is a valid digit string for the case above but
+# not for bash arithmetic.
+max=$((10#$max))
+initial_depth=$((10#${CHART_HISTORY_DEPTH:-200}))
+
+measured_depth() {
+  # In the unit the deepening moves: `--deepen=N` adds N FIRST-PARENT
+  # commits to a ref's chain, so the counter counts first-parent
+  # commits. Counting every reachable commit would read a merge-heavy
+  # history as far deeper than any deepen can explain (on this
+  # repository: 205 first-parent at depth 200, 552 reachable) and spend
+  # the bound before the loop starts.
+  git rev-list --first-parent --count HEAD 2>/dev/null \
+    || echo "$initial_depth"
+}
+
+# --- The fetch plan: ONE owner for the job's fetches (#3198) -----------
+#
+# The chart:lint job's script used to carry its own copy of this
+# recipe while the loop below carried another. The copies already
+# differed (the job still ran the branch-tips wildcard on a push whose
+# gate never reads the tips) and only the target fetch's failure was
+# recorded, so a failed wildcard or $CI_COMMIT_SHA fetch was reported as
+# "the history cannot grow". The initial phase and the loop now call
+# the same helpers:
+#
+#   * the TARGET BRANCH (a merge request): deepened from its tip — the
+#     diff base is an ancestor of that tip (it is the merge-base with
+#     this change), so deepening the branch brings the base AND the
+#     ancestry the diff-base range EXCLUDES. The branch is fetched BY
+#     NAME because a fetch of a SHA walks that SHA's ancestry to the
+#     REPOSITORY ROOT and brings the root's blobs with it (the largest
+#     single blob is 33.5 MB; the bulk is history);
+#   * every branch tip at the initial step (50, capped to the budget):
+#     the fork-point scan's candidates — the branch path only needs
+#     each candidate's fork point to resolve against the branch's own
+#     (deepened) chain, and 50 covers that window;
+#   * THIS checkout's own chain: the merge result is not one of
+#     refs/heads/*, so the fetches above do not bring the merge result's
+#     second-parent (source) chain. This fetch may legitimately fail (a
+#     merge request from a fork: origin is the fork and CI_COMMIT_SHA is
+#     the merge result minted in the target project — "not our ref"); it
+#     is therefore allowed to fail, and the gate itself FAILS with the
+#     remedy when the history it needs is missing.
+#
+# Every fetch records its own outcome in fetch_failure (keyed by chain):
+# a fetch that FAILED is warned on immediately and summarized before every
+# exit that can follow a fetch; at the budget stop it is named as a cause
+# a raised knob cannot mend (the history never arrives).
+declare -A fetch_failure=()
+
+target_fetch_needed() {
+  [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]
+}
+
+commit_fetch_needed() {
+  [ -n "${CI_COMMIT_SHA:-}" ]
+}
+
+clear_fetch_failure() {
+  fetch_failure["$1"]=""
+}
+
+fail_fetch() {
+  # $1 = chain key, $2 = what failed (never carries a URL with the token)
+  fetch_failure["$1"]="$2"
+  echo "warning: $2" >&2
+}
+
+report_fetch_failures() {
+  local chain
+  for chain in target tips commit; do
+    if [ -n "${fetch_failure[$chain]:-}" ]; then
+      echo "    - ${fetch_failure[$chain]}" >&2
+    fi
+  done
+}
+
+fetch_failures_present() {
+  local chain
+  for chain in target tips commit; do
+    if [ -n "${fetch_failure[$chain]:-}" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+warn_fetch_failures() {
+  # $1 = why the script is exiting; print the recorded failures, if any.
+  if fetch_failures_present; then
+    echo "warning: a fetch FAILED during this run ($1):" >&2
+    report_fetch_failures
+  fi
+}
+
+# The fetch helpers below carry no applicability guard of their own: they
+# are called only through fetch_within_budget (and fetch_plan), which
+# checks the chain's predicate and caps the request to the remaining
+# history budget before calling them.
+fetch_target() {
+  local depth="$1"
+  local target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+  local refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
+  clear_fetch_failure target
+  if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+    # The MR's TARGET project, which is a DIFFERENT project exactly when
+    # the pipeline RUNS in the fork (a detached MR pipeline) — the one
+    # case where origin does not hold the diff base: the INVARIANT is
+    # that CI_MERGE_REQUEST_PROJECT_PATH is the MR's TARGET project and
+    # CI_PROJECT_PATH the project the pipeline RUNS in. When they are
+    # equal (a same-project MR, or a fork MR whose pipelines run in the
+    # target) origin already holds the base and the target project is
+    # not consulted. The target is fetched anonymously first (a public
+    # target needs no credential), then with the job token: that token's
+    # reach is the target's inbound job-token allowlist, and it is the
+    # FORK's token when the pipeline runs in the fork, so it only works
+    # when the target allowlists the fork's project. A private target
+    # that refuses both fetches falls back to origin (the fork) as the
+    # old job did; when the fork has no branch of that name either, the
+    # base stays absent, the failure is recorded, and the gate says so.
+    # That fallback is the known pre-existing gap tracked by #3186: when
+    # the fork DOES carry a branch of that name, the fallback succeeds
+    # silently and puts the fork's chain under the target ref (today's
+    # gate never reads that ref; !1751's does, and removes the fallback).
+    # The TARGET project is the authority for the target branch, and
+    # it comes FIRST when the pipeline runs in a fork: origin is the fork
+    # there, and a branch of the same name in the fork is a DIFFERENT
+    # branch — fetching it from origin would put the fork's chain under
+    # the target's ref, and the chain that holds the diff base would
+    # never be the one deepened.
+    #
+    # Every expansion is guarded: under `set -u` an unset CI_SERVER_URL
+    # would abort the script before the failure could be named, and the
+    # message names the PROJECT, not the URLs (the token URL carries the
+    # job token, and a token in a CI log is a leak).
+    local target_url="${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
+    local target_url_token="https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
+    if git fetch --quiet "$depth" "$target_url" "$refspec" \
+      || git fetch --quiet "$depth" "$target_url_token" "$refspec" \
+      || git fetch --quiet "$depth" origin "$refspec"; then
+      return 0
+    fi
+    fail_fetch target "the target branch ${target} could not be fetched from the target project ${CI_MERGE_REQUEST_PROJECT_PATH}"
+  else
+    if ! git fetch --quiet "$depth" origin "$refspec"; then
+      fail_fetch target "the target branch ${target} could not be fetched from origin"
+    fi
+  fi
+}
+
+wildcard_fetch_needed() {
+  # Every branch tip serves the fork-point scan, which only a branch
+  # pipeline reads. A merge request pipeline works from the diff base
+  # and HEAD^2; a push to the DEFAULT branch derives its range from the
+  # push itself (#3125) and skips the scan. This fetch is the job's
+  # biggest download (every branch of the repository), so it is skipped
+  # wherever nothing reads the tips.
+  if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] \
+    || [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]; then
+    return 1
+  fi
+  if [ -z "${CHART_BASE_REF:-}" ] && [ -n "${CI_COMMIT_BRANCH:-}" ] \
+    && [ "${CI_COMMIT_BRANCH}" = "${CI_DEFAULT_BRANCH:-}" ]; then
+    return 1
+  fi
+  return 0
+}
+
+fetch_branch_tips() {
+  local depth="$1"
+  clear_fetch_failure tips
+  if ! git fetch --quiet "$depth" origin "+refs/heads/*:refs/remotes/origin/*"; then
+    fail_fetch tips "the branch tips could not be fetched from origin"
+  fi
+}
+
+fetch_commit() {
+  local depth="$1"
+  clear_fetch_failure commit
+  if ! git fetch --quiet "$depth" origin "$CI_COMMIT_SHA"; then
+    fail_fetch commit "this checkout's commit ${CI_COMMIT_SHA} could not be fetched from origin"
+  fi
+}
+
+fetch_within_budget() {
+  # One fetch of a phase (initial OR loop round), capped to what is LEFT
+  # of CHART_HISTORY_MAX_DEPTH. `--deepen=N` ADDS N commits, it does not
+  # cap the total at N, and the fetches of one phase can share a shallow
+  # boundary (a merge request's target branch is an ancestor of HEAD;
+  # target and commit fetches both advance it), so fetching each chain
+  # with the full depth could overshoot the ceiling. Measure before each
+  # fetch and ask for no more than the remaining budget; no remaining
+  # budget (or a zero request) skips the fetch.
+  # $1 = fetch function, $2 = requested depth, $3 = applicability predicate.
+  local fetch_fn="$1"
+  local requested="$2"
+  local needed="$3"
+  "$needed" || return 0
+  if [ "$requested" -le 0 ]; then
+    return 0
+  fi
+  local remaining
+  remaining=$((max - $(measured_depth)))
+  if [ "$remaining" -le 0 ]; then
+    return 0
+  fi
+  if [ "$requested" -gt "$remaining" ]; then
+    requested="$remaining"
+  fi
+  "$fetch_fn" "--deepen=$requested"
+}
+
+fetch_plan() {
+  # The fetch plan, in order: the target branch, the branch tips, this
+  # checkout's own commit. Both the initial phase and every loop round
+  # call this one function so the chain set, order, applicability and
+  # budget cap cannot drift between them.
+  local target_depth="$1"
+  local tips_depth="$2"
+  local commit_depth="$3"
+  fetch_within_budget fetch_target "$target_depth" target_fetch_needed
+  fetch_within_budget fetch_branch_tips "$tips_depth" wildcard_fetch_needed
+  fetch_within_budget fetch_commit "$commit_depth" commit_fetch_needed
+}
+
+# The initial fetch phase: what the job's script used to fetch.
+# The base's presence comes from the UNION of these fetches, not from
+# any one of them: each covers a different window, and the gate's range
+# needs the base AND the ancestry it excludes.
+fetch_plan "$initial_depth" "$step" "$initial_depth"
 
 while :; do
   # Two chart releases ship their own HelmRelease now: the umbrella and
@@ -100,10 +327,12 @@ while :; do
   python3 "$GATE" charts/genieai-identity-assets || status_i=$?
   for st in "$status_u" "$status_i"; do
     if [ "$st" -ne 3 ] && [ "$st" -ne 0 ]; then
+      warn_fetch_failures "the gate returned exit $st"
       exit "$st"
     fi
   done
   if [ "$status_u" -ne 3 ] && [ "$status_i" -ne 3 ]; then
+    warn_fetch_failures "the gates still answered"
     exit 0
   fi
   # The counter follows what the fetches APPLIED — measured, not
@@ -114,48 +343,22 @@ while :; do
   if [ $((fetched_depth + step)) -gt "$max" ]; then
     echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
     echo "  Either the range's bound (the merge request's diff base, the branch's fork point, or the pushed range's bound on a default-branch pipeline) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
+    if fetch_failures_present; then
+      echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
+      report_fetch_failures
+    fi
     exit 1
   fi
-  # Deepen the chains the job's OWN fetch block fetched — the target
-  # branch's chain (the diff base sits in it, and for a merge request
-  # from a fork that chain lives in the TARGET project, not in origin)
-  # and this checkout's own chain (the merge result's second parent, or
-  # the pushed commit on a default-branch pipeline). Deepening a chain
-  # the block never fetched would move no history the gate reads.
-  target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-  if [ -n "$target" ]; then
-    refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
-    # The same order the fetch block used: the target project first when
-    # the pipeline runs in a fork (origin is the fork there, and its
-    # branch of the same name is a different branch), origin otherwise.
-    if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
-      git fetch --quiet --deepen="$step" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        || git fetch --quiet --deepen="$step" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-        || git fetch --quiet --deepen="$step" origin "$refspec" \
-        || true
-    else
-      git fetch --quiet --deepen="$step" origin "$refspec" || true
-    fi
-  elif [ -z "${CHART_BASE_REF:-}" ] && [ -n "${CI_COMMIT_BRANCH:-}" ] \
-      && [ "${CI_COMMIT_BRANCH}" = "${CI_DEFAULT_BRANCH:-}" ]; then
-    # A push to the DEFAULT branch reads no remote branch tips: the
-    # gate's pushed-range derivation skips the fork-point scan entirely,
-    # so deepening every branch would run the job's biggest download for
-    # nothing (#3125) — the checkout's own chain, deepened below, is the
-    # only chain the judged range rides. The one exception is a
-    # root-commit push (no parent to measure against): the gate then
-    # falls through to the derivations below, whose scan reads the tips
-    # — a shape a protected default branch never carries, and the miss
-    # ends in the loop's loud budget message, never a wrong verdict.
-    # (The skip avoids the wildcard REFSPEC; the transport may still
-    # extend other shallow refs on the checkout's own deepen — git
-    # < 2.42 drags them along, newer git does not. Verdict identical on
-    # every version.) Every other branch pipeline keeps the wildcard:
-    # its scan still reads the tips.
-    :
-  else
-    git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
-  fi
-  git fetch --quiet --deepen="$step" origin "$CI_COMMIT_SHA" || true
+  # Deepen the chains the fetch plan fetched — the target branch's chain
+  # (the diff base sits in it, and for a merge request from a fork that
+  # chain lives in the TARGET project, not in origin), the branch tips
+  # when the fork-point scan reads them (skip rules in
+  # wildcard_fetch_needed), and this checkout's own chain (the merge
+  # result's second parent, or the pushed commit on a default-branch
+  # pipeline). Deepening a chain the plan never fetched would move no
+  # history the gate reads. Each fetch is capped to the remaining budget
+  # (fetch_within_budget): the fetches of a round can share HEAD's shallow
+  # boundary, and two full steps would overshoot CHART_HISTORY_MAX_DEPTH.
+  fetch_plan "$step" "$step" "$step"
   step=$((step * 2))
 done

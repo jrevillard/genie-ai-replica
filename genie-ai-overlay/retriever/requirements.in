@@ -8,6 +8,13 @@
 # current 3.11.x, so the floor is honest). Same rule as the dataprep lock's
 # recipe (make lock-dataprep-slim).
 #
+# THE COMMITTED LOCK IS HAND-PINNED between waves: the CVE pins land as
+# surgical edits (version + the distribution's published hashes), not as a
+# re-resolve. A full `make lock-retriever` re-resolves the transitive set
+# and lands 188 packages away from the committed lock (measured 2026-12-29),
+# so a regeneration is a REVIEWABLE change, not a routine step — the
+# regeneration path for the fat locks is tracked in #3155.
+#
 # Deltas vs upstream (compiled-lock source, PRD FR-4 / arch decision D7):
 #   - docling/docling-core/langchain/fastapi/docarray pinned to the versions
 #     OPEA v1.5's compiled lock ships — recompiling the bare .in today resolves
@@ -112,9 +119,11 @@ shortuuid
 # selector compilation (GHSA-6655-6qjp-jx7x), the uncontrolled recursion in
 # the CSS parser (GHSA-7g44-g9rc-x53w) and the polynomial-time descendant
 # combinator (GHSA-mmhr-3c5m-f64f). Their fixes land at 2.10.0, 3.0.2 and
-# 4.0.0; 4.1.6 closes all four and is the version the dataprep lock already
-# ships. The pin is explicit because the transitive constraint (bs4) lets
-# this package float back below the fix.
+# 4.0.0; 4.1.6 closes all four and is the version the dataprep's SLIM lock
+# already ships (its FAT lock still carries 2.9.2 — #3155 tracks that one).
+# The pin is explicit because the transitive constraint (beautifulsoup4
+# 4.15.0 requires soupsieve>=1.6.1) lets this package float back below the
+# fix.
 soupsieve==4.1.6
 tiktoken
 uvicorn

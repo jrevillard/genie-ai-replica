@@ -47,7 +47,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install dependencies from the committed hash-pinned lock.
 # The lock is compiled with `make lock-retriever` (uv pip compile
-# --generate-hashes --python-version 3.11) from the GENIE.AI fork of OPEA
+# --generate-hashes --python-version 3.11.5 — the floor the soupsieve CVE
+# pin needs; the runtime image is python:3.11-slim, i.e. the current 3.11.x)
+# from the GENIE.AI fork of OPEA
 # v1.5's requirements.in. --require-hashes makes the build bit-for-bit
 # reproducible and supply-chain-pinned, with no re-resolution against live PyPI.
 # The v1.5 lock pins langchain-huggingface at the v1.5 lock version, and

@@ -129,6 +129,16 @@ project root and does the `cd` into the module itself. The underlying
 `uv pip compile` invocation is:
 
 ```bash
+# the retriever
+uv pip compile requirements.in \
+  --generate-hashes \
+  --python-version 3.11.5 \
+  --python-platform x86_64-manylinux_2_31 \
+  --output-file requirements-cpu.txt
+```
+
+```bash
+# the reranker
 uv pip compile requirements.in \
   --generate-hashes \
   --python-version 3.11 \
@@ -136,11 +146,22 @@ uv pip compile requirements.in \
   --output-file requirements-cpu.txt
 ```
 
+The two floors differ: the retriever's lock carries a `soupsieve` CVE pin, and
+`soupsieve >= 3.0.2` requires Python `>= 3.11.5` — the runtime image is
+`python:3.11-slim` (the current 3.11.x), so the floor is honest. The
+dataprep's lock follows the same rule.
+
 ```bash
 # From the repo root
 make lock-retriever   # or: make lock-reranker
 git add genie-ai-overlay/retriever/requirements-cpu.txt
 ```
+
+The committed locks are **hand-pinned** between waves: the CVE pins land as
+surgical edits (the version plus the distribution's published hashes), not as
+a re-resolve. A full `make lock-retriever` re-resolves the transitive set and
+lands far from the committed lock — a regeneration is a reviewable change,
+not a routine step.
 
 The CI `verify:overlay-locks:retriever` and `verify:overlay-locks:reranker`
 jobs fail if the lock is out of sync with the corresponding `.in` file.

@@ -201,6 +201,22 @@ function withoutStrings(css) {
   return out;
 }
 
+/** The CSS text as the browser would PARSE it: comments and quoted strings
+ *  removed, in that order — the order is load-bearing (a quote inside a
+ *  comment would otherwise open a string here and eat the rest of the
+ *  text), so every consumer composes the two through this one entry instead
+ *  of re-encoding the order at each call site. */
+function cssText(css) {
+  return withoutStrings(stripComments(css));
+}
+
+/** Every style block of the already-stripped markup, read as live CSS: one
+ *  `cssText` per block, in document order. The one composition the
+ *  block-level scans (references, definitions, fallbacks) share. */
+function cleanStyleBlocks(markup) {
+  return styleBlocks(markup, { stripped: true }).map((block) => cssText(block));
+}
+
 /**
  * The top-level <template> element of a component source (its markup only —
  * script blocks and HTML comments are dropped first, so a string in the
@@ -776,6 +792,20 @@ function splitDeclarations(body) {
   return parts;
 }
 
+/** One declaration part (`prop: value`) parsed: `prop` lowercased, `value`
+ *  trimmed, the trailing `!important` split off (the flag is kept for
+ *  `declares()`). The one parse of the declaration grammar, so the
+ *  value-side rules cannot drift between the per-property and the
+ *  family-aware readers. Null when the part carries no colon. */
+function parseDeclarationPart(part) {
+  const colon = part.indexOf(':');
+  if (colon === -1) return null;
+  const prop = part.slice(0, colon).trim().toLowerCase();
+  const raw = part.slice(colon + 1).trim();
+  const important = /\s*!important\s*$/i.test(raw);
+  return { prop, value: raw.replace(/\s*!important\s*$/i, '').trim(), important };
+}
+
 /** Every declaration of `prop` in a rule body, with the value trimmed and a
  *  trailing `!important` removed (the flag is kept for `declares()`), in
  *  source order. Matched by whole property name so `overflow` never answers
@@ -785,12 +815,9 @@ function declarationEntries(body, prop) {
   const wanted = prop.toLowerCase();
   const out = [];
   for (const part of splitDeclarations(body)) {
-    const colon = part.indexOf(':');
-    if (colon === -1) continue;
-    if (part.slice(0, colon).trim().toLowerCase() === wanted) {
-      const raw = part.slice(colon + 1).trim();
-      const important = /\s*!important\s*$/i.test(raw);
-      out.push({ value: raw.replace(/\s*!important\s*$/i, '').trim(), important });
+    const parsed = parseDeclarationPart(part);
+    if (parsed && parsed.prop === wanted) {
+      out.push({ value: parsed.value, important: parsed.important });
     }
   }
   return out;
@@ -838,12 +865,10 @@ function spacingDeclarations(style) {
       // it can never be a spacing declaration. A spacing VALUE legitimately
       // carrying a brace does not exist.
       if (part.includes('{') || part.includes('}')) continue;
-      const colon = part.indexOf(':');
-      if (colon === -1) continue;
-      const prop = part.slice(0, colon).trim().toLowerCase();
-      if (!SPACING_PROPERTY.test(prop)) continue;
-      const raw = part.slice(colon + 1).trim();
-      out.push({ prop, value: raw.replace(/\s*!important\s*$/i, '').trim() });
+      const parsed = parseDeclarationPart(part);
+      if (parsed && SPACING_PROPERTY.test(parsed.prop)) {
+        out.push({ prop: parsed.prop, value: parsed.value });
+      }
     }
   }
   return out;
@@ -1577,6 +1602,8 @@ module.exports = {
   withoutScriptsAndComments,
   stripComments,
   withoutStrings,
+  cssText,
+  cleanStyleBlocks,
   rule,
   allRules,
   splitSelectors,

@@ -25,8 +25,8 @@ const path = require('path');
 const {
   styleBlocks,
   withoutScriptsAndComments,
-  stripComments,
-  withoutStrings,
+  cleanStyleBlocks,
+  cssText,
   spacingDeclarations,
   elementsOf,
   templateOf
@@ -39,17 +39,26 @@ const SRC = path.resolve(__dirname, '..');
 // config-loader serves at runtime — and the authoritative definition source
 // this guard reads. The old src/theme-variables.css no longer exists.
 const THEME_VARS = path.resolve(SRC, '..', 'public', 'config', 'theme-variables.css');
+// The token-definition grammar shared by every definition scan below (the
+// theme file and the scoped overrides): `--name:` — one declaration, so the
+// sites cannot drift. matchAll clones the regex per call, so the /g flag
+// carries no state between scans.
+const CUSTOM_PROPERTY_DEF = /(--[a-zA-Z0-9-]+)\s*:/g;
+// CSS function names are case-insensitive: VAR( resolves like var( — the
+// same rule withoutVar applies to the values.
+const VAR_REFERENCE = /var\(\s*(--[a-zA-Z0-9-]+)/gi;
+const HEX_FALLBACK = /var\(\s*(--[a-zA-Z0-9-]+)\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/gi;
 
 /** Token names actually DEFINED by the design system. */
 function definedTokens() {
   // The theme file is read like the component CSS (#3278): a commented-out
   // or quoted `--x:` must not resolve a live var(--x) — retiring a token by
   // commenting it out would otherwise mask every phantom referencing it.
-  const css = withoutStrings(stripComments(fs.readFileSync(THEME_VARS, 'utf8')));
+  const css = cssText(fs.readFileSync(THEME_VARS, 'utf8'));
   const names = new Set();
   // Matches `--name:` at any indentation, in every theme block (light, dark,
   // high-contrast) so a token defined only in a dark block still counts.
-  for (const m of css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
+  for (const m of css.matchAll(CUSTOM_PROPERTY_DEF)) names.add(m[1]);
   return names;
 }
 
@@ -163,32 +172,52 @@ function conformanceCounts() {
   return counts;
 }
 
+/** One parse per component, memoized: the markup without scripts and
+ *  comments, every style block as live CSS (`cleanStyleBlocks`), the
+ *  template, and the two projections the resolution checks read — the
+ *  token DEFINITIONS and the var() REFERENCES. The file's "one walk and
+ *  one read per component" design: the OKF scan, the resolution ratchet
+ *  and the fallback gate each used to redo the identical pipeline. */
+const PARSED = new Map();
+function parsedOf(file) {
+  if (!PARSED.has(file)) {
+    const markup = withoutScriptsAndComments(sourceOf(file));
+    const blockCss = cleanStyleBlocks(markup);
+    const template = templateOf(markup);
+    // Comment-blind like the references (#3278): a `--x:` inside an HTML
+    // comment, a script string, a CSS comment or a quoted string must not
+    // resolve a live var(--x) — a commented-out definition would otherwise
+    // mask the phantom it was retired for. The template markup is scanned
+    // as written, so a STATIC inline `style="--x: …"` attribute keeps its
+    // definition — but a `:style` binding key (`'--x': v`) does not match
+    // the scan (the quote intervenes): the tree's two binding-defined
+    // tokens sit in the ratchet baseline because of exactly that, and the
+    // miss joins the documented conservative class (so does a `--x:` in
+    // display copy — a text node scans as written).
+    const defs = new Set();
+    for (const css of blockCss) {
+      for (const m of css.matchAll(CUSTOM_PROPERTY_DEF)) defs.add(m[1]);
+    }
+    for (const m of template.matchAll(CUSTOM_PROPERTY_DEF)) defs.add(m[1]);
+    PARSED.set(file, { refs: varReferencesOfMarkup(markup, blockCss), defs, blockCss });
+  }
+  return PARSED.get(file);
+}
+
 /** Token names defined ANYWHERE in the component tree (scoped overrides): a
  *  DS component consumes tokens its consumers declare, so a definition in a
- *  different file is by design. One walk, shared by the resolution checks.
- *  Blind to commented-out and quoted definitions, like the references
- *  (#3278): a `--x:` inside an HTML comment, a script string, a CSS comment
- *  or a quoted string must not resolve a live var(--x) — a commented-out
- *  definition would otherwise mask the phantom it was retired for. The style
- *  blocks are stripped of comments AND strings before the scan; the template
- *  markup is scanned as written, so a STATIC inline `style="--x: …"`
- *  attribute keeps its definition — but a `:style` binding key (`'--x': v`)
- *  does not match the scan (the quote intervenes): the tree's two
- *  binding-defined tokens sit in the ratchet baseline because of exactly
- *  that, and the miss joins the documented conservative class (so does a
- *  `--x:` in display copy — a text node scans as written). */
-const SCOPED_DEFINITIONS = (() => {
-  const names = new Set();
-  for (const file of COMPONENT_FILES) {
-    const markup = withoutScriptsAndComments(sourceOf(file));
-    for (const block of styleBlocks(markup, { stripped: true })) {
-      const css = withoutStrings(stripComments(block));
-      for (const m of css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
+ *  different file is by design. Computed lazily off the shared walk — a
+ *  test selection that never resolves a token pays no walk. */
+let SCOPED_DEFINITIONS_CACHE = null;
+function scopedDefinitions() {
+  if (!SCOPED_DEFINITIONS_CACHE) {
+    SCOPED_DEFINITIONS_CACHE = new Set();
+    for (const file of COMPONENT_FILES) {
+      for (const name of parsedOf(file).defs) SCOPED_DEFINITIONS_CACHE.add(name);
     }
-    for (const m of templateOf(markup).matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) names.add(m[1]);
   }
-  return names;
-})();
+  return SCOPED_DEFINITIONS_CACHE;
+}
 
 /** Every var() reference the component's CSS actually carries, read so a
  *  documentation comment naming or showing a token never counts (#3278):
@@ -201,24 +230,49 @@ const SCOPED_DEFINITIONS = (() => {
  *  node (display copy naming a token) is a documented conservative miss
  *  (reading it needs attribute-aware parsing); the corpus carries none
  *  (measured 2026-12-29). */
-function varReferences(src) {
-  const markup = withoutScriptsAndComments(src);
+function varReferencesOfMarkup(markup, blockCss = cleanStyleBlocks(markup)) {
   const refs = [];
+  for (const css of blockCss) {
+    for (const m of css.matchAll(VAR_REFERENCE)) refs.push(m[1]);
+  }
+  for (const m of templateOf(markup).matchAll(VAR_REFERENCE)) refs.push(m[1]);
+  return refs;
+}
+
+/** Synthetic sources (the self-check below) parse directly; component files
+ *  read the shared walk (`parsedOf`). */
+function varReferences(src) {
   // CSS function names are case-insensitive: VAR( resolves like var( —
   // the same rule withoutVar applies below.
-  for (const block of styleBlocks(markup, { stripped: true })) {
-    const css = withoutStrings(stripComments(block));
-    for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/gi)) refs.push(m[1]);
-  }
-  const template = templateOf(markup);
-  for (const m of template.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/gi)) refs.push(m[1]);
-  return refs;
+  return varReferencesOfMarkup(withoutScriptsAndComments(src));
 }
 
 /** True when the token `name` resolves nowhere: not in the global vocabulary
  *  and not a scoped override in the tree. */
 function unresolved(name) {
-  return !tokens.has(name) && !SCOPED_DEFINITIONS.has(name);
+  return !tokens.has(name) && !scopedDefinitions().has(name);
+}
+
+/** The ratchet mechanics both count baselines share: regenerate under the
+ *  env flag, then EXACT-match the counts — a count that grew is a new
+ *  bypass, a stale entry keeps a paid-down offence authorized (regenerate
+ *  in the same change that pays the debt down). */
+function expectCountRatchet(counts, baselinePath, updateEnv) {
+  if (process.env[updateEnv] === '1') {
+    const sorted = Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    fs.writeFileSync(baselinePath, JSON.stringify(sorted, null, 2) + '\n');
+  }
+  const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+  const grown = [];
+  for (const [key, count] of counts) {
+    const known = baseline[key] || 0;
+    if (count > known) grown.push(`${key} (${count}, baseline ${known})`);
+  }
+  expect(grown).toEqual([]);
+  const stale = Object.keys(baseline)
+    .filter((key) => (counts.get(key) || 0) !== baseline[key])
+    .map((key) => `${key} (${counts.get(key) || 0}, baseline ${baseline[key]})`);
+  expect(stale).toEqual([]);
 }
 
 describe('design tokens', () => {
@@ -252,7 +306,7 @@ describe('design tokens', () => {
 
     const offenders = [];
     for (const file of files) {
-      for (const name of varReferences(sourceOf(file))) {
+      for (const name of parsedOf(file).refs) {
         if (unresolved(name)) {
           offenders.push(`${path.relative(SRC, file)} -> ${name}`);
         }
@@ -283,31 +337,14 @@ describe('design tokens', () => {
     // already-baselined token land unseen.
     const counts = new Map();
     for (const file of COMPONENT_FILES) {
-      for (const name of varReferences(sourceOf(file))) {
+      for (const name of parsedOf(file).refs) {
         if (unresolved(name)) {
           const key = `${path.relative(SRC, file)} -> ${name}`;
           counts.set(key, (counts.get(key) || 0) + 1);
         }
       }
     }
-    if (process.env.TOKEN_BASELINE_UPDATE === '1') {
-      const sorted = Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-      fs.writeFileSync(UNRESOLVED_BASELINE, JSON.stringify(sorted, null, 2) + '\n');
-    }
-    const baseline = JSON.parse(fs.readFileSync(UNRESOLVED_BASELINE, 'utf8'));
-    const grown = [];
-    for (const [key, count] of counts) {
-      const known = baseline[key] || 0;
-      if (count > known) grown.push(`${key} (${count}, baseline ${known})`);
-    }
-    expect(grown).toEqual([]);
-    // Exact match, not a ceiling: a stale entry would keep a paid-down
-    // offence authorized. Regenerate with TOKEN_BASELINE_UPDATE=1 in the
-    // same change that pays the debt down.
-    const stale = Object.keys(baseline)
-      .filter((key) => (counts.get(key) || 0) !== baseline[key])
-      .map((key) => `${key} (${counts.get(key) || 0}, baseline ${baseline[key]})`);
-    expect(stale).toEqual([]);
+    expectCountRatchet(counts, UNRESOLVED_BASELINE, 'TOKEN_BASELINE_UPDATE');
   });
 
   test('the reference reader is comment-, script- and string-blind', () => {
@@ -354,10 +391,8 @@ describe('design tokens', () => {
     // hardcoded #111 that was unreadable on the dark theme).
     const offenders = [];
     for (const file of COMPONENT_FILES) {
-      const markup = withoutScriptsAndComments(sourceOf(file));
-      for (const block of styleBlocks(markup, { stripped: true })) {
-        const css = withoutStrings(stripComments(block));
-        for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/gi)) {
+      for (const css of parsedOf(file).blockCss) {
+        for (const m of css.matchAll(HEX_FALLBACK)) {
           if (unresolved(m[1])) offenders.push(`${path.relative(SRC, file)} -> ${m[0]}`);
         }
       }
@@ -448,26 +483,6 @@ describe('design tokens', () => {
     // CLAUDE.md, ratcheted against the baseline. A count that grows is a
     // new bypass: use DsButton / a --space-* token, or regenerate the
     // baseline only when the increase is deliberate.
-    const counts = conformanceCounts();
-    if (process.env.DS_BASELINE_UPDATE === '1') {
-      const sorted = Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-      fs.writeFileSync(CONFORMANCE_BASELINE, JSON.stringify(sorted, null, 2) + '\n');
-    }
-    const baseline = JSON.parse(fs.readFileSync(CONFORMANCE_BASELINE, 'utf8'));
-    const grown = [];
-    for (const [key, count] of counts) {
-      const known = baseline[key] || 0;
-      if (count > known) grown.push(`${key} (${count}, baseline ${known})`);
-    }
-    expect(grown).toEqual([]);
-    // Exact match, not a ceiling: a stale entry would silently re-authorize
-    // the same violation if it were reintroduced. An improvement therefore
-    // regenerates the baseline in the same change.
-    const stale = Object.keys(baseline)
-      .filter((key) => (counts.get(key) || 0) !== baseline[key])
-      .map((key) => `${key} (${counts.get(key) || 0}, baseline ${baseline[key]})`);
-    // Regenerate with DS_BASELINE_UPDATE=1 in the same change that pays the
-    // debt down.
-    expect(stale).toEqual([]);
+    expectCountRatchet(conformanceCounts(), CONFORMANCE_BASELINE, 'DS_BASELINE_UPDATE');
   });
 });

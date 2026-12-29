@@ -106,21 +106,6 @@ SERVICE_IMAGE_MARKERS = {
     "translation": ("translation",),
 }
 
-# Code defaults (the "code home" of each param). Paths are repo-relative.
-RERANKER_TOP_N_CODE_FILES = (
-    "genie-ai-overlay/chatqna/genieai_chatqna.py",
-    "genie-ai-overlay/reranker/genieai_tei_reranker.py",
-)
-RERANKING_STRATEGY_CODE_FILES = (
-    "genie-ai-overlay/chatqna/genieai_chatqna.py",
-    "genie-ai-overlay/reranker/genieai_reranking_microservice.py",
-)
-
-# Default may be a quoted string ("slice") or an unquoted number (int(os.getenv(..., 3))).
-_GETENV_DEFAULT_RE = re.compile(
-    r'os\.getenv\(\s*["\']([A-Z0-9_]+)["\']\s*,\s*(?:["\']([^"\']*)["\']|([0-9]+(?:\.[0-9]+)?))\s*\)'
-)
-
 
 # ---------------------------------------------------------------------------
 # Pure statistics (tested directly — no live stack required)
@@ -370,18 +355,6 @@ def snapshot_resolved_env(containers: dict[str, dict]) -> dict:
     }
 
 
-def _parse_code_default(path: Path, env_var: str) -> str | None:
-    """Extract the ``os.getenv(ENV_VAR, "<default>")`` default from a repo file."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return None
-    for m in _GETENV_DEFAULT_RE.finditer(text):
-        if m.group(1) == env_var:
-            return m.group(2) if m.group(2) is not None else m.group(3)
-    return None
-
-
 def _parse_compose_default(compose_path: Path, env_var: str) -> str | None:
     """Extract ``${ENV_VAR:-default}`` from a docker-compose file (first hit)."""
     try:
@@ -393,22 +366,17 @@ def _parse_compose_default(compose_path: Path, env_var: str) -> str | None:
 
 
 def snapshot_homes(repo_root: Path, compose_path: Path | None, resolved: dict) -> dict:
-    """Record the three homes of RERANKER_TOP_N / RERANKING_STRATEGY.
+    """Record the declared homes of RERANKER_TOP_N / RERANKING_STRATEGY.
 
-    Homes: code (per service file), docker-compose, env template (the committed
-    ``env`` at repo root). The env template value is a commented hint; the
-    RESOLVED value comes from the live container (see snapshot_resolved_env)
-    and is passed in by the caller so this function stays pure/testable.
+    Homes: docker-compose and the env template (the committed ``env`` at repo
+    root). The code homes died with the legacy-query overlay services
+    (#3143/#3144) — the knobs are Compose-default literals per serving lane
+    and the umbrella chart ships the same defaults, so the deployment's
+    declared homes are compose + env template. The env template value is a
+    commented hint; the RESOLVED value comes from the live container (see
+    snapshot_resolved_env) and is passed in by the caller so this function
+    stays pure/testable.
     """
-
-    def code_values(files, var):
-        out = {}
-        for rel in files:
-            v = _parse_code_default(repo_root / rel, var)
-            if v is not None:
-                out[rel] = v
-        return out
-
     env_tpl = repo_root / "env"
 
     def env_template_value(var):
@@ -431,9 +399,8 @@ def snapshot_homes(repo_root: Path, compose_path: Path | None, resolved: dict) -
                     active = value
         return active if active is not None else commented
 
-    def summarize(var, code_files, resolved):
+    def summarize(var, resolved):
         homes = {
-            "code": code_values(code_files, var),
             "compose": _parse_compose_default(compose_path, var)
             if compose_path
             else None,
@@ -444,8 +411,7 @@ def snapshot_homes(repo_root: Path, compose_path: Path | None, resolved: dict) -
         # deployed config drifts from the declared homes.
         unique = {
             v
-            for v in list(homes["code"].values())
-            + [homes["compose"], homes["env_template"], resolved.get(var)]
+            for v in [homes["compose"], homes["env_template"], resolved.get(var)]
             if v is not None
         }
         return {
@@ -455,12 +421,8 @@ def snapshot_homes(repo_root: Path, compose_path: Path | None, resolved: dict) -
         }
 
     return {
-        "reranker_top_n": summarize(
-            "RERANKER_TOP_N", RERANKER_TOP_N_CODE_FILES, resolved
-        ),
-        "reranking_strategy": summarize(
-            "RERANKING_STRATEGY", RERANKING_STRATEGY_CODE_FILES, resolved
-        ),
+        "reranker_top_n": summarize("RERANKER_TOP_N", resolved),
+        "reranking_strategy": summarize("RERANKING_STRATEGY", resolved),
     }
 
 

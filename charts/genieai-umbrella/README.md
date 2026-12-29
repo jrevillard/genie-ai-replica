@@ -392,7 +392,10 @@ the pods as a literal empty-string endpoint and only fail at runtime.
 to the model-id auto-detection gates.
 
 `opeaSslSkipVerify` returns `"1"` only when `opea.gpu.skipTlsVerify` is
-true, which is `OPEA_SSL_SKIP_VERIFY=1` on the five orchestrators. It is
+true, which is `MODEL_SSL_SKIP_VERIFY=1` on the model-calling lanes
+(dataprep, agent-service, retrieval-service — the rename completed the
+Wave A #3142 change; the old `OPEA_SSL_SKIP_VERIFY` row retired with the
+legacy family). It is
 **not** inferred from `nodeHost`: an `https://` endpoint says nothing
 about whether its certificate is in the trust store, and Compose —
 where the variable exists with the same meaning — defaults it to `0`

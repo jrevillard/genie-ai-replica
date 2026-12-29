@@ -1855,8 +1855,9 @@ opea:
     # can discover the tuning surface without reading template source
     # (scripts/ci/values-surface-check.py keeps this list complete).
     dataprepComponentName: "GENIE_DATAPREP_ARANGODB"   # DATAPREP_COMPONENT_NAME
-    # The corpus graph — the FALLBACK for the retriever's cleared graph
-    # (genieai-umbrella.corpusGraphName owns the precedence).
+    # The corpus graph — dataprep IS the corpus derivation now: this value
+    # IS genieai-umbrella.corpusGraphName (the helper reads it directly,
+    # "GRAPH" when cleared).
     arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
     dataprepMaxConcurrentBatches: "20"    # DATAPREP_MAX_CONCURRENT_BATCHES
     dataprepIngestConcurrency: "1"        # DATAPREP_INGEST_CONCURRENCY (per-file ingest workers)

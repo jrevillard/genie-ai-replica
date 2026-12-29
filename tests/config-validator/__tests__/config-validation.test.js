@@ -752,10 +752,12 @@ describe('Configuration Validation Suite', () => {
   // with positive evidence, and its thresholds are calibration-sensitive —
   // plumbing drift between the surfaces (compose pipe / env template
   // doc / ansible env.j2) would silently retune production routing. Defaults
-  // live in genie-ai-overlay/retriever/config.py; the literals below were
-  // copied from it at authoring time (the code file itself is NOT read here,
-  // so code-side drift is invisible to this suite), and these pins keep
-  // compose and the template docs honest against those literals.
+  // live in components/okf-server's route-knobs.js (the authority the
+  // legacy retriever config handed over when the family retired, #3143);
+  // the literals below were copied from it at authoring time (the file
+  // itself is NOT read here, so authority-side drift is invisible to this
+  // suite), and these pins keep compose and the template docs honest
+  // against those literals.
   describe('Story 1-8b: retriever routing-head knob plumbing', () => {
     const ROUTE_HEAD_KNOBS = {
       RETRIEVER_ROUTE_HEAD_WEIGHT: '1.0',
@@ -1390,7 +1392,8 @@ describe('Configuration Validation Suite', () => {
   // ansible host without those group_vars rendered an .env without them —
   // invisible to the operator and to parity checks, while compose always
   // pinned the same defaults). This family check pins compose ↔ env.j2; the
-  // route-gate authority (genie-ai-overlay/retriever/config.py) is verified
+  // route-gate authority (components/okf-server's route-knobs.js, since the
+  // legacy retriever config retired with the family #3143) is verified
   // by route-knob-parity.test.js. The legacy FANOUT family was retired with
   // the legacy retriever (#3127 Phase 2a).
   describe('AC8b: retriever route defaults agree across compose and ansible', () => {

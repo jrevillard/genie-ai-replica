@@ -86,8 +86,8 @@ spec:
       agent's web search), the same derivation the deployment gate above
       uses (#2772). Gating on the web-search flag alone dropped the
       traffic of an OKF-pillar-only deployment that named the service.
-      The agent.enabled leg matches every other agent-service peer in this
-      file: a peer for pods that do not exist is a claim, not a rule. */ -}}
+      The agent-service peer is unconditional: the agent tier renders
+      unconditionally (#3144), so the pods it names always exist. */ -}}
     {{- if $piiDeployed }}
     - from:
         - podSelector:

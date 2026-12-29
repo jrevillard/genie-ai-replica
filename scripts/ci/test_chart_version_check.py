@@ -1335,6 +1335,82 @@ def test_a_push_to_a_product_release_line_that_re_takes_a_spent_number_fails(
     )
 
 
+def test_the_release_lines_knob_judges_a_line_no_pattern_hardcodes(tmp_path):
+    """#3183: the set of release lines is DEPLOY-repo configuration — it
+    grows when an operator opens a campaign line, and a line the gate's
+    hardcoded patterns do not name is silently judged as a FEATURE
+    branch: the push lands on a published line and the collision check
+    never runs. The CHART_RELEASE_LINE_PATTERNS knob (the chart:lint
+    job's variables block) names the lines: a push to a branch only the
+    knob declares is judged as the release-line push it is — here a push
+    that re-takes a spent number FAILS, where the hardcoded patterns
+    would have passed it."""
+    repo = tmp_path / "knob-release-line"
+    repo.mkdir()
+    before = _release_line_push_repo(repo, "publish/canary")
+    env = _push_env(before, "publish/canary")
+    env["CHART_RELEASE_LINE_PATTERNS"] = "publish/*"
+    code, first, _ = _run_env(repo, env)
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart's version '0.2.2' already names another"
+    )
+
+
+def test_the_release_lines_knob_defaults_to_the_hardcoded_lines(tmp_path):
+    """The knob's empty and unset readings keep the default lines: a
+    variable declared EMPTY in the job config must not silently strip
+    the default lines — every push would then be judged as a feature
+    branch's, and the collision check would never run (the dangerous
+    direction). Empty means the default, not none."""
+    repo = tmp_path / "knob-default-lines"
+    repo.mkdir()
+    before = _release_line_push_repo(repo, PRD_LINE)
+    for value in ("", "   "):
+        env = _push_env(before, PRD_LINE)
+        env["CHART_RELEASE_LINE_PATTERNS"] = value
+        code, first, _ = _run_env(repo, env)
+        assert code == 1, f"knob={value!r}: {first}"
+        assert first.startswith(
+            "FAIL: the chart's version '0.2.2' already names another"
+        )
+
+
+def test_the_release_line_lists_cannot_drift():
+    """#3191: the gate and the deepen script once kept TWO copies of the
+    release-line list, and nothing kept them in step — a line the loop
+    missed re-enabled the wildcard fetch (the wasted download), a line
+    the gate missed turned a published push into a feature-branch push
+    with no collision check. ONE knob owns the list now, and the three
+    spellings that must agree are pinned here: the job's variable, the
+    gate's default and the deepen script's fallback — any drift fails
+    this test."""
+    root = Path(__file__).resolve().parents[2]
+    gate = (root / "scripts/ci/chart-version-check.py").read_text(
+        encoding="utf-8"
+    )
+    shell = (root / "scripts/ci/chart-lint-deepen.sh").read_text(
+        encoding="utf-8"
+    )
+    ci = yaml.safe_load((root / ".gitlab-ci.yml").read_text(encoding="utf-8"))
+    m = re.search(r"DEFAULT_RELEASE_LINE_PATTERNS = \(([^)]*)\)", gate)
+    assert m, "the gate's default release-line patterns literal is missing"
+    gate_patterns = sorted(re.findall(r'"([^"]+)"', m.group(1)))
+    m = re.search(
+        r'CHART_RELEASE_LINE_PATTERNS="\$\{CHART_RELEASE_LINE_PATTERNS:-(.+)\}"',
+        shell,
+    )
+    assert m, "the deepen script's fallback release-line literal is missing"
+    shell_patterns = sorted(m.group(1).split())
+    variables = ci["chart:lint"]["variables"]
+    assert "CHART_RELEASE_LINE_PATTERNS" in variables, (
+        "the chart:lint job must declare CHART_RELEASE_LINE_PATTERNS — "
+        "the one place an operator names the release lines"
+    )
+    ci_patterns = sorted(variables["CHART_RELEASE_LINE_PATTERNS"].split())
+    assert ci_patterns == gate_patterns == shell_patterns
+
+
 def test_a_push_that_sets_a_spent_number_back_without_touching_the_content_fails(
     tmp_path,
 ):
@@ -2203,6 +2279,47 @@ def test_the_deepen_loop_does_not_deepen_every_branch_on_a_release_line(tmp_path
     assert carried.returncode != 0, (
         "the deepen loop fetched every branch on a release-line push — "
         "the gate reads no other branch's tips there"
+    )
+
+
+def test_the_deepen_loop_skips_the_wildcard_on_a_knob_declared_release_line(
+    tmp_path,
+):
+    """The wildcard-skip rule reads the SAME knob the gate reads
+    (#3183/#3191): a line only CHART_RELEASE_LINE_PATTERNS declares is a
+    release line for the fetch plan too — the push reads no other
+    branch's tips — and a line the knob does not name keeps the
+    wildcard. Before the knob, the loop's own copy of the list decided:
+    a line the gate judged and the loop did not know re-enabled the
+    wildcard (the job's biggest download) on a push that needs nothing."""
+    before, checkout = _shallow_release_line_push(
+        tmp_path, "knob-release-line-fetch", "0.2.2"
+    )
+    source = tmp_path / "knob-release-line-fetch-source"
+    _git(source, "checkout", "-q", "-b", "other", "main")
+    _write(source, "README.md", "another line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the other line")
+    _git(source, "checkout", "-q", "main")
+    tip = _git(checkout, "rev-parse", "HEAD")
+    proc = _run_deepen_script(checkout, {
+        "CI_COMMIT_BRANCH": "publish/canary",
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CI_COMMIT_BEFORE_SHA": before,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "60",
+        "CHART_RELEASE_LINE_PATTERNS": "publish/*",
+    })
+    assert proc.returncode == 1
+    carried = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet",
+         "refs/remotes/origin/other"],
+        cwd=checkout, capture_output=True, text=True, check=False,
+    )
+    assert carried.returncode != 0, (
+        "the deepen loop fetched every branch on a push to a line the "
+        "knob declares — the gate reads no other branch's tips there"
     )
 
 

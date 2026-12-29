@@ -310,21 +310,29 @@ progress_signature() {
 }
 
 # The lines releases are published from: the default branch, the PRD
-# campaign line and the product release lines — the gate's own list
-# (RELEASE_LINE_PATTERNS in chart-version-check.py). The gate OWNS the
-# judgment; this copy drives only the FETCH PLAN below, and the two
-# lists travel together:
+# campaign line and the product release lines — ONE list, ONE owner
+# (#3183, #3191): the chart:lint job's CHART_RELEASE_LINE_PATTERNS
+# variable, which the gate (chart-version-check.py) reads for the
+# JUDGMENT and this script reads for the FETCH PLAN:
 #
 #   * a line missing HERE costs the wildcard fetch on that line (a
 #     download, never a verdict);
 #   * a line missing in the GATE would be judged as a feature branch,
 #     whose landing the gate cannot compare with anything — a MISSED
 #     collision check.
+# The fallback literal below (what runs when the knob is unset or
+# empty) MUST equal the gate's DEFAULT_RELEASE_LINE_PATTERNS and the
+# job's variable — test_the_release_line_lists_cannot_drift fails when
+# the three drift. An EMPTY knob means the fallback, not an empty list:
+# stripping the default lines would judge every push as a feature
+# branch's.
+CHART_RELEASE_LINE_PATTERNS="${CHART_RELEASE_LINE_PATTERNS:-*/prd release/*}"
 # An ARRAY, not a word-split string: a word-split list is also
 # pathname-expanded against the CURRENT directory, so a checkout holding
 # a directory that matches '*/prd' or 'release/*' would silently replace
 # the pattern with that directory's path and stop matching the branch.
-RELEASE_LINE_GLOBS=('*/prd' 'release/*')
+# `read -a` performs no pathname expansion.
+read -r -a RELEASE_LINE_GLOBS <<< "$CHART_RELEASE_LINE_PATTERNS"
 
 is_release_line() {
   local branch="${1:-}"

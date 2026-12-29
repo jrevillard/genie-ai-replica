@@ -177,7 +177,28 @@ WATCH_SETS = {
 # advances. A push to any other branch advances nothing that is
 # published — the change is released later, on the parent, when its
 # merge request lands — and that path judges the landing.
-RELEASE_LINE_PATTERNS = ("*/prd", "release/*")
+# ONE owner for the list (#3183, #3191): the chart:lint job's
+# CHART_RELEASE_LINE_PATTERNS variable — whitespace-separated fnmatch
+# globs, read here AND by the deepen script's fetch plan. A new release
+# line is a one-line change in the job's variables block, the place an
+# operator looks when they open a campaign line — not a code edit in
+# two scripts. The default below is what runs when the knob is unset,
+# and an EMPTY knob means the default too (a declared-but-empty variable
+# must not strip the default lines — every push would then be judged as
+# a feature branch's, and the collision check would never run). A test
+# (test_the_release_line_lists_cannot_drift) fails when this literal,
+# the deepen script's fallback and the job's variable drift apart.
+DEFAULT_RELEASE_LINE_PATTERNS = ("*/prd", "release/*")
+
+
+def release_line_patterns():
+    """The release-line globs this run judges: the job's
+    CHART_RELEASE_LINE_PATTERNS knob, or the default when it is unset or
+    empty (see DEFAULT_RELEASE_LINE_PATTERNS)."""
+    raw = os.environ.get("CHART_RELEASE_LINE_PATTERNS")
+    if raw is None or not raw.strip():
+        return DEFAULT_RELEASE_LINE_PATTERNS
+    return tuple(pattern for pattern in raw.split() if pattern)
 
 # The ref the chart:lint job fetches the merge request's TARGET branch
 # under — outside refs/remotes/origin/* on purpose (#3186): the origin
@@ -673,20 +694,24 @@ def is_release_line_push():
     """Whether this pipeline pushes a branch releases are published from.
 
     A push pipeline (no merge-request context — the caller has already
-    established that) whose commit branch IS the default branch, the PRD
-    campaign line, or a product release line (RELEASE_LINE_PATTERNS).
-    CI names the branch; the patterns name the other lines. Such a push
-    ADVANCES the line it pushes, so it lands on it and is judged against
-    it. Any other branch (a feature branch, a local run, a tag
-    pipeline, a scheduled pipeline without the variables) keeps the
-    derivations below.
+    established that) whose commit branch IS the default branch or
+    matches the release-line patterns (CHART_RELEASE_LINE_PATTERNS, the
+    job's knob — see DEFAULT_RELEASE_LINE_PATTERNS). CI names the
+    branch; the patterns name the other lines. Such a push ADVANCES the
+    line it pushes, so it lands on it and is judged against it. Any
+    other branch (a feature branch, a local run, a tag pipeline, a
+    scheduled pipeline without the variables) keeps the derivations
+    below.
     """
     branch = os.environ.get("CI_COMMIT_BRANCH") or ""
     if not branch:
         return False
     if branch == (os.environ.get("CI_DEFAULT_BRANCH") or ""):
         return True
-    return any(fnmatch.fnmatchcase(branch, p) for p in RELEASE_LINE_PATTERNS)
+    return any(
+        fnmatch.fnmatchcase(branch, pattern)
+        for pattern in release_line_patterns()
+    )
 
 
 def pushed_range_base():

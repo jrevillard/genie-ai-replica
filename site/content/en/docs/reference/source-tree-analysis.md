@@ -92,6 +92,8 @@ components/gov-chat-frontend/
 ├── src/                        # Main application source
 │   ├── __tests__/              # Unit tests
 │   │   └── store/              # Store module tests
+│   ├── adapters/               # Transport adapters
+│   │   └── http/               # Axios instance, API client, base URL
 │   ├── assets/                 # Images, fonts, static resources
 │   ├── components/             # Reusable Vue components
 │   │   ├── ds/                 # Design System components
@@ -143,7 +145,6 @@ components/gov-chat-frontend/
 │   │       ├── bn.js              # Bengali
 │   │       └── id.js              # Indonesian
 │   ├── services/                  # API service layer
-│   │   ├── httpService.js         # Axios instance with interceptors
 │   │   ├── keycloakAuthService.js # Keycloak OIDC integration
 │   │   ├── chatbotService.js      # Chat API client
 │   │   ├── fileService.js         # File upload/download
@@ -175,7 +176,7 @@ components/gov-chat-frontend/
 │   └── charts-apex-overrides.css  # ApexCharts customization
 ├── .eslintrc.json                 # ESLint configuration
 ├── package.json                   # Dependencies and scripts
-├── vite.config.js                 # Vite build configuration
+├── vue.config.js                  # Vue CLI build configuration
 ├── Dockerfile                     # Container image
 └── README.md                      # Component documentation
 ```
@@ -188,7 +189,7 @@ components/gov-chat-frontend/
 
 ### Key Integration Points
 
-- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `src/services/httpService.js`)
+- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `components/gov-chat-frontend/src/adapters/http/axios-instance.js` and `components/gov-chat-frontend/src/adapters/http/base-url.js`)
 - **Keycloak:** OIDC authentication flow (`src/services/keycloakAuthService.js`)
 - **i18n:** Translations synced with backend ArangoDB collections
 - **ArangoDB:** Direct vector search for service categories (via backend proxy)
@@ -204,88 +205,65 @@ components/gov-chat-frontend/
 ```
 components/gov-chat-backend/
 ├── __tests__/                    # Unit tests (Jest)
-│   ├── authController.test.js
-│   ├── keycloak-auth-middleware.test.js
-│   ├── keycloak-auth-service.test.js
-│   ├── keycloak-proxy-service.test.js
-│   ├── opea-continuity.test.js
-│   ├── session-service.test.js
-│   ├── user-provisioning-service.test.js
-│   └── swagger-config.test.js
-├── config/                       # Configuration modules
-│   └── appConfig.js              # Centralized app configuration
-├── constants/                    # Application constants
-├── controllers/                  # HTTP request handlers
-│   ├── adminController.js        # Admin dashboard endpoints
-│   ├── analyticsController.js    # Analytics aggregations
-│   └── authController.js         # Authentication helpers
-├── middleware/                   # Express middleware
-│   └── keycloak-auth-middleware.js # Keycloak token validation
-├── routes/                       # API route definitions
-│   ├── auth-routes.js            # /api/auth/* (login, logout, refresh)
-│   ├── admin-routes.js           # /api/admin/* (admin operations)
-│   ├── analytics-routes.js       # /api/analytics/* (usage stats)
-│   ├── chat-history-routes.js    # /api/chat/* (conversations, messages)
-│   ├── query-routes.js           # /api/query/* (chat queries to OPEA)
-│   ├── user-routes.js            # /api/users/* (user management)
-│   ├── service-routes.js         # /api/services/* (service catalog)
-│   ├── service-category-routes.js # /api/categories/* (category hierarchy)
-│   ├── translation-routes.js     # /api/translation/* (translation proxy)
-│   ├── database-operations-routes.js # /api/database-operations/* (DB ops)
-│   └── weather-routes.js         # /api/weather/* (weather widget)
-├── services/                     # Business logic layer
-│   ├── keycloak-auth-service.js  # Keycloak token validation
-│   ├── keycloak-proxy-service.js # Keycloak Admin API proxy
-│   ├── session-service.js        # Session management (ArangoDB collections: sessions, userSessions, sessionQueries)
-│   ├── user-profile-service.js   # User profile (singleton)
-│   ├── user-provisioning-service.js # User provisioning
-│   ├── query-service.js          # Chat query orchestration (OPEA ChatQnA)
-│   ├── chat-history-service.js   # Conversation CRUD
-│   ├── analytics-service.js      # Usage analytics aggregation
-│   ├── admin-dashboard-service.js # Admin dashboard data
-│   ├── service-category-service.js # Service category hierarchy
-│   ├── translation-service.js    # Translation proxy (CPU/GPU backends)
-│   ├── redis-cache-client.js     # Shared Redis client factory (cache + invalidation pub/sub)
-│   ├── translation/
-│   │   ├── cpu-translate-backend.js  # CPU translation (Google/Marian)
-│   │   └── gpu-translate-backend.js  # GPU translation (vLLM)
-│   ├── weather-service.js        # Weather data proxy
-│   ├── logs-service.js           # Log aggregation
-│   ├── database-operations-service.js # DB operations
-│   ├── security-scan-service.js  # ClamAV integration
-│   ├── path-sanitizer.js         # File path sanitization
-│   └── opea-worker.js            # OPEA service orchestration
-├── utils/                        # Utility functions
-├── workers/                      # Background workers
-├── scripts/                      # Utility scripts
-├── tests/                        # Integration test fixtures
-├── test-fixtures/                # Test data
 ├── design/                       # Design documentation
-├── index.js                      # Application entry point
-├── server.js                     # Express server setup
-├── app.js                        # Express app configuration
-├── config.js                     # Environment configuration
+├── scripts/                      # Utility scripts
+├── services/                     # Agentic relay helpers (agent-*.js, translation/*)
+├── src/                          # The hexagon (rules: src/CLAUDE.md)
+│   ├── domain/                   # Pure core: errors, pagination, sse-frame, port-check,
+│   │                              #   analytics, catalog, chat, security, translation, user
+│   ├── ports/                    # Capability contracts (one file per capability)
+│   ├── adapters/                 # Tool adapters: arangodb, cpu-translation, keycloak,
+│   │                              #   local-fs, okf, opea, open-meteo, redis, self-probe,
+│   │                              #   victorialogs, vllm
+│   └── host/                     # Composition root and HTTP edge
+│       ├── main.js               # Application entry point (createApp, initializeServices,
+│       │                          #   registerRoutes, start; ROUTE_CONFIGS at line 191)
+│       ├── config.js             # Environment configuration
+│       ├── tracing.js            # OpenTelemetry SDK initialization (first import in main.js)
+│       ├── admin/                # admin-dashboard, analytics, database-operations, logs,
+│       │                          #   security-scan services
+│       ├── catalog/              # service-category-service
+│       ├── chat/
+│       │   ├── query-service.js
+│       │   ├── translation-service.js
+│       │   ├── retrieval-config-client.js
+│       │   └── history/          # chat-history-service
+│       ├── http/
+│       │   ├── controllers/      # analyticsController, authController
+│       │   ├── middleware/       # keycloak-auth-middleware
+│       │   ├── routers/          # 11 Express routers (one per API area)
+│       │   └── swagger/          # OpenAPI definition, schemas, OAuth2 base
+│       ├── identity/             # keycloak-proxy-service, session-service,
+│       │                          #   user-profile-service, user-provisioning-service
+│       ├── observability/        # db-tracing
+│       └── weather/              # weather-service
+├── test-fixtures/                # Test data
+├── tests/                         # Integration test fixtures
 ├── docker-entrypoint.sh          # Container startup script
 ├── Dockerfile                    # Container image
 ├── Dockerfile.migrations         # Database migrations image
+├── eslint.config.js              # ESLint configuration
 ├── package.json                  # Dependencies and scripts
-└── README.md                     # Component documentation
+├── package-lock.json             # Locked dependencies
+├── README.md                     # Component documentation
+└── DocumentTranslationServiceConfigurationGuide.md # Translation service config
 ```
 
 ### Entry Points
 
-- **`index.js`**: Application bootstrap, initializes all services and middleware
-- **`server.js`**: HTTP server setup (Express app)
-- **`app.js`**: Express app configuration, middleware registration
+- **`src/host/main.js`**: Application bootstrap — `createApp()`, `initializeServices()`, `registerRoutes()`, `start()`
+- **`src/host/config.js`**: Environment configuration
+- **`src/host/tracing.js`**: OpenTelemetry SDK initialization (first import in `main.js`)
+- **`src/CLAUDE.md`**: The four-layer dependency rules and the architecture gate
 
 ### Key Integration Points
 
-- **Keycloak:** OIDC authentication, admin API proxy (`services/keycloak-auth-service.js`, `services/keycloak-proxy-service.js`)
-- **ArangoDB:** Direct connection for all data operations (users, conversations, messages, service categories)
-- **Redis:** Translation cache and user-provisioning invalidation pub/sub (`services/redis-cache-client.js`) — not used for sessions or general caching
-- **OPEA ChatQnA:** Chat query orchestration (`services/query-service.js` → `genie-ai-overlay/chatqna/`)
-- **Document Repository:** File upload proxy (`services/security-scan-service.js` → `components/document-repository/`)
-- **Translation Service:** Translation backend proxy (`services/translation-service.js` → GPU/CPU backends)
+- **Keycloak:** OIDC authentication middleware (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`), shared verifier (`components/shared/lib/keycloak-auth-service.js`), Admin API proxy (`components/gov-chat-backend/src/host/identity/keycloak-proxy-service.js`)
+- **ArangoDB:** Adapters under `components/gov-chat-backend/src/adapters/arangodb/`, wired by `components/gov-chat-backend/src/host/main.js`
+- **Redis:** Translation cache and user-provisioning invalidation pub/sub (`components/gov-chat-backend/src/adapters/redis/cache-client.js`) — not used for sessions or general caching
+- **Agent service:** Chat query orchestration (`components/gov-chat-backend/src/host/chat/query-service.js` → `components/gov-chat-backend/services/agent-frame-writer.js` / `components/gov-chat-backend/services/agent-json-result.js` → `components/agent-service/`)
+- **Document Repository:** File upload proxy (`components/gov-chat-backend/src/host/admin/security-scan-service.js` → `components/document-repository/`)
+- **Translation Service:** Translation backend proxy (`components/gov-chat-backend/src/host/chat/translation-service.js` → `components/gov-chat-backend/src/adapters/cpu-translation/translation.js` / `components/gov-chat-backend/src/adapters/vllm/translation.js`)
 
 ---
 
@@ -534,7 +512,7 @@ genie-ai-overlay/
 
 ### Key Integration Points
 
-- **Backend Gov-Chat:** ChatQnA called via `/api/query/*` routes (`services/query-service.js`)
+- **Backend Gov-Chat:** ChatQnA called via `/api/query/*` routes (`components/gov-chat-backend/src/host/chat/query-service.js`)
 - **ArangoDB:** Direct connection for vector search (Retriever), document storage (Dataprep)
 - **vLLM:** LLM inference (configured in `docker-compose.yaml`)
 - **TEI:** Embeddings and reranking models (configured in `docker-compose.yaml`)
@@ -543,7 +521,7 @@ genie-ai-overlay/
 ### RAG Pipeline Flow
 
 ```
-User Query → Backend (query-service.js) → ChatQnA Service → Embedding → Retriever (ArangoDB) → Reranker → LLM → Response
+User Query → Backend (components/gov-chat-backend/src/host/chat/query-service.js) → ChatQnA Service → Embedding → Retriever (ArangoDB) → Reranker → LLM → Response
 ```
 
 ---
@@ -643,9 +621,9 @@ flowchart TB
 1. **Frontend/Mobile:** Redirects to Keycloak (`/auth/*` via NGINX)
 2. **Keycloak:** OIDC authentication, issues JWT token
 3. **Frontend/Mobile:** Stores token, sends via `Authorization: Bearer` header
-4. **Backend:** Validates token via `keycloak-auth-service.js` (Keycloak introspection endpoint)
+4. **Backend:** Validates token via `components/shared/lib/keycloak-auth-service.js` (OIDC discovery + JWKS, `jose.jwtVerify`)
 5. **OPEA ChatQnA:** Validates token via `keycloak_token_validator.py`
-6. **Session Management:** Backend stores session data in ArangoDB collections (`sessions`, `userSessions`, `sessionQueries`) via `services/session-service.js` — Redis is NOT used for sessions
+6. **Session Management:** Backend stores session data in ArangoDB collections (`sessions`, `userSessions`, `sessionQueries`) via `components/gov-chat-backend/src/host/identity/session-service.js` — Redis is NOT used for sessions
 
 ### Data Flow
 
@@ -681,7 +659,7 @@ flowchart TB
    - `backend` - Node.js/Express API (`components/gov-chat-backend/`)
    - `doc-repo` - Document repository (`components/document-repository/`)
    - `arangodb` - ArangoDB database
-   - `redis` - Translation cache and provisioning invalidation (`services/redis-cache-client.js`)
+   - `redis` - Translation cache and provisioning invalidation (`components/gov-chat-backend/src/adapters/redis/cache-client.js`)
 
 3. **Layer 3: API Gateway**
    - `kong` - Kong API Gateway

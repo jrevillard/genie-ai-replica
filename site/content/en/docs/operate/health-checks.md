@@ -53,7 +53,7 @@ infrastructure, and how to interpret the results.
 | **Use for** | Liveness probe, dependency-free heartbeat | Readiness probe, post-deploy smoke, admin dashboard |
 | **Speed** | < 50 ms (in-memory) | 100–500 ms (queries ArangoDB) |
 | **Failure body** | `500 {"message": "Health check failed"}` | `401` (no token), `403` (wrong role), `500 {"message":"An unexpected error occurred"}` (service crash) |
-| **Defined at** | [`components/gov-chat-backend/index.js:711`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L711) | [`components/gov-chat-backend/routes/admin-routes.js:65`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/admin-routes.js#L65) |
+| **Defined at** | [`components/gov-chat-backend/src/host/main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434) | [`components/gov-chat-backend/src/host/http/routers/admin-routes.js:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/admin-routes.js#L148) |
 
 ```mermaid
 flowchart TD
@@ -71,9 +71,9 @@ flowchart TD
 ## `/api/health` — public liveness probe
 
 The simplest endpoint, defined in
-[`components/gov-chat-backend/index.js:711`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L711).
+[`components/gov-chat-backend/src/host/main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434).
 It is registered in the public-paths list
-([`middleware/keycloak-auth-middleware.js:10`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/middleware/keycloak-auth-middleware.js#L10))
+([`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:35`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js#L35))
 so Keycloak authentication is skipped.
 
 ### Request
@@ -142,11 +142,14 @@ docker exec <stack>_backend wget -qO- http://localhost:3000/api/health
 
 A richer endpoint that probes the actual dependencies the backend talks to.
 Defined in
-[`components/gov-chat-backend/routes/admin-routes.js:65`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/admin-routes.js#L65).
+[`components/gov-chat-backend/src/host/http/routers/admin-routes.js:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/admin-routes.js#L148).
 Registered for `/api/admin` in the `ROUTE_CONFIGS` table at
-`index.js:495` (entry `{ file: 'admin-routes', paths: ['/api/admin'] }`),
-mounted at runtime by `registerRoutes()` called at `index.js:766`, then
-guarded by `keycloakAuthMiddleware.requireAdmin` at `admin-routes.js:45` —
+`components/gov-chat-backend/src/host/main.js:218-224` (entry
+`{ file: 'admin-routes', paths: ['/api/admin'] }`),
+mounted at runtime by `registerRoutes()` called at
+`components/gov-chat-backend/src/host/main.js:516`, then guarded by
+`keycloakAuthMiddleware.requireAdmin` at
+`components/gov-chat-backend/src/host/http/routers/admin-routes.js:58` —
 so **both authentication and the `admin` realm role are required**.
 
 ### Request
@@ -171,7 +174,7 @@ curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
 ### Response shape
 
 `AdminDashboardService.getSystemHealth()`
-([`services/admin-dashboard-service.js:52`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/services/admin-dashboard-service.js#L52))
+([`components/gov-chat-backend/src/host/admin/admin-dashboard-service.js:113`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/admin/admin-dashboard-service.js#L113))
 returns:
 
 ```json
@@ -215,7 +218,7 @@ returns:
 
 - **401 `{"error":"TOKEN_INVALID","message":"Missing or malformed Authorization header","details":{}}`** —
   no `Authorization: Bearer` header. Returned by the auth middleware at
-  [`middleware/keycloak-auth-middleware.js:78`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/middleware/keycloak-auth-middleware.js#L78)
+  [`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:111`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js#L111)
   (the `__tests__/routes/admin.test.js:140` test mocks this middleware to a
   shorter body, so its assertion body does not match the production shape).
 - **403 `{"error":"FORBIDDEN","message":"Admin access required","details":{}}`** —
@@ -223,7 +226,7 @@ returns:
   [`__tests__/routes/admin.test.js:149`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/__tests__/routes/admin.test.js#L149)).
 - **500 `{"message":"An unexpected error occurred","error":"<NODE_ENV-only>"}`** —
   `getSystemHealth()` threw (ArangoDB unreachable, malformed config). Handled
-  by the error middleware at `index.js:789`.
+  by the error middleware at `components/gov-chat-backend/src/host/main.js:539`.
 
 ### When to use it
 

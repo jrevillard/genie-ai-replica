@@ -363,32 +363,45 @@ curl -sI http://localhost:3000/api/health
 
 #### Adding a new route
 
-The backend mounts routes via `ROUTE_CONFIGS` in `index.js`. To add a new
-route module:
+The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
+`components/gov-chat-backend/src/host/main.js`. To add a new route module:
 
-1. Create `routes/foo-routes.js` exporting a router factory:
+1. Create `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`
+   exporting a router factory:
    ```javascript
-   // routes/foo-routes.js
+   // components/gov-chat-backend/src/host/http/routers/foo-routes.js
    const express = require('express');
    module.exports = (fooService) => {
      const router = express.Router();
      router.get('/', async (req, res, next) => {
-       try { res.json(await fooService.list(req.userId)); }
+       try { res.json(await fooService.list(req.user._key)); }
        catch (err) { next(err); }
      });
      return router;
    };
    ```
 
-2. Register it in `ROUTE_CONFIGS` (`index.js` lines 469-504):
+2. Register it in the literal `routeModules` map (`src/host/main.js:603-615`) and
+   in `ROUTE_CONFIGS` (`src/host/main.js:191-227`):
    ```javascript
+   // in routeModules
+   'foo-routes': require('./http/routers/foo-routes'),
+
+   // in ROUTE_CONFIGS
    { file: 'foo-routes', paths: ['/api/foo'], serviceName: 'fooService', keycloakAuth: true }
    ```
 
-3. Wire the service in `initializeServices()` (`index.js`):
+3. Wire the service in `initializeServices()` (`src/host/main.js:701`): add it
+   to the literal `serviceModules` map (`src/host/main.js:794-806`), then
+   load it with `importService` and add it to the `serviceMap` built from it
+   (`src/host/main.js:833-845`):
    ```javascript
-   const FooService = require('./services/foo-service');
-   services.fooService = new FooService({ dbService, logger });
+   // in serviceModules
+   FooService: require('./<area>/foo-service'),
+
+   // later in initializeServices
+   const fooService = await importService('FooService');
+   // add to serviceMap: fooService: { instance: fooService, name: 'FooService' }
    ```
 
 #### Adding a new service
@@ -396,16 +409,16 @@ route module:
 Use the `shared-lib` singleton — never raw `arangojs`:
 
 ```javascript
-// services/foo-service.js
-const { logger, dbService } = require('../shared-lib');
+// components/gov-chat-backend/src/host/<area>/foo-service.js
+const { logger, dbService } = require('../../../shared-lib');
 
 class FooService {
   async list(userId) {
     const aql = require('arangojs').aql;
-    return dbService.query(aql`FOR u IN users FILTER u.userId == ${userId} RETURN u`).then((c) => c.all());
+    return dbService.query(aql`FOR u IN users FILTER u._key == ${userId} RETURN u`).then((c) => c.all());
   }
 }
-module.exports = FooService;
+module.exports = new FooService();
 ```
 
 Raw `arangojs` is reserved for migrations under `scripts/migrations/`.
@@ -886,9 +899,8 @@ sudo lsof -i :3000
 
 ### Backend won't start: `Cannot find module 'winston-transport'`
 
-`shared/lib` is imported by the backend (`logger.js` internally requires
-`victorialogs-transport`, which depends on `winston-transport`). Install
-it explicitly:
+`components/shared/lib/package.json:14` declares `winston-transport` (its
+logger uses winston's Console transport). Install it explicitly:
 
 ```bash
 npm install --prefix components/shared/lib
@@ -956,7 +968,7 @@ interrupted, or VRAM exhaustion (drop model size or run with
 | Backend 401 on protected route | Keycloak realm access → user has `user`/`admin` role |
 | Dataprep silent failure | ArangoDB `ingestion_log` collection (per-chunk progress) |
 | Slow chat response | VictoriaTraces → `chatqna.llm_inference` span duration |
-| Translation missing | Backend `services/logs/` → `[TRANSLATION-SERVICE]` config |
+| Translation missing | Backend `components/gov-chat-backend/src/host/chat/translation-service.js` → `[TRANSLATION-SERVICE]` config |
 
 ---
 

@@ -30,10 +30,9 @@ the response stream.
 ## LLM defaults
 
 The model the vLLM container serves defaults to
-**`meta-llama/Meta-Llama-3.1-8B-Instruct`**
-(`--served-model-name ${VLLM_LLM_MODEL_ID:-…}`, `docker-compose.yaml:820`). The
-**recommended and validated** model is **`ibm-granite/granite-4.1-8b`**
-because it supports the OpenAI-compatible guided JSON
+**`ibm-granite/granite-4.1-8b`**
+(`--served-model-name "$$model"`, `docker-compose.yaml:2785`; the default is set at `:2775` and `:2799`). It is the
+**recommended and validated** model because it supports the OpenAI-compatible guided JSON
 (`response_format={"type":"json_object"}`) that dataprep needs for
 labelling — without guided JSON, labels fall back to per-chunk markdown
 parsing (slower, lower quality). There is **no in-code fallback model
@@ -44,15 +43,15 @@ validation. The legacy `LLM_MODEL` env var is no longer read.
 
 | Source | Variable | Default | Reachable? |
 |---|---|---|---|
-| vLLM container | `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | The model vLLM loads and serves. |
-| Recommended validated | `VLLM_LLM_MODEL_ID` override | `ibm-granite/granite-4.1-8b` | Override in `.env` to switch. |
+| vLLM container | `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | The model vLLM loads and serves (compose default at `docker-compose.yaml:2799`). |
+| Recommended validated | `VLLM_LLM_MODEL_ID` override | `ibm-granite/granite-4.1-8b` | Same as the shipped default; override in `.env` to switch. |
 | Discovery (chatqna, retriever summarizer, dataprep labelling/graph) | the endpoint's `/v1/models` | whatever is served | Always-on; `VLLM_MODEL_ID` (empty by default) pins a name and skips the probe. |
 
 All are served by vLLM (OpenAI-compatible API).
 
 ## System prompt
 
-The built-in default (canonical source: `genieai_chatqna.py:490-502`) instructs the
+The built-in default (canonical source: `genieai_chatqna.py:2037-2049`) instructs the
 model to:
 
 - Do not invent or assume information; if the answer is not in the provided
@@ -127,7 +126,7 @@ certainty signal (independent of the reranker-derived score). Enable with
 | `is_grounded` | reranker | bool | `true` iff ≥1 chunk passed the reranker. |
 
 The `confidence_score` displayed to the user is `_display_confidence`
-(`genieai_chatqna.py:407-417`) — prefers `self_confidence` if available,
+(`genieai_chatqna.py:1886-1896`) — prefers `self_confidence` if available,
 falls back to the reranker-aggregated score otherwise.
 
 ## Translation {#translation}
@@ -135,7 +134,7 @@ falls back to the reranker-aggregated score otherwise.
 For multilingual deployments, the streamed English answer can be
 translated into the user's UI language by a dedicated translation model
 served by `vllm-translation-guardrail`. The default model is
-**`google/gemma-3-4b-it`** (`docker-compose.yaml:580`, configured via
+**`google/gemma-3-4b-it`** (`docker-compose.yaml:2889-2891`, configured via
 `VLLM_TRANSLATION_MODEL_ID`). Two optional alternatives commented in
 the `env` template are `google/translategemma-4b-it` and
 `google/translategemma-12b-it`.
@@ -219,7 +218,7 @@ stripping pass that removes internal conversation markers
 
 | Variable | Default | Effect |
 |---|---|---|
-| `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | Generation model (recommended: `ibm-granite/granite-4.1-8b`). |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | Generation model (recommended and validated). |
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | Translation model. Unset or empty falls back to the deployment's default — the compose substitution `:-` covers both, so an empty value does NOT disable translation. |
 | `CHATQNA_SYSTEM_PROMPT` | built-in | Full system prompt override. |
 | `CHATQNA_ABSTENTION_INSTRUCTIONS` | built-in | Appended when abstention triggers. |

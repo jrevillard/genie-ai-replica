@@ -326,7 +326,7 @@ defaults.
 
 | Variable | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `APP_NAME` | string | no | `huduma` (code fallback) | Used by backend `database-operations-service.js` to prefix backup filenames (`${APP_NAME}_backup_<timestamp>`); the `'huduma'` default is preserved for backward compatibility with existing backups. Use the JSON config files in `public/config/` for UI branding instead |
+| `APP_NAME` | string | no | `huduma` (code fallback) | Used by backend `components/gov-chat-backend/src/host/admin/database-operations-service.js` to prefix backup filenames (`${APP_NAME}_backup_<timestamp>`); the `'huduma'` default is preserved for backward compatibility with existing backups. Use the JSON config files in `public/config/` for UI branding instead |
 | `FRONTEND_PORT` | number | no | `8090` | HOST port mapping for the Vue dev server (used only when the `8090:8090` mapping in `docker-compose.yaml` is uncommented). The frontend container itself listens on `PORT` (default `8090` baked into the image) |
 | `VUE_APP_API_URL` | string | no | `/api` | Public URL the frontend uses to reach the API |
 | `VUE_PROXY_HOST` | string | no | `localhost` | Vue dev proxy target (frontend's `server.js` and `vue.config.js` prepend `:3000` when this is unset, so the effective target becomes `localhost:3000`) |

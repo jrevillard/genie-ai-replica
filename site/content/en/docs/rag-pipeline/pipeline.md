@@ -102,7 +102,7 @@ The reranker's scores feed the **confidence score** shown to the user. See
 
 The kept chunks are assembled into a prompt with the **system prompt** and
 sent to the LLM. The vLLM container serves `VLLM_LLM_MODEL_ID`
-(compose default **`meta-llama/Meta-Llama-3.1-8B-Instruct`**); chatqna
+(compose default **`ibm-granite/granite-4.1-8b`**); chatqna
 discovers whatever is actually served at `/v1/models`.
 **`ibm-granite/granite-4.1-8b`** is the **recommended and validated** model
 (must support OpenAI-compatible guided JSON for the dataprep labelling call).
@@ -112,7 +112,7 @@ legacy `LLM_MODEL` env var is no longer read (`VLLM_MODEL_ID` pins a name).
 See [Choosing models]({{< relref "choosing-models" >}}).
 
 The built-in system prompt (paraphrased; the canonical default lives in
-`genieai_chatqna.py:490-502`) instructs the model to:
+`genieai_chatqna.py:2037-2049`) instructs the model to:
 
 - answer **only** from the provided retrieved context — never invent facts,
 - keep answers concise; provide detailed explanations only when necessary or

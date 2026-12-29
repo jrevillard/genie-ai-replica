@@ -20,11 +20,12 @@
 # FAT locks regenerate under CONSTRAINTS since wave W-A288
 # (#3284/#3285/#3286/#3287): `make lock-retriever` / `make lock-reranker`
 # compile against the module's `requirements-cpu.constraints.txt`, which
-# holds every package the last wave left untouched, so the resolve lands
-# ONLY the closure the requirements.in pins force. To move a family next
-# wave: delete its lines from the constraints file, pin the family in
-# requirements.in (with the CVE comment), re-run the target, commit the
-# constraints file alongside the lock. Model + rationale: the retriever
+# MIRRORS the committed lock (every package held at its committed
+# version), so a regen reproduces the lock byte-for-byte regardless of
+# upstream index drift. To move a family next wave: delete its lines from
+# the constraints file, pin the family in requirements.in (with the CVE
+# comment), re-run the target, then regenerate the mirror from the new
+# lock and commit both files. Model + rationale: the retriever
 # requirements.in header; the unconstrained-regeneration path is tracked
 # in #3286 / #3155.
 

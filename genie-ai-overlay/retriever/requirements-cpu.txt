@@ -195,7 +195,9 @@ aiosignal==1.4.0 \
 annotated-doc==0.0.7 \
     --hash=sha256:0a30ef8f5322a4173720ae6712dc9a5e58f5a19868f3f167b4b5778db066c2b5 \
     --hash=sha256:6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6
-    # via fastapi
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   fastapi
 annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
@@ -299,6 +301,7 @@ certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
     --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
     # via
+    #   -c requirements-cpu.constraints.txt
     #   httpcore
     #   httpx
     #   langchain-core
@@ -828,6 +831,7 @@ fastapi==0.168.4 \
     --hash=sha256:20f79c987662b83fffef28c71b4893335f5019638e05ab99d9da7c836bed107a \
     --hash=sha256:93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   pathway
 filelock==4.7.0 \
@@ -1375,7 +1379,9 @@ httpcore==1.0.9 \
 httpcore2==2.18.4 \
     --hash=sha256:e9f94085143ae194800c2bc0278a4be9e313cab3924ee456471f3fd05145cc4e \
     --hash=sha256:f8f285fb4c43aa6225502cedc15e12f0f92f1e1db336299f0e2992df9a925458
-    # via httpx2
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   httpx2
 httplib2==0.32.0 \
     --hash=sha256:48a0ef30a42db65d8f3399045e1d09ab0ba66e3b9efc360d07f80ea55d286025 \
     --hash=sha256:dc6705cacdf3fb0a2aba7629fa33c90fd93e30035db0c157325826be177e4816
@@ -1403,12 +1409,14 @@ httpx2==2.18.4 \
     --hash=sha256:4927c24567c854a0dc8b36fdfad0c112145d201b6471da55e033bb12a1a7f689 \
     --hash=sha256:7004a5b106745b48a99065df79d62b7718a5ae8808e50ed2dfc11b0609972e19
     # via
+    #   -c requirements-cpu.constraints.txt
     #   huggingface-hub
     #   langsmith
 huggingface-hub==2.5.0 \
     --hash=sha256:6ad8a9ea6f7e7b193f16cd94616cd2291fcde073bd20c28a73b567bfcc2ed94d \
     --hash=sha256:f8565260f2031f5a62301d01d8d80bf6f889390f3c3f1b1cfe6d7e10b5a02db8
     # via
+    #   -c requirements-cpu.constraints.txt
     #   kernels
     #   langchain-huggingface
     #   sentence-transformers
@@ -1708,31 +1716,40 @@ kernels==0.19.3 \
     --hash=sha256:fbb43c7fb8a0592b744111844b8396f923ceb2883b498e336efcad0d6b6e4ad1 \
     --hash=sha256:fc062fab4eeba95e726cbc0955d5f1c8e1a34a89a3cef20d020785e578782cba \
     --hash=sha256:fec821847b454272c5c6537e9788127fde402f8fb920c6470403d59b62019d9a
-    # via transformers
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   transformers
 langchain==1.3.9 \
     --hash=sha256:4af49ad1095799e4408b489fb79d4b8b49292453618b202d8a697fca59bb6871 \
     --hash=sha256:9b14ef0db9ef314299ded858b22ca2a40b8f1b05c8c9cb6b82d53a53075fef00
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   langchain-arangodb
 langchain-arangodb==2.0.0 \
     --hash=sha256:7de44d4a2f3c87679bdc98827e2a2ae579c6ac2bea9ddebc509321015020cbd9 \
     --hash=sha256:fde3632634d01ecd62d3dd7423f224bebe8ebf6c995d498ba95f94342f566bd1
-    # via -r requirements.in
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   -r requirements.in
 langchain-classic==1.1.0 \
     --hash=sha256:770902e38ffec85bf74b80616ea536265f439aed1c918e3fe2b8b4c0ca7a29aa \
     --hash=sha256:ee5b4c28b6f843bec0fde671dd1983b9b07573d88995f3415396a887ff1ec76a
     # via
+    #   -c requirements-cpu.constraints.txt
     #   langchain-arangodb
     #   langchain-community
 langchain-community==0.4 \
     --hash=sha256:11ff08c3d923641cecbe17379cfeeb1258eed1b51bbf1784362d69bb5fe38bf2 \
     --hash=sha256:79034e7bd4ba3a67ae9d7dd7fcef63ef4ed44673480fea0405ab45295985d56d
-    # via -r requirements.in
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   -r requirements.in
 langchain-core==1.9.8 \
     --hash=sha256:2dbc5bd7a895a6d701fe2f8e000dc7c11427d92d33c59df7e1475389ea7a0867 \
     --hash=sha256:3185da87973748b3218a18e6c15333112f21c9d862bb0597c5d9ff6bc8e6997f
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   langchain
     #   langchain-arangodb
@@ -1748,45 +1765,59 @@ langchain-core==1.9.8 \
 langchain-huggingface==1.3.0 \
     --hash=sha256:2944be5f2de653944565b6696d4c1bb72b8b8c54f12fc531c0896637d941de23 \
     --hash=sha256:37acedc5e40d75045b3b9ceed4a29d62c1af306d17012b5d86c97966dd8561bb
-    # via -r requirements.in
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   -r requirements.in
 langchain-openai==1.1.14 \
     --hash=sha256:71b4262932fabe506ce79c175dbc956cc48f24d81e20b27662df493147750643 \
     --hash=sha256:cb525d2011f9813fc15a7dcfd4bca5b87badcbcb2c113a7fbe45d1b8a1bbb69c
-    # via -r requirements.in
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   -r requirements.in
 langchain-protocol==0.0.22 \
     --hash=sha256:61267bc9f478c9df35ccdafd9fdf556b2698435232d59def54b3809bb02585bb \
     --hash=sha256:d264998a507b735320c15a7b366051cbf41e21f771bea1b03a911f2c58af02e7
     # via
+    #   -c requirements-cpu.constraints.txt
     #   langchain-core
     #   langgraph-sdk
 langchain-text-splitters==1.1.2 \
     --hash=sha256:782a723db0a4746ac91e251c7c1d57fd23636e4f38ed733074e28d7a86f41627 \
     --hash=sha256:a2de0d799ff31886429fd6e2e0032df275b60ec817c19059a7b46181cc1c2f10
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   langchain-classic
 langgraph==1.2.25 \
     --hash=sha256:0a715309a4b379e5006f0bd0226f8c11cf7d8a18e09c5dbaed82d153d639965c \
     --hash=sha256:7bc29df1258c46fb4d55dcfa0f9fb5aae4753741569ba8843ac74c1d21e1b119
-    # via langchain
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   langchain
 langgraph-checkpoint==4.4.2 \
     --hash=sha256:7d2ed8f29b3432cec5051bb6980ba0c317849abd00e720f1b3ef81ba5e8fd680 \
     --hash=sha256:fa1db23d1c4754875950dc8a9b26b8848ce85737011f29a187a5011e047b63c6
     # via
+    #   -c requirements-cpu.constraints.txt
     #   langgraph
     #   langgraph-prebuilt
 langgraph-prebuilt==1.1.3 \
     --hash=sha256:7b55eb1c2004348b73b9af9e2f81e5f3eda47dcf13d885ccb4195538426c55ce \
     --hash=sha256:7ee72332e925000e3d24d2d491dd0ebb9d3a44dbffe650185943b730a832cf6d
-    # via langgraph
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   langgraph
 langgraph-sdk==0.4.17 \
     --hash=sha256:aab5b3e41c06c98f3d5e226506f7acb8605e88386c1c5289e57c51e5d425d4fa \
     --hash=sha256:e73b9e9bc5724fd721a39cfe7e4cb8f2d9660595e2c6eb59bb878d271e725561
-    # via langgraph
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   langgraph
 langsmith==0.18.4 \
     --hash=sha256:6e93c726b8abeb7155afbbdd48bfe78aec750ebf1eadf824d7ac5e9a14ed33c3 \
     --hash=sha256:d4cb24d7eaccd1f00d99a660c88fe96764761b04299c9e8c93c643e4bb945776
     # via
+    #   -c requirements-cpu.constraints.txt
     #   langchain-classic
     #   langchain-community
     #   langchain-core
@@ -2311,6 +2342,7 @@ meteorjson==3.13.0 \
     --hash=sha256:e39b95e4eed2e224b30f2a508c295421464acfa2e043f56af45e534a6309cbb3 \
     --hash=sha256:f5ed9133ed242a6ccaf1eec93fec75c1041013d5668129734c180495571773fa
     # via
+    #   -c requirements-cpu.constraints.txt
     #   langgraph-sdk
     #   langsmith
 ml-dtypes==0.5.4 \
@@ -2756,6 +2788,7 @@ openai==2.26.0 \
     --hash=sha256:6151bf8f83802f036117f06cc8a57b3a4da60da9926826cc96747888b57f394f \
     --hash=sha256:b41f37c140ae0034a6e92b0c509376d907f3a66109935fba2c1b471a7c05a8fb
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   haystack-ai
     #   langchain-openai
@@ -3041,7 +3074,9 @@ ormsgpack==1.13.1 \
     --hash=sha256:f04de5ba8e2119e2816227bf01fb585bac7709c1fa93d88432939761312d6a25 \
     --hash=sha256:f0be5b1955eca8f9a69f408a7170a5ad0bb05f7bda79a5a5ee6df441a5ec1e5d \
     --hash=sha256:f817950f3c268af028bcd764a7d9c7c9743f358d00f34ea0962a9dbfee3b3889
-    # via langgraph-checkpoint
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   langgraph-checkpoint
 packaging==24.2 \
     --hash=sha256:09abb1bccd265c01f4a3aa3f7a7db064b36514d2cba19a2f694fe6150451a759 \
     --hash=sha256:c228a6dc5e932d346bc5739379109d49e8853dd8223571c7c5b55260edc0b97f
@@ -3253,6 +3288,7 @@ pillow==13.0.0 \
     --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b \
     --hash=sha256:ffea6b2986a797c84b6d1d27d4f43e0b83c73fc16281a930891cd237cf0d08fe
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   bokeh
     #   docarray
@@ -3280,7 +3316,9 @@ prometheus-client==0.26.0 \
 prometheus-fastapi-instrumentator==8.0.0 \
     --hash=sha256:c31ed192db077e75467b28b2fe5055362517f53369b798cb8dac9ff85f3f1c38 \
     --hash=sha256:e3c967c402124dfe81cf5aad35208d9f96db5452c6cb752350d9358ca0a96198
-    # via -r requirements.in
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   -r requirements.in
 prompt-toolkit==3.0.53 \
     --hash=sha256:01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2 \
     --hash=sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6
@@ -4634,6 +4672,7 @@ starlette==1.11.2 \
     --hash=sha256:1b1fea89bb142be4c71d5f5570ad4f113a418c5909c5bb351a69a041a4cd89dc \
     --hash=sha256:90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   fastapi
     #   prometheus-fastapi-instrumentator
@@ -4751,13 +4790,16 @@ tokenizers==0.23.3 \
     --hash=sha256:ec82e80e65a862275b97c3d90b7a523df8d9519ee48aeb4e9625b2cc909274e0 \
     --hash=sha256:efa3d7318406b4d115dce61ad5061953f1f44b128e79c020ce4615d763e23b6e
     # via
+    #   -c requirements-cpu.constraints.txt
     #   langchain-huggingface
     #   sentence-transformers
     #   transformers
 tomlkit==0.15.3 \
     --hash=sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1 \
     --hash=sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81
-    # via kernels
+    # via
+    #   -c requirements-cpu.constraints.txt
+    #   kernels
 torch==2.13.0 \
     --hash=sha256:024c6cc0c1b085f2f91f20a3dc27b0471d021c31ce84b81be3afdc39f791fd9d \
     --hash=sha256:092790c696a760c729fd5722835f50b9d81fd7c8f141571f3f3cf4081a8f664c \
@@ -4823,6 +4865,7 @@ transformers==5.27.1 \
     --hash=sha256:856be8089a0902c0f5e4fdeadd1b45ce214d91b1a4ade4fb7ad99d262e4e0c4f \
     --hash=sha256:fa82934c056b7cbec8f5db14b2a9ed6ea80ca9e61594f35e434ce208ed5f3ca8
     # via
+    #   -c requirements-cpu.constraints.txt
     #   -r requirements.in
     #   sentence-transformers
 trimesh==5.0.0 \
@@ -4851,6 +4894,7 @@ truststore==0.10.5 \
     --hash=sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd \
     --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c
     # via
+    #   -c requirements-cpu.constraints.txt
     #   httpcore2
     #   httpx2
 typer==0.19.2 \

@@ -1,25 +1,26 @@
 # The constrained-resolution pins for the FAT lock (requirements-cpu.txt).
 #
-# `make lock-reranker` compiles requirements.in AGAINST this file: every
-# package listed here is held at the version recorded, so a regeneration
-# lands ONLY the closure the requirements.in pins force. Wave W-A288
-# (#3284/#3285) generated this file from the pre-wave lock by EXCLUDING the
-# families it moved: fastapi, starlette, prometheus-fastapi-instrumentator,
-# the langchain family (langchain, langchain-community, langchain-core,
-# langchain-text-splitters), langsmith, certifi. The reranker's
-# huggingface-hub 0.30.2 / transformers 4.53.3 / openai 1.81.0 stay pinned
-# here ON PURPOSE (see the requirements.in langchain comment). To move a
-# family next wave: delete its lines here, pin it in requirements.in with
-# the CVE comment, re-run the target, commit this file alongside the lock.
+# STEADY-STATE MODEL (wave W-A288): this file MIRRORS the committed lock —
+# every package in requirements-cpu.txt is held at the version recorded
+# here, so `make lock-reranker` reproduces the lock byte-for-byte
+# regardless of upstream index drift (the unconstrained resolve floats
+# 188+ packages, and even a single free package can flap with the index:
+# see the retriever header for the flap that motivates the mirror). TO MOVE A FAMILY: delete its lines
+# HERE and pin the family in requirements.in (with the CVE comment), then
+# re-run the target and commit both files. After ANY regen, regenerate
+# this mirror from the new lock (the Makefile target prints the recipe).
+# The unconstrained-regeneration path stays tracked in #3286 / #3155.
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aiosignal==1.4.0
+annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.14.2
 asgiref==3.12.1
 attrs==26.1.0
 av==18.0.0
 backoff==2.2.1
+certifi==2026.11.20
 charset-normalizer==3.4.9
 click==8.4.2
 colorlog==6.12.0
@@ -32,6 +33,7 @@ dill==0.4.1
 distro==1.9.0
 docarray==0.41.0
 embreex==4.4.0
+fastapi==0.168.4
 filelock==4.7.0
 frozenlist==1.8.0
 fsspec==2026.6.0
@@ -41,9 +43,11 @@ grpcio==1.83.0
 h11==0.16.0
 haystack-ai==2.3.1
 haystack-experimental==0.19.0.post1
+httpcore2==2.18.4
 httpcore==1.0.9
-httpx==0.28.1
 httpx-sse==0.4.3
+httpx2==2.18.4
+httpx==0.28.1
 huggingface-hub==0.30.2
 idna==3.18
 jax==0.7.1
@@ -53,9 +57,20 @@ jiter==0.16.0
 joblib==1.5.3
 jsonpatch==1.33
 jsonpointer==3.1.1
-jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
+jsonschema==4.26.0
 kneed==0.8.6
+langchain-classic==1.1.0
+langchain-community==0.4
+langchain-core==1.4.7
+langchain-protocol==0.0.22
+langchain-text-splitters==1.1.2
+langchain==1.3.9
+langgraph-checkpoint==4.4.2
+langgraph-prebuilt==1.1.3
+langgraph-sdk==0.4.17
+langgraph==1.2.25
+langsmith==0.18.4
 lazy-imports==1.2.0
 lxml==6.1.1
 lz4==4.4.5
@@ -65,6 +80,7 @@ markdown-it-py==4.2.0
 markupsafe==3.0.3
 marshmallow==3.26.2
 mdurl==0.1.2
+meteorjson==3.13.0
 ml-dtypes==0.5.4
 more-itertools==11.1.0
 mpmath==1.3.0
@@ -92,34 +108,36 @@ nvidia-nvtx==13.0.85
 openai==1.81.0
 opentelemetry-api==1.45.2
 opentelemetry-exporter-http-transport==0.66b2
-opentelemetry-exporter-otlp==1.45.2
 opentelemetry-exporter-otlp-common==0.66b2
 opentelemetry-exporter-otlp-proto-common==1.45.2
 opentelemetry-exporter-otlp-proto-grpc==1.45.2
 opentelemetry-exporter-otlp-proto-http==1.45.2
-opentelemetry-instrumentation==0.66b2
+opentelemetry-exporter-otlp==1.45.2
 opentelemetry-instrumentation-aiohttp-client==0.66b2
 opentelemetry-instrumentation-asgi==0.66b2
 opentelemetry-instrumentation-fastapi==0.66b2
 opentelemetry-instrumentation-requests==0.66b2
+opentelemetry-instrumentation==0.66b2
 opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
 opentelemetry-semantic-conventions==0.66b2
 opentelemetry-util-http==0.66b2
 opt-einsum==3.4.0
 orjson==3.11.9
+ormsgpack==1.13.1
 packaging==25.0
 pandas==3.0.5
 pillow==13.0.0
 posthog==7.38.4
 prometheus-client==0.26.0
+prometheus-fastapi-instrumentator==8.0.0
 propcache==0.5.2
 protobuf==7.36.2
 pyarrow==25.0.1
 pycollada==0.9.3
-pydantic==2.13.4
 pydantic-core==2.46.4
 pydantic-settings==2.15.0
+pydantic==2.13.4
 pydub==0.25.1
 pygments==2.20.0
 python-dateutil==2.9.0.post0
@@ -127,8 +145,8 @@ python-dotenv==1.2.2
 pyyaml==6.0.3
 referencing==0.37.0
 regex==2026.7.19
-requests==2.34.2
 requests-toolbelt==1.0.0
+requests==2.34.2
 rich==15.0.0
 rpds-py==2026.6.3
 rtree==1.4.1
@@ -142,6 +160,7 @@ shortuuid==1.0.13
 six==1.17.0
 sniffio==1.3.1
 sqlalchemy==2.0.52
+starlette==1.11.2
 svg-path==7.1
 sympy==1.14.0
 tenacity==9.1.4
@@ -152,6 +171,7 @@ tqdm==4.70.0
 transformers==4.53.3
 trimesh==5.0.0
 triton==3.7.1
+truststore==0.10.5
 types-pillow==10.2.0.20240822
 types-requests==2.33.0.20260712
 typing-extensions==4.16.0

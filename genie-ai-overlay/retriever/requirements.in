@@ -1,9 +1,12 @@
 # GENIE.AI fork of OPEA v1.5 comps/retrievers/src/requirements.in.
 # Source: https://raw.githubusercontent.com/opea-project/GenAIComps/v1.5/comps/retrievers/src/requirements.in
 #
-# The recipe resolves against Python 3.11.5, not 3.11: `soupsieve >= 3.0.2`
-# needed it (the 2026-12-29 wave); the runtime image is python:3.11-slim, so
-# the floor is honest. Same rule as the dataprep lock's recipe
+# The recipe resolves against Python 3.11.5, not 3.11: the floor the
+# 2026-12-29 wave set when `soupsieve >= 3.0.2` needed it. Soupsieve left
+# the lock with the #3286 docling drop, but the floor stays — it pins the
+# recipe against a silent 3.10.x drift and keeps the four lock recipes'
+# version story uniform (the runtime image is python:3.11-slim, so the
+# floor is honest). Same rule as the dataprep lock's recipe
 # (make lock-dataprep-slim).
 #
 # MAINTENANCE MODEL (wave W-A288, #3284/#3285/#3286/#3287): the committed
@@ -26,9 +29,10 @@
 #     pillow>=10,<12, and every Pillow fix release is above that cap —
 #     61 advisories stayed open for a dead chain. Their satellite chains
 #     (bs4, cairosvg, easyocr, decord, soupsieve/beautifulsoup4,
-#     pypdfium2, rtree, filetype, scikit-image, opencv-python-headless,
+#     pypdfium2, filetype, scikit-image, opencv-python-headless,
 #     mpire, accelerate, ...) left with them — the constrained resolve
-#     proves each one unowned after the drop.
+#     proves each one unowned after the drop. (`rtree` STAYS: trimesh —
+#     docarray[full]'s extra — owns it.)
 #   - langchain-{milvus, elasticsearch, mariadb, opengauss, pinecone} +
 #     pymilvus (#3285 companion decision): no runtime import (the slim lock
 #     has dropped this breadth since #2000), the census carries no advisory

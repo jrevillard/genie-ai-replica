@@ -22,8 +22,9 @@
 aiohttp==3.14.5
 docarray[full]==0.41.0
 # fastapi/starlette: the #3284 move (the dataprep's #3169 ported). Six
-# starlette advisories are fixed on the 1.x line only (the O(n^2) Range-merge
-# DoS GHSA-7f5h-v6xp-fcq8 at 0.49.1, the Host-header poisoning
+# starlette advisories have no fix on the shipped 0.47.x/0.48.0 line (the O(n^2) Range-merge
+# DoS GHSA-7f5h-v6xp-fcq8 was fixed at 0.49.1 — a release the locks' own
+# fastapi pins forbade —, the Host-header poisoning
 # GHSA-86qp-5c8j-p5mr at 1.0.1, the UNC-path SSRF GHSA-wqp7-x3pw-xc5r and the
 # method-dispatch GHSA-x746-7m8f-x49c at 1.1.0, the authority concatenation
 # GHSA-jp82-jpqv-5vv3 at 1.3.0 and the form-limit bypass GHSA-82w8-qh3p-5jfq

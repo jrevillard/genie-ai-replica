@@ -18,10 +18,12 @@
 // 2.9.6 graph_name wiring -> 2.9.7 versions + mintVersion -> 4.8 clone (D-V5).
 // Every assertion below is HARD: any failure exits non-zero.
 //
-// WP-A (5265c8d): hard conformance errors (MISSING_TYPE / BAD_ACTOR_PREFIX) are
-// REJECTED at ingest — never chunked, never enqueued, persisted with
-// index_status='rejected' + the issues. The mint gate refuses while any concept
-// is non-indexed.
+// WP-A (5265c8d): hard conformance errors are REJECTED at ingest — never
+// chunked, never enqueued, persisted with index_status='rejected' + the
+// issues. Since W2.2 (#3288, ADR okf-046 D5) the actor vocabulary residual
+// only WARNS (MALFORMED_ACTOR, severity warning); the hard family on the
+// fixture is MISSING_TYPE alone. The mint gate refuses while any concept is
+// non-indexed.
 // WP-B (b0b28dc): the named gharial graph (OKF_<slug>_v<N> — the product's
 // single naming authority, graph-lifecycle-service) is registered;
 // is_index: true on the meta + ENTITY row for the index.md root.
@@ -125,7 +127,7 @@ const BUNDLE_DIR = process.env.OKF_SMOKE_BUNDLE_DIR || '/app/kenya-bundle';
 const BUNDLE_ZIP = process.env.OKF_SMOKE_BUNDLE_ZIP || '/app/kenya-bundle.zip';
 const REPO_ID = process.env.OKF_SMOKE_REPO_ID || 'smoke-kenya-repo-0001';
 const EXPECTED_CONCEPTS = 6; // 5 conforming + bad_concept.md
-const EXPECTED_ISSUES = 2; // MISSING_TYPE + BAD_ACTOR_PREFIX on bad_concept.md
+const EXPECTED_ISSUES = 2; // MISSING_TYPE (hard) + MALFORMED_ACTOR (W2.2 warning) on bad_concept.md
 const GOOD_FILES = [
   'index.md',
   'ecitizen_digital_payments.md',
@@ -397,9 +399,15 @@ async function main() {
     fail('bad_concept.md missing from bundle');
   } else {
     const codes = bad.issues.map((i) => i.code).sort();
-    const expected = ['BAD_ACTOR_PREFIX', 'MISSING_TYPE'];
+    // W2.2 (#3288): the fixture's scheme-less actor now warns MALFORMED_ACTOR
+    // (severity warning) — the retired BAD_ACTOR_PREFIX code must NOT appear.
+    const expected = ['MALFORMED_ACTOR', 'MISSING_TYPE'];
     if (JSON.stringify(codes) !== JSON.stringify(expected)) {
       fail(`bad_concept.md: expected issues ${expected.join('+')}, got [${codes.join(',')}]`);
+    }
+    const actorIssue = bad.issues.find((i) => i.code === 'MALFORMED_ACTOR');
+    if (actorIssue && actorIssue.severity !== 'warning') {
+      fail(`bad_concept.md: MALFORMED_ACTOR must be the W2.2 vocabulary WARNING, got severity ${actorIssue.severity}`);
     }
   }
 

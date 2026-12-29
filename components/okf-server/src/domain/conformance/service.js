@@ -6,8 +6,9 @@
  * PURE (no DB); persistConformanceIssues delegates to the canonical
  * okf_concepts_meta UPSERT writer (the concept-meta thunk, Story 2.9.2 G9);
  * the two metric aggregations ride the 2-op store port. Hard errors
- * (MISSING_TYPE, BAD_ACTOR_PREFIX) BLOCK ingestion; the rest are advisory
- * WARNINGS (recorded + gated at publish).
+ * (MISSING_TYPE, and MALFORMED_ACTOR's integrity case — see the W2.2 block
+ * below) BLOCK ingestion; the rest are advisory WARNINGS (recorded + gated
+ * at publish).
  *
  * Injected: the shared status vocabulary (the legacy services/okf-vocabulary
  * require is C1-banned in the domain), the UTC-today clock (luxon stays in
@@ -20,14 +21,21 @@ const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/conformance-store');
 const { parseTimestamp } = require('../timestamps');
 
-const VALID_ACTOR_PREFIXES = ['agent/', 'agent:', 'human:', 'process:'];
-
 // Story 4.8-amend (2026-08-19): structural HARD errors block ingestion (a concept
 // carrying one is rejected at ingest — never chunked). The rest are advisory
-// WARNINGS (recorded + gated at publish). `type` is required (MISSING_TYPE) and a
-// provenance actor must carry a recognized prefix (BAD_ACTOR_PREFIX) — both are
-// integrity violations, not style nits.
-const HARD_ERROR_CODES = new Set(['MISSING_TYPE', 'BAD_ACTOR_PREFIX']);
+// WARNINGS (recorded + gated at publish). `type` is required (MISSING_TYPE).
+// W2.2 (ADR okf-046 D5, #3288, SPEC v0.3 §7): the BAD_ACTOR_PREFIX prefix
+// gate is RETIRED — it rejected the spec's own `reference_agent/<model>`
+// form. The actor rule now accepts any `scheme:id` (":" present) or
+// `id/version` ("/" present) actor; `team:` rides scheme:id (non-human).
+// MALFORMED_ACTOR is the renamed code and carries a PER-INSTANCE severity:
+// severity 'error' (the HARD set below) for the integrity violations — a
+// non-string or empty actor; severity 'warning' for the vocabulary residual
+// (a non-empty string that is neither scheme nor id/version form). The
+// publish mint gate keys on severity, not the code, so the residual never
+// blocks mint; legacy persisted rows keep their stored BAD_ACTOR_PREFIX
+// verdicts (the validation mapper's legacy backstop keeps them blockers).
+const HARD_ERROR_CODES = new Set(['MISSING_TYPE', 'MALFORMED_ACTOR']);
 
 // The user-facing advice tail shared by every *_NO_OFFSET warning (one
 // wording, two call sites).
@@ -42,11 +50,12 @@ function createConformanceService(deps) {
     const p = parsed || {}; // guard against null/undefined input
     const fm = p.frontmatter || {};
     const issues = [];
-    // severity is derived from the code via HARD_ERROR_CODES (single source of truth).
-    const push = (code, message, fieldPath) => {
+    // severity is derived from the code via HARD_ERROR_CODES (single source of
+    // truth) — with one per-instance exception (MALFORMED_ACTOR, below).
+    const push = (code, message, fieldPath, severityOverride) => {
       issues.push({
         code,
-        severity: HARD_ERROR_CODES.has(code) ? 'error' : 'warning',
+        severity: severityOverride || (HARD_ERROR_CODES.has(code) ? 'error' : 'warning'),
         message,
         field_path: fieldPath
       });
@@ -66,20 +75,39 @@ function createConformanceService(deps) {
       );
     }
 
-    // V1: BAD_ACTOR_PREFIX (hard; check generated.by + each verified[].by)
+    // V1: MALFORMED_ACTOR (ADR okf-046 D5, #3288, SPEC v0.3 §7) — the actor
+    // rule over generated.by + each verified[].by. Integrity (non-string or
+    // empty) is HARD; a non-empty string that carries neither an actor
+    // scheme (":") nor the id/version form ("/") is the vocabulary residual
+    // and only WARNS. Any other form is accepted verbatim — the spec's own
+    // `reference_agent/<model>` example included. The legacy prefix
+    // whitelist (agent/, agent:, human:, process:) passes through the same
+    // two forms.
     const checkActor = (by, fieldPath) => {
-      if (by && typeof by === 'string' && !VALID_ACTOR_PREFIXES.some((p) => by.startsWith(p))) {
+      if (by === undefined || by === null) return; // absent = nothing to check
+      if (typeof by !== 'string' || !by.trim()) {
         push(
-          'BAD_ACTOR_PREFIX',
-          `Actor "${by}" does not start with a recognized prefix (${VALID_ACTOR_PREFIXES.join(', ')})`,
+          'MALFORMED_ACTOR',
+          `Actor must be a non-empty string (got ${typeof by === 'string' ? 'an empty string' : typeof by})`,
           fieldPath
+        ); // no override → HARD via HARD_ERROR_CODES
+        return;
+      }
+      if (!by.includes(':') && !by.includes('/')) {
+        push(
+          'MALFORMED_ACTOR',
+          `Actor "${by}" carries no scheme (":", e.g. "human:alice", "team:data") and no id/version ("/", e.g. "reference_agent/gemini-2.5-pro") — advisory only, but name the actor scheme per OKF v0.3 §7`,
+          fieldPath,
+          'warning'
         );
       }
     };
-    if (p.generated && p.generated.by) checkActor(p.generated.by, 'frontmatter.generated.by');
+    // the callee's absent-guard is the ONE absence policy — the call sites
+    // only guard the property access (the EMPTY actor must reach checkActor).
+    if (p.generated) checkActor(p.generated.by, 'frontmatter.generated.by');
     if (Array.isArray(p.verified)) {
       p.verified.forEach((v, i) => {
-        if (v && v.by) checkActor(v.by, `frontmatter.verified[${i}].by`);
+        if (v) checkActor(v.by, `frontmatter.verified[${i}].by`);
       });
     }
 

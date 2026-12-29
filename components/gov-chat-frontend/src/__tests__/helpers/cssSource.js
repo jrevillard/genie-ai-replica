@@ -1074,43 +1074,53 @@ function commentSpans(text) {
  *  a tag state there and the `{{` is name/attribute text, where the
  *  interpolation dispatch never fires (it lives in the text states only —
  *  a `{{` in an attribute opens no pairing, whether the pairing it would
- *  form is closed or unclosed). The region is read with the same
- *  classifiers the scan consumes: an open tag ends where `tagEnd` says, a
- *  close tag at its first `>` (#3268), a bogus comment / declaration /
- *  processing instruction at its `>`, a CDATA section at its `]]>`, a
- *  comment at the one comment reader's close. Only a `<` the pairing did
- *  not blank can open a region — a CUT is invisible to the loop the same
- *  way. */
+ *  form is closed or unclosed). The regions are read FORWARD, the way the
+ *  loop consumes them: an open tag ends where `tagEnd` says, a close tag at
+ *  its first `>` (#3268), a bogus comment / declaration / processing
+ *  instruction at its `>`, a CDATA section at its `]]>`, a comment at the
+ *  one comment reader's close. A `<` INTERIOR to a region (a tag shape
+ *  inside a quoted value, inside a comment or a CDATA section) is never
+ *  classified — the walk jumps past the region it sits in, so an
+ *  unterminated tag shape inside a section cannot extend the section past
+ *  it, and an interior close cannot end the enclosing tag's region early
+ *  (a backward nearest-`<` walk answered both wrongly). Only a `<` the
+ *  pairing did not blank can open a region — a CUT is invisible to the
+ *  loop the same way. */
 function inTagMarkup(text, chars, at, commentEnds) {
-  let q = at - 1;
-  while (q >= 0 && !(text[q] === '<' && chars[q] !== CUT)) q -= 1;
-  if (q < 0) return false;
-  const c = text[q + 1] || '';
-  let end;
-  if (text.startsWith('<!--', q)) {
-    end = commentEnds.get(q);
-    if (end === undefined) {
-      const close = text.indexOf('-->', q + 2);
-      end = close === -1 ? text.length : close + 3;
-    }
-  } else if (c === '!' || c === '?') {
-    if (text.startsWith('<![CDATA[', q)) {
-      const term = text.indexOf(']]>', q + 9);
-      end = term === -1 ? text.length : term + 3;
-    } else {
-      const gt = text.indexOf('>', q + 2);
+  let i = 0;
+  for (;;) {
+    let lt = i;
+    while (lt < at && !(text[lt] === '<' && chars[lt] !== CUT)) lt += 1;
+    if (lt >= at) return false; // no region opens at or before `at`
+    const c = text[lt + 1] || '';
+    let end;
+    if (text.startsWith('<!--', lt)) {
+      end = commentEnds.get(lt);
+      if (end === undefined) {
+        const close = text.indexOf('-->', lt + 2);
+        end = close === -1 ? text.length : close + 3;
+      }
+    } else if (c === '!' || c === '?') {
+      if (text.startsWith('<![CDATA[', lt)) {
+        const term = text.indexOf(']]>', lt + 9);
+        end = term === -1 ? text.length : term + 3;
+      } else {
+        const gt = text.indexOf('>', lt + 2);
+        end = gt === -1 ? text.length : gt + 1;
+      }
+    } else if (c === '/') {
+      const gt = text.indexOf('>', lt);
       end = gt === -1 ? text.length : gt + 1;
+    } else if (/[A-Za-z]/.test(c)) {
+      end = tagEnd(text, lt).end;
+    } else {
+      // a `<` that opens no tag is text: no region starts here
+      i = lt + 1;
+      continue;
     }
-  } else if (c === '/') {
-    const gt = text.indexOf('>', q);
-    end = gt === -1 ? text.length : gt + 1;
-  } else if (/[A-Za-z]/.test(c)) {
-    end = tagEnd(text, q).end;
-  } else {
-    // a `<` that opens no tag is text — text state at `at`
-    return false;
+    if (at < end) return true;
+    i = end;
   }
-  return at < end;
 }
 
 /** CUT-blank every `<` inside a `{{`…`}}` pairing that opens at or after

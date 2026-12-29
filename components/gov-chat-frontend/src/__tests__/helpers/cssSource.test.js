@@ -1146,6 +1146,30 @@ describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
     // the tag reader already agreed (the #3269 pin's shape, unchanged)
     expect(elementsOf('<div a/b="x>y">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a/b="x>y">']);
   });
+
+  test('the pairing guard reads regions in order, not the nearest < alone', () => {
+    // The guard's first cut walked BACKWARD to the nearest `<` and
+    // classified it — fiction for an INTERIOR `<`: a tag shape inside a
+    // comment / PI / CDATA section ran the region to EOF and swallowed a
+    // text-state `{{` AFTER the section (oracle: the interpolation renders,
+    // no <b>), and a `<` inside a quoted value whose own shape had already
+    // closed made the guard accept a pairing the enclosing tag never opens
+    // (oracle: the <b class="y"> renders). The walk reads the regions
+    // FORWARD, the way the loop consumes them: interior `<`s are never
+    // classified — the walk jumps past the region they sit in.
+    // a `<` interior to a comment does not extend the comment's region
+    expect(elementsOf('<!-- <div title=" --> {{ y <b>x</b> }}', 'b')).toEqual([]);
+    expect(elementsOf('<!-- <div title=" --> {{ y <b>x</b>', 'b')).toEqual([]);
+    // the same for the processing-instruction and CDATA sections
+    expect(elementsOf('<?xml <div title="?> {{ y <b>x</b> }}', 'b')).toEqual([]);
+    expect(elementsOf('<![CDATA[<div title="]]> {{ y <b>x</b> }}', 'b')).toEqual([]);
+    // a `<` interior to a quoted value does not end the enclosing tag's
+    // region — the `{{` stays tag-state text, in both pairing shapes
+    expect(elementsOf('<div title="<b>{{ x "> <b class="y">t</b>', 'b').map((e) => e.tag)).toEqual(['<b class="y">']);
+    expect(elementsOf('<div title="<b>{{ x "> <b class="y">t</b> }}', 'b').map((e) => e.tag)).toEqual([
+      '<b class="y">'
+    ]);
+  });
 });
 
 describe('elementsWithClass', () => {

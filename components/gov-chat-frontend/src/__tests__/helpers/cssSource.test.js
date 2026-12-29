@@ -716,9 +716,18 @@ describe('scanElements — the element span follows Vue’s parser (#3259, #3262
     expect(scanElements('<div>x < y', () => true)[0].text).toBe('x < y');
   });
 
+  test('a close tag ends at its first `>`, quotes and all (#3268)', () => {
+    // Vue's after-closing-tag-name state ignores everything after the name,
+    // quotes included: `</div title="a>b">` ends the div at the `>` INSIDE
+    // the value, and the `c</div>` after it is text plus a dropped end tag
+    const template = '<div>a</div title="a>b">c</div>';
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div>a</div title="a>']);
+  });
+
   test('a close tag may carry whitespace after the `</` (#3262)', () => {
-    // HTML5 allows it and Vue's tokenizer accepts it: `</ div>` closes the
-    // div, so the sibling after it is the div's SIBLING and not its content
+    // VUE's tokenizer skips the whitespace (HTML5 would treat `</ div>` as
+    // a bogus comment): `</ div>` closes the div, so the sibling after it is
+    // the div's SIBLING and not its content
     const template = '<div>x</ div><p>y</p>';
     expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div>x</ div>']);
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p>y</p>']);

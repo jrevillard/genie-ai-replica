@@ -118,7 +118,14 @@ function variantSpellings(attrs) {
  *  comments are no content either: the compiler drops them.
  *
  *  Interpolated text (`{{ x }}`) is text; a suffix-only element carries a
- *  (live, uncommented) <template> child and is not empty. */
+ *  (live, uncommented) <template> child and is not empty.
+ *
+ *  CONSERVATIVE MISS: a slot that holds ONLY an interpolation which renders
+ *  empty (`<DsPill>{{ t('optional.key') }}</DsPill>`) is not flagged — the
+ *  source text carries the braces, which are non-whitespace, and reading
+ *  what an interpolation evaluates to needs a JavaScript parser (the same
+ *  limit `returnedLiterals` documents for variant expressions). The old
+ *  body scan had the same miss; it is documented here rather than fixed. */
 function isEmptyElement(element) {
   return !element.children && !/\S/.test(element.text);
 }

@@ -781,7 +781,10 @@ const VOID_ELEMENTS = new Set([
 
 /** The tag name of a CLOSE tag: `link` for `</link>`. It reads the SHARED
  *  tag-name grammar, so the void skip below cannot drift from the scanner's
- *  own parse (#3256), and it allows the whitespace HTML5 allows between `</`
+ *  own parse (#3256), and it allows the whitespace VUE's tokenizer allows
+ *  between `</` and the name (HTML5 would treat `</ div>` as a bogus
+ *  comment; Vue's `stateBeforeClosingTagName` skips the whitespace and
+ *  reads the name)
  *  and the name — `</ div>` closes the div, the way Vue's tokenizer reads
  *  it. */
 const CLOSE_TAG_NAME = new RegExp(`^</\\s*(${TAG_NAME_SRC})`);
@@ -942,11 +945,21 @@ function tagEnd(src, at) {
  *  - the close of a void element closes nothing (`</link>`), and a void
  *    element nests nothing (`<link>` is a leaf) (#3257);
  *  - a close tag may carry attributes: HTML5 ignores end-tag attributes and
- *    so does Vue (`</div foo>` closes the div) (#3268);
+ *    so does Vue (`</div foo>` closes the div) (#3268), and the tag ends at
+ *    its FIRST `>` — Vue's after-closing-tag-name state ignores everything
+ *    else, quotes included;
  *  - an element whose own close never comes is closed at the close tag of
  *    the element that encloses it — an implied close, at that close tag's
  *    start (#3259) — or, with no enclosing close either, at the end of the
  *    template (#3242).
+ *
+ *  KNOWN DIVERGENCES from Vue's parser, none of which a template Prettier
+ *  emits reaches: an UNQUOTED attribute value ending in `/` (`<div a=1/>`)
+ *  is read as self-closing where Vue keeps the element open and consumes
+ *  the `/` as value text; the RCDATA body of a `<textarea>`/`<title>` is
+ *  parsed for elements where Vue reads it as one text node. Both are
+ *  behaviour this reader carried over from its depth-counter predecessor,
+ *  filed rather than approximated silently.
  *
  *  Each element carries its own text and its child elements, so a consumer
  *  can ask what Vue would render inside it without a second parse.
@@ -978,11 +991,19 @@ function parseElements(template) {
     const between = raw.slice(textEnd, lt);
     if (stack.length && HAS_TEXT.test(between)) stack[0].text += between;
     const j = tagEnd(src, lt);
-    const tagText = src.slice(lt, j);
+    let tagText = src.slice(lt, j);
     textEnd = j;
     const name = tagNameOf(tagText);
     if (name === null) {
-      // a close tag: its name is read with the shared grammar
+      // a close tag: its name is read with the shared grammar, and the tag
+      // ends at its FIRST `>` — Vue's after-closing-tag-name state ignores
+      // everything else, so an attribute value holding a `>` ends the tag
+      // there, the way Vue reads it (#3268). tagEnd's attribute-value
+      // machine serves OPEN tags only.
+      const gt = src.indexOf('>', lt);
+      const closeEnd = gt === -1 ? src.length : gt + 1;
+      tagText = src.slice(lt, closeEnd);
+      textEnd = closeEnd;
       const close = CLOSE_TAG_NAME.exec(tagText);
       const closeName = close ? close[1] : '';
       if (closeName && !VOID_ELEMENTS.has(closeName)) {
@@ -995,13 +1016,13 @@ function parseElements(template) {
             stack[s].end = lt;
           }
           const el = stack[k];
-          el.end = j;
+          el.end = closeEnd;
           stack.splice(0, k + 1);
         }
         // a close tag that matches nothing is dropped: Vue's "Invalid end tag"
       }
       // the close of a void element closes nothing
-      i = j;
+      i = closeEnd;
       continue;
     }
     // an open tag

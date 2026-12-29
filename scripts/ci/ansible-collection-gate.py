@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The docs:validate collection gate — seven invariants of the collection
+"""The docs:validate collection gate — eight invariants of the collection
 install, asserted rather than assumed (#3263; moved out of the job's
 heredoc into scripts/ci/ by #3283, per the repo's gate convention).
 

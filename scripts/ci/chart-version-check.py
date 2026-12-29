@@ -1328,6 +1328,19 @@ def main():
             f"({', '.join(WATCHED)})",
             file=sys.stderr,
         )
+    patterns = release_line_patterns()
+    if patterns != DEFAULT_RELEASE_LINE_PATTERNS:
+        # A non-default knob is deploy-repo configuration IN EFFECT —
+        # and a typo'd pattern silently narrows the judged set (the
+        # missed-collision-check direction the knob's comments call the
+        # dangerous one). Say what runs, once, where the operator
+        # reads: the effective list on stderr. The default runs stay
+        # quiet.
+        print(
+            f"release lines: {', '.join(patterns)} "
+            "(CHART_RELEASE_LINE_PATTERNS)",
+            file=sys.stderr,
+        )
     change = chart_commits()
     if change is OUT_OF_REACH:
         print(

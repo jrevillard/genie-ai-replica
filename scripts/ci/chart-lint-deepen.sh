@@ -338,8 +338,19 @@ gate_needs_line=0
 # job's variable — test_the_release_line_lists_cannot_drift fails when
 # the three drift. An EMPTY knob means the fallback, not an empty list:
 # stripping the default lines would judge every push as a feature
-# branch's.
-CHART_RELEASE_LINE_PATTERNS="${CHART_RELEASE_LINE_PATTERNS:-*/prd release/*}"
+# branch's. WHITESPACE-ONLY reads as empty too — the same reading the
+# gate's release_line_patterns() applies, so a botched YAML block
+# scalar cannot leave the two sides of the one-knob contract reading
+# differently (the gate would keep the default lines while the fetch
+# plan judged every push a feature branch's).
+case "${CHART_RELEASE_LINE_PATTERNS:-}" in
+  *[![:space:]]*)
+    # At least one non-whitespace character: the knob is in effect.
+    ;;
+  *)
+    CHART_RELEASE_LINE_PATTERNS="*/prd release/*"
+    ;;
+esac
 # An ARRAY, not a word-split string: a word-split list is also
 # pathname-expanded against the CURRENT directory, so a checkout holding
 # a directory that matches '*/prd' or 'release/*' would silently replace

@@ -1410,10 +1410,7 @@ def test_the_release_line_lists_cannot_drift():
     m = re.search(r"DEFAULT_RELEASE_LINE_PATTERNS = \(([^)]*)\)", gate)
     assert m, "the gate's default release-line patterns literal is missing"
     gate_patterns = sorted(re.findall(r'"([^"]+)"', m.group(1)))
-    m = re.search(
-        r'CHART_RELEASE_LINE_PATTERNS="\$\{CHART_RELEASE_LINE_PATTERNS:-(.+)\}"',
-        shell,
-    )
+    m = re.search(r'CHART_RELEASE_LINE_PATTERNS="([^$"][^"]*)"', shell)
     assert m, "the deepen script's fallback release-line literal is missing"
     shell_patterns = sorted(m.group(1).split())
     variables = ci["chart:lint"]["variables"]
@@ -1423,6 +1420,16 @@ def test_the_release_line_lists_cannot_drift():
     )
     ci_patterns = sorted(variables["CHART_RELEASE_LINE_PATTERNS"].split())
     assert ci_patterns == gate_patterns == shell_patterns
+    # The target-branch ref is a cross-file literal pair of the same
+    # shape: TARGET_LINE_REF in the gate, CHART_TARGET_REF in the
+    # deepen script. A rename on one side would send every MR pipeline
+    # to the budget stop instead of the line — pin the pair here too.
+    m = re.search(r'^TARGET_LINE_REF = "([^"]+)"', gate, re.MULTILINE)
+    assert m, "the gate's TARGET_LINE_REF literal is missing"
+    gate_ref = m.group(1)
+    m = re.search(r'^CHART_TARGET_REF="([^"]+)"', shell, re.MULTILINE)
+    assert m, "the deepen script's CHART_TARGET_REF literal is missing"
+    assert gate_ref == m.group(1)
 
 
 def test_the_collision_check_diffs_one_pair_not_every_pair(tmp_path, monkeypatch):
@@ -2474,6 +2481,72 @@ def test_the_deepen_loop_skips_the_wildcard_on_a_knob_declared_release_line(
         "the deepen loop fetched every branch on a push to a line the "
         "knob declares — the gate reads no other branch's tips there"
     )
+
+
+def test_the_deepen_loop_reads_a_whitespace_only_knob_as_the_default(tmp_path):
+    """A whitespace-only knob value (a botched YAML block scalar) must
+    read the same on BOTH sides of the one-knob contract: the gate's
+    release_line_patterns() treats it as unset and keeps the DEFAULT
+    lines, so a push to a default line (the PRD line here) stays a
+    release-line push for the fetch plan too, and the wildcard stays
+    skipped. A shell that read the whitespace-only value as an EMPTY
+    pattern list would judge the same push a feature branch's and run
+    the job's biggest download — never a verdict difference, but a
+    broken reading of a list the two sides must read alike."""
+    before, checkout = _shallow_release_line_push(
+        tmp_path, "whitespace-knob-fetch", "0.2.2"
+    )
+    source = tmp_path / "whitespace-knob-fetch-source"
+    _git(source, "checkout", "-q", "-b", "other", "main")
+    _write(source, "README.md", "another line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the other line")
+    _git(source, "checkout", "-q", "main")
+    tip = _git(checkout, "rev-parse", "HEAD")
+    proc = _run_deepen_script(checkout, {
+        "CI_COMMIT_BRANCH": PRD_LINE,
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_SHA": tip,
+        "CI_COMMIT_BEFORE_SHA": before,
+        "CHART_HISTORY_DEPTH": "200",
+        "CHART_HISTORY_MAX_DEPTH": "60",
+        "CHART_RELEASE_LINE_PATTERNS": "   ",
+    })
+    assert proc.returncode == 1
+    carried = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet",
+         "refs/remotes/origin/other"],
+        cwd=checkout, capture_output=True, text=True, check=False,
+    )
+    assert carried.returncode != 0, (
+        "a whitespace-only knob must read as the default lines on the "
+        "fetch plan too — the wildcard stays skipped on a default line's "
+        "push, exactly as the gate's own reading implies"
+    )
+
+
+def test_a_non_default_knob_announces_itself(tmp_path):
+    """A knob that NAMES lines beyond the defaults is deploy-repo
+    configuration in effect — a typo'd pattern silently narrows the
+    judged set (the missed-collision-check direction), so a run under a
+    non-default knob says so, once, where the operator reads: the
+    effective list on stderr. The default runs print nothing."""
+    repo = tmp_path / "knob-announces"
+    repo.mkdir()
+    before = _release_line_push_repo(repo, "publish/canary")
+    env = _push_env(before, "publish/canary")
+    env["CHART_RELEASE_LINE_PATTERNS"] = "publish/*"
+    code, output, err = _run_env(repo, env)
+    assert code == 1
+    assert "CHART_RELEASE_LINE_PATTERNS" in err
+    assert "publish/*" in err
+    # The default runs stay quiet.
+    repo2 = tmp_path / "knob-silent"
+    repo2.mkdir()
+    before2 = _release_line_push_repo(repo2, PRD_LINE)
+    code, output, err = _run_env(repo2, _push_env(before2, PRD_LINE))
+    assert code == 1
+    assert "CHART_RELEASE_LINE_PATTERNS" not in err
 
 
 def test_the_deepen_loop_widens_a_cut_release_line_until_the_gate_answers(tmp_path):

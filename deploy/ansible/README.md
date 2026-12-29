@@ -960,9 +960,10 @@ they name no nvidia package). It does **not** upgrade the driver: a
 branch change
 stays a deliberate maintenance action (DKMS rebuild + reboot), and on
 branches ≤ 580 it needs the new branch's packages installed explicitly
-after the play (`nvidia-driver-<new>-open`; from 590 the packages are
-unsuffixed). The play asserts the node runs Ubuntu 22.04 — the CUDA pool
-and pinning packages are release-pinned.
+after the play (`nvidia-driver-<new>-open` while the new branch is below
+590; the meta itself is unsuffixed from 590 — `nvidia-driver-open`). The
+play asserts the node runs Ubuntu 22.04 — the CUDA pool and pinning
+packages are release-pinned.
 
 ## Post-Deploy Verification
 

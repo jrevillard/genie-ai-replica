@@ -210,9 +210,12 @@
   tags: [install]
   become: true
   vars:
-    # The driver meta: branch-suffixed while the branch is <= 580, unsuffixed
-    # from 590 (NVIDIA dropped the branch from the names — same rule as the
-    # runbook caveat).
+    # The driver meta: branch-suffixed below 590 (580, and any 58x class if
+    # NVIDIA ever ships one), unsuffixed from 590 — NVIDIA dropped the
+    # branch from the package names at 590 (pool index: nvidia-driver-open
+    # exists, nvidia-driver-590* does not). Flavor assumption: the -open
+    # DKMS flavor this repo provisions — a node running the proprietary
+    # meta is out of this play's contract.
     nvidia_driver_meta: "{{ 'nvidia-driver-' ~ nvidia_driver_branch ~ '-open' if nvidia_driver_branch is version('590', '<') else 'nvidia-driver-open' }}"
   tasks:
     - name: Assert the node runs Ubuntu 22.04 (the CUDA pool is release-pinned)
@@ -270,7 +273,8 @@
       ansible.builtin.command:
         cmd: "apt-mark manual {{ nvidia_driver_meta }}"
       register: driver_manual
-      changed_when: "'set to manually installed' in driver_manual.stdout"
+      changed_when: >-
+        ('set to manually installed' in driver_manual.stdout) and ('already' not in driver_manual.stdout)
 
     # Prove the lock took effect — on a BRANCH-AGNOSTIC package. A branch-
     # suffixed name (nvidia-driver-<branch>-open) only ever carries <branch>

@@ -10,6 +10,11 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-18
 ---
 
+> **Retired surface.** This page documents the legacy chatqna request
+> contract, deleted with the legacy-query family (#3143, chart 0.2.310).
+> The agentic platform serves queries through the agent service's own
+> API; keep this page as the record of the v1.5 request shape.
+
 Most RAG knobs in GENIE.AI are deployment-wide (set in `.env`). A subset
 can be overridden on a **single** chat request via the OpenAI-compatible
 `retriever_parameters` and `reranker_parameters` fields on the request
@@ -25,10 +30,12 @@ and operators experimenting with retrieval and reranking knobs.
 - Familiarity with [Retrieval]({{< relref "retrieval" >}}) and
   [Reranking]({{< relref "reranking" >}}) — these override the same
   knobs.
-- The canonical Pydantic models are
+- The canonical Pydantic models were
   `GenieaiRetrieverParms(RetrieverParms)` and
-  `GenieaiRerankerParms(RerankerParms)` in
-  `genie-ai-overlay/chatqna/genieai_chatqna.py:595-602`.
+  `GenieaiRerankerParms(RerankerParms)` in the retired
+  `genieai_chatqna.py:595-602` (the legacy-query family's module,
+  deleted in #3143 — the git history keeps it; the surviving lanes carry
+  their own parameter contracts).
 - The request must include `Authorization: Bearer <keycloak_jwt>` and a
   `traceparent` header (ChatQnA propagates the trace).
 

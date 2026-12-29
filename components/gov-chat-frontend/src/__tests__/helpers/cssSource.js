@@ -159,10 +159,12 @@ function styleBlock(source) {
  *  not CSS structure (#3278 — the same class the spacing reader stops
  *  counting, #3279). Run it AFTER `stripComments`: the comment reader
  *  preserves strings (a `/*` inside a string is string content, not a
- *  comment), and a quote inside a comment would otherwise open one here. An
- *  unquoted url() token is copied verbatim — its quotes and parens are part
- *  of the URL, not CSS structure. An unbalanced quote drops the rest of the
- *  text, the way `stripComments` drops it. */
+ *  comment), and a quote inside a comment would otherwise open one here. A
+ *  QUOTED url token is a string in url position — its content is URL text
+ *  the browser never substitutes, so it drops with every other string; the
+ *  UNQUOTED url form is copied verbatim (its quotes are part of the URL, not
+ *  CSS structure). An unbalanced quote drops the rest of the text, the way
+ *  `stripComments` drops an unclosed comment. */
 function withoutStrings(css) {
   let out = '';
   let quote = null;
@@ -178,6 +180,15 @@ function withoutStrings(css) {
       continue;
     }
     if (isUrlOpen(css, i)) {
+      // `url(` then optional whitespace, then a quote: the quoted string
+      // form of the url token — drop its content like any string
+      let k = i + 4;
+      while (k < css.length && HTML_SPACE_RE.test(css[k])) k += 1;
+      if (css[k] === '"' || css[k] === "'") {
+        quote = css[k];
+        i = k;
+        continue;
+      }
       const end = urlEnd(css, i);
       out += css.slice(i, end);
       i = end - 1;

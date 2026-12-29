@@ -307,6 +307,14 @@ describe('design tokens', () => {
     // an unquoted url() token is not a string: skipping it wholesale keeps a
     // quote-carrying URL from blanking the declarations after it
     expect(varReferences('<style>.x { background: url(a"b.png); color: var(--real); }</style>')).toEqual(['--real']);
+    // a QUOTED url token IS a string: its content is URL text the browser
+    // never substitutes, so a var() inside it is not a reference
+    expect(varReferences('<style>.x { background: url("var(--phantom)"); color: var(--real); }</style>')).toEqual([
+      '--real'
+    ]);
+    expect(varReferences("<style>.x { background: url( 'var(--phantom)' ); color: var(--real); }</style>")).toEqual([
+      '--real'
+    ]);
     // the reader only READS: a name nothing defines is returned, and the
     // ratchet decides resolution
     expect(varReferences('<style>.x { border: var(--phantom); }</style>')).toEqual(['--phantom']);

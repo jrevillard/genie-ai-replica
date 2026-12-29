@@ -44,6 +44,7 @@ const {
   rule,
   allRules,
   selectorTargets,
+  isSimpleSelector,
   declarations,
   declares,
   elementsOf,
@@ -87,6 +88,22 @@ function templateOf(key) {
 function expectDecl(body, prop, value) {
   expect(body).not.toBeNull();
   expect(declares(body, prop, value)).toBe(true);
+}
+
+/** The class token of a surface row's SELECTOR: every row selector below is
+ *  `.` + one class name, and the class matcher takes a class NAME (#3273).
+ *  A row that carried a compound selector (`.a .b`), a selector list
+ *  (`.a, .b`) or a qualifier (`.a.b`, `.a:hover`, `.a[hidden]`) would hand
+ *  the matcher a string that is not a class name — the guard then threw a
+ *  TypeError naming a CLASS name while the caller passed a SELECTOR, which
+ *  sends the reader after the wrong thing. The failure names the selector. */
+function classTokenOf(selector) {
+  const text = typeof selector === 'string' ? selector.trim() : '';
+  const token = text.startsWith('.') ? text.slice(1) : '';
+  if (!token || !isSimpleSelector(text) || /[.:[]/.test(token)) {
+    throw new Error(`row selector must be "." + one class name, got ${JSON.stringify(selector)}`);
+  }
+  return token;
 }
 
 describe('DsPill owns the chip containment (#3196)', () => {
@@ -195,6 +212,20 @@ const CHIP_SURFACES = [
   }
 ];
 
+describe('the surface row selectors are class names, not selectors (#3273)', () => {
+  it('a row selector that is not "." + one class name is refused, naming the selector', () => {
+    // the class matcher takes a class NAME, so a row selector that is not
+    // one is a mistake in this file — the failure says which selector
+    for (const bad of ['.a .b', '.a, .b', '.a.b', '.a:hover', '.a[hidden]', 'a']) {
+      expect(() => classTokenOf(bad)).toThrow(/row selector/);
+      expect(() => classTokenOf(bad)).toThrow(bad);
+    }
+    // an empty selector names nothing either
+    expect(() => classTokenOf('')).toThrow(/row selector/);
+    expect(classTokenOf('.okf-access__head')).toBe('okf-access__head');
+  });
+});
+
 describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (s) => {
   const style = styleBlock(s.file);
   const template = templateOf(s.file);
@@ -225,7 +256,7 @@ describe.each(CHIP_SURFACES)('%s: a nowrap chip cannot leave its row (#3176)', (
     // fails here, while a pill added elsewhere in the file does not. A
     // surface whose class is shared by a row that never carried a chip (the
     // second RAGAS chart head) pins the rows that do.
-    const rows = elementsWithClass(template, s.row.slice(1));
+    const rows = elementsWithClass(template, classTokenOf(s.row));
     const withChip = rows.filter((row) => elementsOf(row.html, 'DsPill').length > 0);
     expect(withChip.length).toBeGreaterThanOrEqual(s.chipRows ?? 1);
   });
@@ -251,8 +282,10 @@ describe('testing lab chip clusters: the pills wrap, and a pill wider than its r
     ['.okf-headtest__meta-inline', '.okf-headtest__repo-line'],
     ['.okf-headtest__probe-leg', '.okf-headtest__probe-legs']
   ])('%s may shrink below its widest pill in the flex row %s', (cluster, row) => {
-    const rows = elementsWithClass(template, row.slice(1));
-    expect(rows.filter((r) => elementsWithClass(r.html, cluster.slice(1)).length > 0).length).toBeGreaterThanOrEqual(1);
+    const rows = elementsWithClass(template, classTokenOf(row));
+    expect(
+      rows.filter((r) => elementsWithClass(r.html, classTokenOf(cluster)).length > 0).length
+    ).toBeGreaterThanOrEqual(1);
     const clusters = allRules(style).filter((r) => selectorTargets(r.selector, cluster));
     expect(clusters.flatMap((r) => declarations(r.body, 'min-width'))).toEqual(['0']);
     expect(

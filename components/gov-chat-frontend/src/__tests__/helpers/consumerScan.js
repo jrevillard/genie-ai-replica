@@ -29,7 +29,7 @@
  * component, its tag spellings, its canary file and its self-test cases.
  */
 
-const { templateOf, elementsOf, attributesOf, tagNameOf, closeTagPattern, stripVoidCloses } = require('./cssSource');
+const { templateOf, elementsOf, attributesOf } = require('./cssSource');
 
 /** The string literals a bound expression can return (#3221): the whole
  *  value, a ternary arm, a `||` / `??` / `&&` fallback. The expression is
@@ -106,47 +106,34 @@ function variantSpellings(attrs) {
   return attr.name === 'variant' ? [attr.value] : returnedLiterals(attr.value);
 }
 
-/** True when the element's markup carries neither text nor a <template>
- *  child past its open tag, so it renders empty (#3221 — the second blind
- *  spot). All checks read the BODY only (past the open tag), and HTML
- *  comments are stripped first: a commented-out slot or a comment's own
- *  text is no more content than an attribute value holding the text
- *  `<template>`. Interpolated text (`{{ x }}`) is text; a suffix-only
- *  element carries a (live, uncommented) <template> child and is not
- *  empty. The explicit <template> early return is redundant with the
- *  closing `\S` scan (any body matching `/<template[\s>]/` carries `<`,
- *  which `/\S/` matches) — kept as the contract statement: a <template>
- *  child means content, so a future change to the body normalization
- *  cannot silently flip the verdict (#3240).
+/** True when the element renders empty: it carries neither text nor a child
+ *  element (#3221 — the second blind spot).
  *
- *  The close tag is read with cssSource's tag grammar (a colon-namespaced
- *  name is a name, #3256), escaped (a tag name may carry a `.`) and
- *  matched case-insensitively (Vue's parser matches a close tag against the
- *  open stack case-insensitively, #3257). The close of a VOID element is
- *  dropped too: Vue ignores it — it closes nothing — so it is never
- *  content, and a component left with nothing else renders empty (#3257). */
-function isEmptyElement(openTag, html) {
-  const name = tagNameOf(openTag);
-  let body = html.slice(openTag.length);
-  if (name !== null) {
-    body = body.replace(new RegExp(`${closeTagPattern(name)}\\s*$`, 'i'), '');
-  }
-  body = stripVoidCloses(body).replace(/<!--[\s\S]*?-->/g, '');
-  if (/<template[\s>]/.test(body)) return false;
-  return !/\S/.test(body);
+ *  The reading is the ELEMENT's, not a per-shape approximation of it: the
+ *  source reader follows Vue's parser, so the element's own text and its
+ *  child elements are the ones Vue would render. A close tag is therefore
+ *  never content — not the element's own close, not the close of a void
+ *  element (Vue ignores it — it closes nothing, #3257), and not a close
+ *  tag that matches nothing on the open stack (Vue drops it, #3262). HTML
+ *  comments are no content either: the compiler drops them.
+ *
+ *  Interpolated text (`{{ x }}`) is text; a suffix-only element carries a
+ *  (live, uncommented) <template> child and is not empty. */
+function isEmptyElement(element) {
+  return !element.children && !/\S/.test(element.text);
 }
 
 /** What one tag writes that `component` cannot honor: every variant
  *  spelling its validator refuses, a `label` attribute (the text the
  *  component will never read), and — when `options.emptyContent` is set —
  *  an element that carries no content at all. */
-function tagOffences(component, tag, html, options = {}) {
-  const attrs = attributesOf(tag);
+function tagOffences(component, element, options = {}) {
+  const attrs = attributesOf(element.tag);
   const offences = variantSpellings(attrs)
     .filter((spelling) => !component.props.variant.validator(spelling))
     .map((spelling) => `variant="${spelling}"`);
   if (attrNamed(attrs, 'label')) offences.push('label attribute');
-  if (options.emptyContent && isEmptyElement(tag, html)) {
+  if (options.emptyContent && isEmptyElement(element)) {
     offences.push('empty element (no slot content)');
   }
   return offences;
@@ -159,7 +146,7 @@ function tagOffences(component, tag, html, options = {}) {
 function consumerOffences(template, component, tagSpellings, options = {}) {
   const markup = templateOf(template);
   return tagSpellings.flatMap((spell) =>
-    elementsOf(markup, spell).map((el) => [el.tag, tagOffences(component, el.tag, el.html, options)])
+    elementsOf(markup, spell).map((el) => [el.tag, tagOffences(component, el, options)])
   );
 }
 

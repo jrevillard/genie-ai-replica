@@ -18,8 +18,7 @@ const {
   elementsOf,
   elementsWithClass,
   attributesOf,
-  tagNameOf,
-  stripVoidCloses
+  tagNameOf
 } = require('./cssSource');
 
 describe('styleBlocks / styleBlock / templateOf', () => {
@@ -220,6 +219,20 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.ds-pill[data-x=a:hover]', '.ds-pill')).toBe(true);
     // an attribute value that carries a colon is part of the compound
     expect(selectorTargets('.ds-pill[data-time=12:30]', '[data-time=12:30]')).toBe(true);
+  });
+
+  test('a class name inside an attribute value is not a selector (#3266)', () => {
+    // `[data-label=".ds-pill"]` selects only the elements carrying that
+    // attribute — it never reaches a `.ds-pill` element. The reader matched
+    // the compound as TEXT, so the class name inside the value answered for
+    // a rule that does not style the element.
+    expect(selectorTargets('[data-label=".ds-pill"]', '.ds-pill')).toBe(false);
+    // a compound that merely carries the attribute is still reached by the
+    // class it names
+    expect(selectorTargets('.ds-pill[data-label=".ds-pill"]', '.ds-pill')).toBe(true);
+    // and an attribute selector still names the compound that carries it
+    expect(selectorTargets('[data-state="open"]', '[data-state="open"]')).toBe(true);
+    expect(selectorTargets('.row [data-state="open"]', '[data-state="open"]')).toBe(true);
   });
 
   test('selectorTargets never matches a pseudo-element rule, and always matches a subject that is only pseudo-classes', () => {
@@ -522,13 +535,28 @@ describe('scanElements — unclosed elements (#3242)', () => {
     expect(rows[0].html).toBe(template);
   });
 
-  test('an element whose only close is rejected spans to the template end', () => {
-    // `</DsModal sloppy>` is no close this reader accepts (Prettier never
-    // emits it, a hand-written fixture can); the element is unclosed.
-    const template = '<DsModal>body</DsModal sloppy>tail<span/>';
+  test('an element whose only close matches nothing spans to the template end (#3242, #3262)', () => {
+    // `</div>` closes nothing — Vue drops an end tag that matches no open
+    // element ("Invalid end tag") — so the element is still open when the
+    // template ends. Its markup then runs to the template end rather than
+    // being cut to its open tag: a truncated html would make a downstream
+    // empty-content verdict fire against cut-off evidence.
+    const template = '<DsModal>body</div>tail<span/>';
     const rows = elementsOf(template, 'DsModal');
     expect(rows).toHaveLength(1);
     expect(rows[0].html).toBe(template);
+  });
+
+  test('a close tag that carries attributes closes the element (#3268)', () => {
+    // HTML5 ignores the attributes of an end tag, and so does Vue's parser:
+    // `</div foo>` closes the div, with no error at all. The reader rejected
+    // the close, so the element never closed and its markup swallowed the
+    // sibling after it — a false green for a gate that looks for the chip in
+    // the row.
+    const template = '<div>a</div foo><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div>a</div foo>']);
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+    expect(elementsWithClass(template, 'ds-pill')).toHaveLength(1);
   });
 
   test('a well-formed element after an unclosed one is still found', () => {
@@ -595,6 +623,46 @@ describe('scanElements — unclosed elements (#3242)', () => {
     expect(elementsOf('<DIV class="x">text</DIV>', 'div')).toEqual([]);
     expect(elementsOf('<Link>x</Link>', 'link')).toEqual([]);
     expect(elementsOf('<LINK>label</LINK>', 'link')).toEqual([]);
+  });
+});
+
+describe('scanElements — the element span follows Vue’s parser (#3259, #3262, #3268)', () => {
+  test('an element whose only close is a void one closes at its parent’s close tag (#3259)', () => {
+    // Vue ignores the close of a void tag (`</link>` closes nothing), so the
+    // component is still open when its parent closes — and Vue closes it
+    // THERE, at the parent’s close tag. The reader counted the void close as
+    // no close at all and ran the element’s markup to the end of the
+    // template, so it carried content lying OUTSIDE its parent.
+    const template = '<div><Link></link></div><p>after</p>';
+    expect(elementsOf(template, 'Link').map((e) => e.html)).toEqual(['<Link></link>']);
+    // the sibling after the parent is the parent’s sibling, not the
+    // component’s content
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p>after</p>']);
+  });
+
+  test('a void close is not content, and neither is a close that matches nothing (#3262)', () => {
+    // Vue drops the close of a void tag, and it drops an end tag that
+    // matches no open element ("Invalid end tag"). Neither is a child, so
+    // the element renders empty — the reader read them as content.
+    expect(elementsOf('<DsPill></link></DsPill>', 'DsPill').map((e) => e.html)).toEqual(['<DsPill></link></DsPill>']);
+    expect(elementsOf('<DsPill></LINK></DsPill>', 'DsPill').map((e) => e.html)).toEqual(['<DsPill></LINK></DsPill>']);
+    expect(elementsOf('<DsPill></link foo></DsPill>', 'DsPill').map((e) => e.html)).toEqual([
+      '<DsPill></link foo></DsPill>'
+    ]);
+    expect(elementsOf('<DsPill></div></DsPill>', 'DsPill').map((e) => e.html)).toEqual(['<DsPill></div></DsPill>']);
+  });
+
+  test('a differently-cased close still closes the component it names (#3257, #3262)', () => {
+    // `</LINK>` is not a void name — Vue’s `isVoidTag` is case-sensitive —
+    // so it closes the `<Link>` component it matches on the open stack,
+    // case-insensitively like Vue does.
+    expect(elementsOf('<Link>a</LINK>b', 'Link').map((e) => e.html)).toEqual(['<Link>a</LINK>']);
+  });
+
+  test('the close of a void element closes nothing (#3257)', () => {
+    // Vue ignores the close of a void tag: `</link>` closes nothing, so the
+    // component stays open until its own close comes.
+    expect(elementsOf('<Link>a</link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</link>b</Link>']);
   });
 });
 
@@ -676,6 +744,31 @@ describe('elementsWithClass', () => {
     expect(elementsWithClass("<div class='okf-x__row'>x</div>", 'okf-x__row')).toHaveLength(1);
   });
 
+  test('the class value is decoded like the browser reads it (#3260)', () => {
+    // The browser — and Vue’s compiler — resolve a character reference
+    // BEFORE the value is split into tokens, so `a&#32;b` is the two tokens
+    // `a` and `b`. The reader read the value RAW, so it saw one token and
+    // answered "no such class" on markup the element really carries — a
+    // false offence.
+    expect(elementsWithClass('<div class="a&#32;b">x</div>', 'b')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a&#32;b">x</div>', 'a')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a&#32;b">x</div>', 'a&#32;b')).toEqual([]);
+    // a named reference is decoded too
+    expect(elementsWithClass('<div class="a&amp;b">x</div>', 'a&b')).toHaveLength(1);
+    // a reference WITHOUT its semicolon stays literal inside an attribute
+    // value — the HTML rule for attribute values, and the one Vue follows
+    expect(elementsWithClass('<div class="a&ampb">x</div>', 'a&ampb')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a&ampb">x</div>', 'a&b')).toEqual([]);
+  });
+
+  test('the class attribute may be padded and its name cased (#3261)', () => {
+    // HTML allows whitespace around the `=`, and lowercases the attribute
+    // name — the browser applies `class="a"` to both spellings.
+    expect(elementsWithClass('<div class = "ds-pill">x</div>', 'ds-pill')).toHaveLength(1);
+    expect(elementsWithClass('<div CLASS="ds-pill">x</div>', 'ds-pill')).toHaveLength(1);
+    expect(attributesOf('<div class = "a">')).toEqual([{ name: 'class', value: 'a', hasValue: true }]);
+  });
+
   test('a plain value ends at its quote — HTML has no escape character', () => {
     // `title="a\"` is a normally closed attribute: the quote closes it and
     // the next attribute is read (Vue's tokenizer reads it so)
@@ -715,21 +808,39 @@ describe('elementsWithClass', () => {
     expect(elementsWithClass(template, 'ds-pill')).toHaveLength(1);
   });
 
-  test('the look-back for the attribute name stays inside the tag', () => {
-    // the tag's own '<' ends the look-back, so text before the tag cannot
-    // turn the tag name into an attribute name — Vue reads the sibling
-    // after it as a sibling too.
+  test('the tag name is not an attribute name — text before the tag cannot make it one', () => {
+    // the tag's own '<' ends the tag, so text before it cannot turn the tag
+    // name into an attribute name — Vue reads the sibling after it as a
+    // sibling too.
     const template = 'hello <div ="x>y</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 
-  test('the look-back stops at the previous attribute’s `=`', () => {
-    // `a=b` is an unquoted value, so the SECOND `=` terminates the name `b`
-    // preceded by that `=` — no attribute name, no value: the quote after it
-    // is value text and the tag ends at its own '>'. A look-back that walked
-    // THROUGH the first `=` would arm a value here and swallow the sibling.
+  test('an unquoted value runs to the tag’s own `>`', () => {
+    // `a=b` is ONE unquoted value, so the second `=` is value text and the
+    // quote after it opens nothing: the tag ends at its own '>'. HTML5 and
+    // Vue read it the same way.
     const template = '<div a=b="c>text</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('a value opens on the HTML5 attribute states, not on a look-back (#3269)', () => {
+    // HTML5 opens a value after an attribute NAME, and a name may follow
+    // another attribute directly (`<div a="x"b="y>z">`) or a `/`
+    // (`<div a/b="x>y">`). The reader’s look-back refused both, so it ended
+    // the tag at the `>` INSIDE the value and lost every attribute after
+    // it: a lost `class` drops the element from a class-scoped scan, a lost
+    // `variant` hides the offence it carries — a MISSED detection, not only
+    // a bogus one.
+    expect(elementsOf('<div a="x"b="y>z">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a="x"b="y>z">']);
+    expect(elementsOf('<div a/b="x>y">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a/b="x>y">']);
+    // the attributes after the value the reader used to truncate are read
+    expect(elementsWithClass('<div a="x"b="y>z"class="ds-pill">t</div>', 'ds-pill')).toHaveLength(1);
+    expect(attributesOf('<div a="x"b="y>z"class="ds-pill">')).toEqual([
+      { name: 'a', value: 'x', hasValue: true },
+      { name: 'b', value: 'y>z', hasValue: true },
+      { name: 'class', value: 'ds-pill', hasValue: true }
+    ]);
   });
 
   test('whitespace may sit between the name and the `=` — the value still opens', () => {
@@ -759,12 +870,6 @@ describe('elementsWithClass', () => {
     // `:class` carries an expression, not a static list of tokens
     expect(elementsWithClass('<div :class="okf-x__row">x</div>', 'okf-x__row')).toEqual([]);
     expect(elementsWithClass('<div v-bind:class="okf-x__row">x</div>', 'okf-x__row')).toEqual([]);
-  });
-
-  test('the void closes are stripped case-sensitively', () => {
-    // Vue's `isVoidTag` is case-sensitive: `</link>` is the void element's
-    // close, `</LINK>` is not
-    expect(stripVoidCloses('</LINK></link></br>')).toBe('</LINK>');
   });
 
   test('tagNameOf answers the name of an open tag and null for anything else', () => {

@@ -16,6 +16,17 @@
 # zero torch pins since the remote-endpoint delegation); the slim images
 # are the ones a deployment without a GPU runs; the fat ones keep the GPU
 # path alive for the deployments that attach a GPU.
+#
+# FAT locks regenerate under CONSTRAINTS since wave W-A288
+# (#3284/#3285/#3286/#3287): `make lock-retriever` / `make lock-reranker`
+# compile against the module's `requirements-cpu.constraints.txt`, which
+# holds every package the last wave left untouched, so the resolve lands
+# ONLY the closure the requirements.in pins force. To move a family next
+# wave: delete its lines from the constraints file, pin the family in
+# requirements.in (with the CVE comment), re-run the target, commit the
+# constraints file alongside the lock. Model + rationale: the retriever
+# requirements.in header; the unconstrained-regeneration path is tracked
+# in #3286 / #3155.
 
 # uv pinned to CI's version (verify:overlay-locks uses uv==0.10.6) so a local
 # regen produces a lock CI's pinned uv accepts. Override with `make UV=uv ...`.
@@ -57,6 +68,7 @@ lock-retriever:
 	  --generate-hashes \
 	  --python-version 3.11.5 \
 	  --python-platform x86_64-manylinux_2_31 \
+	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
 	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt"
 	@echo "Commit it alongside any requirements.in change."
@@ -66,6 +78,7 @@ lock-reranker:
 	  --generate-hashes \
 	  --python-version 3.11 \
 	  --python-platform x86_64-manylinux_2_31 \
+	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
 	@echo "Lock written to genie-ai-overlay/reranker/requirements-cpu.txt"
 	@echo "Commit it alongside any requirements.in change."

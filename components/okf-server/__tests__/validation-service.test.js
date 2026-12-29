@@ -53,6 +53,45 @@ function row(over = {}) {
   };
 }
 
+describe('computeReport — mapper parity with the domain service (W2.2 #3288 drift guard)', () => {
+  test('the flat legacy mapper and the live domain mapper emit IDENTICAL issues on the same rows', async () => {
+    // services/validation-service.js is an aligned legacy COPY of the domain
+    // mapper (its computeReport has no live caller, but the file ships in the
+    // image). This is the drift MECHANISM the "must not drift" comments lack.
+    const { PORT_MEMBERS } = require('../src/ports/validation-store');
+    const store = Object.assign({}, ...PORT_MEMBERS.map((m) => ({ [m]: jest.fn(async () => []) })));
+    const { createValidation } = require('../src/domain/validation/service');
+    const domainSvc = createValidation({
+      store,
+      getDb: async () => ({ query: async () => ({ all: async () => [] }) }),
+      logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+      withSpan: async (n, fn) => fn({ setAttribute: jest.fn() })
+    });
+    const rows = [
+      row({
+        concept_id: 'concepts/a',
+        links: [{ to_concept_id: 'concepts/b' }],
+        issues: [{ code: 'MISSING_TYPE', message: 'no type' }]
+      }),
+      row({
+        concept_id: 'concepts/b',
+        links: [{ to_concept_id: 'concepts/a' }],
+        issues: [{ code: 'MALFORMED_ACTOR', severity: 'warning', message: 'no scheme' }]
+      }),
+      row({
+        concept_id: 'concepts/c',
+        links: [{ to_concept_id: 'concepts/a' }],
+        issues: [{ code: 'BAD_ACTOR_PREFIX', message: 'legacy verdict' }]
+      }),
+      row({ concept_id: 'concepts/lone', links: [], issues: [] })
+    ];
+    const flat = await validationService.computeReport(rows);
+    const dom = await domainSvc.computeReport(rows);
+    expect(flat.issues).toEqual(dom.issues);
+    expect(flat.summary).toEqual(dom.summary);
+  });
+});
+
 describe('computeReport — orphans (#1036 Class A)', () => {
   test('a page with no links out and none in is an orphan; linked pages are not', async () => {
     const report = await validationService.computeReport([

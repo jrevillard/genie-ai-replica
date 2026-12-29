@@ -40,7 +40,9 @@ test('the factory asserts the full store port', () => {
 });
 
 test('the module exports the pure surface', () => {
-  expect(domain.HARD_ERROR_CODES).toEqual(new Set(['MISSING_TYPE', 'BAD_ACTOR_PREFIX']));
+  // W2.2 (#3288): the prefix gate retired — the actor hard code is the
+  // renamed MALFORMED_ACTOR (integrity only); the vocabulary residual warns.
+  expect(domain.HARD_ERROR_CODES).toEqual(new Set(['MISSING_TYPE', 'MALFORMED_ACTOR']));
   expect(domain.STATUS_VALUES).toBeUndefined(); // injected, never imported (C1)
 });
 
@@ -59,16 +61,14 @@ describe('validateConcept (pure, no DB)', () => {
     expect(out.issues[0].message).toContain('draft, stable, deprecated');
     expect(out.valid).toBe(false); // a warning still counts against valid
   });
-  test('BAD_ACTOR_PREFIX fires on generated.by and every verified[].by', () => {
+  test('legacy prefix forms STILL pass (agent/, agent:, human:, process:)', () => {
     const out = svc.validateConcept({
       frontmatter: { type: 'doc' },
-      generated: { by: 'someone' },
-      verified: [{ by: 'agent/x' }, { by: 'nope' }]
+      generated: { by: 'agent/x' },
+      verified: [{ by: 'agent:y' }, { by: 'human:alice' }, { by: 'process:p' }]
     });
-    const bad = out.issues.filter((i) => i.code === 'BAD_ACTOR_PREFIX');
-    expect(bad).toHaveLength(2);
-    expect(bad.every((i) => i.severity === 'error'));
-    expect(out.hardErrors).toHaveLength(2);
+    expect(out.issues.filter((i) => i.code.startsWith('MALFORMED'))).toHaveLength(0);
+    expect(out.hardErrors).toHaveLength(0);
   });
   test('UNPARSEABLE_STALE_AFTER warns on a non-YYYY-MM-DD value', () => {
     const out = svc.validateConcept({ frontmatter: { type: 'doc' }, stale_after: 'next week' });
@@ -82,6 +82,62 @@ describe('validateConcept (pure, no DB)', () => {
     const bad = out.issues.filter((i) => i.code === 'SOURCE_MISSING_RESOURCE');
     expect(bad).toHaveLength(2);
     expect(bad[0].field_path).toBe('frontmatter.sources[1].resource');
+  });
+
+  // W2.2 actor tolerance (ADR okf-046 D5, #3288, SPEC v0.3 §7): hard error
+  // ONLY for non-string/empty actors (integrity); any scheme:id (": present)
+  // or id/version ("/" present) form accepted; the vocabulary residual warns
+  // MALFORMED_ACTOR (the renamed code — BAD_ACTOR_PREFIX is retired).
+  test('every accepted actor form passes: the legacy prefixes + scheme:id + the spec id/version form', () => {
+    for (const by of [
+      'agent/llm',
+      'agent:okf-producer',
+      'human:alice',
+      'process:batch',
+      'team:data-team',
+      'reference_agent/gemini-2.5-pro'
+    ]) {
+      const out = svc.validateConcept({ frontmatter: { type: 'doc' }, generated: { by } });
+      expect(out.issues).toHaveLength(0);
+    }
+  });
+  test('a bare actor (no ":" no "/") warns MALFORMED_ACTOR — the vocabulary residual, NOT a blocker', () => {
+    const out = svc.validateConcept({
+      frontmatter: { type: 'doc' },
+      generated: { by: 'someone' },
+      verified: [{ by: 'nope' }]
+    });
+    const bad = out.issues.filter((i) => i.code === 'MALFORMED_ACTOR');
+    expect(bad).toHaveLength(2);
+    expect(bad.every((i) => i.severity === 'warning')).toBe(true);
+    expect(out.hardErrors).toHaveLength(0);
+    expect(bad[0].field_path).toBe('frontmatter.generated.by');
+    expect(bad[1].field_path).toBe('frontmatter.verified[0].by');
+    expect(bad[0].message).toContain(':'); // the remedy names the accepted forms
+    expect(out.issues.some((i) => i.code === 'BAD_ACTOR_PREFIX')).toBe(false); // the retired code
+  });
+  test('an EMPTY actor is an integrity HARD error (MALFORMED_ACTOR, severity error)', () => {
+    const out = svc.validateConcept({ frontmatter: { type: 'doc' }, generated: { by: '' } });
+    const bad = out.issues.filter((i) => i.code === 'MALFORMED_ACTOR');
+    expect(bad).toHaveLength(1);
+    expect(bad[0].severity).toBe('error');
+    expect(out.hardErrors).toHaveLength(1);
+  });
+  test('a NON-STRING actor is an integrity HARD error', () => {
+    const out = svc.validateConcept({ frontmatter: { type: 'doc' }, verified: [{ by: 42 }] });
+    const bad = out.issues.filter((i) => i.code === 'MALFORMED_ACTOR');
+    expect(bad).toHaveLength(1);
+    expect(bad[0].severity).toBe('error');
+    expect(bad[0].field_path).toBe('frontmatter.verified[0].by');
+    expect(out.hardErrors).toHaveLength(1);
+  });
+  test('an ABSENT actor is still unchecked (absence both ways)', () => {
+    const out = svc.validateConcept({
+      frontmatter: { type: 'doc' },
+      generated: { at: '2026-06-01T00:00:00Z' },
+      verified: [{}]
+    });
+    expect(out.issues).toHaveLength(0);
   });
   test('a clean concept validates with zero issues; null input never throws', () => {
     const out = svc.validateConcept({ frontmatter: { type: 'doc' }, status: 'stable' });

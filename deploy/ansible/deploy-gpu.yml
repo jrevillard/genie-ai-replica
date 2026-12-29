@@ -211,7 +211,7 @@
     - name: Assert the driver branch is defined
       ansible.builtin.assert:
         that:
-          - nvidia_driver_branch is defined and nvidia_driver_branch | length > 0
+          - nvidia_driver_branch is defined and nvidia_driver_branch | string | length > 0
         fail_msg: >-
           nvidia_driver_branch (group_vars/all.yml) names the driver branch the
           pinning package locks. No fallback: a silently-applied default branch
@@ -236,17 +236,31 @@
       ansible.builtin.apt:
         deb: /tmp/cuda-keyring_1.1-1_all.deb
 
+    # A branch switch needs NO removal step: every pinning package declares
+    # Conflicts/Provides/Replaces: nvidia-driver-pinning, so installing the
+    # new branch's package makes apt remove the old one in the same
+    # transaction (verified live: apt-cache show nvidia-driver-pinning-580).
     - name: Install NVIDIA driver branch pinning package
       ansible.builtin.apt:
         name: "nvidia-driver-pinning-{{ nvidia_driver_branch }}"
         update_cache: true
         state: present
 
-    # apt config lists are REPLACED, not merged: this drop-in owns
-    # Unattended-Upgrade::Package-Blacklist wholesale and shadows any manual
-    # entry made in 50unattended-upgrades (whose block ships all-commented).
-    # Keep every blacklist entry in THIS file. Entries are prefix-matched
-    # REGEXES: "nvidia-" alone never matches libnvidia-* or
+    # Prove the lock took effect: a pre-existing higher-priority pin on
+    # nvidia-* (a hand-made preferences.d stanza) would silently defeat this
+    # one while the play stays green. The candidate must name the branch.
+    - name: Verify the driver candidate matches the locked branch
+      ansible.builtin.command:
+        cmd: "apt-cache policy nvidia-driver-{{ nvidia_driver_branch }}-open"
+      register: branch_pin_policy
+      changed_when: false
+      failed_when: >-
+        (branch_pin_policy.stdout | regex_findall('Candidate: ' ~ nvidia_driver_branch ~ '([.]|$)')) | length == 0
+
+    # apt config lists MERGE across apt.conf.d files (later files append, they
+    # do not replace): the #clear directive is what makes this drop-in OWN the
+    # Unattended-Upgrade::Package-Blacklist wholesale. Entries are
+    # prefix-matched REGEXES: "nvidia-" alone never matches libnvidia-* or
     # xserver-xorg-video-nvidia — the bare libnvidia-* transitionals in the
     # Ubuntu archive are exactly the unsuffixed-latest collision class the
     # pinning package guards against.
@@ -254,7 +268,9 @@
       ansible.builtin.copy:
         content: |
           // Owned by deploy-gpu.yml (GPU Node - NVIDIA Driver version locking).
-          // REDEFINES the blacklist - see the play's comment in the playbook.
+          // #clear + redefinition: this file is the ONLY live source of the
+          // blacklist - keep every entry here, not in 50unattended-upgrades.
+          #clear Unattended-Upgrade::Package-Blacklist;
           Unattended-Upgrade::Package-Blacklist {
               "nvidia-";
               "libnvidia-";

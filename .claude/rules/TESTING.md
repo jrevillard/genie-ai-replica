@@ -26,7 +26,7 @@ Always replicate the CI install order before running tests locally:
 ```bash
 # Backend (gov-chat-backend) — CI does shared/lib FIRST, then backend
 cd components/shared/lib && npm ci
-cd ../gov-chat-backend && npm ci
+cd components/gov-chat-backend && npm ci
 
 # Frontend (gov-chat-frontend)
 cd components/gov-chat-frontend && npm ci

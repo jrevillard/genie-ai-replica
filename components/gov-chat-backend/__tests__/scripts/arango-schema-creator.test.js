@@ -11,10 +11,10 @@
 //      logged as a creation error. The rule keys on `errorNum` (1207), and
 //      the branch now fires on the shape the driver really produces.
 //
-//   2. The script reaches the shared rule through a DEEP import
-//      (`../../shared-lib/arango-duplicate-name`), whose Jest mapping is a
-//      mapper row in package.json. Requiring the script under Jest proves
-//      that row resolves.
+//   2. The script reaches the shared rule through a DEEP import of the
+//      checkout spelling (`../../../shared/lib/arango-duplicate-name`): it is
+//      a checkout-only CLI that no image ships. Requiring the script under
+//      Jest proves the path exists where the script looks for it.
 //
 //   3. The loader's failure paths — in a REAL node process, in a fixture
 //      tree (see the note on the second block below).
@@ -68,10 +68,6 @@ describe('arango-schema-creator — the duplicate-name branches', () => {
   afterEach(() => {
     log.mockRestore();
     errorLog.mockRestore();
-  });
-
-  it('resolves the shared rule through the Jest mapping of the deep import', () => {
-    expect(require.resolve('../../shared-lib/arango-duplicate-name')).toContain('shared/lib/arango-duplicate-name.js');
   });
 
   it('reads a collection name already taken as "already exists"', async () => {
@@ -175,16 +171,13 @@ describe('arango-schema-creator — the duplicate-name branches', () => {
   });
 });
 
-// The loader resolves the shared rule through TWO spellings: the image's
-// `../../shared-lib/…` and the checkout's `../../../shared/lib/…`. At runtime
-// they are DIFFERENT files (components/CLAUDE.md), while Jest's mapper
-// collapses them onto ONE — and jest caches a MODULE_NOT_FOUND per resolved
-// path, so under Jest the fallback require re-throws the FIRST error and the
-// two failure modes cannot be told apart. Only a real process can show which
-// path is named, so the loader is exercised in a fixture tree: the script is
-// copied in (the copy is the CURRENT source), the two spellings get their
-// own module files, and `arangojs` — the script's only external require —
-// gets a stub.
+// The loader reads the shared rule from ONE place, the checkout's
+// `../../../shared/lib/…`: no image ships this script. Jest caches a
+// MODULE_NOT_FOUND per resolved path, so under Jest the failure modes cannot
+// be told apart. Only a real process can show which path is named, so the
+// loader is exercised in a fixture tree: the script is copied in (the copy
+// is the CURRENT source), the shared rule gets its own module file, and
+// `arangojs` — the script's only external require — gets a stub.
 describe('the loader — in a real node process', () => {
   const roots = [];
 
@@ -194,7 +187,7 @@ describe('the loader — in a real node process', () => {
     }
   });
 
-  // The four module shapes the loader has to tell apart: the rule, a module
+  // The module shapes the loader has to tell apart: the rule, a module
   // broken by its own missing dependency, a module that does not export the
   // rule, and no module at all.
   const MODULE_KINDS = {
@@ -212,7 +205,7 @@ describe('the loader — in a real node process', () => {
     fs.writeFileSync(file, MODULE_KINDS[kind]);
   }
 
-  function runLoader({ image, checkout }) {
+  function runLoader(rule) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'schema-creator-loader-'));
     roots.push(root);
 
@@ -225,8 +218,7 @@ describe('the loader — in a real node process', () => {
     fs.writeFileSync(path.join(stub, 'package.json'), '{"name":"arangojs","main":"index.js"}');
     fs.writeFileSync(path.join(stub, 'index.js'), 'class Database {}\nmodule.exports = { Database };\n');
 
-    writeModule(path.join(root, 'app/shared-lib/arango-duplicate-name.js'), image);
-    writeModule(path.join(root, 'shared/lib/arango-duplicate-name.js'), checkout);
+    writeModule(path.join(root, 'shared/lib/arango-duplicate-name.js'), rule);
 
     try {
       execFileSync(
@@ -242,61 +234,34 @@ describe('the loader — in a real node process', () => {
     }
   }
 
-  it('loads when the image spelling is present', () => {
-    expect(runLoader({ image: 'ok', checkout: 'ok' }).loaded).toBe(true);
+  it('loads when the shared rule is present', () => {
+    expect(runLoader('ok').loaded).toBe(true);
   });
 
-  it('falls back to the checkout spelling when the image spelling is missing', () => {
-    expect(runLoader({ image: 'absent', checkout: 'ok' }).loaded).toBe(true);
-  });
-
-  it('names the FIRST spelling when both are missing', () => {
-    const out = runLoader({ image: 'absent', checkout: 'absent' });
+  it('names the missing file when the shared rule is absent', () => {
+    const out = runLoader('absent');
     expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain("Cannot find module '../../shared-lib/arango-duplicate-name'");
-    // and NOT the checkout one — the first spelling is the one reported
-    expect(out.stderr).not.toContain("'../../../shared/lib/");
+    expect(out.stderr).toContain("Cannot find module '../../../shared/lib/arango-duplicate-name'");
   });
 
   // The remaining failure shapes: the loader must name the REAL cause — the
   // module's own missing dependency, or the missing export — not the file
-  // that was absent. The image-broken rows also cover the case where the
-  // checkout copy WOULD load: falling back would hide the image's cause.
+  // that was absent.
   const FAILURES = [
     {
-      name: "names the checkout module's own missing dependency, not the missing file",
-      image: 'absent',
-      checkout: 'broken',
-      stderrContains: "Cannot find module './missing-dep'"
-    },
-    {
-      name: "names the image module's own missing dependency, not the missing file",
-      image: 'broken',
-      checkout: 'absent',
-      stderrContains: "Cannot find module './missing-dep'"
-    },
-    {
-      name: "names the image module's own missing dependency even when the checkout copy would load",
-      image: 'broken',
-      checkout: 'ok',
+      name: "names the module's own missing dependency, not the missing file",
+      rule: 'broken',
       stderrContains: "Cannot find module './missing-dep'"
     },
     {
       name: 'names the missing export when the module loads but does not export the rule',
-      image: 'wrong',
-      checkout: 'ok',
-      stderrContains: 'the shared duplicate-name rule does not export isArangoDuplicateName'
-    },
-    {
-      name: 'names the missing export on the CHECKOUT spelling too',
-      image: 'absent',
-      checkout: 'wrong',
+      rule: 'wrong',
       stderrContains: 'the shared duplicate-name rule does not export isArangoDuplicateName'
     }
   ];
 
-  it.each(FAILURES)('$name', ({ image, checkout, stderrContains }) => {
-    const out = runLoader({ image, checkout });
+  it.each(FAILURES)('$name', ({ rule, stderrContains }) => {
+    const out = runLoader(rule);
     expect(out.loaded).toBe(false);
     expect(out.stderr).toContain(stderrContains);
   });

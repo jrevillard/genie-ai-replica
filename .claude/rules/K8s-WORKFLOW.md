@@ -148,7 +148,9 @@ whole.
 **In a FORK pipeline the release line must be fetched from the TARGET
 project.** The pipeline's `origin` is the fork there, and the fork's
 branch of the same name is a DIFFERENT line: the job fetches the target
-branch from the target project (as `refs/remotes/origin/chart-target`),
+branch from the target project (as `refs/remotes/target/chart-target` —
+a namespace outside `refs/remotes/origin/*`, so no fork-owned branch of
+the same name can occupy it, #3186),
 never from the fork, and the gate refuses to compare a change with the
 fork's states. A fork pipeline whose target fetch fails answers exit 3
 and says so — the fork's line is not carried under that ref, not judged
@@ -161,7 +163,7 @@ the chain the GATE judges — a checkout whose HEAD carries a second
 parent judges the merge result's first parent (the target tip the
 result was built from); otherwise the release line under the ref the
 job fetched the target branch under
-(`refs/remotes/origin/chart-target`); and with no release line carried
+(`refs/remotes/target/chart-target`); and with no release line carried
 under that ref (no target branch named, or the ref absent), the
 measurement falls back to HEAD's first-parent chain — the
 gate's THIRD carrier, the branch under its own name in the target

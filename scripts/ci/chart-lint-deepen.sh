@@ -26,7 +26,8 @@
 #     parent judges the merge result's FIRST parent (the target tip
 #     the result was built from); otherwise the release line under the
 #     ref the job fetched the target branch under
-#     (refs/remotes/origin/chart-target); and with no release line
+#     (refs/remotes/target/chart-target, CHART_TARGET_REF below); and
+#     with no release line
 #     carried under that ref (no target branch named, or the ref
 #     absent), the measurement falls back to HEAD's first-parent chain.
 #     The gate's THIRD carrier — the branch under its own name,
@@ -193,7 +194,7 @@ history_cannot_grow() {
   echo "the chart version gate could not read this change's commit range, and the deepening brought nothing new: the history cannot grow any more." >&2
   echo "  Neither the checkout's object count nor either chain the gate reads (the release line and this checkout's own) moved in the last round: the bound the gate waits for does not lie on this change's line at all, and no depth of history puts it there." >&2
   echo "  Raising CHART_HISTORY_MAX_DEPTH cannot help for that cause: it can only widen a deepening the budget already clips." >&2
-  echo "  Check the fetch the job could make: the release line is fetched as refs/remotes/origin/chart-target from the target project, and this checkout's own chain from the commit the pipeline names." >&2
+  echo "  Check the fetch the job could make: the release line is fetched as $CHART_TARGET_REF from the target project, and this checkout's own chain from the commit the pipeline names." >&2
   report_fetch_failure
   if fetch_failures_present; then
     echo "  A fetch FAILED during this run, so the history it carries never arrives whatever the depth: raising CHART_HISTORY_MAX_DEPTH cannot mend this cause either:" >&2
@@ -227,8 +228,13 @@ history_objects() {
 }
 
 # The ref the job's fetch block puts the merge request's TARGET branch
-# under — the release line the gate must have whole.
-CHART_TARGET_REF="refs/remotes/origin/chart-target"
+# under — the release line the gate must have whole. OUTSIDE
+# refs/remotes/origin/* on purpose (#3186): the origin namespace is what
+# every wildcard fetch and runner checkout writes, so a fork's branch of
+# the same name could occupy it and be read as the target's line. The
+# gate reads the SAME name (TARGET_LINE_REF in chart-version-check.py) —
+# keep the two literals identical.
+CHART_TARGET_REF="refs/remotes/target/chart-target"
 
 # The merge request's TARGET branch name — the line the change is
 # released on. Declared ONCE, here: the stop's carrier test reads it
@@ -346,7 +352,7 @@ judged_chain() {
   # (the gate reads the same way, and measures this chain so the budget
   # and the gate's refusal speak of the same history). Otherwise, on a
   # merge-request pipeline, it is the RELEASE LINE — the target branch
-  # the job fetched as refs/remotes/origin/chart-target. With the
+  # the job fetched as $CHART_TARGET_REF. With the
   # repository's rebase merge method the checkout's HEAD is the rebased
   # SOURCE branch, and measuring that would let the budget run out while
   # the target's chain is still cut.
@@ -479,7 +485,11 @@ warn_fetch_failures() {
 fetch_target() {
   local depth="$1"
   local target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-  local refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
+  # The refspec writes the TARGET branch under the job's OWN namespace
+  # (CHART_TARGET_REF) — outside refs/remotes/origin/* (#3186), the
+  # namespace every wildcard fetch and runner checkout writes, so no
+  # fork-owned branch of the same name can be mistaken for the target.
+  local refspec="+refs/heads/$target:$CHART_TARGET_REF"
   clear_fetch_failure target
   if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
     # The MR's TARGET project, which is a DIFFERENT project exactly when

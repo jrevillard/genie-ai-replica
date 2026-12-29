@@ -179,6 +179,13 @@ WATCH_SETS = {
 # merge request lands — and that path judges the landing.
 RELEASE_LINE_PATTERNS = ("*/prd", "release/*")
 
+# The ref the chart:lint job fetches the merge request's TARGET branch
+# under — outside refs/remotes/origin/* on purpose (#3186): the origin
+# namespace is what every wildcard fetch and runner checkout writes, so
+# a fork's branch of the same name could occupy it and be read as the
+# target's line. The deepen script writes and reads the SAME name.
+TARGET_LINE_REF = "refs/remotes/target/chart-target"
+
 # The rule a version-number collision breaks, told the same way wherever
 # it fires.
 ONE_NUMBER_ONE_TREE = (
@@ -766,10 +773,18 @@ def target_branch_tip():
     it — the line the change is released on.
 
     The chart:lint job fetches the target branch by name
-    (refs/remotes/origin/chart-target); a checkout that carries it under
+    (refs/remotes/target/chart-target); a checkout that carries it under
     its own name carries it too. None when the checkout holds neither:
     the gate then cannot compare the change's end state with the line's
     states, and says nothing about them.
+
+    The ref lives OUTSIDE refs/remotes/origin/* on purpose (#3186): the
+    origin namespace is what every wildcard fetch and runner checkout
+    writes, so a fork owning a branch named exactly chart-target could
+    materialize its chain at refs/remotes/origin/chart-target and have
+    the gate read it as the TARGET's line. In the target/* namespace the
+    ref's NAME carries the provenance: only the job's own target-project
+    fetch writes there.
 
     The fallback (the branch under its own name) is the TARGET
     project's only when this pipeline runs there. In a fork pipeline
@@ -783,8 +798,8 @@ def target_branch_tip():
     name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
     if not name:
         return None
-    if ref_exists("refs/remotes/origin/chart-target"):
-        return "refs/remotes/origin/chart-target"
+    if ref_exists(TARGET_LINE_REF):
+        return TARGET_LINE_REF
     if in_target_project() and ref_exists(f"origin/{name}"):
         return f"origin/{name}"
     return None
@@ -1367,13 +1382,14 @@ def main():
         # the check entirely: a change that re-takes a spent number would
         # go green. The gate says it could not judge, and the job's deepen
         # loop fetches the target branch (the chart:lint job fetches it as
-        # refs/remotes/origin/chart-target) and asks again.
+        # refs/remotes/target/chart-target) and asks again.
         print(
             "OUT OF REACH: the release line is not carried by this checkout "
             "— the chart's version was NOT compared with the versions the "
             "release line already spends.\n"
             "  The release line is the merge request's target branch. The "
-            "chart:lint job fetches it as refs/remotes/origin/chart-target "
+            "chart:lint job fetches it as "
+            f"{TARGET_LINE_REF} "
             "before the gate runs, and its deepen loop widens that fetch "
             "until the gate can read it; a checkout that never carries it "
             "cannot be judged here."

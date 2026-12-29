@@ -6691,7 +6691,8 @@ chart:lint:
     # carries a second parent judges the merge result's FIRST parent
     # (the target tip the result was built from); otherwise the release
     # line under the ref the job fetched the target branch under
-    # (refs/remotes/origin/chart-target); and with no target branch
+    # (refs/remotes/target/chart-target, written by the deepen script's
+    # fetch — #3186); and with no target branch
     # carried under that ref (no target branch named, or the ref
     # absent), the measurement falls back to HEAD's first-parent
     # chain — the gate's THIRD carrier, the branch under its own name

@@ -1198,13 +1198,14 @@ def test_a_fork_pipeline_does_not_read_the_forks_branch_as_the_release_line(
 
 def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     """The chart:lint job fetches the merge request's target branch as
-    refs/remotes/origin/chart-target — in a fork pipeline the remote
-    'origin' is the FORK, and its branch of the same name is a
-    different branch. The gate reads that ref FIRST and falls back to
-    origin/<name> only when the checkout carries no such ref. A
-    checkout carrying both must be judged on the one the job fetched:
-    here the fetched line spent 0.2.2 and the fallback branch did not,
-    so the two answers differ."""
+    refs/remotes/target/chart-target — a namespace the FORK cannot
+    occupy (every wildcard fetch and runner checkout writes
+    refs/remotes/origin/* only), so the ref's NAME carries the
+    provenance (#3186). The gate reads that ref FIRST and falls back to
+    origin/<name> only when the checkout carries no such ref — and only
+    in the TARGET project. A checkout carrying both must be judged on
+    the one the job fetched: here the fetched line spent 0.2.2 and the
+    fallback branch did not, so the two answers differ."""
     repo = tmp_path / "chart-target-ref"
     repo.mkdir()
     _init_repo(repo)
@@ -1216,7 +1217,7 @@ def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     # The SAME version over a DIFFERENT chart content — the collision the
     # line's states are compared for.
     _commit_step(repo, CHART_BUMP, 1, 6, "the change")
-    _git(repo, "update-ref", "refs/remotes/origin/chart-target", line_tip)
+    _git(repo, "update-ref", "refs/remotes/target/chart-target", line_tip)
     _git(repo, "update-ref", "refs/remotes/origin/main", base)
     code, first, _ = _run_env(repo, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
@@ -1225,6 +1226,54 @@ def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     assert code == 1
     assert first.startswith(
         "FAIL: the chart's version '0.2.2' already names another"
+    )
+
+
+def test_a_fork_branch_named_chart_target_is_not_read_as_the_release_line(
+    tmp_path,
+):
+    """The OLD namespace was the hole (#3186): refs/remotes/origin/* is
+    the namespace every wildcard fetch and runner checkout writes, so a
+    fork owning a branch named exactly chart-target could materialize
+    its chain there — and the gate read it as the TARGET's line. The
+    gate must not read any refs/remotes/origin/* ref named chart-target:
+    in a fork pipeline that ref is the fork's branch, a DIFFERENT line.
+    Here a checkout carries the fork's chain under exactly that name
+    (and nothing under the job's ref), and its states differ from the
+    target's: the gate must refuse the line as not carried (exit 3),
+    not judge the change against the fork's states."""
+    repo = tmp_path / "fork-chart-target"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "line")
+    # The fork's chart-target branch: an UNRELATED content (values.yaml
+    # differs), carrying 0.2.9 — a number the real target never spent.
+    _write(repo, f"{CHART}/values.yaml", "a: fork-only\n")
+    _write(
+        repo, f"{CHART}/Chart.yaml",
+        "name: genieai-umbrella\nversion: 0.2.9\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the fork's own chart-target branch")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    _commit_step(repo, CHART_BUMP, 1, 6, "the change")
+    # The name the wildcard fetch (or a runner checkout) would write the
+    # fork's branch under — the OLD namespace the gate used to read.
+    _git(repo, "update-ref", "refs/remotes/origin/chart-target", "HEAD")
+    _git(repo, "update-ref", "refs/remotes/origin/main", base)
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        # The FORK shape: the pipeline runs in the fork, the target is
+        # another project — the only shape where a fork-owned branch of
+        # the job-ref's name could ever be materialized.
+        "CI_PROJECT_PATH": "the-fork/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+    })
+    assert code == 3
+    assert output.startswith(
+        "OUT OF REACH: the release line is not carried by this checkout"
     )
 
 
@@ -1628,7 +1677,7 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
         # The release line IS named — the checkout simply does not carry
         # it: neither under the name the job fetches it under
-        # (refs/remotes/origin/chart-target) nor under its own.
+        # (refs/remotes/target/chart-target) nor under its own.
         "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "the-release-line",
     })
     assert code == 3
@@ -1639,7 +1688,7 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
 
 def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
     """The budget is measured on the chain the gate must have WHOLE: the
-    RELEASE LINE, which the job fetched as refs/remotes/origin/chart-target.
+    RELEASE LINE, which the job fetched as refs/remotes/target/chart-target.
     Measuring this checkout's own chain instead would let the budget run
     out while the release line is still cut — with the repository's
     rebase merge method this checkout's HEAD is the rebased SOURCE
@@ -1663,7 +1712,7 @@ def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
         tmp_path, "deep-line-checkout", source,
         [
             ("+refs/heads/change:refs/remotes/origin/change", 2),
-            ("+refs/heads/main:refs/remotes/origin/chart-target", None),
+            ("+refs/heads/main:refs/remotes/target/chart-target", None),
         ],
         detach="refs/remotes/origin/change",
     )
@@ -1688,7 +1737,7 @@ def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
     # command substitution runs in a subshell, and a variable assigned
     # inside one never reaches the parent), so the message quoted the
     # fallback ("HEAD") while the depth it printed was the line's.
-    assert "commits of refs/remotes/origin/chart-target" in (
+    assert "commits of refs/remotes/target/chart-target" in (
         proc.stdout + proc.stderr
     ), proc.stdout + proc.stderr
     depth_after = int(
@@ -1732,7 +1781,7 @@ def test_the_deepen_loop_goes_on_when_a_chain_grows_without_new_objects(tmp_path
             # the pack before the first deepening.
             ("+refs/heads/change:refs/remotes/origin/change", None),
             # The release line's own ref, cut.
-            ("+refs/heads/main:refs/remotes/origin/chart-target", 3),
+            ("+refs/heads/main:refs/remotes/target/chart-target", 3),
         ],
         detach="refs/remotes/origin/change",
     )
@@ -1959,7 +2008,7 @@ def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_j
     tmp_path,
 ):
     """The ref the job's fetch block WRITES is the FIRST carrier the
-    gate reads: refs/remotes/origin/chart-target. A checkout that
+    gate reads: refs/remotes/target/chart-target. A checkout that
     carries the line there while the deepen loop's own fetch of it fails
     is the COMMON shape — the job's fetch succeeded, the deepening's did
     not — so the stop that names a failed fetch must not fire: the line
@@ -1975,7 +2024,7 @@ def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_j
         [
             ("+refs/heads/change:refs/remotes/origin/change", 2),
             # The ref the job's fetch block writes.
-            ("+refs/heads/main:refs/remotes/origin/chart-target", 1),
+            ("+refs/heads/main:refs/remotes/target/chart-target", 1),
         ],
         detach="refs/remotes/origin/change",
     )
@@ -2092,7 +2141,7 @@ def test_the_deepen_loop_keeps_deepening_while_the_release_line_is_already_whole
             ("+refs/heads/feature:refs/remotes/origin/feature", 3),
             # The release line, WHOLE: it cannot grow, and the gate is
             # not waiting for it.
-            ("+refs/heads/main:refs/remotes/origin/chart-target", None),
+            ("+refs/heads/main:refs/remotes/target/chart-target", None),
         ],
         detach="refs/remotes/origin/feature",
     )
@@ -2613,7 +2662,7 @@ def test_the_deepen_script_owns_the_initial_fetch_plan(tmp_path):
         invocations,
         depth=123,
         remote=f"file://{tmp_path}/target.git",
-        refspec="+refs/heads/main:refs/remotes/origin/chart-target",
+        refspec="+refs/heads/main:refs/remotes/target/chart-target",
     )
     assert _ran_fetch(
         invocations, depth=123, remote="origin", refspec=feature_tip
@@ -2759,7 +2808,7 @@ def test_the_initial_fetch_never_passes_the_history_budget(tmp_path):
         invocations,
         depth=99,
         remote="origin",
-        refspec="+refs/heads/main:refs/remotes/origin/chart-target",
+        refspec="+refs/heads/main:refs/remotes/target/chart-target",
     )
     assert not _ran_fetch(invocations, remote="origin", refspec=feature_tip), (
         "the commit fetch ran after the target fetch already spent the budget"
@@ -2873,7 +2922,7 @@ def test_the_chart_lint_job_has_no_fetch_recipe_of_its_own():
     # line is still a fetch recipe.
     normalized = text.replace("\\\n", " ")
     assert not re.search(r"\bgit\b[^\n]*\bfetch\b", normalized)
-    assert "refs/remotes/origin/chart-target" not in text
+    assert "refs/remotes/target/chart-target" not in text
     assert "refs/heads/*:refs/remotes/origin/*" not in text
 
 
@@ -4238,7 +4287,7 @@ def test_the_deepen_loop_deepens_the_target_and_its_own_chain_in_rounds(tmp_path
     proc = _run_deepen_script(checkout, script_env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     invocations = log.read_text(encoding="utf-8")
-    refspec = "+refs/heads/main:refs/remotes/origin/chart-target"
+    refspec = "+refs/heads/main:refs/remotes/target/chart-target"
     for depth in (2, 50, 100):
         assert _ran_fetch(invocations, depth=depth, remote="origin", refspec=refspec)
     for depth in (50, 100):
@@ -4334,7 +4383,7 @@ def test_the_deepen_loop_never_passes_the_history_budget_on_a_merge_request(tmp_
     invocations = log.read_text(encoding="utf-8")
     assert _ran_fetch(
         invocations, depth=50, remote="origin",
-        refspec="+refs/heads/main:refs/remotes/origin/chart-target",
+        refspec="+refs/heads/main:refs/remotes/target/chart-target",
     )
     # The target fetch spent 50 of the 95 remaining; the commit fetch is
     # capped at the 45 left instead of overshooting by another 50.

@@ -353,27 +353,13 @@ function dockerignoreMatches(rules, filePath) {
 // collection-less entry covers the stray scalar spelling.
 const REFERENCE_TAG_MESSAGE =
   '!reference: the coverage gate cannot resolve GitLab reference tags — inline the referenced values (#3297)';
+const refuseReferenceTag = () => {
+  throw new Error(REFERENCE_TAG_MESSAGE);
+};
 const REFERENCE_TAGS = [
-  {
-    tag: '!reference',
-    collection: 'seq',
-    resolve() {
-      throw new Error(REFERENCE_TAG_MESSAGE);
-    }
-  },
-  {
-    tag: '!reference',
-    collection: 'map',
-    resolve() {
-      throw new Error(REFERENCE_TAG_MESSAGE);
-    }
-  },
-  {
-    tag: '!reference',
-    resolve() {
-      throw new Error(REFERENCE_TAG_MESSAGE);
-    }
-  }
+  { tag: '!reference', collection: 'seq', resolve: refuseReferenceTag },
+  { tag: '!reference', collection: 'map', resolve: refuseReferenceTag },
+  { tag: '!reference', resolve: refuseReferenceTag }
 ];
 
 const YAML_PARSE_OPTIONS = { maxAliasCount: 10000, merge: true, customTags: REFERENCE_TAGS };
@@ -725,21 +711,28 @@ function candidatesForContext(context, gitignores) {
   return [...candidates.values()];
 }
 
-// The script lines one job (or template) contributes: `script`,
-// `before_script` and `after_script`, each a string or a list of strings.
-// The extends chain resolves here too: GitLab resolves `extends:` on ITS
-// side (the yaml package only resolves `<<:` merge keys), so a job that
-// receives its build lines from an extends parent is judged on the union of
-// the chain — a build line anywhere in it makes the job a build job.
-function jobScriptLines(job, document, seen = new Set()) {
-  if (!job || typeof job !== 'object' || seen.has(job)) return [];
-  seen.add(job);
+// The script lines one config block contributes for the given keys, each a
+// string or a list of strings.
+function scriptLinesOf(block, keys) {
   const lines = [];
-  for (const key of ['before_script', 'script', 'after_script']) {
-    const value = job[key];
+  for (const key of keys) {
+    const value = block[key];
     if (Array.isArray(value)) lines.push(...value.map((line) => String(line)));
     else if (value) lines.push(String(value));
   }
+  return lines;
+}
+
+// The script lines one job (or template) contributes: `script`,
+// `before_script` and `after_script`. The extends chain resolves here too:
+// GitLab resolves `extends:` on ITS side (the yaml package only resolves
+// `<<:` merge keys), so a job that receives its build lines from an extends
+// parent is judged on the union of the chain — a build line anywhere in it
+// makes the job a build job.
+function jobScriptLines(job, document, seen = new Set()) {
+  if (!job || typeof job !== 'object' || seen.has(job)) return [];
+  seen.add(job);
+  const lines = scriptLinesOf(job, ['before_script', 'script', 'after_script']);
   const parents = Array.isArray(job.extends) ? job.extends : job.extends ? [job.extends] : [];
   for (const parent of parents) {
     if (typeof parent !== 'string' || !document || typeof document[parent] !== 'object') continue;
@@ -760,13 +753,7 @@ const BUILD_LINE = /\b(?:docker\s+(?:buildx\s+)?build|buildx\s+build)\b/;
 function defaultScriptLines(document) {
   const def = document && typeof document === 'object' ? document.default : null;
   if (!def || typeof def !== 'object' || Array.isArray(def)) return [];
-  const lines = [];
-  for (const key of ['before_script', 'after_script']) {
-    const value = def[key];
-    if (Array.isArray(value)) lines.push(...value.map((line) => String(line)));
-    else if (value) lines.push(String(value));
-  }
-  return lines;
+  return scriptLinesOf(def, ['before_script', 'after_script']);
 }
 
 // Every job whose RESOLVED script runs a docker/buildx build must be one the
@@ -778,6 +765,7 @@ function defaultScriptLines(document) {
 // same script lines through `merge: true`.
 function findCiBuildLineGaps(document, jobs) {
   const discovered = new Set(jobs.map((job) => job.name));
+  const defaultLines = defaultScriptLines(document);
   const gaps = [];
   for (const [name, job] of Object.entries(document || {})) {
     // `default` is configuration, not a job: its lines are judged through
@@ -786,7 +774,7 @@ function findCiBuildLineGaps(document, jobs) {
     if (discovered.has(name)) continue;
     if (
       !jobScriptLines(job, document)
-        .concat(defaultScriptLines(document))
+        .concat(defaultLines)
         .some((line) => BUILD_LINE.test(line))
     )
       continue;

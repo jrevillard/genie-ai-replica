@@ -292,11 +292,16 @@
       # ${db:Status-Abbrev} filters dpkg TOMBSTONES: dpkg-query lists an
       # rc entry (removed, never purged) with its old version, and every
       # ascending branch switch leaves the old meta in rc (apt Remv never
-      # Purge) — an unfiltered head -1 reads a stale branch forever.
+      # Purge) — an unfiltered head -1 reads a stale branch forever. The
+      # globs must NOT reach nvidia-driver-pinning-* (the play installs it
+      # itself, 6 tasks up — an unfiltered 'nvidia-driver-*' made the
+      # family-absent repair path unreachable: the pin is the only match,
+      # the flavor guard refused it, the install could never run). hi = a
+      # held-installed package still counts.
       ansible.builtin.shell: |
         dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package} ${Version}\n' \
-          'nvidia-driver-*' 'nvidia-dkms-*' 'linux-modules-nvidia-*' 2>/dev/null \
-          | awk '$1 ~ /^ii/ {print $2 " " $3}' | sort | head -1
+          'nvidia-driver-[0-9]*' 'nvidia-driver-open' 'nvidia-dkms-*' 'linux-modules-nvidia-*' 2>/dev/null \
+          | awk '$1 ~ /^[ih]i/ {print $2 " " $3}' | sort | head -1
       register: installed_driver_stack
       changed_when: false
       check_mode: false
@@ -348,6 +353,29 @@
           repair the dpkg state before the driver install runs.
       when: apt_check.rc != 0
 
+    - name: Fail on half-configured NVIDIA packages
+      # apt-get check tests BrokenCount only and passes a HALF-CONFIGURED
+      # family (a failed DKMS postinst leaves the member iF with deps
+      # intact): state: present then no-ops, the play goes green with no
+      # built module, and the next apt run anywhere errors "dpkg was
+      # interrupted". A status outside these four needs `dpkg --configure -a`
+      # (or a re-run of the failed install) before this play may proceed.
+      ansible.builtin.shell: |
+        dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 'nvidia-*' 'libnvidia-*' 2>/dev/null \
+          | awk '$1 !~ /^(ii|hi|rc|un)/ {print}'
+      register: half_configured
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Refuse to run over half-configured packages
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} has half-configured NVIDIA packages (run
+          `dpkg --configure -a`, then re-run this play):
+          {{ half_configured.stdout | trim }}
+      when: half_configured.stdout | trim | length > 0
+
     - name: Ensure the driver meta is installed (pulls the whole family)
       ansible.builtin.apt:
         name: "{{ nvidia_driver_meta }}"
@@ -366,16 +394,10 @@
       when: driver_install is changed
       changed_when: false
 
-    - name: Keep the driver meta manual (its Depends chain survives autoremove)
-      ansible.builtin.command:
-        cmd: "apt-mark manual {{ nvidia_driver_meta }}"
-      register: driver_manual
-      # apt-mark TRANSLATES its output ('était déjà marqué...' in fr): parse
-      # English under a pinned locale, like the candidate check above.
-      environment:
-        LC_ALL: C
-      changed_when: >-
-        ('set to manually installed' in driver_manual.stdout) and ('already' not in driver_manual.stdout)
+    # The apt module itself runs `apt-mark manual` for the packages it
+    # installs — including no-op installs of already-installed ones
+    # (apt.py:837-838, python3-apt path): the autoremove-proof flag rides
+    # the install task above. No separate mark task.
 
     # apt config lists MERGE across apt.conf.d files (later files append, they
     # do not replace): the #clear directive is what makes this drop-in OWN the

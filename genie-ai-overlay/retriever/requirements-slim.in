@@ -46,9 +46,11 @@
 #     pandas, pydub, lz4, protobuf; the vendored
 #     `comps/cores/proto/docarray.py` only needs the BASE package).
 #
-# Regenerate with (the CPU index FIRST, and `unsafe-best-match` because uv's
-# default `first-index` stops at PyPI, where torch==2.13.0 IS the CUDA
-# build, and never reaches the CPU index's 2.13.0+cpu):
+# Regenerate with `make lock-retriever-slim` (repository root) — the
+# Makefile target is the canonical recipe (the CPU index FIRST, and
+# `unsafe-best-match` because uv's default `first-index` stops at PyPI,
+# where torch==2.13.0 IS the CUDA build, and never reaches the CPU index's
+# 2.13.0+cpu). The inline command it runs is:
 #   uv pip compile --generate-hashes --python-version 3.11 \
 #     --python-platform x86_64-manylinux_2_31 \
 #     --index-url https://download.pytorch.org/whl/cpu \

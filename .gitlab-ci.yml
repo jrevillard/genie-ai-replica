@@ -1363,6 +1363,12 @@ gemnasium-python-dependency_scanning:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+  # The template's analyzer jobs are advisory (allow_failure: true), so a
+  # guard in them cannot gate anything: the job would go red behind a green
+  # pipeline. The repo's own scans that must block promotion say so
+  # explicitly (container_scanning, .scan_template's users) - this base is
+  # one of them: a lock that measures nothing must not pass unnoticed.
+  allow_failure: false
   # NO default for either variable on purpose: an unset variable makes the
   # before_script's guard fail LOUDLY. A default (the dataprep's path) made
   # a future child that forgets the variable silently re-scan the dataprep

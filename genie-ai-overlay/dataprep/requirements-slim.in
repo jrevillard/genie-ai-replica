@@ -24,8 +24,8 @@
 # langchain, pypdf, soupsieve — #3166, the same rule), the otel
 # instrumentation tier near the bottom (its own block explains the
 # wrapt-driven move to 1.41.0/0.62b0 and the CVE-driven move to
-# 1.45.2/0.66b2), and the `lxml<6` cap (resolved
-# 5.4.0 = the fat lock's pin today; its own comment carries the rationale).
+# 1.45.2/0.66b2). The `lxml` floor below is NOT one of those deviations:
+# it tracks the fat lock's own pin, which #3171 lifted to 6.x as well.
 # The TRANSITIVE dependencies still float, and are hash-pinned in the
 # compiled lock.
 #

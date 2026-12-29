@@ -972,10 +972,17 @@ describe('scanElements — the tokenizer follow-ups (#3298, #3299, #3300, #3301,
   });
 
   test('a close sequence inside a comment bytes still ends an RCDATA body', () => {
-    // Vue parses no comment inside an RCDATA body: the first `</textarea`
-    // ends it even inside `<!-- … -->` (oracle: the textarea spans
-    // `<textarea><!-- </textarea>`), so the comment bytes must stay visible
-    // to the body scan
+    // Vue parses no comment inside an RCDATA body — but it still TRACKS the
+    // interpolation: the `{{` inside comment-shaped bytes opens one, and the
+    // close sequence inside it is protected (oracle: the textarea spans
+    // `<textarea><!-- {{ x --> </textarea> y }} z</textarea>` over the
+    // whole input, its interpolation covering the first close)
+    expect(scanElements('<textarea><!-- {{ x --> </textarea> y }} z</textarea>', () => true)[0].html).toBe(
+      '<textarea><!-- {{ x --> </textarea> y }} z</textarea>'
+    );
+    // a close inside comment bytes with no interpolation still ends the
+    // body: the first `</textarea>` ends it even inside `<!-- … -->`
+    // (oracle: the textarea spans `<textarea><!-- </textarea>`)
     expect(elementsOf('<textarea><!-- </textarea> --></textarea>', 'textarea').map((e) => e.html)).toEqual([
       '<textarea><!-- </textarea>'
     ]);

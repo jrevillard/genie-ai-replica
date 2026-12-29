@@ -1076,16 +1076,18 @@ function rcdataCloseStart(src, from, name) {
  *  next real tag closes it: a `<` that opens no tag is text, and it belongs
  *  to the region it sits in — the text after the LAST tag of a template
  *  belongs to the element that is still open there. */
-/** The scanning copy of one template: every `<` that Vue's tokenizer would
- *  never read as a tag start is blanked (CUT — same length, offsets hold).
- *  Comment spans are recorded but NOT blanked: the scan skips a markup
- *  comment itself (#3299), and a comment inside an RCDATA/RAWTEXT body is
- *  that body's own text, so its bytes must stay visible to the body scan.
- *  Inside `{{`…`}}` — where the tokenizer tracks the expression and reads
- *  no tag — every `<` is blanked; but a `{{` that OPENS inside a comment
- *  span starts no interpolation (the comment state consumes it), so the
- *  pairing is skipped there and a lookalike inside a comment can never pair
- *  with a real `}}` after it and blank the real markup between. */
+/** The MARKUP scanning copy of one template: every `<` that Vue's tokenizer
+ *  would never read as a tag start is blanked (CUT — same length, offsets
+ *  hold). Comment spans are recorded but NOT blanked: the scan skips a
+ *  markup comment itself (#3299), and a comment inside an RCDATA/RAWTEXT
+ *  body is that body's own text, so its bytes must stay visible to the body
+ *  scan. Inside `{{`…`}}` — where the tokenizer tracks the expression and
+ *  reads no tag — every `<` is blanked; but a `{{` that OPENS inside a
+ *  comment span starts no interpolation (the comment state consumes it), so
+ *  the pairing is skipped there and a lookalike inside a comment can never
+ *  pair with a real `}}` after it and blank the real markup between. (The
+ *  RCDATA body has its own copy with the plain pairing — it reads no
+ *  comment state, see `parseElements`.) */
 function blankScanCopy(text) {
   const spans = [];
   const comment = /<!--[\s\S]*?-->/g;
@@ -1109,13 +1111,21 @@ function blankScanCopy(text) {
 }
 
 function parseElements(template) {
-  // `raw` is the template as written; `src` is the scanning copy (see
-  // `blankScanCopy`): same length, so offsets hold — a markup comment is
-  // NOT pre-stripped anywhere: the scan skips it in markup regions only, so
-  // an RCDATA/RAWTEXT body keeps the comment bytes that are its own text
+  // `raw` is the template as written; `src` is the MARKUP scan copy (see
+  // `blankScanCopy`) and `rcdataSrc` the RCDATA body's — same length as
+  // `raw`, so offsets hold everywhere. A markup comment is NOT pre-stripped
+  // anywhere: the scan skips it in markup regions only, so an
+  // RCDATA/RAWTEXT body keeps the comment bytes that are its own text
   // (#3299)
   const raw = template;
   const src = blankScanCopy(raw);
+  // The RCDATA body's tokenizer tracks interpolations but reads NO comment
+  // state: `{{` inside comment-shaped bytes still opens an interpolation
+  // and protects a close sequence inside it — the oracle spans
+  // `<textarea><!-- {{ x --> </textarea> y }} z</textarea>` over the whole
+  // input, the interpolation covering the first close. Its scan copy pairs
+  // the plain way, so that close is CUT-blanked and the body scan skips it.
+  const rcdataSrc = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, CUT));
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
   const stack = []; // the open elements, the most recent first
@@ -1220,28 +1230,33 @@ function parseElements(template) {
     // so the index answers for both (#3298).
     if (entersRcdata(name) || entersRawtext(name)) {
       const rawtext = entersRawtext(name);
-      const m = rcdataCloseStart(rawtext ? raw : src, j, name);
+      // WHICH copy the body scan reads is the one behavioral difference
+      // (#3298): RCDATA tracks interpolations (its own copy, comment-blind
+      // the way its tokenizer reads no comment state), RAWTEXT tracks none
+      // (the raw text).
+      const bodySrc = rawtext ? raw : rcdataSrc;
+      const m = rcdataCloseStart(bodySrc, j, name);
       if (m === -1) {
         i = src.length;
         continue;
       }
-      if (!rawtext || src[m] === '<') {
-        // RCDATA always lands on a real `<` of `src` (its scan reads the
-        // blanked copy), and so does a RAWTEXT close outside `{{ }}`: the
-        // loop takes it from here — the body is attributed as the text
-        // before the close tag, and the close handling runs as usual.
+      if (src[m] === '<') {
+        // the loop's own copy has the real `<`: it takes over from here —
+        // the body is attributed as the text before the close tag, and the
+        // close handling runs as usual
         i = m;
         continue;
       }
-      // A RAWTEXT close inside `{{ }}` sits where `src` carries CUT for the
-      // `<` — the loop could never see it, so the close is applied here, the
-      // way the loop would: the body is the element's own text, the close
-      // matches case-insensitively and ends at its first `>`.
+      // The close sits where the MARKUP copy carries CUT for the `<` (a
+      // body-internal pairing the loop could never see) — the close is
+      // applied here, the way the loop would: the body is the element's own
+      // text, the close matches case-insensitively and ends at its first
+      // `>`, read from the copy the body scan anchored on.
       const between = raw.slice(textEnd, m);
       if (stack.length && HAS_TEXT.test(between)) stack[0].text += between;
-      const gt = src.indexOf('>', m);
+      const gt = bodySrc.indexOf('>', m);
       const closeEnd = gt === -1 ? src.length : gt + 1;
-      const close = CLOSE_TAG_NAME.exec(raw.slice(m, closeEnd));
+      const close = CLOSE_TAG_NAME.exec(bodySrc.slice(m, closeEnd));
       applyClose(m, closeEnd, close ? close[1] : '');
       textEnd = closeEnd;
       i = closeEnd;

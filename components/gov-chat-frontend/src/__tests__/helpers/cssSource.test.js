@@ -1118,6 +1118,34 @@ describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
     // a closed pairing still blanks only its own span
     expect(elementsOf('<div>{{ a }} <b>x</b></div>', 'b')).toHaveLength(1);
   });
+
+  test('a {{ inside a tag’s markup is tag-state text and opens no pairing', () => {
+    // Vue's interpolation dispatch lives in the TEXT states only: a `{{`
+    // inside an open tag's attribute region is attribute text, whether the
+    // pairing it would form is unclosed (the reader blanked the rest of the
+    // input — a regression the first #3306 cut carried) or closed (the
+    // reader blanked the markup between — pre-existing). The oracle renders
+    // the <b> in both, with the attribute read whole.
+    expect(elementsOf('<div title="{{ x "> <b class="y">t</b>', 'b').map((e) => e.tag)).toEqual(['<b class="y">']);
+    expect(elementsOf('<div title="{{ x "> <b class="y">t</b> }}', 'b').map((e) => e.tag)).toEqual(['<b class="y">']);
+    expect(attributesOf('<div title="{{ x ">')).toEqual([{ name: 'title', value: '{{ x ', hasValue: true }]);
+    // a text-state `{{` still protects the rest of the input (#3306)
+    expect(elementsOf('<div title="a"> {{ y <b>x</b>', 'b')).toEqual([]);
+  });
+
+  test('a `/` ends an attribute name, the way Vue reads it', () => {
+    // Vue's stateInAttrName ends the name on `=` or the end-of-tag-section
+    // (`/` included): `a/b="x>y"` is the TWO attributes `a` and `b="x>y"`
+    // (oracle: props a, b). The reader folded `/` into the name — one junk
+    // attribute — so an attribute gate missed the prop the real parse
+    // carries.
+    expect(attributesOf('<div a/b="x>y">')).toEqual([
+      { name: 'a', value: '', hasValue: false },
+      { name: 'b', value: 'x>y', hasValue: true }
+    ]);
+    // the tag reader already agreed (the #3269 pin's shape, unchanged)
+    expect(elementsOf('<div a/b="x>y">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a/b="x>y">']);
+  });
 });
 
 describe('elementsWithClass', () => {

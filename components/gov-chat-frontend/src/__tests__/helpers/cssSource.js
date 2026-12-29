@@ -266,11 +266,19 @@ const CUT = '\u0000';
 const HTML_SPACE = ' \t\n\f\r';
 const HTML_SPACE_RE = new RegExp(`[${HTML_SPACE}]`);
 const HTML_SPACE_RUN_RE = new RegExp(`[${HTML_SPACE}]+`);
-/** The attribute-name enders and the unquoted-value enders of the tag
- *  reader — the ASCII five (plus `=` / `>`), not `\s` (#3305): a lookalike
- *  byte is a name/value character, the way Vue's attribute states read it. */
-const ATTR_NAME_END_RE = new RegExp(`[${HTML_SPACE}=>]`);
+/** The attribute-name enders of the attribute reader — `=`, `>`, `/` and
+ *  the ASCII five, not `\s`: Vue's stateInAttrName ends the name on `=` or
+ *  the end-of-tag-section (`/` included, so `a/b="x"` is the two attributes
+ *  `a` and `b`), and a lookalike byte is a name character (#3305). The
+ *  unquoted-value enders are the ASCII five and `>` (#3305). */
+const ATTR_NAME_END_RE = new RegExp(`[${HTML_SPACE}/=>]`);
 const UNQUOTED_VALUE_END_RE = new RegExp(`[${HTML_SPACE}>]`);
+/** The NAME REGION of a tag text, for the attribute reader: everything up
+ *  to the first end-of-tag-section byte (`/`, `>` or the ASCII five — the
+ *  class the open-tag grammar folds on, #3305). A name that folded a byte
+ *  runs to the tag's `>` and carries no attributes. Hoisted beside the two
+ *  enders above so the hot loop allocates no regex. */
+const TAG_HEAD_RE = new RegExp(`^<[^${HTML_SPACE}/>]+`);
 
 /** The whitespace test of the SELECTOR-side readers (`valueRanges`'s
  *  unquoted-attribute-value ranges): the CSS side carries no tokenizer
@@ -1062,6 +1070,49 @@ function commentSpans(text) {
   return ends;
 }
 
+/** True when a `{{` at `at` sits inside a tag's markup: the tokenizer is in
+ *  a tag state there and the `{{` is name/attribute text, where the
+ *  interpolation dispatch never fires (it lives in the text states only —
+ *  a `{{` in an attribute opens no pairing, whether the pairing it would
+ *  form is closed or unclosed). The region is read with the same
+ *  classifiers the scan consumes: an open tag ends where `tagEnd` says, a
+ *  close tag at its first `>` (#3268), a bogus comment / declaration /
+ *  processing instruction at its `>`, a CDATA section at its `]]>`, a
+ *  comment at the one comment reader's close. Only a `<` the pairing did
+ *  not blank can open a region — a CUT is invisible to the loop the same
+ *  way. */
+function inTagMarkup(text, chars, at, commentEnds) {
+  let q = at - 1;
+  while (q >= 0 && !(text[q] === '<' && chars[q] !== CUT)) q -= 1;
+  if (q < 0) return false;
+  const c = text[q + 1] || '';
+  let end;
+  if (text.startsWith('<!--', q)) {
+    end = commentEnds.get(q);
+    if (end === undefined) {
+      const close = text.indexOf('-->', q + 2);
+      end = close === -1 ? text.length : close + 3;
+    }
+  } else if (c === '!' || c === '?') {
+    if (text.startsWith('<![CDATA[', q)) {
+      const term = text.indexOf(']]>', q + 9);
+      end = term === -1 ? text.length : term + 3;
+    } else {
+      const gt = text.indexOf('>', q + 2);
+      end = gt === -1 ? text.length : gt + 1;
+    }
+  } else if (c === '/') {
+    const gt = text.indexOf('>', q);
+    end = gt === -1 ? text.length : gt + 1;
+  } else if (/[A-Za-z]/.test(c)) {
+    end = tagEnd(text, q).end;
+  } else {
+    // a `<` that opens no tag is text — text state at `at`
+    return false;
+  }
+  return at < end;
+}
+
 /** CUT-blank every `<` inside a `{{`…`}}` pairing that opens at or after
  *  `from` — inside a pairing the tokenizer tracks the expression and reads
  *  no tag — returning `text` unchanged when no pairing carries a `<`. An
@@ -1071,10 +1122,12 @@ function commentSpans(text) {
  *  is protected (#3306). A `{{` that OPENS inside one of `spans` (the
  *  comment spans, sorted) starts no pairing — the markup tokenizer's comment
  *  state consumes it, so a lookalike inside a comment can never pair with a
- *  real `}}` after it and blank the real markup between — while the RCDATA
- *  body's pairing passes no spans (its tokenizer reads no comment state).
- *  Same length either way, so offsets hold. */
-function blankInterpolations(text, from, spans = []) {
+ *  real `}}` after it and blank the real markup between — and a `{{` inside
+ *  a TAG's markup starts none either (the guard fires only when
+ *  `commentEnds` is passed: the RCDATA body's pairing passes no spans and
+ *  reads no tag states — its `<` bytes are body text, never tags). Same
+ *  length either way, so offsets hold. */
+function blankInterpolations(text, from, spans = [], commentEnds = null) {
   let i = text.indexOf('{{', from);
   if (i === -1) return text;
   let s = 0; // the monotonic cursor over the sorted spans
@@ -1085,6 +1138,12 @@ function blankInterpolations(text, from, spans = []) {
     if (s < spans.length && i >= spans[s][0]) {
       // inside a comment span: no pairing starts here — the next candidate
       // is the next `{{` after the lookalike
+      i = text.indexOf('{{', i + 2);
+      continue;
+    }
+    if (commentEnds && inTagMarkup(text, chars, i, commentEnds)) {
+      // tag state: no pairing starts here — the next candidate is the next
+      // `{{` after the lookalike
       i = text.indexOf('{{', i + 2);
       continue;
     }
@@ -1189,7 +1248,7 @@ function parseElements(template) {
   const raw = template;
   const commentEnds = commentSpans(raw);
   const spans = Array.from(commentEnds);
-  const src = blankInterpolations(raw, 0, spans);
+  const src = blankInterpolations(raw, 0, spans, commentEnds);
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
   const stack = []; // the open elements, the most recent first
@@ -1452,7 +1511,7 @@ function elementsOf(template, tagName) {
  *  that folded a byte runs to the tag's `>` and carries no attributes. */
 function attributesOf(tag) {
   const attrs = [];
-  const head = new RegExp(`^<[^${HTML_SPACE}/>]+`).exec(tag);
+  const head = TAG_HEAD_RE.exec(tag);
   let i = head ? head[0].length : 1;
   while (i < tag.length) {
     while (i < tag.length && HTML_SPACE_RE.test(tag[i])) i += 1;

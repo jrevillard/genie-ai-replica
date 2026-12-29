@@ -520,6 +520,24 @@ def split_regions(text: str, max_chars: int = REGION_MAX_CHARS) -> list[tuple[in
 # still holds its own model copy.
 _analyze_lock = threading.Lock()
 
+# Repo-anchor exemption shape (#3292): scheme-less, no port, no credentials —
+# a bare path token ending in a documentation extension. The no-`:` property
+# is what keeps every real URL (scheme, port, userinfo) outside the shape.
+_MD_ANCHOR_RE = re.compile(r"^[\w./\\-]*\.(?:md|markdown)$", re.IGNORECASE)
+
+
+def is_repo_markdown_anchor(text: str) -> bool:
+    """True when a URL hit's matched text is the corpus's own doc anchor.
+
+    `./service_directory.md`, `directory.md`, `concepts/x.md` — the
+    UrlRecognizer reads these as domain.TLD (.md is a real ccTLD) and
+    flagged every OKF cross-link as a PII occurrence, pushing every
+    linked repository behind the steward review gate (#3292). Genuine
+    URLs (a scheme, a port, userinfo) never match this shape and stay
+    screened as before.
+    """
+    return bool(_MD_ANCHOR_RE.match(text.strip()))
+
 
 def get_analyzer() -> AnalyzerEngine:
     """Lazy singleton so /health answers before the (slow) first model load.
@@ -626,6 +644,20 @@ def scan(req: ScanRequest):
                 region_results = engine.analyze(
                     text=chunk, language=item.language, entities=entities, score_threshold=req.threshold
                 )
+                # Repo-anchor exemption (#3292): a scheme-less token ending in
+                # .md/.markdown is the corpus's own cross-link syntax, not an
+                # online identifier — the UrlRecognizer matches `directory.md`
+                # as domain.TLD (.md is a real ccTLD), which flagged every OKF
+                # cross-link and pushed every linked repository behind the
+                # steward review gate. Filtered BEFORE the anonymizer so the
+                # redacted text carries no ghost marker either. A URL with a
+                # scheme, port or credentials can never match the anchor shape
+                # (the regex admits no `:`), so genuine links stay screened.
+                region_results = [
+                    r
+                    for r in region_results
+                    if not (r.entity_type == "URL" and is_repo_markdown_anchor(chunk[r.start : r.end]))
+                ]
                 entity_types = {r.entity_type for r in region_results}
                 operators = {e: OperatorConfig("replace", params={"new_value": f"[PII:{e}]"}) for e in entity_types}
                 anon = anonymizer.anonymize(text=chunk, analyzer_results=region_results, operators=operators)

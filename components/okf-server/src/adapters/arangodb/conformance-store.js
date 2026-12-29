@@ -26,6 +26,13 @@ function createConformanceStore({ getDb, aql }) {
   //     "1000-01-01x") that the old unguarded compare miscounted.
   // Param order matches the ops (today, now) — one order everywhere, the
   // two adjacent clock values can never silently swap.
+  // `now` is OPTIONAL and derivable: a legacy 2-arg caller (today only)
+  // must keep working, and an undefined interpolation would VANISH from
+  // the rendered query text (arangojs drops undefined binds) leaving
+  // invalid AQL — the CI failure the review round caught. The derivation
+  // anchors at the injected today's UTC midnight: deterministic, and no
+  // ambient clock is read.
+  const nowMsOf = (today, now) => now ?? Date.parse(`${today}T00:00:00Z`);
   const STALE_EXPR = (todayBind, nowBind) => aql`
         (
           (d.stale_after_instant != null && d.stale_after_instant <= ${nowBind}) ||
@@ -34,6 +41,7 @@ function createConformanceStore({ getDb, aql }) {
 
   const store = {
     repoMetrics: async (repo_id, today, now) => {
+      const nowMs = nowMsOf(today, now);
       const db = await getDb();
       const cursor = await db.query(aql`
         FOR d IN ${db.collection(COLLECTION)}
@@ -41,7 +49,7 @@ function createConformanceStore({ getDb, aql }) {
         COLLECT AGGREGATE
           concept_count = COUNT(),
           conformance_issue_count = SUM(LENGTH(d.conformance_issues || [])),
-          stale_concept_count = SUM(${STALE_EXPR(today, now)}),
+          stale_concept_count = SUM(${STALE_EXPR(today, nowMs)}),
           index_docs = SUM((d.concept_id == 'index') ? 1 : 0),
           pii_hits = SUM((LENGTH(d.pii_findings.occurrences || []) > 0 && LENGTH(d.pii_resolutions || []) == 0) ? 1 : 0)
         RETURN {
@@ -55,6 +63,7 @@ function createConformanceStore({ getDb, aql }) {
       return await cursor.all();
     },
     debtByRepos: async (repoIds, today, now) => {
+      const nowMs = nowMsOf(today, now);
       const db = await getDb();
       const cursor = await db.query(aql`
         LET ids = ${repoIds}
@@ -62,7 +71,7 @@ function createConformanceStore({ getDb, aql }) {
         FILTER d.repo_id IN ids
         COLLECT repo = d.repo_id INTO g = {
           ci: LENGTH(d.conformance_issues || []),
-          stale: ${STALE_EXPR(today, now)},
+          stale: ${STALE_EXPR(today, nowMs)},
           pii: (LENGTH(d.pii_findings.occurrences || []) > 0 && LENGTH(d.pii_resolutions || []) == 0) ? 1 : 0,
           isIndex: (d.concept_id == 'index') ? 1 : 0
         }

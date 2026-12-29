@@ -214,6 +214,23 @@ describe('the arangodb adapter', () => {
     expect(debtRendered.text).toContain('stale_after_instant');
     expect(debtRendered.text).toContain('SUBSTRING(d.stale_after, 0, 10)');
   });
+
+  test('a LEGACY 2-arg call (today only) still renders a bound now — derived at UTC midnight of today', async () => {
+    // The CI failure this pins: arangojs DROPS an undefined interpolation
+    // from the query text, so an unbound `now` used to leave `<= ) ||` —
+    // invalid AQL. A 2-arg caller must keep working.
+    const cursor = { all: async () => [] };
+    const query = jest.fn(async () => cursor);
+    const getDb = async () => ({ collection: () => ({}), query });
+    const store = createConformanceStore({ getDb, aql: (strings, ...vals) => ({ strings, vals }) });
+    await store.repoMetrics('r1', '2026-06-01');
+    await store.debtByRepos(['a'], '2026-06-01');
+    for (const call of query.mock.calls) {
+      const { vals } = renderMock(call[0]);
+      expect(vals).toContain(Date.parse('2026-06-01T00:00:00Z')); // the derived instant, bound
+      expect(vals.every((v) => v !== undefined)).toBe(true); // no dropped bind → valid text
+    }
+  });
 });
 
 describe('validateConcept W2.3 timestamp forms (ADR okf-046, #3276)', () => {

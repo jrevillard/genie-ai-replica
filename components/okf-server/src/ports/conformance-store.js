@@ -7,6 +7,9 @@
  * adapter concerns — the domain passes repo ids and the two injected
  * clock reads: `today` (the UTC date, legacy lexical compare) and `now`
  * (the UTC instant in ms, W2.3's instant compare for stale_after_instant).
+ * `now` is OPTIONAL: a legacy 2-arg caller passes today only, and the
+ * adapter derives the instant at today's UTC midnight (an undefined
+ * interpolation would vanish from the rendered query text — invalid AQL).
  *
  * THE STALENESS CONTRACT over okf_concepts_meta rows (ADR okf-046 W2.3,
  * #3276 — written by concept-meta, read here, so it is stated HERE):

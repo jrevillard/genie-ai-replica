@@ -12,11 +12,20 @@ WORKDIR /app
 COPY document-repository/package*.json ./
 COPY shared/lib ./shared-lib
 
-# 2. Run 'npm ci' (root + shared-lib) — uses pinned package-lock.json
+# 2. Run 'npm ci --omit=dev' (root + shared-lib) — uses pinned package-lock.json.
+# --omit=dev (#3294, the #3249 defect class): the runtime stage copies both
+# node_modules trees verbatim, so every devDependency installed here (jest,
+# jest-junit, eslint, prettier, supertest, nodemon, ...) would ship in the
+# final image. Nothing at runtime requires one: the test, lint and format
+# tooling runs on the host (see the developer quickstart), and the shared
+# library's runtime dependencies stay in its own nested node_modules —
+# only its `dependencies` are installed there now. NODE_ENV=production in
+# the runtime stage does not prune an existing install; the omission has
+# to happen at install time.
 RUN npm config set registry https://registry.npmjs.org/ && \
-    npm ci --verbose --fetch-timeout 600000
+    npm ci --omit=dev --verbose --fetch-timeout 600000
 WORKDIR /app/shared-lib
-RUN npm ci
+RUN npm ci --omit=dev
 WORKDIR /app
 RUN rm -rf /app/node_modules/shared-lib
 

@@ -145,7 +145,7 @@ Defined in
 [`components/gov-chat-backend/src/host/http/routers/admin-routes.js:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/admin-routes.js#L148).
 Registered for `/api/admin` in the `ROUTE_CONFIGS` table at
 `components/gov-chat-backend/src/host/main.js:218-224` (entry
-`{ file: 'admin-routes', paths: ['/api/admin'] }`),
+`{ file: 'admin-routes', paths: ['/api/admin'], serviceName: 'adminDashboardService', extraServiceName: 'logsService', keycloakAuth: true }`),
 mounted at runtime by `registerRoutes()` called at
 `components/gov-chat-backend/src/host/main.js:516`, then guarded by
 `keycloakAuthMiddleware.requireAdmin` at

@@ -697,9 +697,8 @@ open https://localhost:8529
 
 ```bash
 cd components/gov-chat-backend
-npm test                  # All Jest tests (~30 files, flat under __tests__/)
+npm test                  # All Jest suites (~165, nested under __tests__/) + the real-crypto node --test suite
 npm run test:contract     # Filters to --testPathPatterns='__tests__/routes/' (route-handler tests)
-npm run test:coverage
 ```
 
 `createApp()` pattern: tests construct an isolated Express app via
@@ -728,7 +727,7 @@ npm run test:coverage
 
 ```bash
 cd mobile/genie_ai_mobile
-flutter test              # aliased as `npm run test:flutter` at the repo root
+flutter test              # run from the mobile directory
 ```
 
 ### OPEA

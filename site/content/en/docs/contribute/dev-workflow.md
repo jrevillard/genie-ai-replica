@@ -122,7 +122,7 @@ npm test            # every required env var is documented in the site
 ## Dependencies
 
 GENIE.AI pins its Python dependencies per overlay module. The `dataprep/`
-module ships a `requirements.in` and a locked `requirements-slim.txt`
+module ships a `requirements-slim.in` and a locked `requirements-slim.txt`
 (the `retriever/` and `reranker/` modules retired with the legacy-query
 family, #3143 — their locks left with them). Update by running
 `make lock-dataprep-slim` from the **repo root** — the Makefile lives at the
@@ -131,7 +131,7 @@ project root and does the `cd` into the module itself. The underlying
 it carries the index flags the committed lock was built with):
 
 ```bash
-uv pip compile requirements.in \
+uv pip compile requirements-slim.in \
   --generate-hashes \
   --python-version <FLOOR> \
   --python-platform x86_64-manylinux_2_31 \

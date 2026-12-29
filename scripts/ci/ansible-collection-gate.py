@@ -17,6 +17,8 @@ point that enforces the invariant.
 6. the FALLBACK installs, on an ordinary day, into its own path.
 7. the fallback's pins versus the release galaxy resolves TODAY are
    compared, and a difference is named.
+8. on an ordinary day the two install paths' INSTALLED sets are
+   compared, and a difference is REPORTED (#3282).
 
 The job's before_script selects the manifest (canonical, falling back to
 the git-pinned one on a galaxy endpoint failure) and writes its path to

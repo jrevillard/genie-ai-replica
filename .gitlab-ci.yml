@@ -8234,7 +8234,9 @@ verify:ansible-collection-gate:
     # The gate imports the pinned controller (COLLECTIONS_PATHS,
     # __version__) and parses the manifests' YAML; its floor helper reads
     # packaging's SpecifierSet. The pin matches docs:validate's
-    # before_script — the pair must not drift with PyPI's cadence.
+    # before_script — the pair must not drift with PyPI's cadence, and
+    # tests/docs-validate/check-galaxy-trigger-shapes.sh fails on a
+    # split pin.
     - pip install --cache-dir .cache/pip "pytest==${PYTEST_VERSION}" "ansible-core==2.19.15" "pyyaml==6.0.2" packaging
   script:
     - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_ansible_collection_gate.py" -q

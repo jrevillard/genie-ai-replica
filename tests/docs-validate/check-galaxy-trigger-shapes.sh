@@ -63,7 +63,9 @@ grep -q '\[ "$RC" -eq 124 \]' "$CIFILE" ||
 # (a floor the twin's controller satisfies but the job's does not — or
 # the reverse — would desync the two verdicts). The pin must be ONE
 # literal across the file.
-PINS=$(grep -o 'ansible-core==[0-9.]*' "$CIFILE" | sort -u)
+PINS=$(grep -o 'ansible-core==[0-9.]*' "$CIFILE" | sort -u || true)
+[ -n "$PINS" ] ||
+  fail "no ansible-core pin literal found in $CIFILE - the controller pin vanished (docs:validate and its verify twin both carry one)"
 [ "$(printf '%s\n' "$PINS" | grep -c .)" -eq 1 ] ||
   fail "the ansible-core pin is carried as more than one distinct literal in $CIFILE ($(printf '%s' "$PINS" | tr '\n' ' ')) - docs:validate and its verify twin must not drift"
 

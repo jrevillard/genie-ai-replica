@@ -59,12 +59,14 @@ Two important behaviours:
 1. **`exclude_unset=True, exclude_none=True`.** Any field the caller does
    *not* set falls back to the env var / in-code default. You don't need
    to repeat the whole schema — send only what you want to override.
-2. **Encoding the label filter.** The label filter is encoded in the
+2. **Encoding the label filter.** The label filter was encoded in the
    standard `search_start` field (`"chunk"` / `"chunk_label_filter"`).
-   Overriding `search_start` overrides the auto-filter — see
-   `encode_filter_labels` (defined in
-   `genie-ai-overlay/core/label_contract.py`, imported and called at
-   `genieai_chatqna.py:933-936`) and the data contract note in
+   Overriding `search_start` overrode the auto-filter — the encoding
+   helper (`encode_filter_labels`, defined in the retired
+   `genie-ai-overlay/core/label_contract.py` and called from
+   `genieai_chatqna.py:933-936`) left with the legacy-query family
+   (#3143 — the git history keeps both). The surviving `search_start`
+   semantics are the data contract note in
    [Retrieval → Label filtering]({{< relref "retrieval" >}}).
 
 ## Retriever overrides

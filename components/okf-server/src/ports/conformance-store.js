@@ -7,6 +7,17 @@
  * adapter concerns — the domain passes repo ids and the two injected
  * clock reads: `today` (the UTC date, legacy lexical compare) and `now`
  * (the UTC instant in ms, W2.3's instant compare for stale_after_instant).
+ *
+ * THE STALENESS CONTRACT over okf_concepts_meta rows (ADR okf-046 W2.3,
+ * #3276 — written by concept-meta, read here, so it is stated HERE):
+ * `stale_after_instant` is tri-state —
+ *   - a NUMBER (ms): the row is W2.3-era; staleness compares the instant;
+ *   - explicit NULL: the value is not a valid OKF timestamp — the row is
+ *     NEVER stale (the concept's staleness is undefined, never guessed);
+ *   - the COLUMN ABSENT: a pre-W2.3 legacy row — staleness rides the
+ *     historical lexical compare of the stale_after STRING (guarded to a
+ *     date-shaped prefix, which keeps the full-ISO values the live corpus
+ *     carries counting while excluding unparseable garbage).
  */
 const PORT_MEMBERS = ['repoMetrics', 'debtByRepos'];
 

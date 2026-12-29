@@ -7,6 +7,9 @@ const { PORT_MEMBERS } = require('../../ports/conformance-store');
 const { assertPort } = require('../../domain/port-check');
 
 const COLLECTION = 'okf_concepts_meta';
+// The legacy-branch date-prefix pattern, bound from JS (no AQL string-escape
+// traps). Module-level: built once, closes over nothing.
+const DATE_PREFIX_RE = '^\\d{4}-\\d{2}-\\d{2}$';
 
 function createConformanceStore({ getDb, aql }) {
   // W2.3 staleness predicate (ADR okf-046, #3276) — the ONE definition for
@@ -21,9 +24,9 @@ function createConformanceStore({ getDb, aql }) {
   //     have silently flipped them from stale to not-stale), while the
   //     prefix pattern still excludes unparseable garbage ("next week",
   //     "1000-01-01x") that the old unguarded compare miscounted.
-  // The pattern is bound from JS (no AQL string-escape traps).
-  const DATE_PREFIX_RE = '^\\d{4}-\\d{2}-\\d{2}$';
-  const STALE_EXPR = (nowBind, todayBind) => aql`
+  // Param order matches the ops (today, now) — one order everywhere, the
+  // two adjacent clock values can never silently swap.
+  const STALE_EXPR = (todayBind, nowBind) => aql`
         (
           (d.stale_after_instant != null && d.stale_after_instant <= ${nowBind}) ||
           (!HAS(d, 'stale_after_instant') && d.stale_after != null && SUBSTRING(d.stale_after, 0, 10) =~ ${DATE_PREFIX_RE} && d.stale_after <= ${todayBind})
@@ -38,7 +41,7 @@ function createConformanceStore({ getDb, aql }) {
         COLLECT AGGREGATE
           concept_count = COUNT(),
           conformance_issue_count = SUM(LENGTH(d.conformance_issues || [])),
-          stale_concept_count = SUM(${STALE_EXPR(now, today)}),
+          stale_concept_count = SUM(${STALE_EXPR(today, now)}),
           index_docs = SUM((d.concept_id == 'index') ? 1 : 0),
           pii_hits = SUM((LENGTH(d.pii_findings.occurrences || []) > 0 && LENGTH(d.pii_resolutions || []) == 0) ? 1 : 0)
         RETURN {
@@ -59,7 +62,7 @@ function createConformanceStore({ getDb, aql }) {
         FILTER d.repo_id IN ids
         COLLECT repo = d.repo_id INTO g = {
           ci: LENGTH(d.conformance_issues || []),
-          stale: ${STALE_EXPR(now, today)},
+          stale: ${STALE_EXPR(today, now)},
           pii: (LENGTH(d.pii_findings.occurrences || []) > 0 && LENGTH(d.pii_resolutions || []) == 0) ? 1 : 0,
           isIndex: (d.concept_id == 'index') ? 1 : 0
         }

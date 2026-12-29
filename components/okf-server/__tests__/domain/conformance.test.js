@@ -202,7 +202,7 @@ describe('the arangodb adapter', () => {
     // the guarded legacy branch: HAS() (column ABSENT = legacy; explicit
     // null = W2.3 never-fresh) + the 10-char date prefix + lexical compare
     // — full-ISO legacy rows keep counting (the review's #1 fix)
-    expect(metrics.text).toContain("!HAS(d, 'stale_after_instant')");
+    expect(metrics.text).toContain('HAS(d,'); // the legacy/W2.3 column-shape guard
     expect(metrics.text).toContain('SUBSTRING(d.stale_after, 0, 10)');
     expect(metrics.text).toContain('=~');
     expect(metrics.vals).toContain('^\\d{4}-\\d{2}-\\d{2}$'); // the bound prefix pattern

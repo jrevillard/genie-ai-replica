@@ -258,7 +258,7 @@ function createConceptMetaService(deps) {
       index_status: 'parsed', // orchestrator/worker transitions to indexed|failed (2.9.1/2.9.4)
       trust_tier: p.trust_tier || 'unverified',
       stale_after: staleAfter,
-      stale_after_instant: p.stale_after_instant != null ? p.stale_after_instant : null, // W2.3: ms instant; null = never fresh (legacy rows have no column at all)
+      stale_after_instant: p.stale_after_instant ?? null, // W2.3: ms instant; null = never fresh (legacy rows have no column at all)
       verified: p.verified ?? null,
       sources: Array.isArray(p.sources) ? p.sources : [],
       pii_state: 'unknown', // superseded on scan (2.8 pii-service); never downgraded on update
@@ -1102,7 +1102,7 @@ function createConceptMetaService(deps) {
       links: Array.isArray(parsed.links) ? dedupeLinksForStorage(parsed.links) : existing.links || [],
       status: parsed.status || existing.status,
       stale_after: parsed.stale_after || null,
-      stale_after_instant: parsed.stale_after_instant != null ? parsed.stale_after_instant : null, // W2.3 (#3276)
+      stale_after_instant: parsed.stale_after_instant ?? null, // W2.3 (#3276)
       trust_tier: parsed.trust_tier || existing.trust_tier,
       content_hash: newHash,
       // Hash change → reset to 'parsed' so the worker re-indexes. Otherwise
@@ -1340,21 +1340,21 @@ function createConceptMetaService(deps) {
     // CLEARED (the RFC 7386 null patch deletes the key) with a visible
     // warning. FORMAT-level rule only; nothing is content-specific.
     if (fm.stale_after !== undefined && fm.stale_after !== null && fm.stale_after !== '') {
-      // a Date instance is the js-yaml 1.1 coercion ARTIFACT, never an
+      // ONE grammar (ADR okf-046 W2.3): classification and remedy both ride
+      // parseTimestamp — the no-offset result carries the calendar-validated
+      // datePart, so the remedy never re-parses with a second parser (a
+      // second grammar classified and healed different value sets).
+      // A Date instance is the js-yaml 1.1 coercion ARTIFACT, never an
       // authorial choice — it still normalizes to date-only below even
-      // though the W2.3 helper accepts it as a valid datetime.
-      const isSpecForm = !(fm.stale_after instanceof Date) && parseTimestamp(fm.stale_after).ok;
+      // though the helper accepts it as a valid datetime.
+      const sp = parseTimestamp(fm.stale_after);
+      const isSpecForm = !(fm.stale_after instanceof Date) && sp.ok;
       if (!isSpecForm) {
         let normalized = null;
         if (fm.stale_after instanceof Date) {
           normalized = DateTime.fromJSDate(fm.stale_after).toUTC().toISODate();
-        } else {
-          // zone:'utc' pins the interpretation (the W2.3 contract anchors at
-          // UTC — a host-local zone would shift the date across TZ lines);
-          // the space separator is normalized to T so the space form gets
-          // the SAME normalization remedy as the T form (not a clear).
-          const dt = DateTime.fromISO(String(fm.stale_after).trim().replace(/\s+/, 'T'), { zone: 'utc' });
-          if (dt.isValid) normalized = dt.toUTC().toISODate();
+        } else if (sp.reason === 'no-offset' && sp.datePart) {
+          normalized = sp.datePart;
         }
         if (normalized) {
           changes.push({

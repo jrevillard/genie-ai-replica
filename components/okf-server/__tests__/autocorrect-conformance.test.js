@@ -247,13 +247,13 @@ describe('autocorrect stale_after (#1037)', () => {
     });
   }
 
-  async function seed(fm) {
+  async function seed(fm, key = 'p1') {
     await mockDb.collection('okf_concepts_meta').save({
-      _key: 'p1',
+      _key: key,
       repo_id: 'repoA',
-      concept_id: 'p1',
-      frontmatter: { title: 'P1', type: 'topic', ...fm },
-      body: '# P1\n',
+      concept_id: key,
+      frontmatter: { title: key.toUpperCase(), type: 'topic', ...fm },
+      body: `# ${key.toUpperCase()}\n`,
       conformance_issues: []
     });
   }
@@ -267,14 +267,7 @@ describe('autocorrect stale_after (#1037)', () => {
     const change = out.changes[0].changes.find((c) => c.field === 'stale_after');
     expect(change).toBeUndefined();
     // the Date-artifact normalize branch keeps its coverage (#1037 original)
-    await mockDb.collection('okf_concepts_meta').save({
-      _key: 'p2',
-      repo_id: 'repoA',
-      concept_id: 'p2',
-      frontmatter: { title: 'P2', type: 'topic', stale_after: new Date(Date.UTC(2026, 8, 30, 10, 0, 0)) },
-      body: '# P2\n',
-      conformance_issues: []
-    });
+    await seed({ stale_after: new Date(Date.UTC(2026, 8, 30, 10, 0, 0)) }, 'p2');
     programQuery();
     const out2 = await conceptMeta.autocorrectRepo('repoA', true);
     const fmt = out2.changes.find((c) => c.concept_id === 'p2').changes.find((c) => c.reason === 'STALE_AFTER_FORMAT');
@@ -325,14 +318,7 @@ describe('autocorrect stale_after (#1037)', () => {
     expect(out.changes[0].changes.find((c) => c.field === 'stale_after')).toBeUndefined();
     expect(mockDb._stores.okf_concepts_meta.p1.frontmatter.stale_after).toBe('2026-09-30T10:00:00.000Z');
     // the artifact branch still lands the normalized date-only form
-    await mockDb.collection('okf_concepts_meta').save({
-      _key: 'p2',
-      repo_id: 'repoA',
-      concept_id: 'p2',
-      frontmatter: { title: 'P2', type: 'topic', stale_after: new Date(Date.UTC(2026, 8, 30, 10, 0, 0)) },
-      body: '# P2\n',
-      conformance_issues: []
-    });
+    await seed({ stale_after: new Date(Date.UTC(2026, 8, 30, 10, 0, 0)) }, 'p2');
     programQuery();
     const out2 = await conceptMeta.autocorrectRepo('repoA', false);
     const p2Apply = out2.changes.find((c) => c.concept_id === 'p2');

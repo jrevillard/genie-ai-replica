@@ -103,3 +103,18 @@ describe('review fixes (round 1, ADR okf-046 W2.3)', () => {
     expect(r.canonical).toBe('  2027-03-01  ');
   });
 });
+
+describe('the no-offset datePart contract (simplify round)', () => {
+  test('a no-offset result carries the calendar-validated datePart (the remedy site needs no second grammar)', () => {
+    const r = parseTimestamp('2026-12-29 10:30:00');
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe('no-offset');
+    expect(r.datePart).toBe('2026-12-29');
+  });
+
+  test('a calendar-INVALID datetime without an offset is unparseable, not no-offset', () => {
+    const r = parseTimestamp('2026-13-01T10:30:00');
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe('unparseable');
+  });
+});

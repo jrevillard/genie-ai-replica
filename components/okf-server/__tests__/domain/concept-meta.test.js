@@ -881,65 +881,45 @@ describe('W2.3 stale_after_instant persistence (ADR okf-046, #3276)', () => {
     expect(patch.stale_after).toBe('2026-12-29T10:30:00+07:00');
     expect(patch.stale_after_instant).toBe(1795913400000);
   });
+});
 
-  test('autocorrect: a date-time-with-offset stale_after is ALREADY conforming — no change proposed', () => {
-    const svc = createConceptMetaService(makeDeps());
-    const plan = svc.planAutocorrectForConcept({
-      frontmatter: { type: 'topic', stale_after: '2026-12-29T10:30:00+07:00' },
-      body: '',
-      path: 'p/x.md',
-      concept_id: 'x'
-    });
-    expect(plan.changes.find((c) => c.field === 'stale_after')).toBeUndefined();
+// planFor — the only varying input in the W2.3 autocorrect block is
+// stale_after itself; the boilerplate is stated once (module scope: two
+// describes share it).
+const planFor = (stale_after) =>
+  createConceptMetaService(makeDeps()).planAutocorrectForConcept({
+    frontmatter: { type: 'topic', stale_after },
+    body: '',
+    path: 'p/x.md',
+    concept_id: 'x'
+  });
+const staleAfterChange = (plan) => plan.changes.find((c) => c.field === 'stale_after');
+
+describe('autocorrect stale_after W2.3 (planAutocorrectForConcept, ADR okf-046 #3276)', () => {
+  test('a conforming date-time-with-offset is ALREADY conforming — no change proposed', () => {
+    // the offset-qualified spelling; the zone'd variant is pinned in the round-1 describe below
+    expect(staleAfterChange(planFor('2026-12-29T10:30:00+07:00'))).toBeUndefined();
   });
 
-  test('autocorrect: date-only stale_after stays untouched (v0.2 regression)', () => {
-    const svc = createConceptMetaService(makeDeps());
-    const plan = svc.planAutocorrectForConcept({
-      frontmatter: { type: 'topic', stale_after: '2027-03-01' },
-      body: '',
-      path: 'p/x.md',
-      concept_id: 'x'
-    });
-    expect(plan.changes.find((c) => c.field === 'stale_after')).toBeUndefined();
+  test('date-only stale_after stays untouched (v0.2 regression)', () => {
+    expect(staleAfterChange(planFor('2027-03-01'))).toBeUndefined();
   });
 
-  test('autocorrect: an offset-less date-time normalizes to date-only with a change note', () => {
-    const svc = createConceptMetaService(makeDeps());
-    const plan = svc.planAutocorrectForConcept({
-      frontmatter: { type: 'topic', stale_after: '2026-12-29T10:30:00' },
-      body: '',
-      path: 'p/x.md',
-      concept_id: 'x'
-    });
-    const change = plan.changes.find((c) => c.field === 'stale_after');
+  test('an offset-less date-time normalizes to date-only with a change note', () => {
+    const change = staleAfterChange(planFor('2026-12-29T10:30:00'));
     expect(change).toBeDefined();
     expect(change.after).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(change.after).toBe('2026-12-29');
   });
 
-  test('autocorrect: a Date-instance stale_after still normalizes to date-only (js-yaml artifact, kept)', () => {
-    const svc = createConceptMetaService(makeDeps());
-    const plan = svc.planAutocorrectForConcept({
-      frontmatter: { type: 'topic', stale_after: new Date(Date.UTC(2026, 11, 29, 15, 0, 0)) },
-      body: '',
-      path: 'p/x.md',
-      concept_id: 'x'
-    });
-    const change = plan.changes.find((c) => c.field === 'stale_after');
+  test('a Date-instance stale_after still normalizes to date-only (js-yaml artifact, kept)', () => {
+    const change = staleAfterChange(planFor(new Date(Date.UTC(2026, 11, 29, 15, 0, 0))));
     expect(change).toBeDefined();
     expect(change.after).toBe('2026-12-29');
   });
 
-  test('autocorrect: garbage stale_after is still cleared (unchanged)', () => {
-    const svc = createConceptMetaService(makeDeps());
-    const plan = svc.planAutocorrectForConcept({
-      frontmatter: { type: 'topic', stale_after: 'eventually' },
-      body: '',
-      path: 'p/x.md',
-      concept_id: 'x'
-    });
-    const change = plan.changes.find((c) => c.field === 'stale_after');
+  test('garbage stale_after is still cleared (unchanged)', () => {
+    const change = staleAfterChange(planFor('eventually'));
     expect(change).toBeDefined();
     expect(change.after).toBeNull();
   });
@@ -947,13 +927,7 @@ describe('W2.3 stale_after_instant persistence (ADR okf-046, #3276)', () => {
 
 describe('autocorrect review fixes (round 1, ADR okf-046 W2.3)', () => {
   test('the space-separated offset-less form normalizes like the T form (same remedy, not a clear)', () => {
-    const svc = createConceptMetaService(makeDeps());
-    const plan = svc.planAutocorrectForConcept({
-      frontmatter: { type: 'topic', stale_after: '2026-12-29 10:30:00' },
-      body: '',
-      path: 'p/x.md',
-      concept_id: 'x'
-    });
+    const plan = planFor('2026-12-29 10:30:00');
     const change = plan.changes.find((c) => c.field === 'stale_after');
     expect(change).toBeDefined();
     expect(change.after).toBe('2026-12-29'); // normalized, NOT cleared
@@ -961,14 +935,8 @@ describe('autocorrect review fixes (round 1, ADR okf-046 W2.3)', () => {
 
   test('normalization is TZ-independent: the same value yields the same date at any host zone', () => {
     // 00:30 on the 30th interpreted host-locally at UTC+6 lands on the 29th;
-    // the zone:'utc' pin keeps it on the 30th everywhere
-    const svc = createConceptMetaService(makeDeps());
-    const plan = svc.planAutocorrectForConcept({
-      frontmatter: { type: 'topic', stale_after: '2026-12-30T00:30:00' },
-      body: '',
-      path: 'p/x.md',
-      concept_id: 'x'
-    });
+    // the shared parser anchors at UTC, so the date part is the 30th everywhere
+    const plan = planFor('2026-12-30T00:30:00');
     const change = plan.changes.find((c) => c.field === 'stale_after');
     expect(change).toBeDefined();
     expect(change.after).toBe('2026-12-30');

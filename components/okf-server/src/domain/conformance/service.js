@@ -29,6 +29,11 @@ const VALID_ACTOR_PREFIXES = ['agent/', 'agent:', 'human:', 'process:'];
 // integrity violations, not style nits.
 const HARD_ERROR_CODES = new Set(['MISSING_TYPE', 'BAD_ACTOR_PREFIX']);
 
+// The user-facing advice tail shared by every *_NO_OFFSET warning (one
+// wording, two call sites).
+const NO_OFFSET_ADVICE =
+  'is a date-time without an offset — invalid per OKF v0.3 §5 (it is treated as never fresh); add Z or ±hh:mm';
+
 function createConformanceService(deps) {
   const { store, conceptMeta, statusValues, utcToday, utcNow, recordOp, withSpan, logger } = deps;
   assertPort(store, 'conformance-store', PORT_MEMBERS);
@@ -81,18 +86,21 @@ function createConformanceService(deps) {
     // V3 (ADR okf-046 W2.3, #3276): timestamp shape warnings — the ONE
     // parseTimestamp contract (SPEC v0.3 §5). A date-time WITHOUT an offset
     // is the invalid form (never fresh downstream) → *_NO_OFFSET warnings;
-    // a STRING that parses to nothing warns UNPARSEABLE_*. Non-string
-    // timestamps (epoch numbers in legacy content) stay SILENT — legacy
-    // tolerance, the value is simply never fresh. stale_after garbage keeps
-    // the historical UNPARSEABLE_STALE_AFTER code (vocabulary unchanged);
-    // a valid date-time-with-offset or date-only warns nothing.
+    // a STRING that parses to nothing warns UNPARSEABLE_*. stale_after and
+    // the at-fields DELIBERATELY diverge on the edge cases — keep both
+    // policies visible here: stale_after preserves its HISTORICAL reach
+    // (non-string epoch numbers and '' warn UNPARSEABLE_STALE_AFTER — the
+    // old always-stringify check warned on them); the at-fields stay
+    // SILENT on both (legacy tolerance — generated/verified were never
+    // validated before v0.3, so warning now would flood existing venues).
+    // Either way the value is never fresh downstream.
     if (p.stale_after !== undefined && p.stale_after !== null) {
       const sp = parseTimestamp(p.stale_after);
       if (!sp.ok) {
         if (sp.reason === 'no-offset') {
           push(
             'STALE_AFTER_NO_OFFSET',
-            `stale_after "${p.stale_after}" is a date-time without an offset — invalid per OKF v0.3 §5 (it is treated as never fresh); add Z or ±hh:mm`,
+            `stale_after "${p.stale_after}" ${NO_OFFSET_ADVICE}`,
             'frontmatter.stale_after'
           );
         } else {
@@ -110,11 +118,7 @@ function createConformanceService(deps) {
       const ap = parseTimestamp(at);
       if (ap.ok) return;
       if (ap.reason === 'no-offset') {
-        push(
-          codeNoOffset,
-          `${fieldPath.replace('frontmatter.', '')} "${at}" is a date-time without an offset — invalid per OKF v0.3 §5 (it is treated as never fresh); add Z or ±hh:mm`,
-          fieldPath
-        );
+        push(codeNoOffset, `${fieldPath.replace('frontmatter.', '')} "${at}" ${NO_OFFSET_ADVICE}`, fieldPath);
       } else {
         push(
           codeUnparseable,

@@ -8,8 +8,10 @@
 //   - a date-time WITH an offset (…Z / …±hh:mm / …±hhmm),
 //   - a date-only (YYYY-MM-DD), anchored at the start of the day UTC.
 // A date-time WITHOUT an offset is the invalid form: it parses as
-// { ok: false, reason: 'no-offset' } and downstream rules treat it as
-// NEVER fresh (trust currency, staleness). Anything else is unparseable.
+// { ok: false, reason: 'no-offset', datePart } and downstream rules treat
+// it as NEVER fresh (trust currency, staleness); `datePart` carries the
+// calendar-validated YYYY-MM-DD so a remedy site (the autocorrect panel)
+// can normalize WITHOUT a second grammar. Anything else is unparseable.
 //
 // PURE: pure builtins only (R1) — no luxon, no injection. Calendar
 // validity rides the Date.UTC round-trip (a component that rolled over,
@@ -21,10 +23,11 @@
 'use strict';
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-// date-time shape: date, separator T or space, hh:mm, optional :ss and .frac
-const DATE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?$/;
-// the offset suffix: Z/z or ±hh:mm or ±hhmm — REQUIRED for the valid form
-const OFFSET_RE = /(?:[Zz]|[+-]\d{2}:?\d{2})$/;
+// ONE datetime pattern: the optional trailing group IS the offset —
+// undefined offset group == the invalid no-offset form.
+const DATE_TIME_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?([Zz]|[+-]\d{2}:?\d{2})?$/;
+const OFFSET_GROUP_RE = /^([Zz]|[+-](\d{2}):?(\d{2}))$/;
 
 /**
  * Strict calendar round-trip: build the UTC epoch from the components and
@@ -47,23 +50,29 @@ function utcMsStrict(y, mo, d, h, mi, s, ms) {
   return epoch;
 }
 
-function offsetMsOf(tail) {
-  if (tail === 'Z' || tail === 'z') return 0;
-  const m = tail.match(/^([+-])(\d{2}):?(\d{2})$/);
+/** Offset group → signed ms (Z/z = 0); null when out of range. */
+function offsetMsOf(group) {
+  if (group === 'Z' || group === 'z') return 0;
+  const m = group.match(OFFSET_GROUP_RE);
   if (!m) return null;
-  const total = Number(m[2]) * 60 + Number(m[3]);
-  if (Number(m[2]) > 23 || Number(m[3]) > 59) return null;
-  return (m[1] === '+' ? 1 : -1) * total * 60000;
+  const hh = Number(m[2]);
+  const mm = Number(m[3]);
+  if (hh > 23 || mm > 59) return null;
+  return (group[0] === '+' ? 1 : -1) * (hh * 60 + mm) * 60000;
 }
 
 /**
  * Parse one OKF timestamp value.
  * @param {*} value the raw frontmatter value (string, Date, or anything else)
  * @returns {{ok: true, form: 'date'|'datetime', canonical: string, instantMs: number}
- *          |{ok: false, reason: 'no-offset'|'unparseable'}}
+ *          |{ok: false, reason: 'no-offset', datePart: string}
+ *          |{ok: false, reason: 'unparseable'}}
  *   canonical is the UNTRIMMED original for strings (the authorial form is
  *   preserved verbatim — consumer tolerance) and ISO-8601 UTC for Date
  *   instances; only surrounding whitespace is ignored for the match itself.
+ *   `datePart` rides the no-offset result: the calendar-validated
+ *   YYYY-MM-DD of the value, so a remedy site can normalize to the legacy
+ *   date-only form from the SAME parse (never a second grammar).
  */
 function parseTimestamp(value) {
   if (value instanceof Date) {
@@ -81,33 +90,23 @@ function parseTimestamp(value) {
     return { ok: true, form: 'date', canonical: value, instantMs: ms };
   }
 
-  // Split a trailing offset off FIRST (Z/z or ±hh[:mm]) — the date-time
-  // shape check then runs on the offset-less base; an offset on a value
-  // whose base is not a date-time is simply unparseable.
-  const offMatch = s.match(OFFSET_RE);
-  let baseStr = s;
-  let offMs = 0;
-  if (offMatch && offMatch.index + offMatch[0].length === s.length) {
-    const off = offsetMsOf(offMatch[0]);
-    if (off === null) return { ok: false, reason: 'unparseable' };
-    baseStr = s.slice(0, offMatch.index).trim();
-    offMs = off;
-  }
-
-  const dt = baseStr.match(DATE_TIME_RE);
+  const dt = s.match(DATE_TIME_RE);
   if (!dt) return { ok: false, reason: 'unparseable' };
-  if (!offMatch) return { ok: false, reason: 'no-offset' };
-  const base = utcMsStrict(
+  const datePartMs = utcMsStrict(
     Number(dt[1]),
     Number(dt[2]),
     Number(dt[3]),
     Number(dt[4]),
     Number(dt[5]),
     Number(dt[6] || 0),
-    Number((dt[7] || '').padEnd(3, '0') || 0)
+    Number((dt[7] || '').padEnd(3, '0'))
   );
-  if (base === null) return { ok: false, reason: 'unparseable' };
-  return { ok: true, form: 'datetime', canonical: value, instantMs: base - offMs };
+  if (datePartMs === null) return { ok: false, reason: 'unparseable' };
+  const datePart = `${dt[1]}-${dt[2]}-${dt[3]}`;
+  if (dt[8] === undefined) return { ok: false, reason: 'no-offset', datePart };
+  const offMs = offsetMsOf(dt[8]);
+  if (offMs === null) return { ok: false, reason: 'unparseable' };
+  return { ok: true, form: 'datetime', canonical: value, instantMs: datePartMs - offMs };
 }
 
 module.exports = { parseTimestamp };

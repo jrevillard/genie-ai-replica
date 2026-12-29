@@ -229,15 +229,10 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
   // Backward compat: Date instances still normalize to date-only (the
   // js-yaml 1.1 coercion artifact), strings pass through as before.
   const staleAfterOf = (v) => {
-    if (v === undefined) return { stale_after: null, stale_after_instant: null };
-    if (v === null) return { stale_after: null, stale_after_instant: null };
-    if (v instanceof Date) {
-      const dOnly = toDateOnly(v);
-      const p = parseTimestamp(dOnly);
-      return { stale_after: dOnly, stale_after_instant: p.ok ? p.instantMs : null };
-    }
-    const p = parseTimestamp(v);
-    return { stale_after: v, stale_after_instant: p.ok ? p.instantMs : null };
+    if (v == null) return { stale_after: null, stale_after_instant: null };
+    const value = v instanceof Date ? toDateOnly(v) : v;
+    const p = parseTimestamp(value);
+    return { stale_after: value, stale_after_instant: p.ok ? p.instantMs : null };
   };
 
   /**
@@ -278,8 +273,7 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
       generated,
       verified,
       status: fm.status,
-      stale_after: stale.stale_after,
-      stale_after_instant: stale.stale_after_instant,
+      ...stale,
       sources,
       trust_tier: deriveTrustTier(verified)
     };

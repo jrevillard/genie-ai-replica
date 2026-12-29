@@ -1,4 +1,5 @@
 FROM node:22-alpine
+
 WORKDIR /app
 COPY components/gov-chat-backend/scripts/migrations ./scripts/migrations
 COPY components/gov-chat-backend/scripts/migrations/run-migrations.js .
@@ -29,19 +30,19 @@ RUN npm install --no-save arangojs@8.8.1 dotenv@16.6.1
 # GITLAB_HOST=gitlab.com glab ci run -b main --variables
 # 'FORCE_IMAGE_REBUILD:true'.)
 #
-# Position: after the expensive layers (what sits above it stays cached — a
-# layer's cache key includes its parent), before the writes to package-owned
-# paths (a package that moves would restore its own files over ours), and
-# still root.
+# Without this layer the image carries the busybox/libcrypto build the base
+# tag shipped, FOREVER: the rebuild only busts a layer that exists, so an
+# image without one never moves (the CVE-2025-60876 / CVE-2026-38753 /
+# CVE-2026-38755 busybox findings of the 2026-12-24 census are exactly that -
+# alpine 3.25 carries busybox 1.38.0-r13 with the fixes, this image carried
+# 1.38.0-r9).
 #
-# Why this image carries one: node:22-alpine ships Alpine v3.25's busybox
-# 1.38.0-r9, and the v3.25 branch has since fixed it (1.38.0-r10 .. r13).
-# busybox is NOT pinned in that base image's /etc/apk/world, so `apk
-# upgrade` CAN move it — but only if the image has an upgrade layer at all,
-# and this one had none (the 2026-11-18 exclusion covered CVE-2026-85091,
-# where Alpine's zlib was not affected). The busybox advisories of the
-# 2026-12-22 campaign (CVE-2025-60876, CVE-2026-38753, CVE-2026-38755)
-# are in scope, so the layer is back (#3135).
+# Position: AFTER the dependency install in this file (the install is the
+# expensive layer, and a layer's cache key chains through its parents, so
+# the install stays cached across a monthly bust) - and BEFORE the writes to
+# package-owned paths (a package that moves would restore its own files over
+# ours), which is where the CI gate's contract puts the layer - and still
+# root (the USER drop comes at the end of the file).
 #
 # `apk info -v busybox` prints the EXACT package version (with the Alpine -r
 # revision) into the build log: the build itself is the proof of what ships.

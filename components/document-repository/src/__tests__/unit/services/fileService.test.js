@@ -11,14 +11,16 @@
 // fixed (wave 8's hand-mirrored fixture).
 
 // Mock fs
-jest.mock('fs', () => ({
-  promises: {
-    writeFile: jest.fn(),
-    stat: jest.fn(),
-    unlink: jest.fn(),
-    access: jest.fn()
-  }
-}));
+jest.mock('fs', () =>
+  require('../../helpers/fsMock')({
+    promises: {
+      writeFile: jest.fn(),
+      stat: jest.fn(),
+      unlink: jest.fn(),
+      access: jest.fn()
+    }
+  })
+);
 
 // Mock langdetect
 jest.mock('langdetect', () => ({

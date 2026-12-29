@@ -2,9 +2,11 @@ jest.mock('../../../services/fileService', () => ({}));
 jest.mock('../../../services/metadataService', () => ({}));
 jest.mock('archiver', () => ({ create: jest.fn() }));
 jest.mock('axios', () => ({ default: { post: jest.fn() }, post: jest.fn() }));
-jest.mock('fs', () => ({
-  promises: { access: jest.fn(), readFile: jest.fn() }
-}));
+jest.mock('fs', () =>
+  require('../../helpers/fsMock')({
+    promises: { access: jest.fn(), readFile: jest.fn() }
+  })
+);
 
 const fileController = require('../../../controllers/fileController');
 

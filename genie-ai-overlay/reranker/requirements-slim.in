@@ -10,6 +10,15 @@
 # `TEI_RERANKING_ENDPOINT`), and the sibling `ovms.py` is remote too. So the
 # CUDA stack is dead weight in EVERY deployment of this image.
 #
+#
+# POLICY -- slim vs fat versions: every version below tracks the version the
+# FAT lock pins, EXCEPT the CVE pins named in their own comments (aiohttp,
+# the otel instrumentation tier, filelock, Pillow -- the 2026-12-24 wave,
+# #3166). Those pins sit ABOVE the fat lock's versions on purpose: where the
+# fat lock could follow, it was moved with the same pins (the retriever and
+# the reranker have a requirements.in), and the slim lock must not drift
+# below the fix.
+
 # This lock is the runtime import set of the service, with torch dropped
 # entirely (no sentence-transformers, no transformers, no torch):
 #
@@ -31,21 +40,45 @@
 #     `docarray.typing.{AudioUrl,ImageUrl}`)
 #   - Pillow moves from a transitive extra (docarray[full]) to an explicit pin
 #
-# Regenerate with:
-#   uv pip compile --generate-hashes --python-version 3.11 \
-#     --python-platform x86_64-manylinux_2_31 \
-#     requirements-slim.in -o requirements-slim.txt
+# Regenerate with `make lock-reranker-slim` -- the Makefile target is
+# canonical and carries the torch-CPU index flags the committed lock was
+# built with (an inline uv command without them resolves from different
+# indexes; see the retriever slim header for the flag list).
 
-aiohttp
+# aiohttp: CVE pin above the fat lock (the 2026-12-24 wave, #3166). 3.14.3
+# carried the client parser's request replay, the websocket size limits and
+# the multipart file-descriptor advisories; 3.14.5 closes them.
+aiohttp==3.14.5
 docarray==0.41.0
 fastapi==0.116.1
+# filelock: CVE pin (the 2026-12-24 wave, #3166). 4.2.12 carried 30
+# advisories and the fat lock's 3.32.2 carried 39; 4.7.0 closes every one
+# of them. The pin is explicit because the transitive constraint
+# (huggingface-hub / transformers) lets this package float back below the
+# fix.
+filelock==4.7.0
 httpx
 huggingface-hub==0.30.2
 numpy==1.26.4
-opentelemetry-api==1.44.0
-opentelemetry-exporter-otlp==1.44.0
-opentelemetry-sdk==1.44.0
-Pillow==11.3.0
+# The otel tier moves as one unit (semantic-conventions pins opentelemetry-api
+# EXACTLY). 1.44.0 carried the quadratic-time traceparent parsing advisory
+# (GHSA-mf5v-w3w3-f6cg) and the unbounded tracestate parsing advisory
+# (GHSA-xcq7-p3pf-p88h) — both on the W3C propagation headers every
+# instrumented request parses. 0.66b2 is the instrumentation floor whose
+# semantic-conventions pins api==1.45.2.
+opentelemetry-api==1.45.2
+opentelemetry-exporter-otlp==1.45.2
+opentelemetry-sdk==1.45.2
+# Pillow: CVE pin (the 2026-12-24 wave, #3166). The census's 61 Pillow
+# advisories (121 identifier strings; the ImageMath integer-division
+# crash, the heap overflows in the image loaders, the DoS in the font and
+# text decoders): 60 of them sit on 11.3.0 and the move closes those 60;
+# the 61st (GHSA-rr9w-vmjp-9cg9, the advisory that targets 13.0.0 itself)
+# is open on every 13.x with no released fix.
+# 13.0.0 is the version the dataprep lock already ships (same numpy 1.26.4
+# base; Pillow 13 requires Python >= 3.11, the floor these locks resolve
+# at).
+Pillow==13.0.0
 prometheus-fastapi-instrumentator
 pyyaml
 requests
@@ -56,7 +89,7 @@ uvicorn
 kneed
 
 # === OpenTelemetry instrumentation (distributed tracing) ===
-opentelemetry-instrumentation-fastapi>=0.43b0
-opentelemetry-instrumentation-aiohttp-client>=0.43b0
-opentelemetry-instrumentation-requests>=0.43b0
-opentelemetry-exporter-otlp-proto-http>=1.22
+opentelemetry-instrumentation-fastapi>=0.66b2
+opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-requests>=0.66b2
+opentelemetry-exporter-otlp-proto-http>=1.45.2

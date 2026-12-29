@@ -21,6 +21,16 @@
 # freedom on purpose; the TRANSITIVE dependencies still float, and are
 # hash-pinned in the compiled lock.)
 #
+# POLICY -- slim vs fat versions: every version below tracks the version the
+# FAT lock pins, EXCEPT the CVE pins named in their own comments (aiohttp,
+# the otel instrumentation tier, filelock, Pillow, langchain -- the
+# 2026-12-24 wave, #3166). Those pins sit ABOVE the fat lock's versions on
+# purpose: where the fat lock could follow, it was moved with the same pins
+# (the retriever and the reranker have a requirements.in), and the slim lock
+# must not drift below the fix. Where the fat lock COULD not follow, the
+# slim lock carries the fix alone and says so at the pin (the retriever's
+# fat lock keeps Pillow 11.3.0 -- docling 2.55.1 caps pillow<12).
+#
 # DELTAS vs requirements-cpu.txt:
 #   - torch: CUDA/cu13 build -> CPU build (+cpu). Drops the 15 `nvidia-*`
 #     wheels and triton (~3 GB compressed).
@@ -36,9 +46,11 @@
 #     pandas, pydub, lz4, protobuf; the vendored
 #     `comps/cores/proto/docarray.py` only needs the BASE package).
 #
-# Regenerate with (the CPU index FIRST, and `unsafe-best-match` because uv's
-# default `first-index` stops at PyPI, where torch==2.13.0 IS the CUDA
-# build, and never reaches the CPU index's 2.13.0+cpu):
+# Regenerate with `make lock-retriever-slim` (repository root) — the
+# Makefile target is the canonical recipe (the CPU index FIRST, and
+# `unsafe-best-match` because uv's default `first-index` stops at PyPI,
+# where torch==2.13.0 IS the CUDA build, and never reaches the CPU index's
+# 2.13.0+cpu). The inline command it runs is:
 #   uv pip compile --generate-hashes --python-version 3.11 \
 #     --python-platform x86_64-manylinux_2_31 \
 #     --index-url https://download.pytorch.org/whl/cpu \
@@ -46,12 +58,25 @@
 #     --index-strategy unsafe-best-match \
 #     requirements-slim.in -o requirements-slim.txt
 
-aiohttp==3.14.3
+# aiohttp: CVE pin (the 2026-12-24 wave, #3166). 3.14.3 carried the client
+# parser's request replay, the websocket size limits and the multipart
+# file-descriptor advisories; 3.14.5 closes them.
+aiohttp==3.14.5
 docarray==0.41.0
+# filelock: CVE pin (the 2026-12-24 wave, #3166). 4.2.12 carried 30
+# advisories and the fat lock's 3.32.2 carried 39; 4.7.0 closes every one
+# of them. The pin is explicit because the transitive constraint
+# (huggingface-hub / transformers) lets this package float back below the
+# fix.
+filelock==4.7.0
 fastapi==0.118.2
 httpx==0.28.1
 huggingface-hub==0.36.2
-langchain==0.3.27
+# langchain: CVE pin (the 2026-12-24 wave, #3166). 0.3.27 carried the
+# path-traversal and sandbox-escape advisories; 0.3.30 closes the ones that
+# are closed on the 0.3.x line (the rest need the 1.x line, tracked in
+# #3170).
+langchain==0.3.30
 langchain-arangodb==1.2.0
 langchain-community==0.3.31
 langchain-core==0.3.86
@@ -60,10 +85,25 @@ langchain-openai==0.3.35
 langchain-text-splitters==0.3.11
 numpy==1.26.4
 openai==1.109.1
-opentelemetry-api==1.44.0
-opentelemetry-exporter-otlp==1.44.0
-opentelemetry-sdk==1.44.0
-Pillow==11.3.0
+# The otel tier moves as one unit (semantic-conventions pins opentelemetry-api
+# EXACTLY). 1.44.0 carried the quadratic-time traceparent parsing advisory
+# (GHSA-mf5v-w3w3-f6cg) and the unbounded tracestate parsing advisory
+# (GHSA-xcq7-p3pf-p88h) — both on the W3C propagation headers every
+# instrumented request parses. 0.66b2 is the instrumentation floor whose
+# semantic-conventions pins api==1.45.2.
+opentelemetry-api==1.45.2
+opentelemetry-exporter-otlp==1.45.2
+opentelemetry-sdk==1.45.2
+# Pillow: CVE pin (the 2026-12-24 wave, #3166). The census's 61 Pillow
+# advisories (121 identifier strings; the ImageMath integer-division
+# crash, the heap overflows in the image loaders, the DoS in the font and
+# text decoders): 60 of them sit on 11.3.0 and the move closes those 60;
+# the 61st (GHSA-rr9w-vmjp-9cg9, the advisory that targets 13.0.0 itself)
+# is open on every 13.x with no released fix.
+# 13.0.0 is the version the dataprep lock already ships (same numpy 1.26.4
+# base; Pillow 13 requires Python >= 3.11, the floor these locks resolve
+# at).
+Pillow==13.0.0
 prometheus-fastapi-instrumentator==7.1.0
 python-arango==8.3.3
 python-multipart==0.0.32
@@ -89,8 +129,8 @@ uvicorn==0.52.1
 # external-GPU mode never is. The fat image keeps it (and its torch).
 
 # === OpenTelemetry instrumentation (distributed tracing) ===
-opentelemetry-instrumentation-fastapi>=0.65b0
-opentelemetry-instrumentation-httpx>=0.65b0
-opentelemetry-instrumentation-aiohttp-client>=0.65b0
-opentelemetry-instrumentation-requests>=0.65b0
-opentelemetry-exporter-otlp-proto-http>=1.22
+opentelemetry-instrumentation-fastapi>=0.66b2
+opentelemetry-instrumentation-httpx>=0.66b2
+opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-requests>=0.66b2
+opentelemetry-exporter-otlp-proto-http>=1.45.2

@@ -106,6 +106,22 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     expect(() => parseDockerignore('**/ok\n[cache\n')).toThrow('illegal Docker pattern "[cache"');
     expect(() => parseDockerignore('[z-a]\n')).toThrow('illegal Docker pattern "[z-a]"');
   });
+
+  test('syntax the port cannot mirror is refused by name, with the line (#3250)', () => {
+    // Each class below means something different in moby/RE2 than it would
+    // here: `|`, `{` and `}` reach the Go regexp raw (moby's shouldEscape
+    // bitmap loses the bit of every character at or above 64), `\p{…}` and
+    // `\A` are RE2-only escapes, `[[:alpha:]]` is a POSIX class, and a lone
+    // trailing backslash is a filepath.Match syntax error the builder
+    // refuses the whole file on.
+    for (const pattern of ['a|b', 'a{2}', '\\p{L}', '\\Astart', '[[:alpha:]]', 'foo\\', 'ends\\\\with\\']) {
+      expect(() => parseDockerignore(`${pattern}\n`)).toThrow('unported Docker pattern syntax');
+    }
+    expect(() => parseDockerignore('**/ok\na|b\n')).toThrow('line 2');
+    // A trailing `\\` (an escaped backslash, an even count) is a valid
+    // literal pattern: the builder accepts it and so does the gate.
+    expect(parseDockerignore('ends\\\\with\\\\\n')[0].pattern).toBe('ends\\\\with\\\\');
+  });
 });
 
 describe('Dockerfile COPY source parsing', () => {
@@ -204,6 +220,32 @@ describe('CI build context parsing', () => {
       }
     ]);
   });
+
+  test('a job whose CONTEXT arrives through a YAML merge key is discovered (#3250)', () => {
+    // The literal-line reader this replaces saw only the variables a job
+    // declared in its own block; `<<: *anchor` carried ones were invisible,
+    // and so was the discovery pin that counted literal `CONTEXT:` lines.
+    const yaml = [
+      '.template: &template',
+      '  variables:',
+      '    IMAGE_NAME: "anchored"',
+      '    CONTEXT: "."',
+      '    DOCKERFILE: "Dockerfile"',
+      'build:anchored:',
+      '  <<: *template',
+      '  script:',
+      '    - "true"',
+      ''
+    ].join('\n');
+    expect(parseGitlabCiBuildContexts(yaml)).toEqual([
+      {
+        name: 'build:anchored',
+        imageName: 'anchored',
+        context: '.',
+        dockerfile: 'Dockerfile'
+      }
+    ]);
+  });
 });
 
 describe('findParityGaps reports real gaps on a synthetic repository', () => {
@@ -242,6 +284,29 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
     });
     expect(report.gaps).toEqual([
       expect.objectContaining({ reason: 'the build context has no tracked .dockerignore' })
+    ]);
+  });
+
+  test('a job that runs docker build without CONTEXT/DOCKERFILE is a gap (#3250)', () => {
+    // The coverage guard: every job whose resolved script runs a docker
+    // build must be one the discovery found. A build job whose CONTEXT and
+    // DOCKERFILE ride in through a branch the YAML merge cannot resolve (a
+    // `parallel:matrix` dimension) would otherwise build an image the gate
+    // never judged.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': [
+        'build:no-context:',
+        '  script:',
+        '    - docker buildx build -f Dockerfile.whatever .',
+        ''
+      ].join('\n')
+    });
+    expect(report.gaps).toEqual([
+      expect.objectContaining({
+        job: 'build:no-context',
+        reason: 'the job runs a docker build but the gate discovered no CONTEXT/DOCKERFILE for it'
+      })
     ]);
   });
 
@@ -410,9 +475,15 @@ describe('the repository build contexts match the ignore rules', () => {
   ];
 
   test('every CI-created image is discovered', () => {
+    // Pinned by name: a new build job must be added to EXPECTED_JOB_NAMES
+    // above (and get a .dockerignore) rather than silently escaping the
+    // gate. The list equality is the discovery pin — the YAML reader with
+    // merge keys sees anchor-carried variables, so a job the list does not
+    // name is a discovery change, and a job whose CONTEXT rides in through
+    // a branch the merge cannot resolve is caught by the build-line
+    // coverage guard (it surfaces as a gap with its own reason, asserted
+    // empty in the gaps test below).
     expect(report.jobs.map((job) => job.name).sort()).toEqual(EXPECTED_JOB_NAMES);
-    const declaredContexts = (fs.readFileSync(CI_FILE, 'utf8').match(/^\s+CONTEXT:/gm) || []).length;
-    expect(report.jobs.length).toBe(declaredContexts);
     const contexts = new Set(report.jobs.map((job) => job.context));
     expect(contexts).toContain('components/');
     expect(contexts).toContain('components/gov-chat-frontend/');
@@ -459,6 +530,45 @@ describe('the repository build contexts match the ignore rules', () => {
     const changes = parseGitlabCiJobChanges(CI_FILE, ['config:validate']).get('config:validate');
     for (const trigger of ['**/Dockerfile*', '**/.dockerignore', '.gitignore', '**/.gitignore', '.gitlab-ci.yml']) {
       expect(changes).toContain(trigger);
+    }
+  });
+});
+
+describe('the name-rule parity block is identical across .dockerignore files (#3250)', () => {
+  test('every file carrying the block carries the same rule list', () => {
+    // The parity block (the `# Name-rule parity` comment through its last
+    // rule, `**/certs`) is duplicated in every tracked .dockerignore; two
+    // files carry `**/google-credentials*.json` before the block instead of
+    // inside it, and the root context appends its own rules after it. What
+    // must not drift is the rule list itself: this file's block is written
+    // by copy, so a rule edited in one copy and not the others silently
+    // narrowed one build context's parity. Comments and blank lines are
+    // dropped; only the `**/` rules are compared, minus the credentials
+    // glob (its own gate — credentials-ignore-parity — pins where it sits).
+    const files = trackedFiles().filter((file) => file.endsWith('.dockerignore'));
+    const blocks = [];
+    for (const file of files) {
+      const content = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      if (!content.includes('# Name-rule parity')) continue;
+      const start = content.indexOf('# Name-rule parity');
+      const end = content.indexOf('**/certs', start);
+      // The block ends at its last rule; a truncated block is drift too,
+      // not a file to skip.
+      expect(end).toBeGreaterThan(start);
+      blocks.push({
+        file,
+        rules: content
+          .slice(start, end + '**/certs'.length)
+          .split('\n')
+          .filter((line) => line.startsWith('**/') && line.trim() !== '**/google-credentials*.json')
+      });
+    }
+    // Every tracked .dockerignore carries the block: a new context file
+    // that omits it names itself here.
+    expect(blocks.map((block) => block.file)).toEqual(files);
+    const [first, ...rest] = blocks;
+    for (const block of rest) {
+      expect(block.rules).toEqual(first.rules);
     }
   });
 });

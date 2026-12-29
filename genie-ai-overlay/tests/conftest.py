@@ -434,4 +434,3 @@ def captured_spans():
         return spans
 
     return _get
-

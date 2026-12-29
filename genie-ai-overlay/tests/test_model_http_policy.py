@@ -728,9 +728,7 @@ class TestCallSitesConsumeThePolicy:
         floats, so accepting one would accept exactly the shape this rejects.
         """
         checked = 0
-        for rel, names in (
-            ("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),
-        ):
+        for rel, names in (("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),):
             for call in _constructors(OVERLAY_ROOT / rel, *names):
                 checked += 1
                 value = _kwarg(call, "timeout")
@@ -750,9 +748,7 @@ class TestCallSitesConsumeThePolicy:
         regress on its own: adding a client with no ``timeout=`` at all passes
         the shape check, which only inspects sites that have one.
         """
-        for rel, names in (
-            ("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),
-        ):
+        for rel, names in (("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),):
             for call in _constructors(OVERLAY_ROOT / rel, *names):
                 assert _kwarg(call, "timeout") is not None, (
                     f"{rel}: {ast.unparse(call.func)} has no timeout, so it inherits the "

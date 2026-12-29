@@ -986,6 +986,19 @@ describe('scanElements — the tokenizer follow-ups (#3298, #3299, #3300, #3301,
     expect(elementsOf('<textarea><!-- </textarea> --></textarea>', 'textarea').map((e) => e.html)).toEqual([
       '<textarea><!-- </textarea>'
     ]);
+    // the tracking starts at the BODY start: a `{{` inside the open tag's
+    // attribute region is tag-state text and opens no pairing, so the close
+    // after it ends the body (oracle: `<textarea a="<!-- {{ x --> ">y` ends
+    // at the close — the pairing protects nothing there)
+    expect(elementsOf('<textarea a="<!-- {{ x --> ">y</textarea> }}', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea a="<!-- {{ x --> ">y</textarea>'
+    ]);
+    expect(elementsOf('<textarea a={{ x --> b >y</textarea> }}', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea a={{ x --> b >y</textarea>'
+    ]);
+    expect(elementsOf('<title a="<!-- {{ t --> ">t</title> }}', 'title').map((e) => e.html)).toEqual([
+      '<title a="<!-- {{ t --> ">t</title>'
+    ]);
   });
 });
 

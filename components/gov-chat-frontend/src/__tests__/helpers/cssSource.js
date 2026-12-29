@@ -1112,20 +1112,12 @@ function blankScanCopy(text) {
  *  belongs to the element that is still open there. */
 function parseElements(template) {
   // `raw` is the template as written; `src` is the MARKUP scan copy (see
-  // `blankScanCopy`) and `rcdataSrc` the RCDATA body's — same length as
-  // `raw`, so offsets hold everywhere. A markup comment is NOT pre-stripped
-  // anywhere: the scan skips it in markup regions only, so an
-  // RCDATA/RAWTEXT body keeps the comment bytes that are its own text
-  // (#3299)
+  // `blankScanCopy`) — same length as `raw`, so offsets hold. A markup
+  // comment is NOT pre-stripped anywhere: the scan skips it in markup
+  // regions only, so an RCDATA/RAWTEXT body keeps the comment bytes that
+  // are its own text (#3299)
   const raw = template;
   const src = blankScanCopy(raw);
-  // The RCDATA body's tokenizer tracks interpolations but reads NO comment
-  // state: `{{` inside comment-shaped bytes still opens an interpolation
-  // and protects a close sequence inside it — the oracle spans
-  // `<textarea><!-- {{ x --> </textarea> y }} z</textarea>` over the whole
-  // input, the interpolation covering the first close. Its scan copy pairs
-  // the plain way, so that close is CUT-blanked and the body scan skips it.
-  const rcdataSrc = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, CUT));
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
   const stack = []; // the open elements, the most recent first
@@ -1223,18 +1215,21 @@ function parseElements(template) {
     // text node, never parsed for elements (#3290). The scan jumps to the
     // matching close; the loop's own text attribution and close handling
     // take it from there. With no close the body runs to the end of the
-    // template, as Vue reads an unterminated region. WHICH copy the scan
-    // reads is the one behavioral difference: RCDATA's tokenizer protects a
-    // close sequence inside `{{ }}` (the blanked `src`), RAWTEXT's tracks
-    // no interpolation (the raw text) — the two copies are the same length,
-    // so the index answers for both (#3298).
+    // template, as Vue reads an unterminated region. WHICH copy the body
+    // scan reads is the one behavioral difference (#3298): RAWTEXT tracks
+    // nothing (the raw text); RCDATA tracks interpolations — but from the
+    // BODY start only, the way the tokenizer's state machine reads them: a
+    // `{{` inside the open tag's attribute region is tag-state text and
+    // opens no pairing, while a `{{` in the body still protects a close
+    // sequence inside it (the body's pairing copy reads no comment state —
+    // the oracle spans `<textarea><!-- {{ x --> </textarea> y }} z</textarea>`
+    // over the whole input). The copies are the same length as `raw`, so
+    // the index answers for the loop.
     if (entersRcdata(name) || entersRawtext(name)) {
       const rawtext = entersRawtext(name);
-      // WHICH copy the body scan reads is the one behavioral difference
-      // (#3298): RCDATA tracks interpolations (its own copy, comment-blind
-      // the way its tokenizer reads no comment state), RAWTEXT tracks none
-      // (the raw text).
-      const bodySrc = rawtext ? raw : rcdataSrc;
+      const bodySrc = rawtext
+        ? raw
+        : raw.slice(0, j) + raw.slice(j).replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, CUT));
       const m = rcdataCloseStart(bodySrc, j, name);
       if (m === -1) {
         i = src.length;

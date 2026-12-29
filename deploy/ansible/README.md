@@ -569,6 +569,7 @@ Shared variables in `group_vars/all.yml`:
 | `deploy_stabilization_timeout` | `900` | Max seconds to wait for services |
 | `docker_version_pin` | `5:28.5.*` | Docker package version pin |
 | `nvidia_version_pin` | `1.18.*` | NVIDIA toolkit version pin |
+| `nvidia_driver_branch` | `"580"` | NVIDIA driver branch locked on the GPU node (pinning package — never upgrades the driver itself) |
 
 ### Agent Tier (agentic chat)
 
@@ -753,7 +754,7 @@ ansible-playbook -i inventory/my-gpu.ini deploy-gpu.yml --vault-id my-gpu@prompt
 
 Tagged re-runs:
 ```bash
-ansible-playbook -i inventory/my-gpu.ini deploy-gpu.yml --vault-id my-gpu@prompt --tags install    # Docker + NVIDIA toolkit
+ansible-playbook -i inventory/my-gpu.ini deploy-gpu.yml --vault-id my-gpu@prompt --tags install    # Docker + NVIDIA toolkit + driver version locking
 ansible-playbook -i inventory/my-gpu.ini deploy-gpu.yml --vault-id my-gpu@prompt --tags prepare    # Render configs (nginx, API keys, compose)
 ansible-playbook -i inventory/my-gpu.ini deploy-gpu.yml --vault-id my-gpu@prompt --tags deploy     # Deploy + smoke tests
 ```
@@ -936,6 +937,25 @@ Docker and NVIDIA Container Toolkit packages are **version-pinned** and **held**
 | NVIDIA toolkit | `1.18.*` | `nvidia_version_pin` in `all.yml` |
 
 To upgrade: change the pin value in `all.yml`, then run with `--tags install`. The playbook will unhold, upgrade, and re-hold the packages.
+
+### NVIDIA driver branch locking
+
+The DRIVER follows a different model — NVIDIA's official
+[version-locking](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/latest/version-locking.html)
+mechanism, no `dpkg` holds: the play installs the
+`nvidia-driver-pinning-<nvidia_driver_branch>` package from the CUDA apt
+repository (added by the play), which pins the whole driver family — bare
+metapackages included — to the branch. The play verifies the lock (the
+`apt-cache policy` candidate of a bare meta must match the branch) and keeps
+the driver family out of `unattended-upgrades` (the drop-in
+`51-nvidia-unattended-blacklist` owns the package blacklist via `#clear` —
+entries defined in earlier `apt.conf.d` files are wiped; migrate live entries
+into it). It does **not** upgrade the driver: a branch change stays a
+deliberate maintenance action (DKMS rebuild + reboot), and on branches ≤ 580
+it needs the new branch's packages installed explicitly after the play
+(`nvidia-driver-<new>-open`; from 590 the packages are unsuffixed). The play
+asserts the node runs Ubuntu 22.04 — the CUDA pool and pinning packages are
+release-pinned.
 
 ## Post-Deploy Verification
 

@@ -27,8 +27,8 @@
 #   ansible-playbook -i inventory/gpu.ini deploy-gpu.yml --tags deploy --vault-id gpu@prompt
 #
 # Tags:
-#   install  - Docker; NVIDIA Container Toolkit (itu_rtx_gpu_api) or
-#              ROCm device verification (rocm_gpu_nodes)
+#   install  - Docker; NVIDIA Container Toolkit + driver version locking
+#              (itu_rtx_gpu_api) or ROCm device verification (rocm_gpu_nodes)
 #   prepare  - Directories, template rendering (nginx config, API keys,
 #              compose, sizing env)
 #   deploy   - Compose up, smoke tests
@@ -185,6 +185,112 @@
       ansible.builtin.systemd:
         name: docker
         state: restarted
+
+# Version locking for the DRIVER (the toolkit block above pins only the
+# container-toolkit family). NVIDIA's official mechanism (Driver
+# Installation Guide → "Version locking",
+# https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/latest/version-locking.html):
+# the nvidia-driver-pinning-<branch> package pins the WHOLE driver family —
+# the suffixed -<branch> libs AND the bare metas (nvidia-open,
+# nvidia-modprobe, nvidia-settings, nvidia-persistenced) that otherwise
+# track the repo's LATEST branch and collide with the installed -<branch>
+# libs (the 580→620 apt conflict of 2026-12-29). The branch is
+# nvidia_driver_branch in group_vars/all.yml. This play does NOT install or
+# upgrade the driver: a branch change stays a deliberate maintenance action,
+# and the branch-switch runbook (≤580 needs the new branch's packages
+# installed explicitly; 590+ switches by pin swap + upgrade alone) lives in
+# deploy/ansible/README.md § "NVIDIA driver branch locking".
+- name: GPU Node - NVIDIA Driver version locking
+  hosts: itu_rtx_gpu_api
+  tags: [install]
+  become: true
+  tasks:
+    - name: Assert the node runs Ubuntu 22.04 (the CUDA pool is release-pinned)
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution_release == 'jammy'
+        fail_msg: >-
+          The cuda-keyring deb and the pinning packages below come from the
+          ubuntu2204 CUDA pool — a hard prerequisite of this play. A node on
+          another release needs ITS OWN pool URL, not this one.
+
+    # Note: installing cuda-keyring adds the FULL CUDA apt repository to the
+    # node (driver family AND cuda-* toolkit) — required for the pinning
+    # package below, and already the driver's source on existing nodes.
+    - name: Ensure CUDA repository keyring package (installs keyring + sources list)
+      ansible.builtin.get_url:
+        url: https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+        dest: /tmp/cuda-keyring_1.1-1_all.deb
+        mode: '0644'
+        # The checksum closes the /tmp hole: without it, a pre-planted file
+        # with a fresh mtime is handed to the root deb install as-is
+        # (get_url skips the download when the destination looks current).
+        # NVIDIA rebuilding the deb makes this task fail loudly — update the
+        # hash then, never silence it.
+        checksum: sha256:d93190d50b98ad4699ff40f4f7af50f16a76dac3bb8da1eaaf366d47898ff8df
+
+    - name: Install CUDA repository keyring
+      ansible.builtin.apt:
+        deb: /tmp/cuda-keyring_1.1-1_all.deb
+
+    # A branch switch needs NO removal step: every pinning package declares
+    # Conflicts/Provides/Replaces: nvidia-driver-pinning, so installing the
+    # new branch's package makes apt remove the old one in the same
+    # transaction (verified live: apt-cache show nvidia-driver-pinning-580).
+    - name: Install NVIDIA driver branch pinning package
+      ansible.builtin.apt:
+        name: "nvidia-driver-pinning-{{ nvidia_driver_branch }}"
+        update_cache: true
+        state: present
+
+    # Prove the lock took effect — on a BRANCH-AGNOSTIC package. A branch-
+    # suffixed name (nvidia-driver-<branch>-open) only ever carries <branch>
+    # versions, so its candidate matches by construction and proves nothing.
+    # The bare metas (nvidia-modprobe, nvidia-settings) carry EVERY branch,
+    # so a pre-existing higher-priority pin steering them elsewhere (a
+    # hand-made preferences.d stanza, the exact silent-defeat case) shows up
+    # here instead of passing green.
+    - name: Verify the candidate of a bare meta matches the locked branch
+      ansible.builtin.command:
+        cmd: "apt-cache policy nvidia-modprobe"
+      register: branch_pin_policy
+      changed_when: false
+      # apt TRANSLATES the 'Candidate: ' label ('Kandidaat' in nl, 'Кандидат'
+      # in ru, ...): the regex below parses English, so pin the locale or the
+      # check fails on every run of a correctly-pinned localized node.
+      environment:
+        LC_ALL: C
+      failed_when: >-
+        (branch_pin_policy.stdout | regex_findall('Candidate: ' ~ nvidia_driver_branch ~ '([.]|$)')) | length == 0
+
+    # apt config lists MERGE across apt.conf.d files (later files append, they
+    # do not replace): the #clear directive is what makes this drop-in OWN the
+    # Unattended-Upgrade::Package-Blacklist wholesale. Consequence, stated
+    # plainly: entries defined in lexically-earlier files (50unattended-
+    # upgrades customizations) are WIPED by this drop-in — migrate any live
+    # entry from there into THIS file when provisioning a node. Entries are
+    # prefix-matched REGEXES: "nvidia-" alone never matches libnvidia-* or
+    # xserver-xorg-video-nvidia — the bare libnvidia-* transitionals in the
+    # Ubuntu archive are exactly the unsuffixed-latest collision class the
+    # pinning package guards against. Assumption, stated: the DKMS driver
+    # flavor (nvidia-dkms-<branch>, what this repo provisions). Ubuntu's
+    # PREBUILT kernel modules (linux-modules-nvidia-<branch>-*,
+    # linux-signatures-nvidia-<branch>-*) live OUTSIDE every prefix above —
+    # a node provisioned from the archive flavor needs those names here too.
+    - name: Keep nvidia packages out of unattended-upgrades
+      ansible.builtin.copy:
+        content: |
+          // Owned by deploy-gpu.yml (GPU Node - NVIDIA Driver version locking).
+          // #clear + redefinition: this file is the ONLY live source of the
+          // blacklist - keep every entry here, not in 50unattended-upgrades.
+          #clear Unattended-Upgrade::Package-Blacklist;
+          Unattended-Upgrade::Package-Blacklist {
+              "nvidia-";
+              "libnvidia-";
+              "xserver-xorg-video-nvidia";
+          };
+        dest: /etc/apt/apt.conf.d/51-nvidia-unattended-blacklist
+        mode: '0644'
 
 - name: GPU Node - Project preparation and template rendering
   hosts: itu_rtx_gpu_api

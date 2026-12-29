@@ -91,12 +91,11 @@ HELPER = (
 OWNED = "registry.gitlab.com/international-telecommunications-union/genie-ai/"
 
 # The images the CI publishes a slim build of. The set is a BUILD FACT —
-# the slim lanes in .gitlab-ci.yml exist for exactly these three — so a
-# value the operator could set wrong (and break the pull of an image that
-# has no slim build) is not a values knob.
+# the slim lane in .gitlab-ci.yml exists for exactly this image (the slim
+# lane is dataprep-only; the family lanes retired with the legacy-query
+# family, #3143) — so a value the operator could set wrong (and break the
+# pull of an image that has no slim build) is not a values knob.
 SLIM_CAPABLE = (
-    "genie-ai-reranker",
-    "genie-ai-retriever-arango",
     "genie-ai-dataprep-arango",
 )
 

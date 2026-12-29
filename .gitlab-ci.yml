@@ -1321,8 +1321,9 @@ gemnasium-python-dependency_scanning:
 # (allow_failure: false below) — a lock the analyzer cannot parse fails the
 # pipeline instead of silently degrading coverage. The licence rule still
 # reads the reports as inputs (fallback_behavior: fail: open).
-# One hidden base carries the shared shape; each real job is name + lock
-# path only.
+# One hidden base carries the shared shape (the same idiom the retired
+# overlay-lock check ran — see verify:overlay-locks-slim for the surviving
+# form); each real job is name + lock path only.
 # PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
 # "PIP_REQUIREMENTS_FILE should not have a directory component. Only the
 # filename is considered." and then resolves that filename against the
@@ -7131,6 +7132,7 @@ e2e:playwright:
 
 # --- Configuration validation ---
 
+<<<<<<< HEAD
 # Verify each overlay module's requirements-cpu.txt is in sync with its
 # requirements.in (retriever/reranker). Fails if someone edited a
 # requirements.in (or bumped OPEA, or changed the Dockerfile base/apt layer)
@@ -7139,6 +7141,15 @@ e2e:playwright:
 # failure in one module's tag-pipeline check does not block the other
 # (reduced blast radius — DW-29). Dockerfile-* paths are included because
 # OPEA_VERSION / apt / base-image bumps are canonical lock-regen triggers.
+=======
+# The overlay lock-freshness check survives as verify:overlay-locks-slim
+# (below): the slim requirements.in/requirements-cpu.txt pair of the one
+# module that still ships them (dataprep). The fat-lock family jobs
+# (verify:overlay-locks:retriever / :reranker, and the hidden base template
+# they were built on) retired with the legacy-query family
+# (#3143) — no module ships a fat requirements.in anymore.
+
+>>>>>>> 0c5d56d65 (fix(review): round-4 fixes — dead contracts retired, stale citations swept to past-fact)
 # The licence layer that SURVIVES the retirement of the custom gate (issue
 # #2182): GitLab License Compliance reads the licences the dependency scan
 # reports, and the DPG deny-list rule acts on them. The agent-service tree

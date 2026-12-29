@@ -5,9 +5,12 @@ order, the view-spec verdicts, the enrichment contracts, the read cap, the
 ceiling and the degradation report.
 
 The fake db answers canned rows; the tests assert the EXACT AQL and bind
-variables the adapter produces — the boundary where no ArangoDB exists. The
-live parity harness (tests/test_parity_legacy_retriever.py) proves the
-behavior against a real ArangoDB.
+variables the adapter produces — the boundary where no ArangoDB exists.
+The live parity harness against the legacy retriever
+(tests/test_parity_legacy_retriever.py) retired with its comparison
+subject — the legacy retriever was deleted with the legacy-query family
+(#3143; T5's acceptance is recorded in the ADR, the git history keeps the
+harness).
 """
 
 import asyncio

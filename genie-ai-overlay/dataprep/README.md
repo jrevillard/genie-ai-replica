@@ -70,7 +70,7 @@ Each chunk is stored with **two text fields** that serve distinct purposes; down
 | `text` (retriever reads this) | `original_chunk + LLM-generated document-context prefix` (Anthropic-style; subject propagation). This is the field that is embedded. | Verbatim chunk (no prefix). | Yes (always) |
 | `metadata.chunk_text` | Verbatim un-contextualized original chunk. | **Field not written** — dataprep guards the assignment on the flag. | No — display/debug only |
 
-The retriever (`ARANGO_TEXT_FIELD = "text"` in `genieai_retriever_arangodb.py`) deliberately reads `text` because that is what was embedded at ingest; reading a different field at retrieval time would diverge from the indexed vector space and silently break dense vs. sparse recall. The LLM therefore sees:
+The retriever (`ARANGO_TEXT_FIELD = "text"`, set in the legacy `genieai_retriever_arangodb.py` — deleted with the legacy-query family, #3143; the surviving query lanes keep the constant) deliberately reads `text` because that is what was embedded at ingest; reading a different field at retrieval time would diverge from the indexed vector space and silently break dense vs. sparse recall. The LLM therefore sees:
 - the **contextualized** chunk (`original_chunk + subject-propagation prefix`) when Contextual Retrieval is on (the default), or
 - the **verbatim** chunk when Contextual Retrieval is off.
 

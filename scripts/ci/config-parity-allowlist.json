@@ -425,7 +425,7 @@
         "MODEL_SSL_SKIP_VERIFY": "the chart renders the explicit off-state ('0' — opeaSslSkipVerify always emits 0/1), Compose forwards the variable with an empty default; both spellings mean certificate verification stays ON (the reader treats unset and 0 alike) — the difference is the spelling, not the behavior"
       },
       "composeOnly": {
-        "RETRIEVER_ARANGO_USE_APPROX_SEARCH": "Compose forwards RETRIEVER_ARANGO_USE_APPROX_SEARCH so a deployment's true reaches the service's startup refusal; the chart's retrieval-service template does not carry the row (the retriever template does) and the served mode is exact search"
+        "RETRIEVER_ARANGO_USE_APPROX_SEARCH": "Compose forwards RETRIEVER_ARANGO_USE_APPROX_SEARCH so a deployment's true reaches the service's startup refusal; the chart's retrieval-service template does not carry the row (the legacy retriever template was deleted with the legacy-query family, #3143 — the retrieval-service, agent-service and okf-server lanes carry the literal) and the served mode is exact search"
       }
     }
   },

@@ -1237,7 +1237,7 @@ def _attested_chart(template_overrides=None, metadata_version=None):
 # The template content no commit of this checkout carries: a chart the
 # repository never saw, so the identity cannot resolve it.
 _UNKNOWN_CHART = {
-    "templates/opea/chatqna.yaml": b"-- a chart this checkout does not know\n"
+    "templates/opea/dataprep.yaml": b"-- a chart this checkout does not know\n"
 }
 
 
@@ -1361,12 +1361,12 @@ def test_a_differing_chart_source_is_recorded_with_its_disposition(
     attested = _attested_chart()
     _stub_release_secret(monkeypatch, chart=attested)
     files = capture.local_chart_files()
-    files["templates/opea/chatqna.yaml"] = b"-- another revision of the template\n"
+    files["templates/opea/dataprep.yaml"] = b"-- another revision of the template\n"
     monkeypatch.setattr(capture, "local_chart_files", lambda: files)
     identity = capture.chart_identity(_release_info())
     assert identity["status"] == "DIFFERENT"
     paths = [difference["path"] for difference in identity["differences"]]
-    assert "templates/opea/chatqna.yaml" in paths
+    assert "templates/opea/dataprep.yaml" in paths
     rows = capture.chart_identity_rows(identity)
     assert rows
     assert all(row["disposition"] != "**UNRESOLVED**" for row in rows)
@@ -1378,7 +1378,7 @@ def test_a_differing_chart_source_is_recorded_with_its_disposition(
     out_path = tmp_path / "record.md"
     unresolved = capture.write_record(data, str(out_path))
     assert capture.exit_code_for(unresolved) == 0
-    assert "templates/opea/chatqna.yaml" in out_path.read_text(encoding="utf-8")
+    assert "templates/opea/dataprep.yaml" in out_path.read_text(encoding="utf-8")
 
 
 def test_a_file_the_source_does_not_carry_is_a_difference(monkeypatch):
@@ -1387,7 +1387,7 @@ def test_a_file_the_source_does_not_carry_is_a_difference(monkeypatch):
     attested = _attested_chart()
     _stub_release_secret(monkeypatch, chart=attested)
     files = capture.local_chart_files()
-    dropped = "templates/opea/chatqna.yaml"
+    dropped = "templates/opea/dataprep.yaml"
     added = "templates/opea/never-in-the-attested-chart.yaml"
     files.pop(dropped)
     files[added] = b"-- a file the release never carried\n"
@@ -1727,7 +1727,7 @@ def test_the_chart_source_guard_covers_every_file_the_comparison_reads():
         "Chart.lock",
         "values.yaml",
         os.path.join("templates", "services", "backend.yaml"),
-        os.path.join("templates", "opea", "chatqna.yaml"),
+        os.path.join("templates", "opea", "dataprep.yaml"),
     ],
 )
 def test_a_missing_chart_source_file_leaves_the_source_incomplete(missing, monkeypatch):

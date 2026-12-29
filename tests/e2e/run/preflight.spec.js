@@ -384,7 +384,7 @@ test.describe('the freshness verdict names WHAT differs (#1987)', () => {
     // hunting a defect the difference cannot cause.
     const difference = classifyCheckoutDifference([
       'charts/genieai-umbrella/Chart.yaml',
-      'charts/genieai-umbrella/templates/opea/chatqna.yaml'
+      'charts/genieai-umbrella/templates/opea/dataprep.yaml'
     ]);
     const line = describeBuildFreshness('old1111', 'new2222', difference);
     expect(line).toContain("the served code is the checkout's");

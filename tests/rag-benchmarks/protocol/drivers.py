@@ -448,8 +448,9 @@ def run_config_a(
 # The response keys the capture records when the response carries them (the
 # judged dimensions' provenance inputs). Looked up in the parsed envelope's
 # ``metadata`` first, then at the top level — recorded only when present,
-# never invented. ``abstained``/``abstention_reason`` are chatqna's own
-# mechanical abstention facts (genieai_chatqna._mark_abstention) — config A
+# never invented. ``abstained``/``abstention_reason`` were chatqna's own
+# mechanical abstention facts (genieai_chatqna._mark_abstention — that
+# module was deleted with the legacy-query family, #3143) — config A
 # records them when the response carries them.
 # The shape each captured key must have to be recorded — the lists are lists;
 # chatqna's abstention fact is a boolean and its reason a string. ONE dict:

@@ -63,7 +63,10 @@ tracer = get_tracer(__name__)
 
 
 # --- vLLM context-overflow fail-loud contract (LABELING ONLY) ---
-# Mirrors the reranker fix (RerankerInputTooLongError, genieai_tei_reranker.py:39): when
+# Ports the reranker fix (RerankerInputTooLongError, first written in the
+# legacy reranker, genieai_tei_reranker.py:39 — that module was deleted with
+# the legacy-query family, #3143; this file carries the fix now and the git
+# history keeps the original): when
 # vLLM rejects a LABELING request because the prompt exceeds the model's max_model_len,
 # the call site raises this typed exception instead of silently swallowing the error.
 # Counter + OTel span attribute surface this to operators.

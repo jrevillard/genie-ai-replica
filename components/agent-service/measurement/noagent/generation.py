@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The fixed generation stage — one call to the LLM endpoint.
 
-The recorded payload (deployed chatqna request-level defaults,
-``genieai_chatqna.py:4890-4906``): ``temperature=0.01``, ``top_p=0.95``,
+The recorded payload (the request-level defaults of the legacy chatqna
+module this one ports — ``genieai_chatqna.py:4890-4906``, deleted with the
+legacy-query family, #3143; the payload is the recorded port):
+``temperature=0.01``, ``top_p=0.95``,
 ``frequency_penalty=0.0``, ``stream=false``; ``max_tokens`` omitted unless
 the config carries one (the deployed rule: "Only set max_tokens when
 explicitly provided — let the LLM use its own default"). The model id is

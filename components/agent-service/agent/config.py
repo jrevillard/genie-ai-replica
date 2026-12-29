@@ -256,7 +256,9 @@ class NoAgentConfig:
         )
         translation_endpoint = str(source.get("VLLM_TRANSLATION_ENDPOINT", ""))
         slots = _env_int(source, "AGENT_LANE_SLOTS", 1)
-        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        # OPEA_SSL_SKIP_VERIFY: retired chart spelling (only
+        # MODEL_SSL_SKIP_VERIFY is delivered since #3144) — the fallback
+        # stays as dead-name tolerance for stale env files.
         ssl_skip = str(source.get("MODEL_SSL_SKIP_VERIFY", ""))
         if not ssl_skip:
             ssl_skip = str(source.get("OPEA_SSL_SKIP_VERIFY", ""))

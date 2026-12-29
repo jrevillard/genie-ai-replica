@@ -119,8 +119,9 @@ def test_the_concept_carries_the_name_its_own_platform_resolved():
 
     The id is not a name: a concept's id turned into a label is a value the
     core derived from a token (ADR agentic-009, F5 — closed on BOTH
-    branches). The deployed path keeps the id-derived label
-    (``genieai_chatqna.py:3724``); the agentic path asks the platform that
+    branches). The deployed path kept the id-derived label
+    (``genieai_chatqna.py:3724`` — that module was deleted with the
+    legacy-query family, #3143); the agentic path asks the platform that
     holds the concept, and the divergence is recorded in ADR agentic-009.
     """
     [entry] = source_document_envelope([_okf_hit()], records=SourceRecords(concepts={("r-1", "c-1"): _CARD}))

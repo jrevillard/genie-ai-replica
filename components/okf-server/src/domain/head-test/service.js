@@ -19,8 +19,10 @@
 //       the Story 1.3 production router exactly — same probe AQL, same
 //       global top-40 merge, graph qualifies iff it contributes
 //       >= ROUTE_MIN_CHUNKS chunks, floor = single best graph, any
-//       probe failure after retry → degraded (mirrors retriever
-//       genieai_retriever_arangodb.py:1694-1788).
+//       probe failure after retry → degraded (the shape the legacy retriever
+//       used, genieai_retriever_arangodb.py:1694-1788 — that module was
+//       deleted with the legacy-query family, #3143; the git history keeps
+//       it).
 //
 // Formula experimentation (David: "get the best formula before
 // ingestion"): the stored head.per_field vectors let the lab recompute
@@ -325,8 +327,9 @@ function createHeadTest({
 
   /**
    * Replay ONE production routing probe: top-k cosine scores over the
-   * graph's _SOURCE collection (same AQL shape as the retriever,
-   * genieai_retriever_arangodb.py:1721-1728). Per-repo retry per
+   * graph's _SOURCE collection (the AQL shape the legacy retriever used,
+   * genieai_retriever_arangodb.py:1721-1728 — that module was deleted with
+   * the legacy-query family, #3143; the git history keeps it). Per-repo retry per
    * ROUTE_RETRY; a per-probe timeout never fails the whole test — the
    * repo is marked errored and the aggregate may become 'degraded'
    * (production semantics).
@@ -623,7 +626,9 @@ function createHeadTest({
       // #2061 phase 3 (E-7) — the SUPERSEDE. The retriever SKIPS the chunk
       // probe when a head claims: the claim is decisive for the whole search
       // set, the probe never runs, and the claimed graphs ARE the selection
-      // (genieai_retriever_arangodb.py:2644 — `if ROUTE_HEADS_SUPERSEDE and
+      // (as the legacy retriever did — genieai_retriever_arangodb.py:2644,
+      // deleted with the legacy-query family #3143, where the gate read
+      // `if ROUTE_HEADS_SUPERSEDE and
       // head_pass:`). The Lab ran its probe leg anyway, so LEG B could answer
       // a question production never asks — a fidelity gap that made every
       // scoped run measure something the deployment does not do.

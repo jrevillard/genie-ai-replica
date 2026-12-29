@@ -2,20 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ported prompt surface.
 
-The prompt-byte contract is enforced against the DEPLOYED module directly
-(`test_prompt_strings_match_the_deployed_source` — the source-inspection
-guard; the deployed line wrapping may differ, the words may not); the tests
-below pin the ASSEMBLY: the EN prefix, the three-section template, the
-document rendering, the abstention injection, and the truncation guard
-(oldest dropped, a non-fitting segment stops the walk, documents never
-truncated).
+The tests below pin the ASSEMBLY: the EN prefix, the three-section
+template, the document rendering, the abstention injection, and the
+truncation guard (oldest dropped, a non-fitting segment stops the walk,
+documents never truncated). The former prompt-byte contract against the
+deployed chatqna source (`test_prompt_strings_match_the_deployed_source`)
+retired with the deployed module — chatqna was deleted with the legacy
+family (#3143), and the strings are the agent's own contract now, pinned
+by the assembly tests.
 """
 
 import asyncio
 import dataclasses
-
-import pytest
-from conftest import REPO_ROOT, peer_missing
 
 from agent.config import NoAgentConfig
 from measurement.noagent.prompt import (
@@ -30,11 +28,6 @@ from measurement.noagent.prompt import (
     system_prompt,
     truncate_history,
 )
-
-# The deployed chatqna module the prompt-byte contract reads (the OPEA
-# overlay, a repository peer): resolved under the discovered root, and
-# absent from a component-only checkout — that one test skips (#2309).
-DEPLOYED_CHATQNA = REPO_ROOT / "genie-ai-overlay" / "chatqna" / "genieai_chatqna.py" if REPO_ROOT is not None else None
 
 
 def _config(**overrides) -> NoAgentConfig:
@@ -59,31 +52,6 @@ def _counting(tokens_per_text: dict[str, int]):
 def test_system_prompt_default_and_override():
     assert system_prompt(_config(), None) == DEFAULT_SYSTEM_PROMPT
     assert system_prompt(_config(system_prompt_override="Custom."), None) == "Custom."
-
-
-@pytest.mark.skipif(
-    peer_missing(DEPLOYED_CHATQNA),
-    reason="the deployed chatqna source is absent from this checkout (component-only layout)",
-)
-def test_prompt_strings_match_the_deployed_source():
-    """The prompt-byte contract, enforced at the strongest boundary: config
-    B is a behavioral-equivalence instrument, so its three deployed strings
-    must EQUAL the deployed chatqna module's own string constants. The
-    deployed module's adjacent literals fold at parse time, so an AST walk
-    over its constant strings yields the real values — exact equality, any
-    word-level edit on either side redds, an identifier refactor does not."""
-    import ast
-
-    tree = ast.parse(DEPLOYED_CHATQNA.read_text())
-    deployed_strings = {
-        node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    }
-    for name, text in (
-        ("DEFAULT_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT),
-        ("DEFAULT_ABSTENTION_INSTRUCTIONS", DEFAULT_ABSTENTION_INSTRUCTIONS),
-        ("EN_ONLY_PREFIX", EN_ONLY_PREFIX),
-    ):
-        assert text in deployed_strings, f"{name} diverges from the deployed chatqna source"
 
 
 def test_english_history_prepends_the_mandatory_english_prefix():

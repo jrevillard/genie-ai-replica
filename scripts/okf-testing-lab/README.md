@@ -33,9 +33,10 @@ out of the repo. The 19 one-shot probes and incident repairs removed on
 
 **Known fidelity gap (fixed in the 1-8 service, kept here for the
 record):** these probes embed the RAW query without the BGE
-query-instruction prefix. Production chatqna embeds WITH the prefix
+query-instruction prefix. Production chatqna embedded WITH the prefix
 (`Represent this sentence for searching relevant passages: ` —
-`genie-ai-overlay/core/embedding_query_prefix.py`). The Story 1-8
+`genie-ai-overlay/core/embedding_query_prefix.py`, deleted with the
+legacy-query family, #3143). The Story 1-8
 `head-test-service.js` applies the prefix; numbers from these scripts
 are therefore not byte-faithful to production routing.
 

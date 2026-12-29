@@ -4,8 +4,9 @@
 
 Every knob the deployed preparation pipeline reads (the recorded
 preparation contract, ``docs/baselines/v02-opea-query-path-contract.md``;
-the deployed module is
-``genie-ai-overlay/chatqna/genieai_chatqna.py``) is read here under the SAME
+the deployed module was
+``genie-ai-overlay/chatqna/genieai_chatqna.py``, deleted with the
+legacy-query family, #3143) is read here under the SAME
 name with the SAME code default, so a deployment that tunes the legacy
 translation path tunes this module identically. The completion-cap constants
 were code constants, not env knobs, in the deployed module and stay code

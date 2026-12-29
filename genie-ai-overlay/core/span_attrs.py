@@ -204,7 +204,9 @@ ATTRIBUTE_NAMES = {
     #
     # ``rag.candidate_chunk_keys`` / ``rag.selected_chunk_keys`` (see
     # LEGACY_ATTRIBUTE_NAMES) use the literal "N/A" — a pre-existing write
-    # at chatqna/genieai_chatqna.py, NOT changed here: the eval harness reads
+    # at chatqna/genieai_chatqna.py (that module was deleted with the
+    # legacy-query family, #3143; the historical trace data still carries
+    # the literal), NOT changed here: the eval harness reads
     # those arrays, and a different token would be a second way for it to see an
     # unresolved entry as a chunk key.
     # ``rag.adaptive_chunk_keys`` uses the module-level ``UNRESOLVED`` constant,
@@ -250,7 +252,9 @@ ATTRIBUTE_NAMES = {
     "answer_abstention_reason": "answer.abstention_reason",
     # Reranker adaptive
     "rag_adaptive_chunk_keys": "rag.adaptive_chunk_keys",
-    # chatqna.orchestrate — written at genieai_chatqna.py:2807-2808. The
+    # chatqna.orchestrate — written at genieai_chatqna.py:2807-2808 (that
+    # module was deleted with the legacy-query family, #3143; the rows
+    # remain for historical trace data). The
     # blend / history / prompt-budget attributes sit BESIDE these writes rather
     # than replacing them, so these are destination vocabulary, not backlog.
     "rag_query_length": "rag.query_length",
@@ -381,7 +385,9 @@ ATTRIBUTE_NAMES = {
 # still subject to the full layer-2 shape check, so prose on any of these is still
 # a violation.
 LEGACY_ATTRIBUTE_NAMES = {
-    # chatqna.reranker_selection — genieai_chatqna.py:114-118.
+    # chatqna.reranker_selection — genieai_chatqna.py:114-118 (that module
+    # was deleted with the legacy-query family, #3143; the rows remain for
+    # historical trace data).
     # rag.adaptive_chunk_keys is a PARALLEL array and does not reshape these.
     # Exactly two of these five are the eval-harness contract
     # (tests/rag-benchmarks/eval/run_eval.py:331-332); the other three are
@@ -396,17 +402,23 @@ LEGACY_ATTRIBUTE_NAMES = {
     "rag.selected_scores": "legacy: no production reader outside its write site",
     "rag.candidate_count": "legacy: no production reader outside its write site",
     "rag.selected_count": "legacy: no production reader outside its write site",
-    # retriever.hybrid_search — genieai_retriever_arangodb.py:878-879.
+    # retriever.hybrid_search — genieai_retriever_arangodb.py:878-879 (the
+    # legacy retriever, deleted with the legacy-query family #3143; the
+    # vocabulary rows remain for historical trace data).
     # rag.search_type and rag.fetch_k sit beside these; neither replaces the pair
     # at 878-879.
     "rag.search_mode": "legacy: superseded in meaning, not in emission",
     "rag.top_k": "legacy: superseded in meaning, not in emission",
-    # rag.chunk_count is written on BOTH retriever.hybrid_search
-    # (:1428) and chatqna.orchestrate (genieai_chatqna.py:2870).
+    # rag.chunk_count was written on BOTH retriever.hybrid_search
+    # (:1428) and chatqna.orchestrate (genieai_chatqna.py:2870) — both
+    # originating modules were deleted with the legacy-query family
+    # (#3143); the rows remain for historical trace data.
     "rag.chunk_count": "legacy: written on two spans, unchanged on both",
     "retriever.summarizer.input_too_long": "legacy: pre-existing write site, unchanged",
     "retriever.summarizer.overflow_count": "legacy: pre-existing write site, unchanged",
-    # reranker.tei_invoke — genieai_tei_reranker.py. rag.adaptive_chunk_keys is
+    # reranker.tei_invoke — emitted by genieai_tei_reranker.py (deleted with
+    # the legacy-query family, #3143; the rows remain for historical trace
+    # data). rag.adaptive_chunk_keys is
     # added alongside these and removes nothing.
     "reranker.strategy": "legacy: pre-existing write site, unchanged",
     "reranker.top_n": "legacy: pre-existing write site, unchanged",
@@ -418,7 +430,9 @@ LEGACY_ATTRIBUTE_NAMES = {
     "reranker.rejected_tokens": "legacy: pre-existing write site, unchanged",
     "rag.adaptive_context_decay_factor": "legacy: pre-existing write site, unchanged",
     "rag.adaptive_min_value_threshold": "legacy: pre-existing write site, unchanged",
-    # chatqna.orchestrate — genieai_chatqna.py:2891. Nothing removes this write;
+    # chatqna.orchestrate — genieai_chatqna.py:2891 (the module was deleted
+    # with the legacy-query family, #3143; the row remains for historical
+    # trace data). Nothing removes this write;
     # the abstention flag added on a DIFFERENT span (chatqna.stream_outcome) is
     # additive. The two coexist: a per-request reason here, a per-response flag
     # there.

@@ -1000,6 +1000,17 @@ describe('scanElements — the tokenizer follow-ups (#3298, #3299, #3300, #3301,
       '<title a="<!-- {{ t --> ">t</title>'
     ]);
   });
+
+  test('an abrupt close (`<!-->`) is one comment for the pairing too', () => {
+    // the comment reader closes `<!-->` at its own `>` — a lazy-strip regex
+    // cannot (its `-->` overlaps the opener, so the regex ran into the next
+    // `-->` and swallowed `{{ <b -->` into the span, suppressing the
+    // pairing and exposing a phantom `<b -->` element). The oracle reads
+    // the comment [0..5], the interpolation over `<b -->`, and `<i>` as the
+    // only element.
+    expect(elementsOf('<!--> {{ <b --> }}<i>x</i>', 'b')).toEqual([]);
+    expect(elementsOf('<!--> {{ <b --> }}<i>x</i>', 'i').map((e) => e.tag)).toEqual(['<i>']);
+  });
 });
 
 describe('elementsWithClass', () => {

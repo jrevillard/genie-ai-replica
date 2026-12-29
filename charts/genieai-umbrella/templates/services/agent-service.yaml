@@ -1,13 +1,10 @@
 {{- /*
   The agent service — the governed document-QA agent (the agentic tier).
 
-  Gated on agent.enabled — ON by default, the same default the Compose
-  file ships (AGENT_ENABLED=1): the workload renders whenever the tier
-  is switched on, and the backend's routing seam follows the same knob.
-  ONE knob decides both (AD-9): the backend's AGENT_ENABLED row is
-  derived from the same flag, so the tier can never be half-activated —
-  the deployment where the agent runs and the BFF still answers with the
-  legacy leg, or the reverse.
+  Renders UNCONDITIONALLY: the agent is the only answering path (ADR
+  agentic-018 R3), and the agent.enabled switch that gated the tier was
+  deleted with the legacy family it bridged to (#3144) — there is no
+  second leg left for the switch to decide.
 
   Environment: transcribed from the Compose service block, with the same
   effective defaults — the parity gate pairs this service and compares
@@ -17,23 +14,15 @@
   siblings use; the long tail of AGENT_* budget knobs carries Compose's
   defaults as literals — they are tuning constants, not deployment facts.
 */ -}}
-{{- /* The sub-tier cannot outlive its parent, and this is the ONE
-  guard that sees a parentless web-search flag: the agent gate below
-  renders nothing when agent.enabled is false, so a guard inside it
-  would never fire - the exact half-wired render the flag exists to
-  prevent. */ -}}
-{{- if and (eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled")) (not (eq true (index (.Values.agent | default dict) "enabled"))) -}}
-{{- fail "agent.webSearch.enabled is true but agent.enabled is not: the web-search sub-tier is the agent tier's own - switch the agent tier on, or the sub-tier off" -}}
-{{- end -}}
 {{- /* The run-event trace's sink guard (ADR-018 R2, #2409): the trace is
   a diagnostic whose retention is the LOG sink's figure, and its gate is
   the render — a deployment that serves runs with the logs tier OFF would
-  emit the trace nowhere. Like the web-search guard, this sits OUTSIDE
-  the agent gate: inside it, a logs-less render would never fire. */ -}}
-{{- if and (eq true (index (.Values.agent | default dict) "enabled")) (not (eq true (index (index (.Values.observability | default dict) "logs" | default dict) "enabled"))) -}}
-{{- fail "the agent serves runs whose run-event trace needs the log sink: the trace is emitted to the log sink (ADR agentic-018 R2), and its retention is the sink's figure - enable observability.logs.enabled, or switch the agent tier off" -}}
+  emit the trace nowhere. The tier renders unconditionally (#3144), so
+  the guard has no switch left to read: every render serves runs, and
+  every render carries the log-sink requirement. */ -}}
+{{- if not (eq true (index (index (.Values.observability | default dict) "logs" | default dict) "enabled")) -}}
+{{- fail "the agent serves runs whose run-event trace needs the log sink: the trace is emitted to the log sink (ADR agentic-018 R2), and its retention is the sink's figure - enable observability.logs.enabled" -}}
 {{- end -}}
-{{- if eq true (index (.Values.agent | default dict) "enabled") -}}
 {{- $agent := .Values.agent | default dict -}}
 {{- /* agent.store is OPTIONAL in values.yaml (the tier boots without it,
   on the defaults below): indexing into it directly is a nil-pointer
@@ -46,9 +35,8 @@
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $opeaChatqna := index $opea "chatqna" | default dict -}}
-{{- $opeaReranker := index $opea "reranker" | default dict -}}
-{{- $opeaEmbedding := index $opea "embedding" | default dict -}}
+{{- $opeaModels := index $opea "models" | default dict -}}
+{{- $opeaEmbedding := index $opeaModels "embedding" | default dict -}}
 {{- $gpu := $opea.gpu | default dict -}}
 {{- $gpuMode := $gpu.mode | default "" -}}
 {{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
@@ -69,13 +57,13 @@
 {{- /* The tier's dependency guard. The run surface's port assembly
   REQUIRES the document repository's base URL (AGENT_DOCREPO_URL - an
   unset value is a 503 naming the knob), and the chart renders that URL
-  from the Service this chart owns - so a tier switched on with the
+  from the Service this chart owns - so a deployment with the
   document repository off installs cleanly and every tool call that
   resolves a document fails at runtime with a connection error. The
   pre-install dependency hook covers the services.* namespace; this tier
   is not in it, so the render refuses BY NAME instead. */ -}}
 {{- if not (and (kindIs "bool" $servicesDocRepo.enabled) $servicesDocRepo.enabled) -}}
-{{- fail "agent.enabled is true but services.documentRepository.enabled is not: the agent's port assembly requires the document repository (AGENT_DOCREPO_URL) - switch the document repository on, or the agent tier off" -}}
+{{- fail "services.documentRepository.enabled is not true: the agent's port assembly requires the document repository (AGENT_DOCREPO_URL) - switch the document repository on" -}}
 {{- end -}}
 {{- /* The tier's HA posture (ADR-018 R1): the admission lane is a
   store-backed GLOBAL bound (ADR-017 D7 — one slot pool the replicas
@@ -226,10 +214,10 @@
 -}}
 {{- $knobProblems := include "genieai-umbrella.envKnobProblems" (dict "map" $operatorRows "knobs" $mandatoryKnobs) | fromJson -}}
 {{- if $knobProblems.missing -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $knobProblems.missing)) -}}
+{{- fail (printf "the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it. The chart's default map carries a reference sizing, so this refusal fires when the operator CLEARED a knob: set it to a number, never to an empty value." (join ", " $knobProblems.missing)) -}}
 {{- end -}}
 {{- if $knobProblems.invalid -}}
-{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not whole numbers of at least 1 (agent.server.env): %s. The ten budget knobs are read fail-closed at run time and a knob that is not a whole number of at least 1 is refused THERE - on a pod that is already rolled out, so the deployment answers 503 instead of installing (the run surface's integer readers reject a decimal spelling outright). The chart's default map carries a reference sizing: set every knob to a whole number of at least 1." (join ", " $knobProblems.invalid)) -}}
+{{- fail (printf "the mandatory agent knobs are not whole numbers of at least 1 (agent.server.env): %s. The ten budget knobs are read fail-closed at run time and a knob that is not a whole number of at least 1 is refused THERE - on a pod that is already rolled out, so the deployment answers 503 instead of installing (the run surface's integer readers reject a decimal spelling outright). The chart's default map carries a reference sizing: set every knob to a whole number of at least 1." (join ", " $knobProblems.invalid)) -}}
 {{- end -}}
 {{- /* The in-cluster GPU mode needs the OPEA tier's own model workloads:
   the endpoints it renders point at in-cluster Services (vllm, tei,
@@ -239,7 +227,7 @@
   needs no such thing (the node host is the deployment's own remote
   endpoint), so the refusal is the in-cluster combination only. */ -}}
 {{- if and (eq "in-cluster" $gpuMode) (not (eq true (index $opea "enabled"))) -}}
-{{- fail "agent.enabled is true with opea.gpu.mode=in-cluster and opea.enabled=false: the agent's model endpoints point at in-cluster Services (vllm, tei, tei-reranker, vllm-translation) that the OPEA tier renders - and it is off. Turn the OPEA tier on (opea.enabled=true), or use the external mode and name the node host (opea.gpu.nodeHost), which serves the same models from outside the cluster." -}}
+{{- fail "opea.gpu.mode=in-cluster with opea.enabled=false: the agent's model endpoints point at in-cluster Services (vllm, tei, tei-reranker, vllm-translation) that the OPEA tier renders - and it is off. Turn the OPEA tier on (opea.enabled=true), or use the external mode and name the node host (opea.gpu.nodeHost), which serves the same models from outside the cluster." -}}
 {{- end -}}
 {{- /* The declared corpus may not be EMPTIED. The chart derives it (the
   retriever's corpus graph), but an operator's row wins the merge — so an
@@ -247,7 +235,7 @@
   to run time (every run answers 503 naming it). The other knobs refuse
   at render; this one does too. */ -}}
 {{- if and (hasKey $operatorRows "AGENT_AUTHORIZED_GRAPHS") (eq (trim (index $operatorRows "AGENT_AUTHORIZED_GRAPHS" | default "")) "") -}}
-{{- fail "agent.server.env sets AGENT_AUTHORIZED_GRAPHS to an empty value: the deployment's DECLARED corpus cannot be empty (an empty corpus declares no graph, and every run is refused naming it). Take the chart's derived corpus (the retriever's corpus graph) by REMOVING the row from agent.server.env - helm 4 refuses a null on the command line with its own message, so remove the key from the values file or the overlay - or name the graph(s) this deployment serves." -}}
+{{- fail "agent.server.env sets AGENT_AUTHORIZED_GRAPHS to an empty value: the deployment's DECLARED corpus cannot be empty (an empty corpus declares no graph, and every run is refused naming it). Take the chart's derived corpus (the dataprep's corpus graph) by REMOVING the row from agent.server.env - helm 4 refuses a null on the command line with its own message, so remove the key from the values file or the overlay - or name the graph(s) this deployment serves." -}}
 {{- end -}}
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
   the adapter is fail-closed (the query passes the pii-service, only the
@@ -427,7 +415,7 @@
     (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
-    (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
+    (dict "name" "MODEL_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
     (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (include "genieai-umbrella.strictBoolEnvValue" (dict "value" $agentStreaming "default" true "path" "services.backend.translation.streamingEnabled")))
 -}}
 {{- /* The run-budget knobs — REQUIRED by the run surface and read
@@ -558,28 +546,20 @@ error. */ -}}
   AFTER it in $finalEnv and envRowsDedupe keeps the LAST row per name, so
   the declaration supersedes the literal (and any operator row) by that
   ordering alone — no pre-pass here. */ -}}
-{{- /* The retrieval/rerank knob family — the SAME names the legacy
-  query path reads, rendered from the SAME values keys the sibling
-  templates render them from (opea.retriever.* for the retrieval knobs,
-  opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
-  for the embedding model the TEI tier serves). RERANKING_STRATEGY
-  follows the RETRIEVAL tier's key (opea.retriever.rerankingStrategy) on
-  every lane that reads it — the retriever, the agent, okf-server, and
-  chatqna (whose legacy opea.chatqna.rerankingStrategy key still wins for
-  chatqna during its one-release deprecation window); RERANKING_THRESHOLD,
-  RERANKER_TOP_N and the
-  RERANKER_SCORE_* pair follow opea.chatqna.* because those keys exist
-  nowhere else in the chart — the chatqna block is their only home. The
-  family, its defaults and its written waivers are pinned by the parity
-  manifest (tests/config-validator/parity-manifest.json): chart CI reads
-  that manifest against THIS template's render
+{{- /* The retrieval/rerank knob family — the SAME env names every lane
+  reads (RETRIEVER_ARANGO_*, RERANKING_*, RERANKER_TOP_N, the
+  NOVELTY_* / CONTEXT_DECAY_FACTOR / MIN_VALUE_THRESHOLD adaptive math), now
+  carried as Compose-default literals: the values blocks they used to be
+  read from (opea.retriever.*, opea.reranker.*, opea.chatqna.*) were
+  deleted with the legacy family (#3144), and the tuning constants ride
+  each lane's operator env map — agent.server.env here, the same rule
+  the MODEL_* timeout literals below already follow. The family, its
+  defaults and its written waivers are pinned by the parity manifest
+  (tests/config-validator/parity-manifest.json): chart CI reads that
+  manifest against THIS template's render
   (scripts/ci/agent-knob-parity.py, the chart:parity job), so a knob
   dropped here fails the pipeline, and a waived knob is refused here for
-  the same reason it is refused in the compose agent block. The three
-  MODEL_* timeout literals are Compose's own defaults — the tuning
-  constants this template's head describes, with no values key anywhere
-  in the chart; a Kubernetes deployment overrides one through the tier's
-  own operator rows (agent.server.env), which merge LAST and win.
+  the same reason it is refused in the compose agent block.
   AGENT_RETRIEVAL_TIMEOUT_SECONDS (the retrieval client's per-call HTTP
   bound) rides the same shape: the literal 120 is the deployed default
   the parity manifest pins, Compose forwards it under the same name, and
@@ -591,8 +571,8 @@ error. */ -}}
   family is retrieval-service's deployment configuration now (ADR
   agentic-018 T5). */ -}}
 {{- $knobEnv := list
-    (dict "name" "RERANKER_SCORE_CALIBRATION" "value" ($opeaChatqna.rerankerScoreCalibration | default "none" | toString))
-    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerScoreTemperature "default" "1.0")))
+    (dict "name" "RERANKER_SCORE_CALIBRATION" "value" "none")
+    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" "1.0")
 -}}
 {{- /* The secrets the operator provides: the agent's OWN ArangoDB
   credential (ADR-017 D2 - the least-privilege user the migrate tier
@@ -784,7 +764,7 @@ spec:
     # The pii-service (PII_SERVICE_URL, #2772): deployed by the union of
     # its two consumers (the OKF pillar or the web search), so the egress
     # row follows the deployment, not the web-search flag. The enclosing
-    # agent.enabled gate still applies (this whole document is the agent's):
+    # tier renders unconditionally (this whole document is the agent's):
     # with the agent off, the sidecar stays reachable by okf-server alone
     # and no agent row exists on either policy half. Peer half of the
     # service's own ingress rule (opea/networkpolicies.yaml) — one without
@@ -1091,4 +1071,3 @@ spec:
         - protocol: TCP
           port: 443
 {{- end }}
-{{- end -}}

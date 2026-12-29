@@ -222,54 +222,43 @@ Relative indentation: callers apply `| nindent 4`.
 {{- end -}}
 
 {{/*
-genieai-umbrella.opeaGate — the two-switch gate of one OPEA orchestrator,
+genieai-umbrella.corpusGraphName — the graph the deployment's corpus lives
+in. ONE home for the precedence, so every consumer reads the SAME graph:
+the dataprep's corpus graph (opea.dataprep.arangoGraphName), else "GRAPH".
+
+Consumers: the dataprep, the backend and the agent's declared corpus
+(AGENT_AUTHORIZED_GRAPHS — the graph set the probe leg reads). The
+retriever's corpus graph left the precedence when the legacy retriever
+lane was deleted (#3144): the corpus the deployment WRITES is the corpus
+the deployment READS, and the agent's declared corpus names a graph the
+probe actually reaches.
+
+Signature: {{ include "genieai-umbrella.corpusGraphName" . }}
+*/}}
+{{- define "genieai-umbrella.corpusGraphName" -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $dataprep := index ($opea.dataprep | default dict) "arangoGraphName" | default "GRAPH" -}}
+{{- $dataprep | toString -}}
+{{- end -}}
+{{/*
+genieai-umbrella.opeaGate — the tier gate of one OPEA orchestrator,
 returns the string "true" or "false".
 
-The tier's membership is DATA: opea.legacyQuery.components (#2376) lists
-the dependencyGraph.opea nodes the legacy-query switch owns, every other
-node follows opea.enabled (#2359). This helper is the render-side read of
-that list — the same derivation the pre-install dep-check hook applies to
-enabled.json — so editing the list moves the whole tier together: the
-hook's validation, the Deployments and the family policies/scrapes all
-follow. Callers: `eq (include "genieai-umbrella.opeaGate" (dict "name"
-"<node>" "Values" .Values)) "true"`.
+Every node follows opea.enabled (#2359). The two-switch derivation died
+with the legacy-query family (#3144): the family membership list
+(opea.legacyQuery.components) and its switch were deleted with it, so the
+gate is now the tier switch alone. Callers: `eq (include
+"genieai-umbrella.opeaGate" (dict "name" "<node>" "Values" .Values))
+"true"`.
 
 Absent/nil values read OFF — an unexported toggle disables, never enables
 (the enabled.json rule).
 
 Signature: {{ include "genieai-umbrella.opeaGate" (dict "name" "<node>" "Values" .Values) }}
 */}}
-{{/*
-genieai-umbrella.corpusGraphName — the graph the deployment's corpus lives
-in. ONE home for the precedence, so every consumer reads the SAME graph:
-the retriever's corpus graph (opea.retriever.arangoGraphName — the
-retriever IS the corpus reader), else the dataprep's
-(opea.dataprep.arangoGraphName), else "GRAPH".
-
-Consumers: the retriever, the dataprep, the backend and the agent's
-declared corpus (AGENT_AUTHORIZED_GRAPHS — the graph set the probe leg
-reads). A consumer that derives its own precedence names a graph the
-others do not serve: the dataprep wrote to MYGRAPH while the retriever,
-the backend and the agent's declared corpus read GRAPH, so the corpus the
-deployment WRITES is not the corpus the deployment READS — and the agent's
-declared corpus named a graph the probe never reaches.
-
-Signature: {{ include "genieai-umbrella.corpusGraphName" . }}
-*/}}
-{{- define "genieai-umbrella.corpusGraphName" -}}
-{{- $opea := .Values.opea | default dict -}}
-{{- $retriever := index ($opea.retriever | default dict) "arangoGraphName" | default (index ($opea.dataprep | default dict) "arangoGraphName") | default "GRAPH" -}}
-{{- $retriever | toString -}}
-{{- end -}}
 {{- define "genieai-umbrella.opeaGate" -}}
-{{- $name := .name -}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $legacyQuery := $opea.legacyQuery | default dict -}}
-{{- if has $name ($legacyQuery.components | default list) -}}
-{{- if $legacyQuery.enabled }}true{{ else }}false{{ end -}}
-{{- else -}}
 {{- if $opea.enabled }}true{{ else }}false{{ end -}}
-{{- end -}}
 {{- end -}}
 
 {{/*

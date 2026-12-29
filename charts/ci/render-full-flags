@@ -4,4 +4,3 @@
 --set observability.grafana.enabled=true
 --set data.arangodb.mode=cluster
 --set observability.metrics.extraArgs.fs\.disableMmap=true
---set opea.legacyQuery.enabled=true

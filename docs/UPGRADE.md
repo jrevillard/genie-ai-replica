@@ -8,6 +8,43 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The chart's legacy-query surface and the `agent.enabled` switch are gone (chart 0.2.310)
+
+The umbrella chart no longer renders the legacy-query family (chatqna,
+embedding, reranker, retriever, translation): the `opea.legacyQuery`,
+`opea.chatqna`, `opea.retriever`, `opea.reranker` and `opea.embedding`
+values blocks, their templates, policies and scrapes are deleted. dataprep
+is the tier's one orchestrator; the in-cluster model Deployments (vllm,
+tei, tei-reranker, vllm-translation) stay. The agent tier renders
+unconditionally — the `agent.enabled` switch, the render refusal and the
+backend's `AGENT_ENABLED`/`OPEA_HOST` rows are gone.
+
+**What to do** (Kubernetes overlays):
+
+1. Remove the `opea.legacyQuery` block, `agent.enabled` and
+   `services.backend.opeaHost` from your values — a render naming them
+   still passes (the schema stays permissive), but the keys are dead.
+2. Retune the retrieval/rerank knobs the deleted blocks carried
+   (`opea.retriever.*`, `opea.chatqna.*`, `opea.reranker.*`,
+   `opea.embedding.queryInstructions`) through the owning lane's env map:
+   `retrieval.server.env`, `agent.server.env`, `okf.server.env`. The env
+   names are unchanged (`RETRIEVER_ARANGO_K`, `RERANKING_STRATEGY`,
+   `RERANKER_TOP_N`, …); the chart ships Compose's defaults as literals.
+3. Move embedding model pins from `opea.embedding.modelId` /
+   `opea.embedding.queryInstructions` to
+   `opea.models.embedding.modelId` / `opea.models.embedding.queryInstructions`.
+4. dataprep's index-maintenance knobs moved into `opea.dataprep.*`
+   (`retrieverArangoNprobe`, `retrieverArangoNumCentroids`,
+   `retrieverArangoDistanceStrategy`, `retrieverHybridBm25Analyzer`) —
+   same env names, new values path.
+5. The chart renders `MODEL_SSL_SKIP_VERIFY` (renamed from
+   `OPEA_SSL_SKIP_VERIFY`, matching the #3142 compose/Ansible rename) — no
+   action on the chart side; Kubernetes services no longer read the old
+   name from the rendered env.
+6. The chart version bumps to 0.2.310 — bump your overlay's
+   `spec.chart.spec.version` label to the chart version at your tracked
+   branch's tip after this lands.
+
 ### The Ansible collections fall back to git while galaxy is unreachable
 
 `galaxy.ansible.com`'s API answers HTTP 503 (official maintenance), and

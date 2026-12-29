@@ -540,6 +540,8 @@ def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float
     return (1 + retries) * per_call_seconds
 
 
+# OVERRIDE comps.dataprep.integrations.arangodb.llm_transformer | disposition: still-needed | reason: vendored LLM graph-transformer builds its own HTTP client; its budget reads VLLM_TIMEOUT but cannot be set from the environment (comps takes it verbatim from os.getenv and httpx 0.28 rejects a string timeout) - the dataprep constants below MIRROR the vendored ladder instead of configuring it. The debt record that previously carried this marker (build-patches/comps_http_budget_debt.py) was deleted with the legacy-query family retirement (#3143); the marker moved here, beside the code that mirrors the gap.  # noqa: E501
+# test: contracts/test_contract_http_budget.py::test_the_vendored_graph_transformer_reads_vllm_timeout, contracts/test_contract_http_budget.py::test_the_vendored_chatopenai_carries_no_explicit_retry_ladder, contracts/test_contract_http_budget.py::test_the_composed_graph_call_retry_ladder_is_the_sdk_default  # noqa: E501
 # The GRAPH call's per-chunk worst case: comps' hardcoded 600 s per attempt on
 # the openai SDK's retry ladder. The vendored transformer builds its own HTTP
 # client, so neither MODEL_LLM_TIMEOUT_SECONDS nor MODEL_LLM_MAX_RETRIES reach

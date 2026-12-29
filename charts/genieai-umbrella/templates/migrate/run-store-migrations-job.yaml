@@ -3,7 +3,7 @@
 {{- $agentStore := $agent.store | default dict -}}
 {{- $servicesBackend := (.Values.services | default dict).backend | default dict -}}
 {{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
-{{- if and (eq true $agent.enabled) ($dataArangodb.enabled | default false) -}}
+{{- if $dataArangodb.enabled | default false -}}
 {{- /*
 The agent run store's provisioning (ADR-017 D2): the database, the
 least-privilege user, the agent's collections and indexes, and the

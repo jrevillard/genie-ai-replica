@@ -59,7 +59,7 @@ not the membership.
 
 The other OPEA images are excluded on purpose: the CI publishes a slim
 build for exactly these three, so there is no slim variant of the others
-to select (chatqna, okf-server, pii-service, ragas-service, embedding,
+to select (dataprep, okf-server, pii-service, ragas-service,
 textgen, translation).
 
 A per-service pin (opea.<svc>.image.tag) names the EXACT tag and is

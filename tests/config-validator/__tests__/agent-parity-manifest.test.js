@@ -118,8 +118,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       'RETRIEVER_ARANGO_DISTANCE_THRESHOLD',
       'RETRIEVER_ARANGO_LAMBDA_MULT',
       'RETRIEVER_ARANGO_TRAVERSAL_ENABLED',
-      'AGENT_TRANSLATION_MAX_TOKENS',
-      'CHATQNA_TYPE'
+      'AGENT_TRANSLATION_MAX_TOKENS'
     ]) {
       expect(names).toContain(waived);
     }

@@ -1,7 +1,7 @@
 {{- $services := .Values.services | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
 {{- /* The legacy-query family's flag (#2359): the BFF legacy relay dials the
-chatqna Service, whose tier moved off opea.enabled to its own switch. */ -}}
+agent-service Service. */ -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $data := .Values.data | default dict -}}
 {{- $dataKeycloak := $data.keycloak | default dict -}}
@@ -12,14 +12,12 @@ chatqna Service, whose tier moved off opea.enabled to its own switch. */ -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $opeaGpu := $opea.gpu | default dict -}}
 {{- $svcBackend := $services.backend | default dict -}}
-{{- /* The agentic tier's flag and address — the BFF's agentic run leg.
-ONE flag decides the whole tier (AD-9): the agent workload renders only
-when `agent.enabled` is true, and the backend's AGENT_ENABLED row is
-DERIVED from that same switch, so the deployment can never be
-half-activated — the agent running while the BFF still answers with the
-legacy leg, or the reverse. The address is the chart's own Service
-(the compose spelling is the same one: the service name and the
-documented port). */ -}}
+{{- /* The agentic tier's address — the BFF's agentic run leg. The tier
+renders UNCONDITIONALLY (the agent.enabled switch was deleted with the
+legacy family it bridged to, #3144): the agent is the only answering
+path, so there is no half-activated posture left to guard against. The
+address is the chart's own Service (the compose spelling is the same
+one: the service name and the documented port). */ -}}
 {{- $agent := .Values.agent | default dict -}}
 {{- /* The agent's port is PINNED, not a knob: the agent image binds 8010
 unconditionally (`uvicorn app:app --port 8010`), and no code reads PORT.
@@ -36,38 +34,6 @@ degrade this egress rule to the default port. */ -}}
 {{- if $svcBackend.enabled -}}
 {{- $ns := .Values.namespace -}}
 {{- $backendVals := deepCopy .Values -}}
-{{- /* The answering-path refusal (ADR agentic-018 R3, #3127 Phase 1):
-"agent off, legacy retired". The backend has TWO answering legs — the
-agentic run seam (agent.enabled) and the legacy chatqna relay (the
-legacy-query family) — and ONE switch decides the first. A deployment
-that switches the agent off WITHOUT the legacy family rendering has NO
-answering path at all: the BFF would dial a chatqna Service that nothing
-renders, and the chart would ship that posture GREEN (the defect ADR R3
-names: "today an agent off with no legacy renders green with no chat
-path"). The render refuses it instead.
-
-The legacy leg stays a legal target WHILE it exists (it is the
-documented external-GPU rollback path, #2376): the refusal fires on the
-NO-path posture, not on the legacy posture. When the legacy family is
-deleted (#3127 Phase 2), the second condition has nothing left to read
-and the refusal degenerates to "the agent tier is off" — the same
-posture, refused by the same guard.
-
-The refusal sits INSIDE the backend's own gate on purpose: a deployment
-with NO backend at all has no answering path by an explicit choice (the
-frontend-only posture the render gates exercise), and there is nothing
-for the refusal to protect there.
-
-"Does the legacy relay render?" is the chart's OWN question, so it is read
-through the chart's own authority — genieai-umbrella.opeaGate, the
-render-side read of opea.legacyQuery.components that the chatqna template
-itself gates on. A raw read of the family's switch would answer per FAMILY
-while the renderer answers per COMPONENT: the two could disagree (a legacy
-switch on with the chatqna component out of the list renders no relay, and
-the guard would call that a legacy path). */ -}}
-{{- if and (not (eq true (index $agent "enabled"))) (ne (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true") -}}
-{{- fail "agent off, legacy retired: agent.enabled is false and the legacy-query family is off, so this deployment renders a backend with NO answering path (the BFF would dial a chatqna Service that nothing renders). The agentic path is the only answering path (ADR agentic-018 R3): set agent.enabled=true (the default) - or, while the legacy family still exists, enable opea.legacyQuery to serve the legacy path." -}}
-{{- end -}}
 {{- /* The two REQUIRED agentic translation knobs (issue #2353 — the
 #2348 guard shape, one service over). The backend leg reads both
 fail-closed at construction: a deployment missing one skips answer
@@ -75,21 +41,19 @@ translation with an ERROR log and the agent answer stays English — the
 only signal is a log line, and the trap is exactly #2348's class
 (mandatory knobs, discoverable only from runtime behavior). The chart's
 DEFAULT map carries a reference allowance (services.backend.env) and the
-operator's row wins it, so the render refuses a tier-on deployment that
+operator's row wins it, so the render refuses a deployment that
 CLEARED them, naming the values path the operator rows go through — and
 one whose value is not a number of at least 1, which the leg's reader
 refuses too (on a pod that is already rolled out). The check itself
 lives in ONE helper (genieai-umbrella.envKnobProblems), shared with the
 agent tier's ten budget knobs. */ -}}
-{{- if eq true (index $agent "enabled") -}}
 {{- $backendEnv := $svcBackend.env | default dict -}}
 {{- $translationProblems := include "genieai-umbrella.envKnobProblems" (dict "map" $backendEnv "knobs" (list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS")) | fromJson -}}
 {{- if $translationProblems.missing -}}
-{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $translationProblems.missing)) -}}
+{{- fail (printf "the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $translationProblems.missing)) -}}
 {{- end -}}
 {{- if $translationProblems.invalid -}}
-{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not whole numbers of at least 1 (services.backend.env): %s. The translation leg reads both fail-closed and refuses a value below 1 or a non-numeric one — on a pod that is already rolled out, so the deployment answers with an English answer instead of installing. A DECIMAL spelling would be TRUNCATED by the leg's reader (8.0 becomes 8), so the render refuses it and names it rather than letting a budget change silently. The chart's default map carries a reference allowance: set both to a whole number of at least 1." (join ", " $translationProblems.invalid)) -}}
-{{- end -}}
+{{- fail (printf "the backend's agentic translation knobs are not whole numbers of at least 1 (services.backend.env): %s. The translation leg reads both fail-closed and refuses a value below 1 or a non-numeric one — on a pod that is already rolled out, so the deployment answers with an English answer instead of installing. A DECIMAL spelling would be TRUNCATED by the leg's reader (8.0 becomes 8), so the render refuses it and names it rather than letting a budget change silently. The chart's default map carries a reference allowance: set both to a whole number of at least 1." (join ", " $translationProblems.invalid)) -}}
 {{- end -}}
 {{- /* Remote translation API (OpenAI-compatible vLLM). An explicit
 value wins. Otherwise the endpoint derives from the OPEA tier the same
@@ -185,26 +149,12 @@ printf "%v"/toString would spell 3600000 as "3.6e+06". */ -}}
 {{- $translationSecrets = list (include "genieai-umbrella.secretKeyRefEnv" (dict
     "var" "VLLM_API_KEY" "secret" "vllm-api-key" "key" "VLLM_API_KEY") | fromJson) -}}
 {{- end }}
-{{- /* OPEA chat pipeline (chatqna). The row renders ALWAYS, like the
-compose block's own (issue #2359): the legacy relay is off unless the
-family is deployed, and an env row naming a Service that does not
-exist is inert there — while dropping the row on the flag would make
-clearing `opea.legacyQuery` silently change the backend's environment
-(a cleared-block contract the sweep enforces). An explicit
-services.backend.opeaHost wins. */ -}}
-{{- $opeaHost := $svcBackend.opeaHost -}}
-{{- if not $opeaHost -}}
-{{- $opeaHost = printf "chatqna.%s.svc.cluster.local" .Values.namespace -}}
-{{- end -}}
-{{- if $opeaHost }}
-{{- $translationEnv = concat $translationEnv (list (dict "name" "OPEA_HOST" "value" $opeaHost) (dict "name" "OPEA_PORT" "value" "8888")) -}}
-{{- end }}
 {{- /* STREAMING_TRANSLATION_ENABLED is a strict YAML boolean — the
 guard lives in the shared helper (_lib/_env-rows.tpl, the same contract
 the agent-service row renders through). */ -}}
-{{- /* The ARANGO_GRAPH_NAME row: the legacy graph name the BFF prepends
-in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
-(opea.retriever), or the legacy leg diverges from the fan-out leg. */ -}}
+{{- /* The ARANGO_GRAPH_NAME row: the corpus graph the retrieval lanes
+read — the dataprep's corpus graph (opea.dataprep.arangoGraphName),
+derived once by genieai-umbrella.corpusGraphName so every lane agrees. */ -}}
 {{- $urls := list
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
     (dict "name" "KEYCLOAK_REALM" "value" ($dataKeycloak.realm | default "genie" | toString))
@@ -225,7 +175,6 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "TRANSLATION_CACHE_HOST" "value" (printf "redis-cache.%s.svc.cluster.local" $ns))
     (dict "name" "TRANSLATION_CACHE_PORT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $servicesRedisCache.port "default" "6379")))
     (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (include "genieai-umbrella.strictBoolEnvValue" (dict "value" $translation.streamingEnabled "default" true "path" "services.backend.translation.streamingEnabled")))
-    (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
     (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))
     (dict "name" "AGENT_UPSTREAM_TIMEOUT_MS" "value" "3600000")
 -}}
@@ -316,8 +265,8 @@ spec:
   ingress:
     # The Envoy Gateway data plane (edge routing: /api, /api-docs) plus
     # same-namespace consumers on the app port — the frontend BFF-dials
-    # the backend directly for SPA-initiated calls, and chatqna fetches
-    # user context from /api/me/context.
+    # the backend directly for SPA-initiated calls, and the orchestrator
+    # tier fetches user context from /api/me/context.
     {{- if $ingress.enabled }}
     - from:
         {{- include "genieai-umbrella.ingressDataPlanePeer" . | nindent 8 }}
@@ -331,7 +280,7 @@ spec:
     # that lands here — and it voids the default-deny this policy
     # exists for: /api/admin/* would be reachable from all of them. The
     # list is the chart's own egress rules towards the backend:
-    # frontend (SPA-initiated calls), documentRepository, chatqna and
+    # frontend (SPA-initiated calls), documentRepository and
     # dataprep (user context), plus the helm-test probe.
     - from:
         - podSelector:
@@ -340,9 +289,6 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: documentRepository
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
         - podSelector:
             matchLabels:
               genieai.io/component: dataprep
@@ -482,39 +428,6 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $servicesDocumentRepository.port | default 3001 }}
-    {{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" }}
-    # Chat stream: the backend dials the chatqna orchestrator directly
-    # (OPEA_HOST:8888) when the OPEA tier is enabled. query-service.js
-    # builds the URL internally; this egress rule is the only
-    # path that lets the chat stream reach chatqna under default-deny.
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
-      ports:
-        - protocol: TCP
-          port: 8888
-    {{- end }}
-    {{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" }}
-    # The OPEA translation Service (component "translation"), which
-    # serves the same OpenAI-compatible API on 8888 (its Service maps
-    # 9031 to it). An endpoint pointing at it — the natural choice for
-    # an in-cluster deployment — was dropped by the backend's own
-    # default-deny egress, and the BFF silently fell back to the
-    # in-process CPU model: several Gi of RAM for a degraded path the
-    # operator never asked for. (The vllm-translation MODEL Service,
-    # the default in-cluster endpoint, has its own rule below.)
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: translation
-      ports:
-        # Pod space (post-DNAT): the container listens on 8888; 9031 is
-        # the Service's EXTERNAL port (chatqna's TRANSLATION_SERVICE_PORT)
-        # and admits nothing after DNAT.
-        - protocol: TCP
-          port: 8888
-    {{- end }}
     {{- if eq true (index $okf "enabled") }}
     # OKF retrieval posture: with the tier on, the backend's retrieval
     # client dials okf-server (OKF_SERVER_URL:3002) on every query —
@@ -529,9 +442,8 @@ spec:
           port: 3002
     {{- end }}
     # Agent service (AGENT_SERVICE_URL) — the BFF's agentic run leg.
-    # The row was pre-wired while the chart carried no agent workload, so
-    # the podSelector matched nothing; the agent tier (agent.enabled)
-    # makes it live. Without this row, the chart deployment that adopts
+    # The agent tier renders unconditionally (its switch was deleted
+    # with the legacy family, #3144), so the row is always live. Without this row, the chart deployment that adopts
     # the service would boot green and answer every agentic run with a
     # refused hop — this policy's egress list admits specific ports only,
     # and a missing row on a rejecting CNI is an ECONNREFUSED with no

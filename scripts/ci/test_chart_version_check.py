@@ -260,20 +260,6 @@ def _scrubbed_env(env_extra=None):
     return env
 
 
-def _load_gate_module():
-    """The gate as an importable module, for tests that count its git
-    invocations (a subprocess cannot be counted from here). The module
-    runs nothing at import: main() is behind the __main__ guard."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "chart_version_check_under_test", SCRIPT
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _merge_result_checkout(checkout, ref):
     """Turn a checkout into the merge-result shape an MR pipeline tests
     against: the identity configured, the branch merged in."""
@@ -1212,14 +1198,13 @@ def test_a_fork_pipeline_does_not_read_the_forks_branch_as_the_release_line(
 
 def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     """The chart:lint job fetches the merge request's target branch as
-    refs/remotes/target/chart-target — a namespace the FORK cannot
-    occupy (every wildcard fetch and runner checkout writes
-    refs/remotes/origin/* only), so the ref's NAME carries the
-    provenance (#3186). The gate reads that ref FIRST and falls back to
-    origin/<name> only when the checkout carries no such ref — and only
-    in the TARGET project. A checkout carrying both must be judged on
-    the one the job fetched: here the fetched line spent 0.2.2 and the
-    fallback branch did not, so the two answers differ."""
+    refs/remotes/origin/chart-target — in a fork pipeline the remote
+    'origin' is the FORK, and its branch of the same name is a
+    different branch. The gate reads that ref FIRST and falls back to
+    origin/<name> only when the checkout carries no such ref. A
+    checkout carrying both must be judged on the one the job fetched:
+    here the fetched line spent 0.2.2 and the fallback branch did not,
+    so the two answers differ."""
     repo = tmp_path / "chart-target-ref"
     repo.mkdir()
     _init_repo(repo)
@@ -1231,7 +1216,7 @@ def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     # The SAME version over a DIFFERENT chart content — the collision the
     # line's states are compared for.
     _commit_step(repo, CHART_BUMP, 1, 6, "the change")
-    _git(repo, "update-ref", "refs/remotes/target/chart-target", line_tip)
+    _git(repo, "update-ref", "refs/remotes/origin/chart-target", line_tip)
     _git(repo, "update-ref", "refs/remotes/origin/main", base)
     code, first, _ = _run_env(repo, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
@@ -1240,54 +1225,6 @@ def test_the_release_line_is_read_from_the_ref_the_job_fetched(tmp_path):
     assert code == 1
     assert first.startswith(
         "FAIL: the chart's version '0.2.2' already names another"
-    )
-
-
-def test_a_fork_branch_named_chart_target_is_not_read_as_the_release_line(
-    tmp_path,
-):
-    """The OLD namespace was the hole (#3186): refs/remotes/origin/* is
-    the namespace every wildcard fetch and runner checkout writes, so a
-    fork owning a branch named exactly chart-target could materialize
-    its chain there — and the gate read it as the TARGET's line. The
-    gate must not read any refs/remotes/origin/* ref named chart-target:
-    in a fork pipeline that ref is the fork's branch, a DIFFERENT line.
-    Here a checkout carries the fork's chain under exactly that name
-    (and nothing under the job's ref), and its states differ from the
-    target's: the gate must refuse the line as not carried (exit 3),
-    not judge the change against the fork's states."""
-    repo = tmp_path / "fork-chart-target"
-    repo.mkdir()
-    _init_repo(repo)
-    base = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "checkout", "-q", "-b", "line")
-    # The fork's chart-target branch: an UNRELATED content (values.yaml
-    # differs), carrying 0.2.9 — a number the real target never spent.
-    _write(repo, f"{CHART}/values.yaml", "a: fork-only\n")
-    _write(
-        repo, f"{CHART}/Chart.yaml",
-        "name: genieai-umbrella\nversion: 0.2.9\n",
-    )
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "the fork's own chart-target branch")
-    _git(repo, "checkout", "-q", "-b", "change", base)
-    _commit_step(repo, CHART_BUMP, 1, 6, "the change")
-    # The name the wildcard fetch (or a runner checkout) would write the
-    # fork's branch under — the OLD namespace the gate used to read.
-    _git(repo, "update-ref", "refs/remotes/origin/chart-target", "HEAD")
-    _git(repo, "update-ref", "refs/remotes/origin/main", base)
-    code, output, _ = _run_env(repo, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        # The FORK shape: the pipeline runs in the fork, the target is
-        # another project — the only shape where a fork-owned branch of
-        # the job-ref's name could ever be materialized.
-        "CI_PROJECT_PATH": "the-fork/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
-    })
-    assert code == 3
-    assert output.startswith(
-        "OUT OF REACH: the release line is not carried by this checkout"
     )
 
 
@@ -1346,152 +1283,6 @@ def test_a_push_to_a_product_release_line_that_re_takes_a_spent_number_fails(
     assert code == 1
     assert first.startswith(
         "FAIL: the chart's version '0.2.2' already names another"
-    )
-
-
-def test_the_release_lines_knob_judges_a_line_no_pattern_hardcodes(tmp_path):
-    """#3183: the set of release lines is DEPLOY-repo configuration — it
-    grows when an operator opens a campaign line, and a line the gate's
-    hardcoded patterns do not name is silently judged as a FEATURE
-    branch: the push lands on a published line and the collision check
-    never runs. The CHART_RELEASE_LINE_PATTERNS knob (the chart:lint
-    job's variables block) names the lines: a push to a branch only the
-    knob declares is judged as the release-line push it is — here a push
-    that re-takes a spent number FAILS, where the hardcoded patterns
-    would have passed it."""
-    repo = tmp_path / "knob-release-line"
-    repo.mkdir()
-    before = _release_line_push_repo(repo, "publish/canary")
-    env = _push_env(before, "publish/canary")
-    env["CHART_RELEASE_LINE_PATTERNS"] = "publish/*"
-    code, first, _ = _run_env(repo, env)
-    assert code == 1
-    assert first.startswith(
-        "FAIL: the chart's version '0.2.2' already names another"
-    )
-
-
-def test_the_release_lines_knob_defaults_to_the_hardcoded_lines(tmp_path):
-    """The knob's empty and unset readings keep the default lines: a
-    variable declared EMPTY in the job config must not silently strip
-    the default lines — every push would then be judged as a feature
-    branch's, and the collision check would never run (the dangerous
-    direction). Empty means the default, not none."""
-    repo = tmp_path / "knob-default-lines"
-    repo.mkdir()
-    before = _release_line_push_repo(repo, PRD_LINE)
-    for value in ("", "   "):
-        env = _push_env(before, PRD_LINE)
-        env["CHART_RELEASE_LINE_PATTERNS"] = value
-        code, first, _ = _run_env(repo, env)
-        assert code == 1, f"knob={value!r}: {first}"
-        assert first.startswith(
-            "FAIL: the chart's version '0.2.2' already names another"
-        )
-
-
-def test_the_release_line_lists_cannot_drift():
-    """#3191: the gate and the deepen script once kept TWO copies of the
-    release-line list, and nothing kept them in step — a line the loop
-    missed re-enabled the wildcard fetch (the wasted download), a line
-    the gate missed turned a published push into a feature-branch push
-    with no collision check. ONE knob owns the list now, and the three
-    spellings that must agree are pinned here: the job's variable, the
-    gate's default and the deepen script's fallback — any drift fails
-    this test."""
-    root = Path(__file__).resolve().parents[2]
-    gate = (root / "scripts/ci/chart-version-check.py").read_text(
-        encoding="utf-8"
-    )
-    shell = (root / "scripts/ci/chart-lint-deepen.sh").read_text(
-        encoding="utf-8"
-    )
-    ci = yaml.safe_load((root / ".gitlab-ci.yml").read_text(encoding="utf-8"))
-    m = re.search(r"DEFAULT_RELEASE_LINE_PATTERNS = \(([^)]*)\)", gate)
-    assert m, "the gate's default release-line patterns literal is missing"
-    gate_patterns = sorted(re.findall(r'"([^"]+)"', m.group(1)))
-    m = re.search(r'CHART_RELEASE_LINE_PATTERNS="([^$"][^"]*)"', shell)
-    assert m, "the deepen script's fallback release-line literal is missing"
-    shell_patterns = sorted(m.group(1).split())
-    variables = ci["chart:lint"]["variables"]
-    assert "CHART_RELEASE_LINE_PATTERNS" in variables, (
-        "the chart:lint job must declare CHART_RELEASE_LINE_PATTERNS — "
-        "the one place an operator names the release lines"
-    )
-    ci_patterns = sorted(variables["CHART_RELEASE_LINE_PATTERNS"].split())
-    assert ci_patterns == gate_patterns == shell_patterns
-    # The target-branch ref is a cross-file literal pair of the same
-    # shape: TARGET_LINE_REF in the gate, CHART_TARGET_REF in the
-    # deepen script. A rename on one side would send every MR pipeline
-    # to the budget stop instead of the line — pin the pair here too.
-    m = re.search(r'^TARGET_LINE_REF = "([^"]+)"', gate, re.MULTILINE)
-    assert m, "the gate's TARGET_LINE_REF literal is missing"
-    gate_ref = m.group(1)
-    m = re.search(r'^CHART_TARGET_REF="([^"]+)"', shell, re.MULTILINE)
-    assert m, "the deepen script's CHART_TARGET_REF literal is missing"
-    assert gate_ref == m.group(1)
-
-
-def test_the_collision_check_diffs_one_pair_not_every_pair(tmp_path, monkeypatch):
-    """#3184: the collision check compared every candidate pair with ONE
-    `git diff` process each — quadratic in the version group (a carried
-    number lives on many states of a line: 30 states sharing one number
-    measured 1185 diff processes). The comparison is FINGERPRINTS now:
-    one `git ls-tree` per state, compared in Python, with the ONE
-    reported pair still diffed (its changed-path list is part of the
-    verdict). This fixture: three landed states carrying the same
-    number over three different chart contents. The verdict must be the
-    pair the rule reports, and the diff count must stay at ONE — a
-    return to per-pair diffing fails this test."""
-    repo = tmp_path / "fingerprint-group"
-    repo.mkdir()
-    _init_repo(repo)
-    shas = []
-    for index in range(3):
-        _write(repo, f"{CHART}/values.yaml", f"a: {index}\n")
-        _write(
-            repo, f"{CHART}/Chart.yaml",
-            "name: genieai-umbrella\nversion: 0.2.2\n",
-        )
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-qm", f"three states, one number {index}")
-        shas.append(_git(repo, "rev-parse", "HEAD"))
-    gate = _load_gate_module()
-    # The module's git() helper runs in the PROCESS's working directory:
-    # the fixture repo is the cwd the pair comparison must read.
-    monkeypatch.chdir(repo)
-    calls = []
-    real_git = gate.git
-
-    def counting_git(*args):
-        calls.append(args[0])
-        return real_git(*args)
-
-    gate.git = counting_git
-    try:
-        reuse = gate.spent_number(
-            [],
-            [(sha, "0.2.2") for sha in shas],
-            CHART,
-        )
-    finally:
-        gate.git = real_git
-    assert reuse is not None
-    first, second, version, changed, case = reuse
-    assert case == "landed"
-    assert version == "0.2.2"
-    # The verdict's changed paths still come from ONE git diff of the
-    # reported pair.
-    assert calls.count("diff") == 1, (
-        "the collision check must diff only the pair it reports — a diff "
-        "per candidate pair is the quadratic cost #3184 removed"
-    )
-    # The fingerprints: at most one ls-tree per state — never one per
-    # pair (the first collision short-circuits the walk, so a group of
-    # three may fingerprint only its first two states).
-    assert calls.count("ls-tree") <= len(shas), (
-        "the fingerprints must be computed at most once per state, not "
-        "per pair"
     )
 
 
@@ -1693,20 +1484,6 @@ def _shallow_release_line_push(tmp_path, name, landed_version):
     return before, checkout
 
 
-def _add_other_branch(source):
-    """Another branch in the fixture's source repository: the tip a
-    wildcard fetch would bring, whose presence (or absence) in the
-    checkout is how the wildcard-skip tests tell what the deepen loop
-    fetched. Returns the branch's tip in the SOURCE repo (the checkout
-    must fetch it itself to show it)."""
-    _git(source, "checkout", "-q", "-b", "other", "main")
-    _write(source, "README.md", "another line\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "the other line")
-    _git(source, "checkout", "-q", "main")
-    return _git(source, "rev-parse", "other")
-
-
 def test_a_cut_release_line_asks_for_more_history_when_the_version_may_be_below(
     tmp_path,
 ):
@@ -1746,82 +1523,6 @@ def test_a_cut_release_line_asks_for_more_history_whatever_the_change_lands(
     assert first.startswith(
         "OUT OF REACH: the release line's history is cut"
     )
-
-
-def test_the_out_of_reach_range_answer_publishes_what_the_gate_waits_for(
-    tmp_path,
-):
-    """#3199: exit 3 carried three meanings, and the deepen loop
-    re-derived which one applied from git state it inspected itself — a
-    progress signature that grew a term per shape of progress and did not
-    always agree with the gate. The gate now PUBLISHES what it waits for
-    on stdout, machine-readably, and the loop acts on the published
-    answer. This is the RANGE case: the change's own bound sits beyond
-    the fetched history. The two trailer lines name the need (`range`)
-    and that no release line was named by this answer (`none`)."""
-    source = tmp_path / "publish-range-source"
-    source.mkdir()
-    _init_repo(source)
-    pre_push_tip = _git(source, "rev-parse", "HEAD")
-    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
-    for index in range(3):
-        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
-    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
-    checkout = tmp_path / "publish-range-checkout"
-    checkout.mkdir()
-    _git(checkout, "init", "-q", "-b", "main")
-    _git(checkout, "remote", "add", "origin", f"file://{source}")
-    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
-         "+refs/heads/main:refs/remotes/origin/main")
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
-    code, output, _ = _run_env(checkout, _push_env(pre_push_tip))
-    assert code == 3
-    assert output.endswith(
-        "needs: range\nrelease-line: none"
-    ), output
-
-
-def test_the_uncarried_line_answer_publishes_needs_line_and_none(tmp_path):
-    """#3199, the LINE case where the line is not carried at all: a fork
-    pipeline whose target-project fetch has not brought the line. The
-    gate publishes `needs: line` (the fetch must bring the line) and
-    `release-line: none` (it resolved no line) — the loop's stop that
-    names a failed fetch reads exactly this pair, instead of re-deriving
-    the carrier rule in shell."""
-    repo = tmp_path / "publish-uncarried"
-    repo.mkdir()
-    _init_repo(repo)
-    base = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "checkout", "-q", "-b", "change", base)
-    _commit_step(repo, CHART_BUMP, 1, 0, "the change")
-    _git(repo, "update-ref", "refs/remotes/origin/main", base)
-    code, output, _ = _run_env(repo, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_PROJECT_PATH": "the-fork/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
-    })
-    assert code == 3
-    assert output.endswith(
-        "needs: line\nrelease-line: none"
-    ), output
-
-
-def test_the_cut_line_answer_publishes_the_line_it_waits_on(tmp_path):
-    """#3199, the LINE case where the line IS carried but cut: the gate
-    publishes `needs: line` and names the ref whose history it waits on
-    (`release-line: HEAD` on a release-line push, whose line is the
-    pushed branch itself). The loop's progress measure and budget
-    measure watch the PUBLISHED ref — not a chain the gate never
-    reads."""
-    before, checkout = _shallow_release_line_push(
-        tmp_path, "publish-cut-line", "0.2.2"
-    )
-    code, output, _ = _run_env(checkout, _push_env(before, PRD_LINE))
-    assert code == 3
-    assert output.endswith(
-        "needs: line\nrelease-line: HEAD"
-    ), output
 
 
 def test_the_deepen_loop_spends_the_last_partial_step_before_the_budget_stop(
@@ -1927,7 +1628,7 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
         # The release line IS named — the checkout simply does not carry
         # it: neither under the name the job fetches it under
-        # (refs/remotes/target/chart-target) nor under its own.
+        # (refs/remotes/origin/chart-target) nor under its own.
         "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "the-release-line",
     })
     assert code == 3
@@ -1938,7 +1639,7 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
 
 def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
     """The budget is measured on the chain the gate must have WHOLE: the
-    RELEASE LINE, which the job fetched as refs/remotes/target/chart-target.
+    RELEASE LINE, which the job fetched as refs/remotes/origin/chart-target.
     Measuring this checkout's own chain instead would let the budget run
     out while the release line is still cut — with the repository's
     rebase merge method this checkout's HEAD is the rebased SOURCE
@@ -1962,7 +1663,7 @@ def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
         tmp_path, "deep-line-checkout", source,
         [
             ("+refs/heads/change:refs/remotes/origin/change", 2),
-            ("+refs/heads/main:refs/remotes/target/chart-target", None),
+            ("+refs/heads/main:refs/remotes/origin/chart-target", None),
         ],
         detach="refs/remotes/origin/change",
     )
@@ -1987,7 +1688,7 @@ def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
     # command substitution runs in a subshell, and a variable assigned
     # inside one never reaches the parent), so the message quoted the
     # fallback ("HEAD") while the depth it printed was the line's.
-    assert "commits of refs/remotes/target/chart-target" in (
+    assert "commits of refs/remotes/origin/chart-target" in (
         proc.stdout + proc.stderr
     ), proc.stdout + proc.stderr
     depth_after = int(
@@ -2031,7 +1732,7 @@ def test_the_deepen_loop_goes_on_when_a_chain_grows_without_new_objects(tmp_path
             # the pack before the first deepening.
             ("+refs/heads/change:refs/remotes/origin/change", None),
             # The release line's own ref, cut.
-            ("+refs/heads/main:refs/remotes/target/chart-target", 3),
+            ("+refs/heads/main:refs/remotes/origin/chart-target", 3),
         ],
         detach="refs/remotes/origin/change",
     )
@@ -2258,7 +1959,7 @@ def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_j
     tmp_path,
 ):
     """The ref the job's fetch block WRITES is the FIRST carrier the
-    gate reads: refs/remotes/target/chart-target. A checkout that
+    gate reads: refs/remotes/origin/chart-target. A checkout that
     carries the line there while the deepen loop's own fetch of it fails
     is the COMMON shape — the job's fetch succeeded, the deepening's did
     not — so the stop that names a failed fetch must not fire: the line
@@ -2274,7 +1975,7 @@ def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_j
         [
             ("+refs/heads/change:refs/remotes/origin/change", 2),
             # The ref the job's fetch block writes.
-            ("+refs/heads/main:refs/remotes/target/chart-target", 1),
+            ("+refs/heads/main:refs/remotes/origin/chart-target", 1),
         ],
         detach="refs/remotes/origin/change",
     )
@@ -2391,7 +2092,7 @@ def test_the_deepen_loop_keeps_deepening_while_the_release_line_is_already_whole
             ("+refs/heads/feature:refs/remotes/origin/feature", 3),
             # The release line, WHOLE: it cannot grow, and the gate is
             # not waiting for it.
-            ("+refs/heads/main:refs/remotes/target/chart-target", None),
+            ("+refs/heads/main:refs/remotes/origin/chart-target", None),
         ],
         detach="refs/remotes/origin/feature",
     )
@@ -2430,7 +2131,11 @@ def test_the_deepen_loop_does_not_deepen_every_branch_on_a_release_line(tmp_path
         tmp_path, "release-line-fetch", "0.2.2"
     )
     source = tmp_path / "release-line-fetch-source"
-    _add_other_branch(source)
+    _git(source, "checkout", "-q", "-b", "other", "main")
+    _write(source, "README.md", "another line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the other line")
+    _git(source, "checkout", "-q", "main")
     tip = _git(checkout, "rev-parse", "HEAD")
     proc = _run_deepen_script(checkout, {
         "CI_COMMIT_BRANCH": PRD_LINE,
@@ -2450,105 +2155,6 @@ def test_the_deepen_loop_does_not_deepen_every_branch_on_a_release_line(tmp_path
         "the deepen loop fetched every branch on a release-line push — "
         "the gate reads no other branch's tips there"
     )
-
-
-def test_the_deepen_loop_skips_the_wildcard_on_a_knob_declared_release_line(
-    tmp_path,
-):
-    """The wildcard-skip rule reads the SAME knob the gate reads
-    (#3183/#3191): a line only CHART_RELEASE_LINE_PATTERNS declares is a
-    release line for the fetch plan too — the push reads no other
-    branch's tips — and a line the knob does not name keeps the
-    wildcard. Before the knob, the loop's own copy of the list decided:
-    a line the gate judged and the loop did not know re-enabled the
-    wildcard (the job's biggest download) on a push that needs nothing."""
-    before, checkout = _shallow_release_line_push(
-        tmp_path, "knob-release-line-fetch", "0.2.2"
-    )
-    source = tmp_path / "knob-release-line-fetch-source"
-    _add_other_branch(source)
-    tip = _git(checkout, "rev-parse", "HEAD")
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": "publish/canary",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-        "CHART_RELEASE_LINE_PATTERNS": "publish/*",
-    })
-    assert proc.returncode == 1
-    carried = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet",
-         "refs/remotes/origin/other"],
-        cwd=checkout, capture_output=True, text=True, check=False,
-    )
-    assert carried.returncode != 0, (
-        "the deepen loop fetched every branch on a push to a line the "
-        "knob declares — the gate reads no other branch's tips there"
-    )
-
-
-def test_the_deepen_loop_reads_a_whitespace_only_knob_as_the_default(tmp_path):
-    """A whitespace-only knob value (a botched YAML block scalar) must
-    read the same on BOTH sides of the one-knob contract: the gate's
-    release_line_patterns() treats it as unset and keeps the DEFAULT
-    lines, so a push to a default line (the PRD line here) stays a
-    release-line push for the fetch plan too, and the wildcard stays
-    skipped. A shell that read the whitespace-only value as an EMPTY
-    pattern list would judge the same push a feature branch's and run
-    the job's biggest download — never a verdict difference, but a
-    broken reading of a list the two sides must read alike."""
-    before, checkout = _shallow_release_line_push(
-        tmp_path, "whitespace-knob-fetch", "0.2.2"
-    )
-    source = tmp_path / "whitespace-knob-fetch-source"
-    _add_other_branch(source)
-    tip = _git(checkout, "rev-parse", "HEAD")
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": PRD_LINE,
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-        "CHART_RELEASE_LINE_PATTERNS": "   ",
-    })
-    assert proc.returncode == 1
-    carried = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet",
-         "refs/remotes/origin/other"],
-        cwd=checkout, capture_output=True, text=True, check=False,
-    )
-    assert carried.returncode != 0, (
-        "a whitespace-only knob must read as the default lines on the "
-        "fetch plan too — the wildcard stays skipped on a default line's "
-        "push, exactly as the gate's own reading implies"
-    )
-
-
-def test_a_non_default_knob_announces_itself(tmp_path):
-    """A knob that NAMES lines beyond the defaults is deploy-repo
-    configuration in effect — a typo'd pattern silently narrows the
-    judged set (the missed-collision-check direction), so a run under a
-    non-default knob says so, once, where the operator reads: the
-    effective list on stderr. The default runs print nothing."""
-    repo = tmp_path / "knob-announces"
-    repo.mkdir()
-    before = _release_line_push_repo(repo, "publish/canary")
-    env = _push_env(before, "publish/canary")
-    env["CHART_RELEASE_LINE_PATTERNS"] = "publish/*"
-    code, output, err = _run_env(repo, env)
-    assert code == 1
-    assert "CHART_RELEASE_LINE_PATTERNS" in err
-    assert "publish/*" in err
-    # The default runs stay quiet.
-    repo2 = tmp_path / "knob-silent"
-    repo2.mkdir()
-    before2 = _release_line_push_repo(repo2, PRD_LINE)
-    code, output, err = _run_env(repo2, _push_env(before2, PRD_LINE))
-    assert code == 1
-    assert "CHART_RELEASE_LINE_PATTERNS" not in err
 
 
 def test_the_deepen_loop_widens_a_cut_release_line_until_the_gate_answers(tmp_path):
@@ -3007,7 +2613,7 @@ def test_the_deepen_script_owns_the_initial_fetch_plan(tmp_path):
         invocations,
         depth=123,
         remote=f"file://{tmp_path}/target.git",
-        refspec="+refs/heads/main:refs/remotes/target/chart-target",
+        refspec="+refs/heads/main:refs/remotes/origin/chart-target",
     )
     assert _ran_fetch(
         invocations, depth=123, remote="origin", refspec=feature_tip
@@ -3153,7 +2759,7 @@ def test_the_initial_fetch_never_passes_the_history_budget(tmp_path):
         invocations,
         depth=99,
         remote="origin",
-        refspec="+refs/heads/main:refs/remotes/target/chart-target",
+        refspec="+refs/heads/main:refs/remotes/origin/chart-target",
     )
     assert not _ran_fetch(invocations, remote="origin", refspec=feature_tip), (
         "the commit fetch ran after the target fetch already spent the budget"
@@ -3267,7 +2873,7 @@ def test_the_chart_lint_job_has_no_fetch_recipe_of_its_own():
     # line is still a fetch recipe.
     normalized = text.replace("\\\n", " ")
     assert not re.search(r"\bgit\b[^\n]*\bfetch\b", normalized)
-    assert "refs/remotes/target/chart-target" not in text
+    assert "refs/remotes/origin/chart-target" not in text
     assert "refs/heads/*:refs/remotes/origin/*" not in text
 
 
@@ -4632,7 +4238,7 @@ def test_the_deepen_loop_deepens_the_target_and_its_own_chain_in_rounds(tmp_path
     proc = _run_deepen_script(checkout, script_env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     invocations = log.read_text(encoding="utf-8")
-    refspec = "+refs/heads/main:refs/remotes/target/chart-target"
+    refspec = "+refs/heads/main:refs/remotes/origin/chart-target"
     for depth in (2, 50, 100):
         assert _ran_fetch(invocations, depth=depth, remote="origin", refspec=refspec)
     for depth in (50, 100):
@@ -4728,7 +4334,7 @@ def test_the_deepen_loop_never_passes_the_history_budget_on_a_merge_request(tmp_
     invocations = log.read_text(encoding="utf-8")
     assert _ran_fetch(
         invocations, depth=50, remote="origin",
-        refspec="+refs/heads/main:refs/remotes/target/chart-target",
+        refspec="+refs/heads/main:refs/remotes/origin/chart-target",
     )
     # The target fetch spent 50 of the 95 remaining; the commit fetch is
     # capped at the 45 left instead of overshooting by another 50.

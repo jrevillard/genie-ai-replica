@@ -342,23 +342,18 @@ def import_docarray(attr: str):
 # Updated to match the post-unification service.name stamps (commit
 # 75fc48393 unified service.name across all OTel emission paths):
 # the compose service names are now the canonical names, not the legacy
-# 'genie-*' / 'genieai-*' aliases that lived only in the BFF.
+# 'genie-*' / 'genieai-*' aliases that lived only in the BFF. The four
+# legacy OPEA entries (chatqna-xeon-backend-server, retriever-arango-service,
+# reranker) left with the retired overlay services.
 EXPECTED_DASHBOARD_SERVICES = (
     "backend",
-    "chatqna-xeon-backend-server",
     "dataprep-arango-service",
-    "retriever-arango-service",
-    "reranker",
 )
 
 # Span operation names the overlay emits (from code, matched against the
-# dashboard's service_name labels + the dataprep span taxonomy).
+# dashboard's service_name labels + the dataprep span taxonomy). The
+# chatqna/retriever/reranker operation names left with those services.
 EXPECTED_SPAN_NAMES = (
-    "chatqna.orchestrate",
-    "chatqna.reranker_selection",
-    "retriever.hybrid_search",
-    "reranker.rerank",
-    "reranker.tei_invoke",
     "dataprep.ingest",
     "dataprep.chunking",
 )

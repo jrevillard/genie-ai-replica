@@ -1,13 +1,12 @@
 {{/*
-  OPEA NetworkPolicies — one per orchestrator (chatqna, retriever,
-  dataprep, reranker, embedding, translation). Per-service default-deny
-  with explicit ingress allowlist (mirrors the real call graph) and
-  egress allowlist scoped to the in-cluster peers each service's env
-  actually dials. Header-only gates: every orchestrator's policy follows
-  its node's two-switch gate through the genieai-umbrella.opeaGate helper
-  — a node listed in opea.legacyQuery.components renders with
-  opea.legacyQuery.enabled, every other node with opea.enabled (#2359,
-  #2376: the membership is the values list).
+  OPEA NetworkPolicies — one per orchestrator (dataprep is the tier's
+  one orchestrator since the legacy-query family was deleted,
+  #3143/#3144) plus the model-pod and OKF-tier policies below.
+  Per-service default-deny with explicit ingress allowlist (mirrors the
+  real call graph) and egress allowlist scoped to the in-cluster peers
+  each service's env actually dials. Header-only gates: the
+  orchestrator's policy follows the tier gate through the
+  genieai-umbrella.opeaGate helper (opea.enabled).
 
   GPU-model Deployments (vllm, tei, tei-reranker, vllm-translation; the
   in-cluster mode only) get INGRESS-ONLY policies at the bottom of this
@@ -43,7 +42,6 @@ override strands the orchestrator behind its own default-deny. */ -}}
   the pod runs, the default-deny graph drops its traffic, and the
   caller sees a timeout instead of a refusal. */ -}}
 {{- $okfEnabled := eq true (index (.Values.okf | default dict) "enabled") -}}
-{{- $agentEnabled := eq true (index (.Values.agent | default dict) "enabled") -}}
 {{- /* The sidecar's own gate: the shared flag helper, so this policy and the
   Deployment (opea/pii-service.yaml) can never disagree. */ -}}
 {{- $piiDeployed := eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" -}}
@@ -90,7 +88,7 @@ spec:
       traffic of an OKF-pillar-only deployment that named the service.
       The agent.enabled leg matches every other agent-service peer in this
       file: a peer for pods that do not exist is a claim, not a rule. */ -}}
-    {{- if and $agentEnabled $piiDeployed }}
+    {{- if $piiDeployed }}
     - from:
         - podSelector:
             matchLabels:
@@ -116,246 +114,7 @@ spec:
         - protocol: TCP
           port: {{ include "genieai-umbrella.otlpPort" . }}
 {{- end }}
-{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" -}}
----
-# chatqna (port 8888). Ingress: backend BFF. Egress: in-cluster
-# orchestrator peers (embedding 6000, retriever 7000, reranker 8000,
-# translation 8888), document-repository, backend BFF,
-# keycloak (8080), OTLP, external GPU node when in external mode.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: chatqna
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "chatqna") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      genieai.io/component: chatqna
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: backend
-      ports:
-        - protocol: TCP
-          port: 8888
-  {{- if $obsMetrics.enabled }}
-  # vm-operator scrape peer — PRE-WIRED, INERT TODAY: the chart's
-  # VMServiceScrape CRs match nothing on purpose (VMSingle carries no
-  # serviceScrapeSelector — see templates/observability/vmsingle.yaml)
-  # and no workload here exposes a Prometheus surface (they export over
-  # OTLP). The peer exists so that enabling a real scrape surface later
-  # does not silently time out against the default-deny.
-    - from:
-        - podSelector:
-            matchLabels:
-              managed-by: vm-operator
-              app.kubernetes.io/instance: vmetrics
-      ports:
-        - protocol: TCP
-          port: 8888
-  {{- end }}
-  egress:
-    # DNS resolution to kube-system.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # In-cluster orchestrator peers (post-DNAT pod ports).
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: embedding
-      ports:
-        - protocol: TCP
-          port: 6000
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: retriever
-      ports:
-        - protocol: TCP
-          port: 7000
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: reranker
-      ports:
-        - protocol: TCP
-          port: 8000
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: translation
-      ports:
-        # Post-DNAT pod port; the Service maps 9031 to the image's
-        # listener 8888.
-        - protocol: TCP
-          port: 8888
-    # document-repository (DOC_REPO_URL). Post-DNAT pod port —
-    # services.documentRepository.port (the Service publishes the
-    # factory's fixed 80 and targets the pod by name).
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: documentRepository
-      ports:
-        - protocol: TCP
-          port: {{ index $appPorts "documentRepository" }}
-    # Backend BFF (BACKEND_SERVICE_URL). Post-DNAT pod port —
-    # services.backend.port (the Service publishes the factory's fixed
-    # 80 and targets the pod by name).
-    - to:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: backend
-      ports:
-        - protocol: TCP
-          port: {{ index $appPorts "backend" }}
-    # Keycloak (KEYCLOAK_URL). Port-scoped ipBlock pending verified
-    # peer labels — the operator-managed Keycloak pod labels are not
-    # part of the genieai.io/component convention. Same rationale as
-    # backend.yaml's data-tier egress.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: 8080
-    # OTLP exporter. Required for the observability pipeline; without
-    # this port the default-deny policy drops chatqna telemetry.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: {{ include "genieai-umbrella.otlpPort" . }}
-    {{- if and (eq $opeaGpu.mode "external") $opeaGpu.nodeHost }}
-{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
-    {{- end }}
-    {{- if eq $opeaGpu.mode "in-cluster" }}
-    # In-cluster GPU models (VLLM_LLM_ENDPOINT, VLLM_TRANSLATION_ENDPOINT).
-    # The model Deployments carry `app: <name>` pod labels, not the
-    # genieai.io/component convention.
-    - to:
-        - podSelector:
-            matchLabels:
-              app: vllm
-      ports:
-        - protocol: TCP
-          port: 8000
-    - to:
-        - podSelector:
-            matchLabels:
-              app: vllm-translation
-      ports:
-        - protocol: TCP
-          port: 9031
-    {{- end }}
-{{- end }}
-{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "retriever" "Values" .Values)) "true" }}
----
-# retriever (port 7000). Ingress: chatqna. Egress: ArangoDB (8529),
-# OTLP, external GPU node when in external mode. retriever.yaml has no
-# KEYCLOAK_URL env, so keycloak egress is NOT included.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: retriever
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "retriever") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      genieai.io/component: retriever
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
-      ports:
-        - protocol: TCP
-          port: 7000
-  {{- if $obsMetrics.enabled }}
-  # vm-operator scrape peer — PRE-WIRED, INERT TODAY: the chart's
-  # VMServiceScrape CRs match nothing on purpose (VMSingle carries no
-  # serviceScrapeSelector — see templates/observability/vmsingle.yaml)
-  # and no workload here exposes a Prometheus surface (they export over
-  # OTLP). The peer exists so that enabling a real scrape surface later
-  # does not silently time out against the default-deny.
-    - from:
-        - podSelector:
-            matchLabels:
-              managed-by: vm-operator
-              app.kubernetes.io/instance: vmetrics
-      ports:
-        - protocol: TCP
-          port: 7000
-  {{- end }}
-  egress:
-    # DNS resolution to kube-system.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # ArangoDB (ARANGO_URL). Port-scoped ipBlock pending verified peer
-    # labels — the operator-managed kube-arangodb pod labels are not
-    # part of the genieai.io/component convention. Same rationale as
-    # backend.yaml's data-tier egress.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: 8529
-    # OTLP exporter.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: {{ include "genieai-umbrella.otlpPort" . }}
-    {{- if and (eq $opeaGpu.mode "external") $opeaGpu.nodeHost }}
-{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
-    {{- end }}
-    {{- if eq $opeaGpu.mode "in-cluster" }}
-    # In-cluster GPU models (VLLM_ENDPOINT, TEI_EMBEDDING_ENDPOINT).
-    - to:
-        - podSelector:
-            matchLabels:
-              app: vllm
-      ports:
-        - protocol: TCP
-          port: 8000
-    - to:
-        - podSelector:
-            matchLabels:
-              app: tei
-      ports:
-        - protocol: TCP
-          port: 80
-    {{- end }}
-{{- end }}
-{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" }}
 ---
 # dataprep (port 5000). Ingress: documentRepository. Egress: ArangoDB
 # (8529), keycloak (8080), document-repository, backend BFF,
@@ -500,254 +259,13 @@ spec:
           port: 80
     {{- end }}
 {{- end }}
-{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "embedding" "Values" .Values)) "true" -}}
----
-# embedding (port 6000). Ingress: chatqna + retriever (dataprep dials
-# the RAW model endpoints, never this wrapper — #2359 removed the
-# dependencyGraph edge saying otherwise).
-# Egress: OTLP, external GPU node when in external mode.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: embedding
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "embedding") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      genieai.io/component: embedding
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
-        - podSelector:
-            matchLabels:
-              genieai.io/component: retriever
-      ports:
-        - protocol: TCP
-          port: 6000
-  {{- if $obsMetrics.enabled }}
-  # vm-operator scrape peer — PRE-WIRED, INERT TODAY: the chart's
-  # VMServiceScrape CRs match nothing on purpose (VMSingle carries no
-  # serviceScrapeSelector — see templates/observability/vmsingle.yaml)
-  # and no workload here exposes a Prometheus surface (they export over
-  # OTLP). The peer exists so that enabling a real scrape surface later
-  # does not silently time out against the default-deny.
-    - from:
-        - podSelector:
-            matchLabels:
-              managed-by: vm-operator
-              app.kubernetes.io/instance: vmetrics
-      ports:
-        - protocol: TCP
-          port: 6000
-  {{- end }}
-  egress:
-    # DNS resolution to kube-system.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # OTLP exporter.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: {{ include "genieai-umbrella.otlpPort" . }}
-    {{- if and (eq $opeaGpu.mode "external") $opeaGpu.nodeHost }}
-{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
-    {{- end }}
-    {{- if eq $opeaGpu.mode "in-cluster" }}
-    # In-cluster GPU model (TEI_EMBEDDING_ENDPOINT).
-    - to:
-        - podSelector:
-            matchLabels:
-              app: tei
-      ports:
-        - protocol: TCP
-          port: 80
-    {{- end }}
-{{- end }}
-{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "reranker" "Values" .Values)) "true" }}
----
-# reranker (port 8000). Ingress: chatqna. Egress: OTLP, external GPU
-# node when in external mode.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: reranker
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "reranker") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      genieai.io/component: reranker
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
-      ports:
-        - protocol: TCP
-          port: 8000
-  {{- if $obsMetrics.enabled }}
-  # vm-operator scrape peer — PRE-WIRED, INERT TODAY: the chart's
-  # VMServiceScrape CRs match nothing on purpose (VMSingle carries no
-  # serviceScrapeSelector — see templates/observability/vmsingle.yaml)
-  # and no workload here exposes a Prometheus surface (they export over
-  # OTLP). The peer exists so that enabling a real scrape surface later
-  # does not silently time out against the default-deny.
-    - from:
-        - podSelector:
-            matchLabels:
-              managed-by: vm-operator
-              app.kubernetes.io/instance: vmetrics
-      ports:
-        - protocol: TCP
-          port: 8000
-  {{- end }}
-  egress:
-    # DNS resolution to kube-system.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # OTLP exporter.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: {{ include "genieai-umbrella.otlpPort" . }}
-    {{- if and (eq $opeaGpu.mode "external") $opeaGpu.nodeHost }}
-{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
-    {{- end }}
-    {{- if eq $opeaGpu.mode "in-cluster" }}
-    # In-cluster GPU model (TEI_RERANKING_ENDPOINT).
-    - to:
-        - podSelector:
-            matchLabels:
-              app: tei-reranker
-      ports:
-        - protocol: TCP
-          port: 80
-    {{- end }}
-{{- end }}
-{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" }}
----
-# translation (port 9031). Ingress: chatqna. Egress: OTLP, external
-# GPU node when in external mode.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: translation
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "translation") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      genieai.io/component: translation
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        # chatqna: history/answer translation.
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
-        # backend BFF: dials the OPEA translation Service when
-        # services.backend.translation.endpoint points at it — a named
-        # translation API is mandatory, so a dropped probe stops the
-        # backend from starting. (The backend's DEFAULT in-cluster
-        # endpoint is the vllm-translation model Service, which this
-        # policy does not select: the backend's own egress carries the
-        # peer for it.)
-        - podSelector:
-            matchLabels:
-              genieai.io/component: backend
-      ports:
-        # Post-DNAT pod port; the Service maps 9031 to 8888.
-        - protocol: TCP
-          port: 8888
-  {{- if $obsMetrics.enabled }}
-  # vm-operator scrape peer — PRE-WIRED, INERT TODAY: the chart's
-  # VMServiceScrape CRs match nothing on purpose (VMSingle carries no
-  # serviceScrapeSelector — see templates/observability/vmsingle.yaml)
-  # and no workload here exposes a Prometheus surface (they export over
-  # OTLP). The peer exists so that enabling a real scrape surface later
-  # does not silently time out against the default-deny.
-    - from:
-        - podSelector:
-            matchLabels:
-              managed-by: vm-operator
-              app.kubernetes.io/instance: vmetrics
-      ports:
-        - protocol: TCP
-          port: 8888
-  {{- end }}
-  egress:
-    # DNS resolution to kube-system.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # OTLP exporter.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: {{ include "genieai-umbrella.otlpPort" . }}
-    {{- if and (eq $opeaGpu.mode "external") $opeaGpu.nodeHost }}
-{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
-    {{- end }}
-    {{- if eq $opeaGpu.mode "in-cluster" }}
-    # In-cluster GPU model (LLM_ENDPOINT).
-    - to:
-        - podSelector:
-            matchLabels:
-              app: vllm-translation
-      ports:
-        - protocol: TCP
-          port: 9031
-    {{- end }}
-{{- end }}
-{{ if $opea.enabled -}}
 ---
 {{- /* Model-pod ingress policies (in-cluster mode). Without them the GPU
 inference endpoints are reachable from every pod that can route to the
 namespace — free GPU spend for anything compromised in-cluster. Egress
 stays open: model pods pull weights from HF and answer DNS. The model
 Deployments render on opea.enabled (the serving tier #2359 kept there),
-so their policies follow opea.enabled + the mode — NOT the legacy-query
-gate the orchestrator policies above answer to. */ -}}
+so their policies follow opea.enabled + the mode. */ -}}
 {{- if eq $opeaGpu.mode "in-cluster" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -764,12 +282,6 @@ spec:
     - Ingress
   ingress:
     - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
-        - podSelector:
-            matchLabels:
-              genieai.io/component: retriever
         - podSelector:
             matchLabels:
               genieai.io/component: dataprep
@@ -793,15 +305,14 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: ragas-service
-        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
         # The agent tier's run surface: the model calls the LLM, the
-        # embedder, the reranker and the translator directly. Peer half
-        # of the agent tier's egress rule - one without the other passes
-        # every render gate and silently drops the traffic.
+        # embedder, the reranker and the translator directly (the tier
+        # renders unconditionally — #3144). Peer half of the agent
+        # tier's egress rule - one without the other passes every render
+        # gate and silently drops the traffic.
         - podSelector:
             matchLabels:
               genieai.io/component: agent-service
-        {{- end }}
       ports:
         - protocol: TCP
           port: 8000
@@ -823,12 +334,6 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              genieai.io/component: embedding
-        - podSelector:
-            matchLabels:
-              genieai.io/component: retriever
-        - podSelector:
-            matchLabels:
               genieai.io/component: dataprep
         # The OKF tier's embedding probe (TEI_EMBED_HOST) and the RAGAS
         # embedder (RAGAS_EMBED_BASE_URL) — same one-sided-rule trap
@@ -839,7 +344,6 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: ragas-service
-        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
         # The agent tier's run surface (TEI_EMBEDDING_ENDPOINT) — peer
         # half of the agent tier's egress rule.
         - podSelector:
@@ -852,7 +356,6 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: retrieval-service
-        {{- end }}
       ports:
         - protocol: TCP
           port: 80
@@ -872,10 +375,6 @@ spec:
     - Ingress
   ingress:
     - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: reranker
-        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
         # The agent tier's run surface (TEI_RERANKING_ENDPOINT) — peer
         # half of the agent tier's egress rule.
         - podSelector:
@@ -888,7 +387,6 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: retrieval-service
-        {{- end }}
       ports:
         - protocol: TCP
           port: 80
@@ -908,12 +406,6 @@ spec:
     - Ingress
   ingress:
     - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: translation
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
         # backend BFF: its in-cluster translation endpoint defaults to
         # this Service when services.backend.translation.endpoint is
         # unset; a named translation API is mandatory, so a dropped
@@ -921,18 +413,16 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: backend
-        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
         # The agent tier's query preparation (VLLM_TRANSLATION_ENDPOINT) —
         # peer half of the agent tier's egress rule.
         - podSelector:
             matchLabels:
               genieai.io/component: agent-service
-        {{- end }}
       ports:
         - protocol: TCP
           port: 9031
 {{- end }}
-{{- end -}}{{- /*
+{{- /*
 
 The OKF tier's own policies — rendered only when the tier is on, in the
 same default-deny-with-allowlists shape the orchestrators carry. The
@@ -984,11 +474,11 @@ spec:
       ports:
         - protocol: TCP
           port: 3002
-    {{- if eq true (index (.Values.agent | default dict) "enabled") }}
     # The agent service (AGENT_OKF_URL): the agentic run leg resolves a
-    # concept's card (its name, its labels) through the okf-server.
-    # Peer half of the agent tier's egress rule - one without the other
-    # passes every render gate and silently drops the traffic.
+    # concept's card (its name, its labels) through the okf-server (the
+    # tier renders unconditionally — #3144). Peer half of the agent
+    # tier's egress rule - one without the other passes every render
+    # gate and silently drops the traffic.
     - from:
         - podSelector:
             matchLabels:
@@ -1007,7 +497,6 @@ spec:
       ports:
         - protocol: TCP
           port: 3002
-    {{- end }}
   egress:
     # DNS resolution to kube-system.
     - to:
@@ -1057,7 +546,6 @@ spec:
     # endpoint the citizen's question takes. Peer half of the agent
     # policy's okf-server ingress row; one without the other passes every
     # render gate and silently drops the traffic.
-    {{- if eq true (index (.Values.agent | default dict) "enabled") }}
     - to:
         - podSelector:
             matchLabels:
@@ -1065,7 +553,6 @@ spec:
       ports:
         - protocol: TCP
           port: 8010
-    {{- end }}
     # The document repository (DOCUMENT_REPOSITORY_URL, app default
     # http://document-repository:3001): the ingest worker POSTs bundles
     # to its /api/files/ingest-bundle endpoint and the backing-file

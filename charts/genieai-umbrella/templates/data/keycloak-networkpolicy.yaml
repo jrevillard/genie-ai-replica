@@ -53,7 +53,8 @@ spec:
     # exists for — and port 8080 serves the Keycloak ADMIN REST API and
     # the admin console, not just the OIDC endpoints. The list is the
     # chart's own consumers: the backend (realm token validation), the
-    # document-repository (JWKS fetch), chatqna and dataprep (their
+    # document-repository (JWKS fetch), the agent-service and the
+    # retrieval-service (their service-account token), dataprep (its
     # service-account token), the post-install convergence Job
     # (component "identity") that drives the Admin API — and the helm-test
     # probe (component "test"), the chart's only in-cluster L7 check of
@@ -72,9 +73,6 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: retrieval-service
-        - podSelector:
-            matchLabels:
-              genieai.io/component: chatqna
         - podSelector:
             matchLabels:
               genieai.io/component: dataprep

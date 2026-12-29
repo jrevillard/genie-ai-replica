@@ -5360,10 +5360,12 @@ describe('the slim build lane cache contract (#2031)', () => {
     return blocks;
   };
   // The slim lane lives in the shared build template, so every aliasing
-  // job's block carries it. The defect's audience is the three jobs that
-  // declare SLIM_REQUIREMENTS_FILE — naming them keeps the pin from
-  // passing vacuously on a deleted or renamed slim lane.
-  const slimAudience = ['build:dataprep-arango', 'build:retriever-arango', 'build:reranker'];
+  // job's block carries it. The defect's audience was the three jobs that
+  // declared SLIM_REQUIREMENTS_FILE; the legacy-query family's two slim
+  // jobs died with the family (#3143/#3144), so dataprep-arango is the
+  // lane's one remaining audience — naming it keeps the pin from passing
+  // vacuously on a deleted or renamed slim lane.
+  const slimAudience = ['build:dataprep-arango'];
   const slimBlocks = () => ciBlocks().filter((b) => b.text.includes('if [ -n "${SLIM_REQUIREMENTS_FILE:-}" ]'));
   // The variable REFERENCE, not any NOCACHE substring: a comment mentioning
   // the token's history or a differently-named var must not trip the pin.

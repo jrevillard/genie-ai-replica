@@ -29,40 +29,22 @@ from tests.conftest import OVERLAY_ROOT
 # One entry per MODULE that imports ``core.*``, not one per service: a service
 # directory holds several modules that all land in the same image, and the
 # mapping above is what decides whether a given import is checked at all. Keying
-# it by service would let ``retriever/config.py`` import ``core.*`` with no entry
+# it by service would let a shared module import ``core.*`` with no entry
 # naming it — which is exactly how ``retriever/config.py`` slipped through.
 SERVICE_IMAGES: dict[str, tuple[Path, ...]] = {
-    "chatqna/genieai_chatqna.py": (OVERLAY_ROOT / "chatqna" / "Dockerfile-chatqna_genie-ai",),
-    "retriever/genieai_retriever_arangodb.py": (OVERLAY_ROOT / "retriever" / "Dockerfile-retriever_genie-ai",),
-    "retriever/config.py": (OVERLAY_ROOT / "retriever" / "Dockerfile-retriever_genie-ai",),
-    "reranker/genieai_tei_reranker.py": (OVERLAY_ROOT / "reranker" / "Dockerfile-reranker_genie-ai",),
     "dataprep/genieai_dataprep_arangodb.py": (OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",),
     "dataprep/genieai_dataprep_microservice.py": (OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",),
     "dataprep/genieai_dataprep_utils.py": (OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",),
     "dataprep/keycloak_service_account.py": (OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",),
-    # core/ is not one image. model_cache ships in all three services that talk
-    # to a model endpoint, and it now imports core.model_http_policy, so a
-    # single-image mapping would let two of those three build an image whose
-    # import fails at startup — the exact failure this pin exists to catch, in
-    # the two places a one-to-one key cannot name.
-    "core/model_cache.py": (
-        OVERLAY_ROOT / "chatqna" / "Dockerfile-chatqna_genie-ai",
-        OVERLAY_ROOT / "retriever" / "Dockerfile-retriever_genie-ai",
-        OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",
-        # The reranker copies model_cache.py too (its served-window discovery
-        # imports it lazily) — an image missing one of model_cache's imports
-        # fails at that import, and the reranker's broad except turns the
-        # failure into a silently dead discovery.
-        OVERLAY_ROOT / "reranker" / "Dockerfile-reranker_genie-ai",
-    ),
+    # core/ is not one image. model_cache imports core.model_http_policy, and
+    # the dataprep image is the one that ships both — a mapping that skipped
+    # core modules would let the shipped image fail at import, the exact
+    # failure this pin exists to catch.
+    "core/model_cache.py": (OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",),
     # core/embedding_backend.py imports core.model_http_policy and is the
-    # embedding-backend selector for the two services that embed (retriever
-    # ladder, dataprep __init__ swap). The reranker and chatqna do not import
-    # it — an image that never activates the backend does not ship it.
-    "core/embedding_backend.py": (
-        OVERLAY_ROOT / "retriever" / "Dockerfile-retriever_genie-ai",
-        OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",
-    ),
+    # embedding-backend selector dataprep swaps in at __init__. Only dataprep
+    # imports it now — an image that never activates the backend does not ship it.
+    "core/embedding_backend.py": (OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",),
 }
 
 _COPY_CORE = re.compile(r"^COPY\s+genie-ai-overlay/core/(?P<module>[\w.]+)\.py\s+\S+", re.MULTILINE)

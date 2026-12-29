@@ -283,38 +283,29 @@ def as_label_list(value) -> list[str]:
     """The label shape a request carries: a LIST of labels, or a bare STRING
     that is ONE label; an EMPTY value is no label at all.
 
-    The server's own rule (chatqna's ``core.label_contract``): a string is
-    one label (the legacy shape) and an empty label is not a scope. A string
-    split into characters would be a silent lie about the scope.
+    The rule the legacy chatqna lane enforced (``core.label_contract``, the
+    server module the lane shipped — retired with the family, #3143): a
+    string is one label (the legacy shape) and an empty label is not a
+    scope. A string split into characters would be a silent lie about the
+    scope. This function now owns the rule: the lane that carried the other
+    copy is gone, and the report's two legs both read THROUGH this
+    coercion, so there is no second rule left to mirror.
 
-    Mirrors the server's SHAPE rule: ``_as_label_list`` takes a LIST as-is
-    and treats every other truthy value as ONE scalar. The FALSY labels
-    (``""``, ``None``, ``0``, ``False``) are dropped by THIS function's own
-    loop — the server drops them later, in ``build_filter_labels``, and only
-    for the labels it builds. A whitespace-only label is KEPT (the wire is
-    verbatim). The server's filter builder additionally DEDUPS the labels it
-    builds; this coercion keeps the request's own list, and the report
-    compares the two legs' scopes as sets — so the dedup carries no scope
-    meaning.
-
-    TWO documented divergences. The DEDUP: the server's filter builder
-    dedups the labels it builds while this coercion keeps the request's own
-    list — no scope meaning, the report compares the legs' scopes as sets.
-    The SERVICE field: the server takes its service branch on any service
-    label that is not ``None`` and not ``""``
-    — a falsy ``0`` keeps the branch and ECLIPSES the declared category, so
-    the server's filter ends up EMPTY (the retriever runs unfiltered). This
-    coercion drops the falsy service label, so the protocol's record of the
-    scope differs from the server's. The report compares the legs' EFFECTIVE
-    filters (what each leg really applied), so the difference surfaces as a
-    scope difference rather than as a silent claim.
+    The divergences the retired server's rule carried are RECORDED here so
+    the history of the shape survives its deletion: its filter builder
+    deduped the labels it built (no scope meaning — the report compares the
+    legs' scopes as sets), and its service branch kept a falsy ``0`` service
+    label, which eclipsed the declared category and left the filter EMPTY
+    (the retriever ran unfiltered). This coercion carries neither: it keeps
+    the request's own list, drops the falsy service label, and is now the
+    one rule both legs read through.
     """
     if not value:
         return []
     items = value if isinstance(value, list) else [value]
     labels = []
     for item in items:
-        # A falsy element is not a label (the server drops it too).
+        # A falsy element is not a label.
         if not item:
             continue
         labels.append(item if isinstance(item, str) else str(item))

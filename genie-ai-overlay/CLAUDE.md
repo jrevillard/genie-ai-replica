@@ -29,15 +29,15 @@ ruff format --check tests/
 
 ## Architecture
 
-OPEA microservices for the RAG pipeline (Python/FastAPI):
+The OPEA dataprep service of the RAG pipeline (Python/FastAPI), plus the
+shared core library. The legacy OPEA overlay services (chatqna, retriever,
+reranker, embedding, textgen) were deleted from this overlay — the agentic
+platform replaced them.
 
 | Service | Purpose | Entry Point |
 |---------|---------|-------------|
-| `chatqna/` | Chat orchestrator — coordinates retrieval, reranking, LLM generation | `genieai_chatqna.py` |
-| `retriever/` | Hybrid vector-graph retrieval from ArangoDB | `genieai_retriever_arango.py` |
-| `dataprep/` | Document ingestion, chunking, labeling | `genieai_dataprep_arangodb.py` |
-| `reranker/` | Result reranking via TEI | `genieai_reranker.py` |
-| `core/` | Shared types, protocols, constants | `bootstrap.py` |
+| `dataprep/` | Document ingestion, chunking, labeling | `genieai_dataprep_arangodb.py` (service), `genieai_dataprep_microservice.py` (microservice) |
+| `core/` | Shared constants, protocols, span vocabulary, HTTP budget policy | library modules — no service entry point |
 
 ## Testing
 
@@ -45,8 +45,8 @@ Framework: pytest (configured in `pytest.ini`). Tests run from `genie-ai-overlay
 
 ```bash
 pytest                        # All tests
-pytest tests/test_chatqna.py  # Specific service
-pytest tests/test_tracing_with_span.py  # OTel span validation
+pytest tests/test_dataprep.py  # Specific service
+pytest tests/test_dataprep_tracing.py  # OTel span validation
 ```
 
 **Shared fixtures**: `tests/conftest.py` — mocks for `comps` library (vendored at build time; the `docarray` collision is handled by the `docarray_alias_shim`), ArangoDB, model endpoints.

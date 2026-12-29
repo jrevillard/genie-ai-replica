@@ -57,9 +57,7 @@ graph TB
     end
 
     subgraph "Consumers"
-        CHAT[ChatQnA Service]
         DATAPREP[Data Preparation]
-        RETRIEVER[Retriever Service]
     end
 
     CONSTANTS --> ENUMS
@@ -72,12 +70,8 @@ graph TB
     ENUMS --> MEGA
     ENUMS --> WRAPPER
 
-    CHAT --> CONSTANTS
-    CHAT --> PROTOCOL
     DATAPREP --> CONSTANTS
     DATAPREP --> PROTOCOL
-    RETRIEVER --> CONSTANTS
-    RETRIEVER --> PROTOCOL
 
     style CONSTANTS fill:#4E97D1
     style PROTOCOL fill:#99ccff
@@ -370,24 +364,6 @@ request = CustomGenieAIRequest(
     custom_field="value",
     options=["opt1", "opt2"],
     priority=7
-)
-```
-
-### Service Discovery
-
-```python
-from genie_ai_overlay.core.constants import ServiceType
-
-# Get all services of a type
-embedding_services = get_services_by_type(ServiceType.EMBEDDING)
-
-# Get service dependencies
-dependencies = get_service_dependencies("chatqna")
-
-# Check service compatibility
-is_compatible = check_service_compatibility(
-    service_a=ServiceType.CHATQNA,
-    service_b=ServiceType.RETRIEVER
 )
 ```
 

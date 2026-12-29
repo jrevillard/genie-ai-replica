@@ -3527,7 +3527,7 @@ promote:kong-config:
       changes:
         paths: ["api-gateway-solution/new-config/**/*", ".gitlab-ci.yml"]
 
-# genie-ai-chatqna-server
+# genie-ai-dataprep-arango
 build:dataprep-arango:
   <<: *build_template
   variables:
@@ -3747,7 +3747,6 @@ scan:dataprep-arango-slim:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: *dataprep_source_changes
-# genie-ai-textgen
 # genie-ai-postgres-init
 build:postgres-init:
   <<: *build_template

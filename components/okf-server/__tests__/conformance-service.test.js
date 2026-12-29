@@ -58,20 +58,28 @@ describe('conformance-service — validateConcept (pure)', () => {
     }
   });
 
-  test('BAD_ACTOR_PREFIX — generated.by with bad prefix', () => {
+  test('W2.2 actor tolerance — a bare actor (no scheme, no id/version) warns MALFORMED_ACTOR', () => {
     const { issues } = validateConcept(parsedConcept({ generated: { by: 'unknown-actor', at: '2026-01-01' } }));
-    expect(issues.some((i) => i.code === 'BAD_ACTOR_PREFIX')).toBe(true);
+    expect(issues.some((i) => i.code === 'MALFORMED_ACTOR' && i.severity === 'warning')).toBe(true);
+    expect(issues.some((i) => i.code === 'BAD_ACTOR_PREFIX')).toBe(false); // the retired code
   });
 
-  test('BAD_ACTOR_PREFIX — accepts agent/ and agent: and human: and process:', () => {
-    for (const by of ['agent/llm', 'agent:okf-producer', 'human:alice', 'process:batch']) {
+  test('W2.2 actor tolerance — the legacy prefixes and the spec forms all pass', () => {
+    for (const by of [
+      'agent/llm',
+      'agent:okf-producer',
+      'human:alice',
+      'process:batch',
+      'team:data',
+      'reference_agent/gemini-2.5-pro'
+    ]) {
       expect(validateConcept(parsedConcept({ generated: { by } })).issues).toEqual([]);
     }
   });
 
-  test('BAD_ACTOR_PREFIX — checks verified[].by too', () => {
+  test('W2.2 actor tolerance — checks verified[].by too', () => {
     const { issues } = validateConcept(parsedConcept({ verified: [{ by: 'badbot' }] }));
-    expect(issues.some((i) => i.code === 'BAD_ACTOR_PREFIX')).toBe(true);
+    expect(issues.some((i) => i.code === 'MALFORMED_ACTOR' && i.severity === 'warning')).toBe(true);
     expect(issues[0].field_path).toContain('verified');
   });
 
@@ -99,13 +107,13 @@ describe('conformance-service — validateConcept (pure)', () => {
       status: 'bad', // INVALID_STATUS_ENUM (warning)
       stale_after: 'nope', // UNPARSEABLE_STALE_AFTER (warning)
       sources: [{ author: 'X' }], // SOURCE_MISSING_RESOURCE (warning)
-      generated: { by: 'robot:unknown' } // BAD_ACTOR_PREFIX (hard)
+      generated: { by: '' } // MALFORMED_ACTOR (hard — the W2.2 integrity case)
     });
     const result = validateConcept(parsed);
     expect(result.issues.length).toBe(5);
     expect(result.valid).toBe(false);
     // hardErrors = the structural integrity violations; the rest are warnings.
-    expect(result.hardErrors.map((i) => i.code).sort()).toEqual(['BAD_ACTOR_PREFIX', 'MISSING_TYPE']);
+    expect(result.hardErrors.map((i) => i.code).sort()).toEqual(['MALFORMED_ACTOR', 'MISSING_TYPE']);
     expect(result.hardErrors.every((i) => i.severity === 'error')).toBe(true);
     const warnings = result.issues.filter((i) => i.severity === 'warning');
     expect(warnings.map((i) => i.code).sort()).toEqual([

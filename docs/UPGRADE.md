@@ -22,8 +22,12 @@ backend's `AGENT_ENABLED`/`OPEA_HOST` rows are gone.
 **What to do** (Kubernetes overlays):
 
 1. Remove the `opea.legacyQuery` block, `agent.enabled` and
-   `services.backend.opeaHost` from your values — a render naming them
-   still passes (the schema stays permissive), but the keys are dead.
+   `services.backend.opeaHost` from your values. A leftover
+   `opea.legacyQuery` row still renders (the schema stays permissive
+   there) but the key is dead; `agent.enabled` is the opposite — the
+   agent schema block is closed (`additionalProperties: false`), so a
+   render still naming it FAILS with "additional properties 'enabled'
+   not allowed" until the row is removed.
 2. Retune the retrieval/rerank knobs the deleted blocks carried
    (`opea.retriever.*`, `opea.chatqna.*`, `opea.reranker.*`,
    `opea.embedding.queryInstructions`) through the owning lane's env map:
@@ -126,8 +130,9 @@ answering path, and the switches around it are gone.
   `retrieval-service`, `mock-scheduler`) is always-on, one replica, with no
   `agent` compose profile. Only the optional web-search pair (`searxng`,
   `pii-service`) keeps the `agent` profile (`pii-service` also `okf`),
-  activated by Ansible when `agent_web_search_enabled=1`. The umbrella chart
-  keeps its `agent.enabled` switch until chart wave #3144.
+  activated by Ansible when `agent_web_search_enabled=1`. The umbrella
+  chart's own `agent.enabled` switch went with this release (chart
+  0.2.310) — the tier renders unconditionally.
 - `GUARDRAIL_URL` in dataprep and the dataprep guardrail step.
 - The compose image variables of the retired family:
   `GENIE_AI_CHATQNA_SERVER_IMAGE`, `GENIE_AI_RETRIEVER_ARANGO_IMAGE`,

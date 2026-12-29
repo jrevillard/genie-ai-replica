@@ -128,10 +128,19 @@ Exit codes:
      versions it spends cannot be compared with the change's.
      The chart:lint job deepens and retries on this code; it is not a
      verdict.
+
+On exit 3 the verdict's LAST two stdout lines are machine-readable
+(#3199): `needs: range` (this change's own bound sits beyond the
+fetched history) or `needs: line` (the release line is the wait — not
+carried at all, or carried but cut), and `release-line: <ref>` naming
+the ref whose history the gate waits on, or `none` when this answer
+named no line. The deepen loop acts on these lines instead of
+re-deriving the gate's meaning from git state it inspects itself.
 """
 
 import functools
 import fnmatch
+import hashlib
 import os
 import subprocess
 import sys
@@ -177,7 +186,35 @@ WATCH_SETS = {
 # advances. A push to any other branch advances nothing that is
 # published — the change is released later, on the parent, when its
 # merge request lands — and that path judges the landing.
-RELEASE_LINE_PATTERNS = ("*/prd", "release/*")
+# ONE owner for the list (#3183, #3191): the chart:lint job's
+# CHART_RELEASE_LINE_PATTERNS variable — whitespace-separated fnmatch
+# globs, read here AND by the deepen script's fetch plan. A new release
+# line is a one-line change in the job's variables block, the place an
+# operator looks when they open a campaign line — not a code edit in
+# two scripts. The default below is what runs when the knob is unset,
+# and an EMPTY knob means the default too (a declared-but-empty variable
+# must not strip the default lines — every push would then be judged as
+# a feature branch's, and the collision check would never run). A test
+# (test_the_release_line_lists_cannot_drift) fails when this literal,
+# the deepen script's fallback and the job's variable drift apart.
+DEFAULT_RELEASE_LINE_PATTERNS = ("*/prd", "release/*")
+
+
+def release_line_patterns():
+    """The release-line globs this run judges: the job's
+    CHART_RELEASE_LINE_PATTERNS knob, or the default when it is unset or
+    empty (see DEFAULT_RELEASE_LINE_PATTERNS)."""
+    raw = os.environ.get("CHART_RELEASE_LINE_PATTERNS")
+    if raw is None or not raw.strip():
+        return DEFAULT_RELEASE_LINE_PATTERNS
+    return tuple(pattern for pattern in raw.split() if pattern)
+
+# The ref the chart:lint job fetches the merge request's TARGET branch
+# under — outside refs/remotes/origin/* on purpose (#3186): the origin
+# namespace is what every wildcard fetch and runner checkout writes, so
+# a fork's branch of the same name could occupy it and be read as the
+# target's line. The deepen script writes and reads the SAME name.
+TARGET_LINE_REF = "refs/remotes/target/chart-target"
 
 # The rule a version-number collision breaks, told the same way wherever
 # it fires.
@@ -666,20 +703,24 @@ def is_release_line_push():
     """Whether this pipeline pushes a branch releases are published from.
 
     A push pipeline (no merge-request context — the caller has already
-    established that) whose commit branch IS the default branch, the PRD
-    campaign line, or a product release line (RELEASE_LINE_PATTERNS).
-    CI names the branch; the patterns name the other lines. Such a push
-    ADVANCES the line it pushes, so it lands on it and is judged against
-    it. Any other branch (a feature branch, a local run, a tag
-    pipeline, a scheduled pipeline without the variables) keeps the
-    derivations below.
+    established that) whose commit branch IS the default branch or
+    matches the release-line patterns (CHART_RELEASE_LINE_PATTERNS, the
+    job's knob — see DEFAULT_RELEASE_LINE_PATTERNS). CI names the
+    branch; the patterns name the other lines. Such a push ADVANCES the
+    line it pushes, so it lands on it and is judged against it. Any
+    other branch (a feature branch, a local run, a tag pipeline, a
+    scheduled pipeline without the variables) keeps the derivations
+    below.
     """
     branch = os.environ.get("CI_COMMIT_BRANCH") or ""
     if not branch:
         return False
     if branch == (os.environ.get("CI_DEFAULT_BRANCH") or ""):
         return True
-    return any(fnmatch.fnmatchcase(branch, p) for p in RELEASE_LINE_PATTERNS)
+    return any(
+        fnmatch.fnmatchcase(branch, pattern)
+        for pattern in release_line_patterns()
+    )
 
 
 def pushed_range_base():
@@ -766,10 +807,18 @@ def target_branch_tip():
     it — the line the change is released on.
 
     The chart:lint job fetches the target branch by name
-    (refs/remotes/origin/chart-target); a checkout that carries it under
+    (refs/remotes/target/chart-target); a checkout that carries it under
     its own name carries it too. None when the checkout holds neither:
     the gate then cannot compare the change's end state with the line's
     states, and says nothing about them.
+
+    The ref lives OUTSIDE refs/remotes/origin/* on purpose (#3186): the
+    origin namespace is what every wildcard fetch and runner checkout
+    writes, so a fork owning a branch named exactly chart-target could
+    materialize its chain at refs/remotes/origin/chart-target and have
+    the gate read it as the TARGET's line. In the target/* namespace the
+    ref's NAME carries the provenance: only the job's own target-project
+    fetch writes there.
 
     The fallback (the branch under its own name) is the TARGET
     project's only when this pipeline runs there. In a fork pipeline
@@ -783,8 +832,8 @@ def target_branch_tip():
     name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
     if not name:
         return None
-    if ref_exists("refs/remotes/origin/chart-target"):
-        return "refs/remotes/origin/chart-target"
+    if ref_exists(TARGET_LINE_REF):
+        return TARGET_LINE_REF
     if in_target_project() and ref_exists(f"origin/{name}"):
         return f"origin/{name}"
     return None
@@ -866,6 +915,18 @@ def fail_unreadable_release_line(release_line):
     )
 
 
+def manifest_path(chart):
+    """The chart's own manifest — the version itself, not content.
+
+    The rule "the watched paths, minus this one" is ONE rule with ONE
+    home: both readers of content (the span's diff below, and the
+    collision check's fingerprints) must exclude the same file, or the
+    comparison that triggers a collision would answer paths that mean a
+    different content than the comparison (#3184 reviewed the drift).
+    """
+    return f"{chart}/Chart.yaml"
+
+
 def watched_diff(first, second, chart):
     """(returncode, the watched paths whose content differs between two states).
 
@@ -873,8 +934,9 @@ def watched_diff(first, second, chart):
     (the umbrella's appVersion deliberately mirrors it), so a commit
     that edits the manifest WITHOUT moving the version moves no release
     the overlay names.
-    The rule "the watched paths, minus that one" lives here so the
-    span's judgment and the collision check cannot drift apart.
+    The rule "the watched paths, minus that one" lives in
+    manifest_path(), shared with content_fingerprint — the span's
+    judgment and the collision check cannot drift apart.
     """
     rc, changed = git("diff", "--name-only", f"{first}..{second}", "--", *WATCHED)
     if rc != 0:
@@ -882,13 +944,42 @@ def watched_diff(first, second, chart):
     return rc, [
         name
         for name in changed.split("\n")
-        if name and name != f"{chart}/Chart.yaml"
+        if name and name != manifest_path(chart)
     ]
 
 
 def content_differs(first, second, chart):
     """The watched paths whose content differs between two states."""
     return watched_diff(first, second, chart)[1]
+
+
+def content_fingerprint(sha, chart):
+    """The chart content's fingerprint at one state, or None when the
+    state cannot be read.
+
+    The content is the watched paths minus the chart's own manifest —
+    the SAME set watched_diff diffs — captured as one ls-tree listing
+    (mode, object, path per blob). Two states carry the same content
+    exactly when their fingerprints are equal, so the collision check
+    can compare states without diffing each PAIR (#3184: the version is
+    carried forward along a release line, one number lives on many
+    states, and a diff per pair was quadratic in that group — 30 states
+    sharing one number measured 1185 git processes).
+
+    The manifest's exclusion is the SAME rule as watched_diff's
+    (manifest_path()), so the fingerprint comparison and the span's
+    judgment cannot disagree about what counts as content. An unreadable
+    state (rc != 0) answers None: the caller falls back to the pair's
+    diff, preserving the old semantics for a state ls-tree cannot read.
+    """
+    rc, out = git("ls-tree", "-r", "--full-tree", sha, "--", *WATCHED)
+    if rc != 0:
+        return None
+    manifest = "\t" + manifest_path(chart)
+    lines = [line for line in out.split("\n") if line and not line.endswith(manifest)]
+    return hashlib.sha256(
+        "\n".join(lines).encode("utf-8", "replace")
+    ).hexdigest()
 
 
 def spent_number(states, new_states, chart):
@@ -902,12 +993,38 @@ def spent_number(states, new_states, chart):
     A state that carries NO version (the chart does not exist there)
     spends no number and is never compared.
 
+    The comparison is FINGERPRINTS (#3184): one `git ls-tree` per state,
+    compared in Python — a diff process per candidate pair was quadratic
+    in the version group. Only the ONE pair a collision is reported for
+    is diffed (its changed paths are part of the verdict, and the paths
+    must be the real ones). A state whose fingerprint cannot be read
+    falls back to the pair's diff, so the verdicts are the ones the
+    per-pair comparison would have answered.
+
     Returns (first, second, version, changed paths, case) for the first
     collision, or None when the landed states spend every number once.
     The case is "landed" when the collision is between two states this
     change lands (two commits of one push) and "existing" when it is
     between a landed state and one the line already held.
     """
+    fingerprints = {}
+
+    def fingerprint(sha):
+        # One ls-tree per state for the whole check, not one per pair.
+        if sha not in fingerprints:
+            fingerprints[sha] = content_fingerprint(sha, chart)
+        return fingerprints[sha]
+
+    def pair_differs(first, second):
+        """The two states carry different chart content. Fingerprints
+        first; a state that cannot be fingerprinted falls back to the
+        pair's diff."""
+        first_fp = fingerprint(first)
+        second_fp = fingerprint(second)
+        if first_fp is None or second_fp is None:
+            return bool(content_differs(first, second, chart))
+        return first_fp != second_fp
+
     landed = {sha for sha, _ in new_states}
     existing = [(sha, version) for sha, version in states if sha not in landed]
     # Two landed states against each other: a push lands every commit it
@@ -920,8 +1037,8 @@ def spent_number(states, new_states, chart):
         for other, other_version in new_states[index + 1:]:
             if other_version is None or other_version != version:
                 continue
-            changed = content_differs(sha, other, chart)
-            if changed:
+            if pair_differs(sha, other):
+                changed = content_differs(sha, other, chart)
                 return sha, other, version, changed, "landed"
     # A landed state against the states the line already holds.
     #
@@ -942,8 +1059,8 @@ def spent_number(states, new_states, chart):
         if not same:
             continue
         other = same[-1]
-        changed = content_differs(other, sha, chart)
-        if changed:
+        if pair_differs(other, sha):
+            changed = content_differs(other, sha, chart)
             return other, sha, version, changed, "existing"
     return None
 
@@ -1224,6 +1341,19 @@ def main():
             f"({', '.join(WATCHED)})",
             file=sys.stderr,
         )
+    patterns = release_line_patterns()
+    if patterns != DEFAULT_RELEASE_LINE_PATTERNS:
+        # A non-default knob is deploy-repo configuration IN EFFECT —
+        # and a typo'd pattern silently narrows the judged set (the
+        # missed-collision-check direction the knob's comments call the
+        # dangerous one). Say what runs, once, where the operator
+        # reads: the effective list on stderr. The default runs stay
+        # quiet.
+        print(
+            f"release lines: {', '.join(patterns)} "
+            "(CHART_RELEASE_LINE_PATTERNS)",
+            file=sys.stderr,
+        )
     change = chart_commits()
     if change is OUT_OF_REACH:
         print(
@@ -1244,7 +1374,13 @@ def main():
             f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
             "commits); raise that knob when it is not enough. When the "
             "bound does not lie on this change's line at all, no depth "
-            "of history puts it there."
+            "of history puts it there.\n"
+            # The machine-readable trailer (#3199): what this answer
+            # waits on. Exit 3 alone carried three meanings; the loop
+            # acts on these two lines instead of inspecting git state
+            # itself. The trailer is LAST so the verdict's FIRST line
+            # stays the one a log scraper keys on.
+            "needs: range\nrelease-line: none"
         )
         return 3
     if change is UNREADABLE:
@@ -1367,16 +1503,18 @@ def main():
         # the check entirely: a change that re-takes a spent number would
         # go green. The gate says it could not judge, and the job's deepen
         # loop fetches the target branch (the chart:lint job fetches it as
-        # refs/remotes/origin/chart-target) and asks again.
+        # refs/remotes/target/chart-target) and asks again.
         print(
             "OUT OF REACH: the release line is not carried by this checkout "
             "— the chart's version was NOT compared with the versions the "
             "release line already spends.\n"
             "  The release line is the merge request's target branch. The "
-            "chart:lint job fetches it as refs/remotes/origin/chart-target "
+            "chart:lint job fetches it as "
+            f"{TARGET_LINE_REF} "
             "before the gate runs, and its deepen loop widens that fetch "
             "until the gate can read it; a checkout that never carries it "
-            "cannot be judged here."
+            "cannot be judged here.\n"
+            "needs: line\nrelease-line: none"
         )
         return 3
     chain = release_chain(release_line)
@@ -1413,7 +1551,9 @@ def main():
             f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
             "commits of history — the knob has to cover the LONGEST "
             "release line, which grows as the lines grow); raise it "
-            "when it is not enough."
+            "when it is not enough.\n"
+            "needs: line\n"
+            f"release-line: {release_line}"
         )
         return 3
     states = release_states(chain, chart)

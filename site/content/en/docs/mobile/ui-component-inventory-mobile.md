@@ -11,7 +11,7 @@ last_reviewed: 2026-09-18
 
 ## Overview
 
-Reference map of every Dart file under `mobile/genie_ai_mobile/lib/`. Counts are pulled from a snapshot of the source tree and are correct as of the audit date — when adding or removing files, regenerate the snapshot rather than editing the numbers by hand.
+Reference map of every Dart file under `mobile/genie_ai_mobile/lib/`. Counts are pulled from a snapshot of the source tree and are correct as of the audit date — when adding or removing files, regenerate the snapshot rather than editing the numbers by hand. The design-system census (the Snapshot row and the Primitives table) is recomputed from the source tree by CI (#3239); the other rows are held by their regeneration discipline only.
 
 For architectural concerns (how the layers compose, what each service is responsible for at the wire level), see [Mobile Architecture](/docs/mobile/mobile-architecture/). For end-user-facing flows, see [User Authentication](/docs/mobile/user-authentication/) and [Chat Pipeline](/docs/mobile/chat-pipeline/).
 

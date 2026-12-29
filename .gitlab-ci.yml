@@ -8872,6 +8872,15 @@ config:validate:
         # OWN pipeline (the site doc's tree is covered by site/content below).
         - "components/gov-chat-frontend/src/**/*"
         - "components/gov-chat-frontend/CLAUDE.md"
+        # The mobile DS census gate (tests/config-validator/__tests__/
+        # mobile-ds-inventory.test.js) recounts the mobile design-system
+        # primitives against the census two documents publish — the mobile
+        # CLAUDE.md architecture sketch (its own trigger, directly below)
+        # and the mobile UI inventory's Snapshot row + Primitives table
+        # (the site doc rides the list's existing site/content trigger): a
+        # change to either surface must run the gate in its OWN pipeline.
+        - "mobile/genie_ai_mobile/lib/design_system/components/**/*"
+        - "mobile/genie_ai_mobile/CLAUDE.md"
         - "configs/keycloak/**/*"
         - "charts/genieai-assets/**/*"
         - "docs/**/*"

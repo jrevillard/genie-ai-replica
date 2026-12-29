@@ -950,12 +950,19 @@ metapackages included — to the branch. The play verifies the lock (the
 the driver family out of `unattended-upgrades` (the drop-in
 `51-nvidia-unattended-blacklist` owns the package blacklist via `#clear` —
 entries defined in earlier `apt.conf.d` files are wiped; migrate live entries
-into it). It does **not** upgrade the driver: a branch change stays a
-deliberate maintenance action (DKMS rebuild + reboot), and on branches ≤ 580
-it needs the new branch's packages installed explicitly after the play
-(`nvidia-driver-<new>-open`; from 590 the packages are unsuffixed). The play
-asserts the node runs Ubuntu 22.04 — the CUDA pool and pinning packages are
-release-pinned.
+into it). It also makes the driver **presence** declared state: the play
+installs the branch-appropriate driver meta when missing and marks it
+manual — its strict `Depends:` chain carries the whole family, so `apt
+autoremove` can never sweep the driver (it ships as auto-installed
+`cuda` dependents, and a toolkit jump orphans it — how the GPU node
+lost it, 2026-12-29; the old `cuda-*` toolkits keep being autoremovable,
+they name no nvidia package). It does **not** upgrade the driver: a
+branch change
+stays a deliberate maintenance action (DKMS rebuild + reboot), and on
+branches ≤ 580 it needs the new branch's packages installed explicitly
+after the play (`nvidia-driver-<new>-open`; from 590 the packages are
+unsuffixed). The play asserts the node runs Ubuntu 22.04 — the CUDA pool
+and pinning packages are release-pinned.
 
 ## Post-Deploy Verification
 

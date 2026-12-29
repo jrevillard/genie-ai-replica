@@ -195,15 +195,25 @@
 # nvidia-modprobe, nvidia-settings, nvidia-persistenced) that otherwise
 # track the repo's LATEST branch and collide with the installed -<branch>
 # libs (the 580→620 apt conflict of 2026-12-29). The branch is
-# nvidia_driver_branch in group_vars/all.yml. This play does NOT install or
-# upgrade the driver: a branch change stays a deliberate maintenance action,
-# and the branch-switch runbook (≤580 needs the new branch's packages
-# installed explicitly; 590+ switches by pin swap + upgrade alone) lives in
-# deploy/ansible/README.md § "NVIDIA driver branch locking".
+# nvidia_driver_branch in group_vars/all.yml. The play also makes the
+# driver PRESENCE declared state: it installs the family when missing and
+# marks it manual, so an `apt autoremove` can never sweep it again (the
+# driver packages are auto-installed dependents of the `cuda` meta — a
+# toolkit jump orphans them and the next autoremove removes them, which
+# is how bb-ai-gpu-01 lost its driver on 2026-12-29). It never UPGRADES
+# the driver: a branch change stays a deliberate maintenance action, and
+# the branch-switch runbook (≤580 needs the new branch's packages
+# installed explicitly; 590+ switches by pin swap + upgrade alone) lives
+# in deploy/ansible/README.md § "NVIDIA driver branch locking".
 - name: GPU Node - NVIDIA Driver version locking
   hosts: itu_rtx_gpu_api
   tags: [install]
   become: true
+  vars:
+    # The driver meta: branch-suffixed while the branch is <= 580, unsuffixed
+    # from 590 (NVIDIA dropped the branch from the names — same rule as the
+    # runbook caveat).
+    nvidia_driver_meta: "{{ 'nvidia-driver-' ~ nvidia_driver_branch ~ '-open' if nvidia_driver_branch is version('590', '<') else 'nvidia-driver-open' }}"
   tasks:
     - name: Assert the node runs Ubuntu 22.04 (the CUDA pool is release-pinned)
       ansible.builtin.assert:
@@ -242,6 +252,25 @@
         name: "nvidia-driver-pinning-{{ nvidia_driver_branch }}"
         update_cache: true
         state: present
+
+    # Declared PRESENCE: the driver family ships as AUTO-installed dependents
+    # of the `cuda` meta — a toolkit jump orphans it and the next `apt
+    # autoremove` sweeps the whole driver (bb-ai-gpu-01, 2026-12-29). The
+    # remedy is ONE flag on the meta: apt keeps every package a manual
+    # package strictly Depends on, and nvidia-driver-<branch>-open Depends
+    # (= exact version) on the entire family (verified live via apt-cache
+    # show). The old cuda-* toolkits match no nvidia name — autoremove keeps
+    # cleaning them. `state: present` never upgrades an installed package.
+    - name: Ensure the driver meta is installed
+      ansible.builtin.apt:
+        name: "{{ nvidia_driver_meta }}"
+        state: present
+
+    - name: Keep the driver meta manual (its Depends chain survives autoremove)
+      ansible.builtin.command:
+        cmd: "apt-mark manual {{ nvidia_driver_meta }}"
+      register: driver_manual
+      changed_when: "'set to manually installed' in driver_manual.stdout"
 
     # Prove the lock took effect — on a BRANCH-AGNOSTIC package. A branch-
     # suffixed name (nvidia-driver-<branch>-open) only ever carries <branch>

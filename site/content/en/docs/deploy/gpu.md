@@ -31,9 +31,11 @@ page is the GPU-specific layer on top of those.
   the driver to a branch through NVIDIA's
   `nvidia-driver-pinning-<branch>` package from the `ubuntu2204` CUDA pool
   (the play adds the repository) and asserts the release before touching
-  anything. It never upgrades the driver itself — a branch switch is a
-  deliberate maintenance action; the runbook lives in
-  `deploy/ansible/README.md` § *NVIDIA driver branch locking*.
+  anything. It also reinstalls the family if it is missing and marks it
+  manual, so `apt autoremove` can never sweep it. It never upgrades the
+  driver itself — a branch switch is a deliberate maintenance action; the
+  runbook lives in `deploy/ansible/README.md` § *NVIDIA driver branch
+  locking*.
 - **NVIDIA Container Toolkit** installed and configured — see
   [NVIDIA Container Toolkit overview](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/overview.html).
   Verify with: `docker run --rm --gpus all nvidia/cuda:12.0-base nvidia-smi`.

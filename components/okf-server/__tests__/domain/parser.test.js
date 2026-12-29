@@ -111,3 +111,81 @@ describe('parser domain factory (L20 seam)', () => {
     expect(links[0].label).toBe('the doc');
   });
 });
+
+describe('normalizeFrontmatter W2.3 timestamp forms (ADR okf-046, #3276)', () => {
+  test('stale_after date-time-with-offset: verbatim value + stale_after_instant (spec-conforming, never squashed)', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter({ stale_after: '2026-12-29T10:30:00+07:00' }, '');
+    expect(fm.stale_after).toBe('2026-12-29T10:30:00+07:00');
+    expect(fm.stale_after_instant).toBe(DateTime.fromISO('2026-12-29T10:30:00+07:00').toMillis());
+  });
+
+  test('stale_after date-only: verbatim + start-of-day-UTC instant (v0.2 behavior preserved)', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter({ stale_after: '2027-03-01' }, '');
+    expect(fm.stale_after).toBe('2027-03-01');
+    expect(fm.stale_after_instant).toBe(Date.UTC(2027, 2, 1));
+  });
+
+  test('stale_after offset-less date-time: verbatim + NULL instant (the invalid form is never fresh)', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter({ stale_after: '2026-12-29T10:30:00' }, '');
+    expect(fm.stale_after).toBe('2026-12-29T10:30:00');
+    expect(fm.stale_after_instant).toBeNull();
+  });
+
+  test('stale_after garbage: verbatim + NULL instant', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter({ stale_after: 'eventually' }, '');
+    expect(fm.stale_after).toBe('eventually');
+    expect(fm.stale_after_instant).toBeNull();
+  });
+
+  test('stale_after Date instance (js-yaml artifact): normalized to date-only + instant (existing behavior kept)', () => {
+    const { svc } = make();
+    const d = new Date(Date.UTC(2026, 11, 29, 15, 0, 0));
+    const fm = svc.normalizeFrontmatter({ stale_after: d }, '');
+    expect(fm.stale_after).toBe('2026-12-29');
+    expect(fm.stale_after_instant).toBe(Date.UTC(2026, 11, 29));
+  });
+
+  test('absent stale_after: null instant (additive field is always present)', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter({}, '');
+    expect(fm.stale_after).toBeNull();
+    expect(fm.stale_after_instant).toBeNull();
+  });
+
+  test('generated.at / verified[].at Date coercion to ISO strings is unchanged (v0.2 regression)', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter(
+      {
+        generated: { by: 'agent/x', at: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)) },
+        verified: [{ by: 'human:alice', at: new Date(Date.UTC(2026, 0, 3)) }]
+      },
+      ''
+    );
+    expect(fm.generated.at).toBe('2026-01-02T03:04:05.000Z');
+    expect(fm.verified[0].at).toBe('2026-01-03T00:00:00.000Z');
+  });
+
+  test('LEGACY REGRESSION: a fully v0.2-shaped concept normalizes identically (families + trust_tier)', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter(
+      {
+        generated: { by: 'agent/crawler', at: '2026-06-01T00:00:00Z' },
+        verified: [{ by: 'human:alice', at: '2026-06-02' }],
+        status: 'stable',
+        stale_after: '2027-01-01',
+        sources: [{ resource: 'x' }]
+      },
+      ''
+    );
+    expect(fm.generated.at).toBe('2026-06-01T00:00:00Z');
+    expect(fm.verified[0].at).toBe('2026-06-02');
+    expect(fm.stale_after).toBe('2027-01-01');
+    expect(fm.stale_after_instant).toBe(Date.UTC(2027, 0, 1));
+    expect(fm.status).toBe('stable');
+    expect(fm.trust_tier).toBe('human-reviewed');
+  });
+});

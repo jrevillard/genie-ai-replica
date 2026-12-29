@@ -82,6 +82,12 @@ function freshApp(envValue) {
   };
 }
 
+// The 20s describe timeout: freshApp() re-requires the WHOLE app graph
+// (jest.resetModules + createApp) in every test, and a loaded CI runner
+// compiles that cold in more than the 5s default — the trip was observed
+// live in the W2.3 merge train (the file's FIRST test, timeout, zero
+// assertion failures). The wall clock here is module compilation, not the
+// behavior under test.
 describe('the derivation rate limit', () => {
   afterEach(() => {
     delete process.env.OKF_AUTHZ_RATE_LIMIT_MAX;
@@ -194,4 +200,4 @@ describe('the derivation rate limit', () => {
       expect(res.status).toBe(200); // a small spend never trips the default ceiling
     }
   });
-});
+}, 20000);

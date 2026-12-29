@@ -758,6 +758,7 @@ function conformanceService() {
       conceptMeta: () => conceptMetaService(),
       statusValues: require('../domain/repository/okf-vocabulary').STATUS_VALUES,
       utcToday: () => require('luxon').DateTime.now().toUTC().toISODate(),
+      utcNow: () => require('luxon').DateTime.now().toUTC().toMillis(),
       recordOp,
       withSpan,
       logger

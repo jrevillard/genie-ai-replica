@@ -24,6 +24,8 @@
 // MELT-instrumented (withSpan + shared logger + okf_parse_operations_total counter).
 'use strict';
 
+const { parseTimestamp } = require('../timestamps');
+
 class ParseError extends Error {
   constructor(code, message, status) {
     super(message);
@@ -218,6 +220,21 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
   const toIso = (v) => (v instanceof Date ? DateTime.fromJSDate(v).toUTC().toISO() : v);
   const toDateOnly = (v) => (v instanceof Date ? DateTime.fromJSDate(v).toUTC().toISODate() : v);
 
+  // ADR okf-046 W2.3 (#3276): the ONE timestamp parser (SPEC v0.3 §5).
+  // stale_after keeps the authorial string VERBATIM when it is a valid
+  // form (date-only OR date-time-with-offset) and gains stale_after_instant
+  // (ms, date-only = start of day UTC). The invalid forms (offset-less
+  // date-time, unparseable) keep the verbatim value but carry a NULL
+  // instant — downstream rules treat a null instant as never fresh.
+  // Backward compat: Date instances still normalize to date-only (the
+  // js-yaml 1.1 coercion artifact), strings pass through as before.
+  const staleAfterOf = (v) => {
+    if (v == null) return { stale_after: null, stale_after_instant: null };
+    const value = v instanceof Date ? toDateOnly(v) : v;
+    const p = parseTimestamp(value);
+    return { stale_after: value, stale_after_instant: p.ok ? p.instantMs : null };
+  };
+
   /**
    * Normalize frontmatter into the v0.2 families with legacy fallbacks.
    * Preserves the FULL frontmatter object (unknown keys kept — ADR-okf-017 §6/§7).
@@ -250,11 +267,13 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
     }
     if (sources !== undefined && !Array.isArray(sources)) sources = [sources];
 
+    const stale = staleAfterOf(fm.stale_after);
+
     return {
       generated,
       verified,
       status: fm.status,
-      stale_after: toDateOnly(fm.stale_after),
+      ...stale,
       sources,
       trust_tier: deriveTrustTier(verified)
     };
@@ -266,7 +285,7 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
    * @param {object} ctx - { repo_id, path, bundle_version }
    * @returns {Promise<object>} parsed concept: { concept_id, repo_id, path,
    *   bundle_version, frontmatter, body, generated, verified, trust_tier, status,
-   *   stale_after, sources, links }
+   *   stale_after, stale_after_instant, sources, links }
    */
   async function parseConcept(markdown, ctx = {}) {
     return withSpan('okf.parse.concept', async (span) => {
@@ -321,6 +340,7 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
         trust_tier: families.trust_tier,
         status: families.status,
         stale_after: families.stale_after,
+        stale_after_instant: families.stale_after_instant,
         sources: families.sources,
         links
       };

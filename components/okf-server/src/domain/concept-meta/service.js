@@ -20,6 +20,7 @@
 // the meter and the logger are the shim wiring.
 
 const { assertPort } = require('../port-check');
+const { parseTimestamp } = require('../timestamps');
 
 const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 
@@ -257,6 +258,7 @@ function createConceptMetaService(deps) {
       index_status: 'parsed', // orchestrator/worker transitions to indexed|failed (2.9.1/2.9.4)
       trust_tier: p.trust_tier || 'unverified',
       stale_after: staleAfter,
+      stale_after_instant: p.stale_after_instant ?? null, // W2.3: ms instant; null = never fresh (legacy rows have no column at all)
       verified: p.verified ?? null,
       sources: Array.isArray(p.sources) ? p.sources : [],
       pii_state: 'unknown', // superseded on scan (2.8 pii-service); never downgraded on update
@@ -1100,6 +1102,7 @@ function createConceptMetaService(deps) {
       links: Array.isArray(parsed.links) ? dedupeLinksForStorage(parsed.links) : existing.links || [],
       status: parsed.status || existing.status,
       stale_after: parsed.stale_after || null,
+      stale_after_instant: parsed.stale_after_instant ?? null, // W2.3 (#3276)
       trust_tier: parsed.trust_tier || existing.trust_tier,
       content_hash: newHash,
       // Hash change → reset to 'parsed' so the worker re-indexes. Otherwise
@@ -1326,23 +1329,32 @@ function createConceptMetaService(deps) {
       }
     }
 
-    // 5. stale_after — normalize any PARSEABLE date to the spec'd YYYY-MM-DD
-    // (#1037): bundles commonly carry full ISO timestamps or YAML Date objects,
-    // which import-time parsing tolerates but patch-time conformance (seeing
-    // the raw frontmatter string) flags as UNPARSEABLE_STALE_AFTER — the one
-    // issue class this panel could never fix. FORMAT-level rule only: any
-    // parseable date normalizes, an unparseable value is CLEARED (the RFC
-    // 7386 null patch deletes the key) with a visible warning. Nothing here
-    // is specific to any bundle's content.
+    // 5. stale_after — conforming forms stay VERBATIM (ADR okf-046 W2.3,
+    // #3276: SPEC v0.3 §5 accepts date-only AND date-time-with-offset, so
+    // neither is "wrong" anymore — the authorial precision is preserved).
+    // Anything else normalizes when parseable (#1037: bundles carry full ISO
+    // timestamps or YAML Date objects, which import-time parsing tolerates
+    // but patch-time conformance flags — the one issue class this panel
+    // could never fix): a Date artifact or an offset-less date-time
+    // normalizes to the YYYY-MM-DD legacy form; an unparseable value is
+    // CLEARED (the RFC 7386 null patch deletes the key) with a visible
+    // warning. FORMAT-level rule only; nothing is content-specific.
     if (fm.stale_after !== undefined && fm.stale_after !== null && fm.stale_after !== '') {
-      const isSpecForm = typeof fm.stale_after === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fm.stale_after.trim());
+      // ONE grammar (ADR okf-046 W2.3): classification and remedy both ride
+      // parseTimestamp — the no-offset result carries the calendar-validated
+      // datePart, so the remedy never re-parses with a second parser (a
+      // second grammar classified and healed different value sets).
+      // A Date instance is the js-yaml 1.1 coercion ARTIFACT, never an
+      // authorial choice — it still normalizes to date-only below even
+      // though the helper accepts it as a valid datetime.
+      const sp = parseTimestamp(fm.stale_after);
+      const isSpecForm = !(fm.stale_after instanceof Date) && sp.ok;
       if (!isSpecForm) {
         let normalized = null;
         if (fm.stale_after instanceof Date) {
           normalized = DateTime.fromJSDate(fm.stale_after).toUTC().toISODate();
-        } else {
-          const dt = DateTime.fromISO(String(fm.stale_after).trim());
-          if (dt.isValid) normalized = dt.toUTC().toISODate();
+        } else if (sp.reason === 'no-offset' && sp.datePart) {
+          normalized = sp.datePart;
         }
         if (normalized) {
           changes.push({

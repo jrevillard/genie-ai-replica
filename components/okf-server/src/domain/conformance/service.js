@@ -18,9 +18,9 @@
 
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/conformance-store');
+const { parseTimestamp } = require('../timestamps');
 
 const VALID_ACTOR_PREFIXES = ['agent/', 'agent:', 'human:', 'process:'];
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Story 4.8-amend (2026-08-19): structural HARD errors block ingestion (a concept
 // carrying one is rejected at ingest — never chunked). The rest are advisory
@@ -29,8 +29,13 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // integrity violations, not style nits.
 const HARD_ERROR_CODES = new Set(['MISSING_TYPE', 'BAD_ACTOR_PREFIX']);
 
+// The user-facing advice tail shared by every *_NO_OFFSET warning (one
+// wording, two call sites).
+const NO_OFFSET_ADVICE =
+  'is a date-time without an offset — invalid per OKF v0.3 §5 (it is treated as never fresh); add Z or ±hh:mm';
+
 function createConformanceService(deps) {
-  const { store, conceptMeta, statusValues, utcToday, recordOp, withSpan, logger } = deps;
+  const { store, conceptMeta, statusValues, utcToday, utcNow, recordOp, withSpan, logger } = deps;
   assertPort(store, 'conformance-store', PORT_MEMBERS);
 
   function validateConcept(parsed) {
@@ -78,13 +83,58 @@ function createConformanceService(deps) {
       });
     }
 
-    // V3: UNPARSEABLE_STALE_AFTER (warning)
-    if (p.stale_after !== undefined && !DATE_RE.test(String(p.stale_after))) {
-      push(
-        'UNPARSEABLE_STALE_AFTER',
-        `stale_after "${p.stale_after}" is not a valid YYYY-MM-DD date`,
-        'frontmatter.stale_after'
-      );
+    // V3 (ADR okf-046 W2.3, #3276): timestamp shape warnings — the ONE
+    // parseTimestamp contract (SPEC v0.3 §5). A date-time WITHOUT an offset
+    // is the invalid form (never fresh downstream) → *_NO_OFFSET warnings;
+    // a STRING that parses to nothing warns UNPARSEABLE_*. stale_after and
+    // the at-fields DELIBERATELY diverge on the edge cases — keep both
+    // policies visible here: stale_after preserves its HISTORICAL reach
+    // (non-string epoch numbers and '' warn UNPARSEABLE_STALE_AFTER — the
+    // old always-stringify check warned on them); the at-fields stay
+    // SILENT on both (legacy tolerance — generated/verified were never
+    // validated before v0.3, so warning now would flood existing venues).
+    // Either way the value is never fresh downstream.
+    if (p.stale_after !== undefined && p.stale_after !== null) {
+      const sp = parseTimestamp(p.stale_after);
+      if (!sp.ok) {
+        if (sp.reason === 'no-offset') {
+          push(
+            'STALE_AFTER_NO_OFFSET',
+            `stale_after "${p.stale_after}" ${NO_OFFSET_ADVICE}`,
+            'frontmatter.stale_after'
+          );
+        } else {
+          push(
+            'UNPARSEABLE_STALE_AFTER',
+            `stale_after "${p.stale_after}" is not a valid YYYY-MM-DD date or offset-qualified date-time`,
+            'frontmatter.stale_after'
+          );
+        }
+      }
+    }
+    const checkAt = (at, codeNoOffset, codeUnparseable, fieldPath) => {
+      if (at === undefined || at === null || at === '') return;
+      if (typeof at !== 'string') return; // legacy non-string values: silent, never fresh downstream
+      const ap = parseTimestamp(at);
+      if (ap.ok) return;
+      if (ap.reason === 'no-offset') {
+        push(codeNoOffset, `${fieldPath.replace('frontmatter.', '')} "${at}" ${NO_OFFSET_ADVICE}`, fieldPath);
+      } else {
+        push(
+          codeUnparseable,
+          `${fieldPath.replace('frontmatter.', '')} "${at}" is not a parseable OKF timestamp`,
+          fieldPath
+        );
+      }
+    };
+    if (p.generated && p.generated.at !== undefined) {
+      checkAt(p.generated.at, 'GENERATED_AT_NO_OFFSET', 'UNPARSEABLE_GENERATED_AT', 'frontmatter.generated.at');
+    }
+    if (Array.isArray(p.verified)) {
+      p.verified.forEach((v, i) => {
+        if (v && v.at !== undefined)
+          checkAt(v.at, 'VERIFIED_AT_NO_OFFSET', 'UNPARSEABLE_VERIFIED_AT', `frontmatter.verified[${i}].at`);
+      });
     }
 
     // V4: SOURCE_MISSING_RESOURCE (warning)
@@ -125,6 +175,7 @@ function createConformanceService(deps) {
       span.setAttribute('okf.repo_id', repo_id);
       span.setAttribute('okf.operation', 'metrics');
       const today = utcToday();
+      const now = utcNow(); // ms — the instant twin of today (W2.3: instant compare for date-time stale_after)
       // #1647 ride-along: the FILTER d.repo_id read below is index-served on
       // large repos (the W9 lazy index, reused; cached per process, non-fatal).
       // Without it this endpoint measured 0.43-4.3 s on Bali (1112 concepts).
@@ -155,7 +206,7 @@ function createConformanceService(deps) {
       // list, then computed five aggregates over it: ~380 ms on Bali; the
       // same lesson getDebtByRepos below applies first-class). Same field
       // names, same discriminators — the shape is the contract.
-      const result = await store.repoMetrics(repo_id, today);
+      const result = await store.repoMetrics(repo_id, today, now);
       const metrics = (result && result[0]) || {
         concept_count: 0,
         conformance_issue_count: 0,
@@ -174,10 +225,11 @@ function createConformanceService(deps) {
       span.setAttribute('okf.operation', 'debt-aggregation');
       span.setAttribute('okf.repo_count', repoIds.length);
       const today = utcToday();
+      const now = utcNow(); // the instant twin (W2.3)
       // Index health first — same lazy ensure the tree/metrics reads use;
       // non-fatal by design (the scan still serves without the index).
       await conceptMeta().ensureTreeIndex(null, 'okf_concepts_meta', ['repo_id']);
-      const rows = await store.debtByRepos(repoIds, today);
+      const rows = await store.debtByRepos(repoIds, today, now);
       recordOp('debt', 'success');
       logger.info('Conformance debt aggregated', { repos: rows.length });
       return rows || [];

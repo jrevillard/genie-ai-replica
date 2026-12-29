@@ -1183,8 +1183,10 @@ services:
       # model is DISCOVERED on the judge base (the !631 policy); the pin
       # applies only when the judge base IS the deployment endpoint (#1181).
       - RAGAS_JUDGE_MODEL=${RAGAS_JUDGE_MODEL:-}
-      # The ROUTE GATE knobs — the SAME values the retriever reads
-      # (genie-ai-overlay/retriever/config.py). The Testing Lab replays the
+      # The ROUTE GATE knobs — the SAME values every consuming lane reads
+      # (the production authority is okf-server's route-knobs.js; the
+      # retriever that once mirrored it retired with the legacy family,
+      # #3143). The Testing Lab replays the
       # production routing gate locally, so it must be scored under the
       # thresholds the deployment is ACTUALLY running. Without these lines
       # the Lab scored under the code defaults while the retriever used the

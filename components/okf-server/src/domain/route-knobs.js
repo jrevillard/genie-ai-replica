@@ -8,7 +8,6 @@
 //   - services/head-test-service.js (ROUTE_* constants)
 //   - services/head-suite-service.js (the GATE_* aliases — a second copy of
 //     three of them)
-//   - genie-ai-overlay/retriever/config.py (the PRODUCTION authority)
 //
 // A retune plus a single-service restart therefore left the Lab and
 // production on different thresholds — both green, neither honest — and the
@@ -19,10 +18,12 @@
 // next run without a restart, and the resolved values are what the run
 // record carries.
 //
-// THE PYTHON SIDE IS THE AUTHORITY. The defaults below mirror
-// genie-ai-overlay/retriever/config.py:171-223 exactly; the parity is
-// enforced by the config-validator suite (tests/config-validator), which
-// fails loud when the two drift apart. Change one, change both.
+// THIS FILE IS THE AUTHORITY (since #3143: the Python side it used to
+// mirror — genie-ai-overlay/retriever/config.py — retired with the
+// legacy-query family). The defaults below are the production routing
+// gate's; their delivery to every consuming lane is enforced by the
+// config-validator suite (tests/config-validator), which fails loud when
+// a lane drifts from them.
 //
 // EVERY route knob the retriever defines is modelled here, not only the
 // numeric thresholds: ROUTE_ENABLED, ROUTE_HEADS_SUPERSEDE and

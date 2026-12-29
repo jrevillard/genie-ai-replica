@@ -1317,10 +1317,10 @@ gemnasium-python-dependency_scanning:
 # installing) — available from GitLab 18.5, enabled by default in 18.10,
 # GA in 19.0; this instance runs 18.2.8-ee. Track the migration in #2244.
 #
-# Same advisory posture as the template jobs: the reports are advisory
-# inputs to the licence rule (fallback_behavior: fail: open), so a job
-# failing to parse a lock degrades coverage — it does not fail the
-# pipeline.
+# NOT the template jobs' advisory posture: the per-lock jobs are BLOCKING
+# (allow_failure: false below) — a lock the analyzer cannot parse fails the
+# pipeline instead of silently degrading coverage. The licence rule still
+# reads the reports as inputs (fallback_behavior: fail: open).
 # One hidden base carries the shared shape (same idiom as
 # .verify-overlay-lock-base); each real job is name + lock path only.
 # PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
@@ -1342,7 +1342,7 @@ gemnasium-python-dependency_scanning:
 #
 # THE FILENAME IS ALSO THE FINDING'S IDENTITY. GitLab keys a
 # dependency-scanning record by (location file, package, version,
-# advisory) -- the census itself shows it: 40 advisories were reported at
+# advisory) -- the census itself shows it: 20 advisories were reported at
 # MORE THAN ONE path (the same orjson advisory exists as four records, one
 # per lock). A scan of a COPY therefore mints a NEW record for every
 # advisory the copy carries, and the verdict the wave attached to the
@@ -1409,6 +1409,21 @@ gemnasium-python-dependency_scanning:
     - |
       if [ ! -f gl-dependency-scanning-report.json ]; then
         echo "ERROR the analyzer produced no dependency-scanning report - this job measured nothing"
+        exit 1
+      fi
+      # The report must name the lock THIS job scanned. A report that
+      # carries findings but none at this job's path means the analyzer
+      # resolved its FILENAME to another lock (the first-match rule the
+      # comment above documents) -- "a report exists" alone would pass
+      # that wrong-lock scan green, and its findings would mint at a path
+      # no manifest verdict covers. A report with no findings at all (a
+      # fully clean lock) passes: it names no location, and clean is
+      # success.
+      SCANNED="$GEMNASIUM_LOCK_FILE"
+      [ "$GEMNASIUM_LOCK_FILE" != "$PIP_REQUIREMENTS_FILE" ] && SCANNED="$PIP_REQUIREMENTS_FILE"
+      if grep -q '"identifiers"' gl-dependency-scanning-report.json \
+         && ! grep -qF "$GEMNASIUM_LOCK_DIR/$SCANNED" gl-dependency-scanning-report.json; then
+        echo "ERROR the report carries findings but none at $GEMNASIUM_LOCK_DIR/$SCANNED - this job measured the wrong lock"
         exit 1
       fi
   after_script:

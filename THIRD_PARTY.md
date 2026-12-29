@@ -1065,8 +1065,9 @@ supply-chain gap in
 **Repository:** https://github.com/bluesmoon/node-geoip
 **License:** Apache 2.0
 **License URL:** https://github.com/bluesmoon/node-geoip/blob/master/LICENSE
-(the package ships the software licence plus the GeoLite data licence; see
-the package's own LICENSE file)
+(the package ships two licences — the software under Apache 2.0 and the
+bundled GeoLite2 data under CC BY-SA 4.0, share-alike; see the package's
+own LICENSE file)
 
 **Usage:** IP address geolocation lookup.
 
@@ -1521,7 +1522,7 @@ the package's own LICENSE file)
 
 ### Permissive Licenses (Most Business-Friendly)
 - **MIT License**: Vue.js, Express, Axios, Socket.io, most Node.js libraries, Flutter, Dart; the BAAI bge models (bge-large-en-v1.5, bge-reranker-v2-m3)
-- **Apache 2.0**: OPEA, vLLM, ArangoDB 3.12.x, VictoriaMetrics, OTel Collector, Kong, Hugging Face libraries, Keycloak, Nginx, Kubernetes, ECharts, geoip-lite; IBM Granite (granite-4.1-8b)
+- **Apache 2.0**: OPEA, vLLM, ArangoDB 3.12.x, VictoriaMetrics, OTel Collector, Kong, Hugging Face libraries, Keycloak, Nginx, Kubernetes, ECharts, geoip-lite (the software; the bundled GeoLite2 data carries CC BY-SA 4.0 — share-alike); IBM Granite (granite-4.1-8b)
 - **BSD 2-Clause/3-Clause**: Redis 7.2 (pinned), PostgreSQL, NGINX, ioredis, pypdf, Markdown (Python-Markdown), Flutter/Dart packages
 - **ISC License**: D3.js
 

@@ -32,6 +32,7 @@ import asyncio
 from pathlib import Path
 
 import _harness
+import pytest
 
 SAMPLE_DOC = """# Tomato Blight
 
@@ -123,4 +124,51 @@ def test_ingest_chunk_shape_stable(comps, tmp_path, monkeypatch):
     second = _load_and_chunk(dataprep, doc_path)
     assert [c.strip() for c in first] == [c.strip() for c in second], (
         "chunker not deterministic — docling version/chunking changed behavior"
+    )
+
+
+def test_html_selector_stack_extracts_text():
+    """The bs4 + soupsieve pairing the locks pin must parse and select.
+
+    The slim dataprep lock pins ``soupsieve 4.1.6`` (the CVE fix for the
+    CSS_ESCAPES ReDoS, the uncontrolled recursion in the CSS parser and the
+    polynomial descendant combinator). ``beautifulsoup4 4.15.0`` declares
+    only ``soupsieve>=1.6.1``, so without the pin the resolver would accept
+    a vulnerable 2.x/3.x — and a soupsieve major that breaks bs4's selector
+    API would NOT raise: unstructured's HTML partitioner SWALLOWS the parse
+    error, so the document would be ingested with no text at all instead of
+    failing loudly.
+
+    It runs in BOTH dataprep contract lanes (the fat image carries the older
+    pair, the slim image the CVE-fixed one) — the point is the PAIRING, not
+    the version. The VERSION is guarded elsewhere: the lock itself (reviewed
+    with its `.in`), the lock-verification job (the committed lock must be in
+    sync with the `.in`), and the census (a dropped pin re-opens the advisory
+    in the next scan). This test guards what those three cannot see: that the
+    two libraries still select and extract together.
+    """
+    # NOT importorskip: a skip here would green the lane over the very
+    # condition the guard exists for (a lock that lost the pairing). The
+    # two contract lanes that run this test are the dataprep images, and
+    # both carry bs4 + soupsieve (the fat image the 2.9.2 pair, the slim
+    # the 4.1.6 one).
+    try:
+        import bs4
+        import soupsieve
+    except ImportError as exc:  # pragma: no cover - the guard's own branch
+        pytest.fail(
+            f"the dataprep lock must carry bs4 and soupsieve ({exc}) -- "
+            "the slim lock pins soupsieve 4.1.6 and the fat one 2.9.2"
+        )
+
+    html = "<html><body><div class='wrap'><p>Hello <b>world</b></p></div></body></html>"
+    soup = bs4.BeautifulSoup(html, "html.parser")
+
+    selected = soup.select("div.wrap p")
+    assert selected, f"no match from the bs4/soupsieve stack (bs4 {bs4.__version__}, soupsieve {soupsieve.__version__})"
+    assert "Hello" in selected[0].get_text()
+
+    text = soup.get_text(strip=True)
+    assert "Hello" in text and "world" in text, (
+        "the extracted text lost the document content — the HTML partitioner would ingest an empty document"
     )

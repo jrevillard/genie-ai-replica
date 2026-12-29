@@ -18,14 +18,16 @@ jest.mock('https', () => ({
   Agent: jest.fn().mockReturnValue({})
 }));
 
-jest.mock('fs', () => ({
-  createWriteStream: jest.fn(() => ({
-    on: jest.fn((event, cb) => {
-      if (event === 'finish') setTimeout(cb, 0);
-    }),
-    pipe: jest.fn()
-  }))
-}));
+jest.mock('fs', () =>
+  require('../../helpers/fsMock')({
+    createWriteStream: jest.fn(() => ({
+      on: jest.fn((event, cb) => {
+        if (event === 'finish') setTimeout(cb, 0);
+      }),
+      pipe: jest.fn()
+    }))
+  })
+);
 
 jest.mock(
   '../../../../shared-lib',

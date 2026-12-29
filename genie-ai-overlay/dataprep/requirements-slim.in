@@ -20,10 +20,12 @@
 # POLICY — slim vs fat versions: every version below tracks the version the
 # FAT lock pins, except the CVE pins named in their own comments below
 # (Pillow, unstructured — #3154, deliberately above the fat lock because the
-# fat lock has no requirements.in and cannot follow), the otel
+# fat lock has no requirements.in and cannot follow; aiohttp, cairosvg,
+# langchain, pypdf, soupsieve — #3166, the same rule), the otel
 # instrumentation tier near the bottom (its own block explains the
-# wrapt-driven move to 1.41.0/0.62b0), and the `lxml<6` cap (resolved
-# 5.4.0 = the fat lock's pin today; its own comment carries the rationale).
+# wrapt-driven move to 1.41.0/0.62b0 and the CVE-driven move to
+# 1.45.2/0.66b2). The `lxml` floor below is NOT one of those deviations:
+# it tracks the fat lock's own pin, which #3171 lifted to 6.x as well.
 # The TRANSITIVE dependencies still float, and are hash-pinned in the
 # compiled lock.
 #
@@ -49,7 +51,10 @@
 # Regenerate with `make lock-dataprep-slim` (repository root) — the
 # canonical recipe, verified byte-identical to the committed lock on
 # 2026-12-23 (#3154; uv's recorded header omits the pip-compat index
-# aliases, so make's output matches this committed file exactly). This
+# aliases, so make's output matches this committed file exactly). The
+# recipe resolves against Python 3.11.5, not 3.11: the soupsieve CVE pin
+# below needs >= 3.11.5 (the runtime image is python:3.11-slim, i.e. the
+# current 3.11.x, so the floor is honest). This
 # lock carries NO torch, so the PyTorch CPU index
 # contributes no package today; the recipe keeps it (CPU index FIRST +
 # `unsafe-best-match`, inherited from the era when this lock pinned
@@ -69,9 +74,15 @@
 # langchain family and lxml stay 0.3.x / 5.4.0 until #3155 regenerates it.
 
 aiofiles==25.1.0
-aiohttp==3.14.3
+# aiohttp: CVE pin above the fat lock (see the POLICY note above; #3166).
+# 3.14.3 carried 17 HIGH advisories (the client parser's request replay,
+# the websocket size limits, the multipart file-descriptor exhaustion);
+# 3.14.4 closed them and 3.14.5 is the current release of the line.
+aiohttp==3.14.5
 beautifulsoup4==4.15.0
-cairosvg==2.9.0
+# cairosvg: CVE pin above the fat lock (see the POLICY note above; #3166).
+# 2.9.0 carried the two cairocffi/cffi parsing advisories; 2.9.1 closes them.
+cairosvg==2.9.1
 docarray==0.41.0
 docx2txt==0.9
 # fastapi: CVE pin above the old line (#3169). 0.168.4 requires
@@ -133,12 +144,15 @@ openai==2.26.0
 # package that used to bring opencv-python (unstructured-inference) is gone
 # from this lock. opencv-python itself needs no torch.
 opencv-python==4.11.0.86
-# The otel trio moved 1.41.0 -> 1.44.0 in the W-A222 migration: fastapi
-# 0.168.4 (#3169) requires opentelemetry-api >= 1.44.0, and the tier is
-# version-locked as one unit (see the instrumentation block below).
-opentelemetry-api==1.44.0
-opentelemetry-exporter-otlp==1.44.0
-opentelemetry-sdk==1.44.0
+# The otel trio is version-locked as one unit (see the instrumentation
+# block below). The W-A222 migration moved it 1.41.0 -> 1.44.0 (fastapi
+# 0.168.4, #3169, requires opentelemetry-api >= 1.44.0); this wave's CVE
+# pin takes it further to 1.45.2 (0.66b2 is the instrumentation release
+# whose semantic-conventions pins that exact api), which satisfies the
+# fastapi floor as well.
+opentelemetry-api==1.45.2
+opentelemetry-exporter-otlp==1.45.2
+opentelemetry-sdk==1.45.2
 pandas==2.3.3
 # Pillow: CVE pin above the fat lock (see the POLICY note above; #3154).
 # 13.0.0 fixes five advisories (CVE-2026-112902, CVE-2026-128067,
@@ -151,8 +165,13 @@ Pillow==13.0.0
 # (Instrumentator().instrument(app).expose(app)).
 prometheus-fastapi-instrumentator==8.0.0
 # pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
-# directly (PyMuPDF/AGPL removed). Same version the fat lock pins.
-pypdf==6.15.0
+# directly (PyMuPDF/AGPL removed). CVE pin above the fat lock (see the
+# POLICY note above; #3166): 6.15.0 carried 30 parsing advisories (the
+# malformed-xref infinite loops, the page-tree / font / ToUnicode memory
+# blow-ups — a crafted PDF reaches them through the ingestion path);
+# 6.21.4 closes every one of them except GHSA-vxwm-8m4v-3m2w (crafted
+# CMap entries), which is only closed on the 7.x line.
+pypdf==6.21.4
 python-arango==8.3.3
 python-docx==1.2.0
 python-multipart==0.0.32
@@ -192,6 +211,13 @@ pyyaml==6.0.3
 rank-bm25==0.2.2
 requests==2.34.2
 shortuuid==1.0.13
+# soupsieve: CVE pin above the fat lock (see the POLICY note above; #3166).
+# It rides beautifulsoup4 (whose own requirement is only ">1.2") and
+# 2.10 carried three selector-parsing advisories (the CSS_ESCAPES ReDoS,
+# the uncontrolled recursion, the polynomial descendant combinator).
+# 4.1.6 closes all three and is API-compatible with the bs4 4.15.0 pin
+# above (verified: select() and get_text() on the same tree).
+soupsieve==4.1.6
 transformers==4.57.6
 uvicorn==0.52.1
 
@@ -216,13 +242,19 @@ uvicorn==0.52.1
 # tier is version-locked on BOTH axes — semantic-conventions pins
 # opentelemetry-api EXACTLY and each instrumentation
 # pins its semantic-conventions exactly — so the api/sdk/exporter trio and
-# the instrumentation floor move as one unit. The trio then moved
-# 1.41.0/0.62b0 → 1.44.0/0.65b0 in the W-A222 migration: fastapi 0.168.4
-# (#3169) requires opentelemetry-api >= 1.44.0, and 0.65b0 is the
-# instrumentation release whose semantic-conventions pins that exact api
-# (0.65b0 → ==1.44.0) — the exact trio pin makes the resolver converge
-# there.
-opentelemetry-instrumentation-fastapi>=0.65b0
-opentelemetry-instrumentation-aiohttp-client>=0.65b0
-opentelemetry-instrumentation-requests>=0.65b0
-opentelemetry-exporter-otlp-proto-http==1.44.0
+# the instrumentation floor move as one unit; a float below 0.62b0 would
+# pull wrapt<2 and break against unstructured again.
+#
+# The tier then moved 1.41.0/0.62b0 -> 1.45.2/0.66b2 (#3166): opentelemetry-api
+# 1.41.0 carried the quadratic-time traceparent parsing advisory
+# (GHSA-mf5v-w3w3-f6cg) and the unbounded tracestate parsing advisory
+# (GHSA-xcq7-p3pf-p88h) - both on the W3C propagation headers every
+# instrumented service parses on the request path. 0.66b2 is the
+# instrumentation floor whose semantic-conventions pins api==1.45.2, and it
+# keeps the wrapt>=2.1.1 satisfiability unstructured needs (its own pin
+# wrapt<3.0.0,>=1.0.0). The floor also satisfies the fastapi 0.168.4
+# requirement (>= 1.44.0) the W-A222 migration brought in.
+opentelemetry-instrumentation-fastapi>=0.66b2
+opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-requests>=0.66b2
+opentelemetry-exporter-otlp-proto-http==1.45.2

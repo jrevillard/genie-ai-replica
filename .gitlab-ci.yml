@@ -1317,28 +1317,142 @@ gemnasium-python-dependency_scanning:
 # installing) — available from GitLab 18.5, enabled by default in 18.10,
 # GA in 19.0; this instance runs 18.2.8-ee. Track the migration in #2244.
 #
-# Same advisory posture as the template jobs: the reports are advisory
-# inputs to the licence rule (fallback_behavior: fail: open), so a job
-# failing to parse a lock degrades coverage — it does not fail the
-# pipeline.
+# NOT the template jobs' advisory posture: the per-lock jobs are BLOCKING
+# (allow_failure: false below) — a lock the analyzer cannot parse fails the
+# pipeline instead of silently degrading coverage. The licence rule still
+# reads the reports as inputs (fallback_behavior: fail: open).
 # One hidden base carries the shared shape (same idiom as
 # .verify-overlay-lock-base); each real job is name + lock path only.
+# PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
+# "PIP_REQUIREMENTS_FILE should not have a directory component. Only the
+# filename is considered." and then resolves that filename against the
+# project tree, taking the FIRST match. With three locks named
+# requirements-slim.txt, that match was always the dataprep's -- so the
+# retriever and reranker locks were NEVER scanned (verified in the job
+# traces of pipeline 3240941095: all three jobs reported "Detected
+# supported dependency files in 'genie-ai-overlay/dataprep'", and the
+# census holds 173 dependency entities on the dataprep lock and 0 on the
+# other two).
+#
+# The working directory does NOT steer it: running the analyzer from the
+# lock's own directory changed nothing (measured in the trace of pipeline
+# 3245240196 -- the analyzer still reported 'genie-ai-overlay/dataprep'):
+# it resolves the paths against the repository root. The only thing it
+# honours is the FILENAME.
+#
+# THE FILENAME IS ALSO THE FINDING'S IDENTITY. GitLab keys a
+# dependency-scanning record by (location file, package, version,
+# advisory) -- the census itself shows it: 20 advisories were reported at
+# MORE THAN ONE path (the same orjson advisory exists as four records, one
+# per lock). A scan of a COPY therefore mints a NEW record for every
+# advisory the copy carries, and the verdict the wave attached to the
+# original path does not carry over: the dashboard refills with exactly
+# the findings the wave closed.
+#
+# So the dataprep job scans its lock IN PLACE (requirements-slim.txt --
+# the path the 2026-12-24 census recorded: 173 of the census's 1187
+# entities sit on it, 158 resolved and 15 dismissed, and 52 of this
+# branch's own 86 version moves are on it). The two locks the census
+# never measured have no verdict to lose, so each copies its own lock to a
+# name unique in the TREE (the filename is what the analyzer resolves --
+# one name for all three jobs would resolve to the same file for all
+# three) and is reported at that copy's path. #3247 tracks the clean
+# version: per-service lock filenames in-tree, so every lock is reported
+# at its real path and the analyzer's first-match resolution disappears.
 .gemnasium-per-lock-base:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+  # The template's analyzer jobs are advisory (allow_failure: true), so a
+  # guard in them cannot gate anything: the job would go red behind a green
+  # pipeline. The repo's own scans that must block promotion say so
+  # explicitly (container_scanning, .scan_template's users) - this base is
+  # one of them: a lock that measures nothing must not pass unnoticed.
+  allow_failure: false
+  # NO default for either variable on purpose: an unset variable makes the
+  # before_script's guard fail LOUDLY. A default (the dataprep's path) made
+  # a future child that forgets the variable silently re-scan the dataprep
+  # lock -- the exact silent-wrong-scan this base exists to repair.
+  before_script:
+    - ': "${GEMNASIUM_LOCK_DIR:?GEMNASIUM_LOCK_DIR must be set by each job}"'
+    - ': "${GEMNASIUM_LOCK_FILE:?GEMNASIUM_LOCK_FILE must be set by each job}"'
+    - ': "${PIP_REQUIREMENTS_FILE:?PIP_REQUIREMENTS_FILE must be set by each job}"'
+    # The scan copy is made HERE, before the analyzer runs: the analyzer
+    # resolves PIP_REQUIREMENTS_FILE against the project tree, so the file
+    # has to exist by then. It is made in the base and not per job because a
+    # job-level before_script REPLACES the base's (GitLab merges the hash,
+    # not the arrays), and a copy in the job would drop the guards above.
+    # The copy is skipped when the job scans its lock in place.
+    - |
+      if [ "$GEMNASIUM_LOCK_FILE" != "$PIP_REQUIREMENTS_FILE" ]; then
+        cp "$GEMNASIUM_LOCK_DIR/$GEMNASIUM_LOCK_FILE" "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"
+      fi
+  # The template's own scan, spelled out so the guard can run in the SAME
+  # phase. The template's script is exactly `/analyzer run` on this instance
+  # (18.2.8-ee; the GA migration is tracked in #2244 -- re-check this line
+  # when the instance moves, and the guard below reports the drift loudly: a
+  # scanner that ran differently writes no report).
+  #
+  # The guard lives in the script phase on purpose: an after_script cannot
+  # change a job's exit code, so a missing report there would leave the job
+  # green over zero coverage -- the exact failure this base exists to
+  # repair (the retriever and reranker locks were unmeasured for weeks and
+  # nobody noticed). The repo's shell gate forbids YAML tags in script
+  # items, so !reference (GitLab's way to inherit a script) is not an
+  # option here.
+  #
+  # The analyzer writes the report to its target directory, which the
+  # template points at the project root (upstream: the report goes to the
+  # root of the target directory, and the template expects it ONLY there).
+  script:
+    - /analyzer run
+    - |
+      if [ ! -f gl-dependency-scanning-report.json ]; then
+        echo "ERROR the analyzer produced no dependency-scanning report - this job measured nothing"
+        exit 1
+      fi
+      # The report must name the lock THIS job scanned. A report that
+      # carries findings but none at this job's path means the analyzer
+      # resolved its FILENAME to another lock (the first-match rule the
+      # comment above documents) -- "a report exists" alone would pass
+      # that wrong-lock scan green, and its findings would mint at a path
+      # no manifest verdict covers. A report with no findings at all (a
+      # fully clean lock) passes: it names no location, and clean is
+      # success.
+      SCANNED="$GEMNASIUM_LOCK_FILE"
+      [ "$GEMNASIUM_LOCK_FILE" != "$PIP_REQUIREMENTS_FILE" ] && SCANNED="$PIP_REQUIREMENTS_FILE"
+      if grep -q '"identifiers"' gl-dependency-scanning-report.json \
+         && ! grep -qF "$GEMNASIUM_LOCK_DIR/$SCANNED" gl-dependency-scanning-report.json; then
+        echo "ERROR the report carries findings but none at $GEMNASIUM_LOCK_DIR/$SCANNED - this job measured the wrong lock"
+        exit 1
+      fi
+  after_script:
+    # A scan copy is not an artifact: drop it before the upload.
+    - rm -f "$GEMNASIUM_LOCK_DIR"/requirements-slim-scan-*.txt
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-slim.txt"
+    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/dataprep"
+    GEMNASIUM_LOCK_FILE: "requirements-slim.txt"
+    # Scanned IN PLACE: the census's records for this lock are keyed to
+    # this path, and a copy would mint a new record per advisory (GitLab
+    # keys a dependency-scanning record by file, package, version and
+    # advisory). The analyzer resolves the FILENAME to the first match in
+    # the tree -- the dataprep's directory sorts first, and every trace
+    # confirms it.
+    PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
 gemnasium-python-retriever-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-slim.txt"
+    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/retriever"
+    GEMNASIUM_LOCK_FILE: "requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim-scan-retriever.txt"
 gemnasium-python-reranker-slim:
   extends: .gemnasium-per-lock-base
   variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-slim.txt"
+    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/reranker"
+    GEMNASIUM_LOCK_FILE: "requirements-slim.txt"
+    PIP_REQUIREMENTS_FILE: "requirements-slim-scan-reranker.txt"
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
@@ -2128,7 +2242,10 @@ contract:dataprep-arango-slim:
     # the fat image's contract lane runs them. What runs here is everything
     # else the dataprep's runtime chain is made of: the HTTP budgets, the
     # wire latency and the budget table.
-    CONTRACT_TEST_PATTERN: "test_contract_http_budget.py test_contract_nfrp_budgets.py::test_wire_latency_within_budget test_contract_nfrp_budgets.py::test_budget_table_present"
+    # The bs4 + soupsieve pairing test rides here: the slim image is the one
+    # that installs the CVE-fixed soupsieve, and the fat lane's image carries
+    # the older pair (the ingest smoke itself cannot run here -- no docling).
+    CONTRACT_TEST_PATTERN: "test_contract_http_budget.py test_contract_nfrp_budgets.py::test_wire_latency_within_budget test_contract_nfrp_budgets.py::test_budget_table_present test_contract_ingest.py::test_html_selector_stack_extracts_text"
     # The dataprep module builds its local docling converter only when
     # DOCLING_ENDPOINT is empty — and the slim image has no docling to build
     # it with, so the container needs the variable set (it is never dialled

@@ -235,3 +235,42 @@ describe('the version-manifest link wiring (the shim → version-service)', () =
     );
   });
 });
+
+describe('W5.1 okf_version stamp on the exported index (SPEC §8.1, ADR okf-046 D3, #3288)', () => {
+  const unzipIndex = (buffer) => new AdmZip(buffer).readAsText('index.md');
+
+  test('an index lacking okf_version gets it stamped from the repo declaration', async () => {
+    programMeta([
+      { concept_id: 'zeta', title: 'T', frontmatter: { type: 'index', title: 'T' }, body: '# zeta', is_index: true }
+    ]);
+    const { buffer } = await bundleExportService.buildBundleZip(REPO, { okf_version: '0.3' });
+    const index = unzipIndex(buffer);
+    expect(index).toContain("okf_version: '0.3'"); // js-yaml's single-quote rendering of the string
+    expect(index).toContain('# zeta');
+  });
+
+  test('an AUTHORIAL okf_version survives verbatim — the stamp never overwrites (§8.1 MUST)', async () => {
+    programMeta([
+      {
+        concept_id: 'zeta',
+        title: 'T',
+        frontmatter: { type: 'index', title: 'T', okf_version: '0.2', license: 'CC-BY-4.0' },
+        body: '# zeta',
+        is_index: true
+      }
+    ]);
+    const { buffer } = await bundleExportService.buildBundleZip(REPO, { okf_version: '0.3' });
+    const index = unzipIndex(buffer);
+    expect(index).toContain("okf_version: '0.2'");
+    expect(index).not.toContain("'0.3'");
+    expect(index).toContain('CC-BY-4.0'); // authorial keys preserved
+  });
+
+  test('no declaration in opts → frontmatter byte-identical (no stamp added)', async () => {
+    programMeta([
+      { concept_id: 'zeta', title: 'T', frontmatter: { type: 'index', title: 'T' }, body: '# zeta', is_index: true }
+    ]);
+    const { buffer } = await bundleExportService.buildBundleZip(REPO);
+    expect(unzipIndex(buffer)).not.toContain('okf_version');
+  });
+});

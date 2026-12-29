@@ -223,7 +223,11 @@ function createRepositoryService(deps) {
           domain: input.domain,
           source: input.source || null,
           graph_name,
-          okf_version: opts.okf_version || '0.2', // Story 4.8: the clone inherits the source's okf_version (additive; default '0.2')
+          // D3 (okf-046): NEW repos are born v0.3; EXISTING registry docs keep
+          // their stored value (the clone's fallback below stays '0.2' for the
+          // legacy docs that predate the field). A bundle that declares its own
+          // okf_version re-declares at ingest (ingestBundleMetadata).
+          okf_version: opts.okf_version || '0.3',
           lifecycle_state: opts.lifecycle_state || INITIAL_STATE, // Story 4.8: the clone enters 'draft' (additive; default = register)
           version: null,
           curator: actor ? { sub: actor.sub || null, name: actor.name || null } : null,
@@ -501,6 +505,60 @@ function createRepositoryService(deps) {
           repo.document_references = [];
         }
         return repo;
+      });
+    },
+
+    // W5.1 (SPEC §8.1, ADR okf-046 D3, #3288): the bundle-root index.md's
+    // frontmatter lands on the registry doc. Authorial title/description/
+    // license are stored VERBATIM in the additive `bundle_metadata` map — a
+    // later import MERGES (absent keys never clobber; a present key overwrites
+    // with the newer authorial value; "a producer that regenerates index.md
+    // MUST keep the existing frontmatter"). An authorial `okf_version` string
+    // is DECLARED on the repo doc as-is — never parsed (§12 is best-effort; a
+    // consumer that cannot read the string gates conservatively via
+    // versionAllowsRootRetry). Import-only write path, NOT the editor's
+    // update(): no immutable-field dance, no serving lock (a re-import of a
+    // serving repo carries the same authorial frontmatter it always had, and
+    // §8.1's merge keeps whatever the curator saved verbatim).
+    async ingestBundleMetadata(repo_id, bundleMeta, _actor) {
+      return deps.withSpan('okf.repo.ingestBundleMetadata', async (span) => {
+        span.setAttribute('okf.repo_id', repo_id);
+        const meta = bundleMeta && typeof bundleMeta === 'object' ? bundleMeta : {};
+        const existing = await store.findDoc(repo_id);
+        if (!existing || existing.deleted_at) {
+          recordOp('ingestBundleMetadata', 'not_found');
+          throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
+        }
+        const KEYS = ['okf_version', 'title', 'description', 'license'];
+        const merged = { ...(existing.bundle_metadata || {}) };
+        let touched = false;
+        for (const k of KEYS) {
+          if (Object.prototype.hasOwnProperty.call(meta, k) && typeof meta[k] === 'string' && meta[k]) {
+            merged[k] = meta[k];
+            touched = true;
+          }
+        }
+        const setFields = {};
+        if (touched) setFields.bundle_metadata = merged;
+        // The DECLARED version: the authorial string wins verbatim over the
+        // registry default (a re-declaration with the same string is a no-op).
+        if (
+          Object.prototype.hasOwnProperty.call(meta, 'okf_version') &&
+          typeof meta.okf_version === 'string' &&
+          meta.okf_version &&
+          meta.okf_version !== existing.okf_version
+        ) {
+          setFields.okf_version = meta.okf_version;
+        }
+        if (!Object.keys(setFields).length) {
+          recordOp('ingestBundleMetadata', 'noop');
+          return toResponse(existing, stripLease);
+        }
+        setFields.updated_at = nowIso();
+        await store.updateFields(repo_id, setFields);
+        recordOp('ingestBundleMetadata', 'success');
+        const doc = await store.findDoc(repo_id);
+        return toResponse(doc, stripLease);
       });
     },
 

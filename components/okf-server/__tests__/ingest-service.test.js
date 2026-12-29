@@ -70,7 +70,8 @@ jest.mock('../services/repository-service', () => ({
     version: 3,
     okf_tag: 'okf:v3',
     lifecycle_state: 'register'
-  }))
+  })),
+  ingestBundleMetadata: jest.fn(async () => ({ ok: true }))
 }));
 jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null)
@@ -99,6 +100,7 @@ const parserService = require('../services/parser-service');
 const conformanceService = require('../services/conformance-service');
 const conceptMeta = require('../services/concept-meta-service');
 const piiService = require('../services/pii-service');
+const repositoryService = require('../services/repository-service');
 const { logger } = require('../shared-lib/logger');
 
 const { authedAxios } = require('../services/service-token');
@@ -1288,5 +1290,183 @@ describe('ingestService curation provenance (D-G #985)', () => {
       'Import 4e pre-read failed (dedup disabled for this concept)',
       expect.objectContaining({ repo_id: REPO })
     );
+  });
+});
+
+describe('W4.1 intake carries the containing directory (ADR okf-046 #3288)', () => {
+  test('a foldered zip entry keeps its §6 dir on the input AND on the persisted parsed doc', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('sub/deep/a.md', Buffer.from('---\ntitle: A\ntype: topic\n---\n\n# A'));
+    zip.addFile('root.md', Buffer.from('---\ntitle: Root\ntype: topic\n---\n\n# Root'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    // two upserts, in zip order: sub/deep/a.md then root.md
+    const dirs = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[1].dir);
+    expect(dirs.slice(-2).sort()).toEqual(['', 'sub/deep']); // the mock accumulates across the file; zip entry order is the central directory's, not add order
+  });
+
+  test('concepts[] input derives dir from the authorial path before the slug flattens it', async () => {
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      { concepts: [{ path: 'tables/customers.md', frontmatter: { title: 'C', type: 'table' }, body: '# C' }] },
+      ACTOR
+    );
+    expect(conceptMeta.upsertConceptMeta.mock.calls.at(-1)[1].dir).toBe('tables');
+  });
+});
+
+describe('W4.1 review round — dir survives every input transformer', () => {
+  test('the document-ceiling split propagates dir into every part', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    const big =
+      '---\ntitle: Big\ntype: topic\n---\n\n' +
+      Array.from({ length: 300 }, (_, i) => '## Section ' + i + '\n\n' + 'x'.repeat(1200)).join('\n\n'); // 360k chars of paragraphed body — past the 250k derived ceiling, splittable
+    zip.addFile('sub/deep/big.md', Buffer.from(big));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    const calls = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[1].dir);
+    const own = calls.filter((d) => d === 'sub/deep');
+    expect(own.length).toBeGreaterThanOrEqual(2); // the split produced parts, all carrying the intake dir
+  });
+});
+
+describe('W5.1 bundle metadata landing (SPEC §8.1, ADR okf-046 D3, #3288)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks(); // my own per-test reset — this describe sits OUTSIDE the file's main block
+    // The file-wide parser mock hardcodes frontmatter; these tests need the
+    // REAL frontmatter lifted from the fixture (the file already imports gray-matter).
+    parserService.parseConcept.mockImplementation(async (markdown, ctx) => {
+      const m = matter(markdown);
+      return {
+        concept_id: ctx.path.replace(/.md$/, ''),
+        repo_id: ctx.repo_id,
+        path: ctx.path,
+        frontmatter: m.data,
+        body: markdown,
+        status: 'stable',
+        sources: [],
+        links: []
+      };
+    });
+  });
+
+  test('a ROOT index.md frontmatter lands on the repo doc via ingestBundleMetadata', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile(
+      'index.md',
+      Buffer.from(
+        '---\nokf_version: "0.3"\ntitle: Acme retail analytics\ndescription: Tables and metrics.\nlicense: CC-BY-4.0\ntype: index\n---\n\n# Acme'
+      )
+    );
+    zip.addFile('a.md', Buffer.from('---\ntitle: A\ntype: topic\n---\n\n# A'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    // VERBATIM frontmatter at the boundary — the §8.1 key picking happens in
+    // the repository service, so the authorial value is never re-spelled here.
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledWith(
+      REPO,
+      {
+        okf_version: '0.3',
+        title: 'Acme retail analytics',
+        description: 'Tables and metrics.',
+        license: 'CC-BY-4.0',
+        type: 'index'
+      },
+      null
+    );
+  });
+
+  test('a SUBFOLDER index.md is a section index, not the bundle root — no landing', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('sub/index.md', Buffer.from('---\nokf_version: "9.9"\ntitle: Section\ntype: index\n---\n\n# Section'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    expect(repositoryService.ingestBundleMetadata).not.toHaveBeenCalled();
+  });
+
+  test('a repositoryService failure stays fail-soft — the import still completes', async () => {
+    repositoryService.ingestBundleMetadata.mockRejectedValueOnce(new Error('store down'));
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('index.md', Buffer.from('---\nokf_version: "0.3"\ntitle: T\ntype: index\n---\n\n# T'));
+    const summary = await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    expect(summary.created).toBe(1);
+  });
+});
+
+describe('W5.1 index frontmatter merge (SPEC §8.1 MUST, #3288)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    parserService.parseConcept.mockImplementation(async (markdown, ctx) => {
+      const m = matter(markdown);
+      return {
+        concept_id: ctx.path.replace(/.md$/, ''),
+        repo_id: ctx.repo_id,
+        path: ctx.path,
+        frontmatter: m.data,
+        body: markdown,
+        status: 'stable',
+        sources: [],
+        links: []
+      };
+    });
+  });
+
+  test('a regenerated ROOT index KEEPS the stored frontmatter (authorial wins; type/sources regenerate)', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (rid, cid) =>
+      cid === 'index'
+        ? {
+            repo_id: rid,
+            concept_id: 'index',
+            frontmatter: {
+              type: 'index',
+              title: 'Curated title',
+              okf_version: '0.2',
+              description: 'Authorial description',
+              license: 'CC-BY-4.0',
+              'x-owner': 'stats-office'
+            },
+            index_status: 'parsed'
+          }
+        : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'index.md',
+            frontmatter: { type: 'index', title: 'Generated title', sources: [{ kind: 'crawl', resource: 'r2' }] },
+            body: '# Generated'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].frontmatter).toEqual({
+      type: 'index', // platform-regenerated
+      title: 'Curated title', // authorial wins verbatim
+      sources: [{ kind: 'crawl', resource: 'r2' }], // THIS run's provenance
+      okf_version: '0.2', // authorial keys survive regeneration
+      description: 'Authorial description',
+      license: 'CC-BY-4.0',
+      'x-owner': 'stats-office' // extension keys survive too
+    });
+  });
+
+  test('a NON-index concept re-import still REPLACES frontmatter (the merge is index-only)', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (rid, cid) =>
+      cid === 'alpha'
+        ? { repo_id: rid, concept_id: 'alpha', frontmatter: { title: 'Old', type: 'topic', okf_version: '0.2' } }
+        : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      { concepts: [{ path: 'alpha.md', frontmatter: { title: 'New', type: 'topic' }, body: '# New' }] },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].frontmatter).toEqual({ title: 'New', type: 'topic' }); // replaced, no ghost keys
   });
 });

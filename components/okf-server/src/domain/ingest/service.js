@@ -18,6 +18,7 @@ const { assertPort } = require('../port-check');
 
 const { PORT_MEMBERS } = require('../../ports/ingest-store');
 const { RESERVED_NON_CONCEPT_BASENAMES } = require('../repository/okf-vocabulary');
+const { dirnamePosix } = require('../repository/path-resolution');
 
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
  * orchestrator is the sole injector (a caller must not re-scope concepts). */
@@ -187,6 +188,11 @@ function createIngestService(deps) {
         inputs.push({
           concept_id: i === 0 ? raw.concept_id : null,
           path: partPath(raw.path, i),
+          // W4.1: the §6 dir is the intake's knowledge — a rebuilt part that
+          // dropped it would persist dir='' for a foldered concept, silently
+          // (the standing property of this field-by-field rebuild: it already
+          // dropped provenance the same way).
+          dir: raw.dir,
           frontmatter: raw.frontmatter,
           body: part
         });
@@ -210,7 +216,17 @@ function createIngestService(deps) {
         const body = c.body || '';
         const name = c.path || fm.title || `concept-${i + 1}`;
         const base = name.includes('.md') ? name.replace(/\.md$/, '') : slugify(name);
-        return { concept_id: null, path: `${uniquifySlug(base, body, seen)}.md`, frontmatter: fm, body };
+        return {
+          concept_id: null,
+          path: `${uniquifySlug(base, body, seen)}.md`,
+          // W4.1: the AUTHORIAL path's containing directory — the flattened
+          // `path` above is presentation, the dir is the §6 anchor. Derived
+          // from c.path ONLY: a title fallback is a display string, and a
+          // '/' in a title would mint a wrong directory.
+          dir: c.path ? dirnamePosix(c.path) : '',
+          frontmatter: fm,
+          body
+        };
       });
     }
     return null; // file_ids/discover handled by the caller (async fetch)
@@ -320,6 +336,9 @@ function createIngestService(deps) {
       inputs.push({
         concept_id: null,
         path: `${uniquifySlug(base, text, seen)}.md`,
+        // W4.1: the zip's internal folder is the containing directory (§6 rule
+        // 3) — carried even though the path flattens to the basename.
+        dir: dirnamePosix(e.entryName),
         frontmatter: {},
         body: text,
         // PROVENANCE (OKF standard — David's completeness review, 2026-09-08):
@@ -416,6 +435,10 @@ function createIngestService(deps) {
       }
     }
 
+    // W4.1: the intake's containing directory rides the parsed doc so 4b
+    // persists it first-class (the parser never sees the raw entry name).
+    if (typeof raw.dir === 'string') parsed.dir = raw.dir;
+
     // TYPE INFERENCE (David's categorization spec, 2026-09-05): classify when
     // a strategy was requested — unknown/absent resolves to heuristics (the
     // coordinator contract: one clean word, coerced, never a 400). An EXPLICIT
@@ -470,6 +493,31 @@ function createIngestService(deps) {
       });
     }
 
+    // W5.1 (SPEC §8.1 MUST, ADR okf-046 D3): a producer that REGENERATES the
+    // bundle-root index.md KEEPS the existing frontmatter. The platform's
+    // generators (crawl-conversion, producer-documents) mint a fresh
+    // {type,title,sources}; the STORED index row may carry authorial/curated
+    // keys (okf_version, title, description, license, x-* extensions). Merge:
+    // the stored value wins on every key it carries EXCEPT the two the
+    // platform legitimately regenerates — `type` (the reserved vocabulary
+    // value) and `sources` (THIS run's provenance, born-right #1651).
+    // Index-ONLY: a non-index concept's re-import still replaces wholesale.
+    // Same root identity as the metadata landing below (no containing dir).
+    if (
+      raw.dir === '' &&
+      parsed.path === 'index.md' &&
+      preDoc &&
+      preDoc.frontmatter &&
+      typeof preDoc.frontmatter === 'object'
+    ) {
+      const REGENERATED = ['type', 'sources']; // the two keys the platform re-mints every run
+      const authorial = {};
+      for (const [k, v] of Object.entries(preDoc.frontmatter)) {
+        if (!REGENERATED.includes(k)) authorial[k] = v;
+      }
+      parsed.frontmatter = { ...(parsed.frontmatter || {}), ...authorial };
+    }
+
     // [4b] FULL upsert (first-class fields; index_status='parsed'; the writer's
     // minimal-input, pii_state and index_status protections apply automatically).
     let action;
@@ -483,6 +531,27 @@ function createIngestService(deps) {
     } catch (err) {
       logger.error('Import 4b meta upsert failed', { repo_id, concept_id: parsed.concept_id, error: err.message });
       return { parse_ok: true, meta_error: err.message, id: parsed.concept_id };
+    }
+
+    // W5.1 (SPEC §8.1, ADR okf-046 D3): the BUNDLE-ROOT index.md carries the
+    // bundle's metadata frontmatter ({okf_version,title,description,license}) —
+    // land it on the registry doc (additive `bundle_metadata` + a DECLARED
+    // okf_version). ONLY the root: the intake dir is empty and the path is the
+    // bare index.md; a section index (subfolder index.md) is not the bundle.
+    // The parsed frontmatter rides VERBATIM — the §8.1 key picking happens in
+    // the repository service, so the authorial value never gets re-spelled
+    // here. FAIL-SOFT (§12 best-effort): metadata never fails an import — the
+    // authorial frontmatter is still curator-visible on the row either way.
+    if (raw.dir === '' && parsed.path === 'index.md') {
+      try {
+        await repositoryService.ingestBundleMetadata(repo_id, parsed.frontmatter, null);
+      } catch (err) {
+        logger.warn('Import: bundle metadata landing failed (non-fatal)', {
+          repo_id,
+          path: parsed.path,
+          error: err.message
+        });
+      }
     }
 
     // [4c] conformance — validate, route, then persist (patch-only via the
@@ -710,6 +779,7 @@ function createIngestService(deps) {
       rawInputs = files.map((f) => ({
         concept_id: f.concept_id,
         path: `${f.file_id}.md`,
+        dir: '', // doc-repo files are flat — the bundle root
         frontmatter: f.frontmatter || {},
         body: f.body || ''
       }));

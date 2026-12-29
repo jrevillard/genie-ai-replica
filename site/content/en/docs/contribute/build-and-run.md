@@ -649,8 +649,8 @@ node arango-schema-creator.js ./arango-schema.json   # Create collections + inde
 The script asks for confirmation before it writes, so it needs a terminal —
 without one it exits without creating anything. It also loads the shared
 ArangoDB duplicate-name rule at start-up, so the SCRIPT has to sit in the
-repository checkout (or in the backend image) — a copy of it alone does not
-carry the rule.
+repository checkout (the backend image does not ship the new-schema-scripts
+toolkit) — a copy of it alone does not carry the rule.
 
 **Seeding the taxonomy is manual on every setup.** An empty `serviceCategories`
 hierarchy boots and serves chats, but retrieval has no labels to filter on until
@@ -689,7 +689,7 @@ open https://localhost:8529
 ```bash
 cd components/gov-chat-backend
 npm test                  # All Jest tests (~30 files, flat under __tests__/)
-npm run test:contract     # Filters to --testPathPattern='__tests__/routes/' (route-handler tests)
+npm run test:contract     # Filters to --testPathPatterns='__tests__/routes/' (route-handler tests)
 npm run test:coverage
 ```
 

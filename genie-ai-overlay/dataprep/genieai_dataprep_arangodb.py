@@ -369,9 +369,6 @@ OKF_SERVER_URL = os.getenv("OKF_SERVER_URL", "http://okf-server:3002")
 # 3. Keycloak Service Account for OIDC authentication
 from keycloak_service_account import get_service_account_token
 
-GUARDRAIL_URL = os.getenv("GUARDRAIL_URL", "http://guardrail:9090/v1/guardrails")
-GUARDRAIL_ENABLED = os.getenv("GUARDRAIL_ENABLED", "false").lower() == "true"
-
 # Spec 8.0: New Env Vars
 LABELING_STRATEGY = os.getenv("LABELING_STRATEGY", "llm")
 EMBEDDING_LABEL_THRESHOLD = float(os.getenv("EMBEDDING_LABEL_THRESHOLD", "0.75"))
@@ -2869,7 +2866,6 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 f"GENIE-AI DATAPREP CONFIGURATION: "
                 f"DOC_REPO={DOCUMENT_REPOSITORY_URL}, "
                 f"BACKEND={BACKEND_SERVICE_URL}, "
-                f"GUARDRAIL={GUARDRAIL_ENABLED} ({GUARDRAIL_URL}), "
                 f"LABELING={LABELING_STRATEGY}, "
                 f"EMBED_THRESHOLD={EMBEDDING_LABEL_THRESHOLD}, "
                 f"BM25_THRESHOLD={BM25_LABEL_THRESHOLD}, "
@@ -3312,29 +3308,6 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             span.set_attribute("dataprep.chunk_count", len(valid_chunks))
 
         return valid_chunks
-
-    async def _run_guardrail(self, plain_chunks: list[str]) -> dict[str, Any]:
-        if not GUARDRAIL_ENABLED:
-            return {"success": True}
-
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(
-                total=CONTROL_PLANE_TIMEOUT_SECONDS, sock_connect=AIOHTTP_CONNECT_TIMEOUT_SECONDS
-            )
-        ) as session:
-            for i, text in enumerate(plain_chunks):
-                try:
-                    async with session.post(GUARDRAIL_URL, json={"text": text}) as resp:
-                        if resp.status != 200:
-                            return {"success": False, "message": f"Guardrail error chunk {i}"}
-
-                        result = await resp.json()
-                        if result.get("text") != text:
-                            return {"success": False, "message": f"Chunk {i}: Blocked by guardrail.", "chunk_index": i}
-                except Exception as e:
-                    return {"success": False, "message": f"Guardrail connection failed: {e}"}
-
-        return {"success": True}
 
     # --- Labeling Strategies (Spec 5.3, 5.4) ---
 
@@ -5620,13 +5593,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                         input.file_id, "INFO", "Chunking", f"Generated {len(chunks)} chunks."
                     )
 
-                    # 3. Guardrail Check
-                    gr_result = await self._run_guardrail(chunks)
-                    if not gr_result["success"]:
-                        await self._write_ingestion_log(input.file_id, "ERROR", "Guardrail", gr_result["message"])
-                        raise Exception("Guardrail Violation")
-
-                    # 4. Contextual Retrieval (optional) + Labeling (Spec 5.3, 5.4)
+                    # 3. Contextual Retrieval (optional) + Labeling (Spec 5.3, 5.4)
                     file_labels = getattr(input, "file_labels", [])
                     original_chunks = list(chunks)
                     # When enabled, prepend an LLM-generated document context to each

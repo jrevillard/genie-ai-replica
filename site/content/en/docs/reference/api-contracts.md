@@ -183,16 +183,17 @@ Everything else requires a valid Keycloak JWT.
 | `NOT_FOUND`            | 404    | Resource does not exist                                                                                                                                                    |
 | `VALIDATION_FAILED`    | 422    | **Not emitted.** Backend uses `ValidationError` (HTTP 400) — no dedicated envelope code is sent; either implement 422 or drop the row                                      |
 | `RATE_LIMITED`         | 429    | Emitted by Kong, **not** the backend (Kong enforces 1000/min per consumer on express-api and returns plain text `API rate limit exceeded`, not the standard JSON envelope). **Compose / Swarm only** — the Kubernetes edge (Envoy Gateway) configures no rate limit, so this code never appears there |
-| `CHATQNA_STREAM_ERROR` | 200 / 502 | Upstream ChatQnA streaming error (ArangoDB / ChatQnA / Keycloak upstream errors propagate through this code). The SSE headers are sent before the upstream call, so the reachable shape is an HTTP 200 whose stream ends with the error frame (`type: error`, `code: CHATQNA_STREAM_ERROR`); the 502 body is the guard for a reordered header write |
+| `AGENT_SERVICE_UNAVAILABLE` | 502 / 504 | The agent service could not be reached before anything was answered (`services/agent-frame-writer.js`, `services/agent-json-result.js`): 504 when the request timed out or was cancelled, 502 on a connect failure or a non-2xx answer |
+| `AGENT_STREAM_ERROR` | 200 (error frame) | The stream opened and then ended without an answer it could finalize. The SSE headers were already sent, so the HTTP status is 200 and the last frame is `type: error` carrying this code |
+| `AGENT_RUN_ERROR` | 502, or 200 (error frame) | The agent run itself failed. On the streaming route it is the last `type: error` frame; on `POST /api/queries` it is the 502 body. The message is the agent's own |
 | `INTERNAL`             | 500    | Unhandled exception                                                                                                                                                        |
 | `TOKEN_INVALID`        | 401    | `src/host/http/middleware/keycloak-auth-middleware.js:113,234`                                                                                                                                       |
 | `TOKEN_EXPIRED`        | 401    | `src/host/http/middleware/keycloak-auth-middleware.js:227`                                                                                                                                          |
 | `PROVISIONING_FAILED`  | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:142`                                                                                                                                          |
 | `INTERNAL_ERROR`       | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:242`                                                                                                                                          |
-| `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:423`                                                                                                                                                      |
-| `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:847` (generic upstream stream failure)                                                                                                                    |
+| `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:373`                                                                                                                                                      |
+| `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:439` (an unexpected failure while the stream was set up)                                                                                                     |
 | `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
-| `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:840` (ChatQnA timeout / aborted)                                                                                                                          |
 | `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275`), 404 fallback (`src/host/main.js:578`)                                                                                                     |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
@@ -946,11 +947,11 @@ a restart to take the change.
 
 ### Environment control
 
-SSE is enabled by default — any value of `OPEA_STREAMING` other than the
+SSE is enabled by default — any value of `CHAT_STREAMING_ENABLED` other than the
 literal string `'false'` enables it. Disable explicitly:
 
 ```bash
-OPEA_STREAMING=false   # POST /api/queries/stream returns 501 STREAMING_DISABLED
+CHAT_STREAMING_ENABLED=false   # POST /api/queries/stream returns 501 STREAMING_DISABLED
 ```
 
 The 501 response body:
@@ -958,7 +959,7 @@ The 501 response body:
 ```json
 {
   "error": "STREAMING_DISABLED",
-  "message": "SSE streaming is disabled. Set OPEA_STREAMING=true to enable."
+  "message": "SSE streaming is disabled. Set CHAT_STREAMING_ENABLED=true to enable."
 }
 ```
 
@@ -966,15 +967,16 @@ The 501 response body:
 
 | Symptom                                                              | Likely cause                                                                                                         |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| HTTP 501 `STREAMING_DISABLED`                                        | `OPEA_STREAMING=false`                                                                                               |
+| HTTP 501 `STREAMING_DISABLED`                                        | `CHAT_STREAMING_ENABLED=false`                                                                                               |
 | HTTP 401 `UNAUTHENTICATED`                                           | Bearer token missing or invalid                                                                                      |
 | HTTP 400 `UNSUPPORTED_LANGUAGE`                                      | The requested language is not one the deployment can serve. Refused before the stream opens — nothing was generated  |
 | HTTP 400 (an invalid request, no envelope code)                       | The request body misses a required field. The caller's own message names it — refused before the stream opens            |
-| Stream starts then stops with `CHATQNA_STREAM_ERROR`                 | Upstream OPEA ChatQnA failure (timeouts, refused)                                                                    |
+| Stream starts then stops with `AGENT_STREAM_ERROR`                 | The agent service's stream was cut before the answer completed (the service stopped, or a proxy answered 200 with an empty body). The turn is saved as interrupted |
+| Stream starts then stops with `AGENT_RUN_ERROR`                    | The agent run failed. The frame's message is the agent's own                                                          |
 | Stream starts then stops with `STREAM_ERROR`                         | Generic upstream stream error                                                                                        |
 | Answer arrives in English, `done` carries `translationFailed: true`  | The translation backend did not answer. Not a stream failure — the answer is complete, only its language is not      |
 | Answer arrives in English, `done` carries `translationFailed: false` | No translation was asked for: the request named English, named `"auto"`, or named no language at all. Nothing failed |
-| Stream silently hangs and times out                                  | Upstream ChatQnA unresponsive; check `CHATQNA_STREAM_TIMEOUT` (default 3600000 ms = 60 min)                          |
+| Stream silently hangs and times out                                  | The agent service is not answering; check `AGENT_UPSTREAM_TIMEOUT_MS` (default 3600000 ms = 60 min)                  |
 
 ## Static & operational endpoints
 

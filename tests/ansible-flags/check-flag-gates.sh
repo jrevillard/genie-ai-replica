@@ -2,12 +2,11 @@
 # check-flag-gates.sh — the coercion gate for the deployment's profile/flag
 # gates. The playbook and the .env template compare their flags against a
 # STRING literal ("0"/"1"), so an operator who writes the value UNQUOTED in
-# group_vars (agent_enabled: 1) hands the gate an INTEGER — and Jinja does
+# group_vars (okf_enabled: 1) hands the gate an INTEGER — and Jinja does
 # not coerce an int to a string for equality (`1 == '1'` is False). The gate
-# then takes the wrong branch SILENTLY: the agent profile is dropped (the
-# deployment runs green and serves no agent tier), the observability profile
-# with it, the opea/legacy-query/letsencrypt profiles come ON when they
-# should be off, and the agent's unservable-search-mode refusal never fires.
+# then takes the wrong branch SILENTLY: the observability profile is
+# dropped, the opea/letsencrypt profiles come ON when they should be off,
+# and the agent's unservable-search-mode refusal never fires.
 #
 # This script closes that class the way check-command-render.sh closes the
 # probe/heal command class: it EXTRACTS the gate expressions from deploy.yml
@@ -32,6 +31,13 @@
 # because it removes that comparison from the coverage check. A gate that
 # reads a NORMALISED flag against an UNQUOTED integer literal (`== 1`) is
 # dead in both spellings and fails the run outright.
+#
+# The agent secrets' vault assert is proven here too (section 7): its two
+# conditions are extracted from the task and rendered for a null, an empty,
+# a blank and two usable values. That predicate's meaning lives in the
+# templating engine — env.j2 renders a null as an EMPTY row, while inside an
+# expression `None | trim` is the text "None" — so a predicate that reads
+# correctly can pass a null secret. It is rendered, never read.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root
@@ -48,8 +54,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=22
-EXPECTED_PER_FLAG='{"agent_enabled": 6, "agent_web_search_enabled": 2, "certbot_replicas": 3, "certbot_staging": 1, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
+EXPECTED_EXPRESSIONS=18
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2, "rocm_pooling": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -478,11 +484,13 @@ then
 fi
 
 # ---------------------------------------------------------------------------
-# 3. The compose-profile list: the agent profile must be present when
-#    agent_enabled is 1 (in BOTH spellings) and absent when it is 0, the
-#    okf profile must follow okf_enabled the same way (#2465), and the
-#    opea profile must be absent when deploy_opea is 0 (in BOTH
-#    spellings — the unquoted 0 used to leave the profile ON).
+# 3. The compose-profile list: the okf profile must follow okf_enabled
+#    (in BOTH spellings, #2465), the agent profile must follow
+#    agent_web_search_enabled (the optional searxng / pii-service pair),
+#    the opea profile must be absent when deploy_opea is 0 (in BOTH
+#    spellings — the unquoted 0 used to leave the profile ON), and the
+#    retired legacy-query profile must never render (the legacy family is
+#    deleted, #3142).
 # ---------------------------------------------------------------------------
 cat > "$TMP/profile.yml" <<YAML
 - name: GENIE.AI compose-profile render
@@ -490,7 +498,6 @@ cat > "$TMP/profile.yml" <<YAML
   connection: local
   gather_facts: false
   vars:
-    deploy_legacy_query: "0"
     certbot_replicas: "0"
     enable_observability: "0"
   tasks:
@@ -499,9 +506,9 @@ cat > "$TMP/profile.yml" <<YAML
         src: $TMP/profiles.j2
         dest: "{{ profile_out }}"
       vars:
-        agent_enabled: "{{ item.agent_enabled }}"
         okf_enabled: "{{ item.okf_enabled }}"
         deploy_opea: "{{ item.deploy_opea }}"
+        agent_web_search_enabled: "{{ item.agent_web_search_enabled | default('0') }}"
         profile_out: "{{ item.profile_out }}"
       loop: "{{ cases }}"
 YAML
@@ -513,15 +520,14 @@ cases = []
 for spelling in ("quoted", "unquoted"):
     def value(on):
         return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
-    for name, (agent_on, okf_on, opea_on) in (("agent-on", (True, False, True)),
-                                              ("agent-off", (False, False, True)),
-                                              ("okf-on", (False, True, True)),
-                                              ("okf-off", (False, False, True)),
-                                              ("opea-off", (False, False, False))):
+    for name, (okf_on, opea_on, websearch_on) in (("okf-on", (True, True, False)),
+                                                   ("okf-off", (False, True, False)),
+                                                   ("opea-off", (False, False, False)),
+                                                   ("websearch-on", (False, True, True))):
         cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
-                      "agent_enabled": value(agent_on),
                       "okf_enabled": value(okf_on),
                       "deploy_opea": value(opea_on),
+                      "agent_web_search_enabled": value(websearch_on),
                       "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
     json.dump({"cases": cases}, fh)
@@ -531,14 +537,6 @@ ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" 
   > "$TMP/profile.log" 2>&1 ||
   { tail -20 "$TMP/profile.log" >&2; fail "profile render failed"; }
 
-for case in agent-on-quoted agent-on-unquoted; do
-  grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
-    fail "the agent profile is missing with agent_enabled=1 ($case)"
-done
-for case in agent-off-quoted agent-off-unquoted; do
-  grep -q -- "--profile agent" "$TMP/profile-$case.txt" &&
-    fail "the agent profile is present with agent_enabled=0 ($case)"
-done
 for case in okf-on-quoted okf-on-unquoted; do
   grep -q -- "--profile okf" "$TMP/profile-$case.txt" ||
     fail "the okf profile is missing with okf_enabled=1 ($case)"
@@ -551,26 +549,42 @@ for case in opea-off-quoted opea-off-unquoted; do
   grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
     fail "the opea profile is present with deploy_opea=0 ($case)"
 done
+for case in websearch-on-quoted websearch-on-unquoted; do
+  grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
+    fail "the agent profile is missing with agent_web_search_enabled=1 ($case)"
+done
+for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt; do
+  base=$(basename "$file")
+  case "$base" in
+    profile-websearch-on-*) ;;
+    *)
+      grep -q -- "--profile agent" "$file" &&
+        fail "the agent profile is present with agent_web_search_enabled=0 ($base)"
+      ;;
+  esac
+  grep -q -- "--profile legacy-query" "$file" &&
+    fail "the retired legacy-query profile is present in $base"
+done
 
 # ---------------------------------------------------------------------------
 # 4. The loud refusal: the validation play must ACCEPT the unquoted
 #    integer (the value is interpretable), accept an UNSET flag, and REFUSE
 #    a value no gate can interpret — naming the flag, not just failing.
 # ---------------------------------------------------------------------------
-RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": "yes"}' \
+RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"okf_enabled": "yes"}' \
   > "$TMP/garbage.log" 2>&1 || RC=$?
 [ "$RC" -ne 0 ] || fail "the validation play accepted a value no gate can interpret"
-grep -q "agent_enabled" "$TMP/garbage.log" ||
+grep -q "okf_enabled" "$TMP/garbage.log" ||
   { tail -20 "$TMP/garbage.log" >&2; fail "the refusal does not name the offending flag"; }
 
 # An EMPTY value is a value no gate can read either: the two gate families
 # would disagree about it (the count gates read it as "on", the .env rows
 # as "absent"), so it is refused like any other unreadable value.
-RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": ""}' \
+RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"okf_enabled": ""}' \
   > "$TMP/empty.log" 2>&1 || RC=$?
 [ "$RC" -ne 0 ] || fail "the validation play accepted an EMPTY flag value"
 
-ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": 1, "deploy_opea": 1}' \
+ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"okf_enabled": 1, "deploy_opea": 1}' \
   > "$TMP/unquoted.log" 2>&1 ||
   { tail -20 "$TMP/unquoted.log" >&2; fail "the validation play refused an interpretable unquoted integer"; }
 
@@ -588,101 +602,246 @@ ansible-playbook -i localhost, "$TMP/validate.yml" \
 #    The row is EXTRACTED from env.j2 (never copied — a copy would drift
 #    exactly the way the original bug did) and rendered through a real
 #    ansible run under every accepted spelling, the boolean ones included.
+#    The check is shared with section 6.
+#
+# check_env_row <flag> <variable> <why the canonical spelling matters>
+#
+#   The block of env.j2 that gates <variable> is extracted and rendered
+#   through ONE ansible run: a task per case, the flag written as a YAML
+#   literal, so the template sees the type written (a boolean stays a
+#   boolean). stdin carries the cases, one per line:
+#
+#       label | value | row | table
+#
+#     value  the YAML literal the flag is given, or `unset`
+#     row    the value the row must render, `absent` for no row, `-` for a
+#            case that is not rendered
+#     table  what the validation play must do with the same value:
+#            `accept`, `refuse`, or `-` to leave it unjudged
+#
+#   The validation play and the row must agree: the table refuses what the
+#   row cannot interpret, and accepts what the row renders canonically. The
+#   two are written in two places (the row's comparison and the table's
+#   pattern), so judging both from ONE table pins them together — a future
+#   edit to one of them alone is caught here instead of at a deployment.
 # ---------------------------------------------------------------------------
-python3 - "$ENVJ2" "$TMP" <<'PYEOF'
-import os, sys
-envj2, tmp = sys.argv[1], sys.argv[2]
+accepted_flag() { # $1 = extra vars JSON
+  RC=0
+  ansible-playbook -i localhost, "$TMP/validate.yml" -e "$1" \
+    > "$TMP/validate-row.log" 2>&1 < /dev/null || RC=$?
+  [ "$RC" -eq 0 ]
+}
+
+check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling matters
+  local flag="$1" variable="$2" why="$3" rendered=0 judged=0
+  # The cases are read into a file BEFORE the generator runs: the generator
+  # reads its own program from stdin, so it cannot also read the cases there.
+  cat > "$TMP/env-row-cases.txt"
+  python3 - "$ENVJ2" "$TMP" "$flag" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
+import json, os, sys, yaml
+
+envj2, tmp, flag, cases_file = sys.argv[1:5]
 lines = open(envj2).read().split("\n")
 start = None
 for i, line in enumerate(lines):
-    if "{% if" in line and "certbot_staging" in line and not line.strip().startswith("#"):
+    if "{% if" in line and flag in line and not line.strip().startswith("#"):
         start = i
         break
 if start is None:
-    sys.exit("could not find the certbot_staging row in %s" % envj2)
+    sys.exit("could not find the %s row in %s" % (flag, envj2))
 block = []
 for line in lines[start:]:
     block.append(line)
     if "{% endif %}" in line:
         break
 else:
-    sys.exit("the certbot_staging row in %s has no closing endif" % envj2)
-with open(os.path.join(tmp, "certbot_row.j2"), "w") as fh:
+    sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
+row = os.path.join(tmp, flag + "_row.j2")
+with open(row, "w") as fh:
     fh.write("\n".join(block) + "\n")
+
+# One render task per rendered case, the flag written as a YAML literal.
+tasks = []
+judged = 0
+for index, line in enumerate(open(cases_file).read().splitlines()):
+    if not line.strip() or line.startswith("#"):
+        continue
+    label, value, expected, verdict = line.split("|")
+    out, extra = "-", "-"
+    judged += verdict != "-"
+    if expected != "-":
+        out = os.path.join(tmp, "%s-row-%d.txt" % (flag, index))
+        task = {"name": "Render the row: " + label,
+                "ansible.builtin.template": {"src": row, "dest": out}}
+        if value != "unset":
+            task["vars"] = {flag: yaml.safe_load(value)}
+        tasks.append(task)
+    if verdict != "-":
+        extra = json.dumps({flag: yaml.safe_load(value)})
+    print("|".join((label, out, expected, extra, verdict)))
+play = [{"name": "GENIE.AI %s row render" % flag, "hosts": "localhost",
+         "connection": "local", "gather_facts": False, "tasks": tasks}]
+with open(os.path.join(tmp, flag + "-row.yml"), "w") as fh:
+    yaml.safe_dump(play, fh, default_flow_style=False, sort_keys=False)
+# An empty table would leave nothing to assert, and the check would pass.
+if not tasks or not judged:
+    sys.exit("the %s case table renders nothing or judges nothing — the gate would assert nothing" % flag)
+PYEOF
+  ansible-playbook -i localhost, "$TMP/$flag-row.yml" > "$TMP/env-row.log" 2>&1 ||
+    { tail -20 "$TMP/env-row.log" >&2; fail "the $flag row render failed"; }
+
+  while IFS='|' read -r label out expected extra verdict; do
+    if [ "$out" != "-" ]; then
+      rendered=$((rendered + 1))
+      got=$(grep -c "^${variable}=" "$out" || true)
+      if [ "$expected" = "absent" ]; then
+        [ "$got" = "0" ] ||
+          fail "the $flag row rendered a value for $label (expected absent)"
+      else
+        [ "$got" = "1" ] ||
+          fail "the $flag row rendered $got $variable lines (expected 1) for $label"
+        value=$(sed -n "s/^${variable}=//p" "$out")
+        [ "$value" = "$expected" ] ||
+          fail "the $flag row rendered $variable=$value for $label (expected $expected) — $why"
+      fi
+    fi
+    if [ "$verdict" != "-" ]; then
+      if accepted_flag "$extra"; then
+        [ "$verdict" = "accept" ] ||
+          fail "the validation play accepted a $flag spelling it cannot interpret ($extra) — the table and the row disagree"
+      else
+        [ "$verdict" = "refuse" ] ||
+          fail "the validation play refused an accepted $flag spelling ($extra) — the table and the row disagree"
+      fi
+    fi
+    [ "$verdict" = "-" ] || judged=$((judged + 1))
+  done < "$TMP/env-row-cases.psv"
+  echo "  $flag: $rendered row renders and $judged validation-table verdicts asserted"
+}
+
+# The accepted spellings, the boolean ones FIRST: they are the ones the old
+# row rendered as "True" and handed the entrypoint as PRODUCTION.
+check_env_row certbot_staging CERTBOT_STAGING \
+  "the consumer compares against the lowercase spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|true|accept
+a quoted true|"true"|true|accept
+an unquoted integer 1|1|true|accept
+a quoted 1|"1"|true|accept
+an unquoted boolean false|false|false|accept
+a quoted false|"false"|false|accept
+an unquoted integer 0|0|false|accept
+a quoted 0|"0"|false|accept
+# An unset flag renders no row.
+an unset flag|unset|absent|-
+# The table refuses what the row is never asked to render.
+an unreadable word|"yes"|-|refuse
+an empty string|""|-|refuse
+CASES
+
+# ---------------------------------------------------------------------------
+# 6. The canonical CHAT_STREAMING_ENABLED row (#3142): the backend disables
+#    SSE streaming only when the variable is the lowercase literal "false".
+#    Ansible renders a YAML boolean `false` as "False", so the row must emit
+#    the canonical lowercase spelling whatever the operator wrote (the
+#    certbot_staging bug class above). The row is extracted from env.j2 and
+#    rendered through a real ansible run.
+# ---------------------------------------------------------------------------
+check_env_row chat_streaming_enabled CHAT_STREAMING_ENABLED \
+  "the backend compares against the lowercase literal, so anything else changes what the deployment does" <<'CASES'
+an unset flag|unset|absent|-
+an unquoted boolean true|true|true|accept
+a quoted true|"true"|true|accept
+an unquoted integer 1|1|true|accept
+a quoted 1|"1"|true|accept
+an unquoted boolean false|false|false|accept
+a quoted false|"false"|false|accept
+an unquoted integer 0|0|false|accept
+a quoted 0|"0"|false|accept
+# An empty or an unknown value must not disable streaming silently: the row
+# keeps the default on, and the table refuses the value outright.
+an empty string|""|absent|refuse
+an unknown value|"maybe"|true|refuse
+CASES
+
+# ---------------------------------------------------------------------------
+# 7. The agent secrets' vault assert. The agent tier is always on and its
+#    services refuse an empty audit key or store password at runtime, so
+#    deploy.yml's vault assert must refuse a null and a blank value. env.j2
+#    renders a null as an EMPTY row, while inside an expression `None |
+#    trim` is the text "None" and `None | default('')` stays None: a
+#    predicate that reads correctly PASSES a null secret. The two conditions
+#    are therefore EXTRACTED from the task (the first task of that name is
+#    the one read) and rendered through a real ansible run for every input
+#    class, an unset variable included.
+# ---------------------------------------------------------------------------
+python3 - "$DEPLOY" "$TMP" <<'PYEOF'
+import sys, yaml
+deploy, tmp = sys.argv[1], sys.argv[2]
+doc = yaml.safe_load(open(deploy))
+task = None
+def walk(steps):
+    global task
+    for step in steps or []:
+        if not isinstance(step, dict):
+            continue
+        if task is None and step.get("name") == "Validate required vault variables":
+            task = step
+        for key in ("block", "rescue", "always"):
+            walk(step.get(key))
+for play in doc:
+    for key in ("pre_tasks", "tasks", "post_tasks"):
+        walk(play.get(key))
+if task is None:
+    sys.exit("could not find the 'Validate required vault variables' task in %s" % deploy)
+that = (task.get("ansible.builtin.assert") or task.get("assert") or {}).get("that") or []
+# the valued inputs, in the order the verdicts are read back
+cases = (("null", "null"), ('""', "empty"), ('"   "', "blank"),
+         ('" abc "', "spaced"), ('"abc"', "plain"))
+lines = ["- name: GENIE.AI agent-secret vault-assert render", "  hosts: localhost",
+         "  connection: local", "  gather_facts: false", "  tasks:"]
+for secret in ("agent_audit_key", "agent_arango_password"):
+    hits = [c for c in that if c.split(" ")[0] == secret]
+    if len(hits) != 1:
+        sys.exit("expected exactly one vault-assert condition on %s in %s, found %d"
+                 % (secret, deploy, len(hits)))
+    for value, label in cases:
+        lines += ["    - name: %s %s" % (secret, label),
+                  "      ansible.builtin.set_fact:",
+                  '        _verdicts: "{{ _verdicts | default([]) + [%s] }}"' % hits[0],
+                  "      vars:",
+                  "        %s: %s" % (secret, value)]
+    # A task without `vars:` leaves the secret undefined in the play.
+    lines += ["    - name: %s unset" % secret,
+              "      ansible.builtin.set_fact:",
+              '        _verdicts: "{{ _verdicts | default([]) + [%s] }}"' % hits[0]]
+lines += ["    - name: Persist the verdicts",
+          "      ansible.builtin.copy:",
+          '        content: "{{ _verdicts | to_json }}\\n"',
+          '        dest: "{{ verdict_out }}"']
+with open(tmp + "/vault.yml", "w") as fh:
+    fh.write("\n".join(lines) + "\n")
 PYEOF
 
-cat > "$TMP/certbot-row.yml" <<YAML
-- name: GENIE.AI certbot_staging row render
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  tasks:
-    - name: Render the extracted row
-      ansible.builtin.template:
-        src: $TMP/certbot_row.j2
-        dest: "{{ row_out }}"
-      vars:
-        row_out: "{{ row_out }}"
-YAML
+ansible-playbook -i localhost, "$TMP/vault.yml" -e "verdict_out=$TMP/vault-verdicts.txt" \
+  > "$TMP/vault.log" 2>&1 ||
+  { tail -20 "$TMP/vault.log" >&2; fail "the agent-secret vault-assert render failed"; }
 
-render_row() { # $1 = extra vars JSON (may be empty), $2 = output file
-  ansible-playbook -i localhost, "$TMP/certbot-row.yml" \
-    -e "row_out=$2" ${1:+-e "$1"} > "$TMP/certbot-row.log" 2>&1 ||
-    { tail -20 "$TMP/certbot-row.log" >&2; fail "the certbot_staging row render failed"; }
-}
-
-# The accepted spellings, the boolean ones FIRST: they are the ones the
-# old row rendered as "True" and handed the entrypoint as PRODUCTION.
-check_row() { # $1 = label, $2 = extra vars JSON, $3 = expected rendered value
-  render_row "$2" "$TMP/certbot-row.out"
-  got=$(grep -c '^CERTBOT_STAGING=' "$TMP/certbot-row.out" || true)
-  [ "$got" = "1" ] ||
-    fail "the certbot_staging row rendered $got CERTBOT_STAGING lines (expected 1) for $1"
-  value=$(sed -n 's/^CERTBOT_STAGING=//p' "$TMP/certbot-row.out")
-  [ "$value" = "$3" ] ||
-    fail "the certbot_staging row rendered CERTBOT_STAGING=$value for $1 (expected $3) — the consumer compares against the lowercase spelling, so anything else changes what the deployment does"
-}
-
-check_row "an unquoted boolean true" '{"certbot_staging": true}' "true"
-check_row "a quoted true" '{"certbot_staging": "true"}' "true"
-check_row "an unquoted integer 1" '{"certbot_staging": 1}' "true"
-check_row "a quoted 1" '{"certbot_staging": "1"}' "true"
-check_row "an unquoted boolean false" '{"certbot_staging": false}' "false"
-check_row "a quoted false" '{"certbot_staging": "false"}' "false"
-check_row "an unquoted integer 0" '{"certbot_staging": 0}' "false"
-check_row "a quoted 0" '{"certbot_staging": "0"}' "false"
-
-render_row "" "$TMP/certbot-row.out"
-grep -q '^CERTBOT_STAGING=' "$TMP/certbot-row.out" &&
-  fail "the certbot_staging row rendered a value for an UNSET flag"
-
-# The row and the validation table must agree on the accepted spellings:
-# the table refuses what the row cannot interpret, and accepts what the row
-# renders canonically. The two lists are written in two places (the row's
-# comparison and the table's pattern), so this pins them together — a future
-# edit to one of them alone is caught here instead of at a deployment.
-accepted_flag() { # $1 = extra vars JSON
-  RC=0
-  ansible-playbook -i localhost, "$TMP/validate.yml" -e "$1" \
-    > "$TMP/validate-row.log" 2>&1 || RC=$?
-  [ "$RC" -eq 0 ]
-}
-
-for value in '{"certbot_staging": true}' '{"certbot_staging": "true"}' \
-             '{"certbot_staging": 1}' '{"certbot_staging": "1"}' \
-             '{"certbot_staging": false}' '{"certbot_staging": "false"}' \
-             '{"certbot_staging": 0}' '{"certbot_staging": "0"}'; do
-  accepted_flag "$value" ||
-    fail "the validation play refused an accepted certbot_staging spelling ($value) — the table and the row disagree"
-done
-for value in '{"certbot_staging": "yes"}' '{"certbot_staging": ""}'; do
-  accepted_flag "$value" &&
-    fail "the validation play accepted a certbot_staging spelling it cannot interpret ($value) — the table and the row disagree"
-done
+python3 - "$TMP/vault-verdicts.txt" <<'PYEOF'
+import json, sys
+verdicts = json.loads(open(sys.argv[1]).read())
+# per secret: null, empty, blank and unset are REFUSED; a spaced and a plain value are accepted
+expected = [False, False, False, True, True, False] * 2
+if verdicts != expected:
+    sys.exit("FAIL: the vault assert does not judge the agent secrets by what env.j2 renders — "
+             "verdicts %s, expected %s (per secret, in this order: null, empty, blank, spaced, "
+             "plain, unset). A null secret renders an EMPTY row: the assert must refuse it "
+             "explicitly, never by reading its type or trusting `| default('')`." % (verdicts, expected))
+PYEOF
 
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
-echo "OK: the compose-profile list renders the agent profile iff agent_enabled=1 (both spellings);"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
-echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings."
+echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings;"
+echo "OK: the chat_streaming_enabled row renders the canonical lowercase value under every spelling (booleans included), and the validation table agrees with it;"
+echo "OK: the agent-secret vault assert refuses an unset, a null, an empty and a blank secret and accepts a usable one (rendered through ansible)."

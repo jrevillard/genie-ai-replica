@@ -3,11 +3,7 @@
 // Re-export the real parsePositiveInt (pure function, no deps) so that
 // the virtual-mock for `shared-lib/validation-utils` can share this file.
 const { parsePositiveInt } = require('../../../shared/lib/validation-utils');
-// Re-exported for real, not stubbed: the stream handler calls
-// `tracingBaggage.withBaggage` around the chatqna request, and a stub would
-// silently skip the baggage instead of failing.
 const spanAttrs = require('../../../shared/lib/span-attrs');
-const tracingBaggage = require('../../../shared/lib/tracing-baggage');
 // The canonical ArangoDB absence predicate, re-exported for real (pure
 // function, no deps) so the mocked dbService answers exactly like the real one.
 const { isExpectedAbsence } = require('../../../shared/lib/arango-absence');
@@ -48,6 +44,5 @@ module.exports = {
   createClientCredentialsMinter,
   parseOkfScopes,
   joinAbortSignal,
-  spanAttrs,
-  tracingBaggage
+  spanAttrs
 };

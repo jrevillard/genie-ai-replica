@@ -69,10 +69,10 @@ const { createWholeAnswerTranslator } = require('./translation/agentic-translati
  * onto client frames, detect the client disconnect on `res.on('close')` and
  * abort the upstream leg.
  *
- * Called by the streaming route INSTEAD of the chatqna relay, after
- * `initStreamQuery` (the `queries` doc exists; queryId continuity) and before
- * any SSE byte is written — a saturated lane (429) or an unconfigured run
- * surface (503) is answered as client JSON BEFORE the SSE headers.
+ * Called by the streaming route after `initStreamQuery` (the `queries` doc
+ * exists; queryId continuity) and before any SSE byte is written — a
+ * saturated lane (429) or an unconfigured run surface (503) is answered as
+ * client JSON BEFORE the SSE headers.
  *
  * @param {Object} params
  * @param {Object} params.res - The Express response.
@@ -305,11 +305,7 @@ async function proxyAgentRun({
       metadata.answer_interrupted = true;
       metadata.abstained = null;
       queryService
-        .finalizeStreamQuery(queryId, fullResponseText, Date.now() - streamStartTime, metadata, {
-          // The agentic answer cannot name routed graphs — the sticky set is
-          // left untouched (branch-driven skip).
-          skipRoutedGraphs: true
-        })
+        .finalizeStreamQuery(queryId, fullResponseText, Date.now() - streamStartTime, metadata)
         .catch((err) => {
           logger.error('QueryService.partial_save_failed', { queryId, error: err.message });
         })
@@ -329,14 +325,10 @@ async function proxyAgentRun({
       // never reported (the same "never reported" the interrupted save
       // states; the assembled base's `false` would claim an answer).
       metadata.abstained = null;
-      queryService
-        .finalizeStreamQuery(queryId, '', Date.now() - streamStartTime, metadata, {
-          skipRoutedGraphs: true
-        })
-        .catch((err) => {
-          logger.error('QueryService.paused_disconnect_save_failed', { queryId, error: err.message });
-          persistRelayOutcome('cancelled');
-        });
+      queryService.finalizeStreamQuery(queryId, '', Date.now() - streamStartTime, metadata).catch((err) => {
+        logger.error('QueryService.paused_disconnect_save_failed', { queryId, error: err.message });
+        persistRelayOutcome('cancelled');
+      });
     } else {
       persistRelayOutcome('cancelled');
     }
@@ -360,9 +352,8 @@ async function proxyAgentRun({
       // a null binding can never match a persisted query document (#2874,
       // #2974). The binding is preparatory: the agent CallerContext does
       // not consume posture.stickyGraphs yet (attaching sticky to the agent
-      // scope is a decision owned agent-side, like the routed-graph skip
-      // below) — the threading keeps the resolution honest without
-      // changing the cost.
+      // scope is a decision owned agent-side) — the threading keeps the
+      // resolution honest without changing the cost.
       queryData
     });
     callerContext = queryService.buildAgentCallerContext(queryData, posture);
@@ -571,8 +562,8 @@ async function proxyAgentRun({
 
   const stream = response.data;
 
-  // Stamp the correlation id on the handler span — the same join the legacy
-  // path performs (see query-routes.js).
+  // Stamp the correlation id on the span covering the run: the join between
+  // the trace, the run's logs and the stored query.
   if (queryId) {
     const activeSpan = trace.getActiveSpan();
     if (activeSpan && activeSpan.isRecording()) {
@@ -758,24 +749,6 @@ async function proxyAgentRun({
       }
       await handleStreamDone(queryId, fullResponseText, streamStartTime, res, metadata, {
         targetLanguage,
-        translator,
-        // The post-stream translation is skipped when the relay already
-        // delivered in-stream (its units were the answer's translation) AND
-        // when the run paused: the partial text streamed before the pause is
-        // not an answer — translating it would spend a translator on a text
-        // that is discarded and present the partial as the turn's
-        // translation. The delivered fact rides separately
-        // (`streamingUnitsDelivered`) — the 'ok' translation_status belongs
-        // to a delivery, not to a skip — and a paused turn never counts:
-        // units relayed BEFORE pause_requested carried the partial pre-pause
-        // text, not the answer's translation, and the turn has no answer.
-        // A claimed 'ok' there would persist onto a 'paused' outcome and a
-        // restored conversation would read "translated" on a turn that has
-        // nothing to read. A truncated turn skips it for the same reason:
-        // the text that arrived is partial (the gate above only suppresses
-        // the GPU leg's construction; the request-resolved translator would
-        // still run here).
-        skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause) || truncated,
         // A truncated run delivered NO answer translation: the relayed units
         // before the cut were partial text (the 'ok' status's same rule).
         streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause && !truncated,
@@ -787,14 +760,7 @@ async function proxyAgentRun({
         // done frame's translationFailed) would claim a translation outcome
         // on a turn that has no answer.
         alreadyFailedTranslation: alreadyFailedTranslation && !capturedPause && !truncated,
-        translateFullAnswer,
-        // The agentic lane records the answer-translation outcome in the
-        // persisted metadata (the noagent lane's vocabulary); the legacy
-        // lane's metadata keeps its deployed shape.
-        agenticLane: true,
-        // The agentic answer cannot name routed graphs — the sticky set is
-        // left untouched (branch-driven skip).
-        skipRoutedGraphs: true
+        translateFullAnswer
       });
     } catch (error) {
       logger.error('AgentFrameWriter.stream_done_failed', { queryId, error: error.message });

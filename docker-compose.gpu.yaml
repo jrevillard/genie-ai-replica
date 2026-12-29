@@ -199,53 +199,13 @@ services:
     networks:
       - gpu_network
 
-  # The two vLLM pooling instances — the ROCm GPU tier's reranker and
-  # embedding models (the TEI ROCm build cannot run on gfx1151 — see the
-  # spike results). THE PROFILE IS THE NVIDIA FIREWALL: profile-disabled
-  # services do not render at all (not in `compose config` output, not in
-  # a stack-deploy resolved file), so the NVIDIA GPU node never sees
-  # them; env.strixhalo users enable them with `--profile rocm-models`.
-  # Their device rows stay literal — they never render on NVIDIA.
-  vllm-reranker:
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    profiles: [rocm-models]
-    restart: unless-stopped
-    image: ${VLLM_IMAGE:-vllm/vllm-openai:v0.29.0}
-    # Same shape as the base vLLM services: entrypoint carries the binary,
-    # `command` only the flags.
-    entrypoint: ["vllm", "serve"]
-    command: >
-      --model ${VLLM_RERANKER_MODEL_ID:-BAAI/bge-reranker-v2-m3}
-      --gpu_memory_utilization ${VLLM_RERANKER_GPU_UTILIZATION:-0.05}
-      --served-model-name ${VLLM_RERANKER_MODEL_ID:-BAAI/bge-reranker-v2-m3}
-      --max_model_len ${VLLM_RERANKER_MAX_MODEL_LEN:-8192}
-      --enforce-eager
-      --port 8000
-    environment:
-      - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN}
-      - NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-all}
-    devices:
-      - /dev/kfd:/dev/kfd
-      - /dev/dri:/dev/dri
-    group_add:
-      - "${RENDER_GID:-990}" # render — distro-specific; `getent group render`
-      - "${VIDEO_GID:-44}"   # video
-    volumes:
-      # Same cache as the base vLLM services — without it every recreate
-      # re-downloads the ~1.2 GB cross-encoder from HF.
-      - hf_cache:/root/.cache/huggingface
-    networks:
-      - gpu_network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 30s
-
+  # The vLLM pooling embedding instance for the ROCm GPU tier (the TEI
+  # ROCm build cannot run on gfx1151 — see the spike results). THE PROFILE
+  # IS THE NVIDIA FIREWALL: a profile-disabled service does not render at
+  # all (not in `compose config` output, not in a stack-deploy resolved
+  # file), so the NVIDIA GPU node never sees it; env.strixhalo users enable
+  # it with `--profile rocm-models`. Its device rows stay literal — they
+  # never render on NVIDIA.
   vllm-embedding:
     cap_drop:
       - ALL

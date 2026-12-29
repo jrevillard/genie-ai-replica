@@ -87,8 +87,15 @@ $EDITOR .env      # set at minimum:
                   #   ARANGO_PASSWORD, POSTGRES_PASSWORD,
                   #   KONG_DB_PASSWORD, KEYCLOAK_DB_PASSWORD,
                   #   KEYCLOAK_ADMIN_PASSWORD, KEYCLOAK_CLIENT_SECRET,
-                  #   KC_DATAPREP_CLIENT_SECRET
+                  #   KC_DATAPREP_CLIENT_SECRET,
+                  #   AGENT_ARANGO_PASSWORD, AGENT_AUDIT_KEY
 ```
+
+The two `AGENT_*` secrets belong to the agent stack. It is always on (no
+profile), so any `docker compose up -d` that reaches it needs both: the
+store migrations fail on an empty `AGENT_ARANGO_PASSWORD`, and with an
+empty `AGENT_AUDIT_KEY` the agent service starts but answers 503 to every
+run.
 
 **Never commit `.env`** — it is gitignored, contains secrets, and passwords
 with characters like `+` or `)` break `source .env`. Extract individual
@@ -107,13 +114,22 @@ docker compose up -d \
   keycloak keycloak-config postgres-init \
   arango-vector-db db-migrations \
   redis-cache clamav \
-  backend frontend document-repository dataprep \
+  backend frontend document-repository \
   nginx
 ```
 
-What you are **not** starting: the `opea` / `gpu-models` profiles
-(`vllm`, `tei`, `embedding`, `reranker`, `chatqna-xeon-backend-server`,
-`translation`, …). Those need a GPU and are not on the dev path.
+What you are **not** starting:
+
+- the `gpu-models` / `rocm-models` profiles (`vllm`, `tei`,
+  `vllm-embedding`, …) and the `opea` profile (`dataprep-arango-service`).
+  Those need a GPU and are not on the dev path;
+- the always-on agent stack (`agent-run-store-migrations`,
+  `agent-service`, `retrieval-service`, `mock-scheduler`). It has no
+  profile, and chat is answered only through the agent run API: a chat
+  message on this stack fails until you start it with
+  `docker compose up -d agent-service retrieval-service`. It needs the two
+  `AGENT_*` secrets from Step 1, and it answers only with a model endpoint
+  running.
 
 If you only need one service (e.g. frontend-only), bring up only the
 required deps — `depends_on:` chains pull the rest:
@@ -165,9 +181,10 @@ docker compose logs --tail=200 keycloak-config db-migrations   # one-shots
 | `components/gov-chat-backend/` | `backend` | `docker compose build backend && docker compose up -d backend` |
 | `components/gov-chat-frontend/` | `frontend` | `docker compose build frontend && docker compose up -d frontend` |
 | `components/document-repository/` | `document-repository` | `docker compose build document-repository && docker compose up -d document-repository` |
-| `genie-ai-overlay/dataprep/` | `dataprep` | `docker compose build dataprep && docker compose up -d dataprep` |
-| `genie-ai-overlay/chatqna/` | `chatqna` (profile `legacy-query` required, `DEPLOY_LEGACY_QUERY=1`) | `docker compose --profile legacy-query build chatqna && docker compose up -d chatqna` |
-| `genie-ai-overlay/embedding/` etc. | profile-gated OPEA/legacy-query services | rebuild the matching profile |
+| `genie-ai-overlay/dataprep/` | `dataprep-arango-service` | `docker compose --profile opea build dataprep-arango-service && docker compose --profile opea up -d dataprep-arango-service` |
+| `components/agent-service/` | `agent-service` | `docker compose build agent-service && docker compose up -d agent-service` |
+| `components/retrieval-service/` | `retrieval-service` | `docker compose build retrieval-service && docker compose up -d retrieval-service` |
+| `components/okf-server/` | `okf-server` | `docker compose build okf-server && docker compose up -d okf-server` |
 | `mobile/genie_ai_mobile/` | Flutter app | `cd mobile/genie_ai_mobile && flutter run -d <device>` (separate from Compose) |
 | `components/shared/` (shared lib) | rebuild all images that depend on it | `grep -RE "FROM shared\|COPY.*shared" components/ genie-ai-overlay/` first |
 
@@ -265,15 +282,10 @@ the rebuilt SPA on `https://localhost/`.
 curl -sk -F "file=@/tmp/test.pdf" https://localhost/api/files/upload -H "Authorization: Bearer $GENIE_TOKEN"
 ```
 
-**Dataprep / OPEA changes** — invoke directly via its OpenAI-compatible
-endpoint (after `docker compose --profile opea --profile gpu-models up -d`;
-the chatqna endpoint on 8888 additionally needs `--profile legacy-query`
-and `DEPLOY_LEGACY_QUERY=1`):
-
-```bash
-curl -sk -X POST http://localhost:8888/v1/chatqna -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"hi"}]}'
-```
+**Dataprep changes** — start the ingestion tier
+(`docker compose --profile opea up -d`) and trigger ingestion through the
+document repository or admin API. The retired chatqna endpoint on 8888 is
+gone (#3142): the BFF answers through the agent run API.
 
 If you do not see your edit, the most likely cause is that you skipped
 Step 6 — go back and `docker compose build <service> && docker compose up -d

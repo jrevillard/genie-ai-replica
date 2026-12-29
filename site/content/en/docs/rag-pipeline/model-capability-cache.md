@@ -56,7 +56,7 @@ With the cache:
 |---------|---------|--------|
 | `MODEL_DETECT_TTL` | `60` (seconds) | How long a cached model ID is considered fresh. After expiry, the next `get_model_id()` call re-probes. |
 | `VLLM_API_KEY` | unset | If set, sent as `Authorization: Bearer …` on the probe request. |
-| `OPEA_SSL_SKIP_VERIFY` | unset | If `1`, the httpx probe skips TLS verification (for self-signed GPU certs). |
+| `MODEL_SSL_SKIP_VERIFY` | unset | If `1`, the httpx probe skips TLS verification (for self-signed GPU certs). |
 
 Set `MODEL_DETECT_TTL` for each OPEA service that imports
 `core/model_cache.py` (chatqna, retriever, etc.). The env template does
@@ -227,7 +227,7 @@ process has never probed successfully), not an exception.
 | Every call takes ~100 ms (no cache) | The probe is bypassing the cache | The probe path uses `endpoint_url` as the cache key — confirm all callers pass the **same** URL string (no trailing slash, no query params). `_cache.get(endpoint_url)` is exact-string matched. |
 | `stale value served` warning logs but services keep working | vLLM is briefly down; the cache continues serving the last known model | Expected behaviour ("stale > broken"). Investigate vLLM only if the warning persists past `MODEL_DETECT_TTL × 2`. |
 | `clear_cache()` does not take effect | `clear_cache` clears the dict but the next call will probe immediately | That **is** the intended behaviour. If you want to suppress the probe, set `MODEL_DETECT_TTL=999999` instead. |
-| Probe fails with TLS error on self-signed GPU cert | `OPEA_SSL_SKIP_VERIFY=1` is not set | Set the env var. The `verify` argument is derived from it: `_probe` honours `OPEA_SSL_SKIP_VERIFY != "1"` as `True` (verify on) and `== "1"` as `False` (verify off) (`genie-ai-overlay/core/model_cache.py:56`). |
+| Probe fails with TLS error on self-signed GPU cert | `MODEL_SSL_SKIP_VERIFY=1` is not set | Set the env var. The `verify` argument is derived from it: `_probe` honours `MODEL_SSL_SKIP_VERIFY != "1"` as `True` (verify on) and `== "1"` as `False` (verify off) (`genie-ai-overlay/core/model_cache.py:56`). |
 | Two OPEA services disagree about the current model | Each service has its own process-local cache | Within `MODEL_DETECT_TTL` seconds the two will align naturally (the one that probes first updates first; the other will update on its own next probe). For immediate consistency, restart the lagging service. |
 
 ## Operational playbook

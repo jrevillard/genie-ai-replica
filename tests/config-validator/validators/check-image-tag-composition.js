@@ -6,11 +6,10 @@ const { parseEnvTemplate } = require('./parse-env');
  *
  * Why this exists
  * ---------------
- * The three model-serving images (the reranker, the retriever, the
- * dataprep) are the only ones that carry a VARIANT: the slim build, the
- * one without the CUDA stack. The suffix rides on the version tag, so the
- * tag of those three images is composed — version + suffix — while every
- * other image's tag is the version alone.
+ * The dataprep model-serving image is the only remaining one that carries a
+ * VARIANT: the slim build, the one without the CUDA stack. The suffix rides
+ * on the version tag, so the tag of that image is composed — version +
+ * suffix — while every other image's tag is the version alone.
  *
  * Docker Compose resolves an `.env` reference against the values DEFINED
  * ABOVE it in the same file. A suffix composed INTO the `.env`'s own
@@ -23,26 +22,21 @@ const { parseEnvTemplate } = require('./parse-env');
  *
  * The composition therefore lives in docker-compose.yaml, where the order
  * of the `.env` does not matter, and the `.env` template declares NO
- * per-service tag line for those three: a line there would SHADOW the
+ * per-service tag line for that image: a line there would SHADOW the
  * composition and restore the trap.
  *
- * A per-image pin for one of the three is a line the OPERATOR adds to
- * their `.env` (`GENIE_AI_RERANKER_IMAGE_TAG=v2.1.0`): it names the exact
- * tag and never receives the suffix.
+ * A per-image pin is a line the OPERATOR adds to their `.env`
+ * (`GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG=v2.1.0`): it names the exact tag and
+ * never receives the suffix.
  *
  * What is checked
  * ---------------
- *  * the compose image expression of each of the three: the per-service
- *    pin is the OUTER fallback and the suffix sits INSIDE it (a pin
- *    wins outright and takes no suffix);
- *  * the env template: no per-service image-tag line for those three.
+ *  * the compose image expression: the per-service pin is the OUTER fallback
+ *    and the suffix sits INSIDE it (a pin wins outright and takes no suffix);
+ *  * the env template: no per-service image-tag line for that image.
  */
 
-const MODEL_SERVING = [
-  { envName: 'GENIE_AI_RERANKER', repository: 'genie-ai-reranker' },
-  { envName: 'GENIE_AI_DATAPREP_ARANGO', repository: 'genie-ai-dataprep-arango' },
-  { envName: 'GENIE_AI_RETRIEVER_ARANGO', repository: 'genie-ai-retriever-arango' }
-];
+const MODEL_SERVING = { envName: 'GENIE_AI_DATAPREP_ARANGO', repository: 'genie-ai-dataprep-arango' };
 
 const SUFFIX_VARIABLE = 'GENIE_AI_OPEA_IMAGE_TAG_SUFFIX';
 
@@ -102,57 +96,49 @@ function findShadowedVariant(composePath, envTemplatePath) {
   const images = parseComposeImages(composePath);
   const assigned = new Set(parseEnvTemplate(envTemplatePath).variables.map((variable) => variable.name));
 
+  const { envName, repository } = MODEL_SERVING;
+  const pin = `${envName}_IMAGE_TAG`;
+  const where = `docker-compose.yaml (${repository})`;
   const findings = [];
-  for (const { envName, repository } of MODEL_SERVING) {
-    const pin = `${envName}_IMAGE_TAG`;
-    const expression = imageExpression(images, repository);
-    if (!expression) {
-      findings.push({
-        where: `docker-compose.yaml (${repository})`,
-        problem: 'the image is not rendered — the check would be vacuous for it'
-      });
-      continue;
-    }
 
-    // The pin must be the OUTER fallback of the tag, and the suffix must
-    // sit inside it: a pin then wins outright and takes no suffix.
-    const pinStart = expression.indexOf(`\${${pin}:-`);
-    if (pinStart === -1) {
-      findings.push({
-        where: `docker-compose.yaml (${repository})`,
-        problem: `the tag is not read from ${pin} — the per-image pin cannot win`
-      });
-      continue;
-    }
-    const span = fallbackSpan(expression, pinStart);
-    if (!span) {
-      findings.push({
-        where: `docker-compose.yaml (${repository})`,
-        problem: `the ${pin} fallback is malformed`
-      });
-      continue;
-    }
-    if (!span.fallback.includes(SUFFIX_VARIABLE)) {
-      findings.push({
-        where: `docker-compose.yaml (${repository})`,
-        problem:
-          `the ${SUFFIX_VARIABLE} is not composed inside the ${pin} fallback — ` +
-          'a pin would then receive the suffix, and an operator appending the ' +
-          'suffix to their .env would not get the slim build'
-      });
-    }
+  const expression = imageExpression(images, repository);
+  if (!expression) {
+    findings.push({ where, problem: 'the image is not rendered — the check would be vacuous for it' });
+    return findings;
+  }
 
-    // The env template must declare NO per-service tag for those three:
-    // such a line shadows the composition and the fat build comes back.
-    if (assigned.has(pin)) {
-      findings.push({
-        where: `env (${pin})`,
-        problem:
-          'the template declares a per-service image tag for a model-serving image — ' +
-          'it shadows the version and the variant, so the fat build is pulled ' +
-          'silently. A pin for these three is a line the OPERATOR adds.'
-      });
-    }
+  // The pin must be the OUTER fallback of the tag, and the suffix must
+  // sit inside it: a pin then wins outright and takes no suffix.
+  const pinStart = expression.indexOf(`\${${pin}:-`);
+  if (pinStart === -1) {
+    findings.push({ where, problem: `the tag is not read from ${pin} — the per-image pin cannot win` });
+    return findings;
+  }
+  const span = fallbackSpan(expression, pinStart);
+  if (!span) {
+    findings.push({ where, problem: `the ${pin} fallback is malformed` });
+    return findings;
+  }
+  if (!span.fallback.includes(SUFFIX_VARIABLE)) {
+    findings.push({
+      where,
+      problem:
+        `the ${SUFFIX_VARIABLE} is not composed inside the ${pin} fallback — ` +
+        'a pin would then receive the suffix, and an operator appending the ' +
+        'suffix to their .env would not get the slim build'
+    });
+  }
+
+  // The env template must declare NO per-service tag for that image:
+  // such a line shadows the composition and the fat build comes back.
+  if (assigned.has(pin)) {
+    findings.push({
+      where: `env (${pin})`,
+      problem:
+        'the template declares a per-service image tag for the model-serving image — ' +
+        'it shadows the version and the variant, so the fat build is pulled ' +
+        'silently. A pin is a line the OPERATOR adds.'
+    });
   }
   return findings;
 }

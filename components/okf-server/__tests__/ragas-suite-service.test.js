@@ -887,13 +887,14 @@ describe('run', () => {
     expect(doc.metrics).toEqual([...svc.DEFAULT_METRICS, 'factual_correctness']);
   });
 
-  // Live incident 2026-10-19: the answer leg's condensed prompt produced
-  // terse extractive answers ("101,746") that RAGAS answer_relevancy
-  // structurally fails (reverse question generation from a bare number is
-  // generic — measured 0.415 vs 1.00 for the chat-shaped answer on the
-  // same question, contexts and judge). The benchmark must answer the way
-  // the deployed chat answers.
-  it('the answer leg serves with the chatqna contract, not a terse extractive prompt', async () => {
+  // Live incident 2026-10-19: a prompt-less answer leg produced terse
+  // extractive answers ("101,746") that RAGAS answer_relevancy structurally
+  // fails (reverse question generation from a bare number is generic —
+  // measured 0.415 vs 1.00 for the chat-shaped answer on the same question,
+  // contexts and judge). The whatif replay therefore answers under a FIXED
+  // chat-shaped system prompt: the legacy chat is retired, but its built-in
+  // default stays as the replay's answer contract.
+  it('the answer leg serves with the chat-shaped contract, not a terse extractive prompt', async () => {
     const sk = await makeSuite();
     const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
     await begun.done;
@@ -906,10 +907,10 @@ describe('run', () => {
     const user = call[0][1].content;
     expect(user).toContain('Relevant content from the knowledge base');
     expect(user).not.toContain('Answer the question using ONLY');
-    // 8-7 (David 2026-10-20): the answer leg resolves its OWN model-config
-    // service — 'ragas_answers', never the tagging default. Unchecked (the
-    // default) it answers with the deployment chat; the fidelity block below
-    // records that honestly.
+    // 2026-10-20: the answer leg resolves its OWN model-config service —
+    // 'ragas_answers', never the tagging default. Unchecked (the default) it
+    // answers with the deployment chat; the fidelity block below records
+    // that honestly.
     expect(call[1]).toMatchObject({ service: 'ragas_answers' });
   });
 
@@ -1061,16 +1062,29 @@ describe('run', () => {
     }
   });
 
-  it('a pinned CHATQNA_SYSTEM_PROMPT overrides the built-in chat default', async () => {
+  it('answers under the fixed built-in prompt and ignores CHATQNA_SYSTEM_PROMPT', async () => {
+    // The legacy chat and its prompt knob are retired: a value left in the
+    // environment must not reach the replay's answer leg.
     process.env.CHATQNA_SYSTEM_PROMPT = 'PINNED CHAT CONTRACT';
     try {
       const sk = await makeSuite();
       const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
       await begun.done;
       const call = frontmatterService.vllmChatCompletions.mock.calls.find(
-        (c) => c[0] && c[0][0] && c[0][0].role === 'system' && c[0][0].content === 'PINNED CHAT CONTRACT'
+        (c) => c[0] && c[0].some((m) => m.role === 'system')
       );
       expect(call).toBeTruthy();
+      const system = call[0].find((m) => m.role === 'system').content;
+      expect(system).toContain('friendly and polite information assistant');
+      expect(system).not.toBe('PINNED CHAT CONTRACT');
+      // The run records the sha of what the leg actually sent.
+      const doc = await svc.getRunSuite('me', sk, begun.run_key);
+      const sha = require('crypto').createHash('sha256').update(system).digest('hex').slice(0, 16);
+      expect(doc.payload.fidelity.prompt).toEqual({ system_prompt_sha: sha, source: 'builtin-default' });
+      // The shipped prompt's own sha: a change to the text changes every
+      // future whatif run's answer contract, so it must be a deliberate
+      // test update, never a silent drift.
+      expect(sha).toBe('7873bdba8f3f9319');
     } finally {
       delete process.env.CHATQNA_SYSTEM_PROMPT;
     }
@@ -2664,8 +2678,7 @@ describe('serve mode — the benchmark answers through the agent run API (#2460,
         lambda_mult: 0.5,
         strategy: 'adaptive',
         top_n: 3,
-        threshold: 0.75,
-        enforce_abstention: true
+        threshold: 0.75
       });
     } finally {
       global.fetch = baseFetch;
@@ -4386,18 +4399,14 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     expect(g.why).toMatch(/0 abstention/);
     expect(g.why).toMatch(/1,283/); // toLocaleString('en-US') — deterministic grouping
     expect(g.trade_off).toMatch(/abstention|brevity|coverage/i);
-    // The whatif replay still answers through the config-B pipeline, so ITS
-    // advice names the chatqna prompt family.
+    // The whatif replay has no prompt override (its system prompt is fixed):
+    // no prompt-advice entry is emitted for it.
     const whatif = svc.buildEnvAdvice({
       attributions,
       runFacts: { rows: 50, abstentions: 0, mean_answer_chars: 1283 },
       mode: 'whatif'
     });
-    const wg = whatif.find((e) => e.id === 'grounding-prompt');
-    expect(wg.component).toMatch(/okf-server/);
-    expect(wg.changes[0].env).toBe('CHATQNA_SYSTEM_PROMPT');
-    expect(wg.changes[0].note).toMatch(/answers IN okf-server/);
-    expect(wg.apply).toMatch(/recreate okf-server/);
+    expect(whatif.find((e) => e.id === 'grounding-prompt')).toBeUndefined();
   });
 
   it('fires the abstention rule only when the run actually abstained', () => {
@@ -4419,19 +4428,14 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
     expect(a.changes.map((c) => c.env)).toContain('AGENT_RUN_SYSTEM_PROMPT');
     expect(a.apply).toMatch(/governance itself is code/);
     expect(a.trade_off).toMatch(/hallucination|faithfulness/i);
-    // The whatif replay answers IN okf-server and abstains through
-    // okf-server code (matchAbstention + the model JSON flag) — its advice
-    // names the okf-server answer prompt, the only lever it has.
+    // The whatif replay has no prompt override (its system prompt is fixed):
+    // no abstention-prompt advice entry is emitted for it.
     const wsome = svc.buildEnvAdvice({
       attributions: [row('new-9', 'abstention', ['answer_relevancy'])],
       runFacts: { rows: 50, abstentions: 4, mean_answer_chars: 400 },
       mode: 'whatif'
     });
-    const wa = wsome.find((e) => e.id === 'abstention-contract');
-    expect(wa.component).toMatch(/okf-server/);
-    expect(wa.changes.map((c) => c.env)).toContain('CHATQNA_SYSTEM_PROMPT');
-    expect(wa.changes.map((c) => c.env)).not.toContain('CHATQNA_ABSTENTION_INSTRUCTIONS');
-    expect(wa.apply).toMatch(/matchAbstention/);
+    expect(wsome.find((e) => e.id === 'abstention-contract')).toBeUndefined();
   });
 
   it('escalates to the embedding-model note when the K the evidence demands crosses ~100', () => {
@@ -4459,9 +4463,6 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
       'OKF_RAGAS_CANDIDATE_K',
       'RERANKER_TOP_N',
       'RERANKING_THRESHOLD',
-      'CHATQNA_SYSTEM_PROMPT',
-      'CHATQNA_ABSTENTION_INSTRUCTIONS',
-      'CHATQNA_ENFORCE_ABSTENTION',
       'AGENT_RUN_SYSTEM_PROMPT',
       'EMBEDDING_MODEL_ID'
     ]);

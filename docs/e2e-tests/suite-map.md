@@ -784,6 +784,15 @@ docker compose logs backend --since 1m 2>&1 | grep "user_profile_retrieved" | gr
 
 ### Test F.2 — The Bearer Token Is Forwarded to OPEA Services
 
+> **Retired with the legacy query path (#3142, #3145).** This test, F.5 and
+> F.8 target the chatqna pipeline, which is deleted: their checks always take
+> the `SKIP` branch below, and `DEPLOY_OPEA=1` does not bring the service
+> back. `CONTEXT_OPTION=test-mode` no longer answers from a mock either — the
+> backend has one answering path, the agent run API, which validates the
+> caller's bearer at its own ingress. Retargeting the bearer-forwarding and
+> response-shape checks to the agent path is follow-up work; the text below
+> is kept as the record of what the legacy harness verified.
+
 **Given** an authenticated request is made to an OPEA service endpoint
 **When** the backend calls an OPEA service via the worker thread (`opea-worker.js`)
 **Then** the caller's `Authorization: Bearer` header is forwarded on the OPEA HTTP request
@@ -802,8 +811,8 @@ if ! docker ps --format '{{.Names}}' | grep -q "chatqna-xeon-backend-server"; th
 else
   # Make a chat query — it can only succeed if the backend forwarded the
   # Bearer token AND chatqna validated it against Keycloak JWKS.
-  # (Requires a real OPEA pipeline: CONTEXT_OPTION=test-mode bypasses the
-  # OPEA call and answers 201 with a mock, exercising nothing.)
+  # (CONTEXT_OPTION=test-mode no longer answers from a mock — see the note
+  # above this test.)
   # (POST /api/queries is the chat endpoint; the bound sits above the
   # backend's 120 s OPEA worker timeout — a cold vLLM can take a minute)
   HTTP_CODE=$(curl -sk --max-time 180 -X POST "https://localhost/api/queries" \

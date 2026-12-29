@@ -1,8 +1,9 @@
 # =============================================================================
 # GENIE.AI — OpenTelemetry Collector Configuration
 # =============================================================================
-# Receives OTLP traces from instrumented services (backend, chatqna, retriever,
-# dataprep, reranker) and exports metrics to VictoriaMetrics.
+# Receives OTLP traces from instrumented services (backend, document-repository,
+# okf-server, agent-service, retrieval-service, dataprep) and exports metrics to
+# VictoriaMetrics.
 # Receives container logs via Docker fluentd logging driver and forwards to
 # VictoriaLogs.
 # Exports traces to VictoriaTraces for distributed trace storage and query.

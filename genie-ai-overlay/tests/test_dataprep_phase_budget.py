@@ -142,7 +142,6 @@ def _stub_graph_phase_ingest(dp):
     dp.db = MagicMock()
     dp._fetch_all_labels = AsyncMock(return_value=["Tax:IVA"])
     dp._load_and_chunk = AsyncMock(return_value=["chunk one", "chunk two"])
-    dp._run_guardrail = AsyncMock(return_value={"success": True})
     dp._update_doc_status = AsyncMock()
     dp._apply_contextualization = AsyncMock(side_effect=lambda c, i, f: (list(c), []))
     dp._apply_labels = AsyncMock(
@@ -1639,7 +1638,6 @@ def _run_degraded_ingest(monkeypatch, *, degraded, contextual_reasons=None):
     dp.db = MagicMock()
     dp._fetch_all_labels = AsyncMock(return_value=["Tax:IVA"])
     dp._load_and_chunk = AsyncMock(return_value=["chunk one", "chunk two"])
-    dp._run_guardrail = AsyncMock(return_value={"success": True})
     dp._update_doc_status = AsyncMock()
     dp._apply_contextualization = AsyncMock(side_effect=lambda c, i, f: (list(c), list(contextual_reasons or [])))
     dp._apply_labels = AsyncMock(

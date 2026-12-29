@@ -5,18 +5,17 @@ const { extractCommittableUnit } = require('../../src/domain/translation/stream-
 const { languageForLog } = require('../../src/domain/translation/language-log');
 const { writeSSEFrame } = require('../../src/domain/sse-frame');
 
-// The streaming-translation unit relay, extracted from the
-// query-routes streaming handler. ONE home, consumed by both
-// paths — the legacy chatqna relay and the agentic frame writer — so the
-// translation behaves as today on both: complete units (sentence/paragraph
-// boundaries) are committed to the translator while the stream runs, and a
-// failed unit latches the relay so the answer stays in English for its
-// remainder with the failure reported on `done`.
+// The streaming-translation unit relay of the agentic frame writer.
+// Complete units (sentence/paragraph boundaries) are committed to the
+// translator while the stream runs, and a failed unit latches the relay so
+// the answer stays in English for its remainder with the failure reported
+// on `done`.
 //
-// The relay owns the state the legacy handler kept inline: the EN buffer
-// (`pendingEn`), the ordered translation chain, and the failure latch. The
-// extraction is verbatim — the legacy SSE translation suite
-// (__tests__/routes/query-routes.test.js "SSE translation") pins equivalence.
+// The relay owns the EN buffer (`pendingEn`), the ordered translation chain
+// and the failure latch. Its behaviour is pinned by the relay's own suite
+// (__tests__/services/translation/stream-unit-relay.test.js) and by the
+// translation cases of the agentic frame writer's SSE suite
+// (__tests__/routes/agent-frame-writer.test.js).
 
 /**
  * Build a unit relay for one streaming response.
@@ -37,7 +36,7 @@ const { writeSSEFrame } = require('../../src/domain/sse-frame');
  *   must never spend a model call on a dead response — and units scheduled
  *   after the abort skip the model call and go out in English while the
  *   response still accepts frames, so the answer keeps its tail.
- * @returns {Object} `{ onChunk, flush, hasDeliveredContent }`.
+ * @returns {Object} `{ onChunk, flush }`.
  */
 function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal }) {
   let pendingEn = '';
@@ -48,17 +47,10 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
   // and the failure is reported on `done` like any other one.
   let failed = !translator;
   let loggedActive = false;
-  // Did any ANSWER TEXT reach the client? The relay buffers the English
-  // source until a unit boundary completes, so the upstream can have spoken
-  // while the client holds nothing: the buffered text is dropped when the
-  // stream breaks before the flush. The caller asks this question when it
-  // has to tell the client what the broken stream left it with.
-  let deliveredContent = false;
 
   const writeChunk = (content) => {
     if (!res.writableEnded) {
       writeSSEFrame(res, { type: 'chunk', content });
-      if (content) deliveredContent = true;
     }
   };
 
@@ -109,7 +101,7 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
         }
         const body = empty ? `${content}${separator}` : `${translated.trim()}${separator}`;
         // Debug instrumentation for the streaming-translation path: the unit
-        // content the real chatqna stream produced, its separator, and the
+        // content the agent stream produced, its separator, and the
         // translator's output (head/tail). Emitted at debug level only —
         // silent in production (LOG_LEVEL=info), toggle debug to investigate
         // formatting/structure issues without a redeploy.
@@ -209,18 +201,6 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
         await translationChain;
       }
       return failed;
-    },
-
-    /**
-     * Did any answer text reach the client? The relay buffers the English
-     * source until a unit boundary completes, so "the upstream spoke" and
-     * "the client holds an answer" are two different facts — this is the
-     * second one.
-     *
-     * @returns {boolean} True when at least one chunk carrying text was written.
-     */
-    hasDeliveredContent() {
-      return deliveredContent;
     }
   };
 }

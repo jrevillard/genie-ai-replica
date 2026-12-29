@@ -245,7 +245,7 @@ async function withServer(faults) {
   programQuery(mockDb, faults);
   dbService.getConnection.mockResolvedValue(mockDb);
   dbService.getDb.mockResolvedValue(mockDb);
-  const fresh = require('../services/crawl-conversion-service');
+  const fresh = require('../src/host/composition').crawlConversionService;
   return { fresh, mockDb };
 }
 

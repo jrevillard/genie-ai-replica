@@ -63,7 +63,7 @@ QUERY PIPELINE:
 ## The Six Model Roles
 
 GENIE.AI has **six distinct AI model roles**, served by **two vLLM instances** and **two TEI instances**
-(NVIDIA default; the Strix Halo profile runs four vLLM instances — see Profile E below):
+(NVIDIA default; the Strix Halo profile runs three vLLM instances — see Profile E below):
 
 | # | Role | Docker Service | Config Variable | Shared With | License Sensitivity |
 |---|------|---------------|-----------------|-------------|-------------------|
@@ -744,16 +744,16 @@ must stay under the operator's 27 GB ceiling, decision 2026-11-11; the
 |---|---|---|---|
 | Main vLLM | `ibm-granite/granite-3.1-2b-instruct` (half) | 0.28 (~12.8 GiB: ~4.3 GiB weights + ~3.8 GiB KV + overhead) | **49152** |
 | Translation vLLM | `google/gemma-3-1b-it` | 0.12 (~5.5 GiB: ~2 GiB weights + an 8192 KV window, with margin) | 8192 |
-| Reranker vLLM (Task 14) | `BAAI/bge-reranker-v2-m3` | 0.05 (~2.3 GiB claimed; spike measured 1.56 GiB touched) | 8192 |
-| Embedding vLLM (Task-14 mirror) | `BAAI/bge-large-en-v1.5` (pooling, `EMBEDDING_BACKEND=vllm`) | 0.05 (overlay default) | 512 |
+| Embedding vLLM | `BAAI/bge-large-en-v1.5` (pooling, `EMBEDDING_BACKEND=vllm`) | 0.05 (compose default) | 512 |
 
-The two TEI containers still start on the CPU image and claim zero GTT;
-on this profile they serve nothing — with `RERANKER_BACKEND=vllm` and
-`EMBEDDING_BACKEND=vllm` both consumers read the vLLM pooling instances.
+The two TEI containers still start on the CPU image and claim zero GTT.
+On this profile they serve retrieval-service's query embedding and
+reranking, while dataprep's corpus embedding runs on the `vllm-embedding`
+pooling instance (`EMBEDDING_BACKEND=vllm`).
 
 Coexistence verified: peak GTT ~19.6 GiB at the 2B sizing with the two
-main LLM instances healthy, before the two extra 0.05 pooling instances
-(the reranker measured ~1.6 GiB touched; the shipped tier peaks ≤ ~22 GiB).
+main LLM instances healthy, before the extra 0.05 pooling instance (the
+shipped tier peaks ≤ ~22 GiB).
 
 Notes:
 
@@ -767,20 +767,9 @@ Notes:
 - Guided JSON (`response_format={"type":"json_object"}`) verified on the
   ROCm vLLM image — the labeling role keeps its model requirement.
 - The TEI ROCm image fails on gfx1151 (Instinct-only kernels); the CPU
-  image serves the models fine on 32 cores — but on this profile the
-  embedder is the fourth vLLM instance, not TEI (see the table above).
-- **The reranker is NOT on TEI here.** The reranker wrapper's
-  `RERANKER_BACKEND=vllm` switch points it at a third vLLM instance
-  serving the same `BAAI/bge-reranker-v2-m3` cross-encoder on the GPU
-  (its `/v1/rerank` API is the Cohere shape; the wrapper normalizes it).
-  TEI stays the default backend on every other deployment — the NVIDIA
-  path keeps TEI on GPU, where it is the more efficient server. The
-  vLLM reranker scores a 5-doc batch in ~164 ms warm (spike-measured),
-  and moves the reranker's ~5 GiB host-RAM footprint (the CPU image's
-  buffer pools, already batch-capped) into ~2 GiB of mostly-idle GTT.
-  An upstream TEI release with RDNA-capable kernels only needs the two
-  `TEI_EMBEDDING_IMAGE` / `TEI_RERANKING_IMAGE` pins flipped back — the
-  switch is one env var.
+  image serves retrieval-service's query embedding and reranking on 32
+  cores, while corpus embedding runs on the third vLLM instance
+  (`vllm-embedding`, `EMBEDDING_BACKEND=vllm`).
 
 ```bash
 # Strix Halo (values ship in env.strixhalo, used with --profile rocm-models)
@@ -798,12 +787,7 @@ VLLM_TRANSLATION_DTYPE=auto
 
 DOCLING_DEVICE=cpu
 
-# Reranker + embeddings pool on their own vLLM instances (Task 14 + mirror)
-RERANKER_BACKEND=vllm
-RERANKER_VLLM_ENDPOINT=http://vllm-reranker:8000
-RERANKER_VLLM_MODEL=BAAI/bge-reranker-v2-m3
-VLLM_RERANKER_MODEL_ID=BAAI/bge-reranker-v2-m3
-
+# Corpus embeddings pool on their own vLLM instance
 EMBEDDING_BACKEND=vllm
 EMBEDDING_VLLM_ENDPOINT=http://vllm-embedding:8000
 VLLM_EMBEDDING_MODEL_ID=BAAI/bge-large-en-v1.5

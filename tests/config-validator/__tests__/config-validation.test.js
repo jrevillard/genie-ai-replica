@@ -134,7 +134,6 @@ describe('Configuration Validation Suite', () => {
     'VUE_PROXY_HOST', // Build-time variable
     'VUE_APP_CSP_CONNECT_SRC', // Build-time variable
     'KEYCLOAK_ADDITIONAL_REALMS', // Used by backend
-    'OPEA_HOST', // Used by backend code
     'CONTEXT_OPTION', // Used by backend code
     'SESSION_EXPIRATION_TIME', // Used by backend code
     'VLLM_API_KEY', // Optional, used by OPEA services
@@ -314,7 +313,7 @@ describe('Configuration Validation Suite', () => {
 
     test('DEPLOY_OPEA controls the expected OPEA services', () => {
       expect(Object.keys(validateFeatureFlags(envParsed, composeVars).opeaServiceVars).length).toBeGreaterThanOrEqual(
-        10
+        8
       );
     });
 
@@ -345,22 +344,9 @@ describe('Configuration Validation Suite', () => {
       expect(result.warnings.filter((w) => w.includes('Unknown GPU parameter'))).toEqual([]);
     });
 
-    test('StrixHalo pins the vLLM reranker backend with a valid enum value', () => {
-      const parsed = parseGpuProfile(STRIXHALO_FILE);
-      const backend = parsed.variables.find((v) => v.name === 'RERANKER_BACKEND');
-      expect(backend).toBeDefined();
-      expect(backend.value).toBe('vllm');
-      const result = validateHardwareProfile(STRIXHALO_FILE, 'STRIX HALO (iGPU unified memory)');
-      // The six Task-14 variables must be in GPU_RANGES: an unknown-parameter
-      // warning here means the validator vocabulary lags the profile file.
-      expect(result.warnings.filter((w) => w.includes('Unknown GPU parameter'))).toEqual([]);
-      expect(result.errors).toEqual([]);
-    });
-
     test('StrixHalo pins the vLLM embedding backend with a valid enum value', () => {
-      // Task-14 mirror: same pin as the reranker test above — the profile
-      // flips EMBEDDING_BACKEND to vllm, the endpoint names the pooling
-      // instance, and every new variable must be in GPU_RANGES or the
+      // The profile flips EMBEDDING_BACKEND to vllm and the endpoint names the
+      // pooling instance; every new variable must be in GPU_RANGES or the
       // unknown-parameter warning fires here.
       const parsed = parseGpuProfile(STRIXHALO_FILE);
       const backend = parsed.variables.find((v) => v.name === 'EMBEDDING_BACKEND');
@@ -1087,21 +1073,24 @@ describe('Configuration Validation Suite', () => {
       expect(vars.OKF_RAGAS_RERANK_CONCURRENCY && vars.OKF_RAGAS_RERANK_CONCURRENCY.default).toBe('3');
     });
 
-    test('the SERVE-mode benchmark URL lands in all four sites (2026-10-23, agent run API since #2460)', () => {
+    test('OKF_RAGAS_SERVE_URL is retired from the env templates (#3145)', () => {
       // SERVE is the benchmark default: the question goes through the SAME
       // agent run API citizens take through the BFF (ADR agentic-018 step
-      // 12). whatif runs (knob experiments) ignore it.
-      const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const okfBlock = full.slice(full.indexOf('  okf-server:'), full.indexOf('  pii-service:'));
-      expect(okfBlock).toMatch(
-        /- OKF_RAGAS_SERVE_URL=\$\{OKF_RAGAS_SERVE_URL:-http:\/\/agent-service:8010\/v1\/runs\}/
-      );
+      // 12). The code default is that endpoint; the deployment templates no
+      // longer carry the row.
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
-      expect(envText).toMatch(/^#\s*OKF_RAGAS_SERVE_URL=http:\/\/agent-service:8010\/v1\/runs.*$/m);
+      expect(envText).not.toMatch(/OKF_RAGAS_SERVE_URL/);
       const vars = parseAnsibleEnvVars(
         fs.readFileSync(path.resolve(__dirname, '../../../deploy/ansible/templates/env.j2'), 'utf8')
       );
-      expect(vars.OKF_RAGAS_SERVE_URL && vars.OKF_RAGAS_SERVE_URL.default).toBe('http://agent-service:8010/v1/runs');
+      expect(vars.OKF_RAGAS_SERVE_URL).toBeUndefined();
+      const composeText = fs.readFileSync(COMPOSE_FILE, 'utf8');
+      expect(composeText).not.toMatch(/OKF_RAGAS_SERVE_URL/);
+      const suiteSource = fs.readFileSync(
+        path.resolve(__dirname, '../../../components/okf-server/src/domain/ragas/suite.js'),
+        'utf8'
+      );
+      expect(suiteSource).toContain("'http://agent-service:8010/v1/runs'");
     });
 
     test('the judge cache + liveness-horizon vars land in all four sites (2026-10-18 batch)', () => {
@@ -1396,24 +1385,16 @@ describe('Configuration Validation Suite', () => {
     });
   });
 
-  // --- Review #1350 closeout: the retriever fan-out/route knobs are now
-  // emitted UNCONDITIONALLY by env.j2 (they used to be `is defined`-guarded,
-  // so an ansible host without those group_vars rendered an .env without
-  // them — invisible to the operator and to parity checks, while compose
-  // always pinned the same defaults). This family check pins compose ↔ env.j2;
-  // the retriever CODE defaults (genie-ai-overlay/retriever/config.py:280-355)
-  // were verified to match by hand at the time of writing but are NOT
-  // asserted here — they are comment-covered, not assertion-covered (follow-up
-  // tracked on #1350).
-  describe('AC8b: retriever fan-out/route defaults agree across compose and ansible', () => {
+  // --- Review #1350 closeout: the retriever route knobs are emitted
+  // UNCONDITIONALLY by env.j2 (they used to be `is defined`-guarded, so an
+  // ansible host without those group_vars rendered an .env without them —
+  // invisible to the operator and to parity checks, while compose always
+  // pinned the same defaults). This family check pins compose ↔ env.j2; the
+  // route-gate authority (genie-ai-overlay/retriever/config.py) is verified
+  // by route-knob-parity.test.js. The legacy FANOUT family was retired with
+  // the legacy retriever (#3127 Phase 2a).
+  describe('AC8b: retriever route defaults agree across compose and ansible', () => {
     const RETRIEVER_FAMILY = [
-      'RETRIEVER_FANOUT_ENABLED',
-      'RETRIEVER_FANOUT_MAX_GRAPHS',
-      'RETRIEVER_FANOUT_PER_GRAPH_TIMEOUT_MS',
-      'RETRIEVER_FANOUT_CANDIDATE_CAP_PER_GRAPH',
-      'RETRIEVER_FANOUT_CANDIDATE_CAP_GLOBAL',
-      'RETRIEVER_FANOUT_SPINE_MAX_HOPS',
-      'RETRIEVER_FANOUT_EXTRACTED_HOP_CAP',
       'RETRIEVER_ROUTE_ENABLED',
       'RETRIEVER_ROUTE_TOP_K',
       'RETRIEVER_ROUTE_MIN_CHUNKS',
@@ -2415,7 +2396,7 @@ describe('Configuration Validation Suite', () => {
         composeFile: COMPOSE_FILE,
         ansibleEnvFile: ENV_TEMPLATE_FILE,
         envTemplateFile: ENV_FILE,
-        overlayDir: path.join(ROOT, 'genie-ai-overlay')
+        repoRoot: ROOT
       });
     });
 
@@ -2437,27 +2418,28 @@ describe('Configuration Validation Suite', () => {
 
       const COMPOSE = [
         'services:',
-        '  retriever-arango-service:',
+        '  retrieval-service:',
         '    environment:',
-        '      RETRIEVER_ARANGO_K: ${RETRIEVER_ARANGO_K:-4}',
+        '      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-4}',
         ''
       ].join('\n');
       const WITH_FILTER_STRATEGY =
-        COMPOSE + '      RETRIEVER_ARANGO_FILTER_STRATEGY: ${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}\n';
+        COMPOSE + '      - RETRIEVER_ARANGO_FILTER_STRATEGY=${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}\n';
+      const CONFIG_PATH = 'components/retrieval-service/retrieval_service/config.py';
       const READ_K = 'K = os.getenv("RETRIEVER_ARANGO_K", "4")\n';
       const READ_FILTER_STRATEGY = 'STRATEGY = os.getenv("RETRIEVER_ARANGO_FILTER_STRATEGY", "OR")\n';
 
       const CASES = [
         {
           name: 'a knob the retriever receives and the code reads is not reported',
-          files: { 'docker-compose.yaml': COMPOSE, 'overlay/retriever/config.py': READ_K },
+          files: { 'docker-compose.yaml': COMPOSE, [CONFIG_PATH]: READ_K },
           reported: []
         },
         {
           name: 'a knob the retriever receives and no service reads is reported',
           files: {
             'docker-compose.yaml': WITH_FILTER_STRATEGY,
-            'overlay/retriever/config.py': READ_K
+            [CONFIG_PATH]: READ_K
           },
           reported: ['RETRIEVER_ARANGO_FILTER_STRATEGY']
         },
@@ -2466,7 +2448,7 @@ describe('Configuration Validation Suite', () => {
           files: {
             'docker-compose.yaml': COMPOSE,
             'env.j2': 'RETRIEVER_ARANGO_FILTER_STRATEGY={{ retriever_arango_filter_strategy }}\n',
-            'overlay/retriever/config.py': READ_K + READ_FILTER_STRATEGY
+            [CONFIG_PATH]: READ_K + READ_FILTER_STRATEGY
           },
           reported: ['RETRIEVER_ARANGO_FILTER_STRATEGY']
         },
@@ -2474,15 +2456,35 @@ describe('Configuration Validation Suite', () => {
           name: 'a knob the code reads and no deployment file sets is reported',
           files: {
             'docker-compose.yaml': COMPOSE,
-            'overlay/retriever/config.py': READ_K + 'GHOST = os.getenv("RETRIEVER_ARANGO_GHOST", "OR")\n'
+            [CONFIG_PATH]: READ_K + 'GHOST = os.getenv("RETRIEVER_ARANGO_GHOST", "OR")\n'
           },
           reported: ['RETRIEVER_ARANGO_GHOST']
+        },
+        {
+          // The production spelling: the config loader reads its knobs
+          // through the mapping it is handed, not through os.getenv.
+          name: 'a read through the mapping the config loader is handed counts as a read',
+          files: {
+            'docker-compose.yaml': WITH_FILTER_STRATEGY,
+            [CONFIG_PATH]: READ_K + 'STRATEGY = source.get("RETRIEVER_ARANGO_FILTER_STRATEGY", "OR")\n'
+          },
+          reported: []
+        },
+        {
+          // The receiver is anchored: a mapping merely NAMED like the one
+          // the loader is handed is another mapping.
+          name: 'a read through a look-alike mapping does not count as a read',
+          files: {
+            'docker-compose.yaml': WITH_FILTER_STRATEGY,
+            [CONFIG_PATH]: READ_K + 'STRATEGY = env_source.get("RETRIEVER_ARANGO_FILTER_STRATEGY", "OR")\n'
+          },
+          reported: ['RETRIEVER_ARANGO_FILTER_STRATEGY']
         },
         {
           name: 'a commented-out read does not count as a read',
           files: {
             'docker-compose.yaml': WITH_FILTER_STRATEGY,
-            'overlay/retriever/config.py': READ_K + '# ' + READ_FILTER_STRATEGY
+            [CONFIG_PATH]: READ_K + '# ' + READ_FILTER_STRATEGY
           },
           reported: ['RETRIEVER_ARANGO_FILTER_STRATEGY']
         },
@@ -2490,8 +2492,8 @@ describe('Configuration Validation Suite', () => {
           name: 'a read by a service outside the retrieval path does not count as a read',
           files: {
             'docker-compose.yaml': WITH_FILTER_STRATEGY,
-            'overlay/retriever/config.py': READ_K,
-            'overlay/dataprep/genieai_dataprep_arangodb.py': READ_FILTER_STRATEGY
+            [CONFIG_PATH]: READ_K,
+            'components/dataprep/genieai_dataprep_arangodb.py': READ_FILTER_STRATEGY
           },
           reported: ['RETRIEVER_ARANGO_FILTER_STRATEGY']
         }
@@ -2517,7 +2519,7 @@ describe('Configuration Validation Suite', () => {
           composeFile: path.join(root, 'docker-compose.yaml'),
           ansibleEnvFile: path.join(root, 'env.j2'),
           envTemplateFile: path.join(root, 'env'),
-          overlayDir: path.join(root, 'overlay')
+          repoRoot: root
         });
       }
 

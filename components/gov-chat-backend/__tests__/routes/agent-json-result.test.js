@@ -1,20 +1,17 @@
 'use strict';
 
 // The non-streaming JSON path's I/O matrix as executable
-// checks. AGENT_ENABLED=1 is set BEFORE any module loads (the routing helper
-// reads it once at module load), so every test here exercises the AGENTIC
-// branch of POST /api/queries through the REAL endpoint: the route wiring,
-// the REAL createQuery agentic branch, the REAL seam consumer
-// (runAgentJsonTurn) and the ONE persist/analytics tail — with the query
-// service's DB collections injected as mocks and axios (the /v1/runs leg)
-// scripted per test. The legacy suite (query-routes.test.js, flag off) pins
-// the byte-identical legacy path; the streaming suite
-// (agent-frame-writer.test.js) pins the other entry of the same contract.
+// checks. Every test here exercises the AGENTIC branch of POST /api/queries
+// through the REAL endpoint: the route wiring, the REAL createQuery agentic
+// branch, the REAL seam consumer (runAgentJsonTurn) and the ONE
+// persist/analytics tail — with the query service's DB collections injected
+// as mocks and axios (the /v1/runs leg) scripted per test. The streaming
+// suite (agent-frame-writer.test.js) pins the other entry of the same
+// contract.
 
 require('../setup-env');
 const { EXECUTION_VERSIONS } = require('../fixtures/agent-run-attribution');
 
-process.env.AGENT_ENABLED = '1';
 delete process.env.AGENT_SERVICE_URL;
 delete process.env.STREAMING_TRANSLATION_ENABLED;
 
@@ -126,7 +123,6 @@ beforeAll(() => {
 });
 afterAll(() => {
   process.exit = originalExit;
-  delete process.env.AGENT_ENABLED;
 });
 
 const { createApp } = require('../../src/host/main');
@@ -356,13 +352,15 @@ describe('POST /api/queries — the agentic success contract', () => {
         })
       })
     );
-    // An agentic answer cannot name routed graphs (the citation envelope
-    // carries no graph_name by contract): the sticky set is left UNTOUCHED —
-    // no `okfRoutedGraphs` key on the payload, never a false reset. (The
-    // LAST update is the tail; the first is the run-start attribution
-    // write.)
-    const tailCall = collections.update.mock.calls[collections.update.mock.calls.length - 1];
-    expect(tailCall[1]).not.toHaveProperty('okfRoutedGraphs');
+    // An agentic answer names no routed graphs (its citation envelope
+    // carries no graph_name by contract): the session's sticky set is left
+    // untouched — no update of the turn carries an `okfRoutedGraphs` key, so
+    // the turn neither writes nor resets it. (The only update observed here
+    // is the tail; the run-start attribution write rides the `db.query` AQL
+    // merge, which touches the metadata block only.)
+    for (const update of collections.update.mock.calls) {
+      expect(update[1]).not.toHaveProperty('okfRoutedGraphs');
+    }
     expect(analytics.recordQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -468,21 +466,6 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(logger.warn).not.toHaveBeenCalledWith('AgentJsonResult.seam_parse_error', expect.anything());
   });
 
-  it('a test-mode deployment stays deterministic whatever the flag says (mock outranks the agent)', async () => {
-    process.env.CONTEXT_OPTION = 'test-mode';
-    try {
-      const response = await postQuery();
-
-      // The mock branch served: no agent leg, no /v1/runs call.
-      expect(axios.post).not.toHaveBeenCalled();
-      expect(response.status).toBe(201);
-      expect(response.body.response).toContain('mock response');
-      expect(collections.update).toHaveBeenCalledWith('q1', expect.objectContaining({ isAnswered: true }));
-    } finally {
-      delete process.env.CONTEXT_OPTION;
-    }
-  });
-
   it('flushes the trailing unterminated seam line before the terminal (the frame-writer remainder idiom)', async () => {
     // The last frame arrives without its closing newline: a usage_record lost
     // to the buffer split would be silent — the remainder goes through the
@@ -503,7 +486,7 @@ describe('POST /api/queries — the agentic success contract', () => {
   it('an event-less stream answers the error contract, never an answered-empty turn', async () => {
     // The agent service crashed after the 200 headers (or a proxy answered
     // 200 with an empty body): not one byte of seam content arrived. The
-    // legacy lane's contract applies (#2570's pinned wording, the streaming
+    // stream's error contract applies (#2570's pinned wording, the streaming
     // sibling's boundary test): the turn fails honestly and the doc stays
     // unanswered — a terminal here would persist an ANSWERED turn whose
     // answer is the empty string (#2732).
@@ -1606,7 +1589,8 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
       expect.objectContaining({ response: 'Bonjour le monde.', isAnswered: true })
     );
     // The leg's V05 status lands on the persisted metadata, under the
-    // AGENTIC lane's own key — never the legacy lane's query-side key.
+    // answer's own key — never the query-side key (`query_translation_status`
+    // is the history translator's fact).
     expect(collections.update).toHaveBeenCalledWith(
       'q1',
       expect.objectContaining({ metadata: expect.objectContaining({ answer_translation_status: 'translated' }) })

@@ -1,18 +1,12 @@
 'use strict';
 
 // The BFF frame writer: the I/O matrix as executable checks,
-// following the query-routes.test.js mocking pattern. AGENT_ENABLED=1 is set
-// BEFORE the app module loads (the routing helper reads it once at module
-// load), so every test here exercises the AGENTIC branch of
-// POST /api/queries/stream; the legacy suite (query-routes.test.js, flag
-// off) pins the byte-identical legacy path.
+// following the query-routes.test.js mocking pattern. Every test here
+// exercises the AGENTIC branch of POST /api/queries/stream.
 
 require('../setup-env');
 const { EXECUTION_VERSIONS } = require('../fixtures/agent-run-attribution');
 
-process.env.AGENT_ENABLED = '1';
-process.env.OPEA_STREAMING = 'true';
-process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 delete process.env.AGENT_SERVICE_URL;
 delete process.env.STREAMING_TRANSLATION_ENABLED;
 
@@ -56,7 +50,6 @@ jest.mock('../../src/host/chat/query-service', () => ({
   // The run-start handshake + the honest-outcome patch.
   persistAgentRunStart: jest.fn(),
   persistRelayOutcome: jest.fn(),
-  parseChatQnASSELine: jest.fn(),
   resolveFanoutPosture: jest.fn(),
   buildAgentCallerContext: jest.fn(),
   pickUserText: jest.fn(),
@@ -157,7 +150,6 @@ beforeAll(() => {
 });
 afterAll(() => {
   process.exit = originalExit;
-  delete process.env.AGENT_ENABLED;
 });
 
 const { createApp } = require('../../src/host/main');
@@ -241,7 +233,6 @@ beforeEach(() => {
     requested_repos: [],
     requested_labels: []
   }));
-  process.env.OPEA_STREAMING = 'true';
   process.env.STREAMING_TRANSLATION_ENABLED = '0';
 });
 
@@ -290,8 +281,6 @@ function answeredRunStream({ verdict = GROUNDED_VERDICT } = {}) {
 function setupAgentQuery(extra = {}) {
   queryService.initStreamQuery.mockResolvedValue({
     queryId: 'q1',
-    opeaUrl: 'http://chatqna:8888/v1/chatqna',
-    opeaPayload: { messages: [] },
     authHeaders: { authorization: `Bearer ${validToken}` },
     queryData: { userId: 'user-123', sessionId: 's1', messages: [], ...extra }
   });
@@ -429,10 +418,7 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       'q1',
       'Hello world.',
       expect.any(Number),
-      expect.objectContaining({ grounding_status: 'grounded', is_grounded: true, agent_run: metadata.agent_run }),
-      // Merged reality: the agentic finalize carries the
-      // branch-driven sticky-set skip as the trailing options argument.
-      expect.anything()
+      expect.objectContaining({ grounding_status: 'grounded', is_grounded: true, agent_run: metadata.agent_run })
     );
   });
 
@@ -1160,10 +1146,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // The agent service crashed after the SSE 200 headers (or a proxy
     // returned 200 with an empty body): the seam stream ends having
     // delivered nothing — no run_started ever arrived, so no run exists.
-    // The legacy lane answers that with the error contract ("the upstream
-    // stream ended without an answer"); the agentic terminal must not
-    // persist an ANSWERED turn with an empty answer — the done frame only
-    // ever rides a stream that actually carried an answer.
+    // The stream answers that with the error contract ("the upstream stream
+    // ended without an answer"): an ANSWERED turn is never persisted with
+    // an empty answer — the done frame only ever rides a stream that
+    // actually carried an answer.
     setupAgentQuery();
     const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
@@ -1189,8 +1175,8 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
   it('a stream that ends cleanly after text with no terminal event persists the turn as interrupted', async () => {
     // The upstream closed the body after delivering text but before any
     // run_finished / run_paused / run_error / usage_record: the answer is
-    // truncated. The 'end' handler must not finalize it as `answered` (the
-    // legacy lane marks the same case answer_interrupted).
+    // truncated. The 'end' handler must not finalize it as `answered`: the
+    // turn is persisted as interrupted (answer_interrupted).
     setupAgentQuery();
     const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
@@ -1437,8 +1423,7 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       'q1',
       'an answer',
       expect.any(Number),
-      expect.objectContaining({ abstained: null, abstention_reason: null }),
-      expect.anything()
+      expect.objectContaining({ abstained: null, abstention_reason: null })
     );
     expect(frames.find((f) => f.type === 'metadata').is_grounded).toBe(false);
     // No verdict → the retirement STILL holds (deliberate update, quality
@@ -1547,8 +1532,7 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
         abstention_reason: 'degraded_availability,no_successful_retrieval',
         grounding_status: 'unverified',
         is_grounded: false
-      }),
-      expect.anything()
+      })
     );
   });
 
@@ -2195,9 +2179,7 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
       'q1',
       'First sentence. Second one.',
       expect.any(Number),
-      expect.any(Object),
-      // The agentic finalize's trailing options argument ({skipRoutedGraphs}).
-      expect.anything()
+      expect.any(Object)
     );
   });
 
@@ -2393,8 +2375,9 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     // The streaming done always carries the flag: false = no failed
     // translation (V05).
     expect(done.translationFailed).toBe(false);
-    // The V05 status lands on the persisted metadata, under the AGENTIC
-    // lane's own key — never the legacy lane's query-side key.
+    // The V05 status lands on the persisted metadata, under the answer's
+    // own key — never the query-side key (`query_translation_status` is the
+    // history translator's fact).
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
     expect(finalizeArg).toEqual(expect.objectContaining({ answer_translation_status: 'translated' }));
     expect(finalizeArg).not.toHaveProperty('query_translation_status');
@@ -2404,8 +2387,7 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     // The keepalive keeps emitting through the whole-answer translation
     // window (tens of seconds are legal behind the translation reserve — a
     // zero-byte wire there lets an idle-timeout proxy sever the SSE before
-    // `done`). SSE comments cannot move the pinned frame order; this is the
-    // legacy terminal's own discipline.
+    // `done`). SSE comments cannot move the pinned frame order.
     setupAgentQuery();
     // The keepalive interval is hardcoded 15000ms — the spy shortens ONLY the
     // period (the real interval machinery, real clock, real wire bytes run
@@ -2597,7 +2579,7 @@ function directRun(res, { queryId = 'q1', resume = null, handleStreamDone } = {}
     resume,
     // The route's real terminal writer, reduced to its persistence + end
     // contract — the frame-writer suite never asserts the route's own
-    // translation/metadata logic (that is the legacy suite's job).
+    // translation/metadata logic (that is query-routes.test.js's job).
     handleStreamDone:
       handleStreamDone ??
       jest.fn(async (qId, text, start, resArg, metadata) => {
@@ -2707,9 +2689,7 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
         // terminaled (`answer_interrupted` already marks interrupted-ness;
         // the completed terminal derives `abstained` from the verdict).
         abstained: null
-      }),
-      // The agentic finalize's trailing options argument ({skipRoutedGraphs}).
-      expect.anything()
+      })
     );
     // No frames after the disconnect.
     expect(res.writes.some((w) => w.includes('"type":"done"'))).toBe(false);
@@ -2793,8 +2773,7 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
           // fields, never a continuation, never a decided fact.
           pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id })
         })
-      }),
-      expect.anything()
+      })
     );
   });
 
@@ -2847,9 +2826,7 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
         // (ADR-017 D5, #2409), not a block fact.
         agent_run: expect.objectContaining({ run_id: 'run-abc' }),
         answer_interrupted: true
-      }),
-      // The agentic finalize's trailing options argument ({skipRoutedGraphs}).
-      expect.anything()
+      })
     );
     // The verdict frame was never written — the client was gone.
     expect(res.writes.some((w) => w.includes('"type":"agent_verdict"'))).toBe(false);
@@ -3363,8 +3340,7 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
       'q1',
       expect.any(String),
       expect.any(Number),
-      expect.objectContaining({ translation_status: 'ok' }),
-      expect.anything()
+      expect.objectContaining({ translation_status: 'ok' })
     );
   });
 
@@ -3402,8 +3378,7 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
       'q1',
       expect.any(String),
       expect.any(Number),
-      expect.objectContaining({ translation_status: 'failed' }),
-      expect.anything()
+      expect.objectContaining({ translation_status: 'failed' })
     );
   });
 });
@@ -3751,11 +3726,9 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     const frames = parseSSEEvents(response.text);
     // No translation frame: the partial text is not the turn's translation.
     expect(frames.some((f) => f.type === 'translation')).toBe(false);
-    // No GPU leg was constructed (the terminal's construction gate) and no
-    // CPU translator was spent (the skip reached handleStreamDone — the
-    // markdown translator is the request-resolved one the fallback uses).
+    // No post-stream translator was constructed: its presence is the only
+    // trigger of the post-stream translation, so none was spent.
     expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
-    expect(translationService.translateMarkdown).not.toHaveBeenCalled();
     // The done frame keeps its honest face: no failed-translation latch.
     expect(frames[frames.length - 1].translationFailed).toBe(false);
     // And no claimed outcome in the persisted metadata: absent = none
@@ -3767,10 +3740,9 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
   });
 
   it('a truncated turn translates NOTHING either — the partial text never reaches the request-resolved translator', async () => {
-    // The construction gate suppresses only the GPU leg; the fallback
-    // translateWholeAnswer(translator, ...) runs whenever
-    // skipPostStreamTranslation is false. A cut stream's text is partial:
-    // translating it spends on text that is not the answer and would claim
+    // The gate that builds the post-stream translator is the ONLY trigger: a
+    // cut stream builds none. A cut stream's text is partial: translating it
+    // spends on text that is not the answer and would claim
     // translation_status 'ok' on an interrupted turn.
     setupAgentQuery();
     const { stream: mockStream, responsePromise } = await openAgentStream({
@@ -3788,7 +3760,8 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     const response = await responsePromise;
 
     expect(response.status).toBe(200);
-    expect(translationService.translateMarkdown).not.toHaveBeenCalled();
+    // The construction gate is the ONLY trigger: a cut stream builds none.
+    expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
     const frames = parseSSEEvents(response.text);
     expect(frames.some((f) => f.type === 'translation')).toBe(false);
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
@@ -4009,5 +3982,86 @@ describe('POST /api/queries/stream — the run body plan leg', () => {
     // is per run request). The derivation core-side replaces the user with
     // this id, so a retried turn carries one identity.
     expect(body.turn_id).toBe('q1');
+  });
+});
+
+// ── query id correlation on the run span (the direct-call view) ──────────────
+
+// The id must land on the span covering the run, not only on the outbound
+// request: this span is what keeps a turn joinable to the stored query when
+// the agent service stamps nothing of its own — a run that times out, or
+// dies before its first span is exported.
+//
+// proxyAgentRun is called directly, inside a real recording span: under
+// supertest the handler runs on the server side of an in-process HTTP hop,
+// and the AsyncLocalStorage context of the test does not cross it.
+describe('proxyAgentRun — query id correlation on the run span', () => {
+  const QUERY_ID_KEY = 'genie.query_id';
+  const { context, trace } = require('@opentelemetry/api');
+  const { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } = require('@opentelemetry/sdk-trace-base');
+
+  let spanExporter;
+  let tracer;
+
+  beforeAll(() => {
+    // The SDK registers AsyncLocalStorageContextManager at startup, but
+    // NODE_ENV === 'test' short-circuits tracing.js: without a context
+    // manager `context.with` degrades to a plain call and the span never
+    // becomes active. Unregistered afterwards so the global does not leak.
+    const { AsyncLocalStorageContextManager } = require('@opentelemetry/context-async-hooks');
+    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+    spanExporter = new InMemorySpanExporter();
+    // BasicTracerProvider, NOT the global provider: `trace.setTracerProvider`
+    // is once-per-process and the rest of this file runs against the default
+    // no-op provider.
+    tracer = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] }).getTracer(
+      'test.agent-frame-writer'
+    );
+  });
+
+  afterAll(() => {
+    context.disable();
+  });
+
+  beforeEach(() => {
+    spanExporter.reset();
+    queryService.resolveFanoutPosture.mockResolvedValue(legacyPosture());
+    queryService.buildAgentCallerContext.mockReturnValue({
+      requested_graph_names: [],
+      requested_repos: [],
+      requested_labels: []
+    });
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+  });
+
+  // startSpan + context.with rather than startActiveSpan: the end has to be
+  // explicit for the assertion to see the exported span.
+  async function runUnderSpan(queryId) {
+    const span = tracer.startSpan('agent run');
+    try {
+      await context.with(trace.setSpan(context.active(), span), () => directRun(fakeRes(), { queryId }));
+    } finally {
+      span.end();
+    }
+    // The fixture stream is already ended: let it drain and the terminal
+    // settle before the next case re-arms the mocks.
+    await flush();
+  }
+
+  it('stamps genie.query_id on the span covering the run', async () => {
+    await runUnderSpan('q-42');
+
+    const [span] = spanExporter.getFinishedSpans();
+    expect(span.attributes[QUERY_ID_KEY]).toBe('q-42');
+  });
+
+  it('writes nothing when there is no query id, never a placeholder', async () => {
+    // null, not undefined: the helper's own default would mint its usual id.
+    await runUnderSpan(null);
+
+    const [span] = spanExporter.getFinishedSpans();
+    expect(span).toBeDefined();
+    expect(QUERY_ID_KEY in span.attributes).toBe(false);
   });
 });

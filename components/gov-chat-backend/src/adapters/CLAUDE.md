@@ -12,9 +12,8 @@ One directory per TOOL; inside, one file per port implemented.
 
 ## Tools
 
-`arangodb` · `keycloak` · `opea` · `okf` · `vllm` · `victorialogs` · `docrepo`
-· `redis` · `clamav` · `smtp` · `cpu-translation` · `open-meteo` · `local-fs`
-· `self-probe`
+`arangodb` · `keycloak` · `okf` · `vllm` · `victorialogs` · `redis`
+· `cpu-translation` · `open-meteo` · `local-fs` · `self-probe`
 
 ## Traps
 

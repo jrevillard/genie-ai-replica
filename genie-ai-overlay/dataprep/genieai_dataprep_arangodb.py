@@ -375,9 +375,10 @@ EMBEDDING_LABEL_THRESHOLD = float(os.getenv("EMBEDDING_LABEL_THRESHOLD", "0.75")
 BM25_LABEL_THRESHOLD = float(os.getenv("BM25_LABEL_THRESHOLD", "2.00"))
 CONTENT_EXTRACTION_METHOD = os.getenv("CONTENT_EXTRACTION_METHOD", "opea")
 # The analyzer the <GRAPH>_BM25_VIEW is linked with at ingest. Same variable
-# + default the retriever's BM25 queries use (retriever/config.py) — a view
-# linked with a different analyzer than the queries tokenize with answers
-# zero rows to every BM25 query.
+# + default the legacy retriever's BM25 queries read (retriever/config.py,
+# deleted with the legacy family — #3143; the surviving query lanes carry
+# the same analyzer contract) — a view linked with a different analyzer
+# than the queries tokenize with answers zero rows to every BM25 query.
 HYBRID_BM25_ANALYZER = os.getenv("RETRIEVER_HYBRID_BM25_ANALYZER", "text_en")
 LOCK_FILE_PATH = "/tmp/genie_dataprep.lock"
 # PARALLEL INGEST (David, 2026-09-03: "repositories are independent units of

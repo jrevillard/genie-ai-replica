@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const YAML = require('yaml');
 const { withTree } = require('./temp-tree');
 
 // --- Docker ignore matching (moby/patternmatcher v0.6.x) ------------------
@@ -64,10 +65,55 @@ function cleanPath(p) {
 // literally. No ignore file of this repository uses them.
 const REGEX_SPECIAL = new Set(['.', '+', '(', ')', '|', '{', '}', '$']);
 
+// Refuse, by name, the syntax this port cannot mirror exactly instead of
+// compiling it into a different matcher (#3250). Outside a bracket
+// expression, `|`, `{` and `}` reach the Go regexp RAW (moby's shouldEscape
+// bitmap loses the bit of every character at or above 64, so they arrive as
+// RE2 alternation and repetition where the port would read them literally);
+// `\p{…}`, `\P{…}`, `\A` and `\z` are RE2-only escapes JavaScript does not
+// understand; `[:…:]` is a POSIX class; and a dangling escape (an ODD
+// number of trailing backslashes) is a `filepath.Match` syntax error the
+// builder refuses the whole file on. INSIDE a bracket expression these
+// characters are literal — moby's bracket parser and RE2 both read
+// `[a|b]` as the class of `a`, `|` and `b`, exactly what the port compiles
+// — so they stay accepted there. An escape pair is atomic (`\\p` is an
+// escaped backslash followed by a literal `p`, valid everywhere); an
+// escape pair carrying an unported escape letter (`\p`, `\P`, `\A`, `\z`)
+// is refused outside a class. No tracked .dockerignore of this repository
+// uses any refused shape; a new one fails the gate naming the pattern
+// instead of matching something else silently.
+function hasUnportedSyntax(pattern) {
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (next === undefined) return true; // dangling escape
+      if (!inClass && /[pPzA]/.test(next)) return true;
+      i += 1;
+      continue;
+    }
+    if (ch === '[' && pattern[i + 1] === ':') return true; // POSIX class — only meaningful inside a bracket, refused wherever it appears
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === '|' || ch === '{' || ch === '}') return true;
+  }
+  return false;
+}
+
 // Port of Pattern.compile in moby/patternmatcher/patternmatcher.go. Returns
 // the match kind and the value `Pattern.match` compares against: the cleaned
 // pattern for exact/prefix/suffix, a RegExp for regexp.
 function compileDockerPattern(pattern) {
+  if (hasUnportedSyntax(pattern)) {
+    throw new Error(`unported Docker pattern syntax ${JSON.stringify(pattern)}`);
+  }
   let regStr = '^';
   let detectedType = 'exact';
   const cleaned = pattern;
@@ -195,10 +241,18 @@ function parseDockerignore(content) {
     let cleaned = cleanPath(p);
     if (cleaned.length > 1 && cleaned.startsWith('/')) cleaned = cleaned.slice(1);
     cleaned = trimGo(cleaned);
+    let compiled;
+    try {
+      compiled = compileDockerPattern(cleaned);
+    } catch (err) {
+      // The file is named by the caller (the reader of the tree); name the
+      // line here so a bad rule is one grep away.
+      throw new Error(`line ${index + 1}: ${err.message}`, { cause: err });
+    }
     rules.push({
       negated,
       pattern: cleaned,
-      compiled: compileDockerPattern(cleaned)
+      compiled
     });
   }
   return rules;
@@ -231,70 +285,41 @@ function dockerignoreMatches(rules, filePath) {
 
 // --- .gitlab-ci.yml -------------------------------------------------------
 
-// A quoted value is taken verbatim up to its closing quote, so a `#` inside
-// it (`CONTEXT: "dir #1/"`) is part of the path; an unquoted value ends at
-// the first ` #`.
-const stripInlineComment = (value) => {
-  const quoted = value.match(/^(['"])(.*?)\1/);
-  if (quoted) return quoted[2];
-  return value.replace(/\s+#.*$/, '').trim();
-};
+const YAML_PARSE_OPTIONS = { maxAliasCount: 10000, merge: true };
 
-// Every job that declares BOTH a CONTEXT and a DOCKERFILE in its own
-// `variables:` block is an image CI creates. Read line by line, like the
-// other CI job readers of this suite. A job that receives the two through a
-// YAML merge (`<<: *anchor`) is not seen; a YAML reader with merge keys
-// enabled would see it.
-function parseGitlabCiBuildContexts(content) {
+// Parse the CI file once for both consumers (context discovery and the
+// build-line coverage guard of findParityGaps share the one document).
+// Merge keys must be enabled explicitly: without `merge: true` the yaml
+// package keeps `<<` as a literal key and a job that receives its
+// `variables` through `<<: *anchor` looks variable-less (#3250).
+function parseGitlabCiDocument(content) {
+  return YAML.parse(content, YAML_PARSE_OPTIONS);
+}
+
+// Every job that carries BOTH a CONTEXT and a DOCKERFILE in its RESOLVED
+// `variables:` is an image CI creates. Read through the YAML document, not
+// line by line: a job that receives the two through a YAML merge
+// (`<<: *anchor`) is invisible to a literal-line reader, and so was the
+// discovery pin that counted literal `CONTEXT:` lines. Hidden keys
+// (`.template`) are templates, not jobs; a `parallel:matrix` job's
+// per-dimension variables are not resolvable here and are caught by the
+// build-line coverage guard instead. Accepts a pre-parsed document so a
+// caller that also needs the document does not parse the file twice.
+function parseGitlabCiBuildContexts(content, document = parseGitlabCiDocument(content)) {
   const jobs = [];
-  let current = null;
-  let jobIndent = null;
-  let variablesIndent = null;
-
-  const flush = () => {
-    if (current && current.variables.CONTEXT && current.variables.DOCKERFILE) {
+  for (const [name, job] of Object.entries(document || {})) {
+    if (name.startsWith('.')) continue;
+    const variables = job && typeof job === 'object' ? job.variables : null;
+    if (!variables || typeof variables !== 'object') continue;
+    if (variables.CONTEXT && variables.DOCKERFILE) {
       jobs.push({
-        name: current.name,
-        imageName: current.variables.IMAGE_NAME || '',
-        context: current.variables.CONTEXT,
-        dockerfile: current.variables.DOCKERFILE
+        name,
+        imageName: String(variables.IMAGE_NAME || ''),
+        context: String(variables.CONTEXT),
+        dockerfile: String(variables.DOCKERFILE)
       });
     }
-  };
-
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const indent = line.length - line.trimStart().length;
-
-    if (indent === 0) {
-      flush();
-      const jobMatch = trimmed.match(/^([\w:.-]+):\s*(?:&[\w-]+)?\s*(?:#.*)?$/);
-      current = jobMatch ? { name: jobMatch[1], variables: {} } : null;
-      jobIndent = null;
-      variablesIndent = null;
-      continue;
-    }
-
-    if (!current) continue;
-    if (jobIndent === null) jobIndent = indent;
-
-    // Only the job's direct child `variables:` block counts; a nested
-    // mapping's own `variables:` key is not the job's variable set.
-    if (indent === jobIndent && /^variables:\s*(?:#.*)?$/.test(trimmed)) {
-      variablesIndent = indent;
-      continue;
-    }
-    if (variablesIndent === null) continue;
-    if (indent <= variablesIndent) {
-      variablesIndent = null;
-      continue;
-    }
-
-    const varMatch = trimmed.match(/^([A-Z_][A-Z0-9_]*):\s*(.*)$/);
-    if (varMatch) current.variables[varMatch[1]] = stripInlineComment(varMatch[2]);
   }
-  flush();
   return jobs;
 }
 
@@ -355,6 +380,24 @@ function parseDockerfileCopySources(content) {
     }
   }
   return sources;
+}
+
+// The stage Docker ships is the LAST one (no --target is used by the CI
+// builds these gates cover), read from its `FROM` line to the end of the
+// file. The image-surface tests consume this: the FROM-line grammar (flags,
+// AS casing, what counts as a stage) lives here, in one place.
+function runtimeStageLines(content) {
+  const stages = [...content.matchAll(/^FROM\s.*$/gm)];
+  const lastStage = stages[stages.length - 1];
+  const runtimeStage = lastStage ? content.slice(lastStage.index) : '';
+  return {
+    stages,
+    lastStage,
+    lines: runtimeStage
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+  };
 }
 
 // Dockerfile-specific ignore file wins over the context-root one.
@@ -530,7 +573,12 @@ function gitIgnoredPaths(root, repoPaths, gitignoreFiles) {
       });
     const init = git(['init', '-q']);
     if (init.status !== 0) throw new Error(`git init failed (status ${init.status}): ${init.stderr}`);
-    const result = git(['check-ignore', '--no-index', '-v', '-z', '--stdin'], {
+    // `-c core.excludesFile=<null device>` must come BEFORE the subcommand:
+    // with HOME or XDG_CONFIG_HOME back in the child environment (libuv puts
+    // them back on Windows), git reads its default excludes file whatever
+    // GIT_CONFIG_GLOBAL says — a machine-local leak that would decide probes
+    // on this machine and not in CI.
+    const result = git(['-c', `core.excludesFile=${os.devNull}`, 'check-ignore', '--no-index', '-v', '-z', '--stdin'], {
       input: `${unique.join('\0')}\0`
     });
     if (result.error) throw result.error;
@@ -586,10 +634,67 @@ function candidatesForContext(context, gitignores) {
   return [...candidates.values()];
 }
 
+// The script lines one job (or template) contributes: `script`,
+// `before_script` and `after_script`, each a string or a list of strings.
+// The extends chain resolves here too: GitLab resolves `extends:` on ITS
+// side (the yaml package only resolves `<<:` merge keys), so a job that
+// receives its build lines from an extends parent is judged on the union of
+// the chain — a build line anywhere in it makes the job a build job.
+function jobScriptLines(job, document, seen = new Set()) {
+  if (!job || typeof job !== 'object' || seen.has(job)) return [];
+  seen.add(job);
+  const lines = [];
+  for (const key of ['before_script', 'script', 'after_script']) {
+    const value = job[key];
+    if (Array.isArray(value)) lines.push(...value.map((line) => String(line)));
+    else if (value) lines.push(String(value));
+  }
+  const parents = Array.isArray(job.extends) ? job.extends : job.extends ? [job.extends] : [];
+  for (const parent of parents) {
+    if (typeof parent !== 'string' || !document || typeof document[parent] !== 'object') continue;
+    lines.push(...jobScriptLines(document[parent], document, seen));
+  }
+  return lines;
+}
+
+const BUILD_LINE = /\b(?:docker\s+(?:buildx\s+)?build|buildx\s+build)\b/;
+
+// Every job whose RESOLVED script runs a docker/buildx build must be one the
+// context discovery above found: a build job whose CONTEXT / DOCKERFILE ride
+// in through a branch the merge key cannot resolve (a `parallel:matrix`
+// dimension, an `extends:` whose variables stayed in the hidden template)
+// would otherwise build an image this gate never judged (#3250). Hidden keys
+// are templates; the concrete jobs that merge a build template carry the
+// same script lines through `merge: true`.
+function findCiBuildLineGaps(document, jobs) {
+  const discovered = new Set(jobs.map((job) => job.name));
+  const gaps = [];
+  for (const [name, job] of Object.entries(document || {})) {
+    if (name.startsWith('.')) continue;
+    if (discovered.has(name)) continue;
+    if (!jobScriptLines(job, document).some((line) => BUILD_LINE.test(line))) continue;
+    gaps.push({
+      job: name,
+      imageName: null,
+      dockerfile: null,
+      context: null,
+      dockerignore: null,
+      gitignore: null,
+      gitPattern: null,
+      path: null,
+      dockerPath: null,
+      reason: 'the job runs a docker build but the gate discovered no CONTEXT/DOCKERFILE for it'
+    });
+  }
+  return gaps;
+}
+
 // The full real-tree check. `root` is the repository root.
 function findParityGaps(root) {
   const ciText = fs.readFileSync(path.join(root, '.gitlab-ci.yml'), 'utf8');
-  const jobs = parseGitlabCiBuildContexts(ciText);
+  const ciDocument = parseGitlabCiDocument(ciText);
+  const jobs = parseGitlabCiBuildContexts(ciText, ciDocument);
+  const gaps = findCiBuildLineGaps(ciDocument, jobs);
 
   let trackedFiles;
   try {
@@ -653,7 +758,6 @@ function findParityGaps(root) {
   // Several jobs share one context and one .dockerignore: without the memo,
   // the same (ignore file, Docker path) pair would be matched once per job.
   const matchCache = new Map();
-  const gaps = [];
   let candidatesChecked = 0;
 
   for (const { job, candidates } of perJob) {
@@ -717,5 +821,6 @@ module.exports = {
   parseDockerignore,
   parseGitlabCiBuildContexts,
   parseDockerfileCopySources,
+  runtimeStageLines,
   findParityGaps
 };

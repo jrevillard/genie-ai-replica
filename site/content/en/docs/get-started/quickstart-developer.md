@@ -189,7 +189,8 @@ docker compose logs --tail=200 keycloak-config db-migrations   # one-shots
 | `components/shared/` (shared lib) | rebuild all images that depend on it | `grep -RE "FROM shared\|COPY.*shared" components/ genie-ai-overlay/` first |
 
 The rest of this quickstart uses `<service>` — substitute your real service
-name (`backend`, `frontend`, `document-repository`, `dataprep`, …).
+name (`backend`, `frontend`, `document-repository`, `dataprep-arango-service`,
+…).
 
 ## Step 5 — Edit the file
 
@@ -234,10 +235,11 @@ docker compose build <service>
 ```
 
 Build context is `components/` (or `genie-ai-overlay/` for OPEA services);
-the Dockerfile is `components/<service>/Dockerfile` (or
-`genie-ai-overlay/<service>/Dockerfile`). First build is slow (~1 min);
-subsequent builds are incremental thanks to BuildKit layer cache. To force
-a cold rebuild (e.g. after `package.json` changes):
+the Dockerfile is `components/<service>/Dockerfile` (the OPEA services name
+theirs per image — dataprep builds from
+`genie-ai-overlay/dataprep/Dockerfile-dataprep_genie-ai`). First build is
+slow (~1 min); subsequent builds are incremental thanks to BuildKit layer
+cache. To force a cold rebuild (e.g. after `package.json` changes):
 
 ```bash
 docker compose build <service> --no-cache
@@ -310,25 +312,30 @@ npx jest __tests__/routes/<file>.test.js             # one file
 cd ../..
 ```
 
-For the other services:
+The remaining suites run **on the host, from their component directory** —
+the images ship only what the runtime needs (the frontend runtime image is
+nginx carrying `/app/dist` only), so there is nothing to exec into. The full
+per-component commands (installs, venv, one-file runs) are in
+[Contribute → Build and run → Testing](/docs/contribute/build-and-run/#testing):
 
 ```bash
-# frontend (Vitest)
-docker compose exec frontend npm test
-
-# document-repository (Jest)
-docker compose exec document-repository npm test
-
-# dataprep / OPEA (pytest)
-docker compose exec dataprep pytest
-docker compose exec dataprep pytest tests/test_retriever.py   # one file
-
-# Flutter
-cd mobile/genie_ai_mobile && flutter test
+(cd components/gov-chat-frontend && npm ci && npm test)     # Jest
+(cd genie-ai-overlay && source .venv/bin/activate && pytest)  # venv setup: see Testing
+(cd mobile/genie_ai_mobile && flutter test)
 ```
 
-A green run ends with `Test Suites: N passed, N total` (Jest) or
-`N passed in X.Ys` (pytest) or `All tests passed!` (Vitest/Flutter).
+One image still carries its suite — a known outlier, not the doctrine:
+the document-repository image copies `src/__tests__` and jest into the
+image (the convergence with the runtime-only surface of the backend and
+okf-server images is tracked as #3294), so its tests
+run in the container until then:
+
+```bash
+docker compose exec document-repository npm test
+```
+
+A green run ends with `Test Suites: N passed, N total` (Jest),
+`N passed in X.Ys` (pytest) or `All tests passed!` (Flutter).
 
 {{< callout type="warning" >}}
 `MODULE_NOT_FOUND` (Node) or `ModuleNotFoundError` (Python) inside the
@@ -343,8 +350,10 @@ rebuild** before re-running tests: `docker compose build <service>
 If your change is **adding a route that didn't exist before** — not
 editing an existing handler — you also need to register the new file
 in the `routeModules` map and the `ROUTE_CONFIGS` array in
-`components/gov-chat-backend/src/host/main.js`. Skipping this step will
-leave your route returning 404 even after a rebuild.
+`components/gov-chat-backend/src/host/main.js` — the require map is the
+only place the file is loaded, the table is where the loader learns its
+path prefix. Skipping this step will leave your route returning 404 even
+after a rebuild.
 
 > Path B is **specific to the backend service** and **only needed
 > when adding new routes**. Editing existing routes, services other
@@ -432,10 +441,12 @@ run it from the component directory:
 cd components/gov-chat-backend && npx jest --testPathPatterns=dev-routes
 ```
 
-If you get 404, the most likely cause is a missing `routeModules` or
-`ROUTE_CONFIGS` entry — `docker compose logs backend | grep "Mounting dev-routes"`
-should show your file mounted. If not, the route is registered but the
-prefix doesn't match.
+If you get 404, the most likely cause is missing one of the two `main.js`
+entries — `docker compose logs backend | grep -E "Mounting|Skipping"` tells
+you which: `Mounting dev-routes` means the route is registered but the
+prefix doesn't match; `Skipping dev-routes` means the loader could not
+instantiate it (a file missing from the require map is never loaded; a
+plain-router export instead of a factory fails the router check).
 
 ## What's next
 
@@ -453,9 +464,10 @@ prefix doesn't match.
   stdout/stderr as it flows. Add `--no-log-prefix` to drop the `[service]`
   prefix when grepping.
 - **Shell into the running container** — `docker compose exec <service> sh`
-  gives you a debug shell with the source tree mounted read-only at `/app`.
-  For backend: `node -e "require('./src/host/http/routers/<name>-routes')"` to verify a route
-  file parses.
+  gives you a debug shell in the runtime image, which carries only the
+  runtime sources (no tests, no host source mount). To verify a route file
+  parses, run Node on the host from the backend directory:
+  `node -e "require('./src/host/http/routers/<name>-routes')"`.
 - **Reset one service** — `docker compose restart <service>` reuses the
   current image; `docker compose up -d --force-recreate <service>`
   rebuilds the container without rebuilding the image.
@@ -483,7 +495,7 @@ prefix doesn't match.
 | Edit does not appear at the endpoint | Skipped the rebuild — host source is **build-time** copy, not bind-mount | Re-run Steps 6–7 (`docker compose build <service> && docker compose up -d <service>`). |
 | `npm test` crashes with `MODULE_NOT_FOUND` (backend/frontend) or `ModuleNotFoundError` (dataprep) | Image built before a `package.json` / `requirements.txt` change landed on the host | Rebuild: `docker compose build <service> && docker compose up -d <service>`, then re-run the test. |
 | NGINX returns 502 / 503 | A dependency is not healthy (most often `keycloak-config` or `db-migrations` still running) | `docker compose ps` and wait for the one-shots to reach `exited (0)` and the rest to be `(healthy)`. |
-| `curl https://localhost/api/<endpoint>` returns 404 | Route not registered in `ROUTE_CONFIGS` (Path B), or path mismatch, or container was not rebuilt | Verify `src/host/main.js` has the new `routeModules` and `ROUTE_CONFIGS` entries, the path matches, and you ran Steps 6–7. `docker compose logs backend \| grep "Mounting <file>-routes"`. |
+| `curl https://localhost/api/<endpoint>` returns 404 | Route not registered in `main.js` (Path B: require map or `ROUTE_CONFIGS`), or path mismatch, or container was not rebuilt | Verify `src/host/main.js` has both the `routeModules` entry and the `ROUTE_CONFIGS` entry, the path matches, and you ran Steps 6–7. `docker compose logs backend \| grep -E "Mounting\|Skipping"`. |
 | Port 80 / 443 already in use on the host | Another web server or leftover container | `sudo lsof -iTCP:80 -sTCP:LISTEN` to find the offender; stop it or remap `NGINX_HTTP_PORT`/`NGINX_HTTPS_PORT` in `.env`. |
 | Host edit picked up by the **wrong** service | You edited `components/shared/` (used by multiple images) and only rebuilt one | `grep -R "<file>" components/*/Dockerfile* genie-ai-overlay/*/Dockerfile*` to find dependents, rebuild each. |
 | `docker compose exec <service>` returns `Error response from daemon: Container ... is not running` | The service container crashed on boot | `docker compose logs <service>` — most often a missing `.env` secret or a syntax error. |

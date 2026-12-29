@@ -24,31 +24,34 @@ failure that looks like a code regression.
 Always replicate the CI install order before running tests locally:
 
 ```bash
+# Every line runs from the repository root (subshells: pasting the whole
+# block never leaves you in the wrong directory)
+
 # Backend (gov-chat-backend) — CI does shared/lib FIRST, then backend
-cd components/shared/lib && npm ci
-cd components/gov-chat-backend && npm ci
+(cd components/shared/lib && npm ci)
+(cd components/gov-chat-backend && npm ci)
 
 # Frontend (gov-chat-frontend)
-cd components/gov-chat-frontend && npm ci
+(cd components/gov-chat-frontend && npm ci)
 
 # Document repository
-cd components/document-repository && npm ci
+(cd components/document-repository && npm ci)
 
 # OKF server
-cd components/okf-server && npm ci
+(cd components/okf-server && npm ci)
 
 # Config validator
-cd tests/config-validator && npm ci
+(cd tests/config-validator && npm ci)
 
 # E2E suite (ESLint only — the Playwright runtime itself resolves from the root node_modules);
 # ALSO required by tests/config-validator's suite: the #1716 behavioral probe runs this eslint binary
-cd tests/e2e && npm ci
+(cd tests/e2e && npm ci)
 
 # OPEA overlay (Python venv recommended — uv per project convention)
-cd genie-ai-overlay && uv venv .venv && source .venv/bin/activate && uv pip install -e .[test]
+(cd genie-ai-overlay && uv venv .venv && source .venv/bin/activate && uv pip install -e .[test])
 
 # Mobile
-cd mobile/genie_ai_mobile && flutter pub get
+(cd mobile/genie_ai_mobile && flutter pub get)
 ```
 
 CI does the same sequencing (`.gitlab-ci.yml` test jobs). Match it locally.
@@ -60,7 +63,6 @@ CI does the same sequencing (`.gitlab-ci.yml` test jobs). Match it locally.
 cd components/gov-chat-backend && npm test                # All backend tests
 cd components/gov-chat-backend && node --test scripts/verifier-real-crypto.node-test.js  # Real-crypto OIDC verifier suite (DW-434/435; jest cannot require the ESM-only `jose`)
 cd components/gov-chat-backend && npm run test:contract   # Route handler tests only
-cd components/gov-chat-backend && npm run test:coverage   # With coverage report
 
 cd components/gov-chat-frontend && npm test                # All frontend tests
 cd components/gov-chat-frontend && npm run test:contract  # Controller/middleware tests only
@@ -231,7 +233,7 @@ All test runners produce JUnit XML reports as CI artifacts. Pipeline blocks MR o
 
 ## Backend Test Patterns
 
-- **`createApp()` pattern**: Backend `index.js` exports `createApp()` for testability — tests create isolated Express instances via `supertest` without starting the HTTP server
+- **`createApp()` pattern**: Backend `src/host/main.js` exports `createApp()` for testability — tests create isolated Express instances via `supertest` without starting the HTTP server
 - **Module-level mocking**: `__tests__/mocks/shared-lib.js` mocks the frozen `db-connection-service` singleton via Jest `moduleNameMapper`
 - **Fixtures**: `__tests__/fixtures/` contains reusable test data (users, tokens, requests)
 - **Test structure**: `__tests__/routes/` (route handlers), `__tests__/controllers/`, `__tests__/services/`, `__tests__/middleware/`

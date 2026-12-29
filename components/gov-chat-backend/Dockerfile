@@ -14,8 +14,16 @@ WORKDIR /app
 COPY gov-chat-backend/package*.json ./
 COPY shared/lib ./shared-lib
 
+# --omit=dev (#3249): the runtime stage copies this node_modules verbatim, so
+# every devDependency installed here (jest, eslint, nodemon, prettier,
+# supertest, ...) would ship in the final image. Nothing at runtime requires
+# one: the test, lint and format tooling runs on the host (the image carries
+# no tests at all — see the image-surface gate), and the shared library's
+# runtime dependencies are all declared in this component's `dependencies`.
+# NODE_ENV=production below does not prune an existing install; the omission
+# has to happen at install time.
 RUN npm config set registry https://registry.npmjs.org/ && \
-    npm ci --verbose --fetch-timeout 600000
+    npm ci --omit=dev --verbose --fetch-timeout 600000
 RUN rm -rf /app/node_modules/shared-lib
 RUN mkdir -p /app/Uploads
 

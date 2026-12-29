@@ -974,12 +974,12 @@ function tagEnd(src, at) {
  *  entity/interpolation handling: the reader decodes no text and reads no
  *  interpolation, so the only mechanical difference is WHERE the body scan
  *  reads from (see `parseElements`). */
-const BODY_MODES = {
+const BODY_MODES = Object.assign(Object.create(null), {
   title: ['t', 'i', 'rcdata'],
   textarea: ['t', 'e', 'rcdata'],
   style: ['s', 't', 'rawtext'],
   script: ['s', 'c', 'rawtext']
-};
+});
 function bodyMode(name) {
   const entry = BODY_MODES[name.toLowerCase()];
   return entry && name[0] === entry[0] && name[1] === entry[1] ? entry[2] : null;
@@ -1138,7 +1138,7 @@ function parseElements(template) {
   // (#3299)
   const raw = template;
   const commentEnds = commentSpans(raw);
-  const spans = Array.from(commentEnds, ([start, end]) => [start, end]);
+  const spans = Array.from(commentEnds);
   const src = blankInterpolations(raw, 0, spans);
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
@@ -1181,7 +1181,7 @@ function parseElements(template) {
   while (i < src.length) {
     const lt = src.indexOf('<', i);
     if (lt === -1) break;
-    if (commentEnds.has(lt)) {
+    if (commentEnds.has(lt) || src.startsWith('<!--', lt)) {
       // a markup comment is no content: skipped the way Vue's tokenizer
       // drops it, and attributed to no text region. The text before it is
       // attributed first, then `textEnd` moves past the comment — unlike a
@@ -1190,9 +1190,18 @@ function parseElements(template) {
       // jumped over it — so the comment bytes there stay the body's own
       // text (#3299). The span comes from the one comment reader
       // (`commentSpans`): the first `-->` after the opener, the abrupt
-      // `<!-->` included; with none, to the template end.
+      // `<!-->` included; with none, to the template end. A `<!--` whose
+      // opener the pairing blanked is a map miss (its span was never
+      // reached) — the branch still fires on the bytes and reads the first
+      // close the loop's own way, so an interior comment never leaks as
+      // text.
       attributeText(lt);
-      i = commentEnds.get(lt);
+      let end = commentEnds.get(lt);
+      if (end === undefined) {
+        const close = src.indexOf('-->', lt + 2);
+        end = close === -1 ? src.length : close + 3;
+      }
+      i = end;
       textEnd = i;
       continue;
     }

@@ -1693,7 +1693,8 @@ def capture_models(namespace, env_by_component):
 
     def insecure_for(component):
         env = env_by_component.get(component, {})
-        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        # OPEA_SSL_SKIP_VERIFY: the chart's retired spelling (#3144 delivered
+        # only MODEL_SSL_SKIP_VERIFY) — dead-name tolerance for stale env files.
         ssl_skip = env.get("MODEL_SSL_SKIP_VERIFY") or env.get("OPEA_SSL_SKIP_VERIFY")
         return ssl_skip == "1" or env.get("NODE_TLS_REJECT_UNAUTHORIZED") == "0"
 

@@ -5247,7 +5247,13 @@ test:rag-benchmarks:
   script:
     - cd tests/rag-benchmarks/eval
     - pytest -q --junitxml=../../../reports/rag-benchmarks-report.xml
-    - cd ..
+    - cd ../..
+    # The V03 deployed-baseline capture's unit suite: the only pin on the
+    # capture script's workload/model/probe tables (the reference E01
+    # measures against) — without this line the tables could break and no
+    # lane would notice until the next live capture.
+    - pytest scripts/baseline/tests/test_capture_deployed_baseline.py -q --junitxml=reports/rag-benchmarks-v03capture-report.xml
+    - cd tests/rag-benchmarks
     - pytest test_capture_baseline.py -q --junitxml=../../reports/rag-benchmarks-capture-report.xml
     # The evaluation-protocol suite (stories 4.1 + 4.2 + 4.3 + 4.4 + 4.5): set
     # validation, run manifests, the partial-order gate, capture-artifact
@@ -6078,14 +6084,11 @@ chart:lint:
     # credentials is a silently weaker audit, so its branches run here too.
     - python3 -m pytest scripts/ci/test_arango_credential_check.py -q
     # The agent tier's own contract (scripts/ci/chart-agent-tier-check.py):
-    # the tier renders whole when it is on, and ONE switch drives both the
-    # workload and the backend's routing row. The half-activated
-    # deployment — the agent running while the BFF still answers with the
-    # legacy leg, or the reverse — is what the activation flag exists to
-    # prevent, and no other gate reads it. The tier is ON by default, so
-    # its off posture is no longer a RENDER: it is the refusal "agent off,
-    # legacy retired" (the render guards cover that case) — the check
-    # reads every render it is given.
+    # the tier renders whole and UNCONDITIONALLY (#3144 deleted the
+    # agent.enabled switch and the backend's routing row with it — there
+    # is no half-activated posture left to prevent, and no other gate
+    # reads one). The check reads every render it is given and asserts the
+    # tier's workload + the backend's agent-service routing are present.
     # Every render of this job carries the tier (it is the default
     # answering path), and the surfaces where the tier's shape differs most
     # are the ones the in-cluster renders exercise — the agent's model-peer

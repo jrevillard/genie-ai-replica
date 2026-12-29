@@ -1493,22 +1493,17 @@ okf:
   ragasCacheStorageClassName: ""  # "" = inherit pluggable.storageClassName ("" itself = cluster default)
 
 # The agentic tier — the governed document-QA agent (the agent-service).
-# ON by default (the retirement's Phase 1 made the agentic path the
-# default answering path): the workload renders whenever the tier is
-# switched on, and the BFF's routing seam follows the same knob.
-#
-# ONE knob activates the tier on this surface (`agent.enabled`), the same
-# rule the Compose surface follows with AGENT_ENABLED: the flag decides
-# BOTH whether the agent workload runs and whether the backend routes the
-# agentic branch to it (AD-9). Two knobs for one activation is the
-# half-activated deployment that decision forbids — the backend's
-# AGENT_ENABLED row is DERIVED from this one, never a second switch.
+# The workload renders UNCONDITIONALLY (#3144 deleted the switch: the tier
+# is the default answering path, there is no off posture to declare), and
+# the BFF's routing seam dials it always — the backend has no routing flag
+# of its own (AD-9's one-activation rule settled into "no activation knob
+# at all").
 retrieval:
   # The retrieval service (ADR agentic-018 T5, issue #2411): the ported
   # retrieval stages behind POST /v1/retrieve and POST /v1/read on :7010.
-  # It has NO enabled flag of its own: it renders with the agent tier
-  # (`agent.enabled`), the same switch the Compose block's `agent` profile
-  # and AGENT_ENABLED gate carry — one knob for the tier, and #2464 (the
+  # It has NO enabled flag of its own: it renders unconditionally with the
+  # agent tier (the tier carries no switch since #3144), the same
+  # always-on posture the Compose surface carries — and #2464 (the
   # corpus split) makes the service required exactly when the agent
   # serves. NOTHING IS SWITCHED until then: the service answers no caller,
   # and its NetworkPolicy's ingress admits no peer by design.
@@ -1742,8 +1737,8 @@ agent:
   # the pii-service's deployment (this flag OR the OKF pillar, #2772). The
   # adapter is fail-closed: the query passes the pii-service first and
   # only the redacted text reaches the meta-search, so a deployment that
-  # cannot deploy the pair must not declare the tool. Requires
-  # agent.enabled — the render refuses a sub-tier without its parent.
+  # cannot deploy the pair must not declare the tool. The agent tier
+  # renders unconditionally (#3144 — no parent switch to require).
   webSearch:
     enabled: false
     # Egress CIDRs searxng may reach the public engines on. A

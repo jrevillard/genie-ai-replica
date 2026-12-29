@@ -116,6 +116,16 @@ describe('consumerOffences', () => {
       expect(scan('<DsPill :title="a\\" variant="secondary">x</DsPill>')).toEqual(['variant="secondary"']);
     });
 
+    test('the variant survives a truncated attribute value (#3269)', () => {
+      // HTML5 opens a value after an attribute NAME, and a name may follow
+      // another attribute directly. The reader’s look-back refused it, ended
+      // the tag at the `>` inside the value and LOST the `variant` after it —
+      // a missed detection, not only a bogus one.
+      expect(scan('<DsPill a="1"b="2>3" variant="bogus">x</DsPill>')).toEqual(['variant="bogus"']);
+      // the padded `=` is legal too: the value is read, not lost
+      expect(scan('<DsPill variant = "bogus">x</DsPill>')).toEqual(['variant="bogus"']);
+    });
+
     test('a multi-line tag is read whole', () => {
       expect(scan('<DsPill\n  variant="secondary"\n  label="y">x</DsPill>')).toEqual([
         'variant="secondary"',
@@ -136,6 +146,13 @@ describe('consumerOffences', () => {
     test('an element with no slot content is flagged', () => {
       expect(scan('<DsPill variant="info" />')).toEqual(['empty element (no slot content)']);
       expect(scan('<DsPill />')).toEqual(['empty element (no slot content)']);
+      // whitespace-only slot content is no content either: Vue's compiler
+      // condenses it away, so the pill renders empty. The verdict is a PAIR:
+      // the parse attributes no text for a whitespace-only region, and
+      // isEmptyElement tests the text with /\S/ — no single edit of either
+      // guard turns this pin red, only the pair falling out of step does,
+      // and that pair is what the gate reads
+      expect(scan('<DsPill variant="info"> </DsPill>')).toEqual(['empty element (no slot content)']);
     });
 
     test('an attribute value holding the text <template> is not content', () => {
@@ -181,6 +198,28 @@ describe('consumerOffences', () => {
       // the self-closing spelling is markup Vue REJECTS ("Invalid end tag"),
       // and the reader still reads it as content-free
       expect(scan('<Link></link/></Link>', ['Link'])).toEqual(['empty element (no slot content)']);
+    });
+
+    test('a close tag Vue drops is never content (#3262)', () => {
+      // Vue drops the close of a void tag, and it drops an end tag that
+      // matches no open element ("Invalid end tag"). Neither is a child, so
+      // the element renders empty — the reader read them as content and
+      // missed the offence.
+      // `</LINK>` is no void name (Vue's `isVoidTag` is case-sensitive), so
+      // it matches nothing here and is dropped
+      expect(scan('<DsPill></LINK></DsPill>')).toEqual(['empty element (no slot content)']);
+      // a void close written with attributes is dropped too — Vue ignores
+      // the attributes on it and compiles the markup with no error at all
+      expect(scan('<DsPill></link foo></DsPill>')).toEqual(['empty element (no slot content)']);
+      // an end tag that matches no open element is dropped
+      expect(scan('<DsPill></div></DsPill>')).toEqual(['empty element (no slot content)']);
+    });
+
+    test('a close tag that closes a CHILD is not content of its own (#3262)', () => {
+      // the child element is content; its close tag is structure
+      expect(scan('<DsPill><span></span></DsPill>')).toEqual([]);
+      // and the empty child is empty in its own right
+      expect(scan('<DsPill><span></span></DsPill>', ['span'])).toEqual(['empty element (no slot content)']);
     });
   });
 

@@ -71,7 +71,9 @@ lock-retriever:
 	  --python-platform x86_64-manylinux_2_31 \
 	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
+	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/retriever
 	@echo "Lock written to genie-ai-overlay/retriever/requirements-cpu.txt"
+	@echo "The constraints mirror was regenerated from it."
 	@echo "Commit it alongside any requirements.in change."
 
 lock-reranker:
@@ -81,7 +83,9 @@ lock-reranker:
 	  --python-platform x86_64-manylinux_2_31 \
 	  -c requirements-cpu.constraints.txt \
 	  --output-file requirements-cpu.txt
+	@python3 scripts/overlay-lock-mirror.py genie-ai-overlay/reranker
 	@echo "Lock written to genie-ai-overlay/reranker/requirements-cpu.txt"
+	@echo "The constraints mirror was regenerated from it."
 	@echo "Commit it alongside any requirements.in change."
 
 # Slim locks — the external-GPU (no-GPU) variant of each model-serving

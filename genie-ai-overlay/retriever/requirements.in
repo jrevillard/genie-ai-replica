@@ -6,8 +6,8 @@
 # the lock with the #3286 docling drop, but the floor stays — it pins the
 # recipe against a silent 3.10.x drift and keeps the four lock recipes'
 # version story uniform (the runtime image is python:3.11-slim, so the
-# floor is honest). Same rule as the dataprep lock's recipe
-# (make lock-dataprep-slim).
+# floor is honest). Same floor as the dataprep slim recipe
+# (make lock-dataprep-slim) — the reranker's two recipes resolve at 3.11.
 #
 # MAINTENANCE MODEL (wave W-A288, #3284/#3285/#3286/#3287): the committed
 # lock is REGENERATED, never hand-spliced — `make lock-retriever` compiles
@@ -17,9 +17,11 @@
 # the committed lock on 188+ packages (measured 2026-12-29), so the
 # constraints file is what keeps regeneration reviewable. To move a family:
 # delete its lines from the constraints file, pin the family HERE (with the
-# CVE comment), re-run the target, commit the new constraints file
-# alongside. The unconstrained-regeneration path stays tracked in #3286
-# (this lock) and #3155 (the dataprep's fat lock).
+# CVE comment), re-run the target and commit both files — the target
+# REGENERATES the mirror from the lock it writes
+# (scripts/overlay-lock-mirror.py), so the mirror never drifts. The
+# unconstrained-regeneration path stays tracked in #3286 (this lock) and
+# #3155 (the dataprep's fat lock).
 #
 # DROPPED from the OPEA v1.5 inheritance (W-A288), each with its reason:
 #   - docling / docling-core / docling-ibm-models (#3286): none is imported

@@ -3,12 +3,16 @@
 # STEADY-STATE MODEL (wave W-A288): this file MIRRORS the committed lock —
 # every package in requirements-cpu.txt is held at the version recorded
 # here, so `make lock-reranker` reproduces the lock byte-for-byte
-# regardless of upstream index drift (the unconstrained resolve floats
-# 188+ packages, and even a single free package can flap with the index:
-# see the retriever header for the flap that motivates the mirror). TO MOVE A FAMILY: delete its lines
-# HERE and pin the family in requirements.in (with the CVE comment), then
-# re-run the target and commit both files. After ANY regen, regenerate
-# this mirror from the new lock (the Makefile target prints the recipe).
+# regardless of upstream index drift. An unconstrained resolve floats the
+# whole transitive set (the retriever's measured 188+ — see that header),
+# and even a single free package can flap with the index (the same regen
+# command resolved certifi 2026.11.20 / 2026.7.22 / 2026.11.20 on three
+# runs during the wave — the flap this mirror prevents).
+#
+# TO MOVE A FAMILY: delete its lines HERE and pin the family in
+# requirements.in (with the CVE comment), then re-run the target and commit
+# both files. The target REGENERATES this mirror from the lock it just
+# wrote (scripts/overlay-lock-mirror.py), so the mirror never drifts.
 # The unconstrained-regeneration path stays tracked in #3286 / #3155.
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
@@ -43,11 +47,11 @@ grpcio==1.83.0
 h11==0.16.0
 haystack-ai==2.3.1
 haystack-experimental==0.19.0.post1
-httpcore2==2.18.4
 httpcore==1.0.9
+httpcore2==2.18.4
+httpx==0.28.1
 httpx-sse==0.4.3
 httpx2==2.18.4
-httpx==0.28.1
 huggingface-hub==0.30.2
 idna==3.18
 jax==0.7.1
@@ -57,19 +61,19 @@ jiter==0.16.0
 joblib==1.5.3
 jsonpatch==1.33
 jsonpointer==3.1.1
-jsonschema-specifications==2025.9.1
 jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
 kneed==0.8.6
+langchain==1.3.9
 langchain-classic==1.1.0
 langchain-community==0.4
 langchain-core==1.4.7
 langchain-protocol==0.0.22
 langchain-text-splitters==1.1.2
-langchain==1.3.9
+langgraph==1.2.25
 langgraph-checkpoint==4.4.2
 langgraph-prebuilt==1.1.3
 langgraph-sdk==0.4.17
-langgraph==1.2.25
 langsmith==0.18.4
 lazy-imports==1.2.0
 lxml==6.1.1
@@ -108,16 +112,16 @@ nvidia-nvtx==13.0.85
 openai==1.81.0
 opentelemetry-api==1.45.2
 opentelemetry-exporter-http-transport==0.66b2
+opentelemetry-exporter-otlp==1.45.2
 opentelemetry-exporter-otlp-common==0.66b2
 opentelemetry-exporter-otlp-proto-common==1.45.2
 opentelemetry-exporter-otlp-proto-grpc==1.45.2
 opentelemetry-exporter-otlp-proto-http==1.45.2
-opentelemetry-exporter-otlp==1.45.2
+opentelemetry-instrumentation==0.66b2
 opentelemetry-instrumentation-aiohttp-client==0.66b2
 opentelemetry-instrumentation-asgi==0.66b2
 opentelemetry-instrumentation-fastapi==0.66b2
 opentelemetry-instrumentation-requests==0.66b2
-opentelemetry-instrumentation==0.66b2
 opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
 opentelemetry-semantic-conventions==0.66b2
@@ -135,9 +139,9 @@ propcache==0.5.2
 protobuf==7.36.2
 pyarrow==25.0.1
 pycollada==0.9.3
+pydantic==2.13.4
 pydantic-core==2.46.4
 pydantic-settings==2.15.0
-pydantic==2.13.4
 pydub==0.25.1
 pygments==2.20.0
 python-dateutil==2.9.0.post0
@@ -145,8 +149,8 @@ python-dotenv==1.2.2
 pyyaml==6.0.3
 referencing==0.37.0
 regex==2026.7.19
-requests-toolbelt==1.0.0
 requests==2.34.2
+requests-toolbelt==1.0.0
 rich==15.0.0
 rpds-py==2026.6.3
 rtree==1.4.1

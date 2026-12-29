@@ -134,6 +134,72 @@ describe('dockerignore matching follows moby/patternmatcher', () => {
     expect(parseDockerignore('[a\\p]\n')[0].pattern).toBe('[a\\p]');
     expect(parseDockerignore('dir\\\\path\n')[0].pattern).toBe('dir\\\\path');
   });
+
+  test('the RE2-only escape family is refused outside a class, the shared pairs accepted (#3297)', () => {
+    // Outside a bracket expression an escape pair must mean the same thing
+    // to the Go regexp the builder compiles and to this port. `\Q…\E` is
+    // RE2 literal quoting, `\C` a RE2 one-byte match, `\a` a bell there and
+    // a literal `a` here, `\s` and `\S` match Unicode spaces here and only
+    // ASCII spaces there (RE2 compiles the pair, so the divergence is a
+    // silently different matcher — inside a class too), `\c` and `\u` exist
+    // only in JavaScript, `\8` is a backreference RE2 refuses, a lone `\7`
+    // is a backreference attempt Go's regexp refuses the whole file on
+    // (while this port compiles it as a legacy octal escape), a three-digit
+    // `\4##`–`\7##` octal is U+0100–U+01FF in Go and a two-digit escape
+    // plus a literal digit here (JS legacy octal caps at `\377`), `\x{…}`
+    // the RE2-only brace hex, and `\g` stands for the identity escapes Go's
+    // regexp refuses outright (a pattern Docker would reject the whole file
+    // on). The shared pairs — control escapes, ASCII classes, `\b` word
+    // boundary, `\x##` hex, `\0` alone, octal runs of two digits or of
+    // three digits ≤ `\377`, punctuation, space and an escaped backslash —
+    // stay accepted.
+    for (const pattern of [
+      'prefix\\Qa*b\\E',
+      'byte\\C',
+      'bell\\a',
+      'space\\s',
+      'negated\\S',
+      'octal\\7',
+      'wide\\400',
+      'wide\\777',
+      '[class\\s].txt',
+      '[class\\S].txt',
+      '[classOct\\600].txt',
+      'ctrl\\cf',
+      'uni\\u0041',
+      'ref\\8',
+      'hex\\x{41}',
+      'idty\\g'
+    ]) {
+      expect(() => parseDockerignore(`${pattern}\n`)).toThrow('unported Docker pattern syntax');
+    }
+    const shared = parseDockerignore('my\\ name\\ d\\d\\w\\b\\x41\\041\\12\\0\\377\\-a\\\\b.txt\n');
+    expect(shared[0].pattern).toBe('my\\ name\\ d\\d\\w\\b\\x41\\041\\12\\0\\377\\-a\\\\b.txt');
+    // The octal runs the engines agree on work inside a class as well.
+    expect(parseDockerignore('[a\\40].txt\n')[0].pattern).toBe('[a\\40].txt');
+    // A shared pair carries its RE2 meaning through the port: `\d` in the
+    // name rule `data\d.txt` is the digit class, not a literal `d`.
+    const digits = rules('data\\d.txt\n');
+    expect(dockerignoreMatches(digits, 'data1.txt')).toBe(true);
+    expect(dockerignoreMatches(digits, 'dataA.txt')).toBe(false);
+  });
+
+  test('a build line behind a !reference tag refuses the parse (#3297)', () => {
+    // GitLab's `!reference [.template, key]` reaches the yaml package as an
+    // unresolved custom tag: the literal array with only a stderr warning —
+    // never a throw. A build line carried behind it was invisible to the
+    // coverage guard. Declaring the tag turns the parse into the loud
+    // refusal, the same posture as the merge keys and extends chain.
+    const yaml = [
+      '.build-template:',
+      '  script:',
+      '    - docker buildx build -f Dockerfile.tpl .',
+      'build:ref:',
+      '  script: !reference [.build-template, script]',
+      ''
+    ].join('\n');
+    expect(() => parseGitlabCiBuildContexts(yaml)).toThrow(/!reference/);
+  });
 });
 
 describe('Dockerfile COPY source parsing', () => {
@@ -354,6 +420,51 @@ describe('findParityGaps reports real gaps on a synthetic repository', () => {
       ].join('\n')
     });
     expect(report.gaps.map((gap) => gap.job).sort()).toEqual(['build:before', 'build:extends', 'build:extends-array']);
+    expect(report.gaps.every((gap) => gap.reason.includes('no CONTEXT/DOCKERFILE'))).toBe(true);
+  });
+
+  test('a build line behind a !reference tag refuses the whole CI file (#3297)', () => {
+    // The guard and the discovery share the one document, so the loud
+    // refusal at parse time covers both consumers: no job is judged against
+    // a script it does not run.
+    const report = () =>
+      run({
+        '.gitignore': '',
+        '.gitlab-ci.yml': [
+          '.build-template:',
+          '  script:',
+          '    - docker buildx build -f Dockerfile.tpl .',
+          'build:ref:',
+          '  script: !reference [.build-template, script]',
+          ''
+        ].join('\n')
+      });
+    expect(report).toThrow(/!reference/);
+  });
+
+  test('build lines in the default: block are judged (#3297)', () => {
+    // `default: before_script:` runs in every job at GitLab runtime, so a
+    // docker build line there makes every concrete job a build job — read
+    // over-inclusively, like the extends chain, so a job the discovery
+    // never saw cannot hide its build behind the block. The block itself is
+    // configuration, never reported as a "job". The repository carries no
+    // default block today; this keeps the latent hole closed.
+    const report = run({
+      '.gitignore': '',
+      '.gitlab-ci.yml': [
+        'default:',
+        '  before_script:',
+        '    - docker build -t x .',
+        'build:uses-default:',
+        '  script:',
+        '    - echo only this',
+        'build:plain:',
+        '  script:',
+        '    - echo no build line anywhere',
+        ''
+      ].join('\n')
+    });
+    expect(report.gaps.map((gap) => gap.job).sort()).toEqual(['build:plain', 'build:uses-default']);
     expect(report.gaps.every((gap) => gap.reason.includes('no CONTEXT/DOCKERFILE'))).toBe(true);
   });
 

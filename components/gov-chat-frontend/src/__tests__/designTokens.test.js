@@ -386,12 +386,17 @@ describe('design tokens', () => {
       // A spacing-lookalike inside a quoted string is not a declaration: the
       // local regex flagged it, the shared parser answers [] (#3279).
       ['<style>.x { content: "gap: 6px"; }</style>', []],
-      // Nested CSS: the inner rule's declarations count once — the outer
-      // body re-reads them as brace-carrying ghost fragments, which are
-      // skipped (the C3 review measured the double count).
+      // Nested CSS: the inner rule's declarations count once each — the
+      // outer body never fragments them into ghosts (the C3 review measured
+      // the double count on the middle segment of a 3-declaration nested
+      // body, which is what this case pins).
       [
-        '<style>.x { .y { gap: 6px; padding: 4px } }</style>',
-        ['components/Widget.vue :: spacing-px :: gap', 'components/Widget.vue :: spacing-px :: padding']
+        '<style>.x { .y { margin: 2px; gap: 6px; padding: 4px } }</style>',
+        [
+          'components/Widget.vue :: spacing-px :: margin',
+          'components/Widget.vue :: spacing-px :: gap',
+          'components/Widget.vue :: spacing-px :: padding'
+        ]
       ],
       // A token with a px fallback is conformant; a non-spacing px is not a hit.
       ['<style>.x { gap: var(--space-xs, 4px); }</style>', []],

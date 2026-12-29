@@ -740,12 +740,18 @@ function rule(style, selector) {
 /**
  * The declaration parts of a rule body, split on top-level semicolons only:
  * a semicolon inside a quoted string, inside parentheses (a data URI, a
- * quoted value) or inside a url() token does not end a declaration.
+ * quoted value), inside a url() token or inside a NESTED RULE's braces does
+ * not end a declaration. The brace test keeps a nested rule's body from
+ * fragmenting into declaration-shaped ghosts of the enclosing rule (CSS
+ * nesting): `.a { color: red; .b { margin: 2px; gap: 6px } }` yields
+ * `color: red` and one unparseable remainder, never `.b`'s declarations as
+ * `.a`'s own.
  */
 function splitDeclarations(body) {
   const parts = [];
   let start = 0;
   let depth = 0;
+  let braces = 0;
   let quote = null;
   for (let i = 0; i < body.length; i++) {
     const c = body[i];
@@ -759,7 +765,9 @@ function splitDeclarations(body) {
     } else if (c === '"' || c === "'") quote = c;
     else if (c === '(') depth += 1;
     else if (c === ')' && depth > 0) depth -= 1;
-    else if (c === ';' && depth === 0) {
+    else if (c === '{') braces += 1;
+    else if (c === '}' && braces > 0) braces -= 1;
+    else if (c === ';' && depth === 0 && braces === 0) {
       parts.push(body.slice(start, i));
       start = i + 1;
     }
@@ -814,18 +822,18 @@ const SPACING_PROPERTY = /^(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-
  * them), so a declaration written directly in an at-rule body
  * (`@page { margin: 20mm }`) is NOT scanned — the guard's former local regex
  * matched it, and the tree carries none; widen the reader before relying on
- * that shape. A nested rule's fragment inside an outer body is skipped (the
- * brace-carrying parts), so nested CSS counts each declaration once.
+ * that shape. Nested CSS counts each declaration once: splitDeclarations
+ * never fragments a nested rule's body into declaration-shaped ghosts, and
+ * the brace-skip below refuses any fragment that still carries braces.
  */
 function spacingDeclarations(style) {
   const out = [];
   for (const r of allRules(style)) {
     for (const part of splitDeclarations(r.body)) {
-      // A nested rule's body is re-read as a fragment of the outer rule's
-      // (splitDeclarations is brace-blind): `.a { .b { margin: 2px } }`
-      // would yield `margin: 2px` twice — once from the leaf .b, once as a
-      // ghost part of .a's own body. Skip the brace-carrying fragments; a
-      // spacing VALUE legitimately carrying a brace does not exist.
+      // Belt for a fragment that still carries braces (e.g. the whole of a
+      // nested rule read as one part): its property text is a selector, so
+      // it can never be a spacing declaration. A spacing VALUE legitimately
+      // carrying a brace does not exist.
       if (part.includes('{') || part.includes('}')) continue;
       const colon = part.indexOf(':');
       if (colon === -1) continue;

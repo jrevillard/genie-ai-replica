@@ -1279,4 +1279,19 @@ describe('declarations / declares', () => {
     expect(declares(overridden, 'max-width', '100%')).toBe(false);
     expect(declares(overridden, 'max-width', 'none')).toBe(true);
   });
+
+  test("a nested rule body never fragments into the enclosing rule's declarations", () => {
+    // splitDeclarations splits on semicolons at brace depth 0: a nested
+    // rule's own declarations are its rule's, not the enclosing rule's — and
+    // the brace-blind split used to read them as ghost fragments with
+    // garbage values (`gap: 6px } padding: 4px`). A declaration written
+    // AFTER a nested rule inside the same body is a documented conservative
+    // miss (the remainder stops at the nested rule; the tree carries no
+    // nested-rule bodies).
+    const body = ' color: red; .b { margin: 2px; gap: 6px } padding: 4px ';
+    expect(declarations(body, 'color')).toEqual(['red']);
+    expect(declarations(body, 'margin')).toEqual([]);
+    expect(declarations(body, 'gap')).toEqual([]);
+    expect(declarations(body, 'padding')).toEqual([]);
+  });
 });

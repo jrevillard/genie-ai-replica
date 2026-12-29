@@ -315,7 +315,7 @@
       # remove the other flavor and rebuild DKMS inside the transaction.
       ansible.builtin.fail:
         msg: >-
-          {{ inventory_hostname }} carries a non-open NVIDIA driver stack
+          {{ inventory_hostname }} carries a foreign NVIDIA driver stack
           ({{ installed_driver_stack.stdout | trim }}) — this play provisions the
           DKMS -open flavor only. Remove or migrate the foreign flavor first.
       when:
@@ -358,11 +358,14 @@
       # family (a failed DKMS postinst leaves the member iF with deps
       # intact): state: present then no-ops, the play goes green with no
       # built module, and the next apt run anywhere errors "dpkg was
-      # interrupted". A status outside these four needs `dpkg --configure -a`
-      # (or a re-run of the failed install) before this play may proceed.
+      # interrupted". The verdict keys on the CURRENT-STATE char (2nd of the
+      # Status-Abbrev): benign states are installed (i), not-installed (n)
+      # and config-files (c) — the node itself carries `in` on
+      # libnvidia-cfg1 (a leftover selection, benign). U/F/H/W/t need
+      # `dpkg --configure -a`; a 3-char abbrev carries the reinstreq flag.
       ansible.builtin.shell: |
         dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 'nvidia-*' 'libnvidia-*' 2>/dev/null \
-          | awk '$1 !~ /^(ii|hi|rc|un)/ {print}'
+          | awk 'substr($1,2,1) !~ /^[inc]$/ || length($1) > 2 {print}'
       register: half_configured
       changed_when: false
       check_mode: false

@@ -5162,7 +5162,7 @@ docs:validate:
         exit 1
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
-    # Five invariants of the install, asserted rather than assumed.
+    # Seven invariants of the install, asserted rather than assumed.
     #
     # 1. Every collection the manifest that was used declares is
     #    installed. For a git source ansible-galaxy takes the collection's
@@ -5178,11 +5178,14 @@ docs:validate:
     #    the deploy would break during the outage, in exactly the way the
     #    fallback's own dependency comment warns about.
     # 3. The fallback's pins are the commits their release tags point at
-    #    — checked on EVERY pipeline, whether or not the fallback was the
-    #    manifest installed. A mistyped SHA, or one that is not the
-    #    release commit, must not sit undetected until the outage that
-    #    uses it. The peeled ref (`^{}`) is that commit; the plain ref is
-    #    the tag object of an annotated tag.
+    #    — checked on EVERY pipeline on which github.com is reachable,
+    #    whether or not the fallback was the manifest installed. A
+    #    mistyped SHA, or one that is not the release commit, must not sit
+    #    undetected until the outage that uses it. The peeled ref (`^{}`)
+    #    is that commit; the plain ref is the tag object of an annotated
+    #    tag. The check needs github.com, so it is SKIPPED (and the skip
+    #    announced) when github is unreachable: a job built to survive one
+    #    upstream outage must not become hostage to a second one.
     # 4. The controller supports every PINNED collection. A pinned version
     #    does not move, so its floor is a stable constraint;
     #    ansible-core only started EXCLUDING an incompatible collection at
@@ -5193,11 +5196,28 @@ docs:validate:
     #    REPORTED, not asserted: its version moves with galaxy, so its
     #    floor moves too, and asserting it would turn every unrelated
     #    merge request red the day galaxy's newest release outruns this
-    #    job's controller. The drift is reported as a GitLab annotation, so
-    #    it surfaces in the merge request's pipeline view and never
-    #    reaches the deploy hosts unnoticed.
+    #    job's controller. The drift is reported as a GitLab annotation,
+    #    so it surfaces in the merge request's pipeline view. It does NOT
+    #    reach the deploy hosts: the operator's own install resolves the
+    #    same newest release, and below ansible-core 2.21 the floor is a
+    #    load-time warning there — the annotation names the drift where
+    #    the merge request is read, it does not prevent the deploy.
+    # 6. The FALLBACK installs, on an ordinary day. The fallback is the
+    #    mechanism this job exists for, and it is exercised only while
+    #    galaxy is down — so nothing else would notice that it stopped
+    #    installing (an unlisted dependency, a mistyped source URL, a
+    #    renamed upstream repo). It is therefore installed here, into its
+    #    OWN path so it does not disturb the manifest's own collections,
+    #    and asserted like it.
+    # 7. The fallback's pins versus the release galaxy resolves TODAY are
+    #    compared, and a difference is named. The fallback pins a DATE:
+    #    the day a newer release ships, the canonical path installs it and
+    #    the fallback installs the pinned one, so the two paths silently
+    #    diverge. The drift is reported as an annotation — bumping the
+    #    fallback's SHA is a deliberate edit, not something the job does.
     - |
       python3 - <<'PY'
+      import os
       import pathlib
       import re
       import subprocess
@@ -5211,6 +5231,11 @@ docs:validate:
 
       canonical = pathlib.Path("deploy/ansible/requirements.yml")
       fallback = pathlib.Path("deploy/ansible/requirements-git.yml")
+      # The fallback's own collections live in their OWN path: the
+      # manifest's install must not be disturbed by the verification
+      # below, and the verification must not be able to pass because of
+      # what the manifest's install left behind.
+      fallback_root = pathlib.Path("/tmp/fallback-collections")
 
       def entries_of(manifest):
           """A manifest's entries: one reader for the format."""
@@ -5286,6 +5311,37 @@ docs:validate:
               f"the one galaxy serves for that release"
           )
 
+      def github_reachable():
+          """Can this runner reach github.com? One cheap probe.
+
+          The fallback installs from git, so both its verification and
+          its release-commit check need github. They are SKIPPED when it
+          is unreachable — a job built to survive one upstream outage must
+          not become hostage to a second one — and the skip is announced.
+
+          The probe asks for a repository the fallback does NOT use, so
+          a renamed upstream (a real defect, which the install below must
+          catch) is not mistaken for an outage of github itself.
+          """
+          try:
+              subprocess.run(
+                  [
+                      "git",
+                      "ls-remote",
+                      "--exit-code",
+                      "-q",
+                      "https://github.com/ansible/ansible.git",
+                      "HEAD",
+                  ],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+                  timeout=60,
+              )
+          except Exception:
+              return False
+          return True
+
       canonical_entries = entries_of(canonical)
       fallback_text = fallback.read_text()
       fallback_entries = entries_of(fallback)
@@ -5315,8 +5371,6 @@ docs:validate:
           f"`version: <sha> # <tag>` pin - the release tag lives only in "
           f"that comment, so an entry without one cannot be verified"
       )
-      for fqcn, (sha, tag) in sorted(fallback_pins.items()):
-          release_commit(fqcn, fallback_entries[fqcn], sha, tag)
 
       manifest = pathlib.Path(
           pathlib.Path("/tmp/collections-manifest").read_text().strip()
@@ -5325,6 +5379,9 @@ docs:validate:
       entries = entries_of(manifest)
       declared = set(entries)
       pins = pins_of(manifest_text)
+      # The canonical manifest ran when galaxy answered; the fallback ran
+      # when it did not. Which one ran decides what still needs proving.
+      canonical_used = manifest == canonical
 
       root = pathlib.Path(COLLECTIONS_PATHS[0]) / "ansible_collections"
       installed = {
@@ -5337,6 +5394,108 @@ docs:validate:
           f"{manifest} declares {sorted(declared)} but "
           f"{sorted(missing)} are not installed"
       )
+
+      # Invariant 3 and 6: the pins are the release commits their tags
+      # point at, and the fallback really installs.
+      #
+      # Both need github.com. When it is reachable they run on EVERY
+      # pipeline - the pins because a mistyped SHA must not sit undetected
+      # until the outage that uses it, and the install because the
+      # fallback is exercised only while galaxy is down, so nothing else
+      # would notice that it stopped installing (an unlisted dependency, a
+      # mistyped source URL, a renamed upstream repo). When github is
+      # unreachable both are SKIPPED, and the skip is announced: a job
+      # built to survive one upstream outage must not become hostage to a
+      # second one.
+      #
+      # The fallback is verified in its OWN path, so the manifest's own
+      # collections are not disturbed by the check that stands in for the
+      # outage they would be installed through.
+      github = github_reachable()
+      if github:
+          if canonical_used:
+              try:
+                  # The install's own output is a wall of git noise on
+                  # success, so it is captured and printed only when it
+                  # fails - then the failure is named, because "the
+                  # fallback does not install" is the one thing this
+                  # whole check exists to catch.
+                  subprocess.run(
+                      [
+                          "ansible-galaxy",
+                          "collection",
+                          "install",
+                          "--offline",
+                          "--force",
+                          "-p",
+                          str(fallback_root),
+                          "-r",
+                          str(fallback),
+                      ],
+                      check=True,
+                      capture_output=True,
+                      text=True,
+                      # The collections path is the fallback's own, so
+                      # the resolver cannot satisfy a missing dependency
+                      # from a collection the manifest's own install left
+                      # behind: the check has to fail on an INCOMPLETE
+                      # fallback manifest, and a leftover install would
+                      # hide exactly that.
+                      env={
+                          **os.environ,
+                          "ANSIBLE_COLLECTIONS_PATH": str(fallback_root),
+                      },
+                  )
+              except subprocess.CalledProcessError as exc:
+                  print(exc.stdout or "")
+                  print(exc.stderr or "")
+                  raise AssertionError(
+                      f"the fallback install from {fallback} FAILED - the "
+                      f"fallback is the mechanism this job exists for, and "
+                      f"it must install"
+                  ) from exc
+              verified = {
+                  f"{entry.parent.name}.{entry.name}"
+                  for entry in (
+                      fallback_root / "ansible_collections"
+                  ).glob("*/*")
+                  if entry.is_dir()
+              }
+              assert verified == set(fallback_entries), (
+                  f"the fallback install produced {sorted(verified)} but "
+                  f"{fallback} declares {sorted(fallback_entries)}"
+              )
+              for fqcn, (sha, tag) in sorted(fallback_pins.items()):
+                  namespace, _, name = fqcn.partition(".")
+                  version = yaml.safe_load(
+                      (
+                          fallback_root
+                          / "ansible_collections"
+                          / namespace
+                          / name
+                          / "MANIFEST.json"
+                      ).read_text()
+                  )["collection_info"]["version"]
+                  assert version == tag, (
+                      f"the fallback installed {fqcn} at version {version}, "
+                      f"but its pin names {tag}"
+                  )
+          # The loop walks the ENTRIES and looks the pin up: the two
+          # readers of the manifest can disagree (a `- name:` line inside
+          # a comment, a differently quoted name), and the coverage
+          # assert above has already turned that disagreement into a
+          # named failure. Indexing by the text reader's key would have
+          # raised a bare KeyError instead.
+          for fqcn, entry in sorted(fallback_entries.items()):
+              sha, tag = fallback_pins[fqcn]
+              release_commit(fqcn, entry, sha, tag)
+      else:
+          print(
+              "::warning::github.com is unreachable - the fallback's "
+              "release-commit pins and its own install were NOT verified in "
+              "this pipeline. A job built to survive one upstream outage "
+              "must not become hostage to a second one."
+          )
 
       for fqcn in sorted(declared):
           namespace, _, name = fqcn.partition(".")
@@ -5386,6 +5545,29 @@ docs:validate:
                   f"collection at install time from 2.21; below that it is a "
                   f"load-time warning, and the deploy host may be older still."
               )
+
+      # Invariant 7: the fallback pins a DATE. The canonical range
+      # resolves to galaxy's NEWEST release, so the day a newer release
+      # ships, the canonical path installs it and the fallback installs
+      # the pinned one - the two paths diverge, and nothing says so until
+      # an operator compares two versions of the same collection. The
+      # difference is named here; bumping the fallback's SHA stays a
+      # deliberate edit.
+      if canonical_used:
+          for fqcn, (sha, tag) in sorted(fallback_pins.items()):
+              namespace, _, name = fqcn.partition(".")
+              path = root / namespace / name
+              if not path.exists():
+                  continue
+              resolved = yaml.safe_load(
+                  (path / "MANIFEST.json").read_text()
+              )["collection_info"]["version"]
+              if resolved != tag:
+                  print(
+                      f"::warning::galaxy resolved {fqcn} to {resolved} while "
+                      f"the fallback pins {tag} - the fallback lags galaxy's "
+                      f"newest release until its pin is bumped deliberately"
+                  )
 
       print(f"OK {sorted(declared)} from {manifest} on ansible-core {ANSIBLE_VERSION}")
       PY

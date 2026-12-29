@@ -8,7 +8,8 @@ Automated Docker Swarm deployment for GENIE.AI using Ansible with per-environmen
   release the range resolves to declares (>=2.19 for the 14.x line). Below
   it the collections still install and only warn at load time; see
   [Collection install](#collection-install)
-- **community.docker 5.x** collection
+- **community.docker** collection (the range in `requirements.yml` resolves to
+  the newest release matching it)
 - **SSH access** to the target node (password or key-based)
 - **Ansible Vault password** per environment
 - **Git deploy key** on the target node (for `git clone`)
@@ -63,11 +64,15 @@ the outage.
 
 Three things to know about the fallback:
 
-- **It installs the SAME releases the canonical manifest would.**
+- **It installs the SAME source releases the canonical manifest would.**
   `requirements.yml` asks for `">=4.0.0"`, which resolves to the NEWEST
   matching release — `community.general` 14.1.0 and `community.docker`
-  5.4.2 today. The fallback pins exactly those, so the fallback is not a
-  different set of artifacts.
+  5.4.2 today. The fallback pins exactly those, so it is not a different
+  set of sources (the bytes differ — galaxy serves a signed tarball, the
+  fallback builds the tree from the same commit). The pins are a DATE:
+  when galaxy serves a newer release, the `docs:validate` job names the
+  difference on the merge request, and bumping the pin stays a
+  deliberate edit.
 - **Its pins are commits, so they are immutable.** A git tag can be
   moved; a commit SHA cannot. Upgrading the fallback's collections is a
   deliberate edit of the SHA in `requirements-git.yml`.

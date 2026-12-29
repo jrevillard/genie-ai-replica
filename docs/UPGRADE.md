@@ -27,9 +27,13 @@ ansible-galaxy collection install -r requirements.yml \
   || ansible-galaxy collection install --offline --force -r requirements-git.yml
 ```
 
-The fallback installs the SAME releases the canonical manifest resolves to
+The fallback installs the SAME source releases the canonical manifest resolves to
 today (`community.general` 14.1.0, `community.docker` 5.4.2), so it is not
-a different set of artifacts. When galaxy answers, the first command
+a different set of sources (the bytes differ — galaxy serves a signed
+tarball, the fallback builds the tree from the same commit). The pins are a
+DATE: when galaxy serves a newer release, the `docs:validate` job names the
+difference on the merge request, and bumping the pin stays a deliberate edit.
+When galaxy answers, the first command
 succeeds again and the fallback is not used — **nothing has to be switched
 back by hand**.
 

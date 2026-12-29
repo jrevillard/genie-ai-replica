@@ -9,8 +9,11 @@
 #
 # The releases below are the ones the ranges in requirements.yml resolve
 # to today (community.general 14.1.0, community.docker 5.4.2). The
-# fallback therefore installs the SAME artifacts the canonical manifest
-# would, not a different set.
+# fallback therefore installs the SAME source release the canonical
+# manifest would, not a different set. The SHAs are a DATE, though: when
+# galaxy serves a newer release the two paths diverge, and the docs:validate
+# job names the difference on the merge request rather than leaving it to
+# be found during an outage.
 #
 # Every collection the canonical manifest declares must be declared here
 # too, and each one needs a public git repository — the assertion in the
@@ -54,8 +57,12 @@ collections:
   # owner. Galaxy installed that dependency on its own; a git source
   # resolves nothing by itself, so the dependency is listed here. This is
   # what keeps galaxy out of the install: an unlisted dependency sends
-  # ansible-galaxy back to galaxy.ansible.com to resolve it, which is the
-  # call this file exists to avoid. The install therefore runs WITHOUT
+  # ansible-galaxy to galaxy.ansible.com to resolve it, which is the call
+  # this file exists to avoid. Under --offline the resolver never reaches
+  # galaxy at all: an unlisted dependency then fails naming the
+  # requirement it could not satisfy ("Could not satisfy the following
+  # requirements: ... of type 'galaxy' from Galaxy"), which is why the
+  # fallback installs with --offline. The install therefore runs WITHOUT
   # --no-deps — the resolver is what proves the list is complete, and it
   # is the same resolution the operator's command performs.
   - name: community.library_inventory_filtering_v1

@@ -39,7 +39,7 @@
  * No dependencies — runs on the plain node image used by CI.
  */
 
-import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -376,8 +376,13 @@ function resolveRelref(target, file) {
  * checker gives, so it is reported instead.
  */
 function checkConfig(path) {
+  // With no file to read the guard would pass without checking anything, so
+  // an absent configuration is refused instead.
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
+    console.error(`check-links: no site configuration file at ${path} — pass --config <file>.`);
+    process.exit(1);
+  }
   const violations = [];
-  if (!existsSync(path)) return violations;
   let section = '';
   const languages = new Set();
   for (const raw of readFileSync(path, 'utf8').split('\n')) {
@@ -429,10 +434,49 @@ const sourcePathProblems = [];
 // below never sees it because it only resolves site-internal links.
 // Directories are accepted (a page may name a directory), a line pin is
 // checked against the file's line count.
+//
+// Two scans share that check and skip the same non-paths (a `...`
+// placeholder, anything under `node_modules`):
+//
+//   - SOURCE_PATH follows every path under the backend and the shared
+//     library, pinned or not, and the backend-relative `src/...` and
+//     `shared/lib/...` shorthands.
+//   - PINNED_REPO_PATH follows a line pin on any other path written from the
+//     repository root, or named by a GitLab blob link to this project (read
+//     as a path of this repository).
+//     The path's first segment must be an entry of the repository root, so
+//     no list of roots is kept.  A pin on a bare name that is no such entry
+//     (`kong_config.json:497`) is not checked, nor a bare name in prose that
+//     is a directory of the root (`site:1313`), which is a port or a version:
+//     a pin on a directory is never valid.
 const REPO_ROOT = resolve(process.cwd(), optionValue('--repo-root') ?? join(HERE, '..', '..'));
 const BACKEND_ROOT = join(REPO_ROOT, 'components', 'gov-chat-backend');
-const SOURCE_PATH =
-  /((?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\/[A-Za-z0-9_./@+~%-]+)((?::\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?))?/g;
+// Every path resolves against the repository root, so a root that is missing
+// or not a directory is refused like a missing configuration.
+if (!statSync(REPO_ROOT, { throwIfNoEntry: false })?.isDirectory()) {
+  console.error(`check-links: no repository root directory at ${REPO_ROOT} — pass --repo-root <dir>.`);
+  process.exit(1);
+}
+// `.env*` entries are left out: the family is local — the root `.gitignore`
+// keeps `.env`, `.env.local`, `.env.*.local`, `.env.bak` and `.env.swp` out of
+// the repository — so a checkout may or may not carry it.  The set is the
+// working tree's, tracked or not: an entry only a local checkout carries is
+// checked locally and never in CI, so a local run can report what CI passes.
+const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.env')));
+// The project's path on its GitLab host: a blob link is read as a path of this
+// repository only when it names the project, and a wrong-host report names the
+// project as the place to link.
+const PROJECT_WEB_PATH = 'international-telecommunications-union/genie-ai';
+// The path enters the pattern as written: it holds no regex metacharacter, and
+// a rename that adds one must escape it here.
+const BLOB_LINK_PATH = new RegExp(`^.*${PROJECT_WEB_PATH}/-/blob/[^/]+/`);
+// A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
+const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
+const SOURCE_PATH = new RegExp(
+  String.raw`((?:components/gov-chat-backend|components/shared/lib|shared/lib|src/(?:host|domain|adapters|ports))/[A-Za-z0-9_./@+~%-]+)(?:(${LINE_PIN.source}))?`,
+  'g'
+);
+const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)(${LINE_PIN.source})`, 'g');
 const statCache = new Map();
 const lineCountCache = new Map();
 
@@ -477,9 +521,33 @@ function lineCount(file) {
   return lineCountCache.get(file);
 }
 
+/** Report a path that is not in the tree, and a line pin its file cannot carry. */
+function checkSourcePath(report, raw, full, pinSpec) {
+  const stat = sourceStat(full);
+  if (!stat) {
+    report(raw, 'does not exist in the repository tree');
+    return;
+  }
+  if (stat.isDirectory()) {
+    if (pinSpec !== undefined) report(raw + pinSpec, `line pin ${pinSpec} is attached to a directory (${raw})`);
+    return;
+  }
+  if (pinSpec === undefined) return;
+  const max = lineCount(full);
+  for (const [start, end] of parsePins(pinSpec)) {
+    let reason = null;
+    if (start < 1) reason = `line ${start} is before the start of ${raw}`;
+    else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
+    else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
+    if (reason) report(raw + pinSpec, reason);
+  }
+}
+
 function checkSourcePaths(file, lineNo, text) {
   const relFile = rel(file);
-  for (const m of text.matchAll(SOURCE_PATH)) {
+  const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
+  const scoped = [...text.matchAll(SOURCE_PATH)];
+  for (const m of scoped) {
     const matched = m[1];
     if (matched.includes('node_modules')) continue;
     if (matched.includes('...') || matched.includes('…')) continue;
@@ -496,26 +564,26 @@ function checkSourcePaths(file, lineNo, text) {
       : isBareShared
         ? join(REPO_ROOT, 'components', raw)
         : join(REPO_ROOT, raw);
-    const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
-    const stat = sourceStat(full);
-    if (!stat) {
-      report(raw, 'does not exist in the repository tree');
+    checkSourcePath(report, raw, full, m[2]);
+  }
+  for (const m of text.matchAll(PINNED_REPO_PATH)) {
+    // Only a blob link to this project is read. Its path follows the
+    // `/-/blob/<ref>/` segment, and the ref is a single segment, so what
+    // follows a ref with slashes is taken for the path.  The pin is checked
+    // against the checkout, whatever the ref names.
+    const raw = m[1].replace(BLOB_LINK_PATH, '');
+    // The scan above owns a path that starts under the backend or the shared library.
+    if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;
+    if (raw.includes('...') || raw.includes('node_modules')) continue;
+    if (!ROOT_ENTRIES.has(raw.split('/')[0])) continue;
+    // A bare name in prose that is a directory of the root (`site:1313`,
+    // `charts:0.2.149`) is a port or a version, never a line reference. A pin
+    // on a directory is never valid, so nothing is lost by leaving it alone.
+    // `raw === m[1]` keeps that to prose: the path of a blob link was stripped.
+    if (raw === m[1] && !raw.includes('/') && sourceStat(join(REPO_ROOT, raw))?.isDirectory()) {
       continue;
     }
-    const pinSpec = m[2];
-    if (stat.isDirectory()) {
-      if (pinSpec !== undefined) report(m[0], `line pin ${pinSpec} is attached to a directory (${raw})`);
-      continue;
-    }
-    if (pinSpec === undefined) continue;
-    const max = lineCount(full);
-    for (const [start, end] of parsePins(pinSpec)) {
-      let reason = null;
-      if (start < 1) reason = `line ${start} is before the start of ${raw}`;
-      else if (end < start) reason = `line range ${start}-${end} is reversed in ${raw}`;
-      else if (end > max) reason = `line ${end} is past the end of ${raw} (${max} lines)`;
-      if (reason) report(m[0], reason);
-    }
+    checkSourcePath(report, raw, join(REPO_ROOT, raw), m[2]);
   }
 }
 
@@ -740,9 +808,7 @@ if (slugViolations.length) {
 if (wrongHost.length) {
   console.error(`check-links: ${wrongHost.length} link(s) point at the project on the wrong GitLab host:\n`);
   for (const w of wrongHost) {
-    console.error(
-      `  ${w.file}:${w.line}  [${w.kind}]  ${w.target}  ->  use https://gitlab.com/international-telecommunications-union/genie-ai`
-    );
+    console.error(`  ${w.file}:${w.line}  [${w.kind}]  ${w.target}  ->  use https://gitlab.com/${PROJECT_WEB_PATH}`);
   }
   console.error('');
 }

@@ -59,6 +59,7 @@ const META_ROW = (over = {}) => ({
   body: BODY,
   lifecycle_status: 'draft',
   trust_tier: 'curated',
+  verified: [{ by: 'human:carol', at: '2026-01-01' }],
   bundle_version: 4,
   ingest_labels: ['acl:open'],
   graph_name: 'OKF_r1_v1',
@@ -205,6 +206,11 @@ describe('splitConcept — CAP-1: the lossless, ceiling-bounded split', () => {
     // ...and parts 2..N carry sources[] UNCHANGED — provenance is not partitioned.
     for (const call of upsertConceptMeta.mock.calls.slice(0, -1)) {
       expect(call[1].sources).toEqual(META_ROW().sources);
+    }
+    // F1 class (#3288, W2.1): the tier's evidence column travels WITH the
+    // carried tier — a split part is never a tier beside no evidence.
+    for (const call of upsertConceptMeta.mock.calls) {
+      expect(call[1].verified).toEqual([{ by: 'human:carol', at: '2026-01-01' }]);
     }
   });
 

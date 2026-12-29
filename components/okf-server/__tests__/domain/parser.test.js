@@ -38,6 +38,7 @@ const MD = [
   'title: Demo',
   'verified:',
   '  - by: human:alice',
+  '    at: 2026-06-02',
   '---',
   '',
   '# Demo',
@@ -187,5 +188,90 @@ describe('normalizeFrontmatter W2.3 timestamp forms (ADR okf-046, #3276)', () =>
     expect(fm.stale_after_instant).toBe(Date.UTC(2027, 0, 1));
     expect(fm.status).toBe('stable');
     expect(fm.trust_tier).toBe('human-reviewed');
+  });
+});
+
+describe('deriveTrustTier W2.1 currency (SPEC v0.3 section 5.3, ADR okf-046 #3288)', () => {
+  test('a human event OLDER than generated.at is ignored; a current machine event drives machine-confirmed', () => {
+    const tier = domainParser.deriveTrustTier(
+      [
+        { by: 'human:alice', at: '2026-01-01T00:00:00Z' },
+        { by: 'agent/bot', at: '2026-06-02T00:00:00Z' }
+      ],
+      { at: '2026-06-01T00:00:00Z' }
+    );
+    expect(tier).toBe('machine-confirmed');
+  });
+
+  test('a same-instant event COUNTS (the >= semantics)', () => {
+    expect(
+      domainParser.deriveTrustTier([{ by: 'human:a', at: '2026-06-01T00:00:00Z' }], { at: '2026-06-01T00:00:00Z' })
+    ).toBe('human-reviewed');
+  });
+
+  test('events missing at or by are IGNORED (only current events count)', () => {
+    expect(domainParser.deriveTrustTier([{ by: 'human:a' }], undefined)).toBe('unverified');
+    expect(domainParser.deriveTrustTier([{ at: '2026-06-01T00:00:00Z' }], undefined)).toBe('unverified');
+    expect(domainParser.deriveTrustTier('not-a-list', undefined)).toBe('unverified');
+    expect(domainParser.deriveTrustTier(undefined, undefined)).toBe('unverified');
+  });
+
+  test('an offset-less at is never current (the W2.3 never-fresh precedent)', () => {
+    expect(domainParser.deriveTrustTier([{ by: 'human:a', at: '2026-06-01T10:00:00' }], undefined)).toBe('unverified');
+  });
+
+  test('generated ABSENT: every present event is current (the spec wording, legacy lenient)', () => {
+    expect(domainParser.deriveTrustTier([{ by: 'human:a', at: '2020-01-01T00:00:00Z' }], undefined)).toBe(
+      'human-reviewed'
+    );
+  });
+
+  test('generated.at UNPARSEABLE or offset-less: treated as absent (lenient; recorded in the slice)', () => {
+    expect(domainParser.deriveTrustTier([{ by: 'human:a', at: '2020-01-01T00:00:00Z' }], { at: 'whenever' })).toBe(
+      'human-reviewed'
+    );
+    expect(
+      domainParser.deriveTrustTier([{ by: 'human:a', at: '2020-01-01T00:00:00Z' }], { at: '2026-06-01T10:00:00' })
+    ).toBe('human-reviewed');
+  });
+
+  test('a FUTURE-dated event stays current (no now-relative bound exists in the spec; recorded)', () => {
+    expect(
+      domainParser.deriveTrustTier([{ by: 'human:a', at: '9999-12-31T00:00:00Z' }], { at: '2026-06-01T00:00:00Z' })
+    ).toBe('human-reviewed');
+  });
+
+  test('the legacy 1-arg call keeps working (currency filter applies, generated treated absent)', () => {
+    expect(domainParser.deriveTrustTier([{ by: 'human:alice', at: '2026-01-01T00:00:00Z' }])).toBe('human-reviewed');
+    expect(domainParser.deriveTrustTier([{ by: 'agent/bot', at: '2026-01-01T00:00:00Z' }])).toBe('machine-confirmed');
+  });
+
+  test('LEGACY REGRESSION: a fully v0.2-shaped concept derives the SAME tier as v0.2', () => {
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter(
+      {
+        generated: { by: 'agent/crawler', at: '2026-06-01T00:00:00Z' },
+        verified: [{ by: 'human:alice', at: '2026-06-02' }],
+        status: 'stable'
+      },
+      ''
+    );
+    expect(fm.trust_tier).toBe('human-reviewed');
+  });
+
+  test('Date-instance at values (js-yaml artifacts, normalized upstream) still count', () => {
+    expect(
+      domainParser.deriveTrustTier([{ by: 'human:a', at: new Date(Date.UTC(2026, 5, 2)) }], {
+        at: '2026-06-01T00:00:00Z'
+      })
+    ).toBe('human-reviewed');
+  });
+
+  test('W2.1 FLIP: a verified entry WITHOUT at no longer promotes (the spec ignores it)', () => {
+    // the pre-W2.1 fixture shape — human:alice with no at — now derives unverified
+    expect(domainParser.deriveTrustTier([{ by: 'human:alice' }], undefined)).toBe('unverified');
+    const { svc } = make();
+    const fm = svc.normalizeFrontmatter({ verified: [{ by: 'human:alice' }] }, '');
+    expect(fm.trust_tier).toBe('unverified');
   });
 });

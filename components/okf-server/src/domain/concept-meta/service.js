@@ -1104,6 +1104,14 @@ function createConceptMetaService(deps) {
       stale_after: parsed.stale_after || null,
       stale_after_instant: parsed.stale_after_instant ?? null, // W2.3 (#3276)
       trust_tier: parsed.trust_tier || existing.trust_tier,
+      // F1 (#3288, W2.1): the tier's first-class input travels WITH the
+      // recomputed tier — the patch already replaces the frontmatter
+      // wholesale, so leaving the stored verified column behind made the
+      // tier and its evidence disagree. No stored-fallback branch: both
+      // production callers pass a parseConcept output, which ALWAYS carries
+      // the normalized families and a derived tier (mirrors the create-path
+      // `p.verified ?? null`).
+      verified: parsed.verified ?? null,
       content_hash: newHash,
       // Hash change → reset to 'parsed' so the worker re-indexes. Otherwise
       // leave index_status alone — preserving 'indexed' when only frontmatter

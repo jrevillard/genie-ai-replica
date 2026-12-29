@@ -124,21 +124,35 @@ describe('parser-service — parseConcept', () => {
 });
 
 describe('parser-service — deriveTrustTier', () => {
+  // W2.1 (SPEC v0.3 §5.3, #3288): an event counts only when by AND at are
+  // present and at parses — v0.2 bundles always carried {by, at} (ADR-okf-017
+  // §3), so the fixtures below carry at; the at-less flip is pinned in
+  // __tests__/domain/parser.test.js.
   test('unverified (no verified)', () => {
     expect(deriveTrustTier(undefined)).toBe('unverified');
     expect(deriveTrustTier([])).toBe('unverified');
   });
   test('machine-confirmed (all non-human actors)', () => {
-    expect(deriveTrustTier([{ by: 'agent/x' }, { by: 'process:y' }])).toBe('machine-confirmed');
+    expect(
+      deriveTrustTier([
+        { by: 'agent/x', at: '2026-06-01' },
+        { by: 'process:y', at: '2026-06-02' }
+      ])
+    ).toBe('machine-confirmed');
   });
   test('human-reviewed (any human: actor)', () => {
-    expect(deriveTrustTier([{ by: 'agent/x' }, { by: 'human:alice' }])).toBe('human-reviewed');
+    expect(
+      deriveTrustTier([
+        { by: 'agent/x', at: '2026-06-01' },
+        { by: 'human:alice', at: '2026-06-02' }
+      ])
+    ).toBe('human-reviewed');
   });
   test('bare object normalized to array', () => {
-    expect(deriveTrustTier({ by: 'human:bob' })).toBe('human-reviewed');
+    expect(deriveTrustTier({ by: 'human:bob', at: '2026-06-01' })).toBe('human-reviewed');
   });
-  test('malformed entry (no by) treated as non-human', () => {
-    expect(deriveTrustTier([{ notBy: 'x' }])).toBe('machine-confirmed');
+  test('malformed entry (no by) is IGNORED — with only it, unverified (W2.1: only current events count)', () => {
+    expect(deriveTrustTier([{ notBy: 'x', at: '2026-06-01' }])).toBe('unverified');
   });
   test('null verified → unverified', () => {
     expect(deriveTrustTier(null)).toBe('unverified');

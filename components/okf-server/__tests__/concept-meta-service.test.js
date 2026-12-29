@@ -971,6 +971,46 @@ describe('listConceptsMeta pagination (live-500 regression 2026-09-12)', () => {
 // cycle — park, claim, spent attempts, retry counter, last error. The reaper
 // keys on ingest_attempts >= 8, so a spent budget surviving a content change
 // would dead-letter content that was never tried in its new form.
+describe('patchConceptMeta — F1 round-trip: the parse families reach the stored column (#3288, W2.1)', () => {
+  it('a REAL parseConcept output patches the verified column beside its recomputed tier', async () => {
+    // The shape contract the F1 line depends on — parseConcept carries the
+    // normalized families at the TOP level — proven end to end through the
+    // real parser (js-yaml Date coercion → toIso → parseTimestamp included),
+    // never asserted in prose.
+    const parser = require('../src/host/composition').parserService;
+    const parsed = await parser.parseConcept(
+      [
+        '---',
+        'title: Rt',
+        'type: topic',
+        'generated:',
+        '  at: 2026-06-01T10:00:00Z',
+        'verified:',
+        '  - by: human:alice',
+        '    at: 2026-06-02',
+        '---',
+        '# body'
+      ].join('\n'),
+      { repo_id: 'r1', path: 'docs/rt.md' }
+    );
+    await mockDb.collection('okf_concepts_meta').save({
+      _key: 'r1|docs/rt',
+      repo_id: 'r1',
+      concept_id: 'docs/rt',
+      content_hash: 'oldhash',
+      frontmatter: { title: 'Old' },
+      verified: [{ by: 'human:carol', at: '2026-01-01' }],
+      trust_tier: 'human-reviewed'
+    });
+    await conceptMeta.patchConceptMeta('r1', 'docs/rt', parsed);
+    const doc = await mockDb.collection('okf_concepts_meta').document('r1|docs/rt');
+    // the NEW evidence (the js-yaml Date artifact normalized through toIso),
+    // never the stored carol row
+    expect(doc.verified).toEqual([{ by: 'human:alice', at: '2026-06-02T00:00:00.000Z' }]);
+    expect(doc.trust_tier).toBe('human-reviewed');
+  });
+});
+
 describe('patchConceptMeta — stale park cleared on content change', () => {
   it('a hash change resets to parsed AND clears the full claim set (DRAIN_CLAIM_RESET)', async () => {
     await mockDb.collection('okf_concepts_meta').save({

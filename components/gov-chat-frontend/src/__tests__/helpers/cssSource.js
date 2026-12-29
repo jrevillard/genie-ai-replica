@@ -1076,14 +1076,46 @@ function rcdataCloseStart(src, from, name) {
  *  next real tag closes it: a `<` that opens no tag is text, and it belongs
  *  to the region it sits in — the text after the LAST tag of a template
  *  belongs to the element that is still open there. */
+/** The scanning copy of one template: every `<` that Vue's tokenizer would
+ *  never read as a tag start is blanked (CUT — same length, offsets hold).
+ *  Comment spans are recorded but NOT blanked: the scan skips a markup
+ *  comment itself (#3299), and a comment inside an RCDATA/RAWTEXT body is
+ *  that body's own text, so its bytes must stay visible to the body scan.
+ *  Inside `{{`…`}}` — where the tokenizer tracks the expression and reads
+ *  no tag — every `<` is blanked; but a `{{` that OPENS inside a comment
+ *  span starts no interpolation (the comment state consumes it), so the
+ *  pairing is skipped there and a lookalike inside a comment can never pair
+ *  with a real `}}` after it and blank the real markup between. */
+function blankScanCopy(text) {
+  const spans = [];
+  const comment = /<!--[\s\S]*?-->/g;
+  let m;
+  while ((m = comment.exec(text))) spans.push([m.index, m.index + m[0].length]);
+  const chars = text.split('');
+  let i = 0;
+  while ((i = text.indexOf('{{', i)) !== -1) {
+    if (spans.some(([from, to]) => i >= from && i < to)) {
+      i += 2;
+      continue;
+    }
+    const close = text.indexOf('}}', i + 2);
+    if (close === -1) break;
+    for (let k = i; k < close + 2; k += 1) {
+      if (chars[k] === '<') chars[k] = CUT;
+    }
+    i = close + 2;
+  }
+  return chars.join('');
+}
+
 function parseElements(template) {
-  // `raw` is the template as written; `src` is the same length (so offsets
-  // hold), with `<` inside an interpolation blanked — a markup comment is
-  // NOT pre-stripped here: the scan skips it in markup regions only, so an
-  // RCDATA/RAWTEXT body keeps the comment bytes that are its own text
+  // `raw` is the template as written; `src` is the scanning copy (see
+  // `blankScanCopy`): same length, so offsets hold — a markup comment is
+  // NOT pre-stripped anywhere: the scan skips it in markup regions only, so
+  // an RCDATA/RAWTEXT body keeps the comment bytes that are its own text
   // (#3299)
   const raw = template;
-  const src = raw.replace(/\{\{[\s\S]*?\}\}/g, (m) => m.replace(/</g, CUT));
+  const src = blankScanCopy(raw);
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
   const stack = []; // the open elements, the most recent first

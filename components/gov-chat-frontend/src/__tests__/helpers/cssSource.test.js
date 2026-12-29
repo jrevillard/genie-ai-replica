@@ -957,6 +957,29 @@ describe('scanElements — the tokenizer follow-ups (#3298, #3299, #3300, #3301,
     expect(elementsOf('<div>x</\ndiv>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</\ndiv>']);
     expect(elementsOf('<div>x</ div>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</ div>']);
   });
+
+  test('an interpolation lookalike inside a comment starts no pairing (comment-aware blanking)', () => {
+    // the `{{` inside the comment is consumed by the comment state, so the
+    // real `}}` after the comment must not pair with it and blank the tags
+    // in between — the oracle finds the `<b>` (an earlier cut of this reader
+    // lost it to the pairing)
+    const t = "<div><!-- {{ --></div><b>{{ 'x' }}</b>";
+    expect(elementsOf(t, 'b').map((e) => e.tag)).toEqual(['<b>']);
+    expect(elementsOf(t, 'div').map((e) => e.html)).toEqual(['<div><!-- {{ --></div>']);
+    // a real interpolation still blanks its own `<`, even one holding a
+    // comment-shaped run (the oracle reads no `<b>` there)
+    expect(elementsOf('{{ <!-- --> <b>x</b> }}', 'b')).toEqual([]);
+  });
+
+  test('a close sequence inside a comment bytes still ends an RCDATA body', () => {
+    // Vue parses no comment inside an RCDATA body: the first `</textarea`
+    // ends it even inside `<!-- … -->` (oracle: the textarea spans
+    // `<textarea><!-- </textarea>`), so the comment bytes must stay visible
+    // to the body scan
+    expect(elementsOf('<textarea><!-- </textarea> --></textarea>', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea><!-- </textarea>'
+    ]);
+  });
 });
 
 describe('elementsWithClass', () => {

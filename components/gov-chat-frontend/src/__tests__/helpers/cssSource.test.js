@@ -1203,10 +1203,17 @@ describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
     // the folded name ends at the `/` (oracle: props ["=x"]).
     expect(attributesOf('<div a/>')).toEqual([{ name: 'a', value: '', hasValue: false }]);
     expect(attributesOf('<div =x/>')).toEqual([{ name: '=x', value: '', hasValue: false }]);
-    // the verdict is tagEnd's own attr-name → self-closing transition: the
-    // <p> after `<div a/>` is a SIBLING, not a child
-    expect(elementsOf('<div a/><p class="x">t</p>', 'p').map((e) => e.html)).toEqual(['<p class="x">t</p>']);
-    expect(scanElements('<div a/><p class="x">t</p>', () => true)[0].children).toBe(0);
+  });
+
+  test('a bare-name solidus closes the tag: the self-closing verdict intact (#3312)', () => {
+    // tagEnd's own attr-name → self-closing transition: `<div a/>` closes
+    // itself, so the <p> after it is a SIBLING, not a child. The scan result
+    // is located BY TAG, not by position: a regression that truncates the
+    // tag would leave only the <p>, and a position-based [0] would pass for
+    // the wrong reason.
+    const rows = scanElements('<div a/><p class="x">t</p>', () => true);
+    expect(rows.map((e) => e.tag)).toEqual(['<div a/>', '<p class="x">']);
+    expect(rows[0].children).toBe(0);
   });
 
   test('the pairing guard reads regions in order, not the nearest < alone', () => {

@@ -1433,6 +1433,68 @@ def test_the_release_line_lists_cannot_drift():
     assert gate_ref == m.group(1)
 
 
+def test_the_runner_asks_the_gate_about_every_chart_release():
+    """The chart releases are named in two places: the runner script asks
+    the gate about each of them, and the gate owns each release's
+    watched paths. A release the gate knows and the script does not ask
+    about is judged by NOBODY — the job goes green on a change that
+    release needed a bump for. The two lists must agree."""
+    root = Path(__file__).resolve().parents[2]
+    shell = (root / "scripts/ci/chart-lint-check.sh").read_text(encoding="utf-8")
+    m = re.search(r'^CHARTS="([^"]+)"', shell, re.MULTILINE)
+    assert m, "the runner script's CHARTS literal is missing"
+    asked = m.group(1).split()
+    known = set(_load_gate_module().WATCH_SETS)
+    assert asked, "the runner script asks the gate about no release"
+    assert set(asked) == known, (
+        f"the runner script asks about {sorted(asked)} and the gate knows "
+        f"{sorted(known)} — a release one of them does not name is judged "
+        "by nobody"
+    )
+
+
+def test_the_runner_fails_closed_on_the_fork_case(tmp_path):
+    """The fork rule — 'origin is the fork, the release line lives in the
+    TARGET project' — lives in both files: the gate decides whether
+    origin's branch of the target's name may be read as the release
+    line, and the runner decides whether it must fetch that line from
+    the target project. Both fail CLOSED: a target project named and a
+    project that is not it — or NO project at all — is the fork case.
+    The runner fetching the FORK's line instead would put the fork's
+    chain under the target ref the gate reads, and the verdict would be
+    over the wrong line (#3186)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    env, log = _shim_git(tmp_path, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "target/project",
+        # No CI_PROJECT_PATH: the runner cannot tell the projects apart,
+        # so it must assume the fork.
+        "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
+        "CI_SERVER_HOST": "127.0.0.1:1",
+        "CI_JOB_TOKEN": "token-not-logged",
+        "CI_COMMIT_SHA": feature_tip,
+    })
+    _run_check_script(checkout, env)
+    invocations = log.read_text(encoding="utf-8")
+    assert _ran_fetch(
+        invocations, refspec="+refs/heads/main:refs/remotes/target/chart-target"
+    ), (
+        "a target project named and no project of its own is the fork case: "
+        "the line must be fetched from the target project"
+    )
+
+
 def test_the_collision_check_diffs_one_pair_not_every_pair(tmp_path, monkeypatch):
     """#3184: the collision check compared every candidate pair with ONE
     `git diff` process each — quadratic in the version group (a carried
@@ -2301,11 +2363,12 @@ def test_a_failed_target_fetch_is_named(tmp_path):
     assert "gitlab-ci-token" not in proc.stderr
 
 
-def test_a_failed_target_fetch_leaves_a_verdict_the_checkout_can_make(tmp_path):
-    """A failed fetch does not always stop the judgment: when the pipeline
-    runs in the TARGET project, the checkout already carries the line
-    under origin's own name, and the gate reads it there. The fetch
-    failure is warned on, and the verdict stands."""
+def test_the_same_project_pipeline_fetches_nothing(tmp_path):
+    """In the SAME project the runner makes NO fetch: the checkout
+    already carries the release line whole (GIT_DEPTH: "0"), and the gate
+    reads it under origin's own name. A fetch there would re-fetch what
+    the checkout holds — and a fetch that failed would have a verdict to
+    mangle."""
     source = tmp_path / "source"
     source.mkdir()
     _init_repo(source)
@@ -2315,18 +2378,46 @@ def test_a_failed_target_fetch_leaves_a_verdict_the_checkout_can_make(tmp_path):
     checkout = tmp_path / "checkout"
     _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
     _git(checkout, "checkout", "-q", "feature")
-    # The remote is gone: the fetch fails, the clone's refs stay.
+    # The remote is gone: nothing is fetched, so nothing can fail.
     _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
 
-    proc = _run_check_script(checkout, {
+    env, log = _shim_git(tmp_path, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
         "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
         "CI_PROJECT_PATH": "genie-ai/genie-ai",
         "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
     })
+    proc = _run_check_script(checkout, env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "could not be fetched from origin" in proc.stderr
+    assert not _ran_fetch(log.read_text(encoding="utf-8")), (
+        "the same-project pipeline must fetch nothing: the checkout "
+        "carries the line whole"
+    )
     assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in proc.stdout
+
+
+def test_a_same_project_pipeline_names_the_line_it_cannot_carry(tmp_path):
+    """The same project, but the checkout carries no such branch: the
+    gate cannot judge the line, and its own answer (exit 3) reds the
+    job. The runner fetches nothing, so the cause is the checkout's."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "gone",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+    })
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert "CANNOT JUDGE: the release line is not carried by this checkout" in proc.stdout
 
 
 def _flatten_shell(value):
@@ -3718,70 +3809,3 @@ def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
     )
     assert known.returncode == 0
     assert "not a known chart release" not in known.stderr, "the known name stays silent"
-
-
-def test_the_same_project_fallback_records_the_failed_fetch(tmp_path):
-    """The same-project fallback — the fetch failed, but the checkout
-    carries the line under origin's own name — must RECORD the failure
-    too: a red pipeline names the failed fetch next to the gate's own
-    answer, and a reader who sees only the gate's verdict cannot tell
-    that a fetch went wrong."""
-    source = tmp_path / "fallback-source"
-    source.mkdir()
-    _init_repo(source)
-    _git(source, "checkout", "-q", "-b", "feature")
-    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
-    target_main = _git(source, "rev-parse", "main")
-    checkout = tmp_path / "fallback-checkout"
-    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
-    _git(checkout, "checkout", "-q", "feature")
-    # The remote is gone: the fetch fails, the clone's refs stay.
-    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
-
-    proc = _run_check_script(checkout, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-    })
-    # The FULL cause: the fallback's wording differs from the plain
-    # hard-failure cause, so a prefix would not tell the two apart — and
-    # deleting the fallback branch outright would leave the suite green.
-    _assert_fetch_failure_reported(
-        proc,
-        "a fetch FAILED during this run",
-        [
-            "the target branch main could not be fetched from origin; "
-            "the gate reads it under refs/remotes/origin/main instead"
-        ],
-        returncode=1,
-    )
-
-
-def test_a_failed_same_project_target_fetch_is_named(tmp_path):
-    """#3198: the non-fork target fetch failure has its own recorded
-    cause, and the gate's own answer (the line it cannot read) reds the
-    job."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 300)
-    tip = _git(source, "rev-parse", "HEAD")
-    old = _git(source, "rev-parse", "HEAD~250")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/main:refs/remotes/origin/main", 1)],
-        detach="refs/remotes/origin/main",
-    )
-    proc = _run_check_script(checkout, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "gone",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
-        "CI_PROJECT_PATH": "group/project",
-        "CI_COMMIT_SHA": tip,
-    })
-    _assert_fetch_failure_reported(
-        proc, "a fetch FAILED during this run",
-        ["the target branch gone could not be fetched from origin"],
-        returncode=1,
-    )

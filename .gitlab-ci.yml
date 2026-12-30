@@ -5559,12 +5559,11 @@ chart:lint:
     # depth holds them forever: the job reads them all.
     #
     # This job therefore overrides the pipeline-global shallow clone
-    # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step:
-    # main alone carries 1011 MiB of uncompressed blob content, the PRD
-    # line 1.29 GiB — they overlap, so together ~1.4 GiB; measured on a
-    # full fetch, 2026-12-30; the clone carries every branch) and pays
-    # that download for the judgment this job makes — WHICH pipelines pay
-    # it is the rules' business, and it is more than the chart changes:
+    # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step;
+    # the measured weights live in the pipeline-global variables block,
+    # which owns them) and pays that download for the judgment this job
+    # makes — WHICH pipelines pay it is the rules' business, and it is
+    # more than the chart changes:
     # the rules fire on any change under charts/**, scripts/**,
     # configs/keycloak/**, configs/grafana/**, configs/agent/**,
     # components/agent-service/agent/kernel_contracts.py or .gitlab-ci.yml,

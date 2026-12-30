@@ -16,7 +16,9 @@
 # TARGET project. That branch is fetched whole into the job's own ref
 # namespace (CHART_TARGET_REF below, outside refs/remotes/origin/* — a
 # fork-owned branch of the same name must not be read as the target's
-# line, #3186).
+# line, #3186). In the SAME project no fetch happens: the checkout
+# already carries the line whole, and the gate reads it under origin's
+# own name.
 #
 # Then the gate runs once per chart release (the umbrella and the
 # identity-assets chart, #3061) and the job fails when a release's gate
@@ -60,11 +62,23 @@ cd "$ROOT"
 # carries (chart-version-check.py's TARGET_LINE_REF).
 CHART_TARGET_REF="refs/remotes/target/chart-target"
 
+# The chart releases the job asks the gate about — one per release: the
+# umbrella and the identity-assets chart (#3061). Each is gated against
+# its OWN watched paths (the identity release does not install what the
+# umbrella installs, so its changes demand no umbrella bump); the GATE
+# owns those paths (chart-version-check.py's WATCH_SETS), and the suite
+# pins this list to the gate's.
+CHARTS="charts/genieai-umbrella charts/genieai-identity-assets"
+
 # What the target fetch failed to bring, when it failed. The gate
 # answers "the release line is not carried by this checkout" (exit 3)
 # when the fetch below did not deliver; the message names the cause.
 target_fetch_failure=""
 
+# Whether this pipeline runs in the merge request's TARGET project — so
+# 'origin' IS the target project's remote. The GATE owns this rule
+# (chart-version-check.py's in_target_project); the copy here is the
+# same rule, and the suite pins the two together.
 in_target_project() {
   local target_project="${CI_MERGE_REQUEST_PROJECT_PATH:-}"
   if [ -z "$target_project" ]; then
@@ -82,82 +96,67 @@ in_target_project() {
 fetch_target() {
   local target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
   [ -n "$target" ] || return 0
+  # The SAME project needs NO fetch: the checkout already carries the
+  # line whole (GIT_DEPTH: "0"), and the gate reads it under origin's
+  # own name (chart-version-check.py's target_branch_tip).
+  if in_target_project; then
+    return 0
+  fi
+  # The MR's TARGET project, which is a DIFFERENT project exactly when
+  # the pipeline RUNS in the fork (a detached MR pipeline) — the one
+  # case where origin does not hold the release line. The target is
+  # fetched anonymously first (a public target needs no credential),
+  # then with the job token: that token's reach is the target's inbound
+  # job-token allowlist, and it is the FORK's token when the pipeline
+  # runs in the fork, so it only works when the target allowlists the
+  # fork's project. A private target that refuses both fetches leaves
+  # the line simply not carried, and the gate's own answer (exit 3)
+  # reds the job naming the cause. There is NO origin fallback here:
+  # origin is the FORK in this branch, and a branch of the same name in
+  # the fork is a DIFFERENT branch — a successful fallback would put
+  # the fork's chain under the target ref, and the gate READS that ref
+  # (the release-line comparison), so the verdict would be over the
+  # fork's line (#3186).
+  #
   # The refspec writes the TARGET branch under the job's OWN namespace —
   # outside refs/remotes/origin/* (#3186), the namespace the runner's
   # checkout writes, so no fork-owned branch of the same name can be
   # mistaken for the target's line.
+  #
+  # Every expansion is guarded: under `set -u` an unset CI_SERVER_URL
+  # would abort the script before the failure could be named, and the
+  # message names the PROJECT, not the URLs (the token URL carries the
+  # job token, and a token in a CI log is a leak).
   local refspec="+refs/heads/$target:$CHART_TARGET_REF"
-  if ! in_target_project; then
-    # The MR's TARGET project, which is a DIFFERENT project exactly when
-    # the pipeline RUNS in the fork (a detached MR pipeline) — the one
-    # case where origin does not hold the release line. The target is
-    # fetched anonymously first (a public target needs no credential),
-    # then with the job token: that token's reach is the target's inbound
-    # job-token allowlist, and it is the FORK's token when the pipeline
-    # runs in the fork, so it only works when the target allowlists the
-    # fork's project. A private target that refuses both fetches leaves
-    # the line simply not carried, and the gate's own answer (exit 3)
-    # reds the job naming the cause. There is NO origin fallback here:
-    # origin is the FORK in this branch, and a branch of the same name in
-    # the fork is a DIFFERENT branch — a successful fallback would put
-    # the fork's chain under the target ref, and the gate READS that ref
-    # (the release-line comparison), so the verdict would be over the
-    # fork's line (#3186).
-    #
-    # Every expansion is guarded: under `set -u` an unset CI_SERVER_URL
-    # would abort the script before the failure could be named, and the
-    # message names the PROJECT, not the URLs (the token URL carries the
-    # job token, and a token in a CI log is a leak).
-    local target_url="${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
-    local target_url_token="https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
-    if git fetch --quiet "$target_url" "$refspec" \
-      || git fetch --quiet "$target_url_token" "$refspec"; then
-      return 0
-    fi
-    target_fetch_failure="the target branch ${target} could not be fetched from the target project ${CI_MERGE_REQUEST_PROJECT_PATH}"
-  else
-    # The same project: origin holds the line, and the checkout already
-    # carries it whole. The fetch only names it under the job's own ref,
-    # so the gate reads one carrier in every pipeline.
-    if git fetch --quiet origin "$refspec"; then
-      return 0
-    fi
-    if git rev-parse --verify --quiet "refs/remotes/origin/$target" >/dev/null; then
-      # The checkout carries the line under origin's own name and the
-      # gate falls back to it: the fetch failed, the judgment can still
-      # be made. The failure is RECORDED all the same — the summary
-      # before every failing exit names it, so a reader who sees a red
-      # pipeline sees the failed fetch next to it.
-      target_fetch_failure="the target branch ${target} could not be fetched from origin; the gate reads it under refs/remotes/origin/${target} instead"
-      echo "warning: ${target_fetch_failure}" >&2
-      return 0
-    fi
-    target_fetch_failure="the target branch ${target} could not be fetched from origin"
+  local target_url="${CI_SERVER_URL:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
+  local target_url_token="https://gitlab-ci-token:${CI_JOB_TOKEN:-}@${CI_SERVER_HOST:-}/${CI_MERGE_REQUEST_PROJECT_PATH}.git"
+  if git fetch --quiet "$target_url" "$refspec" \
+    || git fetch --quiet "$target_url_token" "$refspec"; then
+    return 0
   fi
+  target_fetch_failure="the target branch ${target} could not be fetched from the target project ${CI_MERGE_REQUEST_PROJECT_PATH}"
   echo "warning: ${target_fetch_failure}" >&2
 }
 
 fetch_target
 
-# Two chart releases ship their own HelmRelease now: the umbrella and the
-# identity-assets chart (#3061). Each is gated against its OWN watched
-# paths (the identity release does not install what the umbrella installs,
-# so its changes demand no umbrella bump). Both are asked, and the job
+# The gate is asked once per chart release (CHARTS above) and the job
 # fails on the first answer that is not a pass.
-status_u=0
-gate_out_u="$(python3 "$GATE" charts/genieai-umbrella)" || status_u=$?
-echo "$gate_out_u"
-status_i=0
-gate_out_i="$(python3 "$GATE" charts/genieai-identity-assets)" || status_i=$?
-echo "$gate_out_i"
-
-for st in "$status_u" "$status_i"; do
-  if [ "$st" -ne 0 ]; then
-    if [ -n "$target_fetch_failure" ]; then
-      echo "warning: a fetch FAILED during this run, and the history it carries may be incomplete:" >&2
-      echo "    - ${target_fetch_failure}" >&2
-    fi
-    exit "$st"
+status=0
+for chart in $CHARTS; do
+  st=0
+  gate_out="$(python3 "$GATE" "$chart")" || st=$?
+  echo "$gate_out"
+  if [ "$st" -ne 0 ] && [ "$status" -eq 0 ]; then
+    status="$st"
   fi
 done
+
+if [ "$status" -ne 0 ]; then
+  if [ -n "$target_fetch_failure" ]; then
+    echo "warning: a fetch FAILED during this run, and the history it carries may be incomplete:" >&2
+    echo "    - ${target_fetch_failure}" >&2
+  fi
+  exit "$status"
+fi
 exit 0

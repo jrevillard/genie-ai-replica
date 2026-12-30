@@ -258,14 +258,15 @@ def git(*args):
     return proc.returncode, proc.stdout.decode("utf-8", "replace").strip()
 
 
-def history_bound():
-    """The history the job's checkout carries, named.
+# The history the job's checkout carries, named. The chart:lint job
+# checks out the WHOLE history, so the bound is the checkout itself: a
+# reader of a red gate needs to know the remedy, and "run the gate on a
+# full clone" is it.
+HISTORY_BOUND = "the job's whole-history checkout"
 
-    The chart:lint job checks out the WHOLE history, so the bound is the
-    checkout itself: a reader of a red gate needs to know the remedy,
-    and "run the gate on a full clone" is it.
-    """
-    return "the job's whole-history checkout"
+# The remedy every "the checkout is short" answer names, stated ONCE so
+# the answers cannot drift apart.
+FULL_CLONE_REMEDY = "run the gate on a full clone to see the real verdict"
 
 
 @functools.lru_cache(maxsize=None)
@@ -385,18 +386,15 @@ def branch_fork_point():
             # no amount of history brings a ref that is not there (#3031).
             unreadable.append(None)
     if not candidates:
-        if unreadable and is_shallow():
-            # The checkout carries this change's own history — HEAD is
-            # not grafted — but the fork point is deeper than the fetch
-            # reached. A grafted checkout is the OTHER failure (the
-            # whole history is missing) and keeps its own loud failure.
-            if not head_is_grafted():
-                return UNREADABLE
-        elif skipped and is_shallow() and not head_is_grafted():
-            # Every remaining ref looked disjoint, but HEAD's chain is cut:
-            # the shared commit may be below the cut, and the last resort
-            # would answer about a pair this change never made. The gate
-            # refuses to answer instead.
+        # The checkout carries this change's own history — HEAD is not
+        # grafted — but the fork point is deeper than the fetch reached
+        # (a ref whose merge-base could not be read), or every remaining
+        # ref looked disjoint while HEAD's chain is cut (the shared
+        # commit may be below the cut, and the last resort would answer
+        # about a pair this change never made). The gate refuses to
+        # answer instead. A grafted checkout is the OTHER failure (the
+        # whole history is missing) and keeps its own loud failure.
+        if is_shallow() and not head_is_grafted() and (unreadable or skipped):
             return UNREADABLE
         return None
     maximal = [
@@ -1310,15 +1308,14 @@ def main():
             "  A checkout without that history (a shallow clone, a grafted "
             f"commit, a diff base in another project, a diff base that is "
             f"not in this change's history, a range beyond "
-            f"{history_bound()}) turns this check into a no-op, and a green "
+            f"{HISTORY_BOUND}) turns this check into a no-op, and a green "
             "pipeline would launder a missing version bump.\n"
             "  The chart:lint job checks out the WHOLE history before this "
             "step: a range that starts beyond the checkout — the pushed "
             "range's bound (a default-branch pipeline), the branch's fork "
             "point (a feature-branch pipeline) or the merge request's diff "
             "base (a merge-request pipeline) — means the checkout is not "
-            "the job's. Run the gate on a full clone to see the real "
-            "verdict.\n"
+            f"the job's. {FULL_CLONE_REMEDY.capitalize()}.\n"
             "  A NAMED base (CHART_BASE_REF) that is not in this change's "
             "line is the other cause: no depth of history puts it there, so "
             "point it at the branch this change was actually made against."
@@ -1366,11 +1363,10 @@ def main():
             "nothing.\n"
             f"  {previous_label} -> {endpoint_label[:8]} is not a readable range.\n"
             "  A checkout without the history (a shallow clone, a grafted "
-            f"commit, a range beyond {history_bound()}) turns this "
+            f"commit, a range beyond {HISTORY_BOUND}) turns this "
             "check into a no-op, and a green pipeline would launder a "
             "missing version bump. The chart:lint job checks out the whole "
-            "history before this step; run the gate on a full clone to "
-            "see the real verdict."
+            f"history before this step; {FULL_CLONE_REMEDY}."
         )
         return 1
     old = chart_version(previous, chart)
@@ -1477,8 +1473,7 @@ def main():
             "version number over a different chart content — the "
             "failure this check exists for.\n"
             "  The chart:lint job checks out the whole history, so a cut "
-            "line means the checkout is short: run the gate on a full "
-            "clone to see the real verdict."
+            f"line means the checkout is short: {FULL_CLONE_REMEDY}."
         )
         return 1
     states = release_states(chain, chart)

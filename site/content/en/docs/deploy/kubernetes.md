@@ -358,7 +358,8 @@ variant. On Compose there is no suffix knob: set
 the runtime in `AGENT_RUNTIME_ID` so it matches the image.
 
 **`opea.enabled`** and **`opea.gpu.mode`** — enable the OPEA ingestion
-tier (dataprep) and pick the model-source world for it. The agent tier
+tier (dataprep) and pick the model-source world for the deployment (in-cluster
+models also serve the agent tier's generation leg). The agent tier
 (agent-service, retrieval-service) is ALWAYS on — it is not gated by
 this switch:
 

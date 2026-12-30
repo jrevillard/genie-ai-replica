@@ -263,10 +263,13 @@ exact tag: it is never given the variant suffix below.
 
 ### 5d. The slim image variant
 
-The model-serving images (the reranker, the retriever and the dataprep) are
+The dataprep image is
 also published under a **slim** tag — the same service code without the
-model stack (no PyTorch, no CUDA wheels, no local weights). A node whose
-model calls all go to an external GPU API should run them: they are ~10×
+model stack (no PyTorch, no CUDA wheels, no local weights; the slim
+dataprep delegates document conversion to a remote docling-serve). The
+reranker and retriever slim builds died with the legacy-query family
+(#3143) — CI publishes a slim build for the dataprep only. A node whose
+model calls all go to an external GPU API should run it: it is ~4×
 smaller, which is what keeps the node's image disk out of the eviction
 range. See [Slim Image Variants](/docs/deploy/slim-images/).
 

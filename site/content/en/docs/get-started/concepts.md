@@ -49,11 +49,11 @@ language (**translation** when the user's UI is not English).
 
 | # | Stage | What it does | Where it runs |
 |---|---|---|---|
-| 1 | **Embedding** | Turns text into a 768-D vector | TEI embedding microservice |
-| 2 | **Retrieval** | Hybrid vector + BM25 search over ArangoDB | Retriever microservice |
-| 3 | **Reranking** | Re-scores the top candidates with a cross-encoder | Reranker microservice |
+| 1 | **Embedding** | Turns text into a vector | TEI (via retrieval-service) |
+| 2 | **Retrieval** | Hybrid vector + BM25 search over ArangoDB | retrieval-service |
+| 3 | **Reranking** | Re-scores the top candidates with a cross-encoder | retrieval-service (TEI rerank leg) |
 | 4 | **Generation** | LLM writes the answer from the kept evidence | Agent service → vLLM |
-| 5 | **Translation** *(optional)* | Translates the response to the user's UI locale | Translation microservice |
+| 5 | **Translation** *(optional)* | Translates the response to the user's UI locale | The backend's translation legs (vLLM) |
 
 ## The pieces you actually deploy
 

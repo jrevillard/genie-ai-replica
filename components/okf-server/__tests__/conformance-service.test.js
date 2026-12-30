@@ -101,6 +101,57 @@ describe('conformance-service — validateConcept (pure)', () => {
     expect(validateConcept(parsedConcept({ sources: [{ resource: 'https://x.com' }] })).issues).toEqual([]);
   });
 
+  test('W5.4 attested computation — missing runtime warns (SPEC §10)', () => {
+    const { issues } = validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', title: 'Run' } }));
+    const w = issues.find((i) => i.code === 'ATTESTED_MISSING_RUNTIME');
+    expect(w).toBeTruthy();
+    expect(w.severity).toBe('warning');
+    expect(w.field_path).toBe('frontmatter.runtime');
+  });
+
+  test('W5.4 attested computation — runtime present passes clean', () => {
+    expect(
+      validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'python:3.11' } })).issues
+    ).toEqual([]);
+  });
+
+  test('W5.4 attested computation — executor without attester warns (SPEC §10)', () => {
+    const { issues } = validateConcept(
+      parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'python:3.11', executor: 'ci-runner-1' } })
+    );
+    const w = issues.find((i) => i.code === 'ATTESTED_MISSING_ATTESTER');
+    expect(w).toBeTruthy();
+    expect(w.severity).toBe('warning');
+    expect(w.field_path).toBe('frontmatter.attester');
+  });
+
+  test('W5.4 attested computation — executor+attester passes; attester alone fine; other types unscoped', () => {
+    expect(
+      validateConcept(
+        parsedConcept({
+          frontmatter: { type: 'Attested Computation', runtime: 'py', executor: 'ci', attester: 'sigstore' }
+        })
+      ).issues
+    ).toEqual([]);
+    expect(
+      validateConcept(
+        parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'py', attester: 'sigstore' } })
+      ).issues
+    ).toEqual([]);
+    // the MAY warnings scope to the Attested Computation type ONLY — a
+    // Policy concept carrying an executor is none of conformance's business
+    expect(validateConcept(parsedConcept({ frontmatter: { type: 'Policy', executor: 'ci' } })).issues).toEqual([]);
+  });
+
+  test('W5.4 attested computation — blank runtime is missing; blank executor demands no attester', () => {
+    const missing = validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: '  ' } }));
+    expect(missing.issues.some((i) => i.code === 'ATTESTED_MISSING_RUNTIME')).toBe(true);
+    expect(
+      validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'py', executor: '' } }))
+        .issues
+    ).toEqual([]);
+  });
+
   test('multiple issues collected, no throw — with a hard/warning severity split', () => {
     const parsed = parsedConcept({
       frontmatter: {}, // MISSING_TYPE (hard)

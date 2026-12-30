@@ -242,8 +242,9 @@
   redacted text reaches the meta-search), the catalog entry it needs
   rides this tier's tool-catalog ConfigMap, and the searxng workload it
   dials is this template's own (the pii-service follows the union of its
-  consumers, not this sub-tier - #2772). The parent check lives ABOVE
-  the agent gate (a guard inside it would never see a parentless flag);
+  consumers, not this sub-tier - #2772). The parent tier renders
+  UNCONDITIONALLY (the agent.enabled switch was deleted with the legacy
+  family it bridged to, #3144), so there is no parent flag to check;
   the settings file rides the assets chart (the same contract the tool
   catalog follows): SearXNG ships its JSON output DISABLED upstream, and
   the mounted settings is the shipped minimal override that adds the
@@ -509,7 +510,6 @@ error. */ -}}
 {{- $tuningEnv := list
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
-    (dict "name" "AGENT_ENABLED" "value" "1")
     (dict "name" "AGENT_RUNTIME_ID" "value" $runtimeId)
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))

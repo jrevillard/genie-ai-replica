@@ -6676,6 +6676,11 @@ chart:parity:
     # and INTO the compared set (chart '0' vs compose '' — the explicit
     # off-state against an empty forward, recorded mayDiffer per spelling).
     # Re-measured on the chart:parity render: 344 compared, 0 gaps.
+    # 344 → 344 (#3313): the chart agent-service's AGENT_ENABLED=1, dead
+    # since #3144 removed the switch (no runtime reader) and
+    # parity-invisible since #3142 dropped the Compose row it paired
+    # with, is gone from the render. Re-measured on the chart:parity
+    # render: 344 compared, 0 gaps.
     - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=344
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent

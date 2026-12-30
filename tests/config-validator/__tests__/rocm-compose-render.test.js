@@ -332,8 +332,9 @@ if (!compose.available) {
 }
 
 // #3142: the compose legacy-query family is deleted. The chart's
-// opea.legacyQuery values are still carried by the Helm chart until #3144;
-// compose no longer knows the profile or any of its nine services. Static
+// opea.legacyQuery values went with it (#3144: the block, schema and
+// templates deleted); compose no longer knows the profile or any of its
+// nine services. Static
 // parses of docker-compose.yaml run on every machine, even without a
 // compose binary (describeCompose is skipped there).
 const RETIRED_LEGACY_SERVICES = [

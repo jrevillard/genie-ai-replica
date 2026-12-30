@@ -4,10 +4,11 @@ const { languageForLog } = require('../../../src/domain/translation/language-log
 
 describe('the bounded form of a caller-supplied language', () => {
   it('uses the shared sentinel for a value that is not a string', () => {
-    // The chatqna service uses the same sentinel
-    // (genie-ai-overlay/chatqna/genieai_chatqna.py, _language_display): the two
+    // The legacy chatqna service used the same sentinel
+    // (genie-ai-overlay/chatqna/genieai_chatqna.py, _language_display —
+    // deleted with the legacy-query family, #3143): the two
     // must not drift apart, or a log query written against one service misses
-    // the lines of the other. The parity itself is checked from that side.
+    // the lines of the other. The parity was checked from that side.
     expect(languageForLog(undefined)).toBe('<non-string>');
     expect(languageForLog(null)).toBe('<non-string>');
     expect(languageForLog(42)).toBe('<non-string>');

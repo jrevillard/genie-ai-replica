@@ -745,7 +745,10 @@ HUGGING_FACE_HUB_TOKEN=
 # that dense embeddings rank poorly. Both channels read the same `text` field
 # (contextualized by Part A). ON by default; OFF = true no-op (dense-only, byte-for-byte). Opt-out via env var.
 # The BM25 ArangoSearch view is created idempotently + lazily per graph_name.
-# See _bmad-output/archived/opea-1.5-upgrade/implementation-artifacts/spec-hybrid-retrieval-bm25-rrf.md
+# The design's home was the archived opea-1.5-upgrade spec
+# spec-hybrid-retrieval-bm25-rrf.md (deleted with the initiative's working
+# files; the git history keeps it) — the reader-facing contract is the
+# variable set below and the retrieval-service code that implements it.
 # RETRIEVER_HYBRID_RETRIEVAL_ENABLED=false  # opt-out (default true; OFF = true no-op)
 # RETRIEVER_HYBRID_RRF_K=60                 # RRF ranking constant (literature standard)
 # RETRIEVER_HYBRID_BM25_CANDIDATES=50       # BM25 candidate fetch depth; fused then cut to top_k

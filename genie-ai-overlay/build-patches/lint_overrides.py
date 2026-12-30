@@ -30,8 +30,13 @@ VALID_DISPOSITIONS = {"still-needed", "re-graft-to-new-API", "obsolete-remove"}
 REQUIRED_KEYS = ("override", "disposition", "owner", "justification", "added_in", "last_validated")
 OPTIONAL_KEYS = ("test",)
 
-# Files scanned for ``# OVERRIDE`` marker records.
-SCAN_PATTERNS = ("core/*.py", "build-patches/*", "reranker/*.py", "contracts/*.py")
+# Files scanned for ``# OVERRIDE`` marker records. dataprep/*.py joined the
+# list when the legacy-query family retired (#3143): the comps HTTP-budget
+# debt record (build-patches/comps_http_budget_debt.py) was deleted with it,
+# and the one still-real override it carried — the vendored llm_transformer
+# gap dataprep mirrors with its own ladder constants — moved its marker into
+# dataprep/genieai_dataprep_arangodb.py, beside the constants that mirror it.
+SCAN_PATTERNS = ("core/*.py", "build-patches/*", "dataprep/*.py", "contracts/*.py")
 
 # Matches ``# OVERRIDE <identifier> | disposition: <value>``
 MARKER_RE = re.compile(r"#\s*OVERRIDE\s+(\S+?)\s*\|\s*disposition:\s*(\S+)")

@@ -4,8 +4,9 @@
 
 Every knob the deployed preparation pipeline reads (the recorded
 preparation contract, ``docs/baselines/v02-opea-query-path-contract.md``;
-the deployed module is
-``genie-ai-overlay/chatqna/genieai_chatqna.py``) is read here under the SAME
+the deployed module was
+``genie-ai-overlay/chatqna/genieai_chatqna.py``, deleted with the
+legacy-query family, #3143) is read here under the SAME
 name with the SAME code default, so a deployment that tunes the legacy
 translation path tunes this module identically. The completion-cap constants
 were code constants, not env knobs, in the deployed module and stay code
@@ -118,7 +119,8 @@ class PreparationConfig:
             f"http://{source.get('TRANSLATION_SERVICE_HOST_IP', '0.0.0.0')}:"
             f"{source.get('TRANSLATION_SERVICE_PORT', '80')}"
         )
-        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        # OPEA_SSL_SKIP_VERIFY: the chart's retired spelling (#3144 delivered
+        # only MODEL_SSL_SKIP_VERIFY) — dead-name tolerance for stale env files.
         ssl_skip = str(source.get("MODEL_SSL_SKIP_VERIFY", ""))
         if not ssl_skip:
             ssl_skip = str(source.get("OPEA_SSL_SKIP_VERIFY", ""))

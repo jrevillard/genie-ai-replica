@@ -60,7 +60,7 @@ stage fails.
 |---|---|---|---|
 | 1 | **lint** | ESLint (JS), Ruff (Python), Prettier format checks | yes |
 | 2 | **test** | Jest (backend, frontend, doc-repo), pytest (OPEA), flutter_test (mobile) | yes |
-| 3 | **config** | `config:validate`, `config:changelog`, `verify:overlay-locks:*` | yes |
+| 3 | **config** | `config:validate`, `config:changelog`, `verify:overlay-locks-slim` | yes |
 | 4 | **build** | Publish candidate images to GitLab Container Registry | yes |
 | 5 | **scan** | Trivy container scanning | yes |
 | 6 | **contract-in-image** | Contract tests vs REAL vendored comps (run inside the built image) | yes |
@@ -85,7 +85,7 @@ stage fails.
 | MR pipeline stuck on `pending` | Runner offline | Check `glab ci status`; ping a maintainer |
 | `lint` fails on `prettier` | Unformatted code | `npm run format` then re-push |
 | `test` fails on a single test you didn't touch | Flaky test (most often backend `supertest`) | Re-run the job; if persistent, fix the flake in a separate MR |
-| `verify:overlay-locks:retriever` (or `:reranker`) fails | `genie-ai-overlay/<module>/requirements-cpu.txt` out of date | `cd genie-ai-overlay/<module> && make lock-<module>` (requires `uv`); commit the regenerated `requirements-cpu.txt` — these locks are hand-pinned between waves, so read [Dev workflow → Dependencies](/docs/contribute/dev-workflow/#dependencies) first |
+| `verify:overlay-locks-slim` fails | `genie-ai-overlay/dataprep/requirements-slim.txt` out of date | `make lock-dataprep-slim` (requires `uv`); commit the regenerated lock — it is hand-pinned between waves, so read [Dev workflow → Dependencies](/docs/contribute/dev-workflow/#dependencies) first |
 | Reviewer requests changes after 5 days | Normal cadence | Ping a maintainer or self-merge after rebase |
 
 ## Related

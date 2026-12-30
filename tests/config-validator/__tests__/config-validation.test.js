@@ -170,7 +170,9 @@ describe('Configuration Validation Suite', () => {
   // nothing, which is worse than the honest absence: an operator would believe
   // the knob works. Un-wired until a reader exists.
   const UNIMPLEMENTED_OKF_KNOBS = new Set([
-    'OKF_SEARCH_STYLE', // no reader: retriever/config.py does not read it (spec 1-6 unimplemented)
+    // spec 1-6 assigned OKF_SEARCH_STYLE to the legacy retriever, which
+    // retired with the family (#3143): no reader anywhere now.
+    'OKF_SEARCH_STYLE',
     'OKF_FRONTMATTER_TAG_BATCH_SIZE' // no reader: suggestTags concurrency is not configurable yet (spec 1-6)
   ]);
 
@@ -752,10 +754,12 @@ describe('Configuration Validation Suite', () => {
   // with positive evidence, and its thresholds are calibration-sensitive —
   // plumbing drift between the surfaces (compose pipe / env template
   // doc / ansible env.j2) would silently retune production routing. Defaults
-  // live in genie-ai-overlay/retriever/config.py; the literals below were
-  // copied from it at authoring time (the code file itself is NOT read here,
-  // so code-side drift is invisible to this suite), and these pins keep
-  // compose and the template docs honest against those literals.
+  // live in components/okf-server's route-knobs.js (the authority the
+  // legacy retriever config handed over when the family retired, #3143);
+  // the literals below were copied from it at authoring time (the file
+  // itself is NOT read here, so authority-side drift is invisible to this
+  // suite), and these pins keep compose and the template docs honest
+  // against those literals.
   describe('Story 1-8b: retriever routing-head knob plumbing', () => {
     const ROUTE_HEAD_KNOBS = {
       RETRIEVER_ROUTE_HEAD_WEIGHT: '1.0',
@@ -1390,7 +1394,8 @@ describe('Configuration Validation Suite', () => {
   // ansible host without those group_vars rendered an .env without them —
   // invisible to the operator and to parity checks, while compose always
   // pinned the same defaults). This family check pins compose ↔ env.j2; the
-  // route-gate authority (genie-ai-overlay/retriever/config.py) is verified
+  // route-gate authority (components/okf-server's route-knobs.js, since the
+  // legacy retriever config retired with the family #3143) is verified
   // by route-knob-parity.test.js. The legacy FANOUT family was retired with
   // the legacy retriever (#3127 Phase 2a).
   describe('AC8b: retriever route defaults agree across compose and ansible', () => {
@@ -5360,10 +5365,12 @@ describe('the slim build lane cache contract (#2031)', () => {
     return blocks;
   };
   // The slim lane lives in the shared build template, so every aliasing
-  // job's block carries it. The defect's audience is the three jobs that
-  // declare SLIM_REQUIREMENTS_FILE — naming them keeps the pin from
-  // passing vacuously on a deleted or renamed slim lane.
-  const slimAudience = ['build:dataprep-arango', 'build:retriever-arango', 'build:reranker'];
+  // job's block carries it. The defect's audience was the three jobs that
+  // declared SLIM_REQUIREMENTS_FILE; the legacy-query family's two slim
+  // jobs died with the family (#3143/#3144), so dataprep-arango is the
+  // lane's one remaining audience — naming it keeps the pin from passing
+  // vacuously on a deleted or renamed slim lane.
+  const slimAudience = ['build:dataprep-arango'];
   const slimBlocks = () => ciBlocks().filter((b) => b.text.includes('if [ -n "${SLIM_REQUIREMENTS_FILE:-}" ]'));
   // The variable REFERENCE, not any NOCACHE substring: a comment mentioning
   // the token's history or a differently-named var must not trip the pin.

@@ -9,8 +9,9 @@ user's Keycloak token on the run body (it rides there for the tool
 adapters' egress), and this module reads the SAME value: nothing new
 travels the wire, and no new client, secret or grant is provisioned.
 
-The validation shape mirrors the Python fleet's proven validator
-(``genie-ai-overlay/chatqna/keycloak_token_validator.py``): the realm's
+The validation shape ports the Python fleet's proven validator
+(``genie-ai-overlay/chatqna/keycloak_token_validator.py`` — deleted with
+the legacy-query family, #3143; the git history keeps it): the realm's
 JWKS (cached, single-flight, 5-minute TTL, served from cache across an
 IdP outage), the #1636 issuer SET (the mint host stamps ``iss`` — the
 public and the internal host of the SAME deployment are both accepted,

@@ -10,8 +10,9 @@ through three rules:
 
   * the VERSION  — the per-service pin, else the global `imageTag`, else
     "main";
-  * the VARIANT  — `opea.imageTagSuffix` on the three model-serving
-    images (the reranker, the retriever, the dataprep), and
+  * the VARIANT  — `opea.imageTagSuffix` on the one model-serving
+    image (the dataprep — the legacy reranker/retriever slim lanes died
+    with the family, #3143), and
     `agent.runtime.imageTagSuffix` on the agent-server image (the
     runtime variants the CI publishes per harness: "-pydantic-ai",
     "-deep-agents") — each on its tier and to nothing else (the
@@ -90,12 +91,11 @@ HELPER = (
 OWNED = "registry.gitlab.com/international-telecommunications-union/genie-ai/"
 
 # The images the CI publishes a slim build of. The set is a BUILD FACT —
-# the slim lanes in .gitlab-ci.yml exist for exactly these three — so a
-# value the operator could set wrong (and break the pull of an image that
-# has no slim build) is not a values knob.
+# the slim lane in .gitlab-ci.yml exists for exactly this image (the slim
+# lane is dataprep-only; the family lanes retired with the legacy-query
+# family, #3143) — so a value the operator could set wrong (and break the
+# pull of an image that has no slim build) is not a values knob.
 SLIM_CAPABLE = (
-    "genie-ai-reranker",
-    "genie-ai-retriever-arango",
     "genie-ai-dataprep-arango",
 )
 
@@ -258,7 +258,7 @@ def main():
 
     # The renders the CI job produces, each with the values that produce
     # them. The expectations are the RULES, written out: the version for
-    # every image, the variant for the three, the pin for the pinned one.
+    # every image, the variant for the slim-capable one, the pin for the pinned one.
     expectations = {
         # Render 1: the global version, no variant.
         "global": {
@@ -266,54 +266,41 @@ def main():
             "genie-ai-frontend": "v2.1.0",
             "genie-ai-document-repository": "v2.1.0",
             "genie-ai-db-migrations": "v2.1.0",
-            "genie-ai-chatqna-server": "v2.1.0",
-            "genie-ai-embedding": "v2.1.0",
             "genie-ai-okf-server": "v2.1.0",
             "genie-ai-pii-service": "v2.1.0",
             "genie-ai-ragas-service": "v2.1.0",
             "genie-ai-agent-server": "v2.1.0",
             "genie-ai-retrieval-service": "v2.1.0",
-            "genie-ai-reranker": "v2.1.0",
-            "genie-ai-retriever-arango": "v2.1.0",
             "genie-ai-dataprep-arango": "v2.1.0",
         },
         # Render 2: each tier's variant knob rides on the version, for
-        # ITS tier only — the OPEA suffix on the three model-serving
-        # images, the agent suffix on the agent-server image (both knobs
+        # ITS tier only — the OPEA suffix on the model-serving image, the agent suffix on the agent-server image (both knobs
         # set at once; one render proves both scoping rules).
         "variant": {
             "genie-ai-backend": "v2.1.0",
             "genie-ai-frontend": "v2.1.0",
             "genie-ai-document-repository": "v2.1.0",
             "genie-ai-db-migrations": "v2.1.0",
-            "genie-ai-chatqna-server": "v2.1.0",
-            "genie-ai-embedding": "v2.1.0",
             "genie-ai-okf-server": "v2.1.0",
             "genie-ai-pii-service": "v2.1.0",
             "genie-ai-ragas-service": "v2.1.0",
             "genie-ai-agent-server": "v2.1.0-deep-agents",
             "genie-ai-retrieval-service": "v2.1.0",
-            "genie-ai-reranker": "v2.1.0-slim",
-            "genie-ai-retriever-arango": "v2.1.0-slim",
             "genie-ai-dataprep-arango": "v2.1.0-slim",
         },
         # Render 3: a pin names the EXACT tag and never receives the
-        # suffix — whichever image carries it, including the three that
+        # suffix — whichever image carries it, including the one that
         # would otherwise take the variant.
         "pinned": {
             "genie-ai-backend": "v1.9.8",
             "genie-ai-frontend": "v2.1.0",
             "genie-ai-document-repository": "v2.1.0",
             "genie-ai-db-migrations": "v2.1.0",
-            "genie-ai-chatqna-server": "v1.9.9",
-            "genie-ai-embedding": "v1.9.7",
             "genie-ai-okf-server": "v1.9.6",
             "genie-ai-pii-service": "v1.9.5",
             "genie-ai-ragas-service": "v1.9.4",
             "genie-ai-agent-server": "v1.9.2",
             "genie-ai-retrieval-service": "v2.1.0",
-            "genie-ai-reranker": "v1.9.3",
-            "genie-ai-retriever-arango": "v2.1.0-slim",
             "genie-ai-dataprep-arango": "v2.1.0-slim",
         },
         # Render 4: a MUTABLE version with the variants — the pull policy
@@ -325,15 +312,11 @@ def main():
             "genie-ai-frontend": "main",
             "genie-ai-document-repository": "main",
             "genie-ai-db-migrations": "main",
-            "genie-ai-chatqna-server": "main",
-            "genie-ai-embedding": "main",
             "genie-ai-okf-server": "main",
             "genie-ai-pii-service": "main",
             "genie-ai-ragas-service": "main",
             "genie-ai-agent-server": "main-pydantic-ai",
             "genie-ai-retrieval-service": "main",
-            "genie-ai-reranker": "main-slim",
-            "genie-ai-retriever-arango": "main-slim",
             "genie-ai-dataprep-arango": "main-slim",
         },
     }

@@ -4,7 +4,8 @@
 
 Pure-function tests run anywhere (no live stack). The driver-orchestration
 tests mock the harness subprocess to prove idempotency: same seed → same anchor
-result. Only ``test_snapshot_homes_*`` reads the real repo files (code homes).
+result. Only ``test_snapshot_homes_*`` reads the real repo files (the declared
+homes: the env template; compose when a path is given).
 """
 
 import json
@@ -114,22 +115,20 @@ def test_snapshot_homes_reranker_top_n_all_homes_agree():
     resolved = {"RERANKER_TOP_N": "3"}
     homes = cb.snapshot_homes(_repo_root(), None, resolved)
     top_n = homes["reranker_top_n"]
-    assert set(top_n["homes"]["code"].values()) == {"3"}
+    # The code homes died with the legacy-query overlay services (#3143/#3144):
+    # the declared homes are the env template and (when given) compose.
     assert top_n["homes"]["env_template"] == "3"
     assert top_n["resolved"] == "3"
     assert top_n["homes_agree"] is True
 
 
-def test_snapshot_homes_strategy_surfaces_code_drift():
-    # chatqna code default is "adaptive"; reranker code + env template are "slice".
-    homes = cb.snapshot_homes(_repo_root(), None, {"RERANKING_STRATEGY": "slice"})
+def test_snapshot_homes_strategy_surfaces_drift():
+    # The env template hints "slice"; a live container resolved to "adaptive"
+    # is DRIFT — recorded, not hidden.
+    homes = cb.snapshot_homes(_repo_root(), None, {"RERANKING_STRATEGY": "adaptive"})
     strat = homes["reranking_strategy"]
-    assert (
-        strat["homes"]["code"]["genie-ai-overlay/chatqna/genieai_chatqna.py"]
-        == "adaptive"
-    )
     assert strat["homes"]["env_template"] == "slice"
-    assert strat["resolved"] == "slice"
+    assert strat["resolved"] == "adaptive"
     assert strat["homes_agree"] is False  # drift recorded, not hidden
 
 

@@ -235,21 +235,6 @@ def off_posture_flag(values, block):
     return None
 
 
-def answering_path_flags(block):
-    """The extra flags a posture needs so the chart ACCEPTS it.
-
-    The chart refuses a render with no answering path ("agent off, legacy
-    retired"), so the agent tier's own switch-off posture is only a
-    posture the chart renders when the legacy family answers. Without the
-    flag the reference render is refused, the reference never exists, and
-    the switch-off comparison the sweep makes for this block can never be
-    made.
-    """
-    if block == "agent":
-        return ["--set=opea.legacyQuery.enabled=true"]
-    return []
-
-
 def render(chart_path, flags):
     """(rc, stderr, documents, text) for one render."""
     proc = subprocess.run(
@@ -346,9 +331,9 @@ def owns_drop(block, group, vanished):
     row forgives that workload's group: a row that carries no name of
     its own (a port, a model id) belongs to the same removal as the row
     that does, and judging it alone would report a legitimate
-    degradation — the backend losing the chatqna PORT because the OPEA
-    tier went off. Two workloads are never forgiven together: the drop
-    a second workload suffers is judged on its own.
+    degradation — the backend losing its derived translation endpoint
+    because the OPEA tier went off. Two workloads are never forgiven
+    together: the drop a second workload suffers is judged on its own.
     """
     segments = [_normalized(part) for part in block.split(".")]
     for key, value in group:
@@ -390,13 +375,6 @@ def main():
         base_names = object_names(base_docs)
         for block in blocks:
             cleared_flags = flags + [f"--set={block}=null"]
-            # The agent tier cleared IS the tier off, and the chart
-            # refuses a render with no answering path ("agent off,
-            # legacy retired"). The legacy family is the temporary
-            # alternative, so the sweep renders THAT posture: the
-            # tier's own degradation stays asserted instead of
-            # turning into a named guard.
-            cleared_flags.extend(answering_path_flags(block))
             rc, stderr, docs, text = render(chart_path, cleared_flags)
             if rc == 0:
                 rendered += 1
@@ -431,7 +409,6 @@ def main():
                     off_flags = []
                     if off_flag:
                         off_flags.append(off_flag)
-                        off_flags.extend(answering_path_flags(block))
                     off_rows = None
                     if off_flags:
                         off_rc, _off_err, off_docs, _off_text = render(

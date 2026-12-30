@@ -79,103 +79,14 @@ def _reload_with(**env):
         importlib.reload(policy)
 
 
-class TestRetrieverProbeErrorHandling:
-    """The probe's degradation story depends on this except clause resolving.
-
-    Python evaluates each ``except`` clause's expression while matching, so an
-    expression that raises does not fall through to a later handler — it
-    propagates. ``except openai.error.AuthenticationError`` raised
-    ``AttributeError: module 'openai' has no attribute 'error'`` on every
-    pinned openai, which escaped ``_initialize_llm``. That function is called
-    unguarded from ``__init__``, so on the ``OPENAI_API_KEY`` branch a bad key,
-    a timeout or a refused connection took the whole retriever service down at
-    startup, and the "API Key is invalid" branch below it was unreachable.
-
-    This guard belongs on the branch that carries the FIX. It briefly lived on
-    the follow-on MR instead, which left the fix unguarded on its own branch
-    and one surviving copy of the bug in a file nothing collects.
-    """
-
-    _SOURCE = "retriever/genieai_retriever_arangodb.py"
-
-    def test_no_except_clause_reaches_a_non_existent_openai_attribute(self):
-        tree = ast.parse((OVERLAY_ROOT / self._SOURCE).read_text(encoding="utf-8"))
-        local_aliases = {
-            alias.asname or alias.name
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Import)
-            for alias in node.names
-            if alias.name == "openai"
-        }
-
-        def bad(node) -> bool:
-            """True if the expression reaches `<openai>.error.<anything>`.
-
-            Walks the attribute chain rather than matching the unparsed source.
-            A string prefix missed BOTH shapes that reintroduced this in
-            testing: a tuple-valued clause — ``except (KeyError,
-            openai.error.AuthenticationError):`` is idiomatic — and an import
-            alias. Both passed while the AttributeError was back in the file.
-            """
-            if isinstance(node, ast.Tuple):
-                return any(bad(e) for e in node.elts)
-            if isinstance(node, ast.Attribute):
-                if node.attr == "error" and isinstance(node.value, ast.Name):
-                    return node.value.id == "openai" or node.value.id in local_aliases
-                return bad(node.value)
-            return False
-
-        offenders = [
-            f"line {node.lineno}: {ast.unparse(node.type)}"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ExceptHandler) and node.type is not None and bad(node.type)
-        ]
-        assert not offenders, (
-            f"openai exposes no `error` attribute; an except clause naming it at {offenders} raises "
-            "AttributeError while Python is still matching, so it escapes every handler below it"
-        )
-
-    def test_the_specific_handler_precedes_the_catch_all_in_the_same_try(self):
-        """Reversed, every AuthenticationError is swallowed by the generic arm.
-
-        The specific clause also has to be in the SAME try block: comparing two
-        text positions passes after the arms are swapped, because the generic
-        one is searched FROM the specific one. That was demonstrated.
-        """
-        text = (OVERLAY_ROOT / self._SOURCE).read_text(encoding="utf-8")
-        tree = ast.parse(text)
-        blocks = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Try)
-            and any(
-                isinstance(h, ast.ExceptHandler)
-                and h.type is not None
-                and ast.unparse(h.type) == "openai.AuthenticationError"
-                for h in node.handlers
-            )
-        ]
-        assert len(blocks) == 1, f"expected exactly one probe try block, found {len(blocks)}"
-        names = [ast.unparse(h.type) for h in blocks[0].handlers if h.type is not None]
-        assert "Exception" in names, (
-            f"the AuthenticationError arm has no catch-all beside it ({names}), so the probe's "
-            "documented degradation path does not exist"
-        )
-        assert names.index("openai.AuthenticationError") < names.index("Exception"), (
-            f"handler order is {names}: the catch-all comes first, so every AuthenticationError is "
-            "swallowed by it and the 'API Key is invalid' branch is dead code that reads as a "
-            "working diagnostic"
-        )
-
-
 class TestEveryServiceReceivesTheKnobsItsCodeReads:
     """A knob a service's code reads but its container does not get is dead.
 
-    This family keeps recurring: chatqna's control-plane sessions read the
-    connect ceiling, but the compose block did not inject it, so an operator
-    raising it would have moved the reranker and dataprep and left chatqna
-    alone — the "raises the knob, sees it change in one service and not
-    another" case this module's own docstring denies.
+    This family kept recurring while the legacy OPEA services lived: chatqna's
+    control-plane sessions read the connect ceiling, but the compose block did
+    not inject it, so an operator raising it would have moved the reranker and
+    dataprep and left chatqna alone — the "raises the knob, sees it change in
+    one service and not another" case this module's own docstring denies.
 
     The mapping is derived, not declared: a service's Dockerfile names the
     overlay directory it runs, that directory's modules are scanned for the
@@ -273,7 +184,7 @@ class TestEveryServiceReceivesTheKnobsItsCodeReads:
         "MODEL_[A-Z0-9_]+" also matches the tail of a longer name
         (``VLLM_LLM_MODEL_ID`` yields ``MODEL_ID``), and it sweeps in knobs this
         MR did not introduce — ``MODEL_DETECT_TTL`` is a cache TTL, not a
-        budget, and whether chatqna receives it is somebody else's question.
+        budget, and whether chatqna received it was somebody else's question.
         """
         source = (OVERLAY_ROOT / "core" / "model_http_policy.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -342,8 +253,9 @@ class TestEveryServiceReceivesTheKnobsItsCodeReads:
         return needed
 
     def test_no_service_reads_a_knob_its_container_does_not_receive(self):
-        # The one overlay service Compose still builds: the retriever, the
-        # reranker and chatqna are rendered by the chart only.
+        # The one overlay service Compose still builds. (The retriever, the
+        # reranker and chatqna were chart-rendered and left with the retired
+        # legacy services.)
         service = "dataprep-arango-service"
         compose = (OVERLAY_ROOT.parent / "docker-compose.yaml").read_text(encoding="utf-8")
         directory = self._service_source_dir(compose, service)
@@ -370,10 +282,11 @@ class TestEveryServiceReceivesTheKnobsItsCodeReads:
 class TestProbeBudget:
     """core/model_cache.py was the one model-endpoint call outside this policy.
 
-    It is the TTL-cached /v1/models probe behind the retriever's summarizer
-    init, dataprep's graph transformer and chatqna's model lookup. It carried a
-    bare ``timeout=10`` literal, which is the drift this module exists to end:
-    a budget nobody can find, tune, or notice has gone missing.
+    It is the TTL-cached /v1/models probe behind dataprep's graph transformer
+    (it also served the retriever's summarizer init and chatqna's model lookup
+    before those services retired). It carried a bare ``timeout=10`` literal,
+    which is the drift this module exists to end: a budget nobody can find,
+    tune, or notice has gone missing.
     """
 
     def test_the_probe_derives_its_timeout_from_the_policy(self):
@@ -422,9 +335,9 @@ class TestProbeBudget:
     def test_the_policy_imports_cleanly_without_the_probe_knob(self):
         """model_cache must not become the reason an image fails to import.
 
-        The probe ships in three images, all of which also copy this module, so
-        the import resolves — but the budget it reads has to fall back to the
-        policy default rather than raise when the key is absent.
+        The probe ships in the dataprep image, which also copies this module,
+        so the import resolves — but the budget it reads has to fall back to
+        the policy default rather than raise when the key is absent.
         """
         assert _reload_with(MODEL_PROBE_TIMEOUT_SECONDS=None)["probe_timeout"] == 10.0
         assert _reload_with(MODEL_PROBE_TIMEOUT_SECONDS="0")["probe_timeout"] == 10.0
@@ -606,11 +519,11 @@ class TestInvalidValues:
 def _called_name(node: ast.AST) -> str | None:
     """The terminal name of a call target: ``OpenAI(...)`` and ``openai.OpenAI(...)``.
 
-    Both spellings matter. Matching only a bare ``ast.Name`` left the
-    retriever's readiness probe — built as ``openai.OpenAI(...)`` — invisible
-    to every guard in this file, so the suite reported full coverage of "every
-    httpx-backed client goes through http_timeout" while one of them was not
-    being looked at.
+    Both spellings are matched. Matching only a bare ``ast.Name`` once left a
+    readiness probe built as ``openai.OpenAI(...)`` invisible to every guard
+    in this file, so the suite reported full coverage of "every httpx-backed
+    client goes through http_timeout" while one of them was not being looked
+    at.
     """
     if isinstance(node, ast.Name):
         return node.id
@@ -629,34 +542,6 @@ def _constructors(source_path: Path, *class_names: str) -> list[ast.Call]:
     tree = ast.parse(source_path.read_text(encoding="utf-8"))
     wanted = set(class_names)
     return [node for node in ast.walk(tree) if isinstance(node, ast.Call) and _called_name(node.func) in wanted]
-
-
-def _function_body(source: str, name: str) -> str:
-    """The source text of the method/function *name*, by indentation.
-
-    Matches both ``def name(`` and ``async def name(`` — every one of these
-    call sites is async, and a matcher that only saw the sync form would report
-    them as absent rather than as unmarked.
-    """
-    lines = source.split("\n")
-    start = next(
-        (i for i, ln in enumerate(lines) if ln.lstrip().startswith(f"def {name}(")),
-        None,
-    )
-    if start is None:
-        start = next(
-            (i for i, ln in enumerate(lines) if ln.lstrip().startswith(f"async def {name}(")),
-            None,
-        )
-    if start is None:
-        return ""
-    indent = len(lines[start]) - len(lines[start].lstrip())
-    out = [lines[start]]
-    for line in lines[start + 1 :]:
-        if line.strip() and (len(line) - len(line.lstrip())) <= indent:
-            break
-        out.append(line)
-    return "\n".join(out)
 
 
 def _kwarg(call: ast.Call, name: str) -> ast.AST | None:
@@ -823,160 +708,10 @@ class TestCallSitesConsumeThePolicy:
             assert "LLM_TIMEOUT_SECONDS" in _source_names(_kwarg(call, "timeout"))
             assert "LLM_MAX_RETRIES" in _source_names(_kwarg(call, "max_retries"))
 
-    def test_reranker_tei_session_is_bounded(self):
-        """A bare ClientSession inherits aiohttp's 300 s default silently."""
-        source = OVERLAY_ROOT / "reranker" / "genieai_tei_reranker.py"
-        calls = [
-            c
-            for c in ast.walk(ast.parse(source.read_text(encoding="utf-8")))
-            if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "ClientSession"
-        ]
-        assert calls, "no aiohttp.ClientSession found — did the call site move?"
-        for call in calls:
-            assert _kwarg(call, "timeout") is not None, "aiohttp.ClientSession built without an explicit timeout"
-
-    def test_reranker_tei_timeout_comes_from_the_policy(self):
-        source = OVERLAY_ROOT / "reranker" / "genieai_tei_reranker.py"
-        calls = [
-            c
-            for c in ast.walk(ast.parse(source.read_text(encoding="utf-8")))
-            if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "ClientSession"
-        ]
-        for call in calls:
-            assert "RERANK_TIMEOUT_SECONDS" in _source_names(_kwarg(call, "timeout"))
-
-    def test_the_rerank_budget_is_never_tighter_than_the_library_default(self):
-        """The one client with no fallback must not fail faster than it already did.
-
-        Every other budget in the policy sits on a call that degrades — labelling
-        to file labels, context to the raw chunk, embedding to the sparse
-        channel. The reranker's timeout propagates to a 500 and fails the user's
-        chat request, so shortening it converts a slow-but-successful rerank into
-        a visible error. 120 s would be 2.5x more failures than a bare
-        aiohttp.ClientSession already produced on a contended GPU, with no
-        degraded path to catch them.
-        """
-        assert _reload_with()["rerank_timeout"] >= 300.0, (
-            "the rerank budget defaults below the 300 s a bare aiohttp.ClientSession "
-            "would have applied — that path has no fallback, so a tighter budget "
-            "turns slow successes into 500s rather than bounding a stall"
-        )
-
-    def test_the_rerank_budget_is_still_configurable_and_tunable(self):
-        assert _reload_with(MODEL_RERANK_TIMEOUT_SECONDS="45")["rerank_timeout"] == 45.0
-        assert _reload_with(MODEL_RERANK_TIMEOUT_SECONDS="nonsense")["rerank_timeout"] == 300.0
-
-    def test_retriever_llm_and_embedding_clients_are_bounded(self):
-        """The retriever's OpenAI-branch clients are bounded.
-
-        ``HuggingFaceEndpointEmbeddings`` is deliberately excluded: it is a
-        pydantic model whose accepted fields depend on the pinned
-        langchain-huggingface, an unrecognised ``timeout`` raises at
-        construction, and on the remote-GPU path this branch selects that turns
-        an unbounded single call into a 500 on every retrieval. The gap is
-        tracked in OVERRIDES.yaml; asserting it here would only push the next
-        author to add the kwarg back.
-        """
-        source = OVERLAY_ROOT / "retriever" / "genieai_retriever_arangodb.py"
-        calls = _constructors(source, "ChatOpenAI", "OpenAIEmbeddings")
-        assert len(calls) >= 2, f"expected the retriever's OpenAI-branch clients, found {len(calls)}"
-        for call in calls:
-            assert _kwarg(call, "timeout") is not None, (
-                f"{ast.unparse(call.func)} built without an explicit timeout — "
-                "it would inherit the client library default"
-            )
-
-    def test_retriever_timeouts_come_from_the_policy(self):
-        """Each retriever client resolves to the constant that fits its fallback.
-
-        Deliberately per-constructor rather than "some policy name": the
-        summarizer and the embedding client must NOT share a constant. They have
-        opposite failure shapes — a summarizer timeout re-raises out of
-        retrieve() and becomes a 500, an embedding timeout returns an empty
-        result set — and only one of them can afford the 180 s the LLM budget
-        carries. A guard that accepted either name at either site would have
-        passed while the summarizer sat on the tighter, wrong budget.
-        """
-        source = OVERLAY_ROOT / "retriever" / "genieai_retriever_arangodb.py"
-        expected = {
-            "ChatOpenAI": "SUMMARIZER_TIMEOUT_SECONDS",
-            "OpenAIEmbeddings": "EMBEDDING_TIMEOUT",
-        }
-        calls = _constructors(source, "ChatOpenAI", "OpenAIEmbeddings")
-        for call in calls:
-            ctor = ast.unparse(call.func)
-            names = _source_names(_kwarg(call, "timeout"))
-            want = expected[ctor]
-            assert want in names, (
-                f"{ctor} timeout does not resolve to {want}: {names or 'not set'}. "
-                f"It must not fall back to {sorted(set(expected.values()) - {want})} — "
-                "that constant is sized for a call with a degradation route, and this one has none"
-            )
-
-    def test_the_retriever_config_names_rebind_to_the_policy(self):
-        """``VLLM_TIMEOUT = LLM_TIMEOUT_SECONDS``, not a local re-read of the env.
-
-        The retriever call sites assert on the *name* ``VLLM_TIMEOUT``, so
-        nothing above notices what that name is bound to. Reverting this
-        assignment to ``os.getenv("VLLM_TIMEOUT", 600)`` would leave the
-        summarizer on a 10-minute budget — the exact live stall this policy
-        exists to bound — with the call-site tests still reporting the
-        retriever as budgeted.
-        """
-        source = (OVERLAY_ROOT / "retriever" / "config.py").read_text(encoding="utf-8")
-        bindings = {}
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        bindings[target.id] = node.value.id
-        for name, expected in (
-            ("VLLM_TIMEOUT", "LLM_TIMEOUT_SECONDS"),
-            ("EMBEDDING_TIMEOUT", "EMBEDDING_TIMEOUT_SECONDS"),
-        ):
-            assert name in bindings, f"{name} is no longer assigned at module level in retriever/config.py"
-            assert bindings[name] == expected, (
-                f"retriever/config.py rebinds {name} to {bindings[name]!r}, not {expected!r} — "
-                "the retriever call sites read this name, so this is the value they get"
-            )
-
-    def test_the_retry_budget_reaches_the_gpu_clients_and_only_those(self):
-        """``MODEL_LLM_MAX_RETRIES`` is the shared GPU's knob, so it stops there.
-
-        Two directions, both load-bearing. It must reach the retriever's vLLM
-        summarizer as well as the dataprep SDK client — a knob documented as
-        shared that silently applied to ingestion only would leave half the
-        calls that make the GPU busy uncapped. And it must NOT reach the two
-        clients built from an operator-supplied ``OPENAI_API_KEY``: those talk
-        to the OpenAI API, where the dominant transient failure is a 429 the
-        SDK's own retry handling exists to absorb, so an operator setting 0 for
-        a wedged vLLM node would silently disable it against a third party.
-        """
-        source = OVERLAY_ROOT / "retriever" / "genieai_retriever_arangodb.py"
-        calls = _constructors(source, "ChatOpenAI", "OpenAIEmbeddings")
-        assert len(calls) >= 3, f"expected the retriever's three OpenAI-compatible clients, found {len(calls)}"
-
-        with_retries = [c for c in calls if "LLM_MAX_RETRIES" in _source_names(_kwarg(c, "max_retries"))]
-        without = [c for c in calls if c not in with_retries]
-        assert len(with_retries) == 1, (
-            f"expected exactly one GPU-facing client to carry max_retries, got "
-            f"{[ast.unparse(c.func) for c in with_retries]} — the vLLM summarizer "
-            "(_create_vllm_client) is the one that needs it"
-        )
-        assert len(without) == len(calls) - 1, (
-            "every retriever client ended up retry-capped: the OpenAI-API branch "
-            "(self.llm and the OpenAIEmbeddings instance) must keep the SDK default"
-        )
-        # Every client is still bounded on timeout, retry knob or not.
-        for call in without:
-            assert "http_timeout" in _source_names(_kwarg(call, "timeout")), (
-                f"{ast.unparse(call.func)} lost its timeout budget"
-            )
-
     def test_no_openai_client_uses_a_bare_number_timeout(self):
         """Where a timeout is given, it is built by ``http_timeout``.
 
-        A bare float is accepted by all four client classes and silently drops
+        A bare float is accepted by the client classes and silently drops
         the SDK's 5 s connect ceiling, so this asserts on the call shape at every
         site rather than on the value any one of them happens to carry.
 
@@ -985,22 +720,15 @@ class TestCallSitesConsumeThePolicy:
         dataprep's client was still unbounded, the combined form had to carry an
         xfail for it, and that xfail took chatqna, keycloak, the retriever and
         the dataprep control-plane sessions down with it — four modules
-        unverified, three of them carrying live code. Verified by mutation:
-        reverting a chatqna site to ``ClientTimeout(total=30)``, a dataprep one
-        to ``total=45``, or the retriever probe to ``timeout=VLLM_TIMEOUT``
-        fails HERE rather than being skipped.
+        unverified while the legacy services carried them. Verified by
+        mutation: reverting a dataprep site to ``total=45`` failed HERE rather
+        than being skipped.
 
         No escape hatch for a bare Name: VLLM_TIMEOUT and friends are plain
         floats, so accepting one would accept exactly the shape this rejects.
         """
         checked = 0
-        for rel, names in (
-            ("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),
-            # "OpenAI" covers openai.OpenAI(...) — the retriever's API-key probe,
-            # built through a dotted attribute rather than a bare name, which is
-            # why it needs the helper to match both spellings.
-            ("retriever/genieai_retriever_arangodb.py", ("OpenAI", "ChatOpenAI", "OpenAIEmbeddings")),
-        ):
+        for rel, names in (("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),):
             for call in _constructors(OVERLAY_ROOT / rel, *names):
                 checked += 1
                 value = _kwarg(call, "timeout")
@@ -1020,10 +748,7 @@ class TestCallSitesConsumeThePolicy:
         regress on its own: adding a client with no ``timeout=`` at all passes
         the shape check, which only inspects sites that have one.
         """
-        for rel, names in (
-            ("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),
-            ("retriever/genieai_retriever_arangodb.py", ("OpenAI", "ChatOpenAI", "OpenAIEmbeddings")),
-        ):
+        for rel, names in (("dataprep/genieai_dataprep_arangodb.py", ("AsyncOpenAI",)),):
             for call in _constructors(OVERLAY_ROOT / rel, *names):
                 assert _kwarg(call, "timeout") is not None, (
                     f"{rel}: {ast.unparse(call.func)} has no timeout, so it inherits the "
@@ -1072,73 +797,6 @@ class TestCallSitesConsumeThePolicy:
                 "every failed call, or stamping the non-timeout ones, is the misreading the "
                 "attribute exists to prevent"
             )
-
-    def test_the_unbudgeted_huggingface_client_is_left_unbudgeted(self):
-        """Guard the deliberate omission on the AST, not on prose.
-
-        The class is not given a timeout because langchain_huggingface's pydantic
-        field set is version-dependent and an unrecognised kwarg raises at
-        construction — which on the remote-GPU path would 500 every retrieval.
-        Asserting on a comment string would fail on any reworded comment and pass
-        on the kwarg being added back, so the assertion is on the shape of the
-        call: this class must not grow a timeout keyword.
-        """
-        source = OVERLAY_ROOT / "retriever" / "genieai_retriever_arangodb.py"
-        calls = _constructors(source, "HuggingFaceEndpointEmbeddings")
-        assert calls, "the call site moved — re-check whether it can be budgeted now"
-        for call in calls:
-            assert _kwarg(call, "timeout") is None, (
-                "HuggingFaceEndpointEmbeddings gained a timeout kwarg. That class is a "
-                "pydantic model whose field set depends on the pinned langchain-huggingface; "
-                "verify the field exists there before keeping it, or every retrieval on the "
-                "remote-GPU path fails at construction."
-            )
-
-    def test_the_retriever_tei_branch_is_hardened_at_the_client_underneath(self):
-        """#1381: the TEI branch bounds the hub clients post-construction.
-
-        The constructor must stay kwarg-free (the pydantic field set of the
-        pinned langchain-huggingface decides what it accepts — a kwarg it does
-        not declare 500s every remote-GPU retrieval at construction). The
-        deadline lands one level down instead: ``harden_hub_embed_clients``
-        sets the ``timeout`` attribute on the ``huggingface_hub`` client
-        objects, which both clients re-read per request. This asserts the
-        wiring exists and targets the same variable the constructor produced —
-        a harden call bound to a different name would bound nothing.
-        """
-        source = (OVERLAY_ROOT / "retriever" / "genieai_retriever_arangodb.py").read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        # The TEI branch assigns the constructed client to a local variable.
-        ctor_targets = {
-            assign.targets[0].id
-            for assign in ast.walk(tree)
-            if isinstance(assign, ast.Assign)
-            and isinstance(assign.value, ast.Call)
-            and isinstance(assign.value.func, ast.Name)
-            and assign.value.func.id == "HuggingFaceEndpointEmbeddings"
-            and assign.targets
-            and isinstance(assign.targets[0], ast.Name)
-        }
-        assert ctor_targets, "the TEI-branch constructor moved — re-check the hardening wiring"
-        harden_targets = {
-            call.args[0].id
-            for call in ast.walk(tree)
-            if isinstance(call, ast.Call)
-            and isinstance(call.func, ast.Name)
-            and call.func.id == "harden_hub_embed_clients"
-            and call.args
-            and isinstance(call.args[0], ast.Name)
-        }
-        assert harden_targets, (
-            "the retriever no longer bounds its TEI-branch hub embed clients — "
-            "the #1381 wedge (an unbounded /embed read holding the query thread) "
-            "regressed"
-        )
-        assert ctor_targets & harden_targets, (
-            f"harden_hub_embed_clients is called on {sorted(harden_targets)} but the "
-            f"constructed client lands in {sorted(ctor_targets)} — the deadline is "
-            "not reaching the object the TEI branch builds"
-        )
 
     def test_the_dataprep_tei_embed_clients_are_hardened(self):
         """#1381: dataprep bounds the hub clients right after the parent init.
@@ -1255,8 +913,6 @@ class TestCallSitesConsumeThePolicy:
         for rel in (
             "dataprep/genieai_dataprep_arangodb.py",
             "dataprep/keycloak_service_account.py",
-            "chatqna/genieai_chatqna.py",
-            "retriever/genieai_retriever_arangodb.py",
         ):
             text = (OVERLAY_ROOT / rel).read_text(encoding="utf-8")
             # No "does this module read the knob?" precondition. Skipping a
@@ -1289,23 +945,19 @@ class TestCallSitesConsumeThePolicy:
         ("rel", "expected"),
         [
             ("dataprep/genieai_dataprep_arangodb.py", "CONTROL_PLANE_TIMEOUT_SECONDS"),
-            ("chatqna/genieai_chatqna.py", "CONTROL_PLANE_TIMEOUT_SECONDS"),
             ("dataprep/keycloak_service_account.py", "AUTH_TIMEOUT_SECONDS"),
         ],
     )
     def test_a_module_cannot_borrow_the_other_module_budget(self, rel, expected):
         """Each module's sessions sit on ONE knob, and the wrong one is a defect.
 
-        The literal check above accepts either constant in any of the four
-        modules, because a literal beside a knob that governs it is the failure
+        The literal check above accepts either constant in either module,
+        because a literal beside a knob that governs it is the failure
         it hunts. That leniency is also a hole: aliasing
         ``AUTH_TIMEOUT_SECONDS as CONTROL_PLANE_TIMEOUT_SECONDS`` in chatqna
-        passes it, and the operator then raises the control-plane knob and the
-        backend profile and doc-repo metadata calls on the chat path do not
-        move. Verified by mutation.
-
-        The retriever is absent on purpose — it builds no aiohttp session, and
-        its httpx clients are covered by the constructor-shape guards above.
+        passed it while that service lived, and the operator then raised the
+        control-plane knob and the backend profile and doc-repo metadata calls
+        on the chat path did not move. Verified by mutation.
         """
         text = (OVERLAY_ROOT / rel).read_text(encoding="utf-8")
         other = (
@@ -1325,8 +977,7 @@ class TestCallSitesConsumeThePolicy:
         # An import alias is not the only way to point a name at the wrong
         # budget: `CONTROL_PLANE_TIMEOUT_SECONDS = AUTH_TIMEOUT_SECONDS` at
         # module level looks identical at every call site and defeats an
-        # ImportFrom-only resolver. Follow module-level assignments too — the
-        # same indirection already guarded for retriever/config.py.
+        # ImportFrom-only resolver. Follow module-level assignments too.
         for node in tree.body:
             if not isinstance(node, ast.Assign):
                 continue
@@ -1352,50 +1003,18 @@ class TestCallSitesConsumeThePolicy:
             "_TIMEOUT_SECONDS has to move these calls and only these calls."
         )
 
-    def test_chatqna_control_plane_sessions_are_bounded(self):
-        """Chatqna needs its own "is it bounded" test, which the other three have.
-
-        ``test_no_hardcoded_control_plane_timeout_is_left_behind`` fires when a
-        ``ClientTimeout`` is present with the WRONG value, so deleting the
-        timeout outright leaves it nothing to match — and chatqna was the only
-        one of the four modules without a companion test that catches that.
-        Verified by mutation: dropping both of chatqna's control-plane
-        timeouts leaves this suite green.
-        """
-        text = (OVERLAY_ROOT / "chatqna/genieai_chatqna.py").read_text(encoding="utf-8")
-        sessions = [
-            node
-            for node in ast.walk(ast.parse(text))
-            if isinstance(node, ast.Call) and _called_name(node.func) == "ClientSession"
-        ]
-        assert len(sessions) == 2, (
-            f"expected chatqna's two control-plane sessions, found {len(sessions)} — this guard "
-            "is pinned to a count and must be revisited rather than left silently covering nothing"
-        )
-        for call in sessions:
-            timeout = _kwarg(call, "timeout")
-            assert timeout is not None, (
-                f"{ast.unparse(call.func)} at line {call.lineno} has no timeout, so it inherits "
-                "aiohttp's 300 s — on the chat path, for the backend profile and doc-repo metadata"
-            )
-            assert _source_names(timeout) & {"CONTROL_PLANE_TIMEOUT_SECONDS", "_timeout"}, (
-                f"{ast.unparse(call.func)} at line {call.lineno} builds its timeout as {ast.unparse(timeout)}"
-            )
-
     # Every module that can hold a policy-built aiohttp timeout, with NO
     # exemption. An earlier version listed two modules and exempted the rest on
     # the grounds that their sites predate the policy and never had a ceiling to
-    # lose — true, and irrelevant: a NEW ClientTimeout in dataprep or chatqna is
-    # exactly the regression this guards, and a module allowlist let one through
-    # (proven by adding one and watching the suite stay green). Those six
-    # pre-existing sites now carry the same 30 s ceiling, so the invariant needs
+    # lose — true, and irrelevant: a NEW ClientTimeout in dataprep is exactly
+    # the regression this guards, and a module allowlist let one through
+    # (proven by adding one and watching the suite stay green). The pre-existing
+    # sites now carry the same 30 s ceiling, so the invariant needs
     # no carve-out — and a carve-out pinned to line numbers rots the moment an
     # unrelated comment shifts one, which it did within the hour.
     _AIOHTTP_MODULES = (
-        "reranker/genieai_tei_reranker.py",
         "dataprep/keycloak_service_account.py",
         "dataprep/genieai_dataprep_arangodb.py",
-        "chatqna/genieai_chatqna.py",
         "dataprep/genieai_dataprep_utils.py",
     )
     _POLICY_TIMEOUTS = frozenset(
@@ -1436,9 +1055,9 @@ class TestCallSitesConsumeThePolicy:
             assert "AIOHTTP_CONNECT_TIMEOUT_SECONDS" in _source_names(sock), (
                 f"{rel}:{node.lineno} hardcodes its connect ceiling as {ast.unparse(sock)}"
             )
-        # Only the two modules this policy converted have to build one; the rest
+        # Only the module this policy converted has to build one; the rest
         # are scanned for NEW sites and may legitimately build none yet.
-        if rel in ("reranker/genieai_tei_reranker.py", "dataprep/keycloak_service_account.py"):
+        if rel == "dataprep/keycloak_service_account.py":
             assert checked, f"{rel} builds no policy ClientTimeout — the guard is covering nothing"
 
 

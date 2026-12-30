@@ -102,8 +102,8 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     // The agentic selection is GPU-only: the BFF names the vLLM
     // translation worker, never the OPEA image or its service endpoint.
     expect(backendBlock).not.toMatch(/opea\/translation/);
-    // The OPEA service's own endpoint wiring (chatqna's env carries it; the
-    // BFF must not).
+    // The translation worker's own endpoint wiring (the agent lane's env
+    // carries it, TRANSLATION_SERVICE_HOST_IP; the BFF must not).
     expect(backendBlock).not.toMatch(/TRANSLATION_SERVICE_HOST_IP/);
     expect(backendBlock).not.toMatch(/\btranslation:8888\b/);
     // The only translation endpoint the block names is the vLLM worker.

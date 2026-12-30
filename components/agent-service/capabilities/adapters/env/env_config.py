@@ -65,8 +65,9 @@ class ModelEndpointConfig:
 
     ``tls_verify`` reads the venue's own TLS convention
     (``MODEL_SSL_SKIP_VERIFY=1`` - the knob every other client of the
-    self-signed GPU gateway honors; the transitional chart spelling
-    ``OPEA_SSL_SKIP_VERIFY`` is honored as a fallback until #3144); the
+    self-signed GPU gateway honors; the retired chart spelling
+    ``OPEA_SSL_SKIP_VERIFY`` is honored as dead-name tolerance for stale
+    env files — nothing delivers the old name anymore since #3144); the
     verifying default stays the default.
     The endpoints and the bearer this class used to carry belong to the
     services that call the models now (retrieval-service for the corpus
@@ -78,7 +79,8 @@ class ModelEndpointConfig:
     @classmethod
     def load(cls, env=None) -> "ModelEndpointConfig":
         source = os.environ if env is None else env
-        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        # OPEA_SSL_SKIP_VERIFY: the chart's retired spelling (#3144 delivered
+        # only MODEL_SSL_SKIP_VERIFY) — dead-name tolerance for stale env files.
         ssl_skip = str(source.get("MODEL_SSL_SKIP_VERIFY", ""))
         if not ssl_skip:
             ssl_skip = str(source.get("OPEA_SSL_SKIP_VERIFY", ""))

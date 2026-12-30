@@ -43,6 +43,7 @@ SCRIPT = Path(__file__).with_name("agent-knob-parity.py")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "tests/config-validator/parity-manifest.json"
 SCHEMA = REPO_ROOT / "charts/genieai-umbrella/values.schema.json"
+TEMPLATES = REPO_ROOT / "charts/genieai-umbrella/templates"
 AGENT_COMPONENT = "agent-service"
 RETRIEVAL_COMPONENT = "retrieval-service"
 
@@ -270,8 +271,10 @@ def _schema_resolves(schema, path):
       decides what happens. Verified against the chart: several of its
       open maps ARE consumed - the operator's override maps
       (agent.server.env, agent.webSearch.server.env,
-      services.backend.env) and the free-form agent.mcpServers entries
-      are rendered as they are given - while others are ignored
+      services.backend.env) carry the operator's rows into the pod's
+      env, and the agent.mcpServers map takes free-form entry NAMES
+      (each entry's own shape is closed by the schema: url, port and
+      podSelector are required) - while others are ignored
       (retrieval.* outside retrieval.server is never read). A name under
       an open map may therefore be honoured OR dropped, and the schema
       alone cannot say which.
@@ -353,16 +356,47 @@ def test_the_property_check_catches_a_dead_knob_under_another_name(tmp_path):
 
 
 def test_the_property_check_catches_a_dead_knob_under_an_open_map(tmp_path):
-    # The DISCRIMINATING case of the rule, and the only one the two
-    # candidate rules disagree on: `retrieval` is an OPEN map in the
-    # schema (helm accepts any key under it), so a rule that asks only
-    # "does the schema accept this name" would let `retrieval.foo` pass.
-    # The chart reads `retrieval.server` and nothing else, so that key is
-    # a true dead end - helm accepts it and the chart ignores it. This
-    # test is what pins the rule: revert it to accept-semantics and this
-    # assertion goes red.
+    # The DISCRIMINATING case of the rule - and among THIS suite's
+    # messages the only one the two candidate rules disagree on: `agent`
+    # and `agent.server` are CLOSED objects, so both rules call
+    # `agent.enabled` dead, while `retrieval` is an OPEN map (helm accepts
+    # any key under it), so a rule that asks only "does the schema accept
+    # this name" would let `retrieval.foo` pass. The chart reads
+    # `retrieval.server` and nothing else, so that key is a true dead end
+    # - helm accepts it and the chart ignores it. This test is what pins
+    # the rule: revert it to accept-semantics and this assertion goes red.
     dead = "set retrieval.foo=true before rendering"
     assert _dead_knobs(dead) == {"retrieval.foo"}
+    # The premise that keeps the case DISCRIMINATING, pinned so it cannot
+    # die silently: close the `retrieval` object in the schema (tempting -
+    # the chart reads only `retrieval.server`) and both candidate rules
+    # would call `retrieval.foo` dead, so the rule under test would no
+    # longer be pinned by this test at all.
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    retrieval = schema["properties"]["retrieval"]
+    assert retrieval.get("additionalProperties") is not False, (
+        "the retrieval object is closed - helm would REFUSE retrieval.foo, so "
+        "both candidate rules call it dead and this test no longer pins the rule"
+    )
+
+
+def test_the_chart_reads_only_retrieval_server():
+    # The chart-side half of the premise the open-map case rests on: the
+    # chart consumes `retrieval.server` and NOTHING else under `retrieval`,
+    # so a name like `retrieval.foo` is accepted by the schema and ignored
+    # by the chart - a true dead end rather than a rule over-flagging a
+    # subtree the chart reads. If a template ever started reading another
+    # `retrieval` key, this test says so - the rule's conservative
+    # over-flagging under an open map is priced in the docstring above,
+    # and a subtree the chart actually reads would make it a wrong flag.
+    reads = set()
+    for template in sorted(TEMPLATES.rglob("*")):
+        if not template.is_file():
+            continue
+        text = template.read_text(encoding="utf-8")
+        reads |= set(re.findall(r"\.Values\.retrieval\.(\w+)", text))
+        reads |= set(re.findall(r"\$retrieval\.(\w+)", text))
+    assert reads <= {"server"}, f"the chart reads more than retrieval.server: {sorted(reads)}"
 
 
 def test_the_property_check_does_not_flag_a_live_knob(tmp_path):

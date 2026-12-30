@@ -54,11 +54,16 @@ chart-dashboards:
 # service delegates the model calls to the external endpoints, so it has no
 # local-model path to preserve.
 
+# The resolver inputs BOTH lock targets share — one definition, so the
+# two locks cannot drift onto different resolver inputs (the coupling the
+# fat target's comment states). Same unquoted-on-purpose rule as
+# TORCH_CPU_INDEX above: make does not word-split, the shell does when
+# the recipe expands it, and each flag must reach uv as one argument.
+UV_COMPILE_FLAGS=--generate-hashes --python-version 3.11.5 --python-platform x86_64-manylinux_2_31
+
 lock-dataprep-slim:
 	cd genie-ai-overlay/dataprep && $(UV) pip compile requirements-slim.in \
-	  --generate-hashes \
-	  --python-version 3.11.5 \
-	  --python-platform x86_64-manylinux_2_31 \
+	  $(UV_COMPILE_FLAGS) \
 	  $(TORCH_CPU_INDEX) \
 	  --output-file requirements-slim.txt
 	@echo "Lock written to genie-ai-overlay/dataprep/requirements-slim.txt"
@@ -68,13 +73,10 @@ lock-dataprep-slim:
 # (docling + easyocr over the CUDA torch build) and the OPEA v1.5
 # ecosystem the slim lock strips. It is the Dockerfile's DEFAULT
 # REQUIREMENTS_FILE. No torch CPU index here: the fat lock's torch
-# resolves from PyPI. Same uv pin and python-version as the slim target —
-# the two locks must resolve under the same resolver inputs.
+# resolves from PyPI. Same uv pin and resolver flags as the slim target.
 lock-dataprep-cpu:
 	cd genie-ai-overlay/dataprep && $(UV) pip compile requirements-cpu.in \
-	  --generate-hashes \
-	  --python-version 3.11.5 \
-	  --python-platform x86_64-manylinux_2_31 \
+	  $(UV_COMPILE_FLAGS) \
 	  --output-file requirements-cpu.txt
 	@echo "Lock written to genie-ai-overlay/dataprep/requirements-cpu.txt"
 	@echo "Commit it alongside any requirements-cpu.in change."

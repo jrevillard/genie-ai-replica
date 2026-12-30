@@ -85,13 +85,12 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 # The FAT lock (requirements-cpu.txt) is regenerated from its own
 # requirements-cpu.in via `make lock-dataprep-cpu` (repository root) —
 # the .in was reconstructed at #3155 from the inherited OPEA v1.5 lock's
-# dependency-graph roots and carries the CVE pins (the same set the slim
-# lock pins, plus the couplings they force: docling 2.142.0 for Pillow
-# 13.0.0, llama-index 0.14.18 for openai 2.x, the otel tier 1.45.2 +
-# 0.66b2, the langchain family 1.x). Because an existing --output-file
-# acts as uv's minimal-churn constraint set, a regen moves only what the
-# .in forces; the transitives stay at their carried pins. The slim lock
-# has its own requirements-slim.in and `make lock-dataprep-slim`.
+# dependency-graph roots and carries the CVE pins and the couplings they
+# force (requirements-cpu.in documents each pin's why; the pins are the
+# slim lock's set). Because an existing --output-file acts as uv's
+# minimal-churn constraint set, a regen moves only what the .in forces;
+# the transitives stay at their carried pins. The slim lock has its own
+# requirements-slim.in and `make lock-dataprep-slim`.
 # --require-hashes makes the build bit-for-bit reproducible and
 # supply-chain-pinned: every wheel's SHA256 is verified at install time,
 # with no re-resolution against live PyPI.
@@ -195,13 +194,9 @@ COPY --from=opea_base /src/comps/ /app/comps/
 COPY --from=deps_builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=deps_builder /usr/local/bin /usr/local/bin
 
-# Step E.5 was the unstructured PI patch (build-patches/
-# unstructured_html_pi_patch.py — XML processing instructions crashed
-# partition_html on unstructured < 0.27.8, upstream issue #4358). It left
-# with #3155: both locks now pin unstructured 0.27.37, where
-# remove_pis=True is native upstream, and the override's own contract
-# (OVERRIDES.yaml, the 2026-12 wave) flipped its disposition to
-# obsolete-remove. History: git log -- build-patches/unstructured_html_pi_patch.py.
+# (Step E.5, the unstructured PI patch, removed at #3155 — remove_pis is
+# native at the 0.27.37 both locks pin; the removal record lives in
+# docs/security/cve-triage-2026q3.md and OVERRIDES.yaml's history.)
 
 # Step E.6: Route the vendored comps utils.py prints through its CustomLogger
 # (issue #1662). Upstream ships 15 bare print() calls that reach the container

@@ -5,11 +5,11 @@
 # regenerated from its own requirements-cpu.in, reconstructed from the
 # OPEA v1.5 inherited lock's dependency-graph roots) resolves
 # `torch==2.13.0` to the CUDA/cu13 build (15 `nvidia-*` wheels +
-# triton, ~3.2 GB compressed in the pip layer) and drags in the whole OPEA
-# ecosystem: pyspark, openai-whisper, graspologic, moviepy, the
-# `llama-index-*` tree, the `langchain-{milvus,elasticsearch,mariadb,
-# opengauss,pinecone}` family — none of which the dataprep's runtime chain
-# imports.
+# triton, ~3.2 GB compressed in the pip layer) and drags in the OPEA
+# ecosystem (pyspark, openai-whisper, graspologic, the `llama-index-*`
+# tree, the `langchain-{milvus,elasticsearch,mariadb,pinecone}` family —
+# the authoritative enumeration lives in requirements-cpu.in's header)
+# — none of which the dataprep's runtime chain imports.
 #
 # The dataprep DOES have a local-model path in the FAT variant:
 # `genieai_dataprep_utils.py` builds a docling pipeline with `EasyOcrOptions`

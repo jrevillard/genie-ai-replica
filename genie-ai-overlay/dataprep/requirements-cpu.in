@@ -227,9 +227,8 @@ tzlocal==5.4.4
 # inherited lock's filelock 3.32.2 out of the CVE-2026-112940 HIGH range
 # — 0.18.32 declares no filelock constraint, which is why filelock sat
 # vulnerable here), and 0.27.8+ carries remove_pis natively — which is
-# what retired the PI build patch alongside this move (it existed only
-# for the inherited 0.18.32; the patch and its test were deleted with
-# this lock's regeneration, per the override's own exit contract).
+# what retired the PI build patch alongside this move (the removal
+# record: docs/security/cve-triage-2026q3.md + OVERRIDES.yaml's history).
 unstructured==0.27.37
 # unstructured-inference: the hi_res table-extraction strategy (fat
 # only — the slim lock strips it with the whole torch stack). No

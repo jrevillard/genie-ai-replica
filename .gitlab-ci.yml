@@ -7424,6 +7424,15 @@ verify:ansible-collection-gate:
 # fat lock was compiled from plain PyPI (its torch is the CUDA build, and
 # an existing --output-file's pins act as uv's minimal-churn constraints,
 # so a dry-run with different index inputs could resolve differently).
+# One changes-list definition, three references below (the repo's anchor
+# idiom — the same shape .values_schema_bools_check_changes and
+# .ansible_collection_gate_changes carry).
+.dataprep_lock_changes: &dataprep_lock_changes
+  paths:
+    - "genie-ai-overlay/dataprep/requirements-slim.*"
+    - "genie-ai-overlay/dataprep/requirements-cpu.*"
+    - "genie-ai-overlay/dataprep/Dockerfile-*"
+    - ".gitlab-ci.yml"
 verify:overlay-locks:
   stage: config
   image: python:3.11-slim
@@ -7436,42 +7445,41 @@ verify:overlay-locks:
   script:
     - |
       set -e
-      for MOD in dataprep; do
-        cd "${CI_PROJECT_DIR}/genie-ai-overlay/${MOD}"
-        # No slim lock carries torch today, but the index arguments stay:
-        # the locks were resolved with the CPU index first + unsafe-best-match
-        # (inherited from the torch era), and a dry-run with different index
-        # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
-        # uv's default `first-index` stops at the first index that has a
-        # package.
-        uv pip sync requirements-slim.txt --dry-run --system \
-          --index-url https://download.pytorch.org/whl/cpu \
-          --extra-index-url https://pypi.org/simple \
-          --index-strategy unsafe-best-match
+      # One function, both pairs: the package-name normalization is the
+      # fiddly part and must not exist twice (a fix landing in one lane
+      # and not the other is a silent lane divergence).
+      check_pair() {
+        in_file="$1"; lock_file="$2"; label="$3"; shift 3
+        uv pip sync "$lock_file" --dry-run --system "$@"
         while IFS= read -r line; do
           pkg=$(echo "$line" | sed 's/[<>=!~].*//;s/\[.*//;s/#.*//' | xargs)
           [ -z "$pkg" ] && continue
           norm=$(echo "$pkg" | tr '[:upper:]_' '[:lower:]-')
-          if ! grep -q "^${norm}==" requirements-slim.txt; then
-            echo "MISSING from ${MOD} slim lock: $pkg — run 'make lock-${MOD}-slim'"
+          if ! grep -q "^${norm}==" "$lock_file"; then
+            echo "MISSING from $label lock: $pkg — run 'make lock-dataprep-$label'"
             exit 1
           fi
-        done < requirements-slim.in
-        echo "genie-ai-overlay/${MOD}/requirements-slim.txt in sync"
-        # The FAT pair: compiled from plain PyPI, so the dry-run takes no
-        # index arguments (same inputs as `make lock-dataprep-cpu`).
-        uv pip sync requirements-cpu.txt --dry-run --system
-        while IFS= read -r line; do
-          pkg=$(echo "$line" | sed 's/[<>=!~].*//;s/\[.*//;s/#.*//' | xargs)
-          [ -z "$pkg" ] && continue
-          norm=$(echo "$pkg" | tr '[:upper:]_' '[:lower:]-')
-          if ! grep -q "^${norm}==" requirements-cpu.txt; then
-            echo "MISSING from ${MOD} fat lock: $pkg — run 'make lock-${MOD}-cpu'"
-            exit 1
-          fi
-        done < requirements-cpu.in
-        echo "genie-ai-overlay/${MOD}/requirements-cpu.txt in sync"
-      done
+        done < "$in_file"
+        echo "genie-ai-overlay/dataprep/$lock_file in sync"
+      }
+      cd "${CI_PROJECT_DIR}/genie-ai-overlay/dataprep"
+      # No slim lock carries torch today, but the index arguments stay:
+      # the locks were resolved with the CPU index first + unsafe-best-match
+      # (inherited from the torch era), and a dry-run with different index
+      # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
+      # uv's default `first-index` stops at the first index that has a
+      # package.
+      check_pair requirements-slim.in requirements-slim.txt slim \
+        --index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match
+      # The FAT pair: compiled from plain PyPI, so the dry-run takes no
+      # index arguments (same inputs as `make lock-dataprep-cpu`). Both
+      # dry-runs stay: they are the pair-parity form of the same check the
+      # slim lane has always run ("must resolve without re-resolution");
+      # the build stage's --require-hashes verifies the wheels, not the
+      # resolution.
+      check_pair requirements-cpu.in requirements-cpu.txt fat
   rules:
     - *train_skip
     - if: $FORCE_IMAGE_REBUILD == "true"
@@ -7481,26 +7489,11 @@ verify:overlay-locks:
       when: never
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths:
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/requirements-cpu.*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths:
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/requirements-cpu.*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths:
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/requirements-cpu.*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
 
 
 config:validate:

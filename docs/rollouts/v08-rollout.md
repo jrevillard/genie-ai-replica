@@ -297,11 +297,16 @@ guard.
   — "the service is always-on: no agent profile, no AGENT_ENABLED
   switch"). The remaining tree matches are documentation of the history:
   CI comments, BMAD archive artifacts, tests/docs asserting the absence,
-  and the e2e suite's stale posture documentation
+  the e2e suite's stale posture documentation
   (`tests/e2e/helpers/venue-profile.js:629-631` still names the routing
-  helper as AGENT_ENABLED's "only reader"; `:747-748` and
-  `tests/e2e/chatbot/agent-pause-roundtrip.spec.js:46-48` still instruct
-  setting `AGENT_ENABLED=1` as a run prerequisite) — and ONE dead setter:
+  helper as AGENT_ENABLED's "only reader"; `:747-748` still names
+  `AGENT_ENABLED=1` in the posture its skip-cause error text describes;
+  `tests/e2e/chatbot/agent-pause-roundtrip.spec.js:46-48` still instructs
+  setting `AGENT_ENABLED=1` as a run prerequisite), and the published
+  agentic-migration deck
+  (`site/static/presentations/agentic-migration/index.html:924/:1049`)
+  still teaches "the agent switch that arms the tier" as a live
+  operation — and ONE dead setter:
   the chart's agent env list still renders a literal
   `AGENT_ENABLED=1` row (`charts/genieai-umbrella/templates/services/agent-service.yaml:512`,
   in the `$tuningEnv` family) that nothing consumes; follow-up #3313

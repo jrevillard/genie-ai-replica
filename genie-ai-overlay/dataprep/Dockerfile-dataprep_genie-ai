@@ -21,13 +21,13 @@ FROM python:3.11-slim AS deps_builder
 
 # SLIM VARIANT (issue #2000) — one Dockerfile, two dependency sets.
 #
-#   requirements-cpu.txt  (default) → the FAT lock (inherited from OPEA
-#       v1.5's compiled lock): `torch==2.13.0` resolves to the CUDA/cu13
-#       build (15 `nvidia-*` wheels + triton) and brings pyspark,
-#       openai-whisper, graspologic, moviepy, the `llama-index-*` tree and
-#       the `langchain-{milvus,elasticsearch,mariadb,opengauss,pinecone}`
-#       family — none of which this service imports. For a deployment that
-#       gives this pod a GPU and runs the OCR pipeline on it
+#   requirements-cpu.txt  (default) → the FAT lock (regenerated from
+#       requirements-cpu.in, #3155): `torch==2.13.0` resolves to the
+#       CUDA/cu13 build (15 `nvidia-*` wheels + triton) and brings
+#       pyspark, openai-whisper, graspologic, the `llama-index-*` tree
+#       and the `langchain-{milvus,elasticsearch,mariadb,pinecone}`
+#       family — none of which this service imports. For a deployment
+#       that gives this pod a GPU and runs the OCR pipeline on it
 #       (`DOCLING_DEVICE=cuda`, the default).
 #   requirements-slim.txt → the SLIM lock: the same runtime versions,
 #       minus the never-imported packages AND the whole local-model stack
@@ -82,18 +82,15 @@ RUN apt-get update -y && \
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
 # Install dependencies from the committed hash-pinned lock.
-# The FAT lock (requirements-cpu.txt) is inherited from OPEA v1.5's
-# compiled lock (its upstream requirements.in is not in this repo) and is
-# maintained by recompiling the committed file itself: edit the pins that
-# must move in a copy, then `uv pip compile requirements-cpu.txt
-# --generate-hashes --python-version 3.11 --python-platform
-# x86_64-manylinux_2_31 --output-file requirements-cpu.txt` — every
-# carried pin re-anchors, only the forced subtree moves (W-A222,
-# #3169: fastapi 0.168.4 / starlette 1.x / otel 1.44.0 + 0.65b0 /
-# instrumentator 8.0.0 / protobuf 6.x; the inert vdms + langchain-vdms
-# pair was deleted — the Step J import block below never imports them
-# and their protobuf==4.x pins blocked the otel move). The slim lock has
-# its own requirements-slim.in and `make lock-dataprep-slim`.
+# The FAT lock (requirements-cpu.txt) is regenerated from its own
+# requirements-cpu.in via `make lock-dataprep-cpu` (repository root) —
+# the .in was reconstructed at #3155 from the inherited OPEA v1.5 lock's
+# dependency-graph roots and carries the CVE pins and the couplings they
+# force (requirements-cpu.in documents each pin's why; the pins are the
+# slim lock's set). Because an existing --output-file acts as uv's
+# minimal-churn constraint set, a regen moves only what the .in forces;
+# the transitives stay at their carried pins. The slim lock has its own
+# requirements-slim.in and `make lock-dataprep-slim`.
 # --require-hashes makes the build bit-for-bit reproducible and
 # supply-chain-pinned: every wheel's SHA256 is verified at install time,
 # with no re-resolution against live PyPI.
@@ -197,32 +194,9 @@ COPY --from=opea_base /src/comps/ /app/comps/
 COPY --from=deps_builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=deps_builder /usr/local/bin /usr/local/bin
 
-# Step E.5: Patch the pinned unstructured so XML processing instructions cannot
-# crash partition_html (upstream issue #4358).
-#
-# WHY HERE, AND WHY A PATCH. An XML processing instruction in a concept body
-# reaches partition_html and kills the node: parser.py:929 builds the package's
-# only etree.HTMLParser(remove_comments=True), and the ElementNamespaceClassLookup
-# at :933 maps custom classes for _Element SUBCLASSES only, so a PI node falls
-# through to lxml's bare class with no `is_phrasing`. Measured on the local
-# stack 2026-10-13: two concepts (438 and 231,890 chars) from a PDF that teaches
-# XML prologs silently never reached RAG. Upstream added remove_pis=True to that
-# same constructor in 0.27.8. The two VARIANTS differ since #3154: the FAT lock
-# pins unstructured 0.18.32 (bare constructor, crash present — the patch
-# applies the one constructor argument), while the SLIM lock pins 0.27.37
-# (remove_pis native — the patcher's exact-line verdict no-ops gracefully
-# there). Full status: genie-ai-overlay/OVERRIDES.yaml.
-#
-# NOT A SITE GUARD. Patching the three traversal sites that assume a mapped node
-# (:423/:628/:750) is incomplete — guarding :423 alone leaves 5 of 13
-# PI-bearing documents still crashing — and a break-style guard merely relocates
-# the failure to the assert at :360. Patching the CONSTRUCTION site makes the
-# module correct by construction, so the PI node is never created.
-#
-# FAIL-LOUD BY DESIGN. The patcher aborts the BUILD if it cannot find the line
-# it expects, rather than silently shipping an image that still crashes.
-COPY genie-ai-overlay/build-patches/unstructured_html_pi_patch.py /tmp/unstructured_html_pi_patch.py
-RUN python /tmp/unstructured_html_pi_patch.py && rm -f /tmp/unstructured_html_pi_patch.py
+# (Step E.5, the unstructured PI patch, removed at #3155 — remove_pis is
+# native at the 0.27.37 both locks pin; the removal record lives in
+# docs/security/cve-triage-2026q3.md and OVERRIDES.yaml's history.)
 
 # Step E.6: Route the vendored comps utils.py prints through its CustomLogger
 # (issue #1662). Upstream ships 15 bare print() calls that reach the container
@@ -266,9 +240,10 @@ RUN python /tmp/comps_dataprep_utils_pymupdf_patch.py && rm -f /tmp/comps_datapr
 # vendored modules at boot, so the vendored lines would ImportError at
 # service start. Only the import lines move — the class APIs are unchanged.
 # The patcher gates itself on langchain 1.x presence (probed via
-# langchain_classic): on the FAT lock, which keeps langchain 0.3.x until
-# #3155, the legacy paths stay valid and the patcher skips with a printed
-# reason instead of handing the fat venv imports it cannot resolve.
+# langchain_classic); since #3155 both locks carry the 1.x family, so the
+# patch applies on every built image — the gate remains as fail-loud
+# armor for a future 0.3.x lock (where it skips with a printed reason
+# instead of handing the venv imports it cannot resolve).
 # Same fail-loud contract as the sibling patchers: a drifted upstream file
 # aborts the BUILD rather than shipping an image that ImportErrors at boot.
 COPY genie-ai-overlay/build-patches/comps_dataprep_langchain_classic_patch.py /tmp/comps_dataprep_langchain_classic_patch.py
@@ -371,10 +346,10 @@ RUN useradd -ms /bin/bash user && \
     # `import comps` pulls comps/__init__, whose docarray proto imports need
     # the alias shim in sys.modules first, so this cannot ride the earlier
     # SMOKE_IMPORTS gates. Imports the two vendored boot-path modules the
-    # langchain patcher touches — on the slim lock that exercises the
-    # REWRITTEN import lines (langchain_classic / langchain_core.prompts /
-    # langchain_text_splitters), on the fat lock the untouched legacy lines
-    # (the patcher skips itself there) — so a bad or drifted rewrite fails
+    # langchain patcher touches — since #3155 both locks carry the 1.x
+    # family, so this exercises the REWRITTEN import lines
+    # (langchain_classic / langchain_core.prompts / langchain_text_splitters)
+    # on every variant — so a bad or drifted rewrite fails
     # the BUILD here instead of at first service boot, on whichever variant,
     # with whichever import line the installed lock can actually resolve.
     # (`langchain_classic` itself is covered by the slim lane's

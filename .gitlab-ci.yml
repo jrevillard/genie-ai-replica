@@ -1322,7 +1322,7 @@ gemnasium-python-dependency_scanning:
 # pipeline instead of silently degrading coverage. The licence rule still
 # reads the reports as inputs (fallback_behavior: fail: open).
 # One hidden base carries the shared shape (the same idiom the retired
-# overlay-lock check ran — see verify:overlay-locks-slim for the surviving
+# overlay-lock check ran — see verify:overlay-locks for the surviving
 # form); each real job is name + lock path only.
 # PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
 # "PIP_REQUIREMENTS_FILE should not have a directory component. Only the
@@ -1569,10 +1569,13 @@ container_scanning:
 # runs exactly the scripts its Dockerfile COPYs from there, and a
 # directory glob would rebuild it for patcher edits it does not carry.
 # The module image follows the same policy (#1233): the anchor names
-# exactly the build-patches files the Dockerfile COPYs —
-# install_site_startup.sh, docarray_alias_shim.py and
-# unstructured_html_pi_patch.py, all in dataprep, the one module image
-# left after the legacy-query family retired (#3143/#3144).
+# exactly the build-patches files the Dockerfile COPYs — the three
+# comps patchers (logging, pymupdf, langchain_classic) plus
+# install_site_startup.sh and docarray_alias_shim.py, all in dataprep,
+# the one module image left after the legacy-query family retired
+# (#3143/#3144; the unstructured_html_pi_patch.py entry left with the
+# patch itself at #3155 — both locks pin unstructured 0.27.37, where the
+# fix is native).
 # The agent service's own paths: its image jobs and its test lane answer the
 # same question — "did the service change?" — so the list is named once.
 .agent_service_source_changes: &agent_service_source_changes
@@ -1656,7 +1659,7 @@ container_scanning:
   - ".gitlab-ci.yml"
 
 .dataprep_source_changes: &dataprep_source_changes
-  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/build-patches/unstructured_html_pi_patch.py", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
+  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/build-patches/comps_dataprep_utils_logging_patch.py", "genie-ai-overlay/build-patches/comps_dataprep_utils_pymupdf_patch.py", "genie-ai-overlay/build-patches/comps_dataprep_langchain_classic_patch.py", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
 .build_template: &build_template
   stage: build
   image: docker:28
@@ -7145,12 +7148,14 @@ e2e:playwright:
 
 # --- Configuration validation ---
 
-# The overlay lock-freshness check survives as verify:overlay-locks-slim
-# (below): the slim requirements.in/requirements-cpu.txt pair of the one
-# module that still ships them (dataprep). The fat-lock family jobs
+# The overlay lock-freshness check is verify:overlay-locks (below): BOTH
+# pairs of the one module that still ships locks (dataprep — the slim
+# requirements-slim.in/.txt pair since #2000, the fat
+# requirements-cpu.in/.txt pair since #3155 reconstructed it from the
+# inherited OPEA v1.5 lock). The fat-lock family jobs
 # (verify:overlay-locks:retriever / :reranker, and the hidden base template
 # they were built on) retired with the legacy-query family
-# (#3143) — no module ships a fat requirements.in anymore.
+# (#3143); the dataprep's fat pair joined the surviving job at #3155.
 
 # The licence layer that SURVIVES the retirement of the custom gate (issue
 # #2182): GitLab License Compliance reads the licences the dependency scan
@@ -7415,13 +7420,25 @@ verify:ansible-collection-gate:
         paths: *ansible_collection_gate_changes
 
 
-# The SLIM locks (issue #2000) are verified for all three modules in ONE job:
-# each slim lock must resolve without re-resolution (uv pip sync --dry-run),
-# and each slim requirements.in must be covered by its slim lock — the same
-# two checks the fat lock gets, on the slim pair. The dataprep has no fat
-# requirements.in (its fat lock is OPEA v1.5's compiled one), but it has a
-# slim one, so it is covered here.
-verify:overlay-locks-slim:
+# The SLIM locks (issue #2000) are verified in ONE job, together with the
+# FAT pair since #3155: each lock must resolve without re-resolution
+# (uv pip sync --dry-run), and each requirements.in must be covered by its
+# lock. The dataprep's fat pair (requirements-cpu.in/.txt) was
+# reconstructed from the inherited OPEA v1.5 lock (#3155) and is checked
+# with the same two checks; its dry-run carries NO index arguments — the
+# fat lock was compiled from plain PyPI (its torch is the CUDA build, and
+# an existing --output-file's pins act as uv's minimal-churn constraints,
+# so a dry-run with different index inputs could resolve differently).
+# One changes-list definition, three references below (the repo's anchor
+# idiom — the same shape .values_schema_bools_check_changes and
+# .ansible_collection_gate_changes carry).
+.dataprep_lock_changes: &dataprep_lock_changes
+  paths:
+    - "genie-ai-overlay/dataprep/requirements-slim.*"
+    - "genie-ai-overlay/dataprep/requirements-cpu.*"
+    - "genie-ai-overlay/dataprep/Dockerfile-*"
+    - ".gitlab-ci.yml"
+verify:overlay-locks:
   stage: config
   image: python:3.11-slim
   interruptible: true
@@ -7433,29 +7450,41 @@ verify:overlay-locks-slim:
   script:
     - |
       set -e
-      for MOD in dataprep; do
-        cd "${CI_PROJECT_DIR}/genie-ai-overlay/${MOD}"
-        # No slim lock carries torch today, but the index arguments stay:
-        # the locks were resolved with the CPU index first + unsafe-best-match
-        # (inherited from the torch era), and a dry-run with different index
-        # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
-        # uv's default `first-index` stops at the first index that has a
-        # package.
-        uv pip sync requirements-slim.txt --dry-run --system \
-          --index-url https://download.pytorch.org/whl/cpu \
-          --extra-index-url https://pypi.org/simple \
-          --index-strategy unsafe-best-match
+      # One function, both pairs: the package-name normalization is the
+      # fiddly part and must not exist twice (a fix landing in one lane
+      # and not the other is a silent lane divergence).
+      check_pair() {
+        in_file="$1"; lock_file="$2"; label="$3"; target="$4"; shift 4
+        uv pip sync "$lock_file" --dry-run --system "$@"
         while IFS= read -r line; do
           pkg=$(echo "$line" | sed 's/[<>=!~].*//;s/\[.*//;s/#.*//' | xargs)
           [ -z "$pkg" ] && continue
           norm=$(echo "$pkg" | tr '[:upper:]_' '[:lower:]-')
-          if ! grep -q "^${norm}==" requirements-slim.txt; then
-            echo "MISSING from ${MOD} slim lock: $pkg — run 'make lock-${MOD}-slim'"
+          if ! grep -q "^${norm}==" "$lock_file"; then
+            echo "MISSING from $label lock: $pkg — run 'make lock-dataprep-$target'"
             exit 1
           fi
-        done < requirements-slim.in
-        echo "genie-ai-overlay/${MOD}/requirements-slim.txt in sync"
-      done
+        done < "$in_file"
+        echo "genie-ai-overlay/dataprep/$lock_file in sync"
+      }
+      cd "${CI_PROJECT_DIR}/genie-ai-overlay/dataprep"
+      # No slim lock carries torch today, but the index arguments stay:
+      # the locks were resolved with the CPU index first + unsafe-best-match
+      # (inherited from the torch era), and a dry-run with different index
+      # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
+      # uv's default `first-index` stops at the first index that has a
+      # package.
+      check_pair requirements-slim.in requirements-slim.txt slim slim \
+        --index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match
+      # The FAT pair: compiled from plain PyPI, so the dry-run takes no
+      # index arguments (same inputs as `make lock-dataprep-cpu`). Both
+      # dry-runs stay: they are the pair-parity form of the same check the
+      # slim lane has always run ("must resolve without re-resolution");
+      # the build stage's --require-hashes verifies the wheels, not the
+      # resolution.
+      check_pair requirements-cpu.in requirements-cpu.txt fat cpu
   rules:
     - *train_skip
     - if: $FORCE_IMAGE_REBUILD == "true"
@@ -7465,23 +7494,11 @@ verify:overlay-locks-slim:
       when: never
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths:
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths:
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths:
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
 
 
 config:validate:

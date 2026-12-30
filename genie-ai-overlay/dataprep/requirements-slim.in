@@ -1,14 +1,15 @@
 # GENIE.AI SLIM lock for the dataprep microservice (issue #2000).
 #
 # Same source tree, same behaviour — the SLIM variant only changes WHAT THE
-# FINAL IMAGE INSTALLS. The fat lock (requirements-cpu.txt, inherited from
-# OPEA v1.5's compiled lock — the dataprep module has no requirements.in)
-# resolves `torch==2.13.0` to the CUDA/cu13 build (15 `nvidia-*` wheels +
-# triton, ~3.2 GB compressed in the pip layer) and drags in the whole OPEA
-# ecosystem: pyspark, openai-whisper, graspologic, moviepy, the
-# `llama-index-*` tree, the `langchain-{milvus,elasticsearch,mariadb,
-# opengauss,pinecone}` family — none of which the dataprep's runtime chain
-# imports.
+# FINAL IMAGE INSTALLS. The fat lock (requirements-cpu.txt — since #3155
+# regenerated from its own requirements-cpu.in, reconstructed from the
+# OPEA v1.5 inherited lock's dependency-graph roots) resolves
+# `torch==2.13.0` to the CUDA/cu13 build (15 `nvidia-*` wheels +
+# triton, ~3.2 GB compressed in the pip layer) and drags in the OPEA
+# ecosystem (pyspark, openai-whisper, graspologic, the `llama-index-*`
+# tree, the `langchain-{milvus,elasticsearch,mariadb,pinecone}` family —
+# the authoritative enumeration lives in requirements-cpu.in's header)
+# — none of which the dataprep's runtime chain imports.
 #
 # The dataprep DOES have a local-model path in the FAT variant:
 # `genieai_dataprep_utils.py` builds a docling pipeline with `EasyOcrOptions`
@@ -19,13 +20,14 @@
 #
 # POLICY — slim vs fat versions: every version below tracks the version the
 # FAT lock pins, except the CVE pins named in their own comments below
-# (Pillow, unstructured — #3154, deliberately above the fat lock because the
-# fat lock has no requirements.in and cannot follow; aiohttp, cairosvg,
-# langchain, pypdf, soupsieve — #3166, the same rule), the otel
-# instrumentation tier near the bottom (its own block explains the
-# wrapt-driven move to 1.41.0/0.62b0 and the CVE-driven move to
-# 1.45.2/0.66b2). The `lxml` floor below is NOT one of those deviations:
-# it tracks the fat lock's own pin, which #3171 lifted to 6.x as well.
+# (Pillow, unstructured — #3154; aiohttp, cairosvg, langchain, pypdf,
+# soupsieve — #3166). Those pins LED: the fat lock had no requirements.in
+# then and could not follow; #3155 gave it one and it now carries the same
+# set (plus the otel instrumentation tier near the bottom — its own block
+# explains the wrapt-driven move to 1.41.0/0.62b0 and the CVE-driven move
+# to 1.45.2/0.66b2, which the fat lock followed at #3155). The `lxml`
+# floor below is NOT one of those deviations: it tracks the fat lock's own
+# pin, which #3171 lifted to 6.x as well.
 # The TRANSITIVE dependencies still float, and are hash-pinned in the
 # compiled lock.
 #
@@ -70,18 +72,21 @@
 # so only the summary lives here: fastapi 0.116 -> 0.168, langchain
 # 0.3.x -> 1.x, openai 1.x -> 2.x, otel 1.41.0/0.62b0 -> 1.44.0/0.65b0,
 # instrumentator 7 -> 8, and the `lxml < 6` cap deleted. The FAT lock
-# moved fastapi/starlette/otel/instrumentator in the same wave; its
-# langchain family and lxml stay 0.3.x / 5.4.0 until #3155 regenerates it.
+# moved fastapi/starlette/otel/instrumentator in the same wave, and
+# #3155's regeneration moved its langchain family to 1.x and lxml to
+# 6.x the same way — both locks now carry the 1.x family.
 
 aiofiles==25.1.0
-# aiohttp: CVE pin above the fat lock (see the POLICY note above; #3166).
-# 3.14.3 carried 17 HIGH advisories (the client parser's request replay,
-# the websocket size limits, the multipart file-descriptor exhaustion);
-# 3.14.4 closed them and 3.14.5 is the current release of the line.
+# aiohttp: CVE pin (see the POLICY note above; #3166 — the fat lock
+# follows since #3155). 3.14.3 carried 17 HIGH advisories (the client
+# parser's request replay, the websocket size limits, the multipart
+# file-descriptor exhaustion); 3.14.4 closed them and 3.14.5 is the
+# current release of the line.
 aiohttp==3.14.5
 beautifulsoup4==4.15.0
-# cairosvg: CVE pin above the fat lock (see the POLICY note above; #3166).
-# 2.9.0 carried the two cairocffi/cffi parsing advisories; 2.9.1 closes them.
+# cairosvg: CVE pin (see the POLICY note above; #3166 — the fat lock
+# follows since #3155). 2.9.0 carried the two cairocffi/cffi parsing
+# advisories; 2.9.1 closes them.
 cairosvg==2.9.1
 docarray==0.41.0
 docx2txt==0.9
@@ -154,10 +159,10 @@ opentelemetry-api==1.45.2
 opentelemetry-exporter-otlp==1.45.2
 opentelemetry-sdk==1.45.2
 pandas==2.3.3
-# Pillow: CVE pin above the fat lock (see the POLICY note above; #3154).
-# 13.0.0 fixes five advisories (CVE-2026-112902, CVE-2026-128067,
-# CVE-2026-54058, CVE-2026-112900, CVE-2026-96639 — all patched by
-# 12.3.0/13.0.0).
+# Pillow: CVE pin (see the POLICY note above; #3154 — the fat lock
+# follows since #3155). 13.0.0 fixes five advisories (CVE-2026-112902,
+# CVE-2026-128067, CVE-2026-54058, CVE-2026-112900, CVE-2026-96639 —
+# all patched by 12.3.0/13.0.0).
 Pillow==13.0.0
 # prometheus-fastapi-instrumentator 7.x caps starlette < 1.0.0, which
 # the fastapi 0.168 pin (#3169) forbids; 8.0.0 is the first stable
@@ -165,8 +170,8 @@ Pillow==13.0.0
 # (Instrumentator().instrument(app).expose(app)).
 prometheus-fastapi-instrumentator==8.0.0
 # pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
-# directly (PyMuPDF/AGPL removed). CVE pin above the fat lock (see the
-# POLICY note above; #3166): 6.15.0 carried 30 parsing advisories (the
+# directly (PyMuPDF/AGPL removed). CVE pin (see the
+# POLICY note above; #3166 — the fat lock follows since #3155): 6.15.0 carried 30 parsing advisories (the
 # malformed-xref infinite loops, the page-tree / font / ToUnicode memory
 # blow-ups — a crafted PDF reaches them through the ingestion path);
 # 6.21.4 closes every one of them except GHSA-vxwm-8m4v-3m2w (crafted
@@ -176,42 +181,44 @@ python-arango==8.3.3
 python-docx==1.2.0
 python-multipart==0.0.32
 python-pptx==1.0.2
-# unstructured (the BASE package): CVE pin above the fat lock (see the
-# POLICY note above; #3154). 0.27.37 is the FIRST release satisfying both
+# unstructured (the BASE package): CVE pin (see the
+# POLICY note above; #3154 — the fat lock follows since #3155). 0.27.37 is the FIRST release satisfying both
 # criteria: it relaxes filelock to >= 4.2.1 — every release that DECLARES
-# the filelock constraint caps it <4 (verified 0.23.0-0.27.36; 0.18.32
-# declares none, which is why the fat lock's filelock floats from other
-# dependencies) — and it still keeps the exact constructor line the PI
-# patcher recognizes. The <4 cap is what forced this lock's filelock into
+# the filelock constraint caps it <4 (verified 0.23.0-0.27.36; the fat
+# lock's inherited 0.18.32 declared none, which is why its filelock
+# floated from other dependencies into the CVE-2026-112940 HIGH range
+# until #3155 moved it to this pin, where filelock >= 4.2.1 resolves).
+# The <4 cap is what forced this lock's filelock into
 # the CVE-2026-112940 HIGH range (fixed only in 4.2.1+) and re-gated the
 # MR under the security policy. 0.27.8+ carries remove_pis natively
-# (upstream #4358's own fix), so the PI build patch is a graceful no-op
-# at THIS pin and stays needed only for the FAT lock's 0.18.32 (same
-# Dockerfile; full status in OVERRIDES.yaml — the recognized line
-# survives through 0.27.39; 0.27.40 renames the constructor, which lands
-# in the patcher's loud-failure case). The base package pulls no torch —
+# (upstream #4358's own fix) — and since #3155 BOTH locks pin 0.27.37,
+# which is what retired the PI build patch: it had stayed in the
+# Dockerfile only for the fat lock's 0.18.32, and it left with its test
+# at #3155. The base package pulls no torch —
 # `unstructured-inference` does, and that one is NOT here (it is the
 # hi_res table-extraction strategy, not the default "fast" one).
 unstructured==0.27.37
-# lxml: the `lxml < 6` cap was deleted (#3171) after validating the PI
-# patch test's premise on lxml 6: remove_pis is native upstream at the
+# lxml: the `lxml < 6` cap was deleted (#3171) after validating the
+# PI-crash premise on lxml 6: remove_pis is native upstream at the
 # unstructured 0.27.37 pin, and on lxml >= 6 the HTML parser constructs
-# no PI nodes at all — the crash the PI patch guards cannot happen, and
-# the behavioral test skips there by design (its skipif documents the
-# premise). GHSA-vfmq-68hx-4jfw (XXE via iterparse defaults) is fixed in
+# no PI nodes at all — the crash the (then-present) PI patch guarded
+# cannot happen. GHSA-vfmq-68hx-4jfw (XXE via iterparse defaults) is fixed in
 # lxml >= 6.1.0; the floor below states that fix where the resolver
 # enforces it. The floor is ALSO load-bearing for the index strategy:
 # the CPU index (first in the recipe) hosts lxml only up to 5.4.0, and
 # the CI-pinned uv 0.10.6 resolves from the first index carrying the
 # package — without the floor the lock silently lands back on the
-# vulnerable 5.4.0. The FAT lock keeps 5.4.0 until #3155 regenerates it.
+# vulnerable 5.4.0. The FAT lock carries 6.2.1 since #3155 regenerated
+# it (from plain PyPI, so no floor was needed there — the resolver
+# lands the current 6.x release).
 lxml>=6.1.0
 pytesseract==0.3.13
 pyyaml==6.0.3
 rank-bm25==0.2.2
 requests==2.34.2
 shortuuid==1.0.13
-# soupsieve: CVE pin above the fat lock (see the POLICY note above; #3166).
+# soupsieve: CVE pin (see the POLICY note above; #3166 — the fat lock
+# follows since #3155).
 # It rides beautifulsoup4 (whose own requirement is only ">1.2") and
 # 2.10 carried three selector-parsing advisories (the CSS_ESCAPES ReDoS,
 # the uncontrolled recursion, the polynomial descendant combinator).

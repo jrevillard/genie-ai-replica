@@ -273,13 +273,14 @@ comment; `charts/genieai-umbrella/templates/services/agent-service.yaml:3-8`;
 `charts/genieai-umbrella/templates/services/backend.yaml:16`;
 `charts/genieai-umbrella/templates/services/retrieval-service.yaml:7`),
 and there is no value an operator could set that produces an agent-less
-chart. The defect the ADR R3 render refusal exists to close is on the
-record verbatim — "today an agent off with no legacy renders green with
-no chat path" (`docs/adr/agentic-018-agentic-platform-target.md:136-137`)
-— and the deletion meets its intent by absence of the switch, not by a
-`fail` guard: the posture cannot be declared, so it can never render
-green with no chat path, and there is nothing left for a `fail` guard to
-guard.
+chart.
+
+The defect the ADR R3 render refusal exists to close is on the record
+verbatim — "today an agent off with no legacy renders green with no chat
+path" (`docs/adr/agentic-018-agentic-platform-target.md:136-137`) — and
+the deletion meets its intent by absence of the switch, not by a `fail`
+guard: the posture cannot be declared, so it can never render green with
+no chat path, and there is nothing left for a `fail` guard to guard.
 
 **Evidence, checked on the post-deletion tree (this section's commit):**
 
@@ -290,12 +291,14 @@ guard.
   and the chart renders none of them — the chart:parity gate re-measured
   on 2026-12-30 judges 16 service pairs / 344 compared variables with no
   legacy pair in the set (the parity floor, unchanged at 344 since
-  #3143/#3144, still passes at exactly that count).
+  #3143/#3144, passes).
 - `AGENT_ENABLED` has no runtime reader left: no application source reads
   it, and the config-validator suite asserts the Compose block carries no
   `AGENT_ENABLED` switch (`tests/config-validator/__tests__/agent-service.test.js`
   — "the service is always-on: no agent profile, no AGENT_ENABLED
-  switch"). The remaining tree matches are documentation of the history:
+  switch"). §4's `kubectl set env deploy/<backend> AGENT_ENABLED=0`
+  lever no longer configures anything.
+- The remaining tree matches are documentation of the history:
   CI comments, BMAD archive artifacts, tests/docs asserting the absence,
   the e2e suite's stale posture documentation
   (`tests/e2e/helpers/venue-profile.js:629-631` still names the routing
@@ -310,7 +313,7 @@ guard.
   the chart's agent env list still renders a literal
   `AGENT_ENABLED=1` row (`charts/genieai-umbrella/templates/services/agent-service.yaml:512`,
   in the `$tuningEnv` family) that nothing consumes; follow-up #3313
-  carries its disposal (the e2e posture docs noted on it). Two stale
+  carries its disposal (it also notes the e2e posture docs). Two stale
   SCHEMA descriptions ride the same dead-knob class:
   `charts/genieai-umbrella/values.schema.json:672` (retrieval: "it
   renders with the agent tier (agent.enabled), the same switch Compose's
@@ -318,10 +321,9 @@ guard.
   (the render refuses a sub-tier without its parent)") still present
   `agent.enabled` as a live gate, though the key can no longer be set
   (`additionalProperties: false`, no template reads it); follow-up #3314
-  carries them. §4's `kubectl set env deploy/<backend>
-  AGENT_ENABLED=0` lever no longer configures anything.
-- The agent tier renders with no second leg: the chart records it where
-  the tier's rows are written — "The agent tier renders unconditionally
+  carries them.
+- The chart records the unconditional render where the tier's rows are
+  written — "The agent tier renders unconditionally
   (its switch was deleted with the legacy family, #3144), so the row is
   always live" (`charts/genieai-umbrella/templates/services/backend.yaml:445`),
   and the render-guards gate rides the same fact ("The agent tier renders

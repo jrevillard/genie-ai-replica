@@ -1804,8 +1804,10 @@ def test_the_uncarried_line_answer_names_the_cause_it_cannot_judge(tmp_path):
     )
     assert "refs/remotes/target/chart-target" in output
     # The machine-readable trailer survives on the one exit-3 answer left
-    # (#3199): it names the ref the gate resolved — none.
-    assert output.endswith("release-line: none"), output
+    # (#3199), in the shape origin/main published: the gate needs the LINE
+    # and resolved none. Both lines are pinned — a later edit that drops
+    # the first one silently breaks the contract.
+    assert output.split("\n")[-2:] == ["needs: line", "release-line: none"], output
 
 
 def test_the_cut_line_answer_fails_and_names_the_line(tmp_path):
@@ -2406,9 +2408,15 @@ def test_the_runner_script_judges_the_tree_it_was_taken_from(tmp_path):
     assert "FAIL: the chart's content changed without a version bump" in proc.stdout
 
     # From an UNRELATED repository: the script still judges its own tree.
+    # The unrelated repository carries a commit, so the pre-fix script
+    # (which anchored on the CWD) really did answer "no chart history to
+    # compare — nothing to check" — the false green this test pins.
     unrelated = tmp_path / "unrelated"
     unrelated.mkdir()
     _git(unrelated, "init", "-q", "-b", "main")
+    _write(unrelated, "README.md", "an unrelated repository\n")
+    _git(unrelated, "add", "-A")
+    _git(unrelated, "commit", "-qm", "an unrelated commit")
     proc = subprocess.run(
         ["bash", str(scripts_dir / "chart-lint-check.sh")],
         cwd=unrelated,

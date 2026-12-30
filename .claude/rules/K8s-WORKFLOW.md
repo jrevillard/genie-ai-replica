@@ -146,9 +146,9 @@ over a different chart content, the failure this check exists for — and
 the lines grow with every commit on them (main measured 1863 first-parent
 commits, the PRD line 2179, on a full fetch), so no bounded depth holds
 them forever. The job pays the pipeline's full-clone download for that one
-judgment (main alone carries 962 MiB of blobs, the PRD line 1.25 GiB;
-measured 2026-12-30 — the GPU runner spent 36 s in `get_sources` and 284 s
-on the whole job); every other job keeps the shallow checkout.
+judgment (main alone carries 962 MiB of uncompressed blob content, the PRD
+line 1.25 GiB; measured 2026-12-30 — the GPU runner spent 36 s fetching and
+284 s on the whole job); every other job keeps the shallow checkout.
 
 On exit 3 the verdict's LAST two stdout lines are machine-readable (#3199),
 in the shape `origin/main` published: `needs: line` (the release line is

@@ -329,9 +329,24 @@ const CUT = '\u0000';
 const HTML_SPACE = ' \t\n\f\r';
 const HTML_SPACE_RE = new RegExp(`[${HTML_SPACE}]`);
 const HTML_SPACE_RUN_RE = new RegExp(`[${HTML_SPACE}]+`);
+/** The attribute-name enders of the attribute reader — `=`, `>`, `/` and
+ *  the ASCII five, not `\s`: Vue's stateInAttrName ends the name on `=` or
+ *  the end-of-tag-section (`/` included, so `a/b="x"` is the two attributes
+ *  `a` and `b`), and a lookalike byte is a name character (#3305). The
+ *  unquoted-value enders are the ASCII five and `>` (#3305). */
+const ATTR_NAME_END_RE = new RegExp(`[${HTML_SPACE}/=>]`);
+const UNQUOTED_VALUE_END_RE = new RegExp(`[${HTML_SPACE}>]`);
+/** The NAME REGION of a tag text, for the attribute reader: everything up
+ *  to the first end-of-tag-section byte (`/`, `>` or the ASCII five — the
+ *  class the open-tag grammar folds on, #3305). A name that folded a byte
+ *  runs to the tag's `>` and carries no attributes. Hoisted beside the two
+ *  enders above so the hot loop allocates no regex. */
+const TAG_HEAD_RE = new RegExp(`^<[^${HTML_SPACE}/>]+`);
 
-/** The test the tag scanner runs per character, hoisted so its hot loop
- *  allocates no regex. It carries no state. */
+/** The whitespace test of the SELECTOR-side readers (`valueRanges`'s
+ *  unquoted-attribute-value ranges): the CSS side carries no tokenizer
+ *  contract with Vue's, so it keeps the loose `\s`. Every tag-side reader
+ *  uses the ASCII five (`HTML_SPACE_RE`, #3305). */
 const WS = /\s/;
 const HAS_TEXT = /\S/;
 
@@ -506,9 +521,13 @@ function namePattern(name) {
   return `${escapeRe(name)}(?![\\w-])`;
 }
 
-/** A literal TAG name as a whole-tag regex source: escaped, then
- *  `(?![\w.:-])` — the anchor also rejects `.` and `:`, so `ds-pill` never
- *  matches the distinct tag `ds-pill.foo` (#3253).
+/** A literal TAG name as a whole-tag regex source: escaped, then anchored on
+ *  the END OF THE TAG SECTION the name must sit at — `/`, `>` or the ASCII
+ *  five, the same class the name grammar folds on (#3305). The anchor
+ *  rejects `.`, `:`, `-` and every word char, so `ds-pill` never matches the
+ *  distinct tag `ds-pill.foo` (#3253), AND every byte the name would fold —
+ *  a lookalike whitespace, `=` — so `ds-pill` never matches a tag whose
+ *  name is really `ds-pill<lookalike>…`, the way Vue names it.
  *
  *  `namePattern` keeps the looser `(?![\w-])` anchor, and the two are
  *  deliberately different: the selector matcher asks "does this rule reach
@@ -516,12 +535,14 @@ function namePattern(name) {
  *  element; the element scanners ask "is this the whole tag name", and
  *  `.a.b` is not the tag `a`. */
 function tagNamePattern(name) {
-  return `${escapeRe(name)}(?![\\w.:-])`;
+  return `${escapeRe(name)}(?=[${HTML_SPACE}/>]|$)`;
 }
 
-/** One tag-name grammar shared by the scanner's open-tag parse and
- *  elementsOf's validation: a letter first, then word chars, `.`, `:` and
- *  `-` (custom elements, namespaced tags). */
+/** The tag-name grammar a CALLER's name must satisfy (elementsOf's
+ *  validation): a letter first, then word chars, `.`, `:` and `-`
+ *  (custom elements, namespaced tags). The scanner's own open-tag name read
+ *  is the looser one below (`OPEN_TAG_NAME`), the way Vue folds the bytes
+ *  (#3305). */
 const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
 /** The close tag's name grammar: a letter first, then EVERY byte that is
  *  neither the ASCII-five whitespace nor `>` — Vue's `stateInClosingTagName`
@@ -532,12 +553,19 @@ const TAG_NAME_SRC = '[A-Za-z][\\w.:-]*';
  *  Declared BESIDE the shared grammar so a grammar change revisits both
  *  (#3256). */
 const CLOSE_TAG_NAME_SRC = `[A-Za-z][^${HTML_SPACE}>]*`;
-const OPEN_TAG_NAME = new RegExp(`^<(${TAG_NAME_SRC})`);
+/** The OPEN tag's name grammar, read the way Vue's `stateInTagName` reads
+ *  it: the name ends on `/`, `>` or the ASCII five ONLY — every other byte
+ *  (a lookalike whitespace, `=`, `"`, …) folds INTO the name (#3305), so
+ *  `<div\u00a0class="x">` is the ONE name `div\u00a0class="x"` with no
+ *  attributes. Built from `HTML_SPACE` like the close-tag grammar above;
+ *  TAG_NAME below stays the CONSUMER-side validation grammar, which the
+ *  folded spellings can never satisfy. */
+const OPEN_TAG_NAME = new RegExp(`^<([A-Za-z][^${HTML_SPACE}/>]*)`);
 const TAG_NAME = new RegExp(`^${TAG_NAME_SRC}$`);
 
-/** The tag name of an open tag, read with the shared grammar — or null when
- *  the text does not open a tag. The one reader for the grammar, so a
- *  sibling scanner cannot drift from it (#3256). */
+/** The tag name of an open tag, read with the open-tag grammar above — or
+ *  null when the text does not open a tag. The one reader for the grammar,
+ *  so a sibling scanner cannot drift from it (#3256). */
 function tagNameOf(openTag) {
   const m = OPEN_TAG_NAME.exec(openTag);
   return m ? m[1] : null;
@@ -943,7 +971,11 @@ const CLOSE_TAG_NAME = new RegExp(`^</[${HTML_SPACE}]*(${CLOSE_TAG_NAME_SRC})`);
  *  after-attribute-value and self-closing. A quote away from a value is an
  *  attribute-NAME character (it opens nothing), and an `=` that follows no
  *  name STARTS one — so `<div ="x>y">` opens no value and the tag ends at
- *  its own `>`, as HTML5 and Vue read it.
+ *  its own `>`, as HTML5 and Vue read it. The whitespace of every state is
+ *  the ASCII five (`HTML_SPACE_RE`), not `\s`: a lookalike byte
+ *  (`\u00a0`, `\u000b`) is a name/value character, the way Vue's states —
+ *  whose `isWhitespace` is the ASCII five — fold it (#3305, as #3300 was
+ *  for the self-closing state and #3302 for the close-tag path).
  *
  *  The return carries the tag's end AND the self-closing verdict — the
  *  machine's own answer, not a suffix test on the tag text (#3289): an
@@ -959,7 +991,10 @@ function tagEnd(src, at) {
     const c = src[j];
     switch (state) {
       case 'name':
-        if (WS.test(c)) {
+        // the whitespace is the ASCII five (HTML_SPACE_RE, not WS — #3305):
+        // a lookalike byte is a NAME character, the way Vue's
+        // stateInTagName folds it
+        if (HTML_SPACE_RE.test(c)) {
           state = 'before-attr-name';
           j += 1;
         } else if (c === '>') return { end: j + 1, selfClosed: false };
@@ -969,7 +1004,7 @@ function tagEnd(src, at) {
         } else j += 1;
         continue;
       case 'before-attr-name':
-        if (WS.test(c)) {
+        if (HTML_SPACE_RE.test(c)) {
           j += 1;
           continue;
         }
@@ -985,7 +1020,8 @@ function tagEnd(src, at) {
         j += 1;
         continue;
       case 'attr-name':
-        if (WS.test(c)) {
+        // a lookalike byte is a name character (#3305)
+        if (HTML_SPACE_RE.test(c)) {
           state = 'after-attr-name';
           j += 1;
         } else if (c === '/') {
@@ -998,7 +1034,7 @@ function tagEnd(src, at) {
         } else j += 1;
         continue;
       case 'after-attr-name':
-        if (WS.test(c)) {
+        if (HTML_SPACE_RE.test(c)) {
           j += 1;
           continue;
         }
@@ -1018,7 +1054,7 @@ function tagEnd(src, at) {
         state = 'attr-name';
         continue;
       case 'before-attr-value':
-        if (WS.test(c)) {
+        if (HTML_SPACE_RE.test(c)) {
           j += 1;
           continue;
         }
@@ -1052,7 +1088,9 @@ function tagEnd(src, at) {
         j += 1;
         continue;
       case 'value-unquoted':
-        if (WS.test(c)) {
+        // a lookalike byte is value text (#3305): the unquoted value ends on
+        // the ASCII five or `>` only
+        if (HTML_SPACE_RE.test(c)) {
           state = 'before-attr-name';
           j += 1;
           continue;
@@ -1156,16 +1194,88 @@ function commentSpans(text) {
   return ends;
 }
 
+/** The end of the `<!`/`<?` region (not a comment) opening at `lt` — the ONE
+ *  reader for the declaration / processing-instruction / CDATA grammar, so
+ *  the scan's skip and the pairing guard cannot drift (#3304): a CDATA
+ *  section (`<![CDATA[…]]>`) ends at its own `]]>`, a `>` inside being
+ *  section text, and is dropped whole in HTML mode; every other `<!` and a
+ *  `<?` end at their first `>`. `textFrom` is where the trailing-data text
+ *  emit starts when the region never terminates (the bytes after the
+ *  `!`/`?` become the element's text to the end of the template); an
+ *  unterminated CDATA section is dropped whole, with no text. */
+function declarationRegion(text, lt) {
+  if (text.startsWith('<![CDATA[', lt)) {
+    const term = text.indexOf(']]>', lt + 9);
+    const end = term === -1 ? text.length : term + 3;
+    return { end, textFrom: end };
+  }
+  const gt = text.indexOf('>', lt + 2);
+  const end = gt === -1 ? text.length : gt + 1;
+  return { end, textFrom: gt === -1 ? lt + 2 : end };
+}
+
+/** True when a `{{` at `at` sits inside a tag's markup: the tokenizer is in
+ *  a tag state there and the `{{` is name/attribute text, where the
+ *  interpolation dispatch never fires (it lives in the text states only —
+ *  a `{{` in an attribute opens no pairing, whether the pairing it would
+ *  form is closed or unclosed). The regions are read FORWARD, the way the
+ *  loop consumes them: an open tag ends where `tagEnd` says, a close tag at
+ *  its first `>` (#3268), a bogus comment / declaration / processing
+ *  instruction at its `>` (the one `declarationRegion` reader), a CDATA
+ *  section at its `]]>`, a comment at the one comment reader's close. A `<`
+ *  INTERIOR to a region (a tag shape inside a quoted value, inside a
+ *  comment or a CDATA section) is never classified — the walk jumps past
+ *  the region it sits in, so an unterminated tag shape inside a section
+ *  cannot extend the section past it, and an interior close cannot end the
+ *  enclosing tag's region early (a backward nearest-`<` walk answered both
+ *  wrongly). Only a `<` the pairing did not blank can open a region — a CUT
+ *  is invisible to the loop the same way. */
+function inTagMarkup(text, chars, at, commentEnds) {
+  let i = 0;
+  for (;;) {
+    let lt = i;
+    while (lt < at && !(text[lt] === '<' && chars[lt] !== CUT)) lt += 1;
+    if (lt >= at) return false; // no region opens at or before `at`
+    const c = text[lt + 1] || '';
+    let end;
+    if (text.startsWith('<!--', lt)) {
+      end = commentEnds.get(lt);
+      if (end === undefined) {
+        const close = text.indexOf('-->', lt + 2);
+        end = close === -1 ? text.length : close + 3;
+      }
+    } else if (c === '!' || c === '?') {
+      end = declarationRegion(text, lt).end;
+    } else if (c === '/') {
+      const gt = text.indexOf('>', lt);
+      end = gt === -1 ? text.length : gt + 1;
+    } else if (/[A-Za-z]/.test(c)) {
+      end = tagEnd(text, lt).end;
+    } else {
+      // a `<` that opens no tag is text: no region starts here
+      i = lt + 1;
+      continue;
+    }
+    if (at < end) return true;
+    i = end;
+  }
+}
+
 /** CUT-blank every `<` inside a `{{`…`}}` pairing that opens at or after
  *  `from` — inside a pairing the tokenizer tracks the expression and reads
- *  no tag — returning `text` unchanged when no pairing carries a `<`. A
- *  `{{` that OPENS inside one of `spans` (the comment spans, sorted) starts
- *  no pairing — the markup tokenizer's comment state consumes it, so a
- *  lookalike inside a comment can never pair with a real `}}` after it and
- *  blank the real markup between — while the RCDATA body's pairing passes
- *  no spans (its tokenizer reads no comment state). Same length either
- *  way, so offsets hold. */
-function blankInterpolations(text, from, spans = []) {
+ *  no tag — returning `text` unchanged when no pairing carries a `<`. An
+ *  UNTERMINATED pairing (no `}}` after the `{{`) is a pairing too: Vue's
+ *  tracking has no closing requirement, the interpolation runs to EOF and
+ *  the trailing-data emit makes the rest text, so every `<` from the `{{` on
+ *  is protected (#3306). A `{{` that OPENS inside one of `spans` (the
+ *  comment spans, sorted) starts no pairing — the markup tokenizer's comment
+ *  state consumes it, so a lookalike inside a comment can never pair with a
+ *  real `}}` after it and blank the real markup between — and a `{{` inside
+ *  a TAG's markup starts none either (the guard fires only when
+ *  `commentEnds` is passed: the RCDATA body's pairing passes no spans and
+ *  reads no tag states — its `<` bytes are body text, never tags). Same
+ *  length either way, so offsets hold. */
+function blankInterpolations(text, from, spans = [], commentEnds = null) {
   let i = text.indexOf('{{', from);
   if (i === -1) return text;
   let s = 0; // the monotonic cursor over the sorted spans
@@ -1179,14 +1289,25 @@ function blankInterpolations(text, from, spans = []) {
       i = text.indexOf('{{', i + 2);
       continue;
     }
+    if (commentEnds && inTagMarkup(text, chars, i, commentEnds)) {
+      // tag state: no pairing starts here — the next candidate is the next
+      // `{{` after the lookalike
+      i = text.indexOf('{{', i + 2);
+      continue;
+    }
     const close = text.indexOf('}}', i + 2);
-    if (close === -1) break;
+    // the blanking window is the pairing itself: a closed pairing protects
+    // the `<`s up to its `}}`, an unterminated one the rest of the text —
+    // the interpolation runs to EOF and no `<` after the `{{` can open a
+    // tag (#3306). ONE walk for both.
+    const limit = close === -1 ? text.length : close + 2;
     let p = text.indexOf('<', i);
-    while (p !== -1 && p < close + 2) {
+    while (p !== -1 && p < limit) {
       chars[p] = CUT;
       changed = true;
       p = text.indexOf('<', p + 1);
     }
+    if (close === -1) break;
     i = text.indexOf('{{', close + 2);
   }
   return changed ? chars.join('') : text;
@@ -1242,6 +1363,13 @@ function blankInterpolations(text, from, spans = []) {
  *    (#3299), because Vue parses no comment there. The one comment reader
  *    (`commentSpans`) also closes the abrupt `<!-->` at its `>`; the
  *    pairing suppression consumes the same spans;
+ *  - a `<!` that does not open a comment (`<!foo>`, `<!DOCTYPE html>`,
+ *    `<!-x>`), a `<?…>` processing instruction and a `<![CDATA[…]]>`
+ *    section are consumed to their terminator and emit NOTHING — no text,
+ *    no element — the way Vue's declaration / processing-instruction /
+ *    CDATA states drop them (#3304); with no terminator the bytes after
+ *    the `!`/`?` are the trailing-data text emit, and an unterminated
+ *    CDATA section is dropped whole;
  *  - self-closing is the attribute machine's own verdict (`tagEnd`, #3289):
  *    an unquoted value ending in `/` (`<div a=1/>`) rides the `/` as value
  *    text and the element stays open, the way Vue reads it.
@@ -1263,7 +1391,7 @@ function parseElements(template) {
   const raw = template;
   const commentEnds = commentSpans(raw);
   const spans = Array.from(commentEnds);
-  const src = blankInterpolations(raw, 0, spans);
+  const src = blankInterpolations(raw, 0, spans, commentEnds);
   const startsTag = (at) => /[A-Za-z/]/.test(src[at + 1] || '');
   const elements = [];
   const stack = []; // the open elements, the most recent first
@@ -1327,6 +1455,24 @@ function parseElements(template) {
       }
       i = end;
       textEnd = i;
+      continue;
+    }
+    const opener = src[lt + 1];
+    if (opener === '!' || opener === '?') {
+      // A `<!` that does not open a comment (`<!foo>`, `<!DOCTYPE html>`,
+      // `<!-x>` — one dash followed by a non-`-` byte falls out of the
+      // comment opener) sits in Vue's declaration state, and a `<?…>` in the
+      // processing-instruction state (an error in HTML, XML-only): the bytes
+      // are consumed to their terminator and emit NOTHING — no node, no text
+      // (#3304); the one `declarationRegion` reader carries the terminators
+      // (the pairing guard reads the same regions). The text before is
+      // attributed first, the way a comment's is, the trailing-data text
+      // emit (`textFrom`) starts where the region says, and the bytes stay
+      // in the span.
+      attributeText(lt);
+      const region = declarationRegion(src, lt);
+      i = region.end;
+      textEnd = region.textFrom;
       continue;
     }
     if (!startsTag(lt)) {
@@ -1485,29 +1631,36 @@ function elementsOf(template, tagName) {
  *  This reader and the tag scanner now agree on the padded `=`: both read
  *  `class = "a"` as the attribute `class` with the value `a`. What they do
  *  with it differs, and that is the point: here the value is the value,
- *  while there the value's end decides where the TAG ends. */
+ *  while there the value's end decides where the TAG ends.
+ *
+ *  The whitespace everywhere is the ASCII five (`HTML_SPACE_RE`), not `\s`:
+ *  a lookalike byte is a name/value character, the way Vue's attribute
+ *  states fold it (#3305) — `a\u00a0class="x"` is ONE attribute, so no
+ *  class gate matches an element the real parse does not have. The head is
+ *  the name boundary itself (the open-tag grammar, `OPEN_TAG_NAME`): a name
+ *  that folded a byte runs to the tag's `>` and carries no attributes. */
 function attributesOf(tag) {
   const attrs = [];
-  const head = /^<[^\s/>]+/.exec(tag);
+  const head = TAG_HEAD_RE.exec(tag);
   let i = head ? head[0].length : 1;
   while (i < tag.length) {
-    while (i < tag.length && /\s/.test(tag[i])) i += 1;
+    while (i < tag.length && HTML_SPACE_RE.test(tag[i])) i += 1;
     if (i >= tag.length || tag[i] === '>') break;
     if (tag[i] === '/') {
       i += 1;
       continue;
     }
     const start = i;
-    while (i < tag.length && !/[\s=>]/.test(tag[i])) i += 1;
+    while (i < tag.length && !ATTR_NAME_END_RE.test(tag[i])) i += 1;
     const name = tag.slice(start, i);
     let hasValue = false;
     let value = '';
     // the `=` may sit after whitespace: `class = "a"` is one attribute
     let sep = i;
-    while (sep < tag.length && /\s/.test(tag[sep])) sep += 1;
+    while (sep < tag.length && HTML_SPACE_RE.test(tag[sep])) sep += 1;
     if (tag[sep] === '=') {
       sep += 1;
-      while (sep < tag.length && /\s/.test(tag[sep])) sep += 1;
+      while (sep < tag.length && HTML_SPACE_RE.test(tag[sep])) sep += 1;
       i = sep;
       if (tag[i] === '"' || tag[i] === "'") {
         const quote = tag[i];
@@ -1523,7 +1676,7 @@ function attributesOf(tag) {
         i += 1;
       } else {
         const vstart = i;
-        while (i < tag.length && !/[\s>]/.test(tag[i])) i += 1;
+        while (i < tag.length && !UNQUOTED_VALUE_END_RE.test(tag[i])) i += 1;
         value = tag.slice(vstart, i);
       }
       hasValue = true;

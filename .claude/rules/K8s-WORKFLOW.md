@@ -145,11 +145,16 @@ states below a cut are not read, and one of them may carry the same number
 over a different chart content, the failure this check exists for — and
 the lines grow with every commit on them (main measured 1863 first-parent
 commits, the PRD line 2179, on a full fetch), so no bounded depth holds
-them forever. The job pays the pipeline's full-clone download for that one
-judgment (main alone carries 1011 MiB of uncompressed blob content, the PRD
-line 1.29 GiB — they overlap, so together ~1.4 GiB; measured on a full fetch,
-2026-12-30 — the GPU runner spent 36 s fetching and 284 s on the whole job);
-every other job keeps the shallow checkout.
+them forever. The job pays the pipeline's full-clone download for the
+judgment the `chart:lint` job makes — and MORE than the chart changes pay
+it: the job's rules fire on any change under `charts/**`, `scripts/**`,
+`configs/keycloak/**`, `configs/grafana/**`, `configs/agent/**`,
+`components/agent-service/agent/kernel_contracts.py` or `.gitlab-ci.yml`, so
+a script-only edit downloads the whole history too (main alone carries
+1011 MiB of uncompressed blob content, the PRD line 1.29 GiB — they overlap,
+so together ~1.4 GiB; measured on a full fetch, 2026-12-30 — the GPU runner
+spent 36 s fetching and 284 s on the whole job); every other job keeps the
+shallow checkout.
 
 On exit 3 the verdict's LAST two stdout lines are machine-readable (#3199),
 in the shape `origin/main` published: `needs: line` (the release line is

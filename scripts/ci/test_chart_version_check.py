@@ -3728,12 +3728,18 @@ def test_the_same_project_fallback_records_the_failed_fetch(tmp_path):
         "CI_PROJECT_PATH": "genie-ai/genie-ai",
         "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
     })
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "a fetch FAILED during this run" in proc.stderr, proc.stderr
-    assert (
-        "    - the target branch main could not be fetched from origin"
-        in proc.stderr
-    ), proc.stderr
+    # The FULL cause: the fallback's wording differs from the plain
+    # hard-failure cause, so a prefix would not tell the two apart — and
+    # deleting the fallback branch outright would leave the suite green.
+    _assert_fetch_failure_reported(
+        proc,
+        "a fetch FAILED during this run",
+        [
+            "the target branch main could not be fetched from origin; "
+            "the gate reads it under refs/remotes/origin/main instead"
+        ],
+        returncode=1,
+    )
 
 
 def test_a_failed_same_project_target_fetch_is_named(tmp_path):

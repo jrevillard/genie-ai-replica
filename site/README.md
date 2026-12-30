@@ -45,7 +45,37 @@ It fails on:
 - a section that declares a `slug:` — a section slug makes the published URL
   family depend on the Hugo version, and CI builds from a floating Hugo image;
 - a site configuration the checker cannot model (`permalinks`, `uglyURLs`, a
-  non-default anchor style, more than one language).
+  non-default anchor style, more than one language) — a configuration file
+  that is missing or not a file fails the run instead of skipping this check;
+- a source path in prose that does not exist in the repository tree —
+  `components/gov-chat-backend/...`, `components/shared/lib/...` or a
+  backend-relative `src/{host,domain,adapters,ports}/...` — or an invalid line pin
+  (`0`, a reversed range, a line past the end of the file, or a pin attached
+  to a directory). The checker resolves the recognized `components/...` paths against the
+  repo root, `src/...` against `components/gov-chat-backend`, and a bare
+  `shared/lib/...` against `components`. It skips paths inside fenced code
+  blocks, under `node_modules` and placeholders. Another component's `src/`
+  or `shared/lib/` is skipped too, unless the path carries a line pin: a
+  path written from the repository root is checked with its pin, whatever
+  the component;
+- the same invalid line pin on any other path written from the repository
+  root, whatever the root — `docker-compose.yaml:2785`, `env:519`,
+  `genie-ai-overlay/core/model_cache.py:56` — or named by a GitLab blob link
+  to this repository. The path that follows the link's ref is read as a path
+  of this repository; a backend or shared-library path is still read wherever
+  it appears, a link to another repository included, as it always has been.
+  The pin of a blob link is checked against the checkout, so the link should
+  name `main`; its ref is read as one segment (`release/x` would shift the
+  path, so the pin is checked against the wrong file or not at all). The
+  path's first segment must be an entry of the repository root, the path must
+  exist and the pin must fit the file. A pin on a bare name that is not an
+  entry of the repository root (`kong_config.json:497`) is not checked; nor
+  is a bare name in prose that is a directory of the root (`site:1313`,
+  `charts:0.2.149`) — a port or a version, never a line reference. `.env*`
+  files of the root, `...` placeholders and paths under `node_modules` are
+  left out.
+
+`--repo-root <dir>` overrides the repo root (used by the tests with their fixture tree); a root that is missing or not a directory fails the run.
 
 Hugo rewrites a Markdown link that points at a content path, but never
 rewrites a raw-HTML `href` — that is why both forms are checked.

@@ -10,8 +10,9 @@ the backend tree is impossible). A test pins the byte parity of the copy.
 ``LANGUAGE_REGISTRY_FILEPATH`` overrides the path for deployments that ship
 their own registry, exactly as deployed.
 
-Reader behavior is ported from the deployed module
-(``genieai_chatqna.py:1241-1303``): the file is read once and cached; a
+Reader behavior is ported from the module it mirrored
+(``genieai_chatqna.py:1241-1303`` — deleted with the legacy-query family,
+#3143): the file is read once and cached; a
 registry that could not be read is remembered only for the retry window
 (60 s) — a transient read failure must not disable translation for the
 lifetime of the process, but it must not re-read (and re-log) the file on

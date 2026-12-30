@@ -77,20 +77,12 @@ two or three labels on the same physical host.
 |---|---|---|
 | `gateway=true` | Public-facing entry: TLS termination, Kong, Keycloak, PostgreSQL | `postgres`, `postgres-init`, `kong`, `kong-migrations`, `kong-config`, `nginx`, `certbot`, `keycloak`, `keycloak-config` |
 | `genieai=true` | Application layer: backend, frontend, data stores, observability backends | `frontend`, `redis-cache`, `db-migrations`, `backend`, `document-repository`, `clamav`, `arango-vector-db`, `victoriametrics`, `victorialogs`, `victoriatraces`, `tempo-proxy`, `grafana` |
-| `gpu=true` | AI / OPEA services (any service that consumes GPU resources or is tightly coupled to them) | `vllm`, `textgen`, `vllm-translation-guardrail`, `translation`, `guardrail`, `tei`, `embedding`, `tei_reranker`, `reranker`, `dataprep-arango-service`, `retriever-arango-service`, `chatqna-xeon-backend-server`, `chatqna-xeon-ui-server` (replicas 0), `chatqna-xeon-nginx-server` (replicas 0) |
+| `gpu=true` | AI / OPEA services (any service that consumes GPU resources or is tightly coupled to them) | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker`, `vllm-embedding`, `dataprep-arango-service` |
 
 The OTel Collector (`otel-collector`) is a special case: it runs in
 **`mode: global`** with **no placement constraint**, so one collector runs
 on every Swarm node. This is required so the fluentd logging driver
 (`localhost:24224` on every node) has a collector to forward logs to.
-
-> **Note on `chatqna-xeon-ui-server` / `chatqna-xeon-nginx-server`:** both
-> have `profiles: [legacy-query]` and `replicas: 0` by default — they are
-> disabled in both `docker compose up` and `docker stack deploy`. They are
-> listed in the `gpu=true` column above for completeness but **do not run**
-> unless you explicitly raise `replicas: 1` (Swarm) or use
-> `--profile legacy-query` with `DEPLOY_LEGACY_QUERY=1` (Compose dev). They
-> are debug helpers, not part of the active RAG pipeline.
 
 ## Profile matrix (Compose)
 
@@ -102,9 +94,8 @@ vars like `DEPLOY_OPEA` / `ENABLE_OBSERVABILITY` / `CERTBOT_REPLICAS`).
 | Profile | Compose command | Services added | Default in Swarm? |
 |---|---|---|---|
 | _(none)_ | `docker compose up -d` | `postgres`, `kong*`, `nginx`, `frontend`, `redis-cache`, `db-migrations`, `backend`, `document-repository`, `clamav`, `arango-vector-db`, `postgres-init`, `keycloak*`, `victorialogs`, `otel-collector`, `otel-collector-init` | All these always start in Swarm (15 named + 3 always-on observability backends) |
-| `opea` | `--profile opea` | `dataprep-arango-service` — ingestion, the one OPEA service both chat paths share (#2359) | Gated by `DEPLOY_OPEA` (default `1`) |
-| `legacy-query` | `--profile legacy-query` | `chatqna-xeon-backend-server`, `retriever-arango-service`, `embedding`, `reranker`, `textgen`, `translation`, `guardrail` (replicas 0), `chatqna-xeon-ui-server` (replicas 0), `chatqna-xeon-nginx-server` (replicas 0) | Retired family (#2359): gated by `DEPLOY_LEGACY_QUERY` (default `0` — the agentic path carries none of it; set `1` to restore the BFF legacy relay) |
-| `gpu-models` | `--profile gpu-models` | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker` (the ROCm overlay adds `vllm-reranker` + `vllm-embedding`) | Gated by `GPU_MODEL_REPLICAS` (defaults to `DEPLOY_OPEA` — `1` by default; set `0` for remote GPU) |
+| `opea` | `--profile opea` | `dataprep-arango-service` — ingestion | Gated by `DEPLOY_OPEA` (default `1`) |
+| `gpu-models` | `--profile gpu-models` | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker` (the ROCm overlay adds `vllm-embedding`) | Gated by `GPU_MODEL_REPLICAS` (defaults to `DEPLOY_OPEA` — `1` by default; set `0` for remote GPU) |
 | `observability` | `--profile observability` | `victoriametrics`, `victoriatraces`, `tempo-proxy`, `grafana` | Gated by `ENABLE_OBSERVABILITY` (default `0`). Note: `victorialogs`, `otel-collector`, and `otel-collector-init` start regardless — they have no profile and run in `mode: global` / `replicas: 1` so admin endpoints and log collection stay functional. |
 | `letsencrypt` | `--profile letsencrypt` | `certbot` | Gated by `CERTBOT_REPLICAS` (default `0`) |
 
@@ -118,10 +109,9 @@ vars like `DEPLOY_OPEA` / `ENABLE_OBSERVABILITY` / `CERTBOT_REPLICAS`).
 > **AMD ROCm note:** the ROCm GPU tier IS a compose profile —
 > `rocm-models`, activated with `--profile rocm-models` (single-server,
 > topology B) or on the GPU node (topology F), sized by `env.strixhalo`.
-> The profile ACTIVATES `vllm-reranker` + `vllm-embedding` beside the
-> `gpu-models` services (absent from the render without it), and
-> `RERANKER_BACKEND` / `EMBEDDING_BACKEND` switch the
-> reranker and embedding consumers to them. See
+> The profile ACTIVATES `vllm-embedding` beside the `gpu-models` services
+> (absent from the render without it), and `EMBEDDING_BACKEND` switches
+> dataprep's corpus embedding to it. See
 > [GPU Deployment → ROCm](/docs/deploy/gpu/).
 >
 > **ROCm swarm caveat:** `docker stack deploy` ignores compose
@@ -235,7 +225,7 @@ flowchart LR
     end
 
     subgraph Worker["worker<br/>(gpu=true)"]
-        wrk_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>textgen, embedding, reranker<br/>translation, guardrail<br/>dataprep-arango-service<br/>retriever-arango-service<br/>chatqna-xeon-* (disabled)"]
+        wrk_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>vllm-embedding<br/>dataprep-arango-service"]
     end
 ```
 
@@ -278,7 +268,7 @@ flowchart LR
     end
 
     subgraph W2["worker-2<br/>(gpu=true)"]
-        w2_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>textgen, embedding, reranker<br/>translation, guardrail<br/>dataprep-arango-service<br/>retriever-arango-service<br/>chatqna-xeon-* (disabled)"]
+        w2_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>vllm-embedding<br/>dataprep-arango-service"]
     end
 ```
 
@@ -304,7 +294,7 @@ docker stack deploy -c docker-compose.resolved.yaml genieai
 Verify placement:
 
 ```bash
-for s in kong nginx keycloak backend vllm tei dataprep-arango-service retriever-arango-service grafana; do
+for s in kong nginx keycloak backend vllm tei dataprep-arango-service agent-service grafana; do
   printf "%-30s %s\n" "$s" "$(docker service ps genieai_${s} --format '{{.Node}}' | head -1)"
 done
 # Expected: kong/nginx/keycloak → mgr ; backend/grafana → worker-1 ;
@@ -319,7 +309,7 @@ GPU instance), and the app cluster runs elsewhere.
 ```mermaid
 flowchart LR
     subgraph App["App node<br/>(Swarm, gateway+genieai+gpu)"]
-        app_svc["all core + observability<br/>OPEA orchestrators<br/>(chatqna, retriever,<br/>dataprep, embedding wrapper,<br/>reranker wrapper, textgen,<br/>translation, guardrail)<br/>NO gpu-models profile containers"]
+        app_svc["all core + observability<br/>the AI tier (agent-service,<br/>retrieval-service, dataprep)<br/>NO gpu-models profile containers"]
     end
 
     subgraph GPU["GPU node<br/>(standalone, no Swarm)"]
@@ -353,7 +343,7 @@ App node `.env`:
 GPU_NODE_HOST=gpu.example.com
 GPU_MODEL_REPLICAS=0
 VLLM_API_KEY=<api-key-from-gpu-node-admin>
-OPEA_SSL_SKIP_VERIFY=1     # only if GPU node uses self-signed certs
+MODEL_SSL_SKIP_VERIFY=1     # only if GPU node uses self-signed certs
 ```
 
 Deploy orchestrators only on the app node:
@@ -399,15 +389,10 @@ docker stack deploy -c docker-compose.resolved.yaml genieai
 
 With `DEPLOY_OPEA=0`, dataprep starts with `replicas: 0` (its `replicas`
 is templated as `${DEPLOY_OPEA:-1}`), and the GPU-tier services follow it
-through `${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}`. The legacy-query
-family (`textgen`, `embedding`, `reranker`,
-`retriever-arango-service`, `chatqna-xeon-backend-server`) starts with
-`replicas: 0` when `DEPLOY_LEGACY_QUERY` is at its default `0`
-(#2359 — retired: `translation` cascades via
-`${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}`, and `guardrail`,
-`chatqna-xeon-ui-server` / `chatqna-xeon-nginx-server` are hardcoded to
-`replicas: 0`). The admin endpoints and chat UI still come up — chat
-responses will return `abstain` (no retrieval = no relevant docs).
+through `${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}`. The retired
+`legacy-query` family is deleted (#3142). The admin endpoints and chat UI
+still come up — chat responses will return `abstain` (no retrieval = no
+relevant docs).
 
 ### Topology H — With observability (any topology A–G)
 
@@ -578,7 +563,6 @@ env var instead:
 | Compose profile | Swarm env var | Default |
 |---|---|---|
 | `--profile opea` | `DEPLOY_OPEA` | `1` |
-| `--profile legacy-query` | `DEPLOY_LEGACY_QUERY` | `0` (#2359) |
 | `--profile gpu-models` | `GPU_MODEL_REPLICAS` | cascades from `DEPLOY_OPEA` |
 | `--profile observability` | `ENABLE_OBSERVABILITY` | `0` |
 | `--profile letsencrypt` | `CERTBOT_REPLICAS` | `0` |
@@ -602,7 +586,7 @@ The orchestrators are up but cannot reach the remote GPU. Verify:
 grep -E '^VLLM_ENDPOINT|^EMBEDDING_SERVICE_URL|^RERANKER_SERVICE_URL|^VLLM_TRANSLATION_ENDPOINT|^DOCLING_ENDPOINT' .env
 
 # 2. API key works
-docker exec $(docker ps -q -f name=genieai_chatqna-xeon-backend-server) \
+docker exec $(docker ps -q -f name=genieai_agent-service) \
   curl -sk -H "Authorization: Bearer $VLLM_API_KEY" \
   https://${GPU_NODE_HOST}/llm/v1/models
 

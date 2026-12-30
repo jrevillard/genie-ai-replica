@@ -56,18 +56,13 @@ const ALLOWED = new Map([
     path.join('src', 'adapters', 'arangodb', 'validation-store.js'),
     'the validation store reads: the conformance-scan corpus and the citation-wiring corpus (the store owns its AQL, composed on the domain constant)'
   ],
-  // W3.2 (#3288): llm-curation-store / topic-link-store / frontmatter-store
-  // left the BASE-predicate census — they now carry the STRICT variant
-  // (skipped rows excluded), pinned by the test below.
   [
-    path.join('services', 'concept-meta-service.js'),
-    'legacy shim: re-exports the domain constant beside the collection it filters'
+    path.join('src', 'adapters', 'arangodb', 'topic-link-store.js'),
+    'the topic-link authoring read: bounded keyset pages over the eligible rows (the store owns its AQL)'
   ],
-  [path.join('services', 'validation-service.js'), 'legacy shim over the domain validation service'],
   [
-    path.join('services', 'concept-dedup-service.js'),
-    'legacy shim: repoVersion, one AGGREGATE row (count + max(updated_at)), not a corpus read'
-  ]
+    path.join('src', 'adapters', 'arangodb', 'frontmatter-store.js'),
+    'the frontmatter validation body sample: bounded hash-ordered LIMIT over the eligible rows (the store owns its AQL)'  ]
 ]);
 
 function harvestJsFiles(dir, acc = []) {

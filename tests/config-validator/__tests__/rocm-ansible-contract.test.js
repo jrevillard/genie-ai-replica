@@ -111,9 +111,9 @@ describe('ROCm ansible contract', () => {
     });
 
     it('enables the rocm-models profile on the GPU-node deploy (assembled from rocm_pooling)', () => {
-      // The pooling services (vllm-reranker, vllm-embedding) are
+      // The pooling service (vllm-embedding) is
       // profile-gated: without --profile rocm-models the compose up runs
-      // green and deploys a node WITHOUT its reranker/embedder — and every
+      // green and deploys a node WITHOUT its embedder — and every
       // smoke test then fails 502. Compose has no env-file equivalent
       // (COMPOSE_PROFILES is CLI-level), so the flag must be in the
       // command. Since !968#note_131770 the deploy assembles the argument
@@ -135,12 +135,12 @@ describe('ROCm ansible contract', () => {
 
   describe('the pooling toggle (rocm_pooling)', () => {
     // The deploy and validate commands used to hardcode
-    // `--profile rocm-models`, so the two pooling vLLM instances started
+    // `--profile rocm-models`, so the pooling vLLM instance started
     // on EVERY ROCm GPU node the playbook deployed — including a split
     // venue whose env.strixhalo header says to unset
-    // RERANKER_BACKEND / EMBEDDING_BACKEND because the gpu-proxy routes
-    // /rerank and /v1/embeddings to the node-side TEI instances. There
-    // each idle instance claims ~2.3 GiB of GTT and serves nothing
+    // EMBEDDING_BACKEND because the gpu-proxy routes
+    // /v1/embeddings to the node-side instance. There the idle instance
+    // claims GTT and serves nothing
     // (!968#note_131770). The commands now assemble the argument from
     // rocm_pooling (default true), so the single-server topology is
     // unchanged and the split venue opts out with one var.
@@ -161,14 +161,16 @@ describe('ROCm ansible contract', () => {
       // …and no literal profile flag survives outside the var definition.
       const flagUses = [...code.matchAll(/--profile rocm-models/g)].length;
       expect(flagUses).toBe(1); // inside the Jinja expression only
-      expect(code).toContain("'--profile rocm-models' if (rocm_pooling | default(true)) else ''");
+      expect(code).toContain(
+        "'--profile rocm-models' if ((rocm_pooling | default(true) | string | trim | lower) not in ['', 'false', '0']) else ''"
+      );
     });
 
     it('the toggle defaults to on and documents both states', () => {
       const vars = read(path.join(ANSIBLE_DIR, 'vars', 'rocm_gpu_nodes.yml'));
       expect(vars).toMatch(/^rocm_pooling:\s*true$/m);
       expect(vars).toContain('rocm_pooling: false');
-      expect(vars).toContain('RERANKER_BACKEND');
+      expect(vars).toContain('EMBEDDING_BACKEND');
     });
   });
 
@@ -220,24 +222,10 @@ describe('ROCm ansible contract', () => {
       // missing ROCm vars).
       const tpl = read(path.join(ANSIBLE_DIR, 'templates', 'docker-compose.gpu.yaml.j2'));
       const rocmBlocks = [...tpl.matchAll(/gpu_vendor is defined and gpu_vendor == 'rocm'/g)].length;
-      // vllm-llm, vllm-translation, and the pooling-pair block.
+      // vllm-llm, vllm-translation, and the pooling-service block. The
+      // pooling service's own gating (vendor branch AND rocm_pooling) is
+      // proven by rendering the template: rocm-env-render.test.js.
       expect(rocmBlocks).toBeGreaterThanOrEqual(3);
-
-      // Each pooling service name must sit after a rocm vendor marker:
-      // scan back to the most recent Jinja conditional and require it to
-      // gate on gpu_vendor.
-      const nearestIfAbove = (idx) => {
-        const open = tpl.lastIndexOf('{% if', idx);
-        return open === -1 ? '' : tpl.slice(open, open + 120);
-      };
-      for (const service of ['vllm-reranker:', 'vllm-embedding:']) {
-        const idx = tpl.indexOf(service);
-        expect(idx).toBeGreaterThan(-1);
-        expect({ service, gate: nearestIfAbove(idx) }).toEqual({
-          service,
-          gate: expect.stringMatching(/gpu_vendor/)
-        });
-      }
     });
   });
 });

@@ -113,29 +113,73 @@ OUTSIDE the watched paths and need no bump.
 
 The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job),
 run once per release against each chart's own watched paths: it reads the
-change's OWN commit range — the pushed range on a default-branch
-pipeline (`CI_COMMIT_BEFORE_SHA`..HEAD), the merge request's diff base,
+change's OWN commit range — the pushed range on a RELEASE LINE's pipeline
+(`CI_COMMIT_BEFORE_SHA`..HEAD; a release line is the default branch, the
+PRD campaign line or a `release/*` branch), the merge request's diff base,
 or the branch's fork point — and fails when the content moved without
 the version moving.
 It runs in CI, so a missed bump is caught by the pipeline — but it is
 cheaper not to trip it.
+
+It judges a SECOND thing besides the bump: **one version number, one
+tree**. The change is RELEASED on a *release line* — the merge request's
+target branch, or the branch a push advances — and the line's own states
+are compared with the states the change lands: a number the line already
+spent, over a different chart content, is a FAILURE. The change needs its
+OWN bump — the one it inherited is spoken for. A merge request lands as
+ONE tree (the project squashes), so only its end state spends a number; a
+push to a release line lands every commit it carries, and two of them
+sharing a number fail.
 
 Three answers, and the third one is not a failure:
 
 | Exit | Meaning | What the job does |
 |---|---|---|
 | 0 | a verdict was reached | the job continues |
-| 1 | the history the range needs could not be read | the job fails, naming the cause |
-| 3 | the range's bound lies beyond the fetched history | the job deepens and asks again |
+| 1 | the history the range needs could not be read, or the change spends a number the line already spent | the job fails, naming the cause |
+| 3 | the gate read too little to judge: the range's bound lies beyond the fetched history, the release line's history is CUT where the version may already have been spent, or the line is not carried by the checkout at all | the job deepens and asks again |
+
+On exit 3 the verdict's LAST two stdout lines are machine-readable (#3199): `needs: range` or `needs: line` (what the gate waits on), and `release-line: <ref>` naming the ref whose history it waits on, or `none`. The deepen loop acts on that published answer — the budget and the progress measure follow the named ref, and the unreachable stop fires only when the gate itself says the line is the wait it cannot satisfy — instead of re-deriving the gate's meaning from git state.
+
+A cut release line is refused on purpose: the states below the cut were
+not read, and one of them may carry the same number over a different chart
+content — the failure this check exists for. The gate does not answer over
+the states the fetch reached; it asks for more history until the line is
+whole.
+
+**In a FORK pipeline the release line must be fetched from the TARGET
+project.** The pipeline's `origin` is the fork there, and the fork's
+branch of the same name is a DIFFERENT line: the job fetches the target
+branch from the target project (as `refs/remotes/target/chart-target` —
+a namespace outside `refs/remotes/origin/*`, so no fork-owned branch of
+the same name can occupy it, #3186),
+never from the fork, and the gate refuses to compare a change with the
+fork's states. A fork pipeline whose target fetch fails answers exit 3
+and says so — the fork's line is not carried under that ref, not judged
+(a merge-result checkout still carries the line: its first parent is the
+target tip, and the gate judges that).
 
 The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
 absolute ceiling on the depth of the JUDGED chain (the counter measures
-HEAD's first-parent chain; the other chains a round deepens — a
-merge-request's source branch below the merge result — are not part of
-the measurement), not a number of commits to add. When the bound is out
-of reach past it, the
+the chain the GATE judges — a checkout whose HEAD carries a second
+parent judges the merge result's first parent (the target tip the
+result was built from); otherwise the release line under the ref the
+job fetched the target branch under
+(`refs/remotes/target/chart-target`); and with no release line carried
+under that ref (no target branch named, or the ref absent), the
+measurement falls back to HEAD's first-parent chain — the
+gate's THIRD carrier, the branch under its own name in the target
+project, is the STOP's test, not the budget's measure; the other chains
+a round deepens — a merge-request's source branch below the merge
+result — are not part of the measurement), not a number of commits to
+add. The
+knob must cover the LONGEST release line, and the lines grow (main measured
+1863 first-parent commits, the PRD line 2179, on a FULL fetch): raise it as
+they do — the knob is at 4000. When the bound is out of reach past it, the
 job fails naming the knob — and says plainly that a bound which does
-not lie on this change's line is not a depth problem at all.
+not lie on this change's line is not a depth problem at all. A round that
+brings NOTHING new is the other stop: the history cannot grow any more,
+and the knob cannot widen a deepening it already clips.
 
 A second gate covers the same chart from the schema side:
 `scripts/ci/values-schema-bools-check.py` requires every knob the
@@ -161,6 +205,25 @@ than passing over the knob behind it.
 **The overlay bump is a separate repository and a separate commit.**
 Every overlay gets the bump, but not the same number: the label names the
 chart of the branch that overlay's GitRepository tracks.
+
+**"the chart's version '0.2.N' already names another chart state"** — the
+release line already spent that number over a different chart content.
+The change needs its OWN bump: the next number on the line, not the one
+it inherited (a branch that merged the release line in after that line
+bumped inherits its number — the bump the change needs is the change's
+own).
+
+The comparison is with the line's LATEST state under that number — the
+tree the change inherits. A commit that merely CARRIES the number
+forward, changing no chart content, lands that tree and spends nothing;
+only the state that SETS a number spends it. A change is therefore never
+blamed for a number the line spent twice before it.
+
+A commit that lands a DIFFERENT tree under the carried number is a
+different shape: a forward-port merge brings the other side's chart
+content in, so it lands a new tree under a number that already named
+one — and it is refused. It needs its OWN bump, like any other change
+that moves the chart's content.
 
 | Overlay | GitRepository source | Label follows |
 |---|---|---|
@@ -589,9 +652,9 @@ set before trusting it on a newer release:
 
 Known caveats:
 
-- **The chatqna tokenizer defect is FIXED** (!631): the service counts
-  tokens through the LLM server's `/tokenize` endpoint instead of loading
-  a local `AutoTokenizer`, so a fresh pod serves chat with no HF cache and
+- **The tokenizer defect is FIXED** (!631): token counting goes through
+  the LLM server's `/tokenize` endpoint instead of loading a local
+  `AutoTokenizer`, so a fresh pod serves chat with no HF cache and
   no huggingface.co egress. (The 0.2.130-pass caveat that said otherwise
   is kept in the ledger for the record.)
 - **First-boot ordering**: on a cold cluster the dataprep (and any OPEA

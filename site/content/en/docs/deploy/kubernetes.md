@@ -330,14 +330,15 @@ names the EXACT tag of that one image; those values ship empty, so the
 global applies. `global.imageTag` (the Helm `global.*` convention) wins
 over the root key, like `global.imageRegistry` does.
 
-**`opea.imageTagSuffix`** — the variant of the model-serving images (the
-reranker, the retriever, the dataprep): `""` is the default build, the one
-that ships the model stack; `-slim` is the slim build — no PyTorch, no
-CUDA wheels, no local weights — for a node whose model calls all go to an
-external GPU API. The slim dataprep delegates the document conversion to a
-remote docling-serve, so it needs `opea.gpu.paths.docling` set. The set of
+**`opea.imageTagSuffix`** — the variant of the dataprep image: `""` is the
+default build, the one that ships the model stack; `-slim` is the slim
+build — no PyTorch, no CUDA wheels, no local weights — for a node whose
+model calls all go to an external GPU API (the reranker/retriever slim
+builds died with the legacy-query family, #3143). The slim dataprep
+delegates the document conversion to a remote docling-serve, so it needs
+`opea.gpu.paths.docling` set. The set of
 images the suffix applies to is a build fact, not a value: the CI's slim
-lanes exist for exactly those three. See
+lane exists for exactly the dataprep. See
 [Slim Image Variants](/docs/deploy/slim-images/).
 
 **`agent.runtime`** — the runtime this deployment serves, in ONE value
@@ -357,9 +358,11 @@ variant. On Compose there is no suffix knob: set
 `GENIE_AI_AGENT_SERVER_IMAGE_TAG=v1.2.3-deep-agents` directly, and name
 the runtime in `AGENT_RUNTIME_ID` so it matches the image.
 
-**`opea.enabled`** and **`opea.gpu.mode`** — enable the six OPEA
-orchestrators (chatqna, retriever, dataprep, reranker, embedding,
-translation) and pick the model-source world:
+**`opea.enabled`** and **`opea.gpu.mode`** — enable the OPEA ingestion
+tier (dataprep) and pick the model-source world for the deployment (in-cluster
+models also serve the agent tier's generation leg). The agent tier
+(agent-service, retrieval-service) is ALWAYS on — it is not gated by
+this switch:
 
 | Mode | Models run where | Endpoint layout |
 |---|---|---|
@@ -629,7 +632,7 @@ flowchart LR
 
 The chart deliberately ships **no application-level TLS inside the
 cluster**: TLS terminates at the edge, and service-to-service traffic
-(frontend → backend, backend → chatqna, JWTs included) rides the pod
+(frontend → backend, backend → agent-service, JWTs included) rides the pod
 network in the clear. Clusters that require wire encryption for that
 traffic should enable it at the CNI (WireGuard encryption in Cilium or
 Calico) at cluster bootstrap — that covers every pod, including same-node

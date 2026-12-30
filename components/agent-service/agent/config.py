@@ -188,8 +188,8 @@ def required_positive_float(source, name: str, failed: list[str]) -> float | Non
     return value
 
 
-# The answer-token reserve when the request configures none (deployed
-# chatqna code constant: DEFAULT_MAX_ANSWER_TOKENS). Kept independent of the
+# The answer-token reserve when the request configures none (the retired
+# chatqna service's DEFAULT_MAX_ANSWER_TOKENS). Kept independent of the
 # discovered window: a big window must not invite unbounded generations — it
 # only widens the history budget.
 DEFAULT_MAX_ANSWER_TOKENS = 3896
@@ -214,11 +214,11 @@ class NoAgentConfig:
     # 0 = omitted — the generation call carries no max_tokens and the
     # truncation guard reserves DEFAULT_MAX_ANSWER_TOKENS.
     answer_tokens: int
-    # The fallback window when discovery has no answer (deployed
-    # MAX_MODEL_LEN_TEXTGEN code default 65536).
+    # The fallback window when discovery has no answer (MAX_MODEL_LEN_TEXTGEN,
+    # default 65536).
     fallback_window_tokens: int
-    # An explicit consumer-side window cap (deployed MAX_MODEL_LEN_TEXTGEN):
-    # >0 wins over discovery, exactly as deployed.
+    # An explicit consumer-side window cap (AGENT_WINDOW_OVERRIDE_TOKENS):
+    # >0 wins over discovery.
     window_override_tokens: int
     bearer: str | None
     probe_bearer: str | None
@@ -256,6 +256,12 @@ class NoAgentConfig:
         )
         translation_endpoint = str(source.get("VLLM_TRANSLATION_ENDPOINT", ""))
         slots = _env_int(source, "AGENT_LANE_SLOTS", 1)
+        # OPEA_SSL_SKIP_VERIFY: retired chart spelling (only
+        # MODEL_SSL_SKIP_VERIFY is delivered since #3144) — the fallback
+        # stays as dead-name tolerance for stale env files.
+        ssl_skip = str(source.get("MODEL_SSL_SKIP_VERIFY", ""))
+        if not ssl_skip:
+            ssl_skip = str(source.get("OPEA_SSL_SKIP_VERIFY", ""))
         return cls(
             generation_endpoint=generation_endpoint,
             model_id_override=str(source.get("VLLM_LLM_MODEL_ID", "")),
@@ -273,7 +279,7 @@ class NoAgentConfig:
             # carries only the GPU-node key.
             bearer=source.get("OPENAI_API_KEY") or source.get("VLLM_API_KEY"),
             probe_bearer=source.get("VLLM_API_KEY"),
-            tls_verify=str(source.get("OPEA_SSL_SKIP_VERIFY", "")) != "1",
+            tls_verify=ssl_skip != "1",
             probe_timeout_seconds=_env_float(source, "MODEL_PROBE_TIMEOUT_SECONDS", 10.0),
             detect_ttl_seconds=_env_int(source, "MODEL_DETECT_TTL", 60),
             answer_translation_enabled=_env_flag(source, "AGENT_ANSWER_TRANSLATION_ENABLED", "false"),

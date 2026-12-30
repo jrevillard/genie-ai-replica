@@ -140,9 +140,21 @@ SOURCE_ROOTS = (
     os.path.join(REPO_ROOT, "genie-ai-overlay"),
 )
 SOURCE_SKIP_DIRS = {
-    "node_modules", ".git", ".venv", "venv", "__pycache__", ".pytest_cache",
-    "dist", "build", "coverage", "tests", "test", "__tests__", ".cache",
-    "migrations_backup", "contracts",
+    "node_modules",
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    "dist",
+    "build",
+    "coverage",
+    "tests",
+    "test",
+    "__tests__",
+    ".cache",
+    "migrations_backup",
+    "contracts",
 }
 # `.sh` because the frontend and backend entrypoints write the runtime
 # configuration the browser reads (`window.APP_CONFIG`), so they are a
@@ -187,6 +199,7 @@ def verify_not_read(names):
             if name in text:
                 hits[name].append(path)
     return {name: paths for name, paths in hits.items() if paths}
+
 
 # Marker for a variable the chart carries from a Secret: the chart asks the
 # operator for it, and its value cannot be compared with Compose's.
@@ -296,7 +309,9 @@ def compose_vars(service):
         # variable, which Compose resolves to the empty string. f-string
         # interpolation turned it into the literal text "None", and the
         # gate then compared that text against the chart's value.
-        environment = [f"{k}=" if v is None else f"{k}={v}" for k, v in environment.items()]
+        environment = [
+            f"{k}=" if v is None else f"{k}={v}" for k, v in environment.items()
+        ]
     out = {}
     for entry in environment:
         text = str(entry)
@@ -413,7 +428,9 @@ def chart_declared(values):
         for name, block in (values.get(section) or {}).items():
             if not isinstance(block, dict):
                 continue
-            _index_env_rows(out, VALUES_KEY_TO_COMPONENT.get(name, name), block.get("env"))
+            _index_env_rows(
+                out, VALUES_KEY_TO_COMPONENT.get(name, name), block.get("env")
+            )
     for path, component in TIER_ENV_SURFACES.items():
         block = values
         for key in path:
@@ -515,7 +532,13 @@ def main(argv):
             # only there is discoverable and must not fail this check.
             # (Chart.lock is also .json; its URLs cannot collide with a
             # variable name in practice.)
-            if path.is_file() and path.suffix in (".yaml", ".yml", ".md", ".tpl", ".json"):
+            if path.is_file() and path.suffix in (
+                ".yaml",
+                ".yml",
+                ".md",
+                ".tpl",
+                ".json",
+            ):
                 try:
                     chart_doc_text += path.read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -561,11 +584,7 @@ def main(argv):
         not_applicable = pair.get("notApplicable") or {}
 
         for name, (value, required) in sorted(compose_vars(service).items()):
-            if (
-                name in compose_only
-                or name in not_read
-                or name in not_applicable
-            ):
+            if name in compose_only or name in not_read or name in not_applicable:
                 continue
             if name in code_default:
                 # Unset on purpose is only sound if the operator who wants
@@ -575,7 +594,10 @@ def main(argv):
                 # `EX-PORT`/`EMAIL_PORT`/prose `passports` in the corpus,
                 # which is precisely the not-findable-knob failure this
                 # check exists to catch.
-                if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", chart_doc_text):
+                if not re.search(
+                    rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])",
+                    chart_doc_text,
+                ):
                     gaps.append(
                         f"{component}.{name}: filed codeDefault, but the chart never mentions "
                         "the name (values.yaml / README / templates) — document the knob, "
@@ -584,7 +606,7 @@ def main(argv):
                 # The claim has TWO halves and only the first (the name
                 # is documented) was checked: Compose must leave the
                 # variable unset AND the chart must leave it unset too.
-                # A chart that renders a real value (OPEA_SSL_SKIP_VERIFY:
+                # A chart that renders a real value (MODEL_SSL_SKIP_VERIFY:
                 # 1) while Compose resolves it empty is exactly the
                 # divergence this category exists to catch — and the
                 # `continue` below skipped it.
@@ -610,7 +632,11 @@ def main(argv):
                 # a refactor that removes the Secret mount leaves the
                 # variable undelivered while the gate stays green.
                 spec = secret_provided[name]
-                if not isinstance(spec, dict) or "via" not in spec or "secret" not in spec:
+                if (
+                    not isinstance(spec, dict)
+                    or "via" not in spec
+                    or "secret" not in spec
+                ):
                     gaps.append(
                         f"{component}.{name}: secretProvided entry must be an object "
                         "with 'why', 'secret' and 'via' (envFrom | secretKeyRef) — "
@@ -642,7 +668,9 @@ def main(argv):
                     if required
                     else "absent from the chart"
                 )
-                gaps.append(f"{component}.{name}: {reason} (Compose resolves to {value!r})")
+                gaps.append(
+                    f"{component}.{name}: {reason} (Compose resolves to {value!r})"
+                )
                 continue
             if name in may_differ:
                 # The chart must set it; the value is the Kubernetes one.
@@ -736,7 +764,7 @@ def main(argv):
     # report green while comparing nothing for it.
     unpaired = allowlist.get("unpaired") or {}
     paired_compose = {pair.get("compose") for pair in services.values()}
-    for compose_name in sorted((compose.get("services") or {})):
+    for compose_name in sorted(compose.get("services") or {}):
         if compose_name in paired_compose:
             continue
         if compose_name not in unpaired:
@@ -752,16 +780,20 @@ def main(argv):
     # walked. The component identity is the pod LABEL the chart renders
     # (a values key can differ: the redis service's values key is
     # `redisCache`, its pod label `redis-cache`).
-        # The same expression the comparison loop uses: a pair without an
+    # The same expression the comparison loop uses: a pair without an
     # explicit `chart` key resolves to the compose component name, and
     # reading it as None made the "other direction" loop report the
     # pair's OWN chart component as unpaired.
-    paired_chart = {pair.get("chart", component) for component, pair in services.items()}
+    paired_chart = {
+        pair.get("chart", component) for component, pair in services.items()
+    }
     for chart_component in sorted(rendered.keys()):
         if chart_component in paired_chart:
             continue
         if chart_component in unpaired:
-            print(f"  not compared: {chart_component} (chart) — {unpaired[chart_component]}")
+            print(
+                f"  not compared: {chart_component} (chart) — {unpaired[chart_component]}"
+            )
             continue
         gaps.append(
             f"chart component {chart_component!r}: no Compose counterpart declared — pair it "

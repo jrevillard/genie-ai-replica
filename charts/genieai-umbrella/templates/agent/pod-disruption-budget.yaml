@@ -4,10 +4,9 @@
   ARITHMETIC, not presence: minAvailable is the resolved replica count
   minus one, so a budget and its deployment can never disagree. The
   generic generator (templates/_lib/_pdb-generator.tpl) covers only the
-  services.* namespace — the agent tier is values-gated outside it and
-  carries its own. */ -}}
+  services.* namespace — the agent tier sits outside it and carries its
+  own (the tier renders unconditionally, #3144). */ -}}
 {{- $agent := .Values.agent | default dict -}}
-{{- if eq true (index $agent "enabled") -}}
 {{- $agentServer := $agent.server | default dict -}}
 {{- $replicas := int ($agentServer.replicas | default 2) -}}
 ---
@@ -23,4 +22,3 @@ spec:
   selector:
     matchLabels:
       {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 6 }}
-{{- end -}}

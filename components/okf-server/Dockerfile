@@ -12,7 +12,9 @@ COPY shared/lib ./shared-lib
 # npm ci's stderr stays visible: its diagnostic must reach the build log before falling back.
 RUN npm ci --omit=dev || { echo "npm ci failed (exit $?); falling back to npm install" >&2; npm install --omit=dev; }
 RUN rm -rf /app/node_modules/shared-lib
-COPY okf-server/ ./
+# No whole-tree COPY here (#3251): the builder installs from package*.json and
+# nothing downstream reads the tree from the builder stage — the runtime stage
+# copies its sources straight from the build context below.
 
 # The runtime is the SLIM base: the full one (buildpack-deps) shipped the
 # build toolchain — gcc, make, python3, perl, mercurial, subversion,
@@ -34,7 +36,17 @@ WORKDIR /app
 COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/shared-lib ./shared-lib
-COPY okf-server/ ./
+# Copy only the runtime surface (#3251), same doctrine as the backend image
+# (#3180): src/ requires services/, and scripts/ ships deliberately (its
+# operator tools resolve shared-lib through the in-container '../shared-lib'
+# spelling). The full rationale, and the gate pinning these exact lines:
+# tests/config-validator/__tests__/okf-server-image-surface.test.js; the
+# shared-lib import contract
+# (components/shared/lib/__tests__/shared-lib-import-contract.test.js)
+# derives the image layout from these COPY lines too.
+COPY okf-server/src ./src
+COPY okf-server/services ./services
+COPY okf-server/scripts ./scripts
 
 # Security-patch the runtime base: pull current Debian security updates so the
 # shipped image does not lag distro point-releases between upstream rebuilds

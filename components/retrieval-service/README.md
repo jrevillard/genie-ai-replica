@@ -11,9 +11,11 @@ violation). The retrieval logic is PORTED from
 `genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; the TEI
 embedding/reranking contracts and the selection policies are ported from the
 recorded query path (`components/retrieval-service/retrieval_service/adapters/` and `components/agent-service/capabilities/adapters/`). The
-legacy retriever keeps serving the legacy line; the agent-service reads the
-corpus behind this service (#2464, the corpus split) through the versioned
-contract below.
+legacy retriever this was ported from no longer runs as a Compose or Ansible
+service (#3142) and its module was deleted with the legacy-query family
+(#3143 — the git history keeps it); the agent-service reads the corpus
+behind this service
+(#2464, the corpus split) through the versioned contract below.
 
 ## The contract
 
@@ -64,10 +66,9 @@ reordering changes the result set).
 returns, whose metadata is empty — so dense rows carry no `chunk_labels`.
 Under an active label filter the defense-in-depth post-filter therefore
 drops every dense row and only BM25 rows survive, on this service AND on
-the legacy retriever it ports (the two answer identically by
-construction). Retiring the quirk means changing both lanes together
-(#2464's corpus split is the natural vehicle); changing only one would
-break the port's parity proof.
+the legacy retriever module it ports (the two answer identically by
+construction). Retiring the quirk means changing both together, or the
+port's parity proof breaks.
 
 ### `POST /v1/read`
 
@@ -98,15 +99,16 @@ Two deployment credentials, never a caller token:
 
 Every `RETRIEVER_*` / `RERANKING_*` / `TEI_*` / `ARANGO_*` /
 `OKF_IDENTITY_*` knob the ported stages read is read under the SAME name
-with the SAME code default the legacy retriever reads. A deployment that
-tunes the legacy path tunes this service identically. Invalid values are
-load-time refusals naming the knob (the pod crash-loops — the legacy
+with the SAME code default as in the legacy retriever module it ports (no
+Compose or Ansible service runs that module since #3142). Invalid values
+are load-time refusals naming the knob (the pod crash-loops — the legacy
 convention).
 
 ## What is NOT carried
 
-Deliberately — these stay the legacy retriever's machinery until the
-legacy retirement (ADR agentic-018 R3):
+Deliberately — these belonged to the legacy retriever, whose compose
+service is retired (ADR agentic-018 R3, #3142); this service does not
+carry them:
 
 - the graph traversal (`RETRIEVER_ARANGO_TRAVERSAL_*` — the search modes
   `node`/`edge` are refused; the service serves `chunk` only),

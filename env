@@ -55,14 +55,11 @@ DOCUMENT_REPOSITORY_ARANGO_PASSWORD=
 # Used by: dataprep-arango-service (keeps database-level rw: it creates each
 # graph, its BM25 view and its vector index at ingest)
 DATAPREP_ARANGO_PASSWORD=
-# Used by: retrieval-service and the legacy retriever lane (one user; read-only
-# on the corpus database)
+# Used by: retrieval-service (read-only on the corpus database)
 # RETRIEVAL_SERVICE_ARANGO_USERNAME=retrieval-service
 RETRIEVAL_SERVICE_ARANGO_PASSWORD=
 # Used by: okf-server
 OKF_SERVER_ARANGO_PASSWORD=
-# (The legacy retriever lane shares RETRIEVAL_SERVICE_ARANGO_PASSWORD: one
-# user, one password.)
 
 # The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
 # credential, NOT the root one above: the migrate tier creates the
@@ -73,8 +70,16 @@ OKF_SERVER_ARANGO_PASSWORD=
 # Used by: agent-run-store-migrations, agent-service
 AGENT_ARANGO_PASSWORD=
 
-# Redis cache password (translation service caching)
-# Used by: redis-cache, translation service, backend user-provisioning cache invalidation
+# The agent run store's integrity key (ADR-018 R9): the audit rows' digest,
+# row MAC, MAC'd call count and the approval rows' at-rest encryption all key
+# from it. REQUIRED: the agent stack is always on, and the agent service
+# answers 503 to every run without it. Set a per-venue secret (distinct from
+# AGENT_PAUSE_SECRET).
+# Used by: agent-service
+AGENT_AUDIT_KEY=
+
+# Redis cache password
+# Used by: redis-cache, backend (translation cache and user-provisioning cache invalidation)
 TRANSLATION_CACHE_PASSWORD=
 
 # PostgreSQL shared instance (API gateway + Keycloak)
@@ -143,15 +148,6 @@ HUGGING_FACE_HUB_TOKEN=
 #
 # DEPLOY_OPEA=1
 
-# DEPLOY_LEGACY_QUERY controls the legacy-query services (chatqna x3, retriever,
-# the embedding/reranker wrappers, textgen, translation, guardrail) — the stack
-# the BFF legacy relay (AGENT_ENABLED=0) answers through. The agentic path does
-# not use them, so they are RETIRED from the default deployment (issue #2359).
-# DEPLOY_LEGACY_QUERY=0 -> legacy-query services skipped (default)
-# DEPLOY_LEGACY_QUERY=1 -> deployed (compose also needs --profile legacy-query)
-#
-# DEPLOY_LEGACY_QUERY=0
-
 # =============================================================================
 # SECTION 4: AI/ML MODEL CONFIGURATION
 # =============================================================================
@@ -164,7 +160,7 @@ HUGGING_FACE_HUB_TOKEN=
 # - Embedding: Use multilingual models if you need non-English support
 # - Reranking: Improves retrieval quality, optional but recommended
 
-# Main LLM model for chat (OPEA ChatQnA service)
+# Main LLM model for chat (the id vLLM serves; dataprep and okf-server call the same model)
 # Default: ibm-granite/granite-4.1-8b
 # Options: any model that honours OpenAI-compatible
 # `response_format={"type":"json_object"}` (the labelling path needs
@@ -229,10 +225,6 @@ HUGGING_FACE_HUB_TOKEN=
 # `gpu` skips the probe and requires the GPU.
 # TRANSLATION_BACKEND=auto
 
-# Embedding service API endpoint path
-# Default: /v1/embeddings (OpenAI-compatible, used by OPEA embedding microservice)
-# EMBEDDING_SERVER_ENDPOINT=
-
 # Embedding model for vector search
 # Default: BAAI/bge-large-en-v1.5  (1024-dim, set in docker-compose.yaml)
 # Options: BAAI/bge-base-en-v1.5 (768-dim, faster but lower recall)
@@ -256,7 +248,8 @@ HUGGING_FACE_HUB_TOKEN=
 # Example: add a Chinese-prefix override for a deployer-specific finetune.
 # EMBEDDING_QUERY_INSTRUCTIONS=my-org/bge-finetune=Custom instruction:
 
-# ArangoDB graph traversal (used by retriever and chatqna)
+# ArangoDB graph name (read by the backend, the agent service and dataprep)
+# and the graph-traversal knobs
 # ARANGO_GRAPH_NAME=GRAPH                  # ArangoDB graph name (was RETRIEVER_ARANGO_GRAPH_NAME in v1.3)
 # RETRIEVER_ARANGO_TRAVERSAL_ENABLED=false
 # RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH=2
@@ -270,7 +263,7 @@ HUGGING_FACE_HUB_TOKEN=
 # RETRIEVER_ARANGO_TRAVERSAL_MAX_EDGES_PER_NODE=2000      # 1-8g-l: per-hop edge-visit cap in the traversal
 #                                                         # AQL (0 = unbounded) — bounds hub-entity cost.
 
-# Retriever tuning (used by retriever and chatqna; DISTANCE_STRATEGY / NUM_CENTROIDS / NPROBE also by dataprep index maintenance)
+# Retriever tuning (read by retrieval-service and okf-server's RAGAS suite; DISTANCE_STRATEGY / NUM_CENTROIDS / NPROBE also by dataprep index maintenance)
 # RETRIEVER_ARANGO_K=4
 # RETRIEVER_ARANGO_FETCH_K=20
 # RETRIEVER_ARANGO_SCORE_THRESHOLD=0.1
@@ -301,7 +294,8 @@ HUGGING_FACE_HUB_TOKEN=
 # RETRIEVER_FRONTMATTER_MIN_SCORE=0.25
 # RETRIEVER_FRONTMATTER_TOP_K=5
 # Story 1-8 routing head — OKF graph affinity + the forbidden/noise gate
-# (read by the retriever's graph routing; rollback: ROUTE_HEAD_WEIGHT=0.0).
+# (read by the OKF Testing Lab, which mirrors the retired retriever's
+# routing head; rollback: ROUTE_HEAD_WEIGHT=0.0).
 # RETRIEVER_ROUTE_HEAD_WEIGHT=1.0          # head pseudo-row weight in the global top-K pool
 # RETRIEVER_ROUTE_HEAD_MARGIN=0.01         # min head-over-forbidden margin for a claim (heads without a forbidden centroid skip it)
 # RETRIEVER_ROUTE_HEAD_FLOOR=0.55          # off-domain noise bar for the routing head claim
@@ -619,7 +613,7 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   exceed its timeout.
 # MODEL_DETECT_TTL=60                # TTL of the /v1/models model-id cache
 #                                 #   (seconds). Shared by the Python
-#                                 #   services (retriever/dataprep/chatqna)
+#                                 #   services (dataprep and the agent service)
 #                                 #   and the OKF Node services — one value
 #                                 #   tunes both worlds. Lower = fresher
 #                                 #   model ids, more probes.
@@ -751,7 +745,10 @@ HUGGING_FACE_HUB_TOKEN=
 # that dense embeddings rank poorly. Both channels read the same `text` field
 # (contextualized by Part A). ON by default; OFF = true no-op (dense-only, byte-for-byte). Opt-out via env var.
 # The BM25 ArangoSearch view is created idempotently + lazily per graph_name.
-# See _bmad-output/archived/opea-1.5-upgrade/implementation-artifacts/spec-hybrid-retrieval-bm25-rrf.md
+# The design's home was the archived opea-1.5-upgrade spec
+# spec-hybrid-retrieval-bm25-rrf.md (deleted with the initiative's working
+# files; the git history keeps it) — the reader-facing contract is the
+# variable set below and the retrieval-service code that implements it.
 # RETRIEVER_HYBRID_RETRIEVAL_ENABLED=false  # opt-out (default true; OFF = true no-op)
 # RETRIEVER_HYBRID_RRF_K=60                 # RRF ranking constant (literature standard)
 # RETRIEVER_HYBRID_BM25_CANDIDATES=50       # BM25 candidate fetch depth; fused then cut to top_k
@@ -759,7 +756,7 @@ HUGGING_FACE_HUB_TOKEN=
 # RETRIEVER_HYBRID_LEXICAL_WEIGHT=1.0       # weight on the BM25 channel's rank contribution
 # RETRIEVER_HYBRID_BM25_ANALYZER=text_en    # ArangoSearch analyzer on the text field
 
-# Confidence scoring (chatqna) — rank-weighted aggregate of calibrated reranker
+# Confidence scoring — rank-weighted aggregate of calibrated reranker
 # scores. The flat mean was count-dependent and tail-sensitive (a long tail of
 # low-scoring chunks kept by the adaptive strategy for novelty depressed it);
 # rank-weighting lets the most relevant document dominate. See site/content/en/docs/architecture/architecture.md §9.4.
@@ -882,15 +879,14 @@ HUGGING_FACE_HUB_TOKEN=
 # MULTI_TURN_CONDENSE_SYSTEM_PROMPT=       # override the rewrite prompt (must demand
 #                                          # JSON-only output; unset = built-in default)
 
-# Chat context-window: three tiers. A SET MAX_MODEL_LEN_TEXTGEN caps what
-# chatqna uses even when discovery answers — a deliberate consumer-side cap
-# (e.g. keep the model off its full window under load); to cap what the model
-# SERVES use vLLM's --max_model_len instead. Unset, chatqna probes /v1/models
-# (remote GPU node when configured, otherwise the compose-internal vLLM) and
-# discovery WINS. The 65536 default only applies when the probe fails.
-# Symptom that the fallback is too small for the served model: an empty
-# CHAT HISTORY on large prompts.
-# Used by: chatqna (genieai_chatqna.py)
+# Chat context-window: three tiers. An explicit consumer-side cap
+# (AGENT_WINDOW_OVERRIDE_TOKENS) wins first; then the window the model
+# SERVES, discovered through /v1/models (remote GPU node when configured,
+# otherwise the compose-internal vLLM); MAX_MODEL_LEN_TEXTGEN is the third,
+# used only when the probe fails (default 65536). A SET
+# MAX_MODEL_LEN_TEXTGEN therefore caps nothing while discovery answers; to
+# cap what the model serves use vLLM's --max_model_len instead.
+# Used by: the agent service (components/agent-service/agent/config.py)
 # Default: 65536 (the project-standard Granite window; set lower only behind
 # a non-vLLM backend serving a smaller model)
 # MAX_MODEL_LEN_TEXTGEN=65536
@@ -902,7 +898,7 @@ HUGGING_FACE_HUB_TOKEN=
 # dense scripts like CJK produce more tokens per char than the Latin-script
 # estimate, so lower this knob for such deployments. The fallback applies
 # where the probe fails.
-# Used by: chatqna (genieai_chatqna.py)
+# Used by: agent-service (query preparation)
 # Default: 2000
 # MAX_TRANSLATION_CHARS=2000
 
@@ -995,27 +991,19 @@ HUGGING_FACE_HUB_TOKEN=
 #   Compose: yes (falls back to nginx's default). Ansible: guarded.
 
 # =============================================================================
-# SECTION 8: LLM PROMPTS & FLAGS (OPTIONAL)
+# SECTION 8: LLM PROMPTS (OPTIONAL)
 # =============================================================================
-# Default prompts and flags are built into the Python code.
+# Default prompts are built into the Python code.
 # Override here ONLY for deployment-specific customization.
 #
 # **Prompts** (text instructions for AI):
-#   - CHATQNA_SYSTEM_PROMPT: Main system prompt for chat behavior. ALSO shapes
-#     the OKF RAGAS benchmark answer leg (forwarded to okf-server) — the
-#     benchmark scores the answerer the deployment's users actually get.
-#   - CHATQNA_ABSTENTION_INSTRUCTIONS: Instructions for when to refuse answering
 #   - LABEL_SELECTOR_SYSTEM_PROMPT: Prompt for automatic document labeling
-#
-# **Flags** (behavior toggles):
-#   - CHATQNA_ENFORCE_ABSTENTION: Whether to enforce abstention (default: true)
+#   - CONTEXTUAL_RETRIEVAL_PROMPT: Per-chunk doc-context generation prompt
+#     (Contextual Retrieval; contains a {document_context} placeholder)
 #
 # To customize: Uncomment and set values below. To change built-in defaults,
-# edit the Python code in genie-ai-overlay/chatqna/ or genie-ai-overlay/dataprep/
+# edit genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py.
 
-# CHATQNA_SYSTEM_PROMPT="You are a helpful assistant..."
-# CHATQNA_ABSTENTION_INSTRUCTIONS="If no information found in the context..."
-# CHATQNA_ENFORCE_ABSTENTION="false"
 # LABEL_SELECTOR_SYSTEM_PROMPT="Categorize this document..."
 # CONTEXTUAL_RETRIEVAL_PROMPT="..."    # per-chunk doc-context generation prompt
 #                                      #   (Contextual Retrieval; contains a
@@ -1073,10 +1061,11 @@ KEYCLOAK_URL=https://localhost/auth
 #                           that gateway template widened, which is a
 #                           gateway-config change, not an env knob.
 #   KEYCLOAK_INTERNAL_URL — internal Keycloak base (http://keycloak:8080) used by
-#                           chatqna (JWKS fetch) and dataprep (service-account token
-#                           mint). okf-server uses it ONLY as a connection failover —
-#                           it MINTS via the public KEYCLOAK_URL (the mint host stamps
-#                           iss, and chatqna accepts only the public issuer — #1636).
+#                           agent-service (JWKS fetch) and dataprep (service-account
+#                           token mint). okf-server uses it ONLY as a connection
+#                           failover — it MINTS via the public KEYCLOAK_URL first
+#                           (the mint host stamps the issuer) and falls back to
+#                           this one only if the public route fails.
 #                           Unset = disabled (services use KEYCLOAK_URL).
 #   KEYCLOAK_JWKS_URL     — pins the host the JWKS is fetched from.
 #                           Default: unset. Used by: okf-server (shared verifier)
@@ -1499,9 +1488,11 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # =============================================================================
 # SECTION 9C: SSE STREAMING (OPTIONAL)
 # =============================================================================
-# Defaults in code — uncomment to override.
-# OPEA_STREAMING=false
-# CHATQNA_STREAM_TIMEOUT=300000
+# Streaming is on by default. The web and mobile clients dial only the
+# streaming route: set to false, that route answers 501 STREAMING_DISABLED
+# and every chat message fails. Turn it off only for a deployment whose
+# clients call the non-streaming POST /api/queries instead.
+# CHAT_STREAMING_ENABLED=true
 
 # =============================================================================
 # SECTION 10: GPU-SPECIFIC CONFIGURATION
@@ -1574,27 +1565,10 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   COMPOSE_PROFILES=opea,okf      # in this env file
 # OKF_ENABLED=1
 #
-# --- AGENT feature flag ---------------------------------------------------------
-# AGENT_ENABLED switches the agentic tier (components/agent-service) — the
-# default ANSWERING PATH since #3127 Phase 1 (the legacy chatqna relay is
-# retired):
-#   1 (default) — the service runs (internal only; the capability tools land
-#                 in the knobs that follow).
-#   0           — the service runs ZERO replicas and declares no host port and
-#                 no gateway route, so nothing agentic is reachable. The
-#                 deployment then has NO answering path (the legacy family is
-#                 dark by default and is deleted in #3127 Phase 2).
-# MUST be 0 or 1, not true/false. Ansible: agent_enabled in group_vars.
-#
-# COMPOSE PROFILE PAIRING (compose mode): the agent-service sits behind the
-# `agent` compose profile (same shape as OKF_ENABLED above). Docker Swarm
-# ignores profiles — the replicas gate is enough there — but plain
-# `docker compose up -d` does NOT: with AGENT_ENABLED=1 and no `agent`
-# profile the service never starts. Pair them, either:
-#   docker compose --profile agent up -d
-# or (persistent, survives bare `docker compose up`):
-#   COMPOSE_PROFILES=agent         # in this env file
-# AGENT_ENABLED=1
+# --- AGENT stack (always on) ----------------------------------------------------
+# The agent stack (agent-service, retrieval-service, its run-store migrations
+# and the mock scheduler) is ALWAYS ON since #3127 Phase 2: the agentic path
+# is the only answering path and carries no profile and no activation switch.
 #
 # The runtime the agent service serves (AGENT_RUNTIME_ID) — the deployment
 # MUST name it, but a default now ships: the BASE image's runtime, below.
@@ -1626,9 +1600,8 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # path, so a deployment that does not size its own runs must still
 # answer). The values below are the ones the live venues run with; size
 # them from a measured run per docs/agent-budget-deadline-pairs.md. The
-# one-replica deployment contract (AGENT_ENABLED 0/1) makes the admission
-# lane's flock slot pool the global bound; a saturated lane answers 429
-# with Retry-After. Pair rule for the BFF's agent leg:
+# admission lane's flock slot pool is the global bound; a saturated lane
+# answers 429 with Retry-After. Pair rule for the BFF's agent leg:
 # AGENT_UPSTREAM_TIMEOUT_MS must
 # be >= AGENT_RUN_MAX_WALL_CLOCK_SECONDS + the translation and
 # finalization reserves — docs/agent-budget-deadline-pairs.md.
@@ -1717,11 +1690,8 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # path stays dark (a pause attempt ends in the honest error naming this
 # knob). Set a per-venue secret to turn the pause path on.
 # AGENT_PAUSE_SECRET=
-# The run store's integrity key (ADR-018 R9): the audit rows' digest, row
-# MAC, MAC'd call count and the approval rows' at-rest encryption all key
-# from it. REQUIRED for agent runs: the config load refuses without it.
-# Set a per-venue secret (distinct from AGENT_PAUSE_SECRET).
-# AGENT_AUDIT_KEY=
+# The run store's integrity key (ADR-018 R9) is a required secret, not a
+# knob: it is declared in Section 1 next to AGENT_ARANGO_PASSWORD.
 # The per-run collections' retention in days (ADR-018 T10): the audit, the
 # run record and the usage ledger expire at the same figure by default.
 # AGENT_RUN_RETENTION_DAYS=90
@@ -1735,10 +1705,9 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # The store's schema is the deployment's, not the agent's (ADR-017 D2):
 # the agent-run-store-migrations one-shot creates the database, the
 # collection and its indexes, and the agent REFUSES to start its run
-# surface when they are missing - it never creates schema itself. On
-# Compose, enabling this needs the `agent` profile so the one-shot runs
-# (the same --profile agent / COMPOSE_PROFILES=agent pairing AGENT_ENABLED
-# documents above). Every other knob carries a shipped default in the service:
+# surface when they are missing - it never creates schema itself. The
+# agent-run-store-migrations one-shot runs with the always-on agent stack.
+# Every other knob carries a shipped default in the service:
 # the memory TTL (seconds — nobody-recalled episodes expire), the cap on one
 # user's timeline (a scope cannot grow without bound), the recalled item
 # count injected beside the turns, the injected block's byte bound, one
@@ -1789,7 +1758,7 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #     never asked for) and runs the searxng service (on the ansible path it
 #     also drives the PII_SERVICE_ENABLED derivation below); 0 (the default)
 #     declares no web source and parks searxng. Compose mode: pair with the
-#     `agent` profile, like AGENT_ENABLED above.
+#     `agent` profile so searxng starts.
 #   PII_SERVICE_ENABLED — 1 runs the pii-service, 0 (the default) parks it.
 #     On the ansible path the render derives it (okf_enabled OR
 #     agent_web_search_enabled), so an ansible deployment sets nothing here.
@@ -1837,9 +1806,9 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   (localhost), which inside a container is the container itself.
 # ARANGO_USERNAME:
 #   the spelling the Python services read for their database user - the
-#   agent service AND (via its own override) retrieval-service and the
-#   legacy retriever lane. Each defaults to its own least-privilege user
-#   (agent-service; retrieval-service), never root. NOT the same spelling
+#   agent service AND (via its own override) retrieval-service. Each
+#   defaults to its own least-privilege user (agent-service;
+#   retrieval-service), never root. NOT the same spelling
 #   as the Node services and the migrations tier, which read ARANGO_USER
 #   (the runner's historical spelling, kept for consistency with
 #   run-migrations.js): setting one does not move the other.
@@ -1897,12 +1866,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   the evaluation would measure as a quality regression. Set it before
 #   running the config-B evaluation leg.
 # Query preparation (the preparation module, wired into the run surface): the
-# agent service consumes the SAME preparation knobs the deployed query
-# path reads (documented at their own sections above) — the translation
-# endpoint/model, the char budget, the discovery knobs and the bearers. These are SHARED
-# vars: an override here moves the agent service's preparation AND the
-# chatqna/backend consumers of the same names together — never one world
-# alone. Leave them unset to run on the compose defaults.
+# agent service reads the preparation knobs documented at their own sections
+# above — the translation endpoint/model, the char budget, the discovery
+# knobs and the bearers. The translation endpoint and model are SHARED vars:
+# an override here moves the agent service's preparation AND the backend's
+# translation leg together — never one reader alone. Leave them unset to run
+# on the compose defaults.
 # DEPLOYMENT DEPENDENCY: the default translation endpoint
 # (http://vllm-translation-guardrail:9031) is served by the gpu-models
 # profile only — on a core-only stack every non-English query fails closed
@@ -1925,7 +1894,7 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # MODEL_PROBE_TIMEOUT_SECONDS=
 # OPENAI_API_KEY=
 # VLLM_API_KEY=
-# OPEA_SSL_SKIP_VERIFY=
+# MODEL_SSL_SKIP_VERIFY=
 # Agentic translation-leg allowances — REQUIRED on the agentic
 # path, read fail-closed by the BFF: a missing or unusable knob means answer
 # translation cannot be bounded and is skipped (the English answer stays)
@@ -1957,18 +1926,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_TRANSLATION_MAX_CALLS=34
 #
 # BFF agent-leg knobs — read by the backend when it proxies an
-# agentic request (the branch is gated by AGENT_ENABLED through the shared
-# routing helper; with the flag off these are never read. NOTE: AGENT_ENABLED
-# reaches the backend through an explicit compose entry — flipping the flag
-# needs a backend recreate too, the value is read once at start).
-# AGENT_UPSTREAM_TIMEOUT_MS is the BFF's upstream timeout on the agent leg
-# (POST /v1/runs). The run's deadline_ms derives from it minus the named
-# translation/finalization reserves (deadline_ms = timeout − 30000 − 5000),
-# so the pair rule above — timeout >= deadline + reserves — holds whenever
-# the timeout exceeds the reserves; a configured timeout at or below
+# agentic request (the agentic path is the only answering path, #3127
+# Phase 2). AGENT_UPSTREAM_TIMEOUT_MS is the BFF's upstream timeout on the
+# agent leg (POST /v1/runs). The run's deadline_ms derives from it minus the
+# named translation/finalization reserves (deadline_ms = timeout − 30000 −
+# 5000), so the pair rule above — timeout >= deadline + reserves — holds
+# whenever the timeout exceeds the reserves; a configured timeout at or below
 # reserves + floor (≤ 36000 ms) is absorbed: one warning names the knob and
-# the default applies. Default 3600000 (1 h; independent of the legacy
-# CHATQNA_STREAM_TIMEOUT, which templates at 300000).
+# the default applies. Default 3600000 (1 h).
 # docs/agent-budget-deadline-pairs.md.
 # AGENT_UPSTREAM_TIMEOUT_MS=3600000
 # The agent-service internal endpoint the BFF POSTs /v1/runs to (the code
@@ -2091,16 +2056,14 @@ GENIE_AI_REGISTRY=registry.gitlab.com/international-telecommunications-union/gen
 #   one release, then removed.
 GENIE_AI_IMAGE_TAG=main
 #
-# GENIE_AI_OPEA_IMAGE_TAG_SUFFIX — the tag SUFFIX for the OPEA tier's
-#   model-serving images (the reranker, the retriever and the dataprep):
+# GENIE_AI_OPEA_IMAGE_TAG_SUFFIX — the tag SUFFIX for the dataprep image:
 #     ""      = the default build (the one that ships the model stack)
 #     "-slim" = the slim build — no torch, no CUDA wheels, no local weights
 #               (issue #2000), for a node whose model calls all go to an
 #               external GPU API. The slim dataprep delegates the document
 #               conversion to a remote docling-serve: see DOCLING_ENDPOINT.
-#   It applies to those THREE images and to nothing else: the CI publishes a
-#   slim build for exactly those three, so there is no slim variant of the
-#   others to select.
+#   It applies to the dataprep image only: of the services this file
+#   deploys, the slim build exists for that image alone.
 #   The suffix COMPOSES onto the version tag: the version it is applied to
 #   must be a tag the CI publishes a slim build of (the branch tag, a
 #   release tag). It does not compose the immutable sha-pinned form
@@ -2120,8 +2083,6 @@ GENIE_AI_BACKEND_IMAGE=registry.gitlab.com/international-telecommunications-unio
 GENIE_AI_BACKEND_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_DOCUMENT_REPOSITORY_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-document-repository
 GENIE_AI_DOCUMENT_REPOSITORY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
-GENIE_AI_CHATQNA_SERVER_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-chatqna-server
-GENIE_AI_CHATQNA_SERVER_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_DATAPREP_ARANGO_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-dataprep-arango
 #
 # The three model-serving images carry NO per-service tag line on purpose:
@@ -2136,38 +2097,6 @@ GENIE_AI_DATAPREP_ARANGO_IMAGE=registry.gitlab.com/international-telecommunicati
 # receives the variant suffix:
 #   GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG=v2.1.0
 
-GENIE_AI_RETRIEVER_ARANGO_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-retriever-arango
-#
-# The three model-serving images carry NO per-service tag line on purpose:
-# the compose file composes their tag itself — the version, plus the
-# variant suffix when it is set — so the suffix works wherever this file
-# declares it (compose resolves an .env reference against the values
-# DEFINED ABOVE it, so a suffix line the template composes INTO these
-# lines would only work in one place in the file).
-#
-# To pin ONE of them to an exact tag (a canary, a hotfix, an air-gapped
-# mirror), add your own line below — a pin names the EXACT tag and never
-# receives the variant suffix:
-#   GENIE_AI_RETRIEVER_ARANGO_IMAGE_TAG=v2.1.0
-
-GENIE_AI_RERANKER_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-reranker
-#
-# The three model-serving images carry NO per-service tag line on purpose:
-# the compose file composes their tag itself — the version, plus the
-# variant suffix when it is set — so the suffix works wherever this file
-# declares it (compose resolves an .env reference against the values
-# DEFINED ABOVE it, so a suffix line the template composes INTO these
-# lines would only work in one place in the file).
-#
-# To pin ONE of them to an exact tag (a canary, a hotfix, an air-gapped
-# mirror), add your own line below — a pin names the EXACT tag and never
-# receives the variant suffix:
-#   GENIE_AI_RERANKER_IMAGE_TAG=v2.1.0
-
-GENIE_AI_EMBEDDING_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-embedding
-GENIE_AI_EMBEDDING_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
-GENIE_AI_TEXTGEN_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-textgen
-GENIE_AI_TEXTGEN_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_POSTGRES_INIT_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-postgres-init
 GENIE_AI_POSTGRES_INIT_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 GENIE_AI_KEYCLOAK_CONFIG_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-keycloak-config
@@ -2319,18 +2248,18 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #     NODE_EXTRA_CA_CERTS=/path/to/gpu-node.crt      (Node.js)
 #     REQUESTS_CA_BUNDLE=/path/to/gpu-node.crt         (Python)
 #
-# OPEA_SSL_SKIP_VERIFY=0
-#   Set to 1 to disable SSL certificate verification in OPEA Python services
-#   (embedding, reranker, textgen, chatqna, retriever, dataprep). Required when
-#   the remote GPU node uses a self-signed certificate. Baked into Docker images
-#   via genie_ssl_patch.py — no volume mounts needed. Default: 0 (verify certs).
-#   When using Let's Encrypt or a recognized CA, leave at 0 (default).
+# MODEL_SSL_SKIP_VERIFY=0
+#   Set to 1 to disable SSL certificate verification in the model-calling
+#   services (agent-service, retrieval-service, dataprep). Required
+#   when the remote GPU node uses a self-signed certificate. Baked into Docker
+#   images via genie_ssl_patch.py — no volume mounts needed. Default: 0 (verify
+#   certs). When using Let's Encrypt or a recognized CA, leave at 0 (default).
 #   BREAKING: this used to be implied by setting VLLM_API_KEY, so a deployment
 #   with a self-signed GPU cert that never set it here worked anyway. It is now
 #   explicit and no longer inferred. If GPU_NODE_HOST is set and the GPU node's
-#   certificate is self-signed, set OPEA_SSL_SKIP_VERIFY=1 — otherwise the
+#   certificate is self-signed, set MODEL_SSL_SKIP_VERIFY=1 — otherwise the
 #   deployment succeeds and every call to a model fails with
-#   CERTIFICATE_VERIFY_FAILED. Under Ansible it is `opea_ssl_skip_verify: "1"`
+#   CERTIFICATE_VERIFY_FAILED. Under Ansible it is `model_ssl_skip_verify: "1"`
 #   in group_vars/<env>/vars.yml; it is NOT derived automatically, because
 #   silently disabling certificate verification is not a decision a template
 #   should make on your behalf.
@@ -2339,8 +2268,8 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   Set to 1 to disable SSL certificate verification for dataprep's Keycloak
 #   service account token fetch (aiohttp connector in keycloak_service_account.py).
 #   Required when Keycloak is behind NGINX with a self-signed certificate.
-#   Independent of OPEA_SSL_SKIP_VERIFY. Default: 0 (verify certs).
-#   Only affects dataprep-arango-service. Backend and chatqna use NODE_TLS_REJECT_UNAUTHORIZED
+#   Independent of MODEL_SSL_SKIP_VERIFY. Default: 0 (verify certs).
+#   Only affects dataprep-arango-service. The backend uses NODE_TLS_REJECT_UNAUTHORIZED
 #   for NGINX TLS verification instead.
 
 
@@ -2800,12 +2729,6 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   waves, ~3x faster retrieval leg. Global in-flight ceiling is
 #   OKF_RAGAS_RUN_CONCURRENCY x this value — raise on an idle GPU, lower to
 #   1 when the benchmark shares the GPU with live chat traffic.
-# OKF_RAGAS_SERVE_URL=http://agent-service:8010/v1/runs
-#   Default: the agent run API (the SEAM stream, ADR agentic-018 step 12).
-#   SERVE mode (the benchmark default) posts each question to this URL - the
-#   same run API a citizen question takes through the BFF - and measures the
-#   served answer, citations and verdict. Only a 'whatif' run (knob
-#   experiments) ignores it.
 # OKF_RAGAS_ANSWER_MAX_TOKENS=5000
 #   Default: 5000. The answer leg's INITIAL token budget. It was hardcoded
 #   to 800, and a reasoning-capable model burns 400-700 tokens BEFORE

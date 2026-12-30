@@ -274,7 +274,7 @@ Reversing the recipe: remove (in order) the data loader branch in
 If the tab has a backend dependency (for example the Query Inspector tab
 calls `/api/admin/queries/inspect/*` endpoints), audit call sites of those
 endpoints first — a tab removal can leave dead backend routes. Search the
-backend in `components/gov-chat-backend/routes/admin-routes.js` for the route
+backend in `components/gov-chat-backend/src/host/http/routers/admin-routes.js` for the route
 prefix and decide whether to retire the route or keep it (some integrators
 hit the backend directly via curl).
 
@@ -302,7 +302,7 @@ Two practical approaches, depending on what your institution needs:
 | Need | Mechanism | Where to configure it |
 |---|---|---|
 | Hide the entire admin surface from non-admin users | Add a Keycloak role (e.g. `admin`) to the user; gate the `/admin` route with a `router.beforeEach` check on `realm_access.roles` | Edit `router.js` and add the role assertion to the `/admin` route guard |
-| Show all tabs but block backend writes (read-only operators) | Wrap each backend POST/PUT/DELETE in `requireAdmin` in `routes/admin-routes.js`, leave GET endpoints accessible to `functional-admin` | Edit `components/gov-chat-backend/routes/admin-routes.js` |
+| Show all tabs but block backend writes (read-only operators) | Wrap each backend POST/PUT/DELETE in `requireAdmin` in `src/host/http/routers/admin-routes.js`, leave GET endpoints accessible to `functional-admin` | Edit `components/gov-chat-backend/src/host/http/routers/admin-routes.js` |
 | Customize which tabs render for which role | Add a `v-if` gate on each sidebar nav-link and tab content block, keyed on `currentUser.roles.includes('...')` | Edit `AdminDashboard.vue` template + add `currentUser` data field |
 
 For the full role / group / client model and how to assign roles in the

@@ -36,7 +36,7 @@ const REPO_ROOT = path.resolve(__dirname, '../../..');
 // its own block; since the corpus split (ADR agentic-018 T5) they are
 // retrieval-service's deployment configuration, and that block is where
 // the compose surface resolves them.
-const AGENT_COMPOSE_SERVICE = 'retrieval-service';
+const COMPOSE_SERVICE = 'retrieval-service';
 const ENV_CONFIG_FILE = 'components/retrieval-service/retrieval_service/config.py';
 
 /** The knobs this gate refuses, with WHERE the accepted set lives in the
@@ -171,9 +171,9 @@ function validateAgentRetrievalKnobs({
 }) {
   const errors = [];
   const composeText = fs.readFileSync(composeFile, 'utf8');
-  const agentBlock = parseComposeServiceBlock(composeText, AGENT_COMPOSE_SERVICE);
+  const agentBlock = parseComposeServiceBlock(composeText, COMPOSE_SERVICE);
   if (agentBlock === null) {
-    return { errors: [`the compose file has no ${AGENT_COMPOSE_SERVICE} service block`] };
+    return { errors: [`the compose file has no ${COMPOSE_SERVICE} service block`] };
   }
 
   const { surface, errors: surfaceErrors } = parseAdapterSurface(fs.readFileSync(envConfigFile, 'utf8'));
@@ -182,29 +182,6 @@ function validateAgentRetrievalKnobs({
   const envRows = new Map();
   for (const { name, value } of parseEnvTemplate(envTemplateFile).variables) {
     envRows.set(name, value);
-  }
-
-  // The tier's state is the deployment's, and it is read from the SURFACE
-  // that ships it: the env template declares AGENT_ENABLED only when the
-  // deployment declares it, and the compose row carries the shipped default
-  // otherwise. (The env template's AGENT_ENABLED row is a COMMENT — it
-  // documents the default the compose row ships — so the template alone said
-  // "0" while the deployment ran the agent tier, and this gate judged
-  // nothing at all: the retired posture.)
-  const composeDefaultTierState = () => {
-    for (const service of ['agent-service', 'backend']) {
-      const block = parseComposeServiceBlock(composeText, service);
-      if (block === null) continue;
-      const row = agentRowDefault(block, 'AGENT_ENABLED');
-      const resolved = resolveValue(row);
-      if (resolved !== undefined) return resolved;
-    }
-    return undefined;
-  };
-
-  const agentEnabled = (resolveValue(envRows.get('AGENT_ENABLED')) ?? composeDefaultTierState() ?? '0') === '1';
-  if (!agentEnabled) {
-    return { errors };
   }
 
   for (const knob of REFUSED_KNOBS) {
@@ -220,7 +197,7 @@ function validateAgentRetrievalKnobs({
       // inline comment) swap the enforced default for the adapter's
       // without a word. Name it, the way the adapter-parse misses do.
       errors.push(
-        `gate drift: the agent-service compose block carries no readable row for ${knob.name} ` +
+        `gate drift: the ${COMPOSE_SERVICE} compose block carries no readable row for ${knob.name} ` +
           '(- NAME=${NAME:-default}, the list form) - the gate resolves its default from that row; ' +
           'reshape the row or extend the parser, never weaken it'
       );
@@ -234,7 +211,7 @@ function validateAgentRetrievalKnobs({
         `the shipped compose deployment would serve the agent-service ${knob.name}='${value}', but ` +
           `${knob.remedy} (the adapter refuses every other value at load: the agent-service boots and every ` +
           'agentic run is refused with a 503 naming the knob). Fix the value (the shipped env template row, ' +
-          'or the compose default), or switch the agent tier off (AGENT_ENABLED=0).'
+          'or the compose default).'
       );
     }
   }

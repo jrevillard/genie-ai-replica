@@ -263,7 +263,7 @@ class TestEnsureGraphCollections:
         assert link["analyzers"] == ["text_en"]
 
     def test_view_analyzer_follows_the_shared_env_knob(self):
-        # Shared knob with the retriever's BM25 queries (see the parity test).
+        # The knob the retriever's BM25 queries once shared (see the parity test).
         instance, db = self._bare(has_graph=True, member_exists=True)
         with patch("dataprep.genieai_dataprep_arangodb.HYBRID_BM25_ANALYZER", "fr_analyzer"):
             instance._ensure_graph_collections("OKF_repo1")
@@ -338,22 +338,25 @@ class TestEnsureGraphCollections:
         ]
 
 
-class TestBm25AnalyzerParity:
-    """The view's analyzer contract lives as ONE env name + default pair in
-    BOTH modules: dataprep links the view with it, the retriever's BM25
-    queries tokenize with it. A drift in either module (name or default)
-    makes every view answer zero rows to every BM25 query — pinned here
-    because the two constants are plain os.getenv reads in separate images
-    and no import can see them together."""
+class TestBm25AnalyzerPin:
+    """The view's analyzer contract lives as ONE env name + default pair,
+    pinned to dataprep's own os.getenv read. While the retriever service
+    lived, dataprep linked the view with it and the retriever's BM25
+    queries tokenized with it, and a drift in either module (name or
+    default) made every view answer zero rows to every BM25 query — pinned
+    here because the constants are plain os.getenv reads and no import can
+    see them together. The retriever leg left with the retired service
+    (#3143); dataprep is the contract's one remaining reader, and this pin
+    keeps its name and default moving together."""
 
-    def test_dataprep_and_retriever_read_the_same_env_pair(self):
+    def test_dataprep_reads_the_analyzer_env_pair(self):
         import ast
         import pathlib
 
         expected_default = "text_en"
         expected_env = "RETRIEVER_HYBRID_BM25_ANALYZER"
         base = pathlib.Path(__file__).resolve().parent.parent
-        for rel in ("dataprep/genieai_dataprep_arangodb.py", "retriever/config.py"):
+        for rel in ("dataprep/genieai_dataprep_arangodb.py",):
             tree = ast.parse((base / rel).read_text(encoding="utf-8"))
             hits = [
                 node
@@ -371,7 +374,7 @@ class TestBm25AnalyzerParity:
             for node in hits:
                 default = node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else None
                 assert default == expected_default, (
-                    f"{rel} reads {expected_env} with default {default!r} — dataprep links the view "
-                    f"with its copy and the retriever tokenizes queries with its own; a drift "
-                    f"between the two defaults silently answers zero rows to every BM25 query"
+                    f"{rel} reads {expected_env} with default {default!r} — the view must be "
+                    f"linked with the analyzer the BM25 queries tokenize with; a drifted pair "
+                    f"silently answers zero rows to every BM25 query"
                 )

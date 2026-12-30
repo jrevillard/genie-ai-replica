@@ -760,8 +760,10 @@ survives — see "Identity" section above).
   the project's vector node) to keep the 4th metric and the eval sovereign
   end-to-end.
 - **Context strings truncated by chatqna's token budget**. If `contexts[i]`
-  looks chopped, chatqna is fitting `prompt + history + max_answer` into
-  `VLLM_MAX_MODEL_LEN - 200` (`genieai_chatqna.py:1012`). Tune via
+  looks chopped, chatqna was fitting `prompt + history + max_answer` into
+  `VLLM_MAX_MODEL_LEN - 200` (`genieai_chatqna.py:1012` — that module was
+  deleted with the legacy-query family, #3143; the entry is kept for the
+  deployments still serving the v1.5 path). Tune via
   `VLLM_MAX_MODEL_LEN` (model window) or per-request `max_tokens` (smaller
   → more room for contexts). RAGAS judges the truncated string — bump the
   model length or drop `max_tokens` before blaming retrieval.

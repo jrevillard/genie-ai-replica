@@ -148,7 +148,7 @@ Updated **per message** (every bot response). Each entry shows:
 | File name | `metadata.sources[i].file_name` |
 | ID | `metadata.sources[i].id` |
 | Labels | `metadata.sources[i].labels` (taxonomy matches) |
-| Confidence score | `metadata.sources[i].confidence_score` (same metric as the chat chip — see [Chat UX → Confidence](/docs/frontend/chat-ux/#confidence-chip-and-grounding-flag)) |
+| Confidence score | `metadata.sources[i].confidence_score` — legacy field: `null` on agentic turns (the grounding verdict replaced the score; see [Chat UX → Grounding](/docs/frontend/chat-ux/#grounding-flag-and-the-confidence-chips-fate)) |
 
 Clicking an entry opens the source URL in a new tab (no in-app viewer).
 

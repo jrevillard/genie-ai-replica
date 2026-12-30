@@ -149,7 +149,9 @@ def admitted_ports(policies, component, direction, peer_component, services):
     matched = False
     for policy in policies.get(component, []):
         for rule in (policy.get("spec") or {}).get(direction) or []:
-            if is_unscoped_rule(rule, key) or not peer_allows_any(rule, key, peer_component):
+            if is_unscoped_rule(rule, key) or not peer_allows_any(
+                rule, key, peer_component
+            ):
                 continue
             matched = True
             covered = to_pod_ports(rule_ports(rule), services, port_space)
@@ -172,7 +174,7 @@ def component_of(selector):
 
     That last one used to be invisible: the keycloak policy's whole
     ingress list (the backend's realm-token validation, the doc-repo's
-    JWKS fetch, chatqna, dataprep, the convergence Job) was outside
+    JWKS fetch, dataprep, the convergence Job) was outside
     this gate, so a peer dropped from that list changed nothing the
     script could see. The other operator-stamped peers
     (`app.kubernetes.io/instance: vmetrics` and siblings, the Envoy data
@@ -261,7 +263,9 @@ def is_unscoped_rule(rule, key):
     to a podSelector would disable the gate for that rule with the
     pipeline still green. Those get reported as skipped instead.
     """
-    return any("ipBlock" in peer or "namespaceSelector" in peer for peer in rule.get(key) or [])
+    return any(
+        "ipBlock" in peer or "namespaceSelector" in peer for peer in rule.get(key) or []
+    )
 
 
 def peer_allows_any(rule, key, peer_component):
@@ -297,7 +301,9 @@ def index_policies(docs):
     return policies
 
 
-def policy_allows(policies, component, direction, peer_component, port, services, skipped=None):
+def policy_allows(
+    policies, component, direction, peer_component, port, services, skipped=None
+):
     key = "to" if direction == "egress" else "from"
     # Whose Service space is this rule's port list written in? An egress
     # rule names the DESTINATION (its Service ports or its pod ports); an
@@ -374,10 +380,13 @@ KEYCLOAK_SERVICE_PORT = 8080
 # Matched on the Service NAME and the cluster DNS, not on an env var
 # name: the workloads reach keycloak through different rows —
 # KEYCLOAK_URL (the backend, the doc-repo, dataprep, the convergence
-# Job) and KEYCLOAK_INTERNAL_URL (chatqna, whose KEYCLOAK_URL is the
-# PUBLIC issuer but whose JWKS fetch is in-cluster). A name-based list
-# would have left chatqna unguarded.
-KEYCLOAK_INTERNAL = re.compile(r"keycloak-service\.[^/\s\"]*\.svc\.cluster\.local(?::(\d+))?")
+# Job) and KEYCLOAK_INTERNAL_URL (the agent service, whose KEYCLOAK_URL
+# is the PUBLIC issuer but whose JWKS fetch is in-cluster; okf-server
+# and dataprep carry the split-URL pair too). A name-based list would
+# have left the in-cluster fetchers unguarded.
+KEYCLOAK_INTERNAL = re.compile(
+    r"keycloak-service\.[^/\s\"]*\.svc\.cluster\.local(?::(\d+))?"
+)
 
 
 def workload_components(docs):
@@ -397,7 +406,11 @@ def workload_components(docs):
         ):
             continue
         template = (doc.get("spec") or {}).get("template") or {}
-        labels = (template.get("metadata") or {}).get("labels") or (doc.get("metadata") or {}).get("labels") or {}
+        labels = (
+            (template.get("metadata") or {}).get("labels")
+            or (doc.get("metadata") or {}).get("labels")
+            or {}
+        )
         component = labels.get("genieai.io/component") or labels.get("app")
         if component:
             components.setdefault(component, []).append(doc)
@@ -498,7 +511,12 @@ def keycloak_client_gaps(docs, policies):
     if admissions == "all-pods":
         # An empty podSelector admits everything: the default-deny this
         # policy exists for is void, and port 8080 serves the Admin API.
-        return [(("keycloak", "all-pods"), "the keycloak policy admits EVERY pod in the namespace")]
+        return [
+            (
+                ("keycloak", "all-pods"),
+                "the keycloak policy admits EVERY pod in the namespace",
+            )
+        ]
     for component, ports in sorted(clients.items()):
         admitted = admissions.get(component)
         for port in sorted(ports):
@@ -576,7 +594,14 @@ def okf_tier_gaps(docs, policies, services):
                 if selector is None:
                     continue
                 if not (selector.get("matchLabels") or {}):
-                    gaps.append(("okf-server", "all-pods", None, "the okf-server policy admits EVERY pod in the namespace"))
+                    gaps.append(
+                        (
+                            "okf-server",
+                            "all-pods",
+                            None,
+                            "the okf-server policy admits EVERY pod in the namespace",
+                        )
+                    )
                     continue
                 component = component_of(selector)
                 if not component:
@@ -592,17 +617,49 @@ def okf_tier_gaps(docs, policies, services):
         admitted = admissions.get(component)
         for port in sorted(ports):
             if admitted is None:
-                gaps.append((component, "okf-server", port, f"the okf-server policy does not admit {component}"))
+                gaps.append(
+                    (
+                        component,
+                        "okf-server",
+                        port,
+                        f"the okf-server policy does not admit {component}",
+                    )
+                )
             elif admitted != "any" and port not in admitted:
-                gaps.append((component, "okf-server", port, f"the okf-server policy admits {component} on {sorted(admitted)}, not {port}"))
+                gaps.append(
+                    (
+                        component,
+                        "okf-server",
+                        port,
+                        f"the okf-server policy admits {component} on {sorted(admitted)}, not {port}",
+                    )
+                )
 
     # 2. the okf-server -> document-repository pair, both ends, on the
     # doc-repo's post-DNAT pod port.
     port = to_pod_ports({3001}, services, "documentRepository").pop()
-    if not policy_allows(policies, "okf-server", "egress", "documentRepository", port, services):
-        gaps.append(("okf-server", "documentRepository", port, "the okf-server policy has no egress rule to the document repository"))
-    if not policy_allows(policies, "documentRepository", "ingress", "okf-server", port, services):
-        gaps.append(("okf-server", "documentRepository", port, "the document-repository policy does not admit okf-server"))
+    if not policy_allows(
+        policies, "okf-server", "egress", "documentRepository", port, services
+    ):
+        gaps.append(
+            (
+                "okf-server",
+                "documentRepository",
+                port,
+                "the okf-server policy has no egress rule to the document repository",
+            )
+        )
+    if not policy_allows(
+        policies, "documentRepository", "ingress", "okf-server", port, services
+    ):
+        gaps.append(
+            (
+                "okf-server",
+                "documentRepository",
+                port,
+                "the document-repository policy does not admit okf-server",
+            )
+        )
     return gaps
 
 
@@ -632,7 +689,9 @@ def namespace_wide_egress(docs):
         if "Egress" not in types:
             continue
         selector = spec.get("podSelector") or {}
-        if not (selector.get("matchLabels") or {}) and not selector.get("matchExpressions"):
+        if not (selector.get("matchLabels") or {}) and not selector.get(
+            "matchExpressions"
+        ):
             wide.append(doc)
     return wide
 
@@ -665,8 +724,8 @@ def ingress_peers_without_policy(docs, policies):
                     and source not in policies
                     # A peer with no workload in this render is not a peer:
                     # the OPEA tier is off in the base render, so the
-                    # policies that name chatqna name a pod that does not
-                    # exist here.
+                    # policies that name its pods (dataprep, okf-server,
+                    # the pii-service) name pods that do not exist here.
                     and source in present
                 ):
                     pairs.add((source, destination))
@@ -724,7 +783,10 @@ def crosscheck(path):
     for source, target, port in sorted(flows, key=lambda f: (f[0], f[1], str(f[2]))):
         missing = []
         allowed = True
-        for side, component, peer in (("egress", source, target), ("ingress", target, source)):
+        for side, component, peer in (
+            ("egress", source, target),
+            ("ingress", target, source),
+        ):
             if policy_allows(policies, component, side, peer, port, services, skipped):
                 continue
             # An any-port flow a concrete destination set only partially
@@ -745,7 +807,9 @@ def crosscheck(path):
         f"{len(flows)} declared pod-to-pod flows"
     )
     for entry in sorted(skipped):
-        print(f"  SKIPPED {entry}: mixes a CIDR/namespace peer with a component peer — not asserted here")
+        print(
+            f"  SKIPPED {entry}: mixes a CIDR/namespace peer with a component peer — not asserted here"
+        )
     for component, reason in membership:
         print(f"  BLOCKED {component} -> keycloak :{KEYCLOAK_SERVICE_PORT} ({reason})")
     for source, target, port, reason in okf_gaps:
@@ -765,11 +829,14 @@ def crosscheck(path):
             "(an any-port flow cannot be fully asserted against a port-specific peer)."
         )
     return policies, blocked + [
-        (component, "keycloak", KEYCLOAK_SERVICE_PORT, reason) for component, reason in membership
+        (component, "keycloak", KEYCLOAK_SERVICE_PORT, reason)
+        for component, reason in membership
     ] + [
-        (source, destination, port, reason) for source, destination, port, reason in okf_gaps
+        (source, destination, port, reason)
+        for source, destination, port, reason in okf_gaps
     ] + [
-        (source, destination, None, reason) for source, destination, reason in reachability
+        (source, destination, None, reason)
+        for source, destination, reason in reachability
     ]
 
 

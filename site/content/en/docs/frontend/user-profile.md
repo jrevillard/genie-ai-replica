@@ -26,7 +26,7 @@ search-backed country dropdown, and the backend surface.
   by the chat — see [Auth Flow](/docs/frontend/auth-flow/)).
 - The `userProfileService` configured on the backend (default `true`
   in `ROUTE_CONFIGS`). Mounted at `/api/me` per
-  [`components/gov-chat-backend/index.js:471`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/index.js#L471).
+  [`components/gov-chat-backend/src/host/main.js:192`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L192).
 - The Vuex `currentUser` getter populated (the form is gated on this
   via `v-if="!isLoading && isAuthenticated && currentUser"` in
   `App.vue`).
@@ -128,11 +128,11 @@ All endpoints live under `/api/me` and require a Keycloak JWT (the
 
 | Method | Path | Behaviour | Source |
 |--------|------|-----------|--------|
-| `GET` | `/api/me` | Fetch the current user's profile (including all 8 tabs). | [`user-routes.js:67`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/user-routes.js#L67) |
-| `GET` | `/api/me/context` | Convenience endpoint for the chat service — selected fields only (e.g. `language`, `country`, `labels`). | [`user-routes.js:99`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/user-routes.js#L99) |
-| `PUT` | `/api/me` | Replace the profile. Accepts `multipart/form-data` (so a future avatar upload works). | [`user-routes.js:241`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/user-routes.js#L241) |
-| `POST` | `/api/me/reset-data` | GDPR **data reset** — wipes the profile data but keeps the account and the five server-side client preference fields (theme, font size, language, notification toggles). The web client additionally keeps its own local look-and-feel keys (sidebar/OKF layout) across its local wipe — that half is client behavior, not this endpoint's. | [`user-routes.js:144`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/user-routes.js#L144) |
-| `POST` | `/api/me/delete` | GDPR **account deletion** — deletes the account and all associated data (ArangoDB `users`, chat history, feedback). | [`user-routes.js:184`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/user-routes.js#L184) |
+| `GET` | `/api/me` | Fetch the current user's profile (including all 8 tabs). | [`user-routes.js:53`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L53) |
+| `GET` | `/api/me/context` | Convenience endpoint for the chat service — selected fields only (e.g. `language`, `country`, `labels`). | [`user-routes.js:85`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L85) |
+| `PUT` | `/api/me` | Replace the profile. Accepts `multipart/form-data` (so a future avatar upload works). | [`user-routes.js:285`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L285) |
+| `POST` | `/api/me/reset-data` | GDPR **data reset** — wipes the profile data but keeps the account and the five server-side client preference fields (theme, font size, language, notification toggles). The web client additionally keeps its own local look-and-feel keys (sidebar/OKF layout) across its local wipe — that half is client behavior, not this endpoint's. | [`user-routes.js:147`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L147) |
+| `POST` | `/api/me/delete` | GDPR **account deletion** — deletes the account and all associated data (ArangoDB `users`, chat history, feedback). | [`user-routes.js:212`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L212) |
 
 ### `PUT /api/me` payload shape
 
@@ -254,7 +254,7 @@ curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
 The 4th tab (`identityDocuments`) is rendered for **all** users
 unconditionally. There is no under-18 visibility check — the `/api/me`
 endpoint does not filter `identityDocuments` by `dob`, and
-`user-routes.js` / `user-profile-service.js` contain no age-based logic.
+`components/gov-chat-backend/src/host/http/routers/user-routes.js` / `components/gov-chat-backend/src/host/identity/user-profile-service.js` contain no age-based logic.
 
 ## Failure modes and troubleshooting
 

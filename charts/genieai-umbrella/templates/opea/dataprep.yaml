@@ -32,7 +32,7 @@
 {{- $dataKeycloak := $data.keycloak | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
 
-{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
+{{- if eq (include "genieai-umbrella.opeaGate" .Values) "true" -}}
 {{- $vals  := deepCopy .Values -}}
 {{- $ns    := .Values.namespace -}}
 {{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}
@@ -59,10 +59,10 @@ Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
     (dict "name" "DATAPREP_RECOVERY_RETRY_SECONDS" "value" "10")
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
-    (dict "name" "RETRIEVER_ARANGO_NPROBE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($opea.retriever | default dict) "retrieverArangoNprobe") "default" "1")))
-    (dict "name" "RETRIEVER_ARANGO_NUM_CENTROIDS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($opea.retriever | default dict) "retrieverArangoNumCentroids") "default" "1")))
-    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" (index ($opea.retriever | default dict) "retrieverArangoDistanceStrategy" | default "COSINE" | toString))
-    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" (index ($opea.retriever | default dict) "retrieverHybridBm25Analyzer" | default "text_en" | toString))
+    (dict "name" "RETRIEVER_ARANGO_NPROBE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.retrieverArangoNprobe "default" "1")))
+    (dict "name" "RETRIEVER_ARANGO_NUM_CENTROIDS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.retrieverArangoNumCentroids "default" "1")))
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaDataprep.retrieverArangoDistanceStrategy | default "COSINE" | toString))
+    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaDataprep.retrieverHybridBm25Analyzer | default "text_en" | toString))
     (dict "name" "ARANGO_GRAPH_NAME" "value" (include "genieai-umbrella.corpusGraphName" .))
     (dict "name" "DATAPREP_MAX_CONCURRENT_BATCHES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepMaxConcurrentBatches "default" "20")))
     (dict "name" "DATAPREP_LLM_LABEL_BATCH_SIZE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepLlmLabelBatchSize "default" "4")))
@@ -97,7 +97,7 @@ Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
     (dict "name" "KC_REALM" "value" ($opeaDataprep.kcRealm | default ($dataKeycloak.realm | default "genie") | toString))
     (dict "name" "KC_DATAPREP_CLIENT_ID" "value" ($opeaDataprep.kcDataprepClientId | default "dataprep-service-client" | toString))
-    (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
+    (dict "name" "MODEL_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
     (dict "name" "KEYCLOAK_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.keycloakSslSkipVerify "default" "0")))
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))

@@ -5,6 +5,12 @@ The record this script
 renders is the reference E01 measures against: it must describe the
 system that actually serves traffic, not the one the repository assumes.
 
+The workload set is the post-#3143/#3144 tier: the legacy-query OPEA family
+(chatqna, retriever, embedding, reranker, translation orchestrator) left the
+chart, so the capture compares the ingestion tier (dataprep), the OKF tier
+beside it (pii-service, okf-server, ragas-service) and the application tier's
+model ids.
+
 Read-only. The script creates, patches and deletes nothing on the cluster, and
 never writes a secret into the record.
 
@@ -54,26 +60,23 @@ USER_AGENT = "genieai-baseline-capture/1.0"
 
 # The chart section each OPEA workload is rendered from. The component label
 # is what the chart puts on the workload; the file is the template that
-# declares the workload's environment. The scope is the retrieval and
-# ingestion tier the acceptance criteria name, plus the OKF tier the chart
-# renders beside it (the PII sidecar, the OKF server, the RAGAS judge): the
+# declares the workload's environment. The scope is the tier the chart still
+# renders after #3143/#3144: the ingestion tier (dataprep) and the OKF tier
+# the chart renders beside it (the PII sidecar, the OKF server, the RAGAS
+# judge). The legacy query family's workloads (chatqna, retriever, embedding,
+# reranker, translation orchestrator) left the chart with #3143/#3144; the
 # application tier (backend, frontend, document repository) is compared for
 # its model ids only.
 OPEA_WORKLOADS = {
-    "chatqna": "chatqna.yaml",
-    "retriever": "retriever.yaml",
     "dataprep": "dataprep.yaml",
-    "embedding": "embedding.yaml",
-    "reranker": "reranker.yaml",
-    "translation": "translation.yaml",
     "pii-service": "pii-service.yaml",
     "okf-server": "okf-server.yaml",
     "ragas-service": "ragas-service.yaml",
 }
 
-# The values path each workload's operator env map lives at. The retrieval
-# tier's map is its own chart section's `env`; the OKF tier's map sits under
-# the OKF section, one path per workload.
+# The values path each workload's operator env map lives at. Dataprep's map
+# is its own chart section's `env`; the OKF tier's map sits under the OKF
+# section, one path per workload.
 WORKLOAD_ENV_MAPS = {
     "pii-service": "okf.pii.env",
     "okf-server": "okf.server.env",
@@ -90,35 +93,29 @@ MODEL_VARIABLES = {
 # The model roles the record reports. Each role names the chart path that
 # declares it and the (workload, variable) pairs that may carry it, in a
 # fixed order so the reported value never depends on kubectl's item order.
+# The embedding and reranker roles left with the legacy query family
+# (#3143/#3144): the embedding role's chart path (`opea.embedding.modelId`)
+# is no longer a values leaf, and no surviving workload carries or probes a
+# reranker model id.
 MODEL_ROLES = (
-    ("embedding", "opea.embedding.modelId", (("embedding", "EMBEDDING_MODEL_ID"),)),
-    ("reranker", "opea.models.reranker.modelId", ()),
-    ("llm", "opea.models.llm.modelId", (("chatqna", "LLM_MODEL"), ("dataprep", "VLLM_MODEL_ID"))),
+    ("llm", "opea.models.llm.modelId", (("dataprep", "VLLM_MODEL_ID"),)),
     (
         "translation",
         "opea.translation.modelId",
-        (("translation", "LLM_MODEL_ID"), ("chatqna", "VLLM_TRANSLATION_MODEL_ID")),
+        (("backend", "VLLM_TRANSLATION_MODEL_ID"),),
     ),
 )
 
 # The values the chart COMPUTES from other values. Those rows are the ones a
 # baseline is strictest about (the model node it talks to, the public origin
 # the realm pins) and they are derived exactly as the chart's helpers derive
-# them (templates/_lib/_opea.tpl, templates/_lib/_urls.tpl).
+# them (templates/_lib/_opea.tpl, templates/_lib/_urls.tpl). The surviving
+# rows are dataprep's and the backend's translation endpoint; the deleted
+# query family's rows left with #3143/#3144.
 DERIVED_VARIABLES = {
-    ("chatqna", "VLLM_LLM_ENDPOINT"): [("derived", "gpu.endpoint.llm")],
-    ("chatqna", "VLLM_TRANSLATION_ENDPOINT"): [("derived", "gpu.endpoint.translation")],
-    ("chatqna", "GPU_NODE_HOST"): [("derived", "gpu.hostname")],
-    ("chatqna", "KEYCLOAK_URL"): [("derived", "public.issuer")],
     ("dataprep", "VLLM_ENDPOINT"): [("derived", "gpu.endpoint.llm")],
     ("dataprep", "TEI_EMBEDDING_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
     ("dataprep", "GPU_NODE_HOST"): [("derived", "gpu.hostname")],
-    ("retriever", "VLLM_ENDPOINT"): [("derived", "gpu.endpoint.llm")],
-    ("retriever", "TEI_EMBEDDING_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
-    ("retriever", "GPU_NODE_HOST"): [("derived", "gpu.hostname")],
-    ("embedding", "EMBEDDING_MODEL_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
-    ("embedding", "TEI_EMBEDDING_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
-    ("reranker", "TEI_RERANKING_ENDPOINT"): [("derived", "gpu.endpoint.reranker")],
     # The backend names its translation endpoint explicitly when the
     # operator does; otherwise it falls back to the GPU's translation
     # endpoint, exactly as the template does.
@@ -268,7 +265,7 @@ def strip_go_comments(text):
     A commented-out row is documentation, not a declaration: reading it
     would report a chart-declared variable the deployment does not carry.
     """
-    return re.sub(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", "", text, flags=re.S)
+    return re.sub(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", "", text, flags=re.DOTALL)
 
 
 def parse_template_env(template_path):
@@ -302,7 +299,7 @@ def parse_template_env(template_path):
     events = []
     # A local assignment: {{- $name := <expr> -}}
     for match in re.finditer(
-        r"\{\{-?\s*\$([A-Za-z][A-Za-z0-9]*)\s*(:=|=)\s*(.*?)\s*-?\}\}", text, re.S
+        r"\{\{-?\s*\$([A-Za-z][A-Za-z0-9]*)\s*(:=|=)\s*(.*?)\s*-?\}\}", text, re.DOTALL
     ):
         events.append((match.start(), "assign", match.groups()))
     # A block: {{- if <cond> -}} / {{- else -}} / {{- end -}} and the other
@@ -310,13 +307,17 @@ def parse_template_env(template_path):
     for match in re.finditer(
         r"\{\{-?\s*(if|else|end|with|range|define|block)\b(.*?)-?\}\}",
         text,
-        re.S,
+        re.DOTALL,
     ):
         events.append((match.start(), match.group(1), match.group(2)))
     # Service-factory style: (dict "name" "ENV" "value" <expr>)
     for match in re.finditer(r'\(dict "name" "([A-Z0-9_]+)" "value" ', text):
         events.append(
-            (match.start(), "env", (match.group(1), _dict_expression(text, match.end())))
+            (
+                match.start(),
+                "env",
+                (match.group(1), _dict_expression(text, match.end())),
+            )
         )
     # Hand-rendered style: - name: ENV / [comment lines] / value: {{ <expr> }}
     for match in re.finditer(
@@ -503,7 +504,7 @@ def _variable_prefix(variable):
 
     `$dataKeycloak` is `data.keycloak`; a variable the chart does not use
     as a values pointer maps to nothing. The template's own assignments
-    carry the rest (`$opeaChatqna := $opea.chatqna`), so no table of
+    carry the rest (`$opeaDataprep := $opea.dataprep`), so no table of
     section names is kept here: a renamed template local would make such
     a table answer with a path that no longer exists.
     """
@@ -551,10 +552,9 @@ def _expression_chain(expression, locals_map=None):
                 (found.start(), "path", f"{prefix}.{found.group(2)}.{found.group(3)}")
             )
 
-    # Dotted variable + index: index ($opea.retriever | default dict) "key"
-    #   or index ($okf.server | default dict) "url"
+    # Dotted variable + index: index ($okf.server | default dict) "url"
     for found in re.finditer(
-        r'index \(?\$([A-Za-z]+)\.([A-Za-z0-9]+)(?:\s*\|\s*default\s+dict\))?\s*\"([A-Za-z0-9]+)\"',
+        r"index \(?\$([A-Za-z]+)\.([A-Za-z0-9]+)(?:\s*\|\s*default\s+dict\))?\s*\"([A-Za-z0-9]+)\"",
         expression,
     ):
         prefix = _dotted_prefix(found.group(1), found.group(2))
@@ -564,14 +564,12 @@ def _expression_chain(expression, locals_map=None):
     # Single-level index on a plain variable, with or without a defaulted
     # dict: index $dataKeycloak "internalUrl"
     for found in re.finditer(
-        r'index \(?\$([A-Za-z]+)(?:\s*\|\s*default\s+dict\)?)?\s*\"([A-Za-z0-9]+)\"',
+        r"index \(?\$([A-Za-z]+)(?:\s*\|\s*default\s+dict\)?)?\s*\"([A-Za-z0-9]+)\"",
         expression,
     ):
         prefix = _variable_prefix(found.group(1))
         if prefix:
-            candidates.append(
-                (found.start(), "path", f"{prefix}.{found.group(2)}")
-            )
+            candidates.append((found.start(), "path", f"{prefix}.{found.group(2)}"))
 
     for found in re.finditer(r"\$([A-Za-z][A-Za-z0-9]*)\.([A-Za-z0-9]+)", expression):
         prefix = _variable_base(found.group(1), locals_map)
@@ -665,14 +663,16 @@ def derive_values(values):
         if gpu.get("mode") == "in-cluster":
             return in_cluster.get(key, "")
         path = paths.get(key, "")
-        host = node[:-1] if node.endswith("/") else node
+        host = node.removesuffix("/")
         return f"{host}{path}" if host and path else ""
 
     hostname = re.sub(r"^([a-z]+://)?(\[[^\]]+\]|[^:/]+).*", r"\2", node)
     ingress = get_path(values, "ingress") or {}
     context_path = get_path(values, "data.keycloak.httpRelativePath") or "/auth"
     host = ingress.get("host") or ""
-    issuer = f"{ingress.get('scheme') or 'https'}://{host}{context_path}" if host else ""
+    issuer = (
+        f"{ingress.get('scheme') or 'https'}://{host}{context_path}" if host else ""
+    )
     return {
         "gpu.endpoint.llm": endpoint("llm"),
         "gpu.endpoint.embedding": endpoint("embedding"),
@@ -733,7 +733,9 @@ def capture_workloads(namespace):
                 {
                     "kind": kind,
                     "name": meta["name"],
-                    "component": meta.get("labels", {}).get("app.kubernetes.io/component", ""),
+                    "component": meta.get("labels", {}).get(
+                        "app.kubernetes.io/component", ""
+                    ),
                     "selector": spec.get("selector", {}).get("matchLabels", {}),
                     "replicas": spec.get("replicas", 0) or 0,
                     "containers": containers,
@@ -785,7 +787,9 @@ def capture_pods(namespace):
                     "ready": container.get("ready", False),
                     "phase": status.get("phase", ""),
                     "created": meta.get("creationTimestamp", ""),
-                    "env": container_env(spec_containers.get(container.get("name"), {})),
+                    "env": container_env(
+                        spec_containers.get(container.get("name"), {})
+                    ),
                 }
             )
     return pods
@@ -825,9 +829,7 @@ def capture_release(flux_namespace, release):
         revision_entry = max(deployed, key=lambda entry: int(entry.get("version", 0)))
         revision = int(revision_entry.get("version", 0))
     else:
-        revision = max(
-            (int(entry.get("version", 0)) for entry in history), default=0
-        )
+        revision = max((int(entry.get("version", 0)) for entry in history), default=0)
         revision_entry = {}
     conditions = status.get("conditions") or []
     ready = next(
@@ -958,8 +960,7 @@ def chart_source_complete():
     comparisons that read the source are not made.
     """
     return all(
-        os.path.exists(os.path.join(CHART_DIR, name))
-        for name in chart_source_files()
+        os.path.exists(os.path.join(CHART_DIR, name)) for name in chart_source_files()
     )
 
 
@@ -1069,8 +1070,8 @@ def attested_chart(storage_namespaces, release, revision):
 def env_map_path(component, section):
     """The values path of a workload's operator env map.
 
-    The retrieval tier's map is its own chart section's `env`; the OKF
-    tier's map lives under the OKF section, one path per workload.
+    Dataprep's map is its own chart section's `env`; the OKF tier's map
+    lives under the OKF section, one path per workload.
     """
     if component in WORKLOAD_ENV_MAPS:
         return WORKLOAD_ENV_MAPS[component]
@@ -1654,7 +1655,8 @@ def http_json(url, api_key=None, timeout=30, insecure=False):
     if insecure:
         # The GPU node serves a certificate signed by an internal CA the
         # pods' trust store does not carry; the deployment declares
-        # OPEA_SSL_SKIP_VERIFY=1 and drops NODE_TLS_REJECT_UNAUTHORIZED for
+        # MODEL_SSL_SKIP_VERIFY=1 (or the transitional chart spelling
+        # OPEA_SSL_SKIP_VERIFY) and drops NODE_TLS_REJECT_UNAUTHORIZED for
         # the same reason. The capture mirrors the posture of the workload
         # that declares the endpoint - and only for that endpoint.
         context = ssl.create_default_context()
@@ -1682,10 +1684,8 @@ def capture_models(namespace, env_by_component):
 
     The credential is the node's `vllm-api-key`. The GPU front door
     answers 401 without a bearer, and it accepts this key as well as the
-    deployment's own `HF_TOKEN` (which the retriever's TEI call carries;
-    the reranker's client sends no `Authorization` header at all). The
-    probe therefore authenticates against the front door, not by
-    mirroring one client.
+    deployment's own `HF_TOKEN`. The probe therefore authenticates
+    against the front door, not by mirroring one client.
     """
     api_key = cluster_secret(namespace, "vllm-api-key", "VLLM_API_KEY")
 
@@ -1698,16 +1698,14 @@ def capture_models(namespace, env_by_component):
 
     def insecure_for(component):
         env = env_by_component.get(component, {})
-        return (
-            env.get("OPEA_SSL_SKIP_VERIFY") == "1"
-            or env.get("NODE_TLS_REJECT_UNAUTHORIZED") == "0"
-        )
+        # OPEA_SSL_SKIP_VERIFY: the chart's retired spelling (#3144 delivered
+        # only MODEL_SSL_SKIP_VERIFY) — dead-name tolerance for stale env files.
+        ssl_skip = env.get("MODEL_SSL_SKIP_VERIFY") or env.get("OPEA_SSL_SKIP_VERIFY")
+        return ssl_skip == "1" or env.get("NODE_TLS_REJECT_UNAUTHORIZED") == "0"
 
     probes = {
-        "embedding": endpoint_for("retriever", "TEI_EMBEDDING_ENDPOINT"),
-        "reranker": endpoint_for("reranker", "TEI_RERANKING_ENDPOINT"),
-        "llm": endpoint_for("chatqna", "VLLM_LLM_ENDPOINT"),
-        "translation": endpoint_for("chatqna", "VLLM_TRANSLATION_ENDPOINT"),
+        "llm": endpoint_for("dataprep", "VLLM_ENDPOINT"),
+        "translation": endpoint_for("backend", "VLLM_TRANSLATION_ENDPOINT"),
     }
 
     served = {}
@@ -1716,32 +1714,18 @@ def capture_models(namespace, env_by_component):
             served[role] = {"error": "no endpoint declared in the deployment"}
             continue
         base = endpoint.rstrip("/")
-        flavour = "tei" if role in ("embedding", "reranker") else "openai"
         try:
-            if flavour == "tei":
-                info = http_json(
-                    f"{base}/info", api_key, insecure=insecure_for(component)
-                )
-                served[role] = {
-                    "model_id": info.get("model_id"),
-                    "dtype": info.get("model_dtype"),
-                    "max_input_length": info.get("max_input_length"),
-                    "server_version": info.get("version"),
-                    "commit": info.get("sha"),
-                    "endpoint": endpoint,
-                }
-            else:
-                listing = http_json(
-                    f"{base}/v1/models", api_key, insecure=insecure_for(component)
-                )
-                models = listing.get("data", [])
-                first = models[0] if models else {}
-                served[role] = {
-                    "model_id": first.get("id"),
-                    "max_model_len": first.get("max_model_len"),
-                    "server": "vLLM",
-                    "endpoint": endpoint,
-                }
+            listing = http_json(
+                f"{base}/v1/models", api_key, insecure=insecure_for(component)
+            )
+            models = listing.get("data", [])
+            first = models[0] if models else {}
+            served[role] = {
+                "model_id": first.get("id"),
+                "max_model_len": first.get("max_model_len"),
+                "server": "vLLM",
+                "endpoint": endpoint,
+            }
         except (urllib.error.URLError, OSError, ValueError) as error:
             served[role] = {"endpoint": endpoint, "error": str(error)}
     return served
@@ -1753,7 +1737,13 @@ def capture_models(namespace, env_by_component):
 
 
 def resolve_source(
-    env_name, component, section, template_map, chart_values, overlay_values, effective_values
+    env_name,
+    component,
+    section,
+    template_map,
+    chart_values,
+    overlay_values,
+    effective_values,
 ):
     """Resolve one environment variable against the source baseline.
 
@@ -1767,7 +1757,10 @@ def resolve_source(
     # 1. the section's environment map (the operator's own variables)
     if section:
         path = f"{env_map_path(component, section)}.{env_name}"
-        if get_path(chart_values, path) is not None or get_path(effective_values, path) is not None:
+        if (
+            get_path(chart_values, path) is not None
+            or get_path(effective_values, path) is not None
+        ):
             default = get_path(chart_values, path)
             effective = get_path(effective_values, path)
             override = get_path(overlay, path)
@@ -1789,9 +1782,15 @@ def resolve_source(
             if not _sprig_empty(found):
                 override = normalize(found)
         chain_path = next(
-            (value for kind, value in derived_chain if kind in ("path", "derived")), None
+            (value for kind, value in derived_chain if kind in ("path", "derived")),
+            None,
         )
-        label = effective_path or default_path or chain_path or f"derived:{component}.{env_name}"
+        label = (
+            effective_path
+            or default_path
+            or chain_path
+            or f"derived:{component}.{env_name}"
+        )
         # The default may not resolve (the chart's own default is empty and
         # the operator sets it): the path it would come from is still named.
         default_path = default_path or chain_path
@@ -1823,9 +1822,7 @@ def resolve_source(
             # The label names the values leaf the template READS, even when
             # the value itself came from the template's fallback: the leaf
             # is where the operator would set it.
-            chain_path = next(
-                (value for kind, value in chain if kind == "path"), None
-            )
+            chain_path = next((value for kind, value in chain if kind == "path"), None)
             return (
                 effective_path or chain_path or "template literal",
                 default,
@@ -1842,7 +1839,9 @@ def resolve_source(
     return "", "", "", "", "UNDECLARED", ""
 
 
-def compare_workload(workload, env_maps, chart_values, overlay_values, effective_values):
+def compare_workload(
+    workload, env_maps, chart_values, overlay_values, effective_values
+):
     """Compare the deployed environment with the effective source baseline."""
     component = workload["component"]
     section = component if component in OPEA_WORKLOADS else None
@@ -1878,13 +1877,21 @@ def compare_workload(workload, env_maps, chart_values, overlay_values, effective
 
     for env_name in sorted(declared_names | set(deployed_env)):
         label, default, override, effective, status, default_path = resolve_source(
-            env_name, component, section, template_map, chart_values, overlay_values, effective_values
+            env_name,
+            component,
+            section,
+            template_map,
+            chart_values,
+            overlay_values,
+            effective_values,
         )
         if env_name not in deployed_env:
             if status == "UNDECLARED":
                 continue
             entry = template_map.get(env_name) or {}
-            if entry.get("guards") and not _guards_hold(entry["guards"], effective_values):
+            if entry.get("guards") and not _guards_hold(
+                entry["guards"], effective_values
+            ):
                 # The chart renders this row only under a condition that does
                 # not hold here: the deployment is right to not carry it.
                 continue
@@ -1980,7 +1987,9 @@ def render_markdown(data):
     )
     add("")
     add(f"- **Captured:** {capture['timestamp']}")
-    add(f"- **Target deployment:** {capture['cluster']} - namespace `{capture['namespace']}`")
+    add(
+        f"- **Target deployment:** {capture['cluster']} - namespace `{capture['namespace']}`"
+    )
     add(
         f"- **Release:** `{capture['release']}` revision {capture['release_revision']}, "
         f"chart `{capture['chart_name']}`"
@@ -2084,7 +2093,9 @@ def render_markdown(data):
                     "the two objects that attest the chart, the release history "
                     "and the release secret, disagree"
                 )
-            add(f"- **Verdict:** DIFFERENT - {'; '.join(causes)} (see the table below).")
+            add(
+                f"- **Verdict:** DIFFERENT - {'; '.join(causes)} (see the table below)."
+            )
         else:
             add(
                 "- **Verdict:** IDENTICAL - the chart source in this repository is the "
@@ -2230,7 +2241,9 @@ def render_markdown(data):
     add("| service | type | ports |")
     add("|---|---|---|")
     for service in data["topology"]["services"]:
-        add(f"| `{cell(service['name'])}` | {service['type']} | {cell(service['ports'])} |")
+        add(
+            f"| `{cell(service['name'])}` | {service['type']} | {cell(service['ports'])} |"
+        )
     add("")
     return "\n".join(lines) + "\n"
 
@@ -2347,9 +2360,7 @@ def resolve_registry_digests(images):
         # one, its tag otherwise. Resolving the tag of a pinned reference
         # would describe another artifact than the one the deployment runs.
         try:
-            tag_digest, tag_child, note = registry_manifest(
-                row["image"], digest or tag
-            )
+            tag_digest, tag_child, note = registry_manifest(row["image"], digest or tag)
         except Exception as error:  # noqa: BLE001 - reported, never fatal
             tag_digest, tag_child, note = None, "", f"unresolved ({error})"
         row["registry_digest"] = tag_digest or note or "not applicable"
@@ -2382,9 +2393,7 @@ def resolve_registry_digests(images):
             if running_child == tag_child:
                 # The same content: only the index moved.
                 row["status"] = (
-                    "MATCH"
-                    if tag_digest and tag_digest in running
-                    else "SAME CONTENT"
+                    "MATCH" if tag_digest and tag_digest in running else "SAME CONTENT"
                 )
             else:
                 row["status"] = "DIFFERENT"
@@ -2433,9 +2442,7 @@ def image_disposition(row):
 def image_note(images):
     """The counts the image table ends with, computed from the rows."""
     comparable = [
-        row
-        for row in images
-        if row["status"] in ("MATCH", "SAME CONTENT", "DIFFERENT")
+        row for row in images if row["status"] in ("MATCH", "SAME CONTENT", "DIFFERENT")
     ]
     moved = [row for row in comparable if row["status"] != "MATCH"]
     same = [row for row in moved if row["status"] == "SAME CONTENT"]
@@ -2462,7 +2469,9 @@ def image_note(images):
     if counts["outside"]:
         reasons.append(f"{counts['outside']} an image outside the GitLab registry")
     if counts["unresolved"]:
-        reasons.append(f"{counts['unresolved']} a reference the registry does not resolve")
+        reasons.append(
+            f"{counts['unresolved']} a reference the registry does not resolve"
+        )
     if counts["stopped"]:
         reasons.append(f"{counts['stopped']} a workload that runs no pod")
     if counts["unowned"]:
@@ -2470,9 +2479,7 @@ def image_note(images):
     if counts["other"]:
         reasons.append(f"{counts['other']} a reference that resolves to no artifact")
     listed = ", ".join(reasons) if reasons else "none"
-    owned_by_nobody = sum(
-        1 for row in images if UNOWNED_MARK in row["workload"]
-    )
+    owned_by_nobody = sum(1 for row in images if UNOWNED_MARK in row["workload"])
     tail = (
         f" {owned_by_nobody} of the {len(images)} rows are pods no workload owns."
         if owned_by_nobody
@@ -2498,23 +2505,17 @@ def collect_discrepancies(config, models, images, identity=None):
             if row["status"] == "DIFFERENT":
                 # No disposition table remains: an unexplained difference
                 # must fail the capture, so it carries none.
-                discrepancies.append(
-                    discrepancy_row(workload["workload"], row, None)
-                )
+                discrepancies.append(discrepancy_row(workload["workload"], row, None))
             elif row["status"] == "CONDITIONAL":
                 # A row whose guard the capture cannot evaluate: it cannot
                 # certify that the chart leaves the row out here, so the row
                 # carries no disposition and the capture fails on it.
-                discrepancies.append(
-                    discrepancy_row(workload["workload"], row, None)
-                )
+                discrepancies.append(discrepancy_row(workload["workload"], row, None))
             elif row["status"] == "NOT CARRIED":
                 # An unconditional chart-declared variable the deployment does
                 # not carry is a difference: no disposition, so the capture
                 # fails on it.
-                discrepancies.append(
-                    discrepancy_row(workload["workload"], row, None)
-                )
+                discrepancies.append(discrepancy_row(workload["workload"], row, None))
     # A served model that differs from the source is a difference between
     # the deployment and the source: it belongs in the discrepancy table
     # and in the exit gate.
@@ -2607,7 +2608,11 @@ def build_models(env_by_component, chart_values, effective_values, served):
         effective = normalize(get_path(effective_values, path))
         difference_source = effective or chart_default
         difference_path = path
-        if declared and served_id != "unknown" and not values_equal(declared, served_id):
+        if (
+            declared
+            and served_id != "unknown"
+            and not values_equal(declared, served_id)
+        ):
             difference_source = declared
             difference_path = f"{declared_source} (pinned)"
         if observed.get("error"):
@@ -2627,14 +2632,16 @@ def build_models(env_by_component, chart_values, effective_values, served):
             {
                 "role": role,
                 "chart_default_display": (
-                    chart_default if status != "NOT DECLARED HERE" else
-                    "(not deployed in this topology)"
+                    chart_default
+                    if status != "NOT DECLARED HERE"
+                    else "(not deployed in this topology)"
                 ),
                 "difference_source": difference_source,
                 "difference_path": difference_path,
                 "declared": declared or "(no workload declares this model)",
                 "served": served_id,
-                "detail": detail + (f", pinned by {declared_source}" if declared_source else ""),
+                "detail": detail
+                + (f", pinned by {declared_source}" if declared_source else ""),
                 "status": status,
             }
         )
@@ -2720,9 +2727,7 @@ def capture(namespace, flux_namespace, release, date, out_path):
                     }
                 )
         served = capture_models(namespace, env_by_component)
-        models = build_models(
-            env_by_component, chart_values, effective_values, served
-        )
+        models = build_models(env_by_component, chart_values, effective_values, served)
     else:
         # The chart source is incomplete: every comparison against it would
         # report a difference that was never measured. The record says so

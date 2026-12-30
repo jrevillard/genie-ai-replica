@@ -49,9 +49,9 @@ function repoFiles() {
 /**
  * Rewrite a row in ONE compose service block, named by service.
  *
- * The legacy blocks (okf-server, retriever, chatqna) carry identical
- * rows, so a global first-occurrence replace would mutate the wrong
- * service and prove the wrong leg.
+ * Several service blocks carry identical rows, so a global
+ * first-occurrence replace would mutate the wrong service and prove the
+ * wrong leg.
  *
  * @param {string} compose - The docker-compose.yaml content
  * @param {string} service - The compose service whose block is edited
@@ -118,8 +118,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       'RETRIEVER_ARANGO_DISTANCE_THRESHOLD',
       'RETRIEVER_ARANGO_LAMBDA_MULT',
       'RETRIEVER_ARANGO_TRAVERSAL_ENABLED',
-      'AGENT_TRANSLATION_MAX_TOKENS',
-      'CHATQNA_TYPE'
+      'AGENT_TRANSLATION_MAX_TOKENS'
     ]) {
       expect(names).toContain(waived);
     }
@@ -229,12 +228,14 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       }
     );
 
-    test('gate(a): forwarding a waived knob (the green-wash) is caught', () => {
+    test('gate(a): forwarding a waived knob to the agent surface (the green-wash) is caught', () => {
       const files = repoFiles();
       const manifest = JSON.parse(files[MANIFEST_FILE]);
       const waived = manifest.variables.find((r) => r.name === 'RETRIEVER_ARANGO_USE_APPROX_SEARCH');
-      waived.waived = false;
-      delete waived.waiver;
+      // The waived row is declared agent-consumed for this fixture, then
+      // forwarded through the agent-service block: the no-green-wash refusal
+      // is the rule under test.
+      waived.consumers = [...waived.consumers, 'agent'];
       files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
       files[COMPOSE_FILE] = rewriteAgentBlockRow(
         files[COMPOSE_FILE],
@@ -390,32 +391,6 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
   });
 
   describe('the inverted sweep (#2428): every env read is judged', () => {
-    test('the manifest declares the addressing/posture class row', () => {
-      const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, MANIFEST_FILE), 'utf8'));
-      const row = manifest.variables.find((r) => r.class === 'addressing');
-      expect(row).toBeDefined();
-      expect(Array.isArray(row.pattern)).toBe(true);
-      // The addressing reads the agent's env surface actually spells
-      // (env_config.py) — every one must be declared by name.
-      for (const name of [
-        'ARANGO_URL',
-        'ARANGO_DB',
-        'CORPUS_ARANGO_DB',
-        'ARANGO_USERNAME',
-        'ARANGO_PASSWORD',
-        'ARANGO_GRAPH_NAME',
-        'TEI_EMBEDDING_ENDPOINT',
-        'TEI_RERANKING_ENDPOINT',
-        'OPENAI_API_KEY',
-        'VLLM_API_KEY',
-        'OPEA_SSL_SKIP_VERIFY',
-        'OKF_ENABLED',
-        'AGENT_RETRIEVAL_SERVICE_URL'
-      ]) {
-        expect(row.pattern).toContain(name);
-      }
-    });
-
     test('gate(b): a knob the agent adapters file reads without a manifest row is caught (#2824)', () => {
       // capabilities/adapters/env/env_config.py is the agent's env
       // surface (the manifest's own description names it) — a knob read
@@ -651,21 +626,27 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       );
     });
 
-    test('gate(a): a retriever-consumer row dropped from the compose retriever block is caught', () => {
+    test('gate(a): a retriever-consumer row dropped from the compose retrieval-service block is caught', () => {
       const files = repoFiles();
-      expect(files[COMPOSE_FILE]).toContain('      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n');
+      expect(files[COMPOSE_FILE]).toContain('      - TEI_EMBED_MODEL=${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n');
       // Block-scoped, like every compose fixture: a whole-file replace
       // would mutate a same-named row in another service if one existed.
       files[COMPOSE_FILE] = rewriteBlockRow(
         files[COMPOSE_FILE],
-        'retriever-arango-service',
-        '      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n',
+        'retrieval-service',
+        '      - TEI_EMBED_MODEL=${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n',
         ''
       );
       withTree('agent-parity-a5-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(
-          errors.some((e) => e.includes('gate(a)') && e.includes('TEI_EMBED_MODEL') && e.includes('retriever'))
+          errors.some(
+            (e) =>
+              e.includes('gate(a)') &&
+              e.includes('TEI_EMBED_MODEL') &&
+              e.includes('retriever') &&
+              e.includes('retrieval-service')
+          )
         ).toBe(true);
       });
     });

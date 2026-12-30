@@ -63,7 +63,10 @@ tracer = get_tracer(__name__)
 
 
 # --- vLLM context-overflow fail-loud contract (LABELING ONLY) ---
-# Mirrors the reranker fix (RerankerInputTooLongError, genieai_tei_reranker.py:39): when
+# Ports the reranker fix (RerankerInputTooLongError, first written in the
+# legacy reranker, genieai_tei_reranker.py:39 — that module was deleted with
+# the legacy-query family, #3143; this file carries the fix now and the git
+# history keeps the original): when
 # vLLM rejects a LABELING request because the prompt exceeds the model's max_model_len,
 # the call site raises this typed exception instead of silently swallowing the error.
 # Counter + OTel span attribute surface this to operators.
@@ -369,18 +372,16 @@ OKF_SERVER_URL = os.getenv("OKF_SERVER_URL", "http://okf-server:3002")
 # 3. Keycloak Service Account for OIDC authentication
 from keycloak_service_account import get_service_account_token
 
-GUARDRAIL_URL = os.getenv("GUARDRAIL_URL", "http://guardrail:9090/v1/guardrails")
-GUARDRAIL_ENABLED = os.getenv("GUARDRAIL_ENABLED", "false").lower() == "true"
-
 # Spec 8.0: New Env Vars
 LABELING_STRATEGY = os.getenv("LABELING_STRATEGY", "llm")
 EMBEDDING_LABEL_THRESHOLD = float(os.getenv("EMBEDDING_LABEL_THRESHOLD", "0.75"))
 BM25_LABEL_THRESHOLD = float(os.getenv("BM25_LABEL_THRESHOLD", "2.00"))
 CONTENT_EXTRACTION_METHOD = os.getenv("CONTENT_EXTRACTION_METHOD", "opea")
 # The analyzer the <GRAPH>_BM25_VIEW is linked with at ingest. Same variable
-# + default the retriever's BM25 queries use (retriever/config.py) — a view
-# linked with a different analyzer than the queries tokenize with answers
-# zero rows to every BM25 query.
+# + default the legacy retriever's BM25 queries read (retriever/config.py,
+# deleted with the legacy family — #3143; the surviving query lanes carry
+# the same analyzer contract) — a view linked with a different analyzer
+# than the queries tokenize with answers zero rows to every BM25 query.
 HYBRID_BM25_ANALYZER = os.getenv("RETRIEVER_HYBRID_BM25_ANALYZER", "text_en")
 LOCK_FILE_PATH = "/tmp/genie_dataprep.lock"
 # PARALLEL INGEST (David, 2026-09-03: "repositories are independent units of
@@ -543,6 +544,8 @@ def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float
     return (1 + retries) * per_call_seconds
 
 
+# OVERRIDE comps.dataprep.integrations.arangodb.llm_transformer | disposition: still-needed | reason: vendored LLM graph-transformer builds its own HTTP client; its budget reads VLLM_TIMEOUT but cannot be set from the environment (comps takes it verbatim from os.getenv and httpx 0.28 rejects a string timeout) - the dataprep constants below MIRROR the vendored ladder instead of configuring it. The debt record that previously carried this marker (build-patches/comps_http_budget_debt.py) was deleted with the legacy-query family retirement (#3143); the marker moved here, beside the code that mirrors the gap.  # noqa: E501
+# test: contracts/test_contract_http_budget.py::test_the_vendored_graph_transformer_reads_vllm_timeout, contracts/test_contract_http_budget.py::test_the_vendored_chatopenai_carries_no_explicit_retry_ladder, contracts/test_contract_http_budget.py::test_the_composed_graph_call_retry_ladder_is_the_sdk_default  # noqa: E501
 # The GRAPH call's per-chunk worst case: comps' hardcoded 600 s per attempt on
 # the openai SDK's retry ladder. The vendored transformer builds its own HTTP
 # client, so neither MODEL_LLM_TIMEOUT_SECONDS nor MODEL_LLM_MAX_RETRIES reach
@@ -2869,7 +2872,6 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 f"GENIE-AI DATAPREP CONFIGURATION: "
                 f"DOC_REPO={DOCUMENT_REPOSITORY_URL}, "
                 f"BACKEND={BACKEND_SERVICE_URL}, "
-                f"GUARDRAIL={GUARDRAIL_ENABLED} ({GUARDRAIL_URL}), "
                 f"LABELING={LABELING_STRATEGY}, "
                 f"EMBED_THRESHOLD={EMBEDDING_LABEL_THRESHOLD}, "
                 f"BM25_THRESHOLD={BM25_LABEL_THRESHOLD}, "
@@ -3312,29 +3314,6 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             span.set_attribute("dataprep.chunk_count", len(valid_chunks))
 
         return valid_chunks
-
-    async def _run_guardrail(self, plain_chunks: list[str]) -> dict[str, Any]:
-        if not GUARDRAIL_ENABLED:
-            return {"success": True}
-
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(
-                total=CONTROL_PLANE_TIMEOUT_SECONDS, sock_connect=AIOHTTP_CONNECT_TIMEOUT_SECONDS
-            )
-        ) as session:
-            for i, text in enumerate(plain_chunks):
-                try:
-                    async with session.post(GUARDRAIL_URL, json={"text": text}) as resp:
-                        if resp.status != 200:
-                            return {"success": False, "message": f"Guardrail error chunk {i}"}
-
-                        result = await resp.json()
-                        if result.get("text") != text:
-                            return {"success": False, "message": f"Chunk {i}: Blocked by guardrail.", "chunk_index": i}
-                except Exception as e:
-                    return {"success": False, "message": f"Guardrail connection failed: {e}"}
-
-        return {"success": True}
 
     # --- Labeling Strategies (Spec 5.3, 5.4) ---
 
@@ -5620,13 +5599,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                         input.file_id, "INFO", "Chunking", f"Generated {len(chunks)} chunks."
                     )
 
-                    # 3. Guardrail Check
-                    gr_result = await self._run_guardrail(chunks)
-                    if not gr_result["success"]:
-                        await self._write_ingestion_log(input.file_id, "ERROR", "Guardrail", gr_result["message"])
-                        raise Exception("Guardrail Violation")
-
-                    # 4. Contextual Retrieval (optional) + Labeling (Spec 5.3, 5.4)
+                    # 3. Contextual Retrieval (optional) + Labeling (Spec 5.3, 5.4)
                     file_labels = getattr(input, "file_labels", [])
                     original_chunks = list(chunks)
                     # When enabled, prepend an LLM-generated document context to each

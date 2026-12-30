@@ -3,13 +3,13 @@
 | Field | Value |
 |---|---|
 | Artifact | **V02** — verification gate of PRD `agentic-foundations`, Epic 1 / stage S3 |
-| Status | **Recorded** |
+| Status | **Recorded** — the query path it measured is RETIRED (#3127 Phase 2, #3143/#3145, MRs !1763/!1820 and the BFF-relay retirement): the chatqna services, the `MULTI_TURN_*` knobs and the probe are gone; the git history keeps them. The record stands as the frozen measurement the agent path's frozen knob surface was audited against (issue #2360) |
 | Date | 2026-11-18 |
 | Story | [#1947](https://opensource.unicc.org/un/itu/genie-ai/-/issues/1947) — story 1.1, "Record the OPEA query-path behavioral contract (V02)" |
 | Binds | FR-8, FR-29, AR-4 · gates V02 (S3 design) |
 | Venue | k3s, namespace `genieai`, chart `genieai-umbrella`, OPEA GPU mode `external` |
 | Machine-readable form | [`v02-opea-query-path-contract.fixtures.json`](v02-opea-query-path-contract.fixtures.json) |
-| Probe (re-runnable) | [`scripts/baseline/probe-v02-query-path.py`](../../scripts/baseline/probe-v02-query-path.py) |
+| Probe | [`scripts/baseline/probe-v02-query-path.py`](../../scripts/baseline/probe-v02-query-path.py) — retired with the chatqna container it drove (#3143: the legacy-query family's modules and image are deleted; the git history keeps the probe). This record stays as the frozen measurement. |
 | Upstream authority | PRD `agentic-foundations`, architecture spine AD-10 (behavior frozen to this record) |
 | Owner | the story 1.1 worker · reviewers: the orchestrator's review chain (MR !948) |
 | Evidence | the probe run on the venue: `V02 contract verified: the live deployment matches the recorded measurement.` (exit 0), plus the live observations of §7 |
@@ -55,26 +55,24 @@ model is sampled — they are recorded as evidence, not as a contract), and the 
 observations of §7 are **one run** (they show what the stack did, not what it
 always does).
 
-### Re-running the probe
+### The probe (retired)
 
-```bash
-# measure the live deployment and print the measurement
-scripts/baseline/probe-v02-query-path.py --namespace genieai
+The probe that produced and verified this record
+(`scripts/baseline/probe-v02-query-path.py` — measure the live deployment,
+`--verify` against the fixtures JSON) drove the chatqna container and
+imported the legacy modules, both deleted with the legacy-query family
+(#3143). It can no longer run on any tree; the git history keeps it, and
+the fixtures JSON stays as the recorded measurement this document freezes.
 
-# compare the live deployment against this record (exit 1 on a configuration drift)
-scripts/baseline/probe-v02-query-path.py \
-  --verify docs/baselines/v02-opea-query-path-contract.fixtures.json
-```
-
-`--verify` is a **configuration** gate: a change in any deployed knob, in the
+`--verify` was a **configuration** gate: a change in any deployed knob, in the
 resolved query instruction, in the translation budget or in the per-behavior
-expectations fails it. A difference in the sampled locale strings is reported as a
-**warning**, because those strings are not a contract (§1).
+expectations failed it. A difference in the sampled locale strings was reported
+as a **warning**, because those strings are not a contract (§1).
 
-The probe is **read-only**: it issues `kubectl get`/`kubectl exec` reads and the
-read-only inference calls the deployed preparation code already makes (language
-detection, history translation). It writes nothing, restarts nothing and mutates
-no data.
+The probe was **read-only**: it issued `kubectl get`/`kubectl exec` reads and
+the read-only inference calls the deployed preparation code already makes
+(language detection, history translation). It wrote nothing, restarted nothing
+and mutated no data.
 
 ## 2. The venue
 

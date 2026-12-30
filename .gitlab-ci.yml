@@ -1289,8 +1289,8 @@ gemnasium-python-dependency_scanning:
 # --- Per-lock gemnasium-python jobs (issue #2241) ---
 # gemnasium-python analyzes ONE dependency root per run and picks the root
 # itself. On this repository that root has been components/pii-service (or
-# the overlay's uv.lock test extras) — NEVER the OPEA locks that actually
-# ship in the dataprep/retriever/reranker images. The licences that reach
+# the overlay's uv.lock test extras) — NEVER the OPEA lock that actually
+# ships in the dataprep image. The licences that reach
 # the published images (AGPL, GPL-3.0, proprietary NVIDIA wheels — the
 # fat-lock entries disclosed in THIRD_PARTY.md) were invisible to the
 # licence report and therefore to the licence approval rule.
@@ -1309,8 +1309,8 @@ gemnasium-python-dependency_scanning:
 # environment, and the fat locks are not installable in the analyzer image
 # (mariadb needs libmariadb-dev it does not carry; torch CUDA pulls the
 # whole nvidia wheel set). The image-level CVE net for the fat images is
-# the existing per-image Trivy scans (scan:dataprep-arango,
-# scan:retriever-arango, scan:reranker), which inventory installed pip
+# the existing per-image Trivy scans (scan:dataprep-arango), which
+# inventory installed pip
 # packages; the fat-lock licence visibility is the THIRD_PARTY.md
 # disclosure. The proper lock-level fix is the Dependency-Scanning.v2
 # template (lockfile-based, parses pip-compile requirements WITHOUT
@@ -1321,14 +1321,16 @@ gemnasium-python-dependency_scanning:
 # (allow_failure: false below) — a lock the analyzer cannot parse fails the
 # pipeline instead of silently degrading coverage. The licence rule still
 # reads the reports as inputs (fallback_behavior: fail: open).
-# One hidden base carries the shared shape (same idiom as
-# .verify-overlay-lock-base); each real job is name + lock path only.
+# One hidden base carries the shared shape (the same idiom the retired
+# overlay-lock check ran — see verify:overlay-locks for the surviving
+# form); each real job is name + lock path only.
 # PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
 # "PIP_REQUIREMENTS_FILE should not have a directory component. Only the
 # filename is considered." and then resolves that filename against the
 # project tree, taking the FIRST match. With three locks named
-# requirements-slim.txt, that match was always the dataprep's -- so the
-# retriever and reranker locks were NEVER scanned (verified in the job
+# requirements-slim.txt (dataprep's and the two family locks, deleted
+# with the family in #3143/#3144), that match was always the dataprep's -- so
+# the retriever and reranker locks were NEVER scanned (verified in the job
 # traces of pipeline 3240941095: all three jobs reported "Detected
 # supported dependency files in 'genie-ai-overlay/dataprep'", and the
 # census holds 173 dependency entities on the dataprep lock and 0 on the
@@ -1396,8 +1398,9 @@ gemnasium-python-dependency_scanning:
   # The guard lives in the script phase on purpose: an after_script cannot
   # change a job's exit code, so a missing report there would leave the job
   # green over zero coverage -- the exact failure this base exists to
-  # repair (the retriever and reranker locks were unmeasured for weeks and
-  # nobody noticed). The repo's shell gate forbids YAML tags in script
+  # repair (the family locks were unmeasured for weeks — the same first-match
+  # defect, on locks since deleted — and dataprep's own slim lock shares the
+  # exposure). The repo's shell gate forbids YAML tags in script
   # items, so !reference (GitLab's way to inherit a script) is not an
   # option here.
   #
@@ -1441,18 +1444,6 @@ gemnasium-python-dataprep-slim:
     # the tree -- the dataprep's directory sorts first, and every trace
     # confirms it.
     PIP_REQUIREMENTS_FILE: "requirements-slim.txt"
-gemnasium-python-retriever-slim:
-  extends: .gemnasium-per-lock-base
-  variables:
-    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/retriever"
-    GEMNASIUM_LOCK_FILE: "requirements-slim.txt"
-    PIP_REQUIREMENTS_FILE: "requirements-slim-scan-retriever.txt"
-gemnasium-python-reranker-slim:
-  extends: .gemnasium-per-lock-base
-  variables:
-    GEMNASIUM_LOCK_DIR: "genie-ai-overlay/reranker"
-    GEMNASIUM_LOCK_FILE: "requirements-slim.txt"
-    PIP_REQUIREMENTS_FILE: "requirements-slim-scan-reranker.txt"
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
@@ -1547,7 +1538,7 @@ container_scanning:
   stage: scan
   allow_failure: false
   variables:
-    # Trivy scan timeout — some images (e.g. genie-ai-retriever-arango, which
+    # Trivy scan timeout — some images (e.g. genie-ai-dataprep-arango, which
     # carries the full OPEA overlay Python deps tree) hit the default 5m
     # deadline on the GPU runner. Bump to 30m (Trivy's own default if
     # TRIVY_TIMEOUT is unset is 5m per the docs).
@@ -1574,18 +1565,17 @@ container_scanning:
       - gl-container-scanning-report.json
       - "**/gl-sbom-*.cdx.json"
 
-# The chatqna image consumes the language registry from the backend tree
-# (COPY in Dockerfile-chatqna_genie-ai), so a registry-only change must
-# rebuild it like a chatqna change. build-patches/ is named by FILE, not by
-# directory: the image runs exactly two scripts from there (the off-loop
-# patcher and install_site_startup.sh), and a directory glob would also
-# rebuild this image for dataprep-only patcher edits. tracing.py is COPYed
-# into the image too and carries the entrypoint-wired access-log
-# middleware, so it is a chatqna source like core/**.
-# The five module images follow the same policy (#1233): each names exactly
-# the build-patches files its Dockerfile COPYs — install_site_startup.sh in
-# all five, docarray_alias_shim.py in retriever/reranker/dataprep,
-# unstructured_html_pi_patch.py in dataprep only.
+# build-patches/ is named by FILE, not by directory: the dataprep image
+# runs exactly the scripts its Dockerfile COPYs from there, and a
+# directory glob would rebuild it for patcher edits it does not carry.
+# The module image follows the same policy (#1233): the anchor names
+# exactly the build-patches files the Dockerfile COPYs — the three
+# comps patchers (logging, pymupdf, langchain_classic) plus
+# install_site_startup.sh and docarray_alias_shim.py, all in dataprep,
+# the one module image left after the legacy-query family retired
+# (#3143/#3144; the unstructured_html_pi_patch.py entry left with the
+# patch itself at #3155 — both locks pin unstructured 0.27.37, where the
+# fix is native).
 # The agent service's own paths: its image jobs and its test lane answer the
 # same question — "did the service change?" — so the list is named once.
 .agent_service_source_changes: &agent_service_source_changes
@@ -1668,29 +1658,8 @@ container_scanning:
   - "tests/integration-helpers/**/*"
   - ".gitlab-ci.yml"
 
-.chatqna_server_source_changes: &chatqna_server_source_changes
-  [ "genie-ai-overlay/chatqna/**/*", "components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json", "genie-ai-overlay/core/**/*", "genie-ai-overlay/tracing.py", "genie-ai-overlay/build-patches/comps_llm_stream_offloop_patch.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
-
-# Same idiom for the five OPEA module images (#1233): one anchor per module,
-# referenced by every job of that module — build, smoke, scan, promote and
-# contract. A path addition cannot drift between "rebuild the image" and
-# "run the contract lane" again.
-#
-# Every job of a module shares the SAME list — the contract lane included.
-# The contract lane validates the image, so an image input (configs/ssl/
-# **/*, the SSL patch the images COPY) must re-run it: chatqna's contract
-# job has used the build anchor for exactly that reason.
 .dataprep_source_changes: &dataprep_source_changes
-  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/build-patches/unstructured_html_pi_patch.py", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
-.retriever_source_changes: &retriever_source_changes
-  [ "genie-ai-overlay/retriever/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
-.reranker_source_changes: &reranker_source_changes
-  [ "genie-ai-overlay/reranker/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
-.embedding_source_changes: &embedding_source_changes
-  [ "genie-ai-overlay/embedding/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/install_site_startup.sh", "configs/ssl/**/*", ".gitlab-ci.yml" ]
-.textgen_source_changes: &textgen_source_changes
-  [ "genie-ai-overlay/textgen/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/install_site_startup.sh", "configs/ssl/**/*", ".gitlab-ci.yml" ]
-
+  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/build-patches/comps_dataprep_utils_logging_patch.py", "genie-ai-overlay/build-patches/comps_dataprep_utils_pymupdf_patch.py", "genie-ai-overlay/build-patches/comps_dataprep_langchain_classic_patch.py", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
 .build_template: &build_template
   stage: build
   image: docker:28
@@ -2093,115 +2062,6 @@ container_scanning:
   if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"'
   when: never
 
-contract:retriever-arango:
-  <<: *contract_template
-  needs:
-    - job: build:retriever-arango
-  variables:
-    IMAGE_NAME: "genie-ai-retriever-arango"
-    # Retriever in-image suite — ONLY tests that run against the retriever
-    # image's real comps (no repo-side tests, no dataprep-side tests → no skips).
-    # telemetry + streaming moved to `contract:unit` (repo-side); the ingest
-    # budget lives in `contract:dataprep-arango`.
-    CONTRACT_TEST_PATTERN: "test_contract_orchestrator_wire.py test_contract_label_filter.py test_contract_retriever_fusion.py test_contract_e2e_pipeline.py::test_label_filter_contract_roundtrip test_contract_e2e_pipeline.py::test_label_filter_contract_empty_is_noop test_contract_e2e_pipeline.py::test_e2e_graph_schedules_real_orchestrator test_contract_nfrp_budgets.py::test_wire_latency_within_budget test_contract_nfrp_budgets.py::test_budget_table_present"
-  rules:
-    - *train_skip
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *retriever_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *retriever_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *retriever_source_changes
-
-
-
-contract:retriever-arango-slim:
-  <<: *contract_template
-  needs:
-    - job: build:retriever-arango
-  variables:
-    IMAGE_NAME: "genie-ai-retriever-arango"
-    CONTRACT_TAG_PREFIX: "slim-"
-    CONTRACT_TEST_PATTERN: "test_contract_orchestrator_wire.py test_contract_label_filter.py test_contract_retriever_fusion.py test_contract_e2e_pipeline.py::test_label_filter_contract_roundtrip test_contract_e2e_pipeline.py::test_label_filter_contract_empty_is_noop test_contract_e2e_pipeline.py::test_e2e_graph_schedules_real_orchestrator test_contract_nfrp_budgets.py::test_wire_latency_within_budget test_contract_nfrp_budgets.py::test_budget_table_present"
-  rules:
-    - *train_skip
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *retriever_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *retriever_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *retriever_source_changes
-contract:reranker:
-  <<: *contract_template
-  needs:
-    - job: build:reranker
-  variables:
-    IMAGE_NAME: "genie-ai-reranker"
-    # Reranker in-image suite — verifies the v1.5 coupling surface:
-    # GenieTEIReranking adapter imports, OpeaComponent registration,
-    # ServiceType.RERANK enum, opea_telemetry decorator.
-    CONTRACT_TEST_PATTERN: "test_contract_reranker.py"
-  rules:
-    - *train_skip
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *reranker_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *reranker_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *reranker_source_changes
-
-contract:reranker-slim:
-  <<: *contract_template
-  needs:
-    - job: build:reranker
-  variables:
-    IMAGE_NAME: "genie-ai-reranker"
-    CONTRACT_TAG_PREFIX: "slim-"
-    CONTRACT_TEST_PATTERN: "test_contract_reranker.py"
-  rules:
-    - *train_skip
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *reranker_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *reranker_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *reranker_source_changes
 contract:dataprep-arango:
   <<: *contract_template
   needs:
@@ -2268,53 +2128,6 @@ contract:dataprep-arango-slim:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: *dataprep_source_changes
-contract:chatqna-server:
-  <<: *contract_template
-  needs:
-    - job: build:chatqna-server
-  variables:
-    IMAGE_NAME: "genie-ai-chatqna-server"
-    # Chatqna-shaped wire contract, run in the chatqna image. The retriever job
-    # runs the same file, but against the RETRIEVER's vendored comps — this one
-    # proves the image carrying the chat orchestrator builds a real
-    # ServiceOrchestrator graph and registers all four services.
-    #
-    # NOT `test_contract_mock_reality_parity.py`, tempting though it looks: it
-    # reads `../tests/conftest.py` for its stub inventory, and the template only
-    # docker-cp's `contracts/` into the container. With no conftest present the
-    # inventory is empty, every real comps module reads as a "missing stub", and
-    # the test fails for a reason that has nothing to do with the image.
-    CONTRACT_TEST_PATTERN: "test_contract_orchestrator_wire.py test_contract_llm_stream_offloop.py test_contract_nfrp_budgets.py::test_wire_latency_within_budget"
-  rules:
-    - *train_skip
-    # The monthly forced rebuild is the event most likely to shift the base
-    # image or the comps layout the /home/user/comps import path rests on —
-    # the contract lane must run then, not only on path-matching MRs.
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    # One source of truth for the paths: the same anchor the build job uses,
-    # so a path addition cannot drift between "rebuild the image" and "run
-    # the contract lane" again (configs/ssl/**/* already did).
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *chatqna_server_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *chatqna_server_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *chatqna_server_source_changes
-
-# Pure contract tests — repo-side, no built image needed (run in a plain venv).
-# These validate the harness logic + telemetry assertions against the repo's
-# dashboards (which live in the checkout, not in the module images). They never
-# skip: the harness dev-env tests pass here (real comps absent), and the
-# telemetry tests scan the repo dashboards available in the CI checkout.
 contract:unit:
   stage: contract-in-image
   image: python:3.11-slim
@@ -2325,7 +2138,7 @@ contract:unit:
   script:
     - cd genie-ai-overlay/contracts
     - mkdir -p ../../reports
-    - python -m pytest test_contract_harness.py test_contract_telemetry.py test_contract_http_budget.py test_contract_e2e_pipeline.py::test_streaming_metadata_event_shape test_contract_e2e_pipeline.py::test_label_filter_contract_roundtrip test_contract_e2e_pipeline.py::test_label_filter_contract_empty_is_noop -p no:cacheprovider --junitxml=../../reports/contract-report.xml
+    - python -m pytest test_contract_harness.py test_contract_telemetry.py test_contract_http_budget.py -p no:cacheprovider --junitxml=../../reports/contract-report.xml
   artifacts:
     when: always
     expire_in: *retention_short
@@ -3718,83 +3531,6 @@ promote:kong-config:
       changes:
         paths: ["api-gateway-solution/new-config/**/*", ".gitlab-ci.yml"]
 
-# genie-ai-chatqna-server
-build:chatqna-server:
-  <<: *build_template
-  variables:
-    IMAGE_NAME: "genie-ai-chatqna-server"
-    CONTEXT: "."
-    DOCKERFILE: "genie-ai-overlay/chatqna/Dockerfile-chatqna_genie-ai"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *chatqna_server_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *chatqna_server_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *chatqna_server_source_changes
-
-scan:chatqna-server:
-  <<: *scan_template
-  needs:
-    - job: build:chatqna-server
-  variables:
-    IMAGE_NAME: "genie-ai-chatqna-server"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *chatqna_server_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *chatqna_server_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *chatqna_server_source_changes
-
-promote:chatqna-server:
-  <<: *promote_template
-  needs:
-    - job: scan:chatqna-server
-      artifacts: true
-  variables:
-    IMAGE_NAME: "genie-ai-chatqna-server"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *chatqna_server_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *chatqna_server_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *chatqna_server_source_changes
-
 # genie-ai-dataprep-arango
 build:dataprep-arango:
   <<: *build_template
@@ -3808,9 +3544,9 @@ build:dataprep-arango:
     # and fails the build when the file is absent). The slim dataprep carries
     # no local model at all — the document conversion is delegated to a
     # remote docling-serve (DOCLING_ENDPOINT), the labelling to the remote
-    # vLLM and the embeddings to the remote TEI, exactly like the slim
-    # reranker and the slim retriever. That is why the PyTorch CPU index is
-    # not needed here.
+    # vLLM and the embeddings to the remote TEI (as the slim reranker and
+    # retriever lanes did before the legacy-query family deleted them,
+    # #3143). That is why the PyTorch CPU index is not needed here.
     #
     # The smoke test imports the MODULE-LEVEL imports of the vendored
     # `comps/dataprep/src/utils.py` — the surface the dataprep actually
@@ -3953,8 +3689,6 @@ promote:dataprep-arango:
       changes:
         paths: *dataprep_source_changes
 
-# genie-ai-retriever-arango
-
 promote:dataprep-arango-slim:
   <<: *promote_template
   needs:
@@ -4017,455 +3751,6 @@ scan:dataprep-arango-slim:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: *dataprep_source_changes
-build:retriever-arango:
-  <<: *build_template
-  variables:
-    IMAGE_NAME: "genie-ai-retriever-arango"
-    CONTEXT: "."
-    DOCKERFILE: "genie-ai-overlay/retriever/Dockerfile-retriever_genie-ai"
-    # SLIM variant (issue #2000): NO torch and NO sentence-transformers —
-    # the retriever's TEI branch is an HTTP client and langchain-huggingface
-    # imports sentence_transformers lazily, so the remote path needs neither.
-    # What is dropped is the LOCAL embedding fallback (HuggingFaceBgeEmbeddings),
-    # the branch the retriever takes only when no embedding endpoint is
-    # configured — which the external-GPU mode never is. Also left out: the
-    # packages no service imports (docling, easyocr, graspologic, the whole
-    # llama-index tree, langchain-{milvus,elasticsearch,mariadb,...}).
-    SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
-    SLIM_EXTRA_PIP_ARGS: ""
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *retriever_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *retriever_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *retriever_source_changes
-
-scan:retriever-arango:
-  <<: *scan_template
-  needs:
-    - job: build:retriever-arango
-  variables:
-    IMAGE_NAME: "genie-ai-retriever-arango"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *retriever_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *retriever_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *retriever_source_changes
-
-promote:retriever-arango:
-  <<: *promote_template
-  needs:
-    - job: scan:retriever-arango
-      artifacts: true
-  variables:
-    IMAGE_NAME: "genie-ai-retriever-arango"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *retriever_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *retriever_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *retriever_source_changes
-
-# genie-ai-reranker
-
-promote:retriever-arango-slim:
-  <<: *promote_template
-  needs:
-    - job: scan:retriever-arango-slim
-      artifacts: true
-  variables:
-    IMAGE_NAME: "genie-ai-retriever-arango"
-    # The slim variant is promoted under its own tag family: `:main-slim`
-    # (and `:main-slim-<sha>`), and `:latest-slim` for the latest RELEASE
-    # (`:vX.Y.Z-slim` for that release). `latest` stays with the fat image —
-    # every existing deployment pulls that one, and it must not silently
-    # switch to the slim build (the slim dataprep carries no local
-    # converter).
-    PROMOTE_TAG_PREFIX: "slim-"
-    TAG_SUFFIX: "-slim"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *retriever_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *retriever_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *retriever_source_changes
-
-scan:retriever-arango-slim:
-  <<: *scan_template
-  needs:
-    - job: build:retriever-arango
-  variables:
-    IMAGE_NAME: "genie-ai-retriever-arango"
-    # The slim variant is a DIFFERENT image (different layers, different
-    # digest) in the same repository: it needs its own scan, its own
-    # vulnerability report and its own SBOM.
-    CS_TAG_PREFIX: "slim-"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *retriever_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *retriever_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *retriever_source_changes
-build:reranker:
-  <<: *build_template
-  variables:
-    IMAGE_NAME: "genie-ai-reranker"
-    CONTEXT: "."
-    DOCKERFILE: "genie-ai-overlay/reranker/Dockerfile-reranker_genie-ai"
-    # SLIM variant (issue #2000): NO torch at all — the reranker is a
-    # pure TEI/OVMS client (OPEA v1.5's integrations/tei.py is a remote
-    # AsyncInferenceClient), so it has no local-model path to preserve
-    # and the CUDA stack was dead weight in every deployment.
-    SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
-    SLIM_EXTRA_PIP_ARGS: ""
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *reranker_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *reranker_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *reranker_source_changes
-
-scan:reranker:
-  <<: *scan_template
-  needs:
-    - job: build:reranker
-  variables:
-    IMAGE_NAME: "genie-ai-reranker"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *reranker_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *reranker_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *reranker_source_changes
-
-promote:reranker:
-  <<: *promote_template
-  needs:
-    - job: scan:reranker
-      artifacts: true
-  variables:
-    IMAGE_NAME: "genie-ai-reranker"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *reranker_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *reranker_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *reranker_source_changes
-
-# genie-ai-embedding
-
-promote:reranker-slim:
-  <<: *promote_template
-  needs:
-    - job: scan:reranker-slim
-      artifacts: true
-  variables:
-    IMAGE_NAME: "genie-ai-reranker"
-    # The slim variant is promoted under its own tag family: `:main-slim`
-    # (and `:main-slim-<sha>`), and `:latest-slim` for the latest RELEASE
-    # (`:vX.Y.Z-slim` for that release). `latest` stays with the fat image —
-    # every existing deployment pulls that one, and it must not silently
-    # switch to the slim build (the slim dataprep carries no local
-    # converter).
-    PROMOTE_TAG_PREFIX: "slim-"
-    TAG_SUFFIX: "-slim"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *reranker_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *reranker_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *reranker_source_changes
-
-scan:reranker-slim:
-  <<: *scan_template
-  needs:
-    - job: build:reranker
-  variables:
-    IMAGE_NAME: "genie-ai-reranker"
-    # The slim variant is a DIFFERENT image (different layers, different
-    # digest) in the same repository: it needs its own scan, its own
-    # vulnerability report and its own SBOM.
-    CS_TAG_PREFIX: "slim-"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *reranker_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *reranker_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *reranker_source_changes
-build:embedding:
-  <<: *build_template
-  variables:
-    IMAGE_NAME: "genie-ai-embedding"
-    CONTEXT: "."
-    DOCKERFILE: "genie-ai-overlay/embedding/Dockerfile-embedding_genie-ai"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *embedding_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *embedding_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *embedding_source_changes
-
-scan:embedding:
-  <<: *scan_template
-  needs:
-    - job: build:embedding
-  variables:
-    IMAGE_NAME: "genie-ai-embedding"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *embedding_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *embedding_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *embedding_source_changes
-
-promote:embedding:
-  <<: *promote_template
-  needs:
-    - job: scan:embedding
-      artifacts: true
-  variables:
-    IMAGE_NAME: "genie-ai-embedding"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *embedding_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *embedding_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *embedding_source_changes
-
-# genie-ai-textgen
-build:textgen:
-  <<: *build_template
-  variables:
-    IMAGE_NAME: "genie-ai-textgen"
-    CONTEXT: "."
-    DOCKERFILE: "genie-ai-overlay/textgen/Dockerfile-textgen_genie-ai"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *textgen_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *textgen_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *textgen_source_changes
-
-scan:textgen:
-  <<: *scan_template
-  needs:
-    - job: build:textgen
-  variables:
-    IMAGE_NAME: "genie-ai-textgen"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *textgen_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *textgen_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *textgen_source_changes
-
-promote:textgen:
-  <<: *promote_template
-  needs:
-    - job: scan:textgen
-      artifacts: true
-  variables:
-    IMAGE_NAME: "genie-ai-textgen"
-  rules:
-    - *train_skip
-    - if: $FORCE_IMAGE_REBUILD == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: *textgen_source_changes
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *textgen_source_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths: *textgen_source_changes
-
 # genie-ai-postgres-init
 build:postgres-init:
   <<: *build_template
@@ -5257,15 +4542,27 @@ docs:validate:
     # names no server — so a broken canonical manifest still fails the
     # job.
     #
-    # The artifact tier has a SECOND rendering, and it is not covered: a
+    # The artifact tier has a SECOND rendering, now covered (#3270): a
     # failure inside the body transfer (a read timeout, a truncated body,
-    # a reset mid-transfer) is raised outside urllib's own error
-    # wrapping, so ansible-core renders it as "due to the following
+    # a reset mid-transfer, a broken pipe) is raised outside urllib's own
+    # error wrapping, so ansible-core renders it as "due to the following
     # unforeseen error: ...". The same branch renders the sha256
-    # mismatch, so matching that wording whole would swallow corruption
-    # into a green job. Such a failure stays loud instead — the safe
-    # direction. Tracked in #3270.
+    # mismatch, so the guard names the TRANSPORT (the words the transfer
+    # failures render: "timed out", "N bytes read, M more expected",
+    # "Connection reset by peer", "Broken pipe") and not the branch — a
+    # hash mismatch is a corruption/tamper signal, the opposite of an
+    # outage, and stays loud.
     #
+    # A HANGING endpoint raises nothing to match: the canonical attempt
+    # carries a coreutils "timeout 900" bound and its exit status (124)
+    # routes into the fallback branch below, the way an erroring endpoint
+    # does (#3270). Exit 124 is what coreutils timeout reports for a hung
+    # child — and also what a child that exits 124 on its own reports;
+    # ansible-galaxy does not use that code (it exits 1 on failure), so
+    # the 124 branch engages the fallback only on a genuine bound. The
+    # shapes are pinned by
+    # tests/docs-validate/check-galaxy-trigger-shapes.sh, which reads the
+    # pattern from this file and asserts each fixture both ways.
     # The fallback installs with --offline, so its resolver never asks
     # galaxy for anything. An incomplete fallback manifest then fails
     # naming the requirement it could not satisfy, instead of a galaxy
@@ -5275,489 +4572,36 @@ docs:validate:
     # version through LooseVersion, which raises on a sha; --force skips
     # that comparison and reinstalls the pinned release.
     - |
-      if ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1; then
-        cat /tmp/collection-install.log
-        MANIFEST=deploy/ansible/requirements.yml
-      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])" /tmp/collection-install.log; then
-        cat /tmp/collection-install.log
-        echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
+      # The fallback install exists ONCE: both failure branches (the
+      # timeout bound and the endpoint shapes) call the same function, so
+      # a flag edit cannot land in one branch and miss the other.
+      fallback_install() {
         ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
         MANIFEST=deploy/ansible/requirements-git.yml
+      }
+      RC=0
+      timeout 900 ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1 || RC=$?
+      if [ "$RC" -eq 0 ]; then
+        cat /tmp/collection-install.log
+        MANIFEST=deploy/ansible/requirements.yml
+      elif [ "$RC" -eq 124 ]; then
+        cat /tmp/collection-install.log
+        echo "the canonical install timed out after 900 s (a hanging endpoint raises nothing to match) - falling back to the git-pinned manifest"
+        fallback_install
+      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])|Failed to download collection tar from .* due to the following unforeseen error: .*(timed out|bytes read, [0-9]+ more expected|Connection reset by peer|Broken pipe)" /tmp/collection-install.log; then
+        cat /tmp/collection-install.log
+        echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
+        fallback_install
       else
         cat /tmp/collection-install.log
         exit 1
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
-    # Seven invariants of the install, asserted rather than assumed.
-    # The index is one line each; the rationale lives once, at the
-    # decision point that enforces the invariant.
-    #
-    # 1. declared == installed (for the manifest that was used).
-    # 2. the fallback declares every collection the canonical one does.
-    # 3. the pins are the release commits their tags point at (github-gated).
-    # 4. the controller supports every PINNED collection.
-    # 5. a GALAXY entry whose floor the controller does not meet is
-    #    REPORTED, not asserted.
-    # 6. the FALLBACK installs, on an ordinary day, into its own path.
-    # 7. the fallback's pins versus the release galaxy resolves TODAY are
-    #    compared, and a difference is named.
-    - |
-      python3 - <<'PY'
-      import os
-      import pathlib
-      import re
-      import subprocess
-
-      import yaml
-      from packaging.specifiers import SpecifierSet
-      from packaging.version import Version
-
-      from ansible.constants import COLLECTIONS_PATHS
-      from ansible.release import __version__ as ANSIBLE_VERSION
-
-      canonical = pathlib.Path("deploy/ansible/requirements.yml")
-      fallback = pathlib.Path("deploy/ansible/requirements-git.yml")
-      # The fallback's own collections live in their OWN path: the
-      # manifest's install must not be disturbed by the verification
-      # below, and the verification must not be able to pass because of
-      # what the manifest's install left behind.
-      fallback_root = pathlib.Path("/tmp/fallback-collections")
-
-      def entries_of(manifest):
-          """A manifest's entries: one reader for the format."""
-          return {
-              entry["name"]: entry
-              for entry in yaml.safe_load(manifest.read_text())["collections"]
-          }
-
-      def pins_of(text):
-          """The pin of a git entry is `version: <sha> # <tag>`.
-
-          This is a SECOND, text-level reader of the manifest on purpose:
-          the release tag exists only in the YAML comment, which
-          yaml.safe_load drops, and deriving it from MANIFEST.json would
-          make the version==tag comparison tautological — the tag would
-          be DEFINED as the installed version. The release-commit check
-          would survive that: the upstream tag still has to point at the
-          pinned sha.
-          """
-          pins = {}
-          for block in re.split(r"(?m)^\s*-\s+name:\s*", text)[1:]:
-              pin = re.search(r"version:\s*([0-9a-f]{40})\s*#\s*(\S+)", block)
-              if pin:
-                  # The same key space as entries_of: the YAML name
-                  # without its quotes.
-                  pins[block.split()[0].strip("\"'")] = (
-                      pin.group(1),
-                      pin.group(2),
-                  )
-          return pins
-
-      def release_commit(fqcn, entry, sha, tag):
-          """The commit the release tag points at, or a named failure.
-
-          The peeled ref (`^{}`) is that commit; the plain ref names the
-          TAG OBJECT of an annotated tag, whose hash is never the release
-          commit — so the plain ref is only a fallback for lightweight
-          tags, and comparing against it would fail every annotated-tag
-          pin (or accept a pin equal to the tag-object hash, on the wrong
-          object).
-          """
-          source = entry.get("source")
-          assert source, f"{fqcn} has no source"
-          try:
-              remote = subprocess.run(
-                  [
-                      "git",
-                      "ls-remote",
-                      "--tags",
-                      source,
-                      f"refs/tags/{tag}*",
-                  ],
-                  capture_output=True,
-                  text=True,
-                  check=True,
-                  timeout=60,
-              ).stdout
-          except (
-              subprocess.CalledProcessError,
-              subprocess.TimeoutExpired,
-              OSError,
-          ) as exc:
-              detail = getattr(exc, "stderr", "") or ""
-              if isinstance(detail, bytes):
-                  detail = detail.decode(errors="replace")
-              detail = detail.strip()
-              raise AssertionError(
-                  f"{fqcn}: could not read the {tag} tag from {source} "
-                  f"({detail or exc}) — the pinned repository is unreachable"
-              ) from exc
-          refs = {}
-          for line in remote.splitlines():
-              commit, _, ref = line.partition("\t")
-              refs[ref] = commit
-          tagged = refs.get(
-              f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}")
-          )
-          assert tagged == sha, (
-              f"{fqcn} is pinned at {sha} but the {tag} release commit is "
-              f"{tagged} — the pin must be the commit the tag points at, "
-              f"the one galaxy serves for that release"
-          )
-
-      def installed_version(base, fqcn):
-          """The version an installed collection's MANIFEST.json declares.
-
-          `base` is the ansible_collections directory the install went to
-          (the same convention as `root` below).
-          """
-          namespace, _, name = fqcn.partition(".")
-          return yaml.safe_load(
-              (base / namespace / name / "MANIFEST.json").read_text()
-          )["collection_info"]["version"]
-
-      def requires_ansible_spec(base, fqcn):
-          """A collection's (spec TEXT, SpecifierSet), or None.
-
-          None means the collection declares no floor (no meta/runtime.yml,
-          or no requires_ansible in it). An UNREADABLE spec is a named
-          failure, not a skip. The text rides along because the messages
-          interpolate it verbatim, the way the collection declares it.
-          `base` is the ansible_collections directory, as in `root`.
-          """
-          namespace, _, name = fqcn.partition(".")
-          runtime = base / namespace / name / "meta" / "runtime.yml"
-          if not runtime.exists():
-              return None
-          spec = yaml.safe_load(runtime.read_text()).get("requires_ansible")
-          if not spec:
-              return None
-          if isinstance(spec, list):
-              spec = ",".join(spec)
-          try:
-              return spec, SpecifierSet(spec)
-          except Exception as exc:
-              raise AssertionError(
-                  f"{fqcn} declares an unreadable requires_ansible "
-                  f"({spec!r}): {exc}"
-              ) from exc
-
-      def github_reachable():
-          """Can this runner reach github.com? One cheap probe.
-
-          The fallback installs from git, so both its verification and
-          its release-commit check need github. They are SKIPPED when it
-          is unreachable — a job built to survive one upstream outage must
-          not become hostage to a second one — and the skip is announced.
-
-          The probe asks for a repository the fallback does NOT use, so
-          a renamed upstream (a real defect, which the install below must
-          catch) is not mistaken for an outage of github itself.
-          """
-          try:
-              subprocess.run(
-                  [
-                      "git",
-                      "ls-remote",
-                      "--exit-code",
-                      "-q",
-                      "https://github.com/ansible/ansible.git",
-                      "HEAD",
-                  ],
-                  capture_output=True,
-                  text=True,
-                  check=True,
-                  timeout=60,
-              )
-          except Exception:
-              return False
-          return True
-
-      canonical_entries = entries_of(canonical)
-      fallback_text = fallback.read_text()
-      fallback_entries = entries_of(fallback)
-
-      # Invariant 2: the fallback declares every collection the canonical
-      # one does. The fallback stands in for the canonical manifest, so a
-      # collection added to the canonical and forgotten here would leave
-      # the fallback installing a strictly smaller set — and the deploy
-      # would break during the outage, in exactly the way the fallback's
-      # own dependency comment warns about.
-      undeclared = set(canonical_entries) - set(fallback_entries)
-      assert not undeclared, (
-          f"{canonical} declares {sorted(canonical_entries)} but {fallback} "
-          f"is missing {sorted(undeclared)} — the fallback must declare "
-          f"every collection the canonical one does"
-      )
-      for name, entry in fallback_entries.items():
-          assert entry.get("type") == "git" and entry.get("source"), (
-              f"{fallback} entry {name} is not a git source — the fallback "
-              f"is installed with --offline, which never reaches galaxy"
-          )
-
-      # The fallback's pins are verified on every pipeline, not only when
-      # the fallback was the manifest installed.
-      fallback_pins = pins_of(fallback_text)
-      # Coverage is asserted, not inferred: a pin the regex cannot parse
-      # (a truncated sha, a tag instead of a sha, a missing release
-      # comment) would otherwise be skipped in silence, and the tag lives
-      # ONLY in that comment - so an unpinned entry is an unverified one.
-      unpinned = set(fallback_entries) - set(fallback_pins)
-      assert not unpinned, (
-          f"{fallback} entries {sorted(unpinned)} have no "
-          f"`version: <sha> # <tag>` pin - the release tag lives only in "
-          f"that comment, so an entry without one cannot be verified"
-      )
-      # The OTHER direction of the same key space: a pin whose entry the
-      # YAML reader never saw. Reachable when the manifest carries a
-      # block scalar whose text contains a `- name:` line - the text
-      # reader cannot tell whether that line is a comment. Without this
-      # assert the phantom pin escapes every check in SILENCE: the loops
-      # below walk the ENTRIES and look pins up, so nothing reads the
-      # phantom again, and on an outage day invariant 7 is skipped too -
-      # the gate would pass green with an unverified pin in the file.
-      phantom = set(fallback_pins) - set(fallback_entries)
-      assert not phantom, (
-          f"{fallback} has pins for {sorted(phantom)} but declares no such "
-          f"collection - the pins and the entries must name the same set"
-      )
-
-      manifest = pathlib.Path(
-          pathlib.Path("/tmp/collections-manifest").read_text().strip()
-      )
-      manifest_text = manifest.read_text()
-      entries = entries_of(manifest)
-      declared = set(entries)
-      pins = pins_of(manifest_text)
-      # The canonical manifest ran when galaxy answered; the fallback ran
-      # when it did not. Which one ran decides what still needs proving.
-      canonical_used = manifest == canonical
-
-      root = pathlib.Path(COLLECTIONS_PATHS[0]) / "ansible_collections"
-      installed = {
-          f"{entry.parent.name}.{entry.name}"
-          for entry in root.glob("*/*")
-          if entry.is_dir()
-      }
-      # Invariant 1: declared == installed. For a git source
-      # ansible-galaxy takes the collection's NAME from the repo's own
-      # metadata, not from the `name:` line in the manifest, so a wrong
-      # name there installs something else silently — and the `cartesian`
-      # probe in `script:` only proves community.general is present, so
-      # nothing else would catch it.
-      missing = declared - installed
-      assert not missing, (
-          f"{manifest} declares {sorted(declared)} but "
-          f"{sorted(missing)} are not installed"
-      )
-
-      # Invariant 3 and 6: the pins are the release commits their tags
-      # point at, and the fallback really installs.
-      #
-      # Both need github.com. When it is reachable they run on EVERY
-      # pipeline - the pins because a mistyped SHA must not sit undetected
-      # until the outage that uses it, and the install because the
-      # fallback is exercised only while galaxy is down, so nothing else
-      # would notice that it stopped installing (an unlisted dependency, a
-      # mistyped source URL, a renamed upstream repo). When github is
-      # unreachable both are SKIPPED, and the skip is announced: a job
-      # built to survive one upstream outage must not become hostage to a
-      # second one.
-      #
-      # The fallback is verified in its OWN path, so the manifest's own
-      # collections are not disturbed by the check that stands in for the
-      # outage they would be installed through. The check runs on EVERY
-      # pipeline github is reachable from - not only when the canonical
-      # manifest ran: on an outage day the before_script has already
-      # installed the fallback into the DEFAULT path, where the resolver
-      # can satisfy a missing dependency from what the canonical attempt
-      # left behind, so an incomplete fallback manifest would install
-      # green exactly when the fallback is the thing being relied on.
-      github = github_reachable()
-      if github:
-          try:
-              # The install's own output is a wall of git noise on
-              # success, so it is captured and printed only when it
-              # fails - then the failure is named, because "the
-              # fallback does not install" is the one thing this
-              # whole check exists to catch.
-              subprocess.run(
-                  [
-                      "ansible-galaxy",
-                      "collection",
-                      "install",
-                      "--offline",
-                      "--force",
-                      "-p",
-                      str(fallback_root),
-                      "-r",
-                      str(fallback),
-                  ],
-                  check=True,
-                  capture_output=True,
-                  text=True,
-                  # The collections path is the fallback's own, so
-                  # the resolver cannot satisfy a missing dependency
-                  # from a collection the manifest's own install left
-                  # behind: the check has to fail on an INCOMPLETE
-                  # fallback manifest, and a leftover install would
-                  # hide exactly that.
-                  env={
-                      **os.environ,
-                      "ANSIBLE_COLLECTIONS_PATH": str(fallback_root),
-                  },
-                  # The install clones three upstream repositories, so
-                  # it is bounded: a hung clone must not stall the lint
-                  # stage until the job timeout.
-                  timeout=900,
-              )
-          except subprocess.TimeoutExpired as exc:
-              # A timeout carries the partial output too: print it, so a
-              # 900 s diagnosis does not start blind on WHICH clone hung.
-              # On POSIX the exception attaches the streams as BYTES even
-              # under text=True (the decode happens on the success path
-              # only), so they are decoded here, the way release_commit
-              # decodes its own stderr.
-              for stream in (exc.stdout, exc.stderr):
-                  if isinstance(stream, bytes):
-                      print(stream.decode(errors="replace"))
-                  else:
-                      print(stream or "")
-              raise AssertionError(
-                  f"the fallback install from {fallback} timed out after "
-                  f"{exc.timeout} s - a hung clone is not a verified fallback"
-              ) from exc
-          except subprocess.CalledProcessError as exc:
-              print(exc.stdout or "")
-              print(exc.stderr or "")
-              raise AssertionError(
-                  f"the fallback install from {fallback} FAILED - the "
-                  f"fallback is the mechanism this job exists for, and "
-                  f"it must install"
-              ) from exc
-          verified = {
-              f"{entry.parent.name}.{entry.name}"
-              for entry in (fallback_root / "ansible_collections").glob("*/*")
-              if entry.is_dir()
-          }
-          assert verified == set(fallback_entries), (
-              f"the fallback install produced {sorted(verified)} but "
-              f"{fallback} declares {sorted(fallback_entries)}"
-          )
-          # Invariant 4 for the PINNED collections, on every pipeline.
-          # A pinned version does not move, so its floor is a stable
-          # constraint; ansible-core only started EXCLUDING an
-          # incompatible collection at install time in 2.21, and before
-          # that the check was a load-time warning — so a controller below
-          # the floor fails at run time on the deploy host, and here it
-          # fails in the job instead. The declared loop below asserts the
-          # floor only when the fallback was the manifest installed, so
-          # without this a pin bumped to a release whose floor outruns the
-          # controller would sit undetected until the outage day it
-          # finally fires. The version and floor checks run here, over the
-          # verification install, before the network loop: a local defect
-          # fails before any ls-remote traffic.
-          for fqcn, entry in sorted(fallback_entries.items()):
-              tag = fallback_pins[fqcn][1]
-              version = installed_version(fallback_root / "ansible_collections", fqcn)
-              assert version == tag, (
-                  f"the fallback installed {fqcn} at version {version}, "
-                  f"but its pin names {tag}"
-              )
-              parsed = requires_ansible_spec(fallback_root / "ansible_collections", fqcn)
-              assert parsed is None or parsed[1].contains(
-                  Version(ANSIBLE_VERSION).base_version
-              ), (
-                  f"{fqcn} requires ansible{parsed[0]} but this job runs "
-                  f"ansible-core {ANSIBLE_VERSION}"
-              )
-          for fqcn, entry in sorted(fallback_entries.items()):
-              sha, tag = fallback_pins[fqcn]
-              release_commit(fqcn, entry, sha, tag)
-      else:
-          print(
-              "::warning::github.com is unreachable - the fallback's "
-              "release-commit pins and its own install were NOT verified in "
-              "this pipeline. A job built to survive one upstream outage "
-              "must not become hostage to a second one."
-          )
-
-      for fqcn in sorted(declared):
-          namespace, _, name = fqcn.partition(".")
-          path = root / namespace / name
-
-          if entries[fqcn].get("type") == "git":
-              assert fqcn in pins, (
-                  f"{fqcn} has no `version: <sha> # <tag>` pin in {manifest}"
-              )
-              tag = pins[fqcn][1]
-              version = installed_version(root, fqcn)
-              assert version == tag, (
-                  f"{fqcn} installed at version {version}, but its pin names "
-                  f"{tag}"
-              )
-
-          parsed = requires_ansible_spec(root, fqcn)
-          if parsed is None:
-              continue
-          spec, supported = parsed
-          if entries[fqcn].get("type") == "git":
-              assert supported.contains(Version(ANSIBLE_VERSION).base_version), (
-                  f"{fqcn} requires ansible{spec} but this job runs "
-                  f"ansible-core {ANSIBLE_VERSION}"
-              )
-          elif not supported.contains(Version(ANSIBLE_VERSION).base_version):
-              # Invariant 5: a GALAXY entry whose floor the controller
-              # does not meet is REPORTED, not asserted — its version
-              # moves with galaxy, so its floor moves too, and asserting
-              # it would turn every unrelated merge request red the day
-              # galaxy's newest release outruns this job's controller. A
-              # GitLab annotation, not a bare print: it surfaces in the
-              # merge request's pipeline view, where a line in a green
-              # log does not. It does NOT reach the deploy hosts: the
-              # operator's own install resolves the same newest release,
-              # and below ansible-core 2.21 the floor is a load-time
-              # warning there — the annotation names the drift where the
-              # merge request is read, it does not prevent the deploy.
-              print(
-                  f"::warning::{fqcn} requires ansible{spec} but this job runs "
-                  f"ansible-core {ANSIBLE_VERSION} - the collection does not "
-                  f"support this controller. ansible-core only excludes such a "
-                  f"collection at install time from 2.21; below that it is a "
-                  f"load-time warning, and the deploy host may be older still."
-              )
-
-      # Invariant 7: the fallback pins a DATE. The canonical range
-      # resolves to galaxy's NEWEST release, so the two paths can serve
-      # different releases of the same collection - the fallback is
-      # usually BEHIND (a newer release shipped), but it can be AHEAD
-      # (a pin bumped during the outage for a release galaxy has not
-      # published again). The message states both versions and does not
-      # say which one is newer; bumping the fallback's SHA stays a
-      # deliberate edit. A pin the canonical install did not place is
-      # NAMED too - a silent skip would be an unchecked drift.
-      if canonical_used:
-          for fqcn, (sha, tag) in sorted(fallback_pins.items()):
-              namespace, _, name = fqcn.partition(".")
-              path = root / namespace / name
-              if not path.exists():
-                  print(
-                      f"::warning::{fqcn} is pinned in the fallback at {tag} "
-                      f"but the canonical install did not place it - the "
-                      f"drift between the two install paths cannot be "
-                      f"checked for it"
-                  )
-                  continue
-              resolved = installed_version(root, fqcn)
-              if resolved != tag:
-                  print(
-                      f"::warning::galaxy resolved {fqcn} to {resolved} while "
-                      f"the fallback pins {tag} - the two install paths serve "
-                      f"different releases of this collection"
-                  )
-
-      print(f"OK {sorted(declared)} from {manifest} on ansible-core {ANSIBLE_VERSION}")
-      PY
+    # The install's invariants, asserted rather than assumed.
+    # The gate and its rationale live in scripts/ci/ansible-collection-gate.py
+    # (moved out of this heredoc by #3283, per the repo's gate convention),
+    # with its pytest twin at scripts/ci/test_ansible_collection_gate.py.
+    - python3 scripts/ci/ansible-collection-gate.py
   script:
     - ansible-playbook --syntax-check deploy/ansible/deploy.yml
     - ansible-playbook --syntax-check deploy/ansible/deploy-gpu.yml
@@ -5785,8 +4629,8 @@ docs:validate:
     # and the missing-variable case below asserts the render FAILS.
     - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-rocm.yaml" -c local -e "gpu_vendor=rocm vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct vllm_translation_model_id=google/gemma-3-4b-it"
     - ansible localhost -m ansible.builtin.template -a "src=deploy/ansible/templates/docker-compose.gpu.yaml.j2 dest=/tmp/gpu-nvidia.yaml" -c local -e "vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct vllm_translation_model_id=google/gemma-3-4b-it"
-    - grep -q "vllm-reranker" /tmp/gpu-rocm.yaml
-    - '! grep -q "vllm-reranker" /tmp/gpu-nvidia.yaml'
+    - grep -q "vllm-embedding" /tmp/gpu-rocm.yaml
+    - '! grep -q "vllm-embedding" /tmp/gpu-nvidia.yaml'
     # The tool-calling pin: the granite4 flags render ONLY when
     # the served model is Granite 4.x. Asserted STRUCTURALLY (parsed YAML,
     # not substring grep — a grep passes on a corrupted render): the flags in
@@ -5823,6 +4667,13 @@ docs:validate:
     # The gate expressions are EXTRACTED from the playbook and the .env
     # template and rendered through a real ansible run.
     - bash tests/ansible-flags/check-flag-gates.sh
+    # The galaxy trigger's shape gate (#3270): the fallback trigger is the
+    # one place where a widened pattern turns a failure into a silent
+    # pass. The gate reads the pattern from this file (never a copy) and
+    # asserts each endpoint-failure shape matches and each loud shape
+    # (the Downloading progress line, the artifact 404/429, the sha256
+    # mismatch, a collection galaxy does not carry) stays loud.
+    - bash tests/docs-validate/check-galaxy-trigger-shapes.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -5830,6 +4681,9 @@ docs:validate:
         - "docs/**/*"
         - "tests/ansible-non-root/**/*"
         - "tests/ansible-flags/**/*"
+        - "tests/docs-validate/**/*"
+        - "scripts/ci/ansible-collection-gate.py"
+        - "scripts/ci/test_ansible_collection_gate.py"
         - "CLAUDE.md"
         - ".gitlab-ci.yml"
       when: on_success
@@ -6354,7 +5208,7 @@ test:sitecustomize:
         - "test-sitecustomize-"
   script:
     - mkdir -p reports
-    - OPEA_SSL_SKIP_VERIFY=1 pytest tests/config/ssl/test_genie_ssl_patch.py -v --junitxml=reports/pytest-sitecustomize.xml --cov=configs.ssl.genie_ssl_patch --cov-report=term --cov-report=xml:reports/coverage.xml
+    - MODEL_SSL_SKIP_VERIFY=1 pytest tests/config/ssl/test_genie_ssl_patch.py -v --junitxml=reports/pytest-sitecustomize.xml --cov=configs.ssl.genie_ssl_patch --cov-report=term --cov-report=xml:reports/coverage.xml
   coverage: '/^TOTAL\s+\S+\s+\S+\s+(\d+)%/'
   artifacts:
     when: always
@@ -6380,6 +5234,10 @@ test:rag-benchmarks:
   stage: test
   interruptible: true
   before_script:
+    # The V03 capture suite reads the chart identity through `git` (the
+    # worktree blob the capture pins), and python:3.11-slim ships no git
+    # binary — install it before anything imports the capture script.
+    - apt-get update -qq && apt-get install -y -qq git >/dev/null
     # The config-B driver consumption test assembles the agent-service's
     # pipeline IN-PROCESS: it imports the service's assembly, and with it
     # the service's runtime closure (the telemetry facade → opentelemetry,
@@ -6396,7 +5254,13 @@ test:rag-benchmarks:
   script:
     - cd tests/rag-benchmarks/eval
     - pytest -q --junitxml=../../../reports/rag-benchmarks-report.xml
-    - cd ..
+    - cd ../../..
+    # The V03 deployed-baseline capture's unit suite: the only pin on the
+    # capture script's workload/model/probe tables (the reference E01
+    # measures against) — without this line the tables could break and no
+    # lane would notice until the next live capture.
+    - pytest scripts/baseline/tests/test_capture_deployed_baseline.py -q --junitxml=reports/rag-benchmarks-v03capture-report.xml
+    - cd tests/rag-benchmarks
     - pytest test_capture_baseline.py -q --junitxml=../../reports/rag-benchmarks-capture-report.xml
     # The evaluation-protocol suite (stories 4.1 + 4.2 + 4.3 + 4.4 + 4.5): set
     # validation, run manifests, the partial-order gate, capture-artifact
@@ -6414,6 +5278,7 @@ test:rag-benchmarks:
       junit:
         - reports/rag-benchmarks-report.xml
         - reports/rag-benchmarks-capture-report.xml
+        - reports/rag-benchmarks-v03capture-report.xml
         - reports/rag-benchmarks-protocol-report.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -6447,9 +5312,6 @@ test:rag-benchmarks:
         # And the E2E fixture the graded gold names as a source document —
         # rewriting it would invalidate the set's verbatim contract.
         - "tests/e2e/fixtures/test-document.md"
-        # The protocol mirrors the server's label rule and pins itself
-        # against it — a change to the server's rule must run this job.
-        - "genie-ai-overlay/core/label_contract.py"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
@@ -6577,7 +5439,7 @@ test:flutter:
 
 # --- Merge-train e2e trigger filters (#1264) ---
 # One shared changes: filter for the two merge-train e2e jobs, as a hidden
-# anchor — same idiom as .chatqna_server_source_changes above — so a path
+# anchor — same idiom as .dataprep_source_changes above — so a path
 # addition cannot drift between e2e:playwright and its needs-partner
 # e2e:integration: both jobs alias this one list, which makes the subset
 # relation GitLab requires for a hard `needs` (a train whose paths
@@ -6677,15 +5539,30 @@ chart:lint:
     # this number is the operator's sizing knob. Measured cost of the
     # target-branch fetch in isolation: ~54 MB of git objects at depth
     # 200. The 2.1 GB that motivated the depth-1 checkout is the FULL
-    # CLONE (its largest single blob is 33.5 MB), and it stays out of
-    # reach because a fetch by NAME never walks to the repository root.
+    # CLONE (its largest single blob is 33.5 MB): the deepen loop below
+    # walks the target branch to the RELEASE LINE's root when the line's
+    # history is cut (a release line cannot be judged over the states the
+    # fetch reached — a version number the unread states spent would be
+    # invisible), so a merge-request pipeline's fetch now approaches the
+    # full clone. That is the accepted cost of judging a release line
+    # honestly, and CHART_HISTORY_MAX_DEPTH bounds its depth.
     CHART_HISTORY_DEPTH: "200"
     # The depth the chart version gate's job may reach: an ABSOLUTE
     # ceiling on the depth of the JUDGED chain — the one the counter
-    # measures (HEAD's first-parent chain; the OTHER chains a round
-    # deepens — a merge-request's source branch below the merge result —
-    # are NOT part of the measurement, so a checkout can hold more than
-    # this number in total) — not a number of commits to ADD. The gate
+    # measures (the chain the GATE judges: a checkout whose HEAD
+    # carries a second parent judges the merge result's FIRST parent
+    # (the target tip the result was built from); otherwise the release
+    # line under the ref the job fetched the target branch under
+    # (refs/remotes/origin/chart-target); and with no target branch
+    # carried under that ref (no target branch named, or the ref
+    # absent), the measurement falls back to HEAD's first-parent
+    # chain — the gate's THIRD carrier, the branch under its own name
+    # in the target project, is the STOP's test, not the budget's
+    # measure; the
+    # OTHER chains a round deepens — a merge-request's source branch
+    # below the merge result — are NOT part of the measurement, so a
+    # checkout can hold more than this number in total) — not a number
+    # of commits to ADD. The gate
     # reads the change's OWN commit range,
     # and that range starts at a commit the first fetch may not have
     # reached: the branch's fork point, or the merge request's diff
@@ -6693,24 +5570,50 @@ chart:lint:
     # 3) and the job deepens and asks again — so this number is where
     # the deepening stops, not where it starts.
     #
-    # The bound is a DEPTH, not a download volume: `--deepen=N` cannot
-    # limit a ref that has no shallow boundary yet (a freshly fetched
-    # branch arrives with its whole history), so a fetch the block did
-    # NOT make by name is not what this number describes. The counter
-    # is MEASURED fresh every round by the deepen script
-    # (`git rev-list --first-parent --count HEAD` in
+    # The counter is MEASURED fresh every round by the deepen script
+    # (`git rev-list --first-parent --count` of the release line in
     # scripts/ci/chart-lint-deepen.sh, #3125) — never accumulated per
     # round: the first cut added both of a round's deepens to the chain
     # only one of them advances, and the loop quit at roughly half the
-    # budget. The loop spends the budget until measurement + next step
-    # would pass this number, then fails with it named.
+    # budget. The loop CLIPS the round's deepening to the budget left
+    # (the step sequence doubles, so the last step before the ceiling
+    # overshoots it) and stops when a round adds nothing — the history
+    # cannot grow any more — then fails naming that cause: the knob
+    # cannot widen a deepening it already clips.
     #
     # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd:
     # the PRD-vs-main fork point sits 990 reachable commits (545
     # first-parent) behind the tip; #3006 ignores unrelated stale remote
     # branches, so the loop stops at the readable parent's fork point
-    # (counter 605). 2000 keeps headroom for the next rounds.
-    CHART_HISTORY_MAX_DEPTH: "2000"
+    # (counter 605).
+    #
+    # Raised from 2000 to 3000 on 2026-12-25 (!1751), then to 4000 the
+    # same day once the line's real length was measured: the knob now bounds the
+    # RELEASE LINE's own first-parent length, and the lines grow. The
+    # PRD line MEASURED 2179 commits (a FULL fetch — a shallow clone
+    # truncates both lines by the same 354) and gained 447 in 30 days,
+    # so it had ALREADY crossed the old ceiling: the budget stop would
+    # have fired on every pipeline touching it. 4000 covers the PRD line
+    # for ~4 months at that rate, and main (1863, +217/30 days) for
+    # ~10 months. The knob costs nothing until a line actually reaches it (the
+    # loop stops when the gate can answer, not when the ceiling is
+    # reached). Raise it as the lines grow — the budget message names the
+    # depth the deepening reached next to the ceiling.
+    CHART_HISTORY_MAX_DEPTH: "4000"
+    # The branches releases are published from, besides the default
+    # branch — ONE owner for the release-line list (#3183, #3191): the
+    # gate (chart-version-check.py) reads it for the judgment and the
+    # deepen script (chart-lint-deepen.sh) for its fetch plan.
+    # Whitespace-separated fnmatch globs. A new release line (a campaign
+    # branch, a new product release line) is a one-line change HERE — the
+    # place an operator looks when they open the line — not a code edit
+    # in two scripts. An EMPTY value means the default lines, never
+    # "none" (stripping them would judge every push as a feature
+    # branch's, with no collision check). The value below MUST equal the
+    # gate's DEFAULT_RELEASE_LINE_PATTERNS and the deepen script's
+    # fallback literal; test_the_release_line_lists_cannot_drift fails
+    # when the three copies drift.
+    CHART_RELEASE_LINE_PATTERNS: "*/prd release/*"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -6964,7 +5867,6 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
-      --set agent.enabled=true
       --set agent.webSearch.enabled=true
       > /tmp/rendered-full.yaml
     # The DEFAULT-render half of the branding contract (#3102), placed
@@ -7022,7 +5924,6 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
       --set opea.gpu.mode=in-cluster
-      --set agent.enabled=true
       > /tmp/rendered-incluster.yaml
     # The tool-calling pin on the in-cluster vLLM: asserted
     # STRUCTURALLY on the parsed Deployment args, mirroring the
@@ -7054,140 +5955,63 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
-      --set opea.legacyQuery.enabled=true
       --set opea.gpu.mode=in-cluster
       --set okf.enabled=true
       > /tmp/rendered-okf-incluster.yaml
-    # The opea / legacy-query split posture (#2359): with the OPEA tier on
-    # and the legacy-query tier at its default, the chatqna family renders
-    # NOTHING — no Deployment, no Service, no NetworkPolicy — while dataprep
-    # and its policy still render. Without this render, a gate that walks
-    # only the legacy-on surfaces could drift the default posture back to
-    # "opea implies chatqna" and no job would notice.
+    # The OPEA tier's default posture: dataprep is the only orchestrator the
+    # tier renders (the legacy-query family was deleted, #3143/#3144) — the
+    # render asserts dataprep's Deployment and NetworkPolicy exist and that
+    # NO deleted family workload leaks back (the scan below).
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
       --set observability.metrics.enabled=true
-      > /tmp/rendered-legacy-query-off.yaml
-    # The standalone family posture (#2376): the legacy-query gate ON with
-    # the tier OFF — the documented external-GPU rollback path
-    # (values.yaml opea.legacyQuery). The other two split-posture renders
-    # both carry opea.enabled=true, so a gate that AND-keyed the two
-    # switches would pass every one of them; this render is the one an
-    # AND-keyed helper fails.
-    - >-
-      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.legacyQuery.enabled=true
-      --set observability.metrics.enabled=true
-      > /tmp/rendered-legacy-query-standalone.yaml
+      > /tmp/rendered-opea-only.yaml
     - |
       python3 - <<'PY'
       import json, sys, yaml
 
-      # The family membership's data home is opea.legacyQuery.components in
-      # the chart values (#2376): this scan derives its tuple from it
-      # instead of carrying a hard-coded copy. The membership's own
-      # cross-checks (dataprep must never be listed; every component must
-      # name a dependencyGraph.opea node) are the pre-install hook's
-      # render-time guards — scripts/ci/render-guards-check.sh exercises
-      # them, and every render in this job fails through them before this
-      # block runs, so duplicating them here would be a second copy of one
-      # contract.
-      vals = yaml.safe_load(open('charts/genieai-umbrella/values.yaml'))
-      # A structurally broken values.yaml should crash the job — with a
-      # message naming the contract, not a bare KeyError (the data home is
-      # exactly what a follow-up refactor might rename).
-      legacy_query = ((vals or {}).get('opea') or {}).get('legacyQuery') or {}
-      components = legacy_query.get('components')
-      if not isinstance(components, list):
-          sys.exit('opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this scan derives its family tuple from (#2376)')
-      LEGACY = tuple(sorted(components))
-      opea_graph = (vals or {}).get('dependencyGraph') or {}
-      opea_graph = opea_graph.get('opea')
-      if not isinstance(opea_graph, dict):
-          sys.exit('dependencyGraph.opea is missing or not a mapping in charts/genieai-umbrella/values.yaml - the nodes every gate derives from (#2376)')
-      opea_nodes = set(opea_graph)
-      docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-off.yaml')) if d]
+      # The legacy-query family is DELETED (#3143/#3144): no chatqna,
+      # embedding, retriever, reranker or translation orchestrator workload
+      # may render in ANY posture, while dataprep — the tier's one surviving
+      # orchestrator — must render whole in the opea-only render (Deployment
+      # + NetworkPolicy + its dep-graph gate). The deleted names are spelled
+      # out: the check fails loudly if one of them reappears as a rendered
+      # workload, which is exactly the regression a partial revert produces.
+      LEGACY = ("chatqna", "embedding", "retriever", "reranker", "translation")
+      opea_graph = ((yaml.safe_load(open('charts/genieai-umbrella/values.yaml')) or {}).get('dependencyGraph') or {}).get('opea') or {}
+      if not isinstance(opea_graph, dict) or not opea_graph:
+          sys.exit('dependencyGraph.opea is missing or empty in charts/genieai-umbrella/values.yaml - the nodes every gate derives from')
+      leaked_nodes = sorted(set(opea_graph) & set(LEGACY))
+      if leaked_nodes:
+          sys.exit(f'dependencyGraph.opea still declares deleted family nodes: {leaked_nodes}')
+      docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-opea-only.yaml')) if d]
       names = {d.get('metadata', {}).get('name', '') for d in docs}
       deployments = {d['metadata']['name'] for d in docs if d.get('kind') == 'Deployment'}
       policies = {d['metadata']['name'] for d in docs if d.get('kind') == 'NetworkPolicy'}
-      leaked = [n for n in sorted(names) for part in LEGACY if n.endswith('umbrella-' + part)]
-      # umbrella-prefixed only for Deployments: the in-cluster MODEL
-      # Deployments are bare names (tei-reranker, vllm-translation) whose
-      # suffixes would collide with the family scan. The family's
-      # Services, VMServiceScrapes and NetworkPolicies are BARE-named
-      # though — scan those kinds for the exact names, or a dead scrape
-      # (a family scrape that outlived its Deployment) or a family
-      # policy whose gate drifted reaches the default posture
-      # invisible. The translation Deployment is bare-named too (it does
-      # not go through the fullname helper) — exact-match the Deployment
-      # names as well, or a drifted bare-named family Deployment reaches
-      # the default posture invisible.
-      for d in docs:
-          if d.get('kind') not in ('Service', 'VMServiceScrape', 'NetworkPolicy'):
-              continue
-          n = d.get('metadata', {}).get('name', '')
-          if n in LEGACY:
-              leaked.append(n)
-      leaked += [n for n in sorted(deployments) if n in LEGACY]
+      leaked = [n for n in sorted(names) for part in LEGACY if n.endswith('umbrella-' + part) or n == part]
       if leaked:
-          sys.exit(f'legacy-query family rendered with the tier off: {leaked}')
+          sys.exit(f'deleted legacy-query family workloads rendered in the opea-only posture: {leaked}')
       dataprep = [n for n in deployments if n.endswith('-dataprep')]
       if not dataprep:
           sys.exit('dataprep Deployment missing from the opea-only render')
       if 'dataprep' not in policies:
           sys.exit('dataprep NetworkPolicy missing from the opea-only render')
-      # The hook's derivation, asserted against the render (#2376): the
-      # dep-graph ConfigMap's enabled.json must give every node the gate
-      # the components list assigns it — off here for the family (the
-      # legacy-query gate is at its default), on for the tier nodes. This
-      # guards the HOOK template only: the expected values derive from
-      # the same list the hook reads, so the assertion is self-consistent
-      # by construction and cannot catch a membership edit. Membership
-      # truth is asserted against the RENDERED Deployments instead (the
-      # leak scan above, and the on-render presence check below).
-      tier_nodes = opea_nodes - set(LEGACY)
+      # The hook's enabled.json: every remaining opea node gates on
+      # opea.enabled (the two-switch model's second switch died with the
+      # family), and the family names appear nowhere.
       cm = next((d for d in docs if d.get('kind') == 'ConfigMap' and d['metadata']['name'].endswith('dep-graph')), None)
       if cm is None:
           sys.exit('dep-graph ConfigMap missing from the opea-only render')
       enabled = json.loads(cm['data']['enabled.json'])
-      wrong = {n: enabled.get(f'opea.{n}.enabled') for n in sorted(opea_nodes)
-               if enabled.get(f'opea.{n}.enabled') != (n in tier_nodes)}
+      wrong = {n: enabled.get(f'opea.{n}.enabled') for n in sorted(opea_graph)
+               if enabled.get(f'opea.{n}.enabled') != (n == 'dataprep')}
       if wrong:
-          sys.exit(f'enabled.json gates do not follow the two-switch derivation: {wrong}')
-      # And in the legacy-query-ON render the whole derived family renders.
-      # The umbrella-suffix pattern covers the fullname-prefixed family
-      # Deployments; the exact-name pattern covers the bare-named ones
-      # (translation does not go through the fullname helper).
-      on_names = {d['metadata']['name'] for d in yaml.safe_load_all(open('/tmp/rendered-okf-incluster.yaml')) if d and d.get('kind') == 'Deployment'}
-      missing = [c for c in LEGACY if not any(n.endswith('umbrella-' + c) or n == c for n in on_names)]
-      if missing:
-          sys.exit(f'legacy-query family Deployments missing from the legacy-query-on render: {missing}')
-      # The standalone posture: family ON, tier OFF. Every derived member
-      # renders; NOTHING of the tier does — no dataprep Deployment, no
-      # dataprep policy. A gate that AND-keyed the two switches renders
-      # no family here and the checks above all pass, which is why this
-      # render exists.
-      sa_docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-standalone.yaml')) if d]
-      sa_deployments = {d['metadata']['name'] for d in sa_docs if d.get('kind') == 'Deployment'}
-      sa_policies = {d['metadata']['name'] for d in sa_docs if d.get('kind') == 'NetworkPolicy'}
-      sa_missing = [c for c in LEGACY if not any(n.endswith('umbrella-' + c) or n == c for n in sa_deployments)]
-      if sa_missing:
-          sys.exit(f'legacy-query family Deployments missing from the standalone render (tier off, family on): {sa_missing}')
-      sa_tier = [n for n in sa_deployments if n.endswith('-dataprep') or n == 'dataprep']
-      if sa_tier:
-          sys.exit(f'tier workloads rendered in the standalone posture (tier off): {sa_tier}')
-      if 'dataprep' in sa_policies:
-          sys.exit('dataprep NetworkPolicy rendered in the standalone posture (tier off)')
-      sa_cm = next((d for d in sa_docs if d.get('kind') == 'ConfigMap' and d['metadata']['name'].endswith('dep-graph')), None)
-      if sa_cm is None:
-          sys.exit('dep-graph ConfigMap missing from the standalone render')
-      sa_enabled = json.loads(sa_cm['data']['enabled.json'])
-      sa_wrong = {n: sa_enabled.get(f'opea.{n}.enabled') for n in sorted(opea_nodes)
-                  if sa_enabled.get(f'opea.{n}.enabled') != (n in LEGACY)}
-      if sa_wrong:
-          sys.exit(f'enabled.json gates wrong in the standalone render: {sa_wrong}')
-      print('split posture: opea renders dataprep only —', dataprep[0])
+          sys.exit(f'enabled.json gates do not follow opea.enabled: {wrong}')
+      stray = [k for k in enabled if k.startswith('opea.') and k.split('.')[1] in LEGACY]
+      if stray:
+          sys.exit(f'enabled.json exports gates for deleted family nodes: {stray}')
+      print('opea-only posture: dataprep renders whole —', dataprep[0])
       PY
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='granite4' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster.yaml ' + str(a)"
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-override.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-override.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='hermes' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster-override.yaml ' + str(a)"
@@ -7204,32 +6028,29 @@ chart:lint:
     # environment variables, not image tags.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set okf.enabled=true
       --set imageTag=v2.1.0
       > /tmp/rendered-tag-global.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set okf.enabled=true
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set okf.enabled=true
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set services.backend.image.tag=v1.9.8
-      --set opea.chatqna.image.tag=v1.9.9
-      --set opea.embedding.image.tag=v1.9.7
       --set okf.server.image.tag=v1.9.6
       --set okf.pii.image.tag=v1.9.5
       --set okf.ragas.image.tag=v1.9.4
-      --set opea.reranker.image.tag=v1.9.3
       --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
       --set agent.server.image.tag=v1.9.2
       > /tmp/rendered-tag-pinned.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set okf.enabled=true
       --set imageTag=main --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=pydantic-ai --set agent.runtime.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
@@ -7238,13 +6059,13 @@ chart:lint:
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -7258,28 +6079,24 @@ chart:lint:
     # read the root Secret. A served service re-pointed at the root
     # credential renders fine, passes kubeconform, and quietly undoes the
     # least-privilege posture; this gate reads the render and refuses it.
-    # Every posture, not just the core one: okf, the legacy retriever lane,
-    # dataprep and retrieval-service render only in the full/okf/legacy
-    # renders, and each carries an Arango credential of its own. Each render
+    # Every posture, not just the core one: okf, dataprep and
+    # retrieval-service render only in the full/okf renders, and each
+    # carries an Arango credential of its own. Each render
     # listed here MUST carry at least one Arango workload - the gate refuses
     # a render with nothing to judge, so do not add a posture that renders
     # none (e.g. a frontend-only one).
     - python3 scripts/ci/arango-credential-check.py /tmp/rendered.yaml
     - python3 scripts/ci/arango-credential-check.py /tmp/rendered-full.yaml
     - python3 scripts/ci/arango-credential-check.py /tmp/rendered-okf-incluster.yaml
-    - python3 scripts/ci/arango-credential-check.py /tmp/rendered-legacy-query-standalone.yaml
     # ... and its own judging is tested: a gate that stops catching root
     # credentials is a silently weaker audit, so its branches run here too.
     - python3 -m pytest scripts/ci/test_arango_credential_check.py -q
     # The agent tier's own contract (scripts/ci/chart-agent-tier-check.py):
-    # the tier renders whole when it is on, and ONE switch drives both the
-    # workload and the backend's routing row. The half-activated
-    # deployment — the agent running while the BFF still answers with the
-    # legacy leg, or the reverse — is what the activation flag exists to
-    # prevent, and no other gate reads it. The tier is ON by default, so
-    # its off posture is no longer a RENDER: it is the refusal "agent off,
-    # legacy retired" (the render guards cover that case) — the check
-    # reads every render it is given.
+    # the tier renders whole and UNCONDITIONALLY (#3144 deleted the
+    # agent.enabled switch and the backend's routing row with it — there
+    # is no half-activated posture left to prevent, and no other gate
+    # reads one). The check reads every render it is given and asserts the
+    # tier's workload + the backend's agent-service routing are present.
     # Every render of this job carries the tier (it is the default
     # answering path), and the surfaces where the tier's shape differs most
     # are the ones the in-cluster renders exercise — the agent's model-peer
@@ -7293,8 +6110,7 @@ chart:lint:
       /tmp/rendered-incluster-override.yaml
       /tmp/rendered-incluster-granite3.yaml
       /tmp/rendered-okf-incluster.yaml
-      /tmp/rendered-legacy-query-off.yaml
-      /tmp/rendered-legacy-query-standalone.yaml
+      /tmp/rendered-opea-only.yaml
       /tmp/rendered-tag-global.yaml
       /tmp/rendered-tag-variant.yaml
       /tmp/rendered-tag-pinned.yaml
@@ -7337,77 +6153,16 @@ chart:lint:
     # variables block). A depth-1 checkout GRAFTS its commit: git treats
     # it as parentless, so the merge result's second parent (HEAD^2)
     # cannot be resolved and the commit cannot be diffed against its
-    # parent. The fetches below are what un-graft it, and they are
-    # SHALLOW and BOUNDED — the three of them cover different windows:
-    #   * the TARGET BRANCH, deepened from its tip (this step): the
-    #     diff base is an ancestor of that tip (it is the merge-base
-    #     with this change), so deepening the branch brings the base
-    #     AND the ancestry the diff-base range EXCLUDES. The branch is
-    #     fetched BY NAME because a fetch of a SHA walks that SHA's
-    #     ancestry to the REPOSITORY ROOT and brings the root's blobs
-    #     with it — the 2.1 GB full clone the variables block exists to
-    #     avoid (the largest single blob is 33.5 MB; the bulk is
-    #     history);
-    #   * every branch tip at depth 50 (the wildcard step): the
-    #     fork-point scan's candidates — the branch path only needs each
-    #     candidate's fork point to resolve against the branch's own
-    #     (deepened) chain, and 50 covers that window;
-    #   * THIS checkout's own chain (the CI_COMMIT_SHA step): the merge
-    #     result is not one of refs/heads/*, so the two fetches above
-    #     do NOT un-graft it. This fetch may legitimately fail (a merge
-    #     request from a fork: origin is the fork and CI_COMMIT_SHA is
-    #     the merge result minted in the target project — "not our
-    #     ref"); it is therefore allowed to fail, and the gate itself
-    #     FAILS with the remedy when the history it needs is missing.
+    # parent.
     #
-    # The base's presence comes from the UNION of these fetches, not from
-    # any one of them: each covers a different window, and the gate's
-    # range needs the base AND the ancestry it excludes. A range that
-    # outgrows CHART_HISTORY_DEPTH (the job's variable) is a LOUD gate
-    # failure naming the bound, not a silent pass.
-    - |
-      target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-      if [ -n "$target" ]; then
-        refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
-        depth="--deepen=$CHART_HISTORY_DEPTH"
-        # origin first. Then the MR's TARGET project, which is a DIFFERENT
-        # project exactly when the pipeline RUNS in the fork (a detached MR
-        # pipeline) — the one case where origin does not hold the diff
-        # base: the INVARIANT is that CI_MERGE_REQUEST_PROJECT_PATH is the
-        # MR's TARGET project and CI_PROJECT_PATH the project the pipeline
-        # RUNS in. When they are equal (a same-project MR, or a fork MR
-        # whose pipelines run in the target) origin already holds the base
-        # and the target project is not consulted. The target is fetched
-        # anonymously first (a public target needs no credential), then
-        # with the job token: that token's reach is the target's inbound
-        # job-token allowlist, and it is the FORK's token when the
-        # pipeline runs in the fork, so it only works when the target
-        # allowlists the fork's project. A private target that refuses
-        # both fetches leaves the base absent, and the gate says so.
-        # The TARGET project is the authority for the target branch, and
-        # it comes FIRST when the pipeline runs in a fork: origin is the
-        # fork there, and a branch of the same name in the fork is a
-        # DIFFERENT branch — fetching it from origin would put the
-        # fork's chain under the target's ref, and the chain that holds
-        # the diff base would never be the one deepened.
-        if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
-          git fetch --quiet $depth "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-            || git fetch --quiet $depth "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-            || git fetch --quiet $depth origin "$refspec" \
-            || echo "warning: could not fetch the target branch $target from the target project"
-        else
-          git fetch --quiet $depth origin "$refspec" \
-            || echo "warning: could not fetch the target branch $target from origin"
-        fi
-      fi
-    # Every branch tip at depth 50 — the fork-point scan's candidates.
-    # The BRANCH path (a push: no merge-request base) is the only one
-    # that reads them; the merge-request path works from the diff base
-    # and HEAD^2. This fetch is the job's biggest download (every branch
-    # of the repository, fifty commits deep), so the merge-request path
-    # skips it.
-    - 'if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"; fi'
-    - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
+    # The initial fetch plan (the target branch, the branch tips when the
+    # fork-point scan reads them, and this checkout's own chain) and the
+    # deepening loop have ONE owner: scripts/ci/chart-lint-deepen.sh
+    # (#3198). It fetches before its first gate run, records every fetch's
+    # outcome (a failure is warned on immediately and summarized before
+    # every exit that can follow a fetch, and named at the budget stop),
+    # and keeps the refspec, URLs, fork rule and wildcard exemptions in
+    # a single place.
     # The gate reads THIS change's commit range, and that range starts at
     # a commit the fetch may not have reached: the branch's fork point (a
     # branch pipeline) or the merge request's diff base (a merge-request
@@ -7550,13 +6305,13 @@ chart:contract:
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
     - helm dependency update charts/genieai-umbrella
   script:
-    # The agent tier is ON in this render: the agent is an app workload
-    # that exports over OTLP like the others, so the assertion below
-    # must cover it — a workload whose SDK points at a Service that does
-    # not exist still renders green.
+    # The agent tier renders unconditionally (its switch was deleted with
+    # the legacy family, #3144): the agent is an app workload that exports
+    # over OTLP like the others, so the assertion below must cover it — a
+    # workload whose SDK points at a Service that does not exist still
+    # renders green.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set agent.enabled=true
       > /tmp/rendered.yaml
     # Same strict parse the lint job runs: this render is this job's own
     # surface (agent on, OPEA and observability tiers off), and the steps
@@ -7754,24 +6509,20 @@ chart:parity:
   interruptible: true
   before_script:
     # The image carries helm, kubectl, curl and bash; only python3 +
-    # pyyaml need installing.
-    - apk add --no-cache python3 py3-yaml
+    # pyyaml need installing (plus pytest, for the gate's own twin).
+    - apk add --no-cache python3 py3-yaml py3-pytest
     - helm dependency update charts/genieai-umbrella
   script:
     # The OPEA tier must be ON: the gate compares the AI services too, and
-    # they only exist when the tier is enabled. The legacy-query tier is ON
-    # with it (#2359): the chatqna family answers to its own switch now, and
-    # an unrendered family would silently leave five service pairs unjudged.
-    # A GPU node host is needed because the external mode refuses to render
-    # without one. The agent tier is ON for the same reason: the chart
-    # renders the agent-service only when the tier is switched on, and an
-    # unrendered tier is not compared at all.
+    # they only exist when the tier is enabled (dataprep is the tier's one
+    # orchestrator since #3143/#3144; the legacy-query family is gone). A GPU
+    # node host is needed because the external mode refuses to render without
+    # one. The agent tier renders unconditionally (its switch was deleted with
+    # the legacy family), so nothing has to turn it on.
     - >
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
-      --set opea.legacyQuery.enabled=true
       --set okf.enabled=true
-      --set agent.enabled=true
       --set agent.webSearch.enabled=true
       > /tmp/rendered.yaml
     # --min-compared is the floor on variables actually compared (the
@@ -7915,7 +6666,25 @@ chart:parity:
     # the comparison is worth making: a drift between the two surfaces'
     # corpus names is now caught instead of waived. Re-measured on the
     # render (460 compared, 0 gaps), not derived.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=460
+    # 460 → 343 (#3142 / #3145): the compose legacy-query family (five paired
+    # services: chatqna, embedding, reranker, retriever, translation) was
+    # deleted, along with AGENT_ENABLED and the OPEA_HOST rows, and the SSL
+    # knob was renamed to MODEL_SSL_SKIP_VERIFY (composeOnly until the chart
+    # wave #3144 renames its side). Re-measured on the chart:parity render:
+    # 343 compared, 0 gaps.
+    # 343 → 344 (#3143 / #3144): the chart's legacy-query family was deleted
+    # (five unpaired chart services, no compared rows lost), and the chart
+    # side of MODEL_SSL_SKIP_VERIFY was renamed with the compose one, which
+    # moved the agent-service and retrieval-service rows out of mayDiffer
+    # and INTO the compared set (chart '0' vs compose '' — the explicit
+    # off-state against an empty forward, recorded mayDiffer per spelling).
+    # Re-measured on the chart:parity render: 344 compared, 0 gaps.
+    # 344 → 344 (#3313): the chart agent-service's AGENT_ENABLED=1, dead
+    # since #3144 removed the switch (no runtime reader) and
+    # parity-invisible since #3142 dropped the Compose row it paired
+    # with, is gone from the render. Re-measured on the chart:parity
+    # render: 344 compared, 0 gaps.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=344
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the
@@ -7923,6 +6692,12 @@ chart:parity:
     # The manifest and the chart are the same checkout, so the render is
     # always judged against the contract it was rendered from.
     - python3 scripts/ci/agent-knob-parity.py /tmp/rendered.yaml
+    # ... and its own judging is tested: a gate that stops catching a
+    # drift is a silently weaker audit, so its branches run here too.
+    # The twin pins the NO-MATCH branch's advice as well (#3315): that
+    # branch used to name a knob for the operator to set, and a name the
+    # chart no longer accepts turns the advice into a dead end.
+    - python3 -m pytest scripts/ci/test_agent_knob_parity.py -q
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts
@@ -8379,114 +7154,14 @@ e2e:playwright:
 
 # --- Configuration validation ---
 
-# Verify each overlay module's requirements-cpu.txt is in sync with its
-# requirements.in (retriever/reranker). Fails if someone edited a
-# requirements.in (or bumped OPEA, or changed the Dockerfile base/apt layer)
-# without running `make lock-<module>`. Catches silent lock drift before it
-# reaches a build. Split into per-module parallel jobs so a transient PyPI
-# failure in one module's tag-pipeline check does not block the other
-# (reduced blast radius — DW-29). Dockerfile-* paths are included because
-# OPEA_VERSION / apt / base-image bumps are canonical lock-regen triggers.
-# Note: dataprep retired from this check (issue-834 lock pipeline retired
-# on the v1.5 bump — dataprep no longer ships a requirements.in).
-.verify-overlay-lock-base:
-  stage: config
-  image: python:3.11-slim
-  interruptible: true
-  # The lock check is self-contained (uv sync --dry-run + grep against the
-  # checked-out files) — it must not pull upstream artifacts. Without this,
-  # GitLab's default makes the job download EVERY test-stage artifact (scan
-  # reports, JUnit XML), so an unrelated artifact-download failure kills the
-  # lock check before its script even runs (2026-09-02: instance artifact
-  # downloads 403'd pipeline-wide while uploads succeeded).
-  dependencies: []
-  variables:
-    UV_VERSION: "0.10.6"
-  before_script:
-    - pip install --no-cache-dir "uv==${UV_VERSION}"
-  script:
-    - |
-      set -e
-      cd "${CI_PROJECT_DIR}/genie-ai-overlay/${MOD}"
-      # Verify lock is consistent and installable without re-resolving.
-      # uv pip sync --dry-run checks every package+hash exists on PyPI;
-      # it does NOT re-resolve, so upstream version bumps don't cause
-      # spurious failures (only removed packages do).
-      uv pip sync requirements-cpu.txt --dry-run --system
-      # Cross-check: verify requirements.in is covered by the lock.
-      # greps top-level non-comment lines from requirements.in and
-      # checks each package name appears in the lock. Missing = user
-      # added a dep without regenerating the lock.
-      while IFS= read -r line; do
-        pkg=$(echo "$line" | sed 's/[<>=!~].*//;s/\[.*//;s/#.*//' | xargs)
-        [ -z "$pkg" ] && continue
-        norm=$(echo "$pkg" | tr '[:upper:]_' '[:lower:]-')
-        if ! grep -q "^${norm}==" requirements-cpu.txt; then
-          echo "MISSING from ${MOD} lock: $pkg — run 'make lock-${MOD}'"
-          exit 1
-        fi
-      done < requirements.in
-      echo "genie-ai-overlay/${MOD}/requirements-cpu.txt in sync"
-
-verify:overlay-locks:retriever:
-  extends: .verify-overlay-lock-base
-  variables:
-    MOD: retriever
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths:
-          - "genie-ai-overlay/retriever/requirements.*"
-          - "genie-ai-overlay/retriever/Dockerfile-*"
-          - ".gitlab-ci.yml"
-        compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths:
-          - "genie-ai-overlay/retriever/requirements.*"
-          - "genie-ai-overlay/retriever/Dockerfile-*"
-          - ".gitlab-ci.yml"
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths:
-          - "genie-ai-overlay/retriever/requirements.*"
-          - "genie-ai-overlay/retriever/Dockerfile-*"
-          - ".gitlab-ci.yml"
-
-verify:overlay-locks:reranker:
-  extends: .verify-overlay-lock-base
-  variables:
-    MOD: reranker
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: never
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths:
-          - "genie-ai-overlay/reranker/requirements.*"
-          - "genie-ai-overlay/reranker/Dockerfile-*"
-          - ".gitlab-ci.yml"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths:
-          - "genie-ai-overlay/reranker/requirements.*"
-          - "genie-ai-overlay/reranker/Dockerfile-*"
-          - ".gitlab-ci.yml"
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths:
-          - "genie-ai-overlay/reranker/requirements.*"
-          - "genie-ai-overlay/reranker/Dockerfile-*"
-          - ".gitlab-ci.yml"
-
+# The overlay lock-freshness check is verify:overlay-locks (below): BOTH
+# pairs of the one module that still ships locks (dataprep — the slim
+# requirements-slim.in/.txt pair since #2000, the fat
+# requirements-cpu.in/.txt pair since #3155 reconstructed it from the
+# inherited OPEA v1.5 lock). The fat-lock family jobs
+# (verify:overlay-locks:retriever / :reranker, and the hidden base template
+# they were built on) retired with the legacy-query family
+# (#3143); the dataprep's fat pair joined the surviving job at #3155.
 
 # The licence layer that SURVIVES the retirement of the custom gate (issue
 # #2182): GitLab License Compliance reads the licences the dependency scan
@@ -8702,13 +7377,74 @@ verify:values-schema-bools-check:
         paths: *values_schema_bools_check_changes
 
 
-# The SLIM locks (issue #2000) are verified for all three modules in ONE job:
-# each slim lock must resolve without re-resolution (uv pip sync --dry-run),
-# and each slim requirements.in must be covered by its slim lock — the same
-# two checks the fat lock gets, on the slim pair. The dataprep has no fat
-# requirements.in (its fat lock is OPEA v1.5's compiled one), but it has a
-# slim one, so it is covered here.
-verify:overlay-locks-slim:
+# The docs:validate collection gate's own paths: the gate AND the test
+# file that drives its branches (#3283 moved the ~456-line heredoc into
+# scripts/ci/ per the gate convention — an MR that loosens the gate must
+# run its twin offline, not mutation-test against a live galaxy).
+.ansible_collection_gate_changes: &ansible_collection_gate_changes
+  [
+    "scripts/ci/ansible-collection-gate.py",
+    "scripts/ci/test_ansible_collection_gate.py",
+    ".gitlab-ci.yml"
+  ]
+
+verify:ansible-collection-gate:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  cache:
+    # The pinned controller (~30 MB of wheels) re-downloads from PyPI on
+    # every run otherwise; the cache is the repo's own pattern
+    # (lint-docs-validate-pip, test:dependencies-scripts, ...).
+    - key: verify-ansible-collection-gate-pip
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - "verify-ansible-collection-gate-pip-$CI_DEFAULT_BRANCH"
+  before_script:
+    # The gate imports the pinned controller (COLLECTIONS_PATHS,
+    # __version__) and parses the manifests' YAML; its floor helper reads
+    # packaging's SpecifierSet. The pin matches docs:validate's
+    # before_script — the pair must not drift with PyPI's cadence, and
+    # tests/docs-validate/check-galaxy-trigger-shapes.sh fails on a
+    # split pin.
+    - pip install --cache-dir .cache/pip "pytest==${PYTEST_VERSION}" "ansible-core==2.19.15" "pyyaml==6.0.2" packaging
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_ansible_collection_gate.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *ansible_collection_gate_changes
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        paths: *ansible_collection_gate_changes
+
+
+# The SLIM locks (issue #2000) are verified in ONE job, together with the
+# FAT pair since #3155: each lock must resolve without re-resolution
+# (uv pip sync --dry-run), and each requirements.in must be covered by its
+# lock. The dataprep's fat pair (requirements-cpu.in/.txt) was
+# reconstructed from the inherited OPEA v1.5 lock (#3155) and is checked
+# with the same two checks; its dry-run carries NO index arguments — the
+# fat lock was compiled from plain PyPI (its torch is the CUDA build, and
+# an existing --output-file's pins act as uv's minimal-churn constraints,
+# so a dry-run with different index inputs could resolve differently).
+# One changes-list definition, three references below (the repo's anchor
+# idiom — the same shape .values_schema_bools_check_changes and
+# .ansible_collection_gate_changes carry).
+.dataprep_lock_changes: &dataprep_lock_changes
+  paths:
+    - "genie-ai-overlay/dataprep/requirements-slim.*"
+    - "genie-ai-overlay/dataprep/requirements-cpu.*"
+    - "genie-ai-overlay/dataprep/Dockerfile-*"
+    - ".gitlab-ci.yml"
+verify:overlay-locks:
   stage: config
   image: python:3.11-slim
   interruptible: true
@@ -8720,29 +7456,41 @@ verify:overlay-locks-slim:
   script:
     - |
       set -e
-      for MOD in reranker retriever dataprep; do
-        cd "${CI_PROJECT_DIR}/genie-ai-overlay/${MOD}"
-        # No slim lock carries torch today, but the index arguments stay:
-        # the locks were resolved with the CPU index first + unsafe-best-match
-        # (inherited from the torch era), and a dry-run with different index
-        # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
-        # uv's default `first-index` stops at the first index that has a
-        # package.
-        uv pip sync requirements-slim.txt --dry-run --system \
-          --index-url https://download.pytorch.org/whl/cpu \
-          --extra-index-url https://pypi.org/simple \
-          --index-strategy unsafe-best-match
+      # One function, both pairs: the package-name normalization is the
+      # fiddly part and must not exist twice (a fix landing in one lane
+      # and not the other is a silent lane divergence).
+      check_pair() {
+        in_file="$1"; lock_file="$2"; label="$3"; target="$4"; shift 4
+        uv pip sync "$lock_file" --dry-run --system "$@"
         while IFS= read -r line; do
           pkg=$(echo "$line" | sed 's/[<>=!~].*//;s/\[.*//;s/#.*//' | xargs)
           [ -z "$pkg" ] && continue
           norm=$(echo "$pkg" | tr '[:upper:]_' '[:lower:]-')
-          if ! grep -q "^${norm}==" requirements-slim.txt; then
-            echo "MISSING from ${MOD} slim lock: $pkg — run 'make lock-${MOD}-slim'"
+          if ! grep -q "^${norm}==" "$lock_file"; then
+            echo "MISSING from $label lock: $pkg — run 'make lock-dataprep-$target'"
             exit 1
           fi
-        done < requirements-slim.in
-        echo "genie-ai-overlay/${MOD}/requirements-slim.txt in sync"
-      done
+        done < "$in_file"
+        echo "genie-ai-overlay/dataprep/$lock_file in sync"
+      }
+      cd "${CI_PROJECT_DIR}/genie-ai-overlay/dataprep"
+      # No slim lock carries torch today, but the index arguments stay:
+      # the locks were resolved with the CPU index first + unsafe-best-match
+      # (inherited from the torch era), and a dry-run with different index
+      # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
+      # uv's default `first-index` stops at the first index that has a
+      # package.
+      check_pair requirements-slim.in requirements-slim.txt slim slim \
+        --index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match
+      # The FAT pair: compiled from plain PyPI, so the dry-run takes no
+      # index arguments (same inputs as `make lock-dataprep-cpu`). Both
+      # dry-runs stay: they are the pair-parity form of the same check the
+      # slim lane has always run ("must resolve without re-resolution");
+      # the build stage's --require-hashes verifies the wheels, not the
+      # resolution.
+      check_pair requirements-cpu.in requirements-cpu.txt fat cpu
   rules:
     - *train_skip
     - if: $FORCE_IMAGE_REBUILD == "true"
@@ -8752,35 +7500,11 @@ verify:overlay-locks-slim:
       when: never
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths:
-          - "genie-ai-overlay/reranker/requirements-slim.*"
-          - "genie-ai-overlay/retriever/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/reranker/Dockerfile-*"
-          - "genie-ai-overlay/retriever/Dockerfile-*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths:
-          - "genie-ai-overlay/reranker/requirements-slim.*"
-          - "genie-ai-overlay/retriever/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/reranker/Dockerfile-*"
-          - "genie-ai-overlay/retriever/Dockerfile-*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
-      changes:
-        paths:
-          - "genie-ai-overlay/reranker/requirements-slim.*"
-          - "genie-ai-overlay/retriever/requirements-slim.*"
-          - "genie-ai-overlay/dataprep/requirements-slim.*"
-          - "genie-ai-overlay/reranker/Dockerfile-*"
-          - "genie-ai-overlay/retriever/Dockerfile-*"
-          - "genie-ai-overlay/dataprep/Dockerfile-*"
-          - ".gitlab-ci.yml"
+      changes: *dataprep_lock_changes
 
 
 config:validate:
@@ -8809,14 +7533,15 @@ config:validate:
     # and touches no container, so the plain CLI + plugin are enough.
     - apk add --no-cache docker-cli docker-cli-compose
     # The ROCm env.j2 render gate (tests/config-validator/__tests__/
-    # rocm-env-render.test.js) renders deploy/ansible/templates/env.j2 for
-    # the NVIDIA and the two ROCm deployment shapes and asserts what each
-    # one gets. The renderer is python (tests/config-validator/tools/
-    # render_env_template.py) and imports BOTH jinja2 and yaml - without
-    # these the gate SKIPS (it probes the renderer and skips when it cannot
-    # run), so it would silently run zero assertions in CI. py3-yaml is not
-    # implied by py3-jinja2: jinja2 does not depend on it, and the renderer
-    # parses the template's YAML front matter.
+    # rocm-env-render.test.js) renders deploy/ansible/templates/env.j2,
+    # gpu-proxy.conf.j2 and docker-compose.gpu.yaml.j2 for the NVIDIA and
+    # the two ROCm deployment shapes (plus the rocm_pooling=false split-venue
+    # toggles) and asserts what each one gets. The renderer is python
+    # (tests/config-validator/tools/render_env_template.py) and imports BOTH
+    # jinja2 and yaml - without these the gate SKIPS (it probes the renderer
+    # and skips when it cannot run), so it would silently run zero assertions
+    # in CI. py3-yaml is not implied by py3-jinja2: jinja2 does not depend on
+    # it, and the renderer parses group_vars/all.yml and the ROCm vars files.
     - apk add --no-cache python3 py3-jinja2 py3-yaml
     - cd tests/config-validator && npm ci
     # The #1716 behavioral probe runs the REAL gate binary (tests/e2e's
@@ -8876,7 +7601,7 @@ config:validate:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       # GitLab caps `rules:changes` at 50 patterns per rules:changes
-      # SECTION; this section carries 40, so a new gate's trigger may have to
+      # SECTION; this section carries 44, so a new gate's trigger may have to
       # REPLACE a broader one rather than add to it.
       changes:
         - "env"
@@ -8918,7 +7643,23 @@ config:validate:
         # as a red main pipeline, three merges deep, undetected.
         - "components/okf-server/**/*"
         - "components/pii-service/**/*"
+        # The DS inventory gate (tests/config-validator/__tests__/frontend-ds-inventory.test.js)
+        # recounts the frontend's .vue files against the counts the two
+        # inventory documents publish: the src/ tree carries the components,
+        # and components/gov-chat-frontend/CLAUDE.md carries its own sketch
+        # and DS table — a change to either surface must run the gate in its
+        # OWN pipeline (the site doc's tree is covered by site/content below).
         - "components/gov-chat-frontend/src/**/*"
+        - "components/gov-chat-frontend/CLAUDE.md"
+        # The mobile DS census gate (tests/config-validator/__tests__/
+        # mobile-ds-inventory.test.js) recounts the mobile design-system
+        # primitives against the census two documents publish — the mobile
+        # CLAUDE.md architecture sketch (its own trigger, directly below)
+        # and the mobile UI inventory's Snapshot row + Primitives table
+        # (the site doc rides the list's existing site/content trigger): a
+        # change to either surface must run the gate in its OWN pipeline.
+        - "mobile/genie_ai_mobile/lib/design_system/components/**/*"
+        - "mobile/genie_ai_mobile/CLAUDE.md"
         - "configs/keycloak/**/*"
         - "charts/genieai-assets/**/*"
         - "docs/**/*"
@@ -8972,6 +7713,19 @@ config:validate:
         # gate too — it asserts the template keeps a name the rule does
         # not exclude — so a rename of it must run the gate as well.
         - "**/.dockerignore"
+        # The .dockerignore parity gate
+        # (tests/config-validator/__tests__/dockerignore-parity.test.js) reads
+        # the build contexts declared in this CI file and every tracked
+        # .gitignore; the backend image surface gate
+        # (tests/config-validator/__tests__/backend-image-surface.test.js)
+        # reads the backend Dockerfile's COPY lines. A new build job (or a
+        # Dockerfile edit) must run both gates in its own pipeline, not as a
+        # red main pipeline after the merge.
+        - "**/Dockerfile*"
+        # The parity gate reads EVERY tracked .gitignore (root and nested), so
+        # a change to a nested one must run it too — the root-only
+        # `.gitignore` trigger above is not enough.
+        - "**/.gitignore"
         - "components/gov-chat-backend/scripts/new-schema-scripts/google-credentials.json.example"
         # The OPEA-free gate (tests/config-validator/__tests__/opea-free-gate.test.js)
         # scans the agent-path packages: an MR that introduces a `comps` import
@@ -9043,6 +7797,15 @@ config:docs-links:
         - "site/scripts/**/*"
         - "site/hugo.toml"
         - ".gitlab-ci.yml"
+        # The roots the docs pin today, beyond the site: a change to one of
+        # these files must run the checker.
+        - "components/**/*"
+        - "docker-compose*.yaml"
+        - "env*"
+        - "genie-ai-overlay/**/*"
+        - "api-gateway-solution/**/*"
+        - "configs/**/*"
+        - "deploy/**/*"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success

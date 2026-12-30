@@ -29,15 +29,15 @@ ruff format --check tests/
 
 ## Architecture
 
-OPEA microservices for the RAG pipeline (Python/FastAPI):
+The OPEA dataprep service of the RAG pipeline (Python/FastAPI), plus the
+shared core library. The legacy OPEA overlay services (chatqna, retriever,
+reranker, embedding, textgen) were deleted from this overlay — the agentic
+platform replaced them.
 
 | Service | Purpose | Entry Point |
 |---------|---------|-------------|
-| `chatqna/` | Chat orchestrator — coordinates retrieval, reranking, LLM generation | `genieai_chatqna.py` |
-| `retriever/` | Hybrid vector-graph retrieval from ArangoDB | `genieai_retriever_arango.py` |
-| `dataprep/` | Document ingestion, chunking, labeling | `genieai_dataprep_arangodb.py` |
-| `reranker/` | Result reranking via TEI | `genieai_reranker.py` |
-| `core/` | Shared types, protocols, constants | `bootstrap.py` |
+| `dataprep/` | Document ingestion, chunking, labeling | `genieai_dataprep_arangodb.py` (service), `genieai_dataprep_microservice.py` (microservice) |
+| `core/` | Shared constants, protocols, span vocabulary, HTTP budget policy | library modules — no service entry point |
 
 ## Testing
 
@@ -45,8 +45,8 @@ Framework: pytest (configured in `pytest.ini`). Tests run from `genie-ai-overlay
 
 ```bash
 pytest                        # All tests
-pytest tests/test_chatqna.py  # Specific service
-pytest tests/test_tracing_with_span.py  # OTel span validation
+pytest tests/test_dataprep.py  # Specific service
+pytest tests/test_dataprep_tracing.py  # OTel span validation
 ```
 
 **Shared fixtures**: `tests/conftest.py` — mocks for `comps` library (vendored at build time; the `docarray` collision is handled by the `docarray_alias_shim`), ArangoDB, model endpoints.
@@ -75,7 +75,7 @@ pytest tests/test_tracing_with_span.py  # OTel span validation
 
 ## Override Audit & Site-Startup Hooks
 
-- **Override audit**: every deviation from the upstream OPEA vendored code is recorded in `OVERRIDES.yaml` AND mirrored as a `# OVERRIDE <module>.<name> | disposition: <still-needed|re-graft-to-new-API|obsolete-remove> | reason: ... | test: ...` marker in the corresponding source file (`core/*.py` or `build-patches/*`). `build-patches/lint_overrides.py` enforces the sync (manifest keys, valid dispositions, and marker↔manifest agreement) — run it (`python build-patches/lint_overrides.py`, exit 0) after touching any override.
+- **Override audit**: every deviation from the upstream OPEA vendored code is recorded in `OVERRIDES.yaml` (25 entries) AND mirrored as a `# OVERRIDE <module>.<name> | disposition: <still-needed|re-graft-to-new-API|obsolete-remove> | reason: ... | test: ...` marker in the corresponding source file — the linter scans four trees (`core/*.py`, `build-patches/*`, `dataprep/*.py`, `contracts/*.py`). The two markers OUTSIDE the classic core/build-patches homes: `comps.dataprep.integrations.arangodb.llm_transformer` beside the mirrored ladder in `dataprep/genieai_dataprep_arangodb.py`, and `contracts._harness.import_docarray` in `contracts/_harness.py`. `build-patches/lint_overrides.py` enforces the sync (manifest keys, valid dispositions, and marker↔manifest agreement) — run it (`python build-patches/lint_overrides.py`, exit 0) after touching any override.
 - **Site-startup hooks**: `build-patches/install_site_startup.sh` copies `genie_ssl_patch.py` (+ `docarray_alias_shim.py` when present) into the interpreter's site-packages and wires them via a `zz_genie_startup.pth` `import` line, executed by Python at site init before the service main script. Both files must stay consistent with the `.pth` mechanism (no hardcoded `sitecustomize.py` overwrites).
 
 ## See Also

@@ -166,6 +166,8 @@ To change sampling:
 
 All instrumented services use the centralized `OTEL_EXPORTER_OTLP_ENDPOINT` variable to locate the Collector. The SDK is no-op when the Collector is unavailable (services start normally without the observability stack).
 
+On Docker Compose and Ansible the legacy line (`ChatQnA`, `Retriever`, `Reranker`) is no longer deployed; the Kubernetes chart renders it until #3144 retires it there too. The legacy rows below describe those services on the chart.
+
 | Service | OTel SDK | Export Path |
 |---------|----------|-------------|
 | Kong API Gateway | `opentelemetry` plugin (bundled) | `${OTEL_EXPORTER_OTLP_ENDPOINT}/v1/traces` (patched by restore script) |
@@ -289,7 +291,7 @@ The `application-metrics.json` dashboard provides pre-built panels for:
 
 ### External GPU Endpoints
 
-The OPEA services (ChatQnA, Retriever, Reranker, Dataprep) will eventually call **external GPU endpoints** (managed API, cloud GPU) instead of local vLLM/TEI instances. The services remain in the Swarm — only the inference backend changes.
+The OPEA services (Dataprep, and the legacy ChatQnA, Retriever and Reranker line while the chart renders it) will eventually call **external GPU endpoints** (managed API, cloud GPU) instead of local vLLM/TEI instances. The services remain in the Swarm — only the inference backend changes.
 
 **No observability infrastructure change is needed:**
 

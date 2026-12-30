@@ -34,11 +34,10 @@ as one .env line does in Compose. */ -}}
 {{- $opeaDataprep := index ($opea | default dict) "dataprep" | default dict -}}
 {{- /* The ROUTE GATE knobs (#2061 phase 1b). The Testing Lab replays the
 production routing gate locally, so it must be scored under the thresholds
-the deployment is ACTUALLY running. The values are read from the RETRIEVER
-block (not a second copy of the numbers), so one override moves the
-retriever and the Lab together — exactly as one .env line does in Compose. */ -}}
-{{- $opeaRetriever := index ($opea | default dict) "retriever" | default dict -}}
-{{- $opeaChatqna := index ($opea | default dict) "chatqna" | default dict -}}
+the deployment is ACTUALLY running. The knobs carry Compose's defaults as
+literals (the legacy retriever/agent shared values blocks were deleted with
+the family, #3144); an override goes through okf.server.env, the surface
+every other okf row uses. */ -}}
 {{- $keycloakEnv := list
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))
     (dict "name" "KEYCLOAK_REALM" "value" ($dataKeycloak.realm | default "genie" | toString))
@@ -66,17 +65,11 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
 -}}
-{{- /* RERANKING_STRATEGY follows the retrieval tier's key
-(opea.retriever.rerankingStrategy) — the same key the retriever, agent
-and chatqna templates read, so one values override moves every lane
-that reads the row, exactly as the single ${RERANKING_STRATEGY} line
-does on Compose. The chatqna block's deprecated alias does not reach
-this lane (it wins for chatqna only); like the retriever, this lane
-reads the canonical key alone. The RETRIEVER_ARANGO_* rows read the
-retriever block and RERANKER_TOP_N / RERANKING_THRESHOLD the chatqna
-block (their only home), the same keys and defaults their sibling
-lanes read (#2474) — the Testing Lab replays the routing gate and
-rerank under the values the deployment actually runs. */ -}}
+{{- /* RERANKING_STRATEGY and the RETRIEVER_ARANGO_* / RERANKER_TOP_N /
+RERANKING_THRESHOLD rows carry Compose's defaults as literals (#2474, the
+same numbers the retrieval-service and agent lanes render) — the Testing
+Lab replays the routing gate and rerank under the values the deployment
+actually runs; an override goes through okf.server.env. */ -}}
 {{- /* RAGAS_JUDGE_MODEL is not pinned here either (#1217, mirrored in the
 chart by #2709): the sidecar judges with the model it DISCOVERS on the
 judge base, and pinning the deployment's declared model id here named a
@@ -147,14 +140,14 @@ it. */ -}}
     (dict "name" "OKF_RAGAS_RERANK_CONCURRENCY" "value" "3")
     (dict "name" "OKF_RAGAS_SERVE_URL" "value" "http://agent-service:8010/v1/runs")
     (dict "name" "DOCUMENT_REPOSITORY_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "document-repository" "port" 80)))
-    (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoK "default" "20")))
-    (dict "name" "RETRIEVER_ARANGO_FETCH_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoFetchK "default" "30")))
-    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoScoreThreshold "default" "0.2")))
-    (dict "name" "RETRIEVER_ARANGO_DISTANCE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoDistanceThreshold "default" "1")))
-    (dict "name" "RETRIEVER_ARANGO_LAMBDA_MULT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoLambdaMult "default" "0.5")))
-    (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
-    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
-    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
+    (dict "name" "RETRIEVER_ARANGO_K" "value" "20")
+    (dict "name" "RETRIEVER_ARANGO_FETCH_K" "value" "30")
+    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" "0.2")
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_THRESHOLD" "value" "1")
+    (dict "name" "RETRIEVER_ARANGO_LAMBDA_MULT" "value" "0.5")
+    (dict "name" "RERANKING_STRATEGY" "value" "slice")
+    (dict "name" "RERANKER_TOP_N" "value" "3")
+    (dict "name" "RERANKING_THRESHOLD" "value" "0.75")
     (dict "name" "CHATQNA_ENFORCE_ABSTENTION" "value" "true")
     (dict "name" "OKF_RAGAS_ANSWER_MAX_TOKENS" "value" "5000")
     (dict "name" "OKF_RAGAS_LONG_TIMEOUT_MS" "value" "3600000")
@@ -208,19 +201,20 @@ it. */ -}}
     (dict "name" "OKF_SETTLE_LEASE_MS" "value" "600000")
 -}}
 {{- /* The ROUTE GATE knobs the Testing Lab scores under (#2061 phase 1b).
-Read from the RETRIEVER values block, so one override moves the retriever
-and the Lab together — the same one-line rule Compose follows. */ -}}
+Compose's defaults as literals — the retriever values block they used to
+read was deleted with the family (#3144); an override goes through
+okf.server.env. */ -}}
 {{- $routeGateEnv := list
-    (dict "name" "RETRIEVER_ROUTE_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverRouteEnabled "default" true)))
-    (dict "name" "RETRIEVER_ROUTE_TOP_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteTopK "default" "40")))
-    (dict "name" "RETRIEVER_ROUTE_MIN_CHUNKS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteMinChunks "default" "3")))
-    (dict "name" "RETRIEVER_ROUTE_PROBE_TIMEOUT_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteProbeTimeoutMs "default" "2000")))
-    (dict "name" "RETRIEVER_ROUTE_RETRY" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteRetry "default" "1")))
-    (dict "name" "RETRIEVER_ROUTE_HEAD_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteHeadWeight "default" "1.0")))
-    (dict "name" "RETRIEVER_ROUTE_HEAD_MARGIN" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteHeadMargin "default" "0.01")))
-    (dict "name" "RETRIEVER_ROUTE_HEAD_FLOOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteHeadFloor "default" "0.55")))
-    (dict "name" "RETRIEVER_ROUTE_FORBIDDEN_TAG_MAX" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteForbiddenTagMax "default" "0.55")))
-    (dict "name" "RETRIEVER_ROUTE_HEADS_SUPERSEDE" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverRouteHeadsSupersede "default" true)))
+    (dict "name" "RETRIEVER_ROUTE_ENABLED" "value" "true")
+    (dict "name" "RETRIEVER_ROUTE_TOP_K" "value" "40")
+    (dict "name" "RETRIEVER_ROUTE_MIN_CHUNKS" "value" "3")
+    (dict "name" "RETRIEVER_ROUTE_PROBE_TIMEOUT_MS" "value" "2000")
+    (dict "name" "RETRIEVER_ROUTE_RETRY" "value" "1")
+    (dict "name" "RETRIEVER_ROUTE_HEAD_WEIGHT" "value" "1.0")
+    (dict "name" "RETRIEVER_ROUTE_HEAD_MARGIN" "value" "0.01")
+    (dict "name" "RETRIEVER_ROUTE_HEAD_FLOOR" "value" "0.55")
+    (dict "name" "RETRIEVER_ROUTE_FORBIDDEN_TAG_MAX" "value" "0.55")
+    (dict "name" "RETRIEVER_ROUTE_HEADS_SUPERSEDE" "value" "true")
 -}}
 {{- /* opea-style env override map, applied last so an operator's value
 wins over a derived row of the same name. */ -}}

@@ -19,7 +19,7 @@ reload** all work.
 |---|---|---|
 | Node.js | 22.x | Backend, frontend, doc-repo |
 | npm | 10.x | Bundled with Node 22 |
-| Python | 3.11 | OPEA overlay development |
+| Python | 3.11.5+ | OPEA overlay development (the retriever's lock recipe needs >= 3.11.5) |
 | Docker Engine | 23+ with Compose v2 | Dependency stack (ArangoDB, Redis, Keycloak) |
 | Flutter | 3.10+ | Mobile dev (optional) |
 | git | 2.40+ | Branch / rebase |
@@ -30,7 +30,7 @@ reload** all work.
 ```bash
 cd components/gov-chat-backend
 npm install
-npm run dev          # nodemon index.js (hot-reloads on save)
+npm run dev          # nodemon src/host/main.js (hot-reloads on save)
 npm test             # full Jest suite
 npm run test:contract # route handlers only
 ```
@@ -121,29 +121,52 @@ npm test            # every required env var is documented in the site
 
 ## Dependencies
 
-GENIE.AI pins its Python dependencies per overlay module. The `retriever/`
-and `reranker/` modules each ship a `requirements.in` and a locked
-`requirements-cpu.txt`. Update by running `make lock-retriever` or
-`make lock-reranker` from the **repo root** — the Makefile lives at the
-project root and does the `cd` into the module itself. The underlying
-`uv pip compile` invocation is:
+GENIE.AI pins its Python dependencies per overlay module. The `dataprep/`
+module ships TWO pairs: `requirements-slim.in` → `requirements-slim.txt`
+(the external-GPU image) and `requirements-cpu.in` → `requirements-cpu.txt`
+(the Dockerfile default, carrying the local-model stack; the `.in` was
+reconstructed from the inherited OPEA v1.5 lock at #3155). The
+`retriever/` and `reranker/` modules retired with the legacy-query
+family, #3143 — their locks left with them. Update by running
+`make lock-dataprep-slim` or `make lock-dataprep-cpu` from the **repo
+root** — the Makefile lives at the project root and does the `cd` into
+the module itself. The underlying `uv pip compile` invocation is (run it
+through the `make lock-*` target — it carries the index flags the
+committed lock was built with; the slim pair adds the PyTorch CPU index,
+the fat pair resolves from plain PyPI):
 
 ```bash
-uv pip compile requirements.in \
+uv pip compile requirements-slim.in \
   --generate-hashes \
-  --python-version 3.11 \
+  --python-version <FLOOR> \
   --python-platform x86_64-manylinux_2_31 \
-  --output-file requirements-cpu.txt
+  --output-file requirements-slim.txt
 ```
+
+The floor differs per module: the retired **retriever** passed `3.11.5`, the
+retired **reranker** `3.11`. The retriever's lock carried a `soupsieve` CVE
+pin, and `soupsieve >= 3.0.2` requires Python `>= 3.11.5` — the runtime image
+is `python:3.11-slim` (the current 3.11.x), so the floor was honest. The
+dataprep's lock follows the same rule.
 
 ```bash
 # From the repo root
-make lock-retriever   # or: make lock-reranker
-git add genie-ai-overlay/retriever/requirements-cpu.txt
+make lock-dataprep-slim
+git add genie-ai-overlay/dataprep/requirements-slim.txt
+
+# or, for the fat pair:
+make lock-dataprep-cpu
+git add genie-ai-overlay/dataprep/requirements-cpu.txt
 ```
 
-The CI `verify:overlay-locks:retriever` and `verify:overlay-locks:reranker`
-jobs fail if the lock is out of sync with the corresponding `.in` file.
+The committed locks are **hand-pinned** between waves: the CVE pins land as
+surgical edits (the version plus the distribution's published hashes), not as
+a re-resolve. A full `make lock-dataprep-slim` re-resolves the transitive set
+and lands far from the committed lock — a regeneration is a reviewable change,
+not a routine step.
+
+The CI `verify:overlay-locks` job fails if a lock (slim or fat) is out of sync with
+the corresponding `.in` file.
 
 ## Pre-push checklist
 

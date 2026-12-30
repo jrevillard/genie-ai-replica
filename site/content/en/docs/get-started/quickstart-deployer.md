@@ -126,8 +126,8 @@ etc.):
 
 | Profile | Services started (`docker compose ps` names) | When to enable |
 |---|---|---|
-| _(none)_ | `nginx`, `frontend`, `backend`, `arango-vector-db`, `keycloak`, `postgres`, `redis-cache`, `clamav`, `document-repository`, `db-migrations`, `kong`, `kong-migrations`, `kong-config`, `keycloak-config`, `postgres-init`, `otel-collector`, `otel-collector-init`, `victorialogs` | every deploy — admin endpoints need VictoriaLogs |
-| `opea` | adds `chatqna-xeon-backend-server`, `retriever-arango-service`, `dataprep-arango-service`, `embedding`, `reranker`, `textgen`, `translation`, `guardrail` (orchestrators — no GPU containers yet) | RAG pipeline |
+| _(none)_ | `nginx`, `frontend`, `backend`, `arango-vector-db`, `keycloak`, `postgres`, `redis-cache`, `clamav`, `document-repository`, `db-migrations`, `kong`, `kong-migrations`, `kong-config`, `keycloak-config`, `postgres-init`, `otel-collector`, `otel-collector-init`, `victorialogs`, `agent-run-store-migrations`, `agent-service`, `retrieval-service`, `mock-scheduler` | every deploy — admin endpoints need VictoriaLogs; the agent stack answers chat and needs `AGENT_ARANGO_PASSWORD` and `AGENT_AUDIT_KEY` |
+| `opea` | adds `dataprep-arango-service` (the ingestion tier — no GPU container) | document ingestion |
 | `gpu-models` | adds `vllm`, `tei`, `tei_reranker`, `vllm-translation-guardrail` (GPU containers — require NVIDIA runtime) | when the GPU is on this host |
 | `observability` | adds `victoriametrics`, `victoriatraces`, `tempo-proxy`, `grafana` (in addition to the always-on `victorialogs`) | metrics / traces / Grafana dashboards |
 | `letsencrypt` | adds `certbot` (one-shot, requires `CERTBOT_EMAIL`) | production TLS renewal |
@@ -303,12 +303,12 @@ Set on the **app node** in `.env`:
 GPU_NODE_HOST=<gpu-node-ip-or-hostname>     # e.g. gpu.example.com
 GPU_MODEL_REPLICAS=0                        # Docker Swarm: scale GPU containers (vllm, tei, tei_reranker) to 0 on the app node. Docker Compose: omit --profile gpu-models — the env var is ignored (gpu-models is profile-gated).
 VLLM_API_KEY=<api-key>                      # Authorization: Bearer on GPU node nginx
-OPEA_SSL_SKIP_VERIFY=1                      # ONLY if GPU node uses self-signed certs
+MODEL_SSL_SKIP_VERIFY=1                      # ONLY if GPU node uses self-signed certs
 KEYCLOAK_SSL_SKIP_VERIFY=1                  # ONLY if Keycloak uses self-signed certs
 NODE_TLS_REJECT_UNAUTHORIZED=0              # ONLY if NGINX on this host uses self-signed
 ```
 
-> **Security**: in production set `OPEA_SSL_SKIP_VERIFY=0`,
+> **Security**: in production set `MODEL_SSL_SKIP_VERIFY=0`,
 > `KEYCLOAK_SSL_SKIP_VERIFY=0`, `NODE_TLS_REJECT_UNAUTHORIZED=1` — the
 > `=1`/`=0` overrides are dev-only. See the
 > [self-signed cert table](/docs/deploy/docker-swarm-setup/#self-signed-certificates--quick-reference)
@@ -334,8 +334,8 @@ docker compose config | grep -E "GPU_NODE_HOST|VLLM_API_KEY|GPU_MODEL_REPLICAS"
 docker compose --profile gpu-models config --services 2>/dev/null | grep -E '^(vllm|tei|tei_reranker|vllm-translation-guardrail)$' && echo "FAIL: GPU services in app node profile" || echo "OK: app node has no GPU services"
 # Compose v2 prints nothing + exit 1 for unknown services (not the Swarm `no such` pattern). Use `--profile gpu-models config --services` to enumerate the profile services and assert none are active on the app node.
 
-# Confirm chatqna can reach the GPU node
-docker compose exec chatqna-xeon-backend-server curl -sf http://${GPU_NODE_HOST}/health
+# Confirm the app stack's containers can reach the GPU node (from the backend container)
+docker compose exec -T backend node -e "fetch('http://'+process.env.GPU_NODE_HOST+'/health').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))" && echo "OK: GPU node reachable" || echo "FAIL: GPU node unreachable"
 ```
 
 ## Step 8 — Post-deploy operations
@@ -373,7 +373,7 @@ config, retention tuning) see
 | `/api/admin/system-health` shows Keycloak red | `KEYCLOAK_URL` mismatch — backend cannot reach `/auth` over the public hostname | Confirm `NGINX_PUBLIC_DOMAIN` resolves to the host; the compose `extra_hosts` entry handles `localhost` automatically; for a remote domain, ensure DNS resolves from inside the Docker network |
 | `/api/admin/system-health` returns 403 Forbidden | Signed in as a non-admin user | The bootstrap admin (`GENIE_ADMIN_USERNAME`, default `genie-admin`) has the realm `admin` role assigned in `configs/keycloak/genie-realm.yaml` — verify by signing in to the genie app with `GENIE_ADMIN_USERNAME` + `GENIE_ADMIN_PASSWORD` from `.env`. To inspect the realm-role mapping, sign in to `/auth/admin` with `KEYCLOAK_ADMIN_PASSWORD` (the **master-realm** admin — different user, used only for Keycloak Admin UI inspection). |
 | `grafana` shows "No data" on every panel | Observability profile not enabled, or `ENABLE_OBSERVABILITY=0` | Add `--profile observability` and set `ENABLE_OBSERVABILITY=1`; restart with `docker compose up -d` |
-| `chatqna` 503 "pipeline unavailable" | `opea` profile not enabled, or GPU node unreachable | Confirm `--profile opea` (or `--profile gpu-models` on the GPU host) was passed at `up -d`; check `docker compose logs chatqna-xeon-backend-server` |
+| Chat messages fail with an error | The agent tier cannot answer: a model service is unreachable (no `gpu-models` profile, or the GPU node is down), or an agent secret is empty | Confirm `--profile gpu-models` was passed at `up -d` on the GPU host (or `VLLM_ENDPOINT` points at the GPU node), then read `docker compose logs agent-service retrieval-service`; an empty `AGENT_AUDIT_KEY` makes the agent log `run refused` naming the knob and answer `budget_configuration_missing` |
 | `kong-config` keeps restarting | `ENABLE_OBSERVABILITY` mismatch between compose service and keycloak-config | Both should read the same `.env` value — check `docker compose config \| grep ENABLE_OBSERVABILITY` |
 | Containers stuck in "starting" / `unhealthy` | Slow first start — Postgres + Keycloak + keycloak-config chain takes 60-120 s on cold start | Wait 90 s; `docker compose ps` to confirm none are in restart-loop |
 

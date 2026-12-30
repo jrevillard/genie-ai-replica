@@ -957,13 +957,14 @@ describe('rebuildHead', () => {
 // ---------------------------------------------------------------------------
 // #2061 phase 3 (E-7) — the SUPERSEDE.
 //
-// The retriever SKIPS the chunk probe when a head claims: the claim is
+// The retriever SKIPPED the chunk probe when a head claimed: the claim is
 // decisive for the whole search set and the probe never runs
 // (genieai_retriever_arangodb.py:2644 — `if ROUTE_HEADS_SUPERSEDE and
-// head_pass:`). The Lab ran its probe leg anyway, so its LEG B could
+// head_pass:`; the module was deleted with the legacy-query family,
+// #3143). The Lab ran its probe leg anyway, so its LEG B could
 // answer a question production never asks.
 //
-// The Lab now does what the retriever does — and says so.
+// The Lab now does what the retriever did — and says so.
 // ---------------------------------------------------------------------------
 
 describe('#2061 phase 3 (E-7): the supersede — a claimed head skips the chunk probe', () => {

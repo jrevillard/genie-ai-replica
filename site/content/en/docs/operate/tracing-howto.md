@@ -27,8 +27,8 @@ joins the trace as a child span, and re-injects the header for the next hop:
 ```
 Client → Kong (root span, injects traceparent)
        → Backend BFF (auth + handler spans, re-injects)
-       → ChatQnA (chatqna.orchestrate span, re-injects)
-          → Embedding / Retriever / Reranker / LLM / Translation
+       → Agent service (the run's spans, re-injects)
+          → Retrieval service / vLLM / TEI
             (FastAPI auto-spans + manual spans per service)
 ```
 
@@ -36,20 +36,19 @@ Client → Kong (root span, injects traceparent)
 flowchart LR
     C[Client] -->|HTTP| K[Kong<br/>root span<br/>injects traceparent]
     K -->|traceparent| B[Backend BFF<br/>child spans<br/>re-injects]
-    B -->|traceparent| Q[ChatQnA<br/>chatqna.orchestrate]
-    Q --> E[Embedding]
-    Q --> R[Retriever<br/>retriever.hybrid_search]
-    Q --> RR[Reranker<br/>reranker.rerank]
-    Q --> L[vLLM]
-    Q -.optional.-> T[Translation]
+    B -->|traceparent| A[Agent service<br/>the run's spans]
+    A --> RS[Retrieval service<br/>search spans]
+    RS --> TEI[TEI]
+    RS --> ADB[(ArangoDB)]
+    A --> L[vLLM]
 ```
 
 Every edge carries the same W3C `traceparent`; every hop becomes a child
 span under that trace.
 
-ChatQnA's aiohttp client (used for outgoing calls to
-embedding/retriever/reranker/vLLM) is instrumented to forward the W3C
-`traceparent` header, so every internal hop joins the same trace.
+The agent-service and retrieval-service HTTP clients are instrumented to
+forward the W3C `traceparent` header, so every internal hop joins the same
+trace.
 
 > **How to read the diagram.** Kong opens the trace (the **root span**) and
 > tags every downstream call with the same trace id via the W3C `traceparent`
@@ -71,13 +70,13 @@ yields no results (see [Reading a trace](#reading-a-trace) below).
 
 Created via the shared wrapper (never the global tracer). Key spans cover
 Express request handling, middleware, and ArangoDB queries (instrumented in
-`tracing-db.js`). Backend metrics are emitted by `metrics-middleware.js`:
+`components/gov-chat-backend/src/host/observability/db-tracing.js`). Backend metrics are emitted by `components/shared/lib/metrics-middleware.js`:
 
 | Instrument | Type | Attributes |
 |---|---|---|
 | `http_requests_total` | Counter | `http.method`, `http.status_code`, `http.route` (route template — no PII). |
 | `http_request_duration_seconds` | Histogram | Same as above, units in seconds. |
-| `log_record_dropped_total` | Counter | `reason` ∈ `{queue_full, otlp_unreachable, observability_disabled}` (cardinality-bounded enum from `metrics.js`). |
+| `log_record_dropped_total` | Counter | `reason` ∈ `{queue_full, otlp_unreachable, observability_disabled}` (cardinality-bounded enum from `components/shared/lib/metrics.js`). |
 
 ### Dataprep (Python/OPEA) — `with with_span(name, attributes={…}) as span:`
 
@@ -94,38 +93,21 @@ The `dataprep.llm_batched` attribute is what makes labelling-throughput
 regressions visible — single-chunk vs batched label calls are distinguishable
 in the trace explorer.
 
-### Retriever (Python/OPEA)
+### Retrieval service (Python)
 
-| Span | Key attributes |
+The search stage's spans cover the embed → search → rerank legs; their
+attributes carry the strategy and the candidate/kept chunk counts the
+retrieval-quality dashboards read.
+
+### The agent service (Python)
+
+| Span group | Purpose |
 |---|---|
-| `retriever.hybrid_search` | `rag.search_mode`, `rag.top_k`, `rag.chunk_count` |
+| the run's lifecycle spans | The governed run: handshake, tool dispatch, drafting, the grounding verdict at finalize. The exact taxonomy: `docs/agentic-wire-contract.md` §2 and the component's tests. |
 
-### Reranker (Python/OPEA)
-
-| Span | Key attributes |
-|---|---|
-| `reranker.rerank` | `reranker.strategy`, `reranker.input_doc_count`, `reranker.output_doc_count` |
-| `reranker.tei_invoke` (TEI backend only) | `reranker.strategy`, `reranker.top_n`, `reranker.model_id`, `reranker.input_doc_count` + the TEI request/response timing. `reranker.score_threshold` is emitted only for the `threshold` / `slice_threshold` strategies, which are the only two that apply it. |
-
-> **calibrated scores.** the post-temperature-scaled confidence values the
-> reranker emits (see `RERANKER_SCORE_TEMPERATURE` in the configuration docs).
-> They are emitted on the rerank result list, not as span attributes — look for
-> them in the trace payload of the `reranker.rerank` span.
-
-### ChatQnA (Python/OPEA)
-
-| Span | Purpose |
-|---|---|
-| `chatqna.orchestrate` | Root per-request span inside ChatQnA (FastAPI auto-span wraps it). |
-| `chatqna.reranker_selection` | Internal alignment of candidate vs selected chunks (drives the retrieval-quality eval harness via `rag.candidate_chunk_keys` / `rag.selected_chunk_keys`). |
-
-> **Important.** ChatQnA does **not** emit per-stage spans for embed, retrieve,
-> rerank, generate, or translate. Each of those stages is an HTTP call to a
-> separate microservice (retriever, reranker, embedding, vLLM, translation),
-> and each target service emits its own span via FastAPI auto-instrumentation
-> or its manual spans above. To see the per-stage breakdown, expand
-> `chatqna.orchestrate` in the trace tree — its children are the spans from
-> the downstream services.
+> **How to read a run.** Expand the agent-service span in the trace tree —
+> its children are the retrieval-service, TEI and vLLM spans of that run.
+> The verdict span names the grounding decision the turn delivered.
 
 ### Kong
 
@@ -154,8 +136,8 @@ a fixed allow-list of PII keys (`user_id`, `email`, `query_text`,
 3. Confirm user ids and file ids are present (those are non-sensitive), but
    nothing labelled `token`, `password`, `email`, `query_text`, or
    `document_text` ever appears. If you see one, file an issue — the allow-list
-   in `components/gov-chat-backend/src/host/http/middleware/metrics-middleware.js` or the
-   regex in `shared/lib/tracing-pii.js` needs updating.
+   in `components/shared/lib/metrics-middleware.js` or the
+   regex in `components/shared/lib/tracing-pii.js` needs updating.
 
 ## Sampling
 
@@ -185,8 +167,8 @@ Two Grafana views are built for this:
 3. Click any trace → the **Timeline** view shows the per-span breakdown.
 4. To find slow queries: switch the search to **Sort by Duration desc** and
    look at the top entries. Expand the root span and inspect the
-   `chatqna.orchestrate` span — its children (embedding, retriever.hybrid_search,
-   reranker.rerank, LLM) tell you which stage dominates.
+   agent-service run span — its children (retrieval-service search legs,
+   TEI, vLLM) tell you which stage dominates.
 5. To pivot from a span to its logs: copy the `trace_id`, then in
    **Explore → VictoriaLogs** query `_msg:"trace_id=<value>"`. To pivot to its
    metrics: switch to **VictoriaMetrics** and filter

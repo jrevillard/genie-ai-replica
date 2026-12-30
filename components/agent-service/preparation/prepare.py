@@ -4,7 +4,8 @@
 
 The orchestrator of the recorded preparation order
 (``docs/baselines/v02-opea-query-path-contract.md``), ported from
-``genieai_chatqna.py:4578-4806``:
+``genieai_chatqna.py:4578-4806`` (that module was deleted with the
+legacy-query family, #3143; this module owns the order now):
 
 1. the caller names a language or names none — a named code is resolved
    against the registry (trim, cut to 32, lowercase, map lookup, UPPERCASE);

@@ -167,8 +167,8 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
       })
     ],
     // Trace context ALONE drops the baggage header, so `genie.query_id` would
-    // never reach chatqna. Built by the shared factory so the test asserts on
-    // the propagator production actually installs.
+    // never reach the agent service. Built by the shared factory so the test
+    // asserts on the propagator production actually installs.
     textMapPropagator: createGeniePropagator(),
     spanProcessors: [new PIIRedactionProcessor(new BatchSpanProcessor(exporter))]
   });

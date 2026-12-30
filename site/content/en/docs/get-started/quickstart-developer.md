@@ -87,8 +87,15 @@ $EDITOR .env      # set at minimum:
                   #   ARANGO_PASSWORD, POSTGRES_PASSWORD,
                   #   KONG_DB_PASSWORD, KEYCLOAK_DB_PASSWORD,
                   #   KEYCLOAK_ADMIN_PASSWORD, KEYCLOAK_CLIENT_SECRET,
-                  #   KC_DATAPREP_CLIENT_SECRET
+                  #   KC_DATAPREP_CLIENT_SECRET,
+                  #   AGENT_ARANGO_PASSWORD, AGENT_AUDIT_KEY
 ```
+
+The two `AGENT_*` secrets belong to the agent stack. It is always on (no
+profile), so any `docker compose up -d` that reaches it needs both: the
+store migrations fail on an empty `AGENT_ARANGO_PASSWORD`, and with an
+empty `AGENT_AUDIT_KEY` the agent service starts but answers 503 to every
+run.
 
 **Never commit `.env`** — it is gitignored, contains secrets, and passwords
 with characters like `+` or `)` break `source .env`. Extract individual
@@ -107,13 +114,22 @@ docker compose up -d \
   keycloak keycloak-config postgres-init \
   arango-vector-db db-migrations \
   redis-cache clamav \
-  backend frontend document-repository dataprep \
+  backend frontend document-repository \
   nginx
 ```
 
-What you are **not** starting: the `opea` / `gpu-models` profiles
-(`vllm`, `tei`, `embedding`, `reranker`, `chatqna-xeon-backend-server`,
-`translation`, …). Those need a GPU and are not on the dev path.
+What you are **not** starting:
+
+- the `gpu-models` / `rocm-models` profiles (`vllm`, `tei`,
+  `vllm-embedding`, …) and the `opea` profile (`dataprep-arango-service`).
+  Those need a GPU and are not on the dev path;
+- the always-on agent stack (`agent-run-store-migrations`,
+  `agent-service`, `retrieval-service`, `mock-scheduler`). It has no
+  profile, and chat is answered only through the agent run API: a chat
+  message on this stack fails until you start it with
+  `docker compose up -d agent-service retrieval-service`. It needs the two
+  `AGENT_*` secrets from Step 1, and it answers only with a model endpoint
+  running.
 
 If you only need one service (e.g. frontend-only), bring up only the
 required deps — `depends_on:` chains pull the rest:
@@ -165,14 +181,16 @@ docker compose logs --tail=200 keycloak-config db-migrations   # one-shots
 | `components/gov-chat-backend/` | `backend` | `docker compose build backend && docker compose up -d backend` |
 | `components/gov-chat-frontend/` | `frontend` | `docker compose build frontend && docker compose up -d frontend` |
 | `components/document-repository/` | `document-repository` | `docker compose build document-repository && docker compose up -d document-repository` |
-| `genie-ai-overlay/dataprep/` | `dataprep` | `docker compose build dataprep && docker compose up -d dataprep` |
-| `genie-ai-overlay/chatqna/` | `chatqna` (profile `legacy-query` required, `DEPLOY_LEGACY_QUERY=1`) | `docker compose --profile legacy-query build chatqna && docker compose up -d chatqna` |
-| `genie-ai-overlay/embedding/` etc. | profile-gated OPEA/legacy-query services | rebuild the matching profile |
+| `genie-ai-overlay/dataprep/` | `dataprep-arango-service` | `docker compose --profile opea build dataprep-arango-service && docker compose --profile opea up -d dataprep-arango-service` |
+| `components/agent-service/` | `agent-service` | `docker compose build agent-service && docker compose up -d agent-service` |
+| `components/retrieval-service/` | `retrieval-service` | `docker compose build retrieval-service && docker compose up -d retrieval-service` |
+| `components/okf-server/` | `okf-server` | `docker compose build okf-server && docker compose up -d okf-server` |
 | `mobile/genie_ai_mobile/` | Flutter app | `cd mobile/genie_ai_mobile && flutter run -d <device>` (separate from Compose) |
 | `components/shared/` (shared lib) | rebuild all images that depend on it | `grep -RE "FROM shared\|COPY.*shared" components/ genie-ai-overlay/` first |
 
 The rest of this quickstart uses `<service>` — substitute your real service
-name (`backend`, `frontend`, `document-repository`, `dataprep`, …).
+name (`backend`, `frontend`, `document-repository`, `dataprep-arango-service`,
+…).
 
 ## Step 5 — Edit the file
 
@@ -184,8 +202,8 @@ tree into the image — so any edit you save is picked up by the next
 A typical backend edit is a route handler:
 
 ```js
-// components/gov-chat-backend/routes/<name>-routes.js
-router.get('/api/<your-endpoint>', (req, res) => {
+// components/gov-chat-backend/src/host/http/routers/<name>-routes.js
+router.get('/<your-endpoint>', (req, res) => {
   res.json({ /* your change */ });
 });
 ```
@@ -217,10 +235,11 @@ docker compose build <service>
 ```
 
 Build context is `components/` (or `genie-ai-overlay/` for OPEA services);
-the Dockerfile is `components/<service>/Dockerfile` (or
-`genie-ai-overlay/<service>/Dockerfile`). First build is slow (~1 min);
-subsequent builds are incremental thanks to BuildKit layer cache. To force
-a cold rebuild (e.g. after `package.json` changes):
+the Dockerfile is `components/<service>/Dockerfile` (the OPEA services name
+theirs per image — dataprep builds from
+`genie-ai-overlay/dataprep/Dockerfile-dataprep_genie-ai`). First build is
+slow (~1 min); subsequent builds are incremental thanks to BuildKit layer
+cache. To force a cold rebuild (e.g. after `package.json` changes):
 
 ```bash
 docker compose build <service> --no-cache
@@ -265,15 +284,10 @@ the rebuilt SPA on `https://localhost/`.
 curl -sk -F "file=@/tmp/test.pdf" https://localhost/api/files/upload -H "Authorization: Bearer $GENIE_TOKEN"
 ```
 
-**Dataprep / OPEA changes** — invoke directly via its OpenAI-compatible
-endpoint (after `docker compose --profile opea --profile gpu-models up -d`;
-the chatqna endpoint on 8888 additionally needs `--profile legacy-query`
-and `DEPLOY_LEGACY_QUERY=1`):
-
-```bash
-curl -sk -X POST http://localhost:8888/v1/chatqna -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"hi"}]}'
-```
+**Dataprep changes** — start the ingestion tier
+(`docker compose --profile opea up -d`) and trigger ingestion through the
+document repository or admin API. The retired chatqna endpoint on 8888 is
+gone (#3142): the BFF answers through the agent run API.
 
 If you do not see your edit, the most likely cause is that you skipped
 Step 6 — go back and `docker compose build <service> && docker compose up -d
@@ -281,34 +295,38 @@ Step 6 — go back and `docker compose build <service> && docker compose up -d
 
 ## Step 9 — Run tests
 
-Each service bakes its own test runner into the image, so no host
-install is needed. Exec into the running container:
+Backend tests run on the host: the backend image ships only its runtime
+sources and no tests, so there is nothing to exec into. Install once (the
+backend resolves the shared library through its sibling checkout), then run
+them from the component directory:
 
 ```bash
-# backend (Jest)
-docker compose exec backend npm test
+(cd components/shared/lib && npm ci)
+(cd components/gov-chat-backend && npm ci)
 
-# backend targeted
-docker compose exec backend npm run test:contract       # route handlers only
-docker compose exec backend npm run test:coverage       # with coverage
-docker compose exec backend npx jest __tests__/routes/<file>.test.js
-
-# frontend (Vitest)
-docker compose exec frontend npm test
-
-# document-repository (Jest)
-docker compose exec document-repository npm test
-
-# dataprep / OPEA (pytest)
-docker compose exec dataprep pytest
-docker compose exec dataprep pytest tests/test_retriever.py   # one file
-
-# Flutter
-cd mobile/genie_ai_mobile && flutter test
+# backend (Jest) — on the host, from the backend directory
+cd components/gov-chat-backend
+npm test                                             # full suite
+npx jest --testPathPatterns='__tests__/routes/'      # route handlers only
+npx jest __tests__/routes/<file>.test.js             # one file
+cd ../..
 ```
 
-A green run ends with `Test Suites: N passed, N total` (Jest) or
-`N passed in X.Ys` (pytest) or `All tests passed!` (Vitest/Flutter).
+The remaining suites run **on the host, from their component directory** —
+the images ship only what the runtime needs (the frontend runtime image is
+nginx carrying `/app/dist` only), so there is nothing to exec into. The full
+per-component commands (installs, venv, one-file runs) are in
+[Contribute → Build and run → Testing](/docs/contribute/build-and-run/#testing):
+
+```bash
+(cd components/gov-chat-frontend && npm ci && npm test)     # Jest
+(cd components/document-repository && npm ci && npm test)   # Jest
+(cd genie-ai-overlay && source .venv/bin/activate && pytest)  # venv setup: see Testing
+(cd mobile/genie_ai_mobile && flutter test)
+```
+
+A green run ends with `Test Suites: N passed, N total` (Jest),
+`N passed in X.Ys` (pytest) or `All tests passed!` (Flutter).
 
 {{< callout type="warning" >}}
 `MODULE_NOT_FOUND` (Node) or `ModuleNotFoundError` (Python) inside the
@@ -322,9 +340,11 @@ rebuild** before re-running tests: `docker compose build <service>
 
 If your change is **adding a route that didn't exist before** — not
 editing an existing handler — you also need to register the new file
-in the `ROUTE_CONFIGS` array in `components/gov-chat-backend/index.js`.
-Skipping this step will leave your route returning 404 even after a
-rebuild.
+in the `routeModules` map and the `ROUTE_CONFIGS` array in
+`components/gov-chat-backend/src/host/main.js` — the require map is the
+only place the file is loaded, the table is where the loader learns its
+path prefix. Skipping this step will leave your route returning 404 even
+after a rebuild.
 
 > Path B is **specific to the backend service** and **only needed
 > when adding new routes**. Editing existing routes, services other
@@ -332,26 +352,32 @@ rebuild.
 
 ### B.1 — Create the route file
 
-Routes live in `components/gov-chat-backend/routes/<name>-routes.js` and
-each exports an `express.Router()`:
+Routes live in `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`.
+New route modules export a factory that takes the injected service and returns an
+`express.Router()` (existing exceptions are special-cased in
+`components/gov-chat-backend/src/host/main.js:638-642`: `admin-routes.js` takes
+two services and `auth-routes.js` exports a plain router):
 
 ```js
-// components/gov-chat-backend/routes/dev-routes.js
+// components/gov-chat-backend/src/host/http/routers/dev-routes.js
 'use strict';
 const express = require('express');
-const router = express.Router();
 
-router.get('/api/dev/whoami', (req, res) => {
-  res.status(200).json({
-    status: 'ok',
-    serverTime: new Date().toISOString(),
-    uptimeSeconds: Math.round(process.uptime()),
-    nodeVersion: process.version,
-    git_sha: 'dev',
+module.exports = (devService) => {
+  const router = express.Router();
+
+  router.get('/whoami', (req, res) => {
+    res.status(200).json({
+      status: 'ok',
+      serverTime: new Date().toISOString(),
+      uptimeSeconds: Math.round(process.uptime()),
+      nodeVersion: process.version,
+      git_sha: 'dev',
+    });
   });
-});
 
-module.exports = router;
+  return router;
+};
 ```
 
 {{< callout type="tip" >}}
@@ -359,10 +385,22 @@ Use `@swagger` JSDoc above each handler — `swagger-jsdoc` picks it up and
 publishes it on `/api-docs`. See existing route files for the pattern.
 {{< /callout >}}
 
-### B.2 — Register in `ROUTE_CONFIGS`
+### B.2 — Register the route
+
+Add the router to the literal `routeModules` map (`src/host/main.js:603-615`):
 
 ```js
-// components/gov-chat-backend/index.js
+// components/gov-chat-backend/src/host/main.js
+const routeModules = {
+  // … existing entries …
+  'dev-routes': require('./http/routers/dev-routes'),
+};
+```
+
+Then add its mount to `ROUTE_CONFIGS` (`src/host/main.js:191-227`):
+
+```js
+// components/gov-chat-backend/src/host/main.js
 const ROUTE_CONFIGS = [
   // … existing entries …
   { file: 'dev-routes', paths: ['/api/dev'], serviceName: null },
@@ -385,13 +423,21 @@ Re-run Steps 6–9:
 ```bash
 docker compose build backend && docker compose up -d backend
 curl -sk https://localhost/api/dev/whoami | jq .
-docker compose exec backend npm test -- --testPathPattern=dev-routes
 ```
 
-If you get 404, the most likely cause is missing the `ROUTE_CONFIGS`
-entry — `docker compose logs backend | grep "Mounting dev-routes"`
-should show your file mounted. If not, the route is registered but the
-prefix doesn't match.
+If you added a test for the route (`__tests__/routes/dev-routes.test.js`),
+run it from the component directory:
+
+```bash
+cd components/gov-chat-backend && npx jest --testPathPatterns=dev-routes
+```
+
+If you get 404, the most likely cause is missing one of the two `main.js`
+entries — `docker compose logs backend | grep -E "Mounting|Skipping"` tells
+you which: `Mounting dev-routes` means the route is registered but the
+prefix doesn't match; `Skipping dev-routes` means the loader could not
+instantiate it (a file missing from the require map is never loaded; a
+plain-router export instead of a factory fails the router check).
 
 ## What's next
 
@@ -409,9 +455,10 @@ prefix doesn't match.
   stdout/stderr as it flows. Add `--no-log-prefix` to drop the `[service]`
   prefix when grepping.
 - **Shell into the running container** — `docker compose exec <service> sh`
-  gives you a debug shell with the source tree mounted read-only at `/app`.
-  For backend: `node -e "require('./routes/dev-routes')"` to verify a route
-  file parses.
+  gives you a debug shell in the runtime image, which carries only the
+  runtime sources (no tests, no host source mount). To verify a route file
+  parses, run Node on the host from the backend directory:
+  `node -e "require('./src/host/http/routers/<name>-routes')"`.
 - **Reset one service** — `docker compose restart <service>` reuses the
   current image; `docker compose up -d --force-recreate <service>`
   rebuilds the container without rebuilding the image.
@@ -439,7 +486,7 @@ prefix doesn't match.
 | Edit does not appear at the endpoint | Skipped the rebuild — host source is **build-time** copy, not bind-mount | Re-run Steps 6–7 (`docker compose build <service> && docker compose up -d <service>`). |
 | `npm test` crashes with `MODULE_NOT_FOUND` (backend/frontend) or `ModuleNotFoundError` (dataprep) | Image built before a `package.json` / `requirements.txt` change landed on the host | Rebuild: `docker compose build <service> && docker compose up -d <service>`, then re-run the test. |
 | NGINX returns 502 / 503 | A dependency is not healthy (most often `keycloak-config` or `db-migrations` still running) | `docker compose ps` and wait for the one-shots to reach `exited (0)` and the rest to be `(healthy)`. |
-| `curl https://localhost/api/<endpoint>` returns 404 | Route not registered in `ROUTE_CONFIGS` (Path B), or path mismatch, or container was not rebuilt | Verify `index.js` has the new `ROUTE_CONFIGS` entry, the path matches, and you ran Steps 6–7. `docker compose logs backend \| grep "Mounting <file>-routes"`. |
+| `curl https://localhost/api/<endpoint>` returns 404 | Route not registered in `main.js` (Path B: require map or `ROUTE_CONFIGS`), or path mismatch, or container was not rebuilt | Verify `src/host/main.js` has both the `routeModules` entry and the `ROUTE_CONFIGS` entry, the path matches, and you ran Steps 6–7. `docker compose logs backend \| grep -E "Mounting\|Skipping"`. |
 | Port 80 / 443 already in use on the host | Another web server or leftover container | `sudo lsof -iTCP:80 -sTCP:LISTEN` to find the offender; stop it or remap `NGINX_HTTP_PORT`/`NGINX_HTTPS_PORT` in `.env`. |
 | Host edit picked up by the **wrong** service | You edited `components/shared/` (used by multiple images) and only rebuilt one | `grep -R "<file>" components/*/Dockerfile* genie-ai-overlay/*/Dockerfile*` to find dependents, rebuild each. |
 | `docker compose exec <service>` returns `Error response from daemon: Container ... is not running` | The service container crashed on boot | `docker compose logs <service>` — most often a missing `.env` secret or a syntax error. |

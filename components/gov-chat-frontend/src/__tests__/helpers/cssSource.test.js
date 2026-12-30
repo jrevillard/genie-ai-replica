@@ -9,6 +9,7 @@ const {
   styleBlocks,
   styleBlock,
   templateOf,
+  withoutScriptsAndComments,
   rule,
   allRules,
   selectorIdentity,
@@ -17,9 +18,9 @@ const {
   declares,
   elementsOf,
   elementsWithClass,
+  scanElements,
   attributesOf,
-  tagNameOf,
-  stripVoidCloses
+  tagNameOf
 } = require('./cssSource');
 
 describe('styleBlocks / styleBlock / templateOf', () => {
@@ -101,8 +102,19 @@ describe('styleBlocks / styleBlock / templateOf', () => {
     expect(declarations(rule(style, '.a'), 'margin')).toEqual(['1px 2px']);
   });
 
-  test('styleBlocks accepts already-stripped markup', () => {
-    expect(styleBlocks('<style>.a { color: red; }</style>', { stripped: true })).toEqual(['.a { color: red; }']);
+  test('styleBlocks honours {stripped:true} — the caller’s own strip is trusted, not redone', () => {
+    // The fixture carries a script so the option DISCRIMINATES (#3280): on a
+    // script-free source the flag is undetectable, which is why the former
+    // fixture pinned nothing. The round-trip is the contract a consumer
+    // relies on: passing the flag AFTER its own strip answers what the
+    // default answers on the raw source.
+    const raw =
+      '<template><p /></template>\n<script>const s = "<style>.fake { color: red; }</style>";</script>\n<style>.a { color: red; }</style>';
+    expect(styleBlocks(raw)).toEqual(['.a { color: red; }']);
+    // stripped:true scans the text as-is: the script's fake block is seen —
+    // the flag must not silently re-strip, or the option is dead weight
+    expect(styleBlocks(raw, { stripped: true })).toEqual(['.fake { color: red; }', '.a { color: red; }']);
+    expect(styleBlocks(withoutScriptsAndComments(raw), { stripped: true })).toEqual(styleBlocks(raw));
   });
 
   test('templateOf returns the whole source when there is no template or style block', () => {
@@ -136,15 +148,8 @@ describe('rule / allRules', () => {
     expect(rule(style, '.a')).toBe(' display: flex; flex-wrap: wrap; ');
   });
 
-  test('rule never lets a modifier answer for its base (and vice versa)', () => {
+  test('rule answers a modifier class with its own body, not its base’s', () => {
     expect(rule(style, '.a--modifier')).toBe(' display: block; ');
-    expect(rule(style, '.does-not-exist')).toBeNull();
-  });
-
-  test('allRules includes rules nested inside an at-rule', () => {
-    const selectors = allRules(style).map((r) => r.selector);
-    expect(selectors).toContain('.a, .b');
-    expect(selectors).toContain('.nested');
   });
 
   test('allRules returns leaf rules only — at-rule frames are containers', () => {
@@ -186,6 +191,9 @@ describe('rule / allRules', () => {
     expect(rule('.row:hover { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
     // a pseudo-class argument may carry spaces: the selector is still one compound
     expect(rule('.row:nth-child(2n + 1) { flex-wrap: wrap; }', '.row')).toBe(' flex-wrap: wrap; ');
+    // and a selector the stylesheet lacks ENTIRELY — no textual trace —
+    // answers null: every consumer gate reads null as "not styled here"
+    expect(rule('.row { display: flex; }', '.does-not-exist')).toBeNull();
   });
 
   test('a pseudo-element never answers for its base selector', () => {
@@ -220,6 +228,39 @@ describe('rule / allRules', () => {
     expect(selectorTargets('.ds-pill[data-x=a:hover]', '.ds-pill')).toBe(true);
     // an attribute value that carries a colon is part of the compound
     expect(selectorTargets('.ds-pill[data-time=12:30]', '[data-time=12:30]')).toBe(true);
+  });
+
+  test('a class name inside an attribute value is not a selector (#3266)', () => {
+    // `[data-label=".ds-pill"]` selects only the elements carrying that
+    // attribute — it never reaches a `.ds-pill` element. The reader matched
+    // the compound as TEXT, so the class name inside the value answered for
+    // a rule that does not style the element.
+    expect(selectorTargets('[data-label=".ds-pill"]', '.ds-pill')).toBe(false);
+    // a compound that merely carries the attribute is still reached by the
+    // class it names
+    expect(selectorTargets('.ds-pill[data-label=".ds-pill"]', '.ds-pill')).toBe(true);
+    // and an attribute selector still names the compound that carries it
+    expect(selectorTargets('[data-state="open"]', '[data-state="open"]')).toBe(true);
+    expect(selectorTargets('.row [data-state="open"]', '[data-state="open"]')).toBe(true);
+    // a `\` escapes the next character inside the value, so the CSS string
+    // `"a\".ds-pill"` ends at its LAST quote and `.ds-pill` stays inside it
+    expect(selectorTargets('[title="a\\".ds-pill"]', '.ds-pill')).toBe(false);
+    // a rule for one value does not answer for another: the reader asks
+    // WHERE a match lands, so two values never collide
+    expect(selectorTargets('[data-x="a"]', '[data-x="b"]')).toBe(false);
+    expect(selectorTargets('[data-x=a]', '[data-x=b]')).toBe(false);
+    expect(selectorTargets('[data-state="open"]', '[data-state="closed"]')).toBe(false);
+    // a compound that names the class TWICE — once in a value, once in the
+    // open — is named by the open one
+    expect(selectorTargets('[data-label=".ds-pill"].ds-pill', '.ds-pill')).toBe(true);
+    // and a global RegExp carries no state from one selector to the next
+    expect(selectorTargets('[data-label=".ds-pill--info"], .ds-pill--info', /\.ds-pill--[\w-]+/g)).toBe(true);
+    // a ZERO-WIDTH target: `(?<=")` matches inside the value (after the
+    // opening quote) and outside it (after the closing one), so the scan
+    // must advance past the refused empty match — V8's exec does not move
+    // lastIndex on an empty match, and a scan that retries the same
+    // position hangs instead of answering
+    expect(selectorTargets('[data-x="a"]', /(?<=")/)).toBe(true);
   });
 
   test('selectorTargets never matches a pseudo-element rule, and always matches a subject that is only pseudo-classes', () => {
@@ -522,13 +563,28 @@ describe('scanElements — unclosed elements (#3242)', () => {
     expect(rows[0].html).toBe(template);
   });
 
-  test('an element whose only close is rejected spans to the template end', () => {
-    // `</DsModal sloppy>` is no close this reader accepts (Prettier never
-    // emits it, a hand-written fixture can); the element is unclosed.
-    const template = '<DsModal>body</DsModal sloppy>tail<span/>';
+  test('an element whose only close matches nothing spans to the template end (#3242, #3262)', () => {
+    // `</div>` closes nothing — Vue drops an end tag that matches no open
+    // element ("Invalid end tag") — so the element is still open when the
+    // template ends. Its markup then runs to the template end rather than
+    // being cut to its open tag: a truncated html would make a downstream
+    // empty-content verdict fire against cut-off evidence.
+    const template = '<DsModal>body</div>tail<span/>';
     const rows = elementsOf(template, 'DsModal');
     expect(rows).toHaveLength(1);
     expect(rows[0].html).toBe(template);
+  });
+
+  test('a close tag that carries attributes closes the element (#3268)', () => {
+    // HTML5 ignores the attributes of an end tag, and so does Vue's parser:
+    // `</div foo>` closes the div, with no error at all. The reader rejected
+    // the close, so the element never closed and its markup swallowed the
+    // sibling after it — a false green for a gate that looks for the chip in
+    // the row.
+    const template = '<div>a</div foo><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div>a</div foo>']);
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+    expect(elementsWithClass(template, 'ds-pill')).toHaveLength(1);
   });
 
   test('a well-formed element after an unclosed one is still found', () => {
@@ -595,6 +651,585 @@ describe('scanElements — unclosed elements (#3242)', () => {
     expect(elementsOf('<DIV class="x">text</DIV>', 'div')).toEqual([]);
     expect(elementsOf('<Link>x</Link>', 'link')).toEqual([]);
     expect(elementsOf('<LINK>label</LINK>', 'link')).toEqual([]);
+  });
+});
+
+describe('scanElements — the element span follows Vue’s parser (#3259, #3262, #3268)', () => {
+  test('an element whose only close is a void one closes at its parent’s close tag (#3259)', () => {
+    // Vue ignores the close of a void tag (`</link>` closes nothing), so the
+    // component is still open when its parent closes — and Vue closes it
+    // THERE, at the parent’s close tag. The reader counted the void close as
+    // no close at all and ran the element’s markup to the end of the
+    // template, so it carried content lying OUTSIDE its parent.
+    const template = '<div><Link></link></div><p>after</p>';
+    expect(elementsOf(template, 'Link').map((e) => e.html)).toEqual(['<Link></link>']);
+    // the sibling after the parent is the parent’s sibling, not the
+    // component’s content
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p>after</p>']);
+  });
+
+  test('a void close is not content, and neither is a close that matches nothing (#3262)', () => {
+    // Vue drops the close of a void tag, and it drops an end tag that
+    // matches no open element ("Invalid end tag"). Neither is a child, so
+    // the element renders empty — the reader read them as content.
+    expect(elementsOf('<DsPill></link></DsPill>', 'DsPill').map((e) => e.html)).toEqual(['<DsPill></link></DsPill>']);
+    expect(elementsOf('<DsPill></LINK></DsPill>', 'DsPill').map((e) => e.html)).toEqual(['<DsPill></LINK></DsPill>']);
+    expect(elementsOf('<DsPill></link foo></DsPill>', 'DsPill').map((e) => e.html)).toEqual([
+      '<DsPill></link foo></DsPill>'
+    ]);
+    expect(elementsOf('<DsPill></div></DsPill>', 'DsPill').map((e) => e.html)).toEqual(['<DsPill></div></DsPill>']);
+  });
+
+  test('a differently-cased close still closes the component it names (#3257, #3262)', () => {
+    // `</LINK>` is not a void name — Vue’s `isVoidTag` is case-sensitive —
+    // so it closes the `<Link>` component it matches on the open stack,
+    // case-insensitively like Vue does.
+    expect(elementsOf('<Link>a</LINK>b', 'Link').map((e) => e.html)).toEqual(['<Link>a</LINK>']);
+  });
+
+  test('the close of a void element closes nothing even with whitespace (#3257)', () => {
+    // the close-tag reader allows whitespace after `</` — `</ link>` is the
+    // void element's close all the same, and closes nothing
+    expect(elementsOf('<Link>a</ link>b</Link>', 'Link').map((e) => e.html)).toEqual(['<Link>a</ link>b</Link>']);
+  });
+
+  test('a parent’s close implies the close of EVERY element it leaves open (#3259)', () => {
+    // `<div><b><span>x</div>` leaves two elements open when the div closes:
+    // Vue closes both of them THERE, at the div's close tag — not only the
+    // innermost one. The reader closed only the innermost and let the outer
+    // one run past its parent.
+    const template = '<div><b><span>x</div>after';
+    expect(elementsOf(template, 'span').map((e) => e.html)).toEqual(['<span>x']);
+    expect(elementsOf(template, 'b').map((e) => e.html)).toEqual(['<b><span>x']);
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div><b><span>x</div>']);
+  });
+
+  test('the text after the last tag is the open element’s own (#3242)', () => {
+    // the element is never closed and the template ends right after its
+    // text: the text is still the element's own, so the element renders
+    // content and the reader must not report it empty
+    const rows = scanElements('<DsPill>text', () => true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toBe('text');
+    expect(rows[0].children).toBe(0);
+  });
+
+  test('a `<` that opens no tag is text, and it is counted once (#3242)', () => {
+    // `a < b` is an expression, not a tag: the `<` is part of the text, and
+    // the text belongs to the element that is open
+    const rows = scanElements('<div>a < b</div>', () => true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toBe('a < b');
+    // the same at the end of the template, where no tag follows
+    expect(scanElements('<div>x < y', () => true)[0].text).toBe('x < y');
+  });
+
+  test('a close tag ends at its first `>`, quotes and all (#3268)', () => {
+    // Vue's after-closing-tag-name state ignores everything after the name,
+    // quotes included: `</div title="a>b">` ends the div at the `>` INSIDE
+    // the value, and the `c</div>` after it is text plus a dropped end tag
+    const template = '<div>a</div title="a>b">c</div>';
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div>a</div title="a>']);
+  });
+
+  test('a close tag may carry whitespace after the `</` (#3262)', () => {
+    // VUE's tokenizer skips the whitespace (HTML5 would treat `</ div>` as
+    // a bogus comment): `</ div>` closes the div, so the sibling after it is
+    // the div's SIBLING and not its content
+    const template = '<div>x</ div><p>y</p>';
+    expect(elementsOf(template, 'div').map((e) => e.html)).toEqual(['<div>x</ div>']);
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p>y</p>']);
+  });
+});
+
+describe('scanElements — the reader-shape divergences follow Vue’s tokenizer (#3289, #3290, #3291)', () => {
+  test('an unquoted value ending in `/` is value text, not a self-closing tag (#3289)', () => {
+    // Vue's stateInAttrValueNoQuotes ends an unquoted value on whitespace or
+    // `>` only: the `/` of `<div a=1/>` rides the value and the element stays
+    // open, with the text after it as its content. The suffix check read the
+    // tag as self-closing and cut the element at its open tag.
+    expect(elementsOf('<div a=1/>text</div>', 'div').map((e) => e.html)).toEqual(['<div a=1/>text</div>']);
+    expect(scanElements('<div a=1/>text</div>', () => true)[0].text).toBe('text');
+    // whitespace after the `/` keeps the element open the same way
+    expect(elementsOf('<div a=1/ >text</div>', 'div').map((e) => e.html)).toEqual(['<div a=1/ >text</div>']);
+    // a QUOTED value ending in `/` with the `>` right after was misread too:
+    // the tag text ends `/>' and the suffix check read a self-closing tag
+    // where Vue closes the value at its quote and the `>` opens nothing
+    expect(elementsOf('<div a="b/">text</div>', 'div').map((e) => e.html)).toEqual(['<div a="b/">text</div>']);
+  });
+
+  test('a real self-closing tag still closes itself (#3289)', () => {
+    expect(elementsOf('<div class="a"/>x</div>', 'div').map((e) => e.html)).toEqual(['<div class="a"/>']);
+    expect(elementsOf('<div />text</div>', 'div').map((e) => e.html)).toEqual(['<div />']);
+    expect(elementsOf('<br a=1/>', 'br').map((e) => e.html)).toEqual(['<br a=1/>']);
+    // the solidus right after a bare NAME is the self-closing solidus too —
+    // oracle 3.5.44: props ["a"], isSelfClosing true (#3312)
+    expect(elementsOf('<div a/>x</div>', 'div').map((e) => e.html)).toEqual(['<div a/>']);
+    // a `/` right after the name is the attribute machine's unexpected
+    // solidus: `<div/x>` opens the div and reads `x` as an attribute name
+    expect(elementsOf('<div/x>t</div>', 'div').map((e) => e.html)).toEqual(['<div/x>t</div>']);
+  });
+
+  test('a `/` inside a close tag’s name folds into the name and the tag is dropped (#3291)', () => {
+    // Vue's stateInClosingTagName ends the name on `>` or whitespace only,
+    // so `</div/>` names `div/` — it matches nothing on the open stack and is
+    // dropped as an invalid end tag (error 23), leaving the element open.
+    // The reader read `div` and closed the element early.
+    expect(elementsOf('<div>x</div/>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div/>y</div>']);
+    expect(elementsOf('<div>x</div/y>z</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div/y>z</div>']);
+    expect(elementsOf('<div>x</ div/>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</ div/>y</div>']);
+    expect(elementsOf('<div>x</div/ >y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div/ >y</div>']);
+    // a `/`-free close with attributes still closes (#3268's pin, unchanged)
+    expect(elementsOf('<div>x</div foo>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div foo>']);
+  });
+
+  test('the RCDATA body of a textarea/title is one text node, not markup (#3290)', () => {
+    // Vue's tokenizer reads the body to the matching close as text and never
+    // parses it for elements: the span answers for no element here. The
+    // reader parsed the body as markup and reported a child the browser
+    // never renders.
+    expect(elementsWithClass('<textarea><span class="x"></span></textarea>', 'x')).toEqual([]);
+    const ta = scanElements('<textarea><span class="x"></span></textarea>', () => true);
+    expect(ta).toHaveLength(1);
+    expect(ta[0].text).toBe('<span class="x"></span>');
+    expect(ta[0].children).toBe(0);
+    expect(ta[0].html).toBe('<textarea><span class="x"></span></textarea>');
+    expect(elementsOf('<title><span class="x"></span></title>', 'span')).toEqual([]);
+    expect(scanElements('<title><span class="x"></span></title>', () => true)[0].text).toBe('<span class="x"></span>');
+    // a `<` inside the body that opens no close tag is body text
+    expect(scanElements('<textarea>a<b and c</textarea>', () => true)[0].text).toBe('a<b and c');
+    // attributes on the open tag read the same
+    expect(scanElements('<textarea class="x">body</textarea>', () => true)[0].text).toBe('body');
+    // the close may carry attributes; the tail after it is outside
+    expect(elementsOf('<textarea>a</textarea foo>b</textarea>', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea>a</textarea foo>'
+    ]);
+    // the close matches case-insensitively
+    expect(elementsOf('<textarea>a</TEXTAREA>b', 'textarea').map((e) => e.html)).toEqual(['<textarea>a</TEXTAREA>']);
+    // the FIRST close ends the body: a nested open is body text
+    expect(scanElements('<textarea><textarea></textarea></textarea>', () => true)[0].text).toBe('<textarea>');
+  });
+
+  test('a lookalike close is body text, and a missing close runs to the template end (#3290)', () => {
+    // Vue's stateInRCDATA resets to text when the delimiter after `</textarea`
+    // is neither whitespace nor `>` — and its whitespace is the ASCII five,
+    // so a lookalike byte (\u000b, \u00a0) resets to text as well
+    expect(scanElements('<textarea>a</textareaX>b</textarea>', () => true)[0].text).toBe('a</textareaX>b');
+    expect(scanElements('<textarea>a</textarea/>b</textarea>', () => true)[0].text).toBe('a</textarea/>b');
+    expect(scanElements('<textarea>a</textarea\u000b>b</textarea>', () => true)[0].text).toBe('a</textarea\u000b>b');
+    // unterminated RCDATA: the body runs to the end, the element with it
+    const rows = scanElements('<textarea>unclosed tail', () => true);
+    expect(rows[0].text).toBe('unclosed tail');
+    expect(rows[0].html).toBe('<textarea>unclosed tail');
+  });
+
+  test('the RCDATA entry follows the tokenizer’s exact dispatch, not a case-insensitive name test (#3290)', () => {
+    // the dispatch compares the RAW BYTES after `<`: a lowercase `t`, then a
+    // lowercase `i`/`e`, the rest of the name case-insensitively. `<Title>`
+    // and `<tItle>` fail the byte test and are normal elements — their
+    // bodies ARE parsed for markup, the way the oracle parses them.
+    expect(elementsOf('<Title><span class="x"></span></Title>', 'span')).toHaveLength(1);
+    expect(elementsOf('<tItle><span class="x"></span></tItle>', 'span')).toHaveLength(1);
+    // the mixed-case spellings that pass the byte test enter RCDATA
+    expect(elementsOf('<tiTle><span class="x"></span></tiTle>', 'span')).toEqual([]);
+    expect(elementsOf('<teXtarea><span class="x"></span></teXtarea>', 'span')).toEqual([]);
+    // a longer name never matches the sequence
+    expect(elementsOf('<title2><span></span></title2>', 'span')).toHaveLength(1);
+    expect(elementsOf('<title.foo><span></span></title.foo>', 'span')).toHaveLength(1);
+  });
+
+  test('a self-closing textarea/title enters no RCDATA (#3290)', () => {
+    // Vue's stateInSelfClosingTag clears the RCDATA mode: the element closes
+    // on its own `/>` and the `</textarea>` after it is a dropped end tag
+    expect(elementsOf('<textarea/>x</textarea>', 'textarea').map((e) => e.html)).toEqual(['<textarea/>']);
+  });
+});
+
+describe('scanElements — the tokenizer follow-ups (#3298, #3299, #3300, #3301, #3302)', () => {
+  test('the body of a style/script is one text node, never markup (#3298)', () => {
+    // Vue enters RAWTEXT after a `<style>` open tag (and reads `<script>`'s
+    // body as one opaque text node): the body is never parsed for elements,
+    // the way the oracle parses it. The reader parsed the body as markup.
+    expect(elementsWithClass('<style><span class="x"></span></style>', 'x')).toEqual([]);
+    const st = scanElements('<style><span class="x"></span></style>', () => true);
+    expect(st).toHaveLength(1);
+    expect(st[0].text).toBe('<span class="x"></span>');
+    expect(st[0].children).toBe(0);
+    expect(st[0].html).toBe('<style><span class="x"></span></style>');
+    expect(elementsOf('<style><span class="x"></span></style>', 'span')).toEqual([]);
+    expect(scanElements('<script>if (a < b) {}</script>', () => true)[0].text).toBe('if (a < b) {}');
+    // a close sequence carried by a script string hides no element from the scan
+    expect(elementsWithClass('<template><script>var x = "<span class=y>";</script></template>', 'y')).toEqual([]);
+    // attributes on the open tag read the same, the close may carry
+    // attributes and ends at its first `>`, and it matches case-insensitively
+    expect(scanElements('<style scoped>a{}</style>', () => true)[0].text).toBe('a{}');
+    expect(elementsOf('<style>a</style foo>b</style>', 'style').map((e) => e.html)).toEqual(['<style>a</style foo>']);
+    expect(elementsOf('<style>a</STYLE>b', 'style').map((e) => e.html)).toEqual(['<style>a</STYLE>']);
+    // unterminated RAWTEXT: the body runs to the template end
+    expect(scanElements('<style>unclosed tail', () => true)[0].text).toBe('unclosed tail');
+  });
+
+  test('RAWTEXT entry follows the same raw-byte dispatch as RCDATA (#3298)', () => {
+    // the dispatch compares the RAW BYTES after `<`: a lowercase `s`, then a
+    // lowercase `t`/`c`. `<Style>`, `<STYLE>`, `<sTyle>` and `<Script>` fail
+    // the byte test and are normal elements — their bodies ARE parsed for
+    // markup, the way the oracle parses them.
+    expect(elementsOf('<Style><span class="x"></span></Style>', 'span')).toHaveLength(1);
+    expect(elementsOf('<STYLE><span class="x"></span></STYLE>', 'span')).toHaveLength(1);
+    expect(elementsOf('<sTyle><span class="x"></span></sTyle>', 'span')).toHaveLength(1);
+    expect(elementsOf('<Script><span class="x"></span></Script>', 'span')).toHaveLength(1);
+    expect(elementsOf('<stYle><span class="x"></span></stYle>', 'span')).toEqual([]);
+    expect(elementsOf('<script><span class="x"></span></script>', 'span')).toEqual([]);
+    // a longer name never matches the sequence
+    expect(elementsOf('<style2><span></span></style2>', 'span')).toHaveLength(1);
+  });
+
+  test('a self-closing style enters no RAWTEXT (#3298)', () => {
+    // the self-closing verdict clears the RAWTEXT mode the way it clears
+    // RCDATA (#3290): the element closes on its own `/>`
+    expect(elementsOf('<style/>x</style>', 'style').map((e) => e.html)).toEqual(['<style/>']);
+    expect(scanElements('<style/>x</style>', () => true)[0].text).toBe('');
+  });
+
+  test('a RAWTEXT close sequence inside an interpolation still ends the body (#3298)', () => {
+    // RAWTEXT tracks no interpolation: the first close ends the body even
+    // inside `{{ }}` (oracle: the style spans `<style>{{ a</style>`). RCDATA
+    // is the opposite — the tokenizer protects the close inside the
+    // interpolation, so the textarea spans the whole input with one
+    // interpolation child (contrast pin, oracle-confirmed).
+    expect(scanElements('<style>{{ a</style> }}</style>', () => true)[0].html).toBe('<style>{{ a</style>');
+    expect(scanElements('<textarea>{{ a</textarea> }}</textarea>', () => true)[0].html).toBe(
+      '<textarea>{{ a</textarea> }}</textarea>'
+    );
+  });
+
+  test('a comment inside an RCDATA/RAWTEXT body is body text (#3299)', () => {
+    // Vue parses NO comment inside an RCDATA body: the bytes are the
+    // element's literal content. The reader's global comment strip dropped
+    // them before the scan, so the body lost its bytes.
+    expect(scanElements('<textarea><!-- x --></textarea>', () => true)[0].text).toBe('<!-- x -->');
+    expect(scanElements('<title>a<!-- b --></title>', () => true)[0].text).toBe('a<!-- b -->');
+    expect(scanElements('<script><!-- x --></script>', () => true)[0].text).toBe('<!-- x -->');
+    expect(scanElements('<textarea><!-- x --></textarea>', () => true)[0].html).toBe('<textarea><!-- x --></textarea>');
+  });
+
+  test('a markup comment is still no content, and no element hides inside one (#3299)', () => {
+    // the scan-time skip keeps the global strip's answers: the commented-out
+    // pill stays unmatched and the comment bytes are no element's text —
+    // they stay in the SPAN, the way the oracle's span carries them
+    expect(
+      elementsOf('<!-- note > <DsPill>old</DsPill> --><DsPill class="real">new</DsPill>', 'DsPill').map((e) => e.tag)
+    ).toEqual(['<DsPill class="real">']);
+    const rows = scanElements('<div>a<!-- c -->b</div>', () => true);
+    expect(rows[0].text).toBe('ab');
+    expect(rows[0].html).toBe('<div>a<!-- c -->b</div>');
+    expect(rows[0].children).toBe(0);
+  });
+
+  test('whitespace inside the self-closing state stays self-closing (#3300)', () => {
+    // Vue's stateInSelfClosingTag stays in the state on whitespace: `<div/ >`
+    // self-closes at its `>`, where the HTML5 fallback read an open tag and
+    // swallowed the content.
+    expect(elementsOf('<div/ >text</div>', 'div').map((e) => e.html)).toEqual(['<div/ >']);
+    expect(elementsOf('<div /  >text</div>', 'div').map((e) => e.html)).toEqual(['<div /  >']);
+    expect(scanElements('<div/ >text</div>', () => true)[0].text).toBe('');
+    // the RCDATA gate follows for free: a self-closing title enters no RCDATA
+    expect(elementsOf('<title/ >body</title>', 'title').map((e) => e.html)).toEqual(['<title/ >']);
+    expect(scanElements('<title/ ><b>x</b>', () => true)).toHaveLength(2);
+  });
+
+  test('a lookalike byte after the `/` falls back to attribute reading (#3300)', () => {
+    // the stay-in-state test is Vue's ASCII-five whitespace: `\u00a0` is an
+    // attribute-NAME character, the way the oracle reads it
+    expect(elementsOf('<div /\u00a0>text</div>', 'div').map((e) => e.html)).toEqual(['<div /\u00a0>text</div>']);
+  });
+
+  test('junk characters in a close tag name fold into the name and the tag is dropped (#3301)', () => {
+    // Vue's stateInClosingTagName folds EVERY non-whitespace non-`>` byte
+    // into the name: `</div!>` names `div!`, matches nothing and is dropped,
+    // leaving the element open. The reader stopped the name at `!` and
+    // closed the div early. A lookalike byte folds the same way, and a name
+    // that ends on real whitespace still closes (#3268).
+    expect(elementsOf('<div>x</div!>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div!>y</div>']);
+    expect(scanElements('<div>x</div!>y</div>', () => true)[0].text).toBe('xy');
+    expect(elementsOf('<div>x</div !>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div !>']);
+    expect(elementsOf('<div>x</div\u00a0!>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</div\u00a0!>y</div>']);
+  });
+
+  test('a lookalike byte after `</` is a bogus comment, not a skipped byte (#3302)', () => {
+    // Vue's stateBeforeClosingTagName skips the ASCII five only: `\u000b`
+    // and `\u00a0` fall to the bogus-comment state and the whole tag is
+    // dropped, leaving the element open. The reader skipped them and closed
+    // the div.
+    expect(elementsOf('<div>x</\u000bdiv>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</\u000bdiv>y</div>']);
+    expect(elementsOf('<div>x</\u00a0div>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</\u00a0div>y</div>']);
+    // the ASCII five still skip — `</ div>`'s pin (#3262), byte for byte
+    expect(elementsOf('<div>x</\tdiv>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</\tdiv>']);
+    expect(elementsOf('<div>x</\ndiv>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</\ndiv>']);
+    expect(elementsOf('<div>x</ div>y</div>', 'div').map((e) => e.html)).toEqual(['<div>x</ div>']);
+  });
+
+  test('an interpolation lookalike inside a comment starts no pairing (comment-aware blanking)', () => {
+    // the `{{` inside the comment is consumed by the comment state, so the
+    // real `}}` after the comment must not pair with it and blank the tags
+    // in between — the oracle finds the `<b>` (an earlier cut of this reader
+    // lost it to the pairing)
+    const t = "<div><!-- {{ --></div><b>{{ 'x' }}</b>";
+    expect(elementsOf(t, 'b').map((e) => e.tag)).toEqual(['<b>']);
+    expect(elementsOf(t, 'div').map((e) => e.html)).toEqual(['<div><!-- {{ --></div>']);
+    // a real interpolation still blanks its own `<`, even one holding a
+    // comment-shaped run (the oracle reads no `<b>` there)
+    expect(elementsOf('{{ <!-- --> <b>x</b> }}', 'b')).toEqual([]);
+  });
+
+  test('a close sequence inside a comment bytes still ends an RCDATA body', () => {
+    // Vue parses no comment inside an RCDATA body — but it still TRACKS the
+    // interpolation: the `{{` inside comment-shaped bytes opens one, and the
+    // close sequence inside it is protected (oracle: the textarea spans
+    // `<textarea><!-- {{ x --> </textarea> y }} z</textarea>` over the
+    // whole input, its interpolation covering the first close)
+    expect(scanElements('<textarea><!-- {{ x --> </textarea> y }} z</textarea>', () => true)[0].html).toBe(
+      '<textarea><!-- {{ x --> </textarea> y }} z</textarea>'
+    );
+    // a close inside comment bytes with no interpolation still ends the
+    // body: the first `</textarea>` ends it even inside `<!-- … -->`
+    // (oracle: the textarea spans `<textarea><!-- </textarea>`)
+    expect(elementsOf('<textarea><!-- </textarea> --></textarea>', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea><!-- </textarea>'
+    ]);
+    // the tracking starts at the BODY start: a `{{` inside the open tag's
+    // attribute region is tag-state text and opens no pairing, so the close
+    // after it ends the body (oracle: `<textarea a="<!-- {{ x --> ">y` ends
+    // at the close — the pairing protects nothing there)
+    expect(elementsOf('<textarea a="<!-- {{ x --> ">y</textarea> }}', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea a="<!-- {{ x --> ">y</textarea>'
+    ]);
+    expect(elementsOf('<textarea a={{ x --> b >y</textarea> }}', 'textarea').map((e) => e.html)).toEqual([
+      '<textarea a={{ x --> b >y</textarea>'
+    ]);
+    expect(elementsOf('<title a="<!-- {{ t --> ">t</title> }}', 'title').map((e) => e.html)).toEqual([
+      '<title a="<!-- {{ t --> ">t</title>'
+    ]);
+  });
+
+  test('an abrupt close (`<!-->`) is one comment for the pairing too', () => {
+    // the comment reader closes `<!-->` at its own `>` — a lazy-strip regex
+    // cannot (its `-->` overlaps the opener, so the regex ran into the next
+    // `-->` and swallowed `{{ <b -->` into the span, suppressing the
+    // pairing and exposing a phantom `<b -->` element). The oracle reads
+    // the comment [0..5], the interpolation over `<b -->`, and `<i>` as the
+    // only element.
+    expect(elementsOf('<!--> {{ <b --> }}<i>x</i>', 'b')).toEqual([]);
+    expect(elementsOf('<!--> {{ <b --> }}<i>x</i>', 'i').map((e) => e.tag)).toEqual(['<i>']);
+  });
+
+  test('a truncated open tag at EOF is no element and no text (#3309)', () => {
+    // Vue's trailing-data emit skips the tag states: `<div`, `<div ` and
+    // `<div a=x` at template end render NOTHING — no element, no text
+    // (oracle: `parse('<div a=x')` yields no nodes at all, error 9@8). The
+    // reader made the truncated tag an element spanning to EOF. A VOID
+    // name truncates the same way — the break sits before the void
+    // handling (oracle: `<img src=x` yields no nodes).
+    expect(elementsOf('<div a=x', 'div')).toEqual([]);
+    expect(elementsOf('<img src=x', 'img')).toEqual([]);
+    expect(elementsOf('<div ', 'div')).toEqual([]);
+    expect(elementsOf('<div', 'div')).toEqual([]);
+    // the text BEFORE the truncated tag stays attributed to the element it
+    // sits in, and that element spans to EOF (oracle: the div spans [0..9],
+    // its text "x " at [5..7])
+    const rows = scanElements('<div>x <d', () => true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tag).toBe('<div>');
+    expect(rows[0].text).toBe('x ');
+    expect(rows[0].children).toBe(0);
+    expect(rows[0].html).toBe('<div>x <d');
+    // a `>` swallowed by an unterminated quoted value still truncates: the
+    // tag TEXT ends with `>` but the machine never reached a return state
+    // (oracle: `<div a=">` yields zero nodes, `<div>x<div a='>` yields the
+    // outer div alone, no child — the verdict is the machine's exhaustion
+    // flag, not a suffix test)
+    expect(scanElements('<div a=">', () => true)).toEqual([]);
+    const nested = scanElements("<div>x<div a='>", () => true);
+    expect(nested).toHaveLength(1);
+    expect(nested[0].tag).toBe('<div>');
+    expect(nested[0].text).toBe('x');
+    expect(nested[0].children).toBe(0);
+    // a truncated CLOSE tag still closes, the way the oracle reads it
+    expect(elementsOf('<div>x</div', 'div').map((e) => e.html)).toEqual(['<div>x</div']);
+    // and the CLOSE branch runs BEFORE the truncation break, the way the
+    // oracle reads it: junk after a close tag's name is end-tag attributes
+    // the close ignores, so the tag ends at its FIRST `>` and the sibling
+    // text after it is read (oracle: the div spans [0..17], "tail" is
+    // sibling text). Break-first would close the div at EOF instead.
+    expect(elementsOf('<div>x</div and >tail', 'div').map((e) => e.html)).toEqual(['<div>x</div and >']);
+    expect(scanElements('<div>x</div and >tail', () => true)).toHaveLength(1);
+    // and a truncated tag after a CLOSED template leaks nothing backwards:
+    // the reader before this fix made `<d` an element here too
+    expect(elementsOf('<div>x</div><d', 'div').map((e) => e.html)).toEqual(['<div>x</div>']);
+    expect(elementsOf('<div>x</div><d', 'd')).toEqual([]);
+  });
+});
+
+describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
+  test('a `<!…>` bogus comment is no text and no element (#3304)', () => {
+    // Vue's declaration state (stateInDeclaration) consumes `<!foo>` to the
+    // first `>` and emits NOTHING — no node, no text (oracle: the div renders
+    // `x` only). The reader took the text path for a `<` that fails
+    // startsTag, so the bytes landed in the element's text.
+    expect(scanElements('<div><!foo>x</div>', () => true)[0].text).toBe('x');
+    expect(scanElements('<div><!DOCTYPE html>x</div>', () => true)[0].text).toBe('x');
+    // `<!-x>` (one dash) is the declaration state too: `<!` + `-` + a
+    // non-`-` byte falls out of the comment opener
+    expect(scanElements('<div><!-x>y</div>', () => true)[0].text).toBe('y');
+    // no element hides inside the consumed bytes either
+    expect(elementsOf('<div><!foo><DsPill class="x">p</DsPill></div>', 'DsPill').map((e) => e.tag)).toEqual([
+      '<DsPill class="x">'
+    ]);
+    // the bytes stay in the span, the way a comment's do
+    expect(scanElements('<div><!foo>x</div>', () => true)[0].html).toBe('<div><!foo>x</div>');
+    expect(scanElements('<div><!foo>x</div>', () => true)[0].children).toBe(0);
+  });
+
+  test('an unterminated `<!…>` / `<?…>` is the trailing-data text emit (#3304)', () => {
+    // with no `>` the tokenizer's handleTrailingData emits the rest as text —
+    // the bytes AFTER the `!`/`?` (the section start), to the end of the
+    // template (oracle: `<div><!foo tail` renders the text `foo tail`)
+    expect(scanElements('<div><!foo tail', () => true)[0].text).toBe('foo tail');
+    expect(scanElements('<div><?php tail', () => true)[0].text).toBe('php tail');
+    // a `<!` at the very end carries no text — the section start is EOF
+    expect(scanElements('<div>x<!', () => true)[0].text).toBe('x');
+  });
+
+  test('a `<?…>` processing instruction is no text (#3304)', () => {
+    // Vue reports an error on `<?` in HTML (XML-only, error 21) and drops the
+    // node — the div renders `ab` (oracle). The reader keeps reading, the way
+    // it does for the other markup Vue refuses outright.
+    expect(scanElements('<div>a<?php?>b</div>', () => true)[0].text).toBe('ab');
+    expect(elementsOf('<div><?php><DsPill class="x">p</DsPill></div>', 'DsPill').map((e) => e.tag)).toEqual([
+      '<DsPill class="x">'
+    ]);
+  });
+
+  test('a CDATA section is dropped whole (#3304)', () => {
+    // Vue consumes `<![CDATA[…]]>` to its OWN terminator (`]]>`) — a `>`
+    // inside is section text — and drops the node in HTML mode (error 1,
+    // oracle: the div renders `z`). Unterminated, the bytes are dropped to
+    // the end with no text emit (oracle: no children at all).
+    expect(scanElements('<div><![CDATA[x>y]]>z</div>', () => true)[0].text).toBe('z');
+    expect(scanElements('<div><![CDATA[x>y]]>z</div>', () => true)[0].html).toBe('<div><![CDATA[x>y]]>z</div>');
+    expect(scanElements('<div><![CDATA[unclosed', () => true)[0].text).toBe('');
+  });
+
+  test('a lookalike byte after the tag name folds into the name (#3305)', () => {
+    // Vue's isWhitespace is the ASCII five: stateInTagName ends the name on
+    // `/`, `>` or the ASCII five ONLY, so `div\u00a0class="x"` is ONE tag
+    // name with no props (oracle). The reader's `\s` split the name and read
+    // the class attribute — a class gate matched an element the real parse
+    // does not have.
+    expect(elementsOf('<div\u00a0class="x">t</div>', 'div')).toEqual([]);
+    expect(elementsWithClass('<div\u00a0class="x">t</div>', 'x')).toEqual([]);
+    // the element exists, named by the whole folded run, and `</div>` does
+    // not close it (the names differ) — it spans the whole input
+    const el = scanElements('<div\u00a0class="x">t</div>', () => true);
+    expect(el).toHaveLength(1);
+    expect(el[0].text).toBe('t');
+    expect(el[0].html).toBe('<div\u00a0class="x">t</div>');
+  });
+
+  test('a lookalike byte in the attribute-name state is a name character (#3305)', () => {
+    // stateInAttrName ends the name on `=` or the end-of-tag-section (the
+    // ASCII five): ONE attribute `a\u00a0b` with the value `y>z`, not two
+    // attributes — and no class attribute the oracle does not have
+    expect(elementsOf('<div a\u00a0b="y>z">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a\u00a0b="y>z">']);
+    expect(elementsWithClass('<div a\u00a0class="x">t</div>', 'x')).toEqual([]);
+  });
+
+  test('a lookalike byte in the attribute-value states is value text (#3305)', () => {
+    // stateBeforeAttrValue: `\u00a0` after the `=` STARTS an unquoted value —
+    // the tag ends at the `>` inside, the way the oracle reads it
+    expect(elementsOf('<div a=\u00a0"x>y">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a=\u00a0"x>']);
+    // stateInAttrValueNoQuotes: `\u00a0` is value text — the value runs to
+    // the `>` that ends the tag
+    expect(elementsOf('<div a=x\u00a0b="y>z">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a=x\u00a0b="y>']);
+  });
+
+  test('an unclosed {{ protects the rest of the input (#3306)', () => {
+    // Vue's interpolation tracking has no terminator requirement: an unclosed
+    // `{{` runs to EOF (the trailing-data emit makes the rest text), so a
+    // close after it is PROTECTED — the textarea spans the whole input
+    // (oracle: [0..38]). The reader's pairing required a `}}`, so the close
+    // ended the body early.
+    expect(scanElements('<textarea>{{ unclosed </textarea> tail', () => true)[0].html).toBe(
+      '<textarea>{{ unclosed </textarea> tail'
+    );
+    expect(scanElements('<textarea>{{ unclosed </textarea> tail', () => true)[0].text).toBe(
+      '{{ unclosed </textarea> tail'
+    );
+    // the markup path behaves the same: everything after the unclosed `{{` is
+    // text (oracle: the div's one child is the text `{{ a <b>x</b></div>`)
+    const el = scanElements('<div>{{ a <b>x</b></div>', () => true);
+    expect(el).toHaveLength(1);
+    expect(el[0].text).toBe('{{ a <b>x</b></div>');
+    expect(el[0].html).toBe('<div>{{ a <b>x</b></div>');
+    expect(elementsOf('<div>{{ a <b>x</b></div>', 'b')).toEqual([]);
+    // a closed pairing still blanks only its own span
+    expect(elementsOf('<div>{{ a }} <b>x</b></div>', 'b')).toHaveLength(1);
+  });
+
+  test('a {{ inside a tag’s markup is tag-state text and opens no pairing', () => {
+    // Vue's interpolation dispatch lives in the TEXT states only: a `{{`
+    // inside an open tag's attribute region is attribute text, whether the
+    // pairing it would form is unclosed (the reader blanked the rest of the
+    // input — a regression the first #3306 cut carried) or closed (the
+    // reader blanked the markup between — pre-existing). The oracle renders
+    // the <b> in both, with the attribute read whole.
+    expect(elementsOf('<div title="{{ x "> <b class="y">t</b>', 'b').map((e) => e.tag)).toEqual(['<b class="y">']);
+    expect(elementsOf('<div title="{{ x "> <b class="y">t</b> }}', 'b').map((e) => e.tag)).toEqual(['<b class="y">']);
+    expect(attributesOf('<div title="{{ x ">')).toEqual([{ name: 'title', value: '{{ x ', hasValue: true }]);
+    // a text-state `{{` still protects the rest of the input (#3306)
+    expect(elementsOf('<div title="a"> {{ y <b>x</b>', 'b')).toEqual([]);
+  });
+
+  test('a `/` ends an attribute name, the way Vue reads it', () => {
+    // Vue's stateInAttrName ends the name on `=` or the end-of-tag-section
+    // (`/` included): `a/b="x>y"` is the TWO attributes `a` and `b="x>y"`
+    // (oracle: props a, b). The reader folded `/` into the name — one junk
+    // attribute — so an attribute gate missed the prop the real parse
+    // carries.
+    expect(attributesOf('<div a/b="x>y">')).toEqual([
+      { name: 'a', value: '', hasValue: false },
+      { name: 'b', value: 'x>y', hasValue: true }
+    ]);
+    // the solidus right after a bare name is the SELF-CLOSING solidus: the
+    // attribute is `a` and the tag closes — oracle 3.5.44: props ["a"],
+    // isSelfClosing true (#3312). The #3310 fold reaches the same solidus:
+    // the folded name ends at the `/` (oracle: props ["=x"]).
+    expect(attributesOf('<div a/>')).toEqual([{ name: 'a', value: '', hasValue: false }]);
+    expect(attributesOf('<div =x/>')).toEqual([{ name: '=x', value: '', hasValue: false }]);
+  });
+
+  test('the pairing guard reads regions in order, not the nearest < alone', () => {
+    // The guard's first cut walked BACKWARD to the nearest `<` and
+    // classified it — fiction for an INTERIOR `<`: a tag shape inside a
+    // comment / PI / CDATA section ran the region to EOF and swallowed a
+    // text-state `{{` AFTER the section (oracle: the interpolation renders,
+    // no <b>), and a `<` inside a quoted value whose own shape had already
+    // closed made the guard accept a pairing the enclosing tag never opens
+    // (oracle: the <b class="y"> renders). The walk reads the regions
+    // FORWARD, the way the loop consumes them: interior `<`s are never
+    // classified — the walk jumps past the region they sit in.
+    // a `<` interior to a comment does not extend the comment's region
+    expect(elementsOf('<!-- <div title=" --> {{ y <b>x</b> }}', 'b')).toEqual([]);
+    expect(elementsOf('<!-- <div title=" --> {{ y <b>x</b>', 'b')).toEqual([]);
+    // the same for the processing-instruction and CDATA sections
+    expect(elementsOf('<?xml <div title="?> {{ y <b>x</b> }}', 'b')).toEqual([]);
+    expect(elementsOf('<![CDATA[<div title="]]> {{ y <b>x</b> }}', 'b')).toEqual([]);
+    // a `<` interior to a quoted value does not end the enclosing tag's
+    // region — the `{{` stays tag-state text, in both pairing shapes
+    expect(elementsOf('<div title="<b>{{ x "> <b class="y">t</b>', 'b').map((e) => e.tag)).toEqual(['<b class="y">']);
+    expect(elementsOf('<div title="<b>{{ x "> <b class="y">t</b> }}', 'b').map((e) => e.tag)).toEqual([
+      '<b class="y">'
+    ]);
   });
 });
 
@@ -676,6 +1311,31 @@ describe('elementsWithClass', () => {
     expect(elementsWithClass("<div class='okf-x__row'>x</div>", 'okf-x__row')).toHaveLength(1);
   });
 
+  test('the class value is decoded like the browser reads it (#3260)', () => {
+    // The browser — and Vue’s compiler — resolve a character reference
+    // BEFORE the value is split into tokens, so `a&#32;b` is the two tokens
+    // `a` and `b`. The reader read the value RAW, so it saw one token and
+    // answered "no such class" on markup the element really carries — a
+    // false offence.
+    expect(elementsWithClass('<div class="a&#32;b">x</div>', 'b')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a&#32;b">x</div>', 'a')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a&#32;b">x</div>', 'a&#32;b')).toEqual([]);
+    // a named reference is decoded too
+    expect(elementsWithClass('<div class="a&amp;b">x</div>', 'a&b')).toHaveLength(1);
+    // a reference WITHOUT its semicolon stays literal inside an attribute
+    // value — the HTML rule for attribute values, and the one Vue follows
+    expect(elementsWithClass('<div class="a&ampb">x</div>', 'a&ampb')).toHaveLength(1);
+    expect(elementsWithClass('<div class="a&ampb">x</div>', 'a&b')).toEqual([]);
+  });
+
+  test('the class attribute may be padded and its name cased (#3261)', () => {
+    // HTML allows whitespace around the `=`, and lowercases the attribute
+    // name — the browser applies `class="a"` to both spellings.
+    expect(elementsWithClass('<div class = "ds-pill">x</div>', 'ds-pill')).toHaveLength(1);
+    expect(elementsWithClass('<div CLASS="ds-pill">x</div>', 'ds-pill')).toHaveLength(1);
+    expect(attributesOf('<div class = "a">')).toEqual([{ name: 'class', value: 'a', hasValue: true }]);
+  });
+
   test('a plain value ends at its quote — HTML has no escape character', () => {
     // `title="a\"` is a normally closed attribute: the quote closes it and
     // the next attribute is read (Vue's tokenizer reads it so)
@@ -715,21 +1375,65 @@ describe('elementsWithClass', () => {
     expect(elementsWithClass(template, 'ds-pill')).toHaveLength(1);
   });
 
-  test('the look-back for the attribute name stays inside the tag', () => {
-    // the tag's own '<' ends the look-back, so text before the tag cannot
-    // turn the tag name into an attribute name — Vue reads the sibling
-    // after it as a sibling too.
+  test('a leading `=` folds into the attribute NAME (#3310)', () => {
+    // Vue's stateBeforeAttrName treats `=` as the attribute's FIRST name
+    // character (unexpected-equals-sign-before-attribute-name), and the NEXT
+    // `=` closes the name and opens the value. The reader stopped the name on
+    // the `=` and answered an empty name carrying the value `=x` — a prop the
+    // real parse does not have.
+    expect(attributesOf('<div ==x>')).toEqual([{ name: '=', value: 'x', hasValue: true }]);
+    expect(attributesOf('<div ===x>')).toEqual([{ name: '=', value: '=x', hasValue: true }]);
+    expect(attributesOf('<div =>')).toEqual([{ name: '=', value: '', hasValue: false }]);
+    expect(attributesOf('<div ==>')).toEqual([{ name: '=', value: '', hasValue: true }]);
+    // whitespace after the folded `=` still lets the next `=` open the
+    // value (oracle: one attr named `=` with the value `x`)
+    expect(attributesOf('<div = =x>')).toEqual([{ name: '=', value: 'x', hasValue: true }]);
+    // a QUOTE after the folded `=` is a NAME character, not a value opener
+    // (HTML5 opens a value only in before-attribute-value state; oracle:
+    // one attr named `="x` with no value)
+    expect(attributesOf('<div ="x>')).toEqual([{ name: '="x', value: '', hasValue: false }]);
+    // an `=` after a REAL name is still value text, untouched
+    expect(attributesOf('<div a==x>')).toEqual([{ name: 'a', value: '=x', hasValue: true }]);
+    // and the tag scan still ends the tag at its own '>' — the same shape
+    // never swallows the sibling (the tagEnd machine reads the leading `=`
+    // as a name start already, #3305's family)
+    const template = '<div ==x>y</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('the tag name is not an attribute name — text before the tag cannot make it one', () => {
+    // the tag's own '<' ends the tag, so text before it cannot turn the tag
+    // name into an attribute name — Vue reads the sibling after it as a
+    // sibling too.
     const template = 'hello <div ="x>y</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 
-  test('the look-back stops at the previous attribute’s `=`', () => {
-    // `a=b` is an unquoted value, so the SECOND `=` terminates the name `b`
-    // preceded by that `=` — no attribute name, no value: the quote after it
-    // is value text and the tag ends at its own '>'. A look-back that walked
-    // THROUGH the first `=` would arm a value here and swallow the sibling.
+  test('an unquoted value runs to the tag’s own `>`', () => {
+    // `a=b` is ONE unquoted value, so the second `=` is value text and the
+    // quote after it opens nothing: the tag ends at its own '>'. HTML5 and
+    // Vue read it the same way.
     const template = '<div a=b="c>text</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
+  });
+
+  test('a value opens on the HTML5 attribute states, not on a look-back (#3269)', () => {
+    // HTML5 opens a value after an attribute NAME, and a name may follow
+    // another attribute directly (`<div a="x"b="y>z">`) or a `/`
+    // (`<div a/b="x>y">`). The reader’s look-back refused both, so it ended
+    // the tag at the `>` INSIDE the value and lost every attribute after
+    // it: a lost `class` drops the element from a class-scoped scan, a lost
+    // `variant` hides the offence it carries — a MISSED detection, not only
+    // a bogus one.
+    expect(elementsOf('<div a="x"b="y>z">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a="x"b="y>z">']);
+    expect(elementsOf('<div a/b="x>y">t</div>', 'div').map((e) => e.tag)).toEqual(['<div a/b="x>y">']);
+    // the attributes after the value the reader used to truncate are read
+    expect(elementsWithClass('<div a="x"b="y>z"class="ds-pill">t</div>', 'ds-pill')).toHaveLength(1);
+    expect(attributesOf('<div a="x"b="y>z"class="ds-pill">')).toEqual([
+      { name: 'a', value: 'x', hasValue: true },
+      { name: 'b', value: 'y>z', hasValue: true },
+      { name: 'class', value: 'ds-pill', hasValue: true }
+    ]);
   });
 
   test('whitespace may sit between the name and the `=` — the value still opens', () => {
@@ -761,15 +1465,9 @@ describe('elementsWithClass', () => {
     expect(elementsWithClass('<div v-bind:class="okf-x__row">x</div>', 'okf-x__row')).toEqual([]);
   });
 
-  test('the void closes are stripped case-sensitively', () => {
-    // Vue's `isVoidTag` is case-sensitive: `</link>` is the void element's
-    // close, `</LINK>` is not
-    expect(stripVoidCloses('</LINK></link></br>')).toBe('</LINK>');
-  });
-
   test('tagNameOf answers the name of an open tag and null for anything else', () => {
-    // the consumer's own-close strip branches on this: a non-null name for
-    // non-markup would build a bogus close pattern
+    // the stack-aware parse reads the open tag's name through this helper,
+    // so a non-null name for non-markup would close elements on nothing
     expect(tagNameOf('<DsPill class="x">')).toBe('DsPill');
     expect(tagNameOf('text')).toBe(null);
     expect(tagNameOf('</DsPill>')).toBe(null);
@@ -818,5 +1516,20 @@ describe('declarations / declares', () => {
     const overridden = ' max-width: 100%; max-width: none; ';
     expect(declares(overridden, 'max-width', '100%')).toBe(false);
     expect(declares(overridden, 'max-width', 'none')).toBe(true);
+  });
+
+  test("a nested rule body never fragments into the enclosing rule's declarations", () => {
+    // splitDeclarations splits on semicolons at brace depth 0: a nested
+    // rule's own declarations are its rule's, not the enclosing rule's — and
+    // the brace-blind split used to read them as ghost fragments with
+    // garbage values (`gap: 6px } padding: 4px`). A declaration written
+    // AFTER a nested rule inside the same body is a documented conservative
+    // miss (the remainder stops at the nested rule; the tree carries no
+    // nested-rule bodies).
+    const body = ' color: red; .b { margin: 2px; gap: 6px } padding: 4px ';
+    expect(declarations(body, 'color')).toEqual(['red']);
+    expect(declarations(body, 'margin')).toEqual([]);
+    expect(declarations(body, 'gap')).toEqual([]);
+    expect(declarations(body, 'padding')).toEqual([]);
   });
 });

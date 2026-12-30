@@ -122,6 +122,7 @@ EXEMPT = {
     "gateway-helm.config.envoyGateway": "same vendored unguarded deref (.Values.config.envoyGateway.provider.kubernetes) — see gateway-helm.config",
 }
 
+
 def fixture_flags(chart_path, name):
     """The shared CI render fixture, resolved next to the chart."""
     ci_dir = os.path.join(os.path.dirname(os.path.abspath(chart_path)), "ci")
@@ -235,21 +236,6 @@ def off_posture_flag(values, block):
     return None
 
 
-def answering_path_flags(block):
-    """The extra flags a posture needs so the chart ACCEPTS it.
-
-    The chart refuses a render with no answering path ("agent off, legacy
-    retired"), so the agent tier's own switch-off posture is only a
-    posture the chart renders when the legacy family answers. Without the
-    flag the reference render is refused, the reference never exists, and
-    the switch-off comparison the sweep makes for this block can never be
-    made.
-    """
-    if block == "agent":
-        return ["--set=opea.legacyQuery.enabled=true"]
-    return []
-
-
 def render(chart_path, flags):
     """(rc, stderr, documents, text) for one render."""
     proc = subprocess.run(
@@ -297,7 +283,11 @@ def env_rows(docs):
         for container in containers:
             for entry in container.get("env") or []:
                 if "value" in entry:
-                    key = (workload, container.get("name", "<unnamed>"), entry.get("name"))
+                    key = (
+                        workload,
+                        container.get("name", "<unnamed>"),
+                        entry.get("name"),
+                    )
                     rows[key] = entry["value"]
     return rows
 
@@ -346,9 +336,9 @@ def owns_drop(block, group, vanished):
     row forgives that workload's group: a row that carries no name of
     its own (a port, a model id) belongs to the same removal as the row
     that does, and judging it alone would report a legitimate
-    degradation — the backend losing the chatqna PORT because the OPEA
-    tier went off. Two workloads are never forgiven together: the drop
-    a second workload suffers is judged on its own.
+    degradation — the backend losing its derived translation endpoint
+    because the OPEA tier went off. Two workloads are never forgiven
+    together: the drop a second workload suffers is judged on its own.
     """
     segments = [_normalized(part) for part in block.split(".")]
     for key, value in group:
@@ -384,19 +374,15 @@ def main():
     for label, flags in surfaces(chart_path):
         base_rc, base_err, base_docs, base_text = render(chart_path, flags)
         if base_rc != 0:
-            print("FAIL: the baseline render of the %s failed:\n%s" % (label, base_err[:800]))
+            print(
+                "FAIL: the baseline render of the %s failed:\n%s"
+                % (label, base_err[:800])
+            )
             return 1
         base_rows = env_rows(base_docs)
         base_names = object_names(base_docs)
         for block in blocks:
             cleared_flags = flags + [f"--set={block}=null"]
-            # The agent tier cleared IS the tier off, and the chart
-            # refuses a render with no answering path ("agent off,
-            # legacy retired"). The legacy family is the temporary
-            # alternative, so the sweep renders THAT posture: the
-            # tier's own degradation stays asserted instead of
-            # turning into a named guard.
-            cleared_flags.extend(answering_path_flags(block))
             rc, stderr, docs, text = render(chart_path, cleared_flags)
             if rc == 0:
                 rendered += 1
@@ -405,7 +391,11 @@ def main():
                     emptied.append(
                         "  [%s] %s: the render carries the template engine's debug "
                         "output %r — a cleared block reached a value as nil"
-                        % (label, block, text[max(0, garbage.start() - 40):garbage.start() + 20])
+                        % (
+                            label,
+                            block,
+                            text[max(0, garbage.start() - 40) : garbage.start() + 20],
+                        )
                     )
                 cleared_rows = env_rows(docs)
                 dropped = []
@@ -431,7 +421,6 @@ def main():
                     off_flags = []
                     if off_flag:
                         off_flags.append(off_flag)
-                        off_flags.extend(answering_path_flags(block))
                     off_rows = None
                     if off_flags:
                         off_rc, _off_err, off_docs, _off_text = render(
@@ -470,7 +459,9 @@ def main():
                     if workload not in vanished_names
                 }
                 for workload in sorted(surviving_workloads):
-                    rows = [(key, value) for key, value in dropped if key[0] == workload]
+                    rows = [
+                        (key, value) for key, value in dropped if key[0] == workload
+                    ]
                     if not owns_drop(block, rows, vanished_names):
                         orphans.append(
                             "  [%s] %s: the block removed %d env row(s) from %s, "
@@ -511,13 +502,17 @@ def main():
         for failure in nameless:
             print(failure)
     if emptied:
-        print("a cleared block must not EMPTY a value the pods read, nor render "
-              "the template engine's debug output:")
+        print(
+            "a cleared block must not EMPTY a value the pods read, nor render "
+            "the template engine's debug output:"
+        )
         for row in emptied:
             print(row)
     if orphans:
-        print("a cleared block must not remove an env row from a workload it does "
-              "not configure:")
+        print(
+            "a cleared block must not remove an env row from a workload it does "
+            "not configure:"
+        )
         for row in orphans:
             print(row)
     if crashes or nameless or emptied or orphans:

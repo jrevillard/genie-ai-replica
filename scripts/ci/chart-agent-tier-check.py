@@ -1,40 +1,31 @@
 #!/usr/bin/env python3
-"""The agent tier renders the whole agentic deployment, and ONE switch drives it.
+"""The agent tier renders the whole agentic deployment, unconditionally.
 
 Why this exists
 ---------------
 
-The chart adopted the agent tier (issue #2273): `agent.enabled` renders the
-agent-service workload, its Service, its tool-catalog ConfigMap and the
-backend's agentic routing rows. Nothing else in the pipeline asserts the
+The chart adopted the agent tier (issue #2273); it is the default
+answering path (#3127 Phase 1) and, since #3144, the ONLY one: the
+agent.enabled switch was deleted with the legacy family it bridged to, so
+every render carries the tier. Nothing else in the pipeline asserts the
 tier's SHAPE:
 
-- the parity gate compares the chart against the Compose file on the
-  render where the tier is ON, so it cannot see that the tier also has to
-  be INVISIBLE when it is off;
-- the NetworkPolicy cross-check reads the flows, not the tier's switch;
+- the parity gate compares the chart against the Compose file variable by
+  variable, not the tier's workload shape;
+- the NetworkPolicy cross-check reads the flows, not the tier's objects;
 - kubeconform validates the manifests' schema, not their completeness.
 
-So the half-activated deployment this tier exists to prevent has no gate:
-a chart that renders the agent workload while the backend's routing row
-still says "0" (the BFF answers with the legacy leg while the agent sits
-idle) — or the reverse, a backend that routes to an agent service nobody
-renders — would pass every other check in the pipeline.
+So the degraded tier — a workload without its Service, a catalog no pod
+mounts, a backend routing row that names a Service nobody renders — would
+pass every other check in the pipeline.
 
-This script asserts the contract on the renders that carry it:
+This script asserts the contract on the renders that carry it (every
+render the chart can produce):
 
-  every render it is given  -> the Deployment, the Service, the
-                               tool-catalog ConfigMap and its mount, the
-                               run-store migration Job, the tier's
-                               PodDisruptionBudget, and the backend's
-                               AGENT_ENABLED row reads "1" with the
-                               agent's address
-
-The tier is the DEFAULT answering path (#3127 Phase 1), so every render
-carries it. The opposite posture - the agent tier OFF - is no longer a
-render at all: the chart refuses it ("agent off, legacy retired",
-templates/services/backend.yaml), and that refusal is asserted by the
-render-guard suite (scripts/ci/render-guards-check.sh), not here.
+  every render -> the Deployment, the Service, the tool-catalog
+                  ConfigMap and its mount, the run-store migration Job,
+                  the tier's PodDisruptionBudget, and the backend's
+                  AGENT_SERVICE_URL row naming the agent's address
 
 Usage: scripts/ci/chart-agent-tier-check.py <render.yaml> [<render.yaml> ...]
 """
@@ -68,7 +59,10 @@ def workloads(docs):
         if not isinstance(doc, dict) or doc.get("kind") != "Deployment":
             continue
         labels = (
-            doc.get("spec", {}).get("template", {}).get("metadata", {}).get("labels", {})
+            doc.get("spec", {})
+            .get("template", {})
+            .get("metadata", {})
+            .get("labels", {})
         )
         component = labels.get("genieai.io/component")
         if component:
@@ -170,21 +164,16 @@ def check_tier_on(docs, failures):
         )
     else:
         rows = env_rows(agent)
-        for required in ("AGENT_ENABLED", "AGENT_TOOL_CATALOG_PATH", "AGENT_DOCREPO_URL"):
+        for required in ("AGENT_TOOL_CATALOG_PATH", "AGENT_DOCREPO_URL"):
             if required not in rows:
                 failures.append(
                     f"the {AGENT_COMPONENT} Deployment carries no {required} row"
                 )
-        if rows.get("AGENT_ENABLED") != "1":
-            failures.append(
-                f"the {AGENT_COMPONENT} Deployment's AGENT_ENABLED row reads "
-                f"{rows.get('AGENT_ENABLED')!r}, expected '1' — the service reports the "
-                "value it sees in its readiness answer"
-            )
         fleet = containers(agent)
         mounts = fleet[0].get("volumeMounts", []) if fleet else []
         if not any(
-            mount.get("mountPath") == CATALOG_MOUNT and mount.get("readOnly") for mount in mounts
+            mount.get("mountPath") == CATALOG_MOUNT and mount.get("readOnly")
+            for mount in mounts
         ):
             failures.append(
                 f"the {AGENT_COMPONENT} Deployment mounts no read-only tool catalog at "
@@ -194,7 +183,9 @@ def check_tier_on(docs, failures):
 
     service = services(docs).get(AGENT_SERVICE)
     if service is None:
-        failures.append(f"the agent tier is on, but the chart renders no {AGENT_SERVICE} Service")
+        failures.append(
+            f"the agent tier is on, but the chart renders no {AGENT_SERVICE} Service"
+        )
     else:
         published = service_ports(service)
         if not published:
@@ -257,23 +248,16 @@ def check_tier_on(docs, failures):
             "reads the catalog under that name"
         )
 
-    flag = backend_env(docs, "AGENT_ENABLED")
-    if flag != "1":
-        failures.append(
-            f"the agent tier is on, but the backend's AGENT_ENABLED row reads {flag!r} "
-            "(it must read '1' — the same switch decides the workload and the routing, "
-            "so the deployment can never be half-activated)"
-        )
-    # The ROUTE is the other half: a backend that says the tier is on but
-    # carries no AGENT_SERVICE_URL row would send every agentic run to a
-    # refused hop (or nowhere). The row must be PRESENT, not merely
-    # well-formed when present — that is why the port comparison above
-    # guards itself with `if url and ...` and this assertion does not.
+    # The backend's routing row: a backend that carries no
+    # AGENT_SERVICE_URL row would send every agentic run to a refused hop
+    # (or nowhere). The row must be PRESENT, not merely well-formed when
+    # present — that is why the port comparison above guards itself with
+    # `if url and ...` and this assertion does not.
     if backend_env(docs, "AGENT_SERVICE_URL") is None:
         failures.append(
-            "the agent tier is on, but the backend carries no AGENT_SERVICE_URL row "
-            "(the routing half of the switch — a backend that names the tier on and "
-            "routes nowhere is the half-activated deployment)"
+            "the backend carries no AGENT_SERVICE_URL row (the routing row "
+            "towards the tier — a backend that routes nowhere is the "
+            "half-activated deployment)"
         )
 
 
@@ -289,7 +273,9 @@ def main(argv):
         for failure in failures:
             print(f"  {failure}")
         print()
-        print("the agent tier does not render as a whole, or one switch does not drive it")
+        print(
+            "the agent tier does not render as a whole, or one switch does not drive it"
+        )
         return 1
     print("the agent tier renders whole, and one switch drives it")
     return 0

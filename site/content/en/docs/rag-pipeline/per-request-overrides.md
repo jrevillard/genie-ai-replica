@@ -10,25 +10,36 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-18
 ---
 
-Most RAG knobs in GENIE.AI are deployment-wide (set in `.env`). A subset
-can be overridden on a **single** chat request via the OpenAI-compatible
-`retriever_parameters` and `reranker_parameters` fields on the request
-body — useful for an admin tool that wants to A/B a chunk count, for an
-experiment harness that varies `top_n` per query, or for an integration
-test that needs to lock in a known reranker strategy.
+> **Retired surface.** This page documents the legacy chatqna request
+> contract, deleted with the legacy-query family (#3143, chart 0.2.310).
+> The agentic path serves every query through the agent run API and
+> carries **no per-request retrieval/rerank overrides** — tuning is
+> deployment-level environment configuration (see
+> [Retrieval]({{< relref "retrieval" >}}) and
+> [Reranking]({{< relref "reranking" >}})). Keep this page as the
+> record of the v1.5 request shape; the git history keeps the code.
 
-This page is for backend developers building integrations against ChatQnA
-and operators experimenting with retrieval and reranking knobs.
+Most RAG knobs in GENIE.AI are deployment-wide (set in `.env`). A subset
+could be overridden on a **single** chat request via the OpenAI-compatible
+`retriever_parameters` and `reranker_parameters` fields on the retired
+request body — useful for an admin tool that wanted to A/B a chunk
+count, for an experiment harness that varied `top_n` per query, or for
+an integration test that needed to lock in a known reranker strategy.
+
+This page is a historical record for developers migrating integrations
+off the legacy request shape.
 
 ## Prerequisites
 
 - Familiarity with [Retrieval]({{< relref "retrieval" >}}) and
   [Reranking]({{< relref "reranking" >}}) — these override the same
   knobs.
-- The canonical Pydantic models are
+- The canonical Pydantic models were
   `GenieaiRetrieverParms(RetrieverParms)` and
-  `GenieaiRerankerParms(RerankerParms)` in
-  `genie-ai-overlay/chatqna/genieai_chatqna.py:595-602`.
+  `GenieaiRerankerParms(RerankerParms)` in the retired
+  `genieai_chatqna.py:595-602` (the legacy-query family's module,
+  deleted in #3143 — the git history keeps it; the surviving lanes carry
+  their own parameter contracts).
 - The request must include `Authorization: Bearer <keycloak_jwt>` and a
   `traceparent` header (ChatQnA propagates the trace).
 
@@ -52,12 +63,14 @@ Two important behaviours:
 1. **`exclude_unset=True, exclude_none=True`.** Any field the caller does
    *not* set falls back to the env var / in-code default. You don't need
    to repeat the whole schema — send only what you want to override.
-2. **Encoding the label filter.** The label filter is encoded in the
+2. **Encoding the label filter.** The label filter was encoded in the
    standard `search_start` field (`"chunk"` / `"chunk_label_filter"`).
-   Overriding `search_start` overrides the auto-filter — see
-   `encode_filter_labels` (defined in
-   `genie-ai-overlay/core/label_contract.py`, imported and called at
-   `genieai_chatqna.py:933-936`) and the data contract note in
+   Overriding `search_start` overrode the auto-filter — the encoding
+   helper (`encode_filter_labels`, defined in the retired
+   `genie-ai-overlay/core/label_contract.py` and called from
+   `genieai_chatqna.py:933-936`) left with the legacy-query family
+   (#3143 — the git history keeps both). The surviving `search_start`
+   semantics are the data contract note in
    [Retrieval → Label filtering]({{< relref "retrieval" >}}).
 
 ## Retriever overrides

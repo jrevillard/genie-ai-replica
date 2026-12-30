@@ -355,8 +355,8 @@ the current source of truth.
 | Observability | `observability.collectorCRName`, `observability.collectorPort` | OTLP exporter endpoint overrides |
 | Data | `data.postgres`, `data.arangodb`, `data.keycloak` | Data-layer CRs + Keycloak convergence |
 | Services | `services.<backend\|frontend\|documentRepository\|clamav\|redisCache>` | Stateless-tier per-service config |
-| OPEA | `opea.enabled`, `opea.gpu`, `opea.<orchestrator>`, `opea.models.<llm\|reranker>.modelId`, `opea.models.cache` | AI/ML tier |
-| Agent | `agent.enabled`, `agent.laneSlots`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). ON by default (it is the default answering path); ONE switch (`agent.enabled`) decides both the workload and the backend's routing row. `laneSlots` sizes the admission lane (default 1) |
+| OPEA | `opea.enabled`, `opea.gpu`, `opea.dataprep`, `opea.models.<llm\|reranker\|embedding>.modelId`, `opea.models.cache` | AI/ML tier (dataprep is the tier's one orchestrator since the legacy-query family was deleted, #3143/#3144) |
+| Agent | `agent.laneSlots`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Renders unconditionally (it is the only answering path; the `agent.enabled` switch was deleted with the legacy family, #3144). `laneSlots` sizes the admission lane |
 | Dependency graph | `dependencyGraph.services`, `dependencyGraph.data` | Read by the dep-check hook |
 
 Top-level `namespace` must equal the release namespace (`-n`) — the chart
@@ -392,7 +392,10 @@ the pods as a literal empty-string endpoint and only fail at runtime.
 to the model-id auto-detection gates.
 
 `opeaSslSkipVerify` returns `"1"` only when `opea.gpu.skipTlsVerify` is
-true, which is `OPEA_SSL_SKIP_VERIFY=1` on the five orchestrators. It is
+true, which is `MODEL_SSL_SKIP_VERIFY=1` on the model-calling lanes
+(dataprep, agent-service, retrieval-service — the rename completed the
+Wave A #3142 change; the old `OPEA_SSL_SKIP_VERIFY` row retired with the
+legacy family). It is
 **not** inferred from `nodeHost`: an `https://` endpoint says nothing
 about whether its certificate is in the trust store, and Compose —
 where the variable exists with the same meaning — defaults it to `0`
@@ -426,7 +429,6 @@ The backend's chat and translation endpoints derive from values + OPEA tier stat
 
 - `services.backend.translation.endpoint` empty + `opea.enabled` + `opea.gpu.mode=in-cluster` → defaults to `http://vllm-translation.<ns>.svc.cluster.local:9031`. Otherwise the explicit value wins (point at a remote GPU's translation API). Fully empty → no translation API is named, and the answer is translated by the in-process CPU model.
 - A named translation API is **mandatory**: the backend waits for it at startup and refuses to start when it does not answer. It will not fall back to another model — a GPU blip takes the backend down instead of quietly loading ~6 GiB of in-process model. `services.backend.translation.probeTimeoutSeconds` (default 30 s) is the budget for that startup probe; raise it for a cold TLS handshake to a busy GPU node.
-- `services.backend.opeaHost` empty + `opea.enabled` → defaults to `chatqna.<ns>.svc.cluster.local`. Empty without `opea.enabled` → no `OPEA_HOST` env row (the BFF's chat route expects a value when the OPEA tier is enabled).
 - `services.backend.translation.streamingEnabled` must be a YAML boolean — non-bool values fail the render (`0`, `"0"`, `"false"` are not coerced).
 
 ## Per-service environment
@@ -482,25 +484,17 @@ to avoid duplicating the var.
 
 ### The agentic tier
 
-`agent.enabled` is the tier's ONE switch, and it decides two things at
-once: whether the agent-service workload renders, and whether the backend
-routes the agentic branch to it (the backend's `AGENT_ENABLED` row is
-DERIVED from the same switch). One knob for one activation is the rule the
-architecture decision AD-9 states - two knobs for one activation is the
-half-activated deployment the decision exists to prevent, and
-`scripts/ci/chart-agent-tier-check.py` fails the pipeline when the two
-halves disagree.
+The tier renders UNCONDITIONALLY: the agent is the only answering path
+(ADR agentic-018 R3), and the `agent.enabled` switch that used to gate it
+was deleted with the legacy family it bridged to (#3144) — there is no
+second leg left for a switch to decide, and the half-activated deployment
+the old AD-9 rule guarded against has no remaining shape. The backend's
+`AGENT_SERVICE_URL` routing row always names the agent.
 
-ON by default: the agentic path is the default answering path (#3127
-Phase 1, ADR agentic-018 R3) and the legacy family is being retired, so a
-deployment whose agent tier is off carries NO answering path - the chart
-REFUSES that posture ("agent off, legacy retired",
-`templates/services/backend.yaml`). The Compose file ships the same posture
-(`AGENT_ENABLED=1`). With the tier on, the chart renders:
+The Compose file ships the same always-on posture. The chart renders:
 
-- the agent-service Deployment (single replica - its admission lane is a
-  flock slot pool inside the container, so a second replica would double
-  the concurrency the pool bounds), its Service on port 8010, and its
+- the agent-service Deployment (two replicas - the admission lane is a
+  store-backed global bound, ADR-018 R1), its Service on port 8010, and its
   default-deny NetworkPolicy (ingress from the BFF; egress to the
   document repository, the OKF server, ArangoDB, the model endpoints and
   the collector);
@@ -508,8 +502,8 @@ REFUSES that posture ("agent off, legacy retired",
   may call - the bytes are the repo's own `configs/agent/tool-catalog.json`,
   carried by the assets chart and compared against the source by the
   `chart:lint` copy guard;
-- the backend's agentic rows (`AGENT_ENABLED`, `AGENT_SERVICE_URL`, and the
-  three budget knobs the agent leg reads).
+- the backend's agentic rows (`AGENT_SERVICE_URL`, and the budget knobs
+  the agent leg reads).
 
 The tier needs the GPU block configured: the model endpoints are derived
 from `opea.gpu`, and the render fails BY NAME when the block is not
@@ -614,14 +608,16 @@ allowlists. Two patterns:
 port-scoped `ipBlock 0.0.0.0/0` rules for data-tier peers because the
 operator-managed peers (kube-arangodb, CloudNative-PG, Keycloak
 operator) expose their real pod labels only at runtime; guessed labels
-silently block traffic. Backend's egress adds explicit
-`podSelector`-scoped rules for document-repository (TCP/3001) and
-chatqna (TCP/8888) when the OPEA tier is enabled.
+silently block traffic. Backend's egress adds an explicit
+`podSelector`-scoped rule for document-repository (TCP/3001), and the
+OPEA orchestrator (dataprep) and OKF-tier policies follow the same
+shape.
 
-**OPEA orchestrators** (`templates/opea/networkpolicies.yaml`): per-
-orchestrator default-deny with ingress allowlists mirroring the real
-call graph and egress scoped to the in-cluster peers each orchestrator's
-env actually dials. Egress to other orchestrators uses `podSelector`;
+**OPEA orchestrator + model policies** (`templates/opea/networkpolicies.yaml`):
+default-deny with ingress allowlists mirroring the real call graph and
+egress scoped to the in-cluster peers the orchestrator's env actually
+dials (dataprep is the tier's one orchestrator since #3143/#3144; the
+model Deployments carry ingress-only policies). Egress to other pods uses `podSelector`;
 egress to the model Deployments uses the `app: <model>` label the
 model skeleton writes.
 
@@ -691,7 +687,7 @@ The Arango `Service` hostname derives from the mode via
 feeds backend `ARANGO_URL`.
 
 `data.arangodb.database` feeds `ARANGO_DB` on the backend, the document
-repository, dataprep, the retriever and the migrations Job. It defaults to
+repository, dataprep and the migrations Job. It defaults to
 `_system`, ArangoDB's own database, which exists on a fresh instance — the
 Compose deployment uses a dedicated `genie-ai` database instead, and that
 difference is declared in `scripts/ci/config-parity-allowlist.json`. Pointing

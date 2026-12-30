@@ -8,7 +8,6 @@
 //   - services/head-test-service.js (ROUTE_* constants)
 //   - services/head-suite-service.js (the GATE_* aliases — a second copy of
 //     three of them)
-//   - genie-ai-overlay/retriever/config.py (the PRODUCTION authority)
 //
 // A retune plus a single-service restart therefore left the Lab and
 // production on different thresholds — both green, neither honest — and the
@@ -19,12 +18,14 @@
 // next run without a restart, and the resolved values are what the run
 // record carries.
 //
-// THE PYTHON SIDE IS THE AUTHORITY. The defaults below mirror
-// genie-ai-overlay/retriever/config.py:171-223 exactly; the parity is
-// enforced by the config-validator suite (tests/config-validator), which
-// fails loud when the two drift apart. Change one, change both.
+// THIS FILE IS THE AUTHORITY (since #3143: the Python side it used to
+// mirror — genie-ai-overlay/retriever/config.py — retired with the
+// legacy-query family). The defaults below are the production routing
+// gate's; their delivery to every consuming lane is enforced by the
+// config-validator suite (tests/config-validator), which fails loud when
+// a lane drifts from them.
 //
-// EVERY route knob the retriever defines is modelled here, not only the
+// EVERY route knob the legacy retriever defined is modelled here, not only the
 // numeric thresholds: ROUTE_ENABLED, ROUTE_HEADS_SUPERSEDE and
 // ROUTE_HEAD_WEIGHT change the routing OUTCOME, so a Lab that ignored
 // them would report a gated verdict for a deployment that does not gate.
@@ -41,12 +42,14 @@
 'use strict';
 
 /**
- * The effective defaults — the retriever's config.py values. Kept as data
+ * The effective defaults — the legacy retriever's config.py values (that
+ * module was deleted with the legacy-query family, #3143; these rows are
+ * the recorded port and the git history keeps the original). Kept as data
  * (not re-derived) so the run record can state the DEFAULTS it would have
  * used, and so the parity test has a single table to compare against.
  *
- * The boolean knobs are the retriever's `os.getenv(X, "true").lower() ==
- * "true"` form: anything but "true" is false there, so a garbled value is
+ * The boolean knobs carried the retriever's `os.getenv(X, "true").lower() ==
+ * "true"` form: anything but "true" was false there, so a garbled value is
  * a WARNING here (it falls back to the default) rather than a silent
  * posture flip — the divergence is loud, not silent.
  */
@@ -63,7 +66,7 @@ const ROUTE_KNOB_DEFAULTS = {
   ROUTE_HEADS_SUPERSEDE: true
 };
 
-/** The env var each knob is read from (the same names config.py reads). */
+/** The env var each knob is read from (the same names the legacy retriever's config.py read). */
 const ROUTE_KNOB_ENV = {
   ROUTE_ENABLED: 'RETRIEVER_ROUTE_ENABLED',
   ROUTE_TOP_K: 'RETRIEVER_ROUTE_TOP_K',
@@ -82,8 +85,8 @@ const ROUTE_KNOB_ENV = {
  *
  * The default alone cannot say: `1.0` is the number 1 in JavaScript, so
  * `Number.isInteger(1.0)` is true and a float knob would be read with
- * parseInt — "2.5" would become 2. The retriever's config.py says which
- * is which (`int(...)` / `float(...)` / `== "true"`), and so does this.
+ * parseInt — "2.5" would become 2. The legacy retriever's config.py said
+ * which is which (`int(...)` / `float(...)` / `== "true"`), and so does this.
  */
 const ROUTE_KNOB_TYPES = {
   ROUTE_ENABLED: 'boolean',
@@ -127,9 +130,9 @@ function floatEnv(raw, fallback) {
 /**
  * Parse a boolean env value, degrading to the default on garbage.
  *
- * The retriever reads these as `os.getenv(X, "true").lower() == "true"`,
- * so only "true" is true there. A value that is neither "true" nor
- * "false" is garbage in BOTH places — the retriever would silently flip
+ * The legacy retriever read these as `os.getenv(X, "true").lower() == "true"`,
+ * so only "true" was true there. A value that is neither "true" nor
+ * "false" is garbage in BOTH places — it would silently flip
  * the posture, so the Lab warns loudly and keeps the default.
  *
  * @param {string} raw - The raw env value
@@ -213,10 +216,11 @@ function createRouteKnobs({ logger, env }) {
   /**
    * Does the Lab's verdict STAND FOR PRODUCTION under these knobs?
    *
-   * The Lab replays the head gate. Three of the retriever's route knobs
+   * The Lab replays the head gate. Three of the legacy retriever's route
+   * knobs (the module was deleted with the legacy-query family, #3143)
    * change the routing OUTCOME rather than a threshold:
    *
-   *   ROUTE_ENABLED=false        → the retriever does not route at all; the
+   *   ROUTE_ENABLED=false        → nothing routes at all; the
    *                                gate does not decide anything.
    *   ROUTE_HEADS_SUPERSEDE=false → the chunk competition decides routing, so
    *                                a vetoed head can still be routed and the

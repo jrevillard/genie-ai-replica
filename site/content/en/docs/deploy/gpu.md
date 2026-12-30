@@ -27,6 +27,15 @@ page is the GPU-specific layer on top of those.
 - **NVIDIA Driver** installed on the GPU node. See
   [NVIDIA Driver Installation Quickstart](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html#driver)
   for the current matrix.
+- **Ubuntu 22.04 (jammy) on the node.** The GPU play's `install` tag locks
+  the driver to a branch through NVIDIA's
+  `nvidia-driver-pinning-<branch>` package from the `ubuntu2204` CUDA pool
+  (the play adds the repository) and asserts the release before touching
+  anything. It also installs the family if it is missing and marks it
+  manual, so `apt autoremove` can never sweep it. It never upgrades the
+  driver itself — a branch switch is a deliberate maintenance action; the
+  runbook lives in `deploy/ansible/README.md` § *NVIDIA driver branch
+  locking*.
 - **NVIDIA Container Toolkit** installed and configured — see
   [NVIDIA Container Toolkit overview](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/overview.html).
   Verify with: `docker run --rm --gpus all nvidia/cuda:12.0-base nvidia-smi`.
@@ -142,23 +151,25 @@ This uses the compose defaults (e.g. `VLLM_GPU_UTILIZATION=0.55`,
 
 ## ROCm (AMD Strix Halo / gfx1151)
 
-The AMD path deploys six GPU-tier services — four vLLM instances (`vllm`,
-`vllm-translation-guardrail`, `vllm-reranker`, `vllm-embedding`) and the
-two TEI containers — on an AMD Radeon iGPU, activating the `rocm-models`
-compose profile in the SAME base files the NVIDIA path uses (the vendor
-axis is env values; see [Invocations](#invocations-one-file-set-vendor-as-values)
-and the rationale below). The
-reranker and embedding consumers run on the GPU too: `env.strixhalo` sets
-`RERANKER_BACKEND=vllm` / `EMBEDDING_BACKEND=vllm`, switching the reranker
-wrapper and both embedding consumers (dataprep + retriever) from TEI to
-the two extra pooling instances. On a **split venue** — where the GPU
-node's proxy routes `/rerank` and `/v1/embeddings` to the node-side TEI
-instances — set `rocm_pooling: false` in `vars/rocm_gpu_nodes.yml` and
-unset the two backend pins in `env.strixhalo` the same way (see its
-header): the Ansible deploy then assembles its compose command without
-the `rocm-models` profile, the pooling services do not render, and their
-~4.6 GiB of GTT stays unclaimed (defaults to `true`, the single-server
-topology). Values below were
+The AMD path deploys five GPU-tier services — three vLLM instances (`vllm`,
+`vllm-translation-guardrail`, `vllm-embedding`) and the two TEI
+containers — on an AMD Radeon iGPU, activating the `rocm-models` compose
+profile in the SAME base files the NVIDIA path uses (the vendor axis is
+env values; see [Invocations](#invocations-one-file-set-vendor-as-values)
+and the rationale below). Corpus embeddings run on the GPU:
+`env.strixhalo` sets `EMBEDDING_BACKEND=vllm`, so dataprep's corpus
+embedding uses the `vllm-embedding` pooling instance. The query side
+(retrieval-service) uses the TEI embedding and reranking endpoints
+(`tei` / `tei_reranker`), which stay on the CPU image. On a **split
+venue** — where the GPU node's proxy routes `/rerank` and
+`/v1/embeddings` to the node-side instances — set `rocm_pooling: false`
+in `vars/rocm_gpu_nodes.yml`: the Ansible deploy then assembles its
+compose command without the `rocm-models` profile, the pooling service
+does not render, and its GTT stays unclaimed (defaults to `true`, the
+single-server topology). The app `.env` is rendered by `deploy.yml`,
+which reads neither that file nor `env.strixhalo`; set
+`rocm_pooling: false` in the app host's `group_vars` as well to drop
+its `EMBEDDING_BACKEND=vllm` pin. Values below were
 measured on the reference machine: AMD Ryzen AI MAX+ 395 "Strix Halo",
 Radeon 8060S iGPU, `gfx1151`, 91 GB unified LPDDR5X.
 
@@ -185,9 +196,9 @@ docker run --rm --device=/dev/kfd --device=/dev/dri \
 
 | Variable | Image | Why |
 |---|---|---|
-| `VLLM_IMAGE` | `rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0` | ROCm 10.1 build of vLLM 0.29.x behind all four vLLM instances of this profile — version parity with the NVIDIA compose default (`vllm/vllm-openai:v0.29.0`); guided JSON verified (dataprep requirement) |
-| `TEI_EMBEDDING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | TEI CPU fallback — see below (the compose default is the NVIDIA-capable `1.9.3` image) |
-| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | TEI CPU fallback (same) |
+| `VLLM_IMAGE` | `rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0` | ROCm 10.1 build of vLLM 0.29.x behind all three vLLM instances of this profile — version parity with the NVIDIA compose default (`vllm/vllm-openai:v0.29.0`); guided JSON verified (dataprep requirement) |
+| `TEI_EMBEDDING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image — the TEI embedder serves retrieval-service's query embedding; the compose default is the NVIDIA-capable `1.9.3` image |
+| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — serves retrieval-service's `/rerank/` route |
 
 ### Invocations (one file set, vendor as values)
 
@@ -230,7 +241,7 @@ expressible as a value or a profile:
 
 | What differs | How the base file expresses it |
 |---|---|
-| `vllm-embedding`, `vllm-reranker` exist only on ROCm | compose profiles: the services carry `profiles: [rocm-models]`, so they are **absent** from the resolved config unless `--profile rocm-models` is passed — not stopped, not created |
+| `vllm-embedding` exists only on ROCm | compose profiles: the service carries `profiles: [rocm-models]`, so it is **absent** from the resolved config unless `--profile rocm-models` is passed — not stopped, not created |
 | `devices: /dev/kfd + /dev/dri` | interpolated paths with every-host defaults (`${GPU_DEVICE_KFD:-/dev/null}`, `${GPU_DEVICE_DRI:-/dev/zero}`) — see the measured note below |
 | `group_add: [render, video]` | interpolated GIDs with `nobody`/`nogroup` defaults (two DISTINCT numbers — the list rejects duplicates); host-specific values in `env.strixhalo` |
 | the ROCm image's serving entrypoint | one explicit `entrypoint: ["vllm", "serve"]` on the service — a no-op on the NVIDIA image (whose own entrypoint is `vllm serve`; the flag `command:` always attached to it) and the repair the ROCm image needs (its CMD is `/bin/bash`) |
@@ -263,7 +274,7 @@ probes below replace it):
   host, never claimed by any NVIDIA container; the `nobody`/`nogroup`
   groups — distinct, and never used by any NVIDIA container), the
   entrypoint restates the image's own, and the profile-disabled
-  pooling services are absent from the render. The
+  pooling service is absent from the render. The
   `rocm-compose-render.test.js` gate renders BOTH shapes and pins the
   deltas.
 - The bind-mount alternative (`volumes: - /dev/kfd:/dev/kfd`) is worse:
@@ -277,7 +288,7 @@ so each venue pins them in its env file. That removed the
 **2.24.4** floor that contradicted the repository's documented 2.20+. No
 merge tag is used anywhere in the ROCm path.
 
-**What the profile actually adds.** The `rocm-models` services carry
+**What the profile actually adds.** The `rocm-models` service carries
 their own image pin, device rows, groups and entrypoint inside the same
 service definitions every vendor renders; an NVIDIA deployment just
 never activates them, and the always-on services' vendor rows render as
@@ -291,23 +302,22 @@ shapes of the same files and asserts the NVIDIA deltas one by one — the
 device rows map `/dev/null` + `/dev/zero`, the groups are
 `nobody`/`nogroup` (never used by an NVIDIA container), the entrypoint
 restates the image's own (`vllm serve`), the image pin falls back to
-`vllm/vllm-openai:v0.29.0`, the pooling services are absent, and the
+`vllm/vllm-openai:v0.29.0`, the pooling service is absent, and the
 published ports are the historical 443/80.
 {{% alert title="`env.strixhalo` is the single-server profile" color="warning" %}}
-Its `RERANKER_BACKEND=vllm` / `EMBEDDING_BACKEND=vllm` flips hard-fail on a
-compose **split** venue: the static gpu-proxy
-(`configs/nginx-gpu/gpu-proxy.conf`) hardcodes the TEI upstreams, so an
-embedder or reranker pointed at `vllm-embedding` / `vllm-reranker` has
-nothing to reach. On a compose-managed split venue unset both variables
-(the compose path keeps TEI), or deploy with the Ansible path, where
-Section 18 / 18B and the node-side `gpu_rerank_upstream` /
-`gpu_embedding_upstream` flips wire the vLLM reranker and the vLLM
-embedder through the proxy.
+Its `EMBEDDING_BACKEND=vllm` pin hard-fails on a compose **split** venue:
+the static gpu-proxy (`configs/nginx-gpu/gpu-proxy.conf`) hardcodes the TEI
+upstreams, so an embedder pointed at `vllm-embedding` has nothing to
+reach. On a compose-managed split venue unset `EMBEDDING_BACKEND` (the
+compose path keeps TEI), or deploy with the Ansible path, where Section 18 /
+18B and the node-side `gpu_embedding_upstream` wire the vLLM embedder
+through the proxy. The `/rerank/` route stays on the TEI reranker on both
+NVIDIA and ROCm.
 
 The node's proxy serves the embedding in the OpenAI shape at
-`/v1/embeddings` (the TEI-shaped `/embed/` route stays for the OPEA
-embedding microservice and the okf-server's frontmatter service, which
-speak that shape; vLLM serves no TEI `/embed` route).
+`/v1/embeddings` (the TEI-shaped `/embed/` route stays for
+retrieval-service's TEI embedding adapter and the okf-server's frontmatter
+service, which speak that shape; vLLM serves no TEI `/embed` route).
 {{% /alert %}}
 
 ### Window / memory sizing
@@ -331,18 +341,14 @@ measure 8.58 GiB).
 | `VLLM_TRANSLATION_MAX_MODEL_LEN` | `8192` | |
 | `VLLM_TRANSLATION_MAX_NUM_SEQS` | `16` | |
 | `VLLM_TRANSLATION_DTYPE` | `auto` | |
-| `RERANKER_BACKEND` | `vllm` | reranker wrapper calls the `vllm-reranker` pooling instance, not TEI |
-| `VLLM_RERANKER_MODEL_ID` / `RERANKER_VLLM_MODEL` | `BAAI/bge-reranker-v2-m3` | the cross-encoder the reranker instance serves (Cohere response shape) |
-| `VLLM_RERANKER_GPU_UTILIZATION` | `0.05` | ~2.3 GiB claim (spike-measured ~1.56 GiB touched) |
-| `VLLM_RERANKER_MAX_MODEL_LEN` | `8192` | |
-| `EMBEDDING_BACKEND` | `vllm` | dataprep + retriever call the `vllm-embedding` pooling instance (chatqna's query encoder reaches it through `EMBEDDING_VLLM_ENDPOINT`) |
+| `EMBEDDING_BACKEND` | `vllm` | dataprep's corpus embedding calls the `vllm-embedding` pooling instance; retrieval-service's query embedding and reranking stay on the TEI endpoints |
 | `VLLM_EMBEDDING_MODEL_ID` | `BAAI/bge-large-en-v1.5` | compose default — the pooling model (OpenAI `/v1/embeddings` shape) |
 | `VLLM_EMBEDDING_GPU_UTILIZATION` | `0.05` | compose default |
 | `VLLM_EMBEDDING_MAX_MODEL_LEN` | `512` | compose default |
 
 Coexistence verified at the 2B sizing: the two main instances healthy
-together, peak GTT **~19.6 GiB** against the 27 GB budget — before the two
-extra 0.05 pooling instances (the shipped tier peaks ≤ ~22 GiB). The
+together, peak GTT **~19.6 GiB** against the 27 GB budget — before the
+extra 0.05 pooling instance (the shipped tier peaks ≤ ~22 GiB). The
 8B-class models
 (granite-4.1-8b + gemma-3-4b-it) need a **mostly-dedicated** host: `0.55`
 / `49152` fits the 45.8 GiB aperture with neighbors stopped (~39 GB peak;
@@ -356,29 +362,17 @@ The official TEI ROCm image (`text-embeddings-inference:rocm-latest`)
 targets Instinct dGPUs (gfx9); on gfx1151 the backend dies on the first
 embed request, so the two TEI containers start with the **CPU** image
 (the base compose TEI entrypoint flags work unchanged there). On this
-profile they serve nothing: `env.strixhalo` sets `RERANKER_BACKEND=vllm`
-and `EMBEDDING_BACKEND=vllm`, so the reranker wrapper reads
-`vllm-reranker` and all three embedding consumers read
-`vllm-embedding`:
+profile the TEI containers still serve the query side and reranking;
+corpus embedding runs on the vLLM pooling instance:
 
-| Consumer | What it embeds | How it reaches the GPU |
+| Consumer | What it embeds | How it reaches the model |
 |---|---|---|
-| dataprep | the corpus, at ingest | the `EMBEDDING_BACKEND=vllm` branch |
-| the retriever | the query, when its own fallback runs | the same branch |
-| chatqna | the query, in the RAG graph | `EMBEDDING_VLLM_ENDPOINT` — its `embedding` node derives host/port/protocol/endpoint from that base URL |
+| dataprep | the corpus, at ingest | `EMBEDDING_BACKEND=vllm` → `vllm-embedding` |
+| retrieval-service | the query | `EMBEDDING_SERVICE_URL` → `tei` (TEI shape) |
 
-All three must move together — one on TEI and one on vLLM would mix
-vector spaces in one collection. The query encoder is the third one
-because chatqna's RAG graph encodes the query through its `embedding`
-node, which otherwise points at the OPEA `embedding` microservice (which
-fronts the CPU TEI container): without the switch, the GPU embedder
-served ingestion only and every chat query was encoded by the CPU image
-the profile caps at 8 TEI workers. chatqna applies the bge query
-instruction itself before the text leaves the service, so the encoded
-query carries the same prefix the TEI path applied.
-
-On a compose-managed split venue the node-side `/embed` route stays TEI
-(see the warning above).
+Retrieval-service also reranks through `RERANKER_SERVICE_URL` → `tei_reranker`
+(the TEI `/rerank` shape). On a compose-managed split venue the node-side
+`/embed/` and `/rerank/` routes stay TEI (see the warning above).
 
 ### Verifying the ROCm GPU stack
 
@@ -556,7 +550,7 @@ For production topologies where AI services run on a dedicated GPU node
 separate from the app stack, see
 [Docker Swarm Setup → Remote GPU Node](/docs/deploy/docker-swarm-setup/#remote-gpu-node)
 and set `GPU_NODE_HOST`, `VLLM_API_KEY`, and (for self-signed certs)
-`OPEA_SSL_SKIP_VERIFY=1` on the app node.
+`MODEL_SSL_SKIP_VERIFY=1` on the app node.
 
 ## Kubernetes GPU modes
 

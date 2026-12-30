@@ -56,10 +56,10 @@ With the cache:
 |---------|---------|--------|
 | `MODEL_DETECT_TTL` | `60` (seconds) | How long a cached model ID is considered fresh. After expiry, the next `get_model_id()` call re-probes. |
 | `VLLM_API_KEY` | unset | If set, sent as `Authorization: Bearer …` on the probe request. |
-| `OPEA_SSL_SKIP_VERIFY` | unset | If `1`, the httpx probe skips TLS verification (for self-signed GPU certs). |
+| `MODEL_SSL_SKIP_VERIFY` | unset | If `1`, the httpx probe skips TLS verification (for self-signed GPU certs). |
 
-Set `MODEL_DETECT_TTL` for each OPEA service that imports
-`core/model_cache.py` (chatqna, retriever, etc.). The env template does
+Set `MODEL_DETECT_TTL` for each service that imports
+`core/model_cache.py` (dataprep, and any other consumer of the overlay core). The env template does
 **not** currently declare a `MODEL_DETECT_TTL` entry; it is a Python-side
 env var consumed by `core/model_cache.py` (`_resolve_ttl`,
 `genie-ai-overlay/core/model_cache.py:36-43`). To set it, add the line to
@@ -153,8 +153,7 @@ cd genie-ai-overlay
 grep -rn "from core.model_cache import\|get_model_id" --include="*.py"
 ```
 
-Expected: a handful of call sites in `chatqna/`, `retriever/`, and the
-embedding pipeline. Each call site owns its own cache state — the
+Expected: a handful of call sites in `dataprep/` and the embedding pipeline. Each call site owns its own cache state — the
 module is process-local.
 
 ## Verifying it works
@@ -222,12 +221,12 @@ process has never probed successfully), not an exception.
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `get_model_id` returns `None` on every call | The vLLM endpoint is unreachable or `/v1/models` is returning empty `data` | Test from the OPEA container: `docker exec genieai_chatqna wget -qO- https://<GPU_NODE_HOST>:8000/v1/models`. If `data: []`, no model is loaded — start one in vLLM. |
-| Model swaps do not propagate within `MODEL_DETECT_TTL` seconds | The cache is being hit because the cache entry is fresh, then expires, then the probe itself fails | Check vLLM logs: `docker logs genieai_vllm --since 5m 2>&1 \| grep "Loaded model"`. If the new model is loaded but the cache is stale, the GPU node's `/v1/models` response might still return the old one — restart vLLM to refresh its model listing. |
+| `get_model_id` returns `None` on every call | The vLLM endpoint is unreachable or `/v1/models` is returning empty `data` | Test from the OPEA container: `docker compose exec dataprep-arango-service wget -qO- https://<GPU_NODE_HOST>:8000/v1/models`. If `data: []`, no model is loaded — start one in vLLM. |
+| Model swaps do not propagate within `MODEL_DETECT_TTL` seconds | The cache is being hit because the cache entry is fresh, then expires, then the probe itself fails | Check vLLM logs: `docker compose logs vllm --since 5m 2>&1 | grep "Loaded model"`. If the new model is loaded but the cache is stale, the GPU node's `/v1/models` response might still return the old one — restart vLLM to refresh its model listing. |
 | Every call takes ~100 ms (no cache) | The probe is bypassing the cache | The probe path uses `endpoint_url` as the cache key — confirm all callers pass the **same** URL string (no trailing slash, no query params). `_cache.get(endpoint_url)` is exact-string matched. |
 | `stale value served` warning logs but services keep working | vLLM is briefly down; the cache continues serving the last known model | Expected behaviour ("stale > broken"). Investigate vLLM only if the warning persists past `MODEL_DETECT_TTL × 2`. |
 | `clear_cache()` does not take effect | `clear_cache` clears the dict but the next call will probe immediately | That **is** the intended behaviour. If you want to suppress the probe, set `MODEL_DETECT_TTL=999999` instead. |
-| Probe fails with TLS error on self-signed GPU cert | `OPEA_SSL_SKIP_VERIFY=1` is not set | Set the env var. The `verify` argument is derived from it: `_probe` honours `OPEA_SSL_SKIP_VERIFY != "1"` as `True` (verify on) and `== "1"` as `False` (verify off) (`genie-ai-overlay/core/model_cache.py:56`). |
+| Probe fails with TLS error on self-signed GPU cert | `MODEL_SSL_SKIP_VERIFY=1` is not set | Set the env var. The `verify` argument is derived from it: `_probe` honours `MODEL_SSL_SKIP_VERIFY != "1"` as `True` (verify on) and `== "1"` as `False` (verify off) (`genie-ai-overlay/core/model_cache.py:56`). |
 | Two OPEA services disagree about the current model | Each service has its own process-local cache | Within `MODEL_DETECT_TTL` seconds the two will align naturally (the one that probes first updates first; the other will update on its own next probe). For immediate consistency, restart the lagging service. |
 
 ## Operational playbook
@@ -235,7 +234,7 @@ process has never probed successfully), not an exception.
 | Operation | What to do |
 |-----------|------------|
 | **Swap the model on the GPU node** | Update `VLLM_LLM_MODEL_ID` in `.env`, run `ansible-playbook … --tags=vllm` (or scale the vLLM service down/up on Swarm). Wait `MODEL_DETECT_TTL` seconds. The next chat picks up the new model. |
-| **Force an immediate probe** | Call `clear_cache()` from a Python REPL inside the OPEA container: `docker exec genieai_chatqna python -c "from core.model_cache import clear_cache; clear_cache()"`. |
+| **Force an immediate probe** | Call `clear_cache()` from a Python REPL inside the dataprep container: `docker compose exec dataprep-arango-service python -c "from core.model_cache import clear_cache; clear_cache()"`. |
 | **Disable auto-detection** | Set `MODEL_DETECT_TTL=999999` (effectively never re-probe). The first probe on process start still runs. |
 | **Add a second GPU endpoint** | Pass the new URL as `endpoint_url` to `get_model_id`. The cache key is the URL string, so the two endpoints are independent caches. |
 | **Audit the cache in production** | The module does not emit metrics. Add a Prometheus gauge on `_cache` (size, age) if you need observability — the module is small enough to instrument in a few lines. |

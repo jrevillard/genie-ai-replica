@@ -86,12 +86,12 @@ flowchart LR
     DocRepo --> Dataprep
     Dataprep -->|LLM labeling| vLLM
     Dataprep --> Embedding[TEI Embedding]
-    Backend --> ChatQnA[ChatQnA orchestrator]
-    ChatQnA --> Retriever
-    Retriever --> Arango
-    ChatQnA --> Reranker[TEI Reranker]
-    ChatQnA --> vLLM[vLLM LLM]
-    ChatQnA -.optional streaming translation.-> vLLMTrans[vLLM Translation]
+    Backend --> AgentSvc[Agent service<br/>governed runs]
+    AgentSvc --> RetSvc[Retrieval service]
+    RetSvc --> Arango
+    RetSvc --> TEIRer[TEI Reranker]
+    AgentSvc --> vLLM[vLLM LLM]
+    Backend -.translation legs.-> vLLMTrans[vLLM Translation]
     Backend --> Redis[(Redis cache)]
 ```
 
@@ -251,9 +251,7 @@ GENIE.AI uses a two-tier priority for LLM prompts:
 
 | Variable | Purpose | Default location |
 |---|---|---|
-| `CHATQNA_SYSTEM_PROMPT` | Main ChatQnA system prompt | `genie-ai-overlay/chatqna/genieai_chatqna.py` |
-| `CHATQNA_ABSTENTION_INSTRUCTIONS` | Instructions when no relevant docs found | `genie-ai-overlay/chatqna/genieai_chatqna.py` |
-| `CHATQNA_ENFORCE_ABSTENTION` | Enable/disable abstention behavior | built-in default `"true"` |
+| `AGENT_RUN_SYSTEM_PROMPT` | The governed run's system prompt | `components/agent-service/agent/prompt.py` (`PRODUCTION_SYSTEM_PROMPT`) |
 | `LABEL_SELECTOR_SYSTEM_PROMPT` | Rules for automatic document labeling | `genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py` |
 | `CONTEXTUAL_RETRIEVAL_PROMPT` | Per-chunk doc-context generation | `genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py` |
 
@@ -326,7 +324,7 @@ defaults.
 
 | Variable | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `APP_NAME` | string | no | `huduma` (code fallback) | Used by backend `database-operations-service.js` to prefix backup filenames (`${APP_NAME}_backup_<timestamp>`); the `'huduma'` default is preserved for backward compatibility with existing backups. Use the JSON config files in `public/config/` for UI branding instead |
+| `APP_NAME` | string | no | `huduma` (code fallback) | Used by backend `components/gov-chat-backend/src/host/admin/database-operations-service.js` to prefix backup filenames (`${APP_NAME}_backup_<timestamp>`); the `'huduma'` default is preserved for backward compatibility with existing backups. Use the JSON config files in `public/config/` for UI branding instead |
 | `FRONTEND_PORT` | number | no | `8090` | HOST port mapping for the Vue dev server (used only when the `8090:8090` mapping in `docker-compose.yaml` is uncommented). The frontend container itself listens on `PORT` (default `8090` baked into the image) |
 | `VUE_APP_API_URL` | string | no | `/api` | Public URL the frontend uses to reach the API |
 | `VUE_PROXY_HOST` | string | no | `localhost` | Vue dev proxy target (frontend's `server.js` and `vue.config.js` prepend `:3000` when this is unset, so the effective target becomes `localhost:3000`) |
@@ -388,7 +386,6 @@ defaults.
 | Variable | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `DOC_REPO_PORT` | number | no | `3001` | HOST port mapping for document-repository (used only when the `3001:3001` mapping in `docker-compose.yaml` is uncommented). The doc-repo container itself listens on `PORT` (default `3001` baked into the image) |
-| `DOC_REPO_URL` | string | no | `http://document-repository:3001` (compose line 1357) / `http://localhost:3001` (Python code) | Internal URL the chatqna orchestrator uses to reach document-repository. Compose hardcodes the literal `http://document-repository:3001` and does NOT propagate `DOC_REPO_URL` from `.env`; reading the env var would require editing the compose file. The Python chatqna code reads `DOC_REPO_URL` via `os.getenv("DOC_REPO_URL", "http://localhost:3001")` so the value flows through at runtime once it reaches the container |
 | `UPLOAD_DIR` | string | no | `./uploads` | Upload directory (Docker volume is a separate name) |
 | `MAX_FILES_UPLOAD` | number | no | `10` | Max files per upload |
 | `MAX_FILE_SIZE` | number | no | `52428800` | Max file size in bytes (~50 MB) |
@@ -406,52 +403,30 @@ defaults.
 | `CLAMSCAN_LOCAL_FALLBACK` | bool | no | `true` | Fall back to local `clamdscan` if daemon fails |
 | `CLAMSCAN_PATH` | string | no | `/usr/bin/clamdscan` | Local fallback binary |
 
-#### OPEA & ChatQnA orchestration
+#### Model & retrieval configuration (the answering path + ingestion)
 
 | Variable | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `NGINX_PORT` | number | no | `80` | ChatQnA Nginx router port |
-| `FRONTEND_SERVICE_IP` | string | no | `chatqna-xeon-ui-server` | ChatQnA UI server hostname |
-| `FRONTEND_SERVICE_PORT` | number | no | `5173` | ChatQnA UI server port (OPEA UI — disabled in GENIE.AI, kept here for reference) |
-| `BACKEND_SERVICE_NAME` | string | no | `chatqna-xeon-backend-server` | ChatQnA backend service name (hardcoded in compose) |
-| `BACKEND_SERVICE_IP` | string | no | `chatqna-xeon-backend-server` | ChatQnA backend hostname |
-| `BACKEND_SERVICE_PORT` | number | no | `8888` | ChatQnA backend port |
-| `DATAPREP_SERVICE_IP` | string | no | `dataprep-arango-service` | Dataprep hostname |
-| `DATAPREP_SERVICE_PORT` | number | no | `5000` | Dataprep port |
-| `MEGA_SERVICE_HOST_IP` | string | no | `chatqna-xeon-backend-server` | Mega-service orchestrator |
-| `CHATQNA_TYPE` | string | no | `ChatQnA` | ChatQnA deployment type |
-| `EMBEDDING_SERVER_HOST_IP` | string | no | `embedding` | OPEA embedding wrapper hostname (port 6000) |
-| `EMBEDDING_SERVER_PORT` | number | no | `6000` | OPEA embedding wrapper port |
 | `EMBEDDING_MODEL_ID` | string | no | `BAAI/bge-large-en-v1.5` | Embedding model |
-| `EMBEDDING_SERVER_ENDPOINT` | string | no | `/v1/embeddings` | Embedding endpoint path |
 | `EMBEDDING_QUERY_INSTRUCTIONS` | string | no | _(built-in table)_ | Per-model query-instruction overrides for contrastive / instruction-tuned embedders (issue #1035). Comma-separated `substring=instruction` pairs; substring is matched case-insensitively against `TEI_EMBED_MODEL`. Built-in coverage: `BAAI/bge-{large,base,small}-{en,zh}-v1.5`, `hkunlp/instructor`, `nomic-ai/nomic-embed`. See [Choosing Models]({{< relref "/docs/rag-pipeline/choosing-models" >}}) for the full table and override format. |
-| `RETRIEVER_SERVICE_HOST_IP` | string | no | `retriever-arango-service` | Retriever hostname |
-| `RETRIEVER_SERVICE_PORT` | number | no | `7000` | Retriever port |
-| `RERANK_SERVER_HOST_IP` | string | no | `reranker` | OPEA reranker wrapper hostname (port 8000) |
-| `RERANK_SERVER_PORT` | number | no | `8000` | OPEA reranker wrapper port |
 | `RERANKER_MODEL_ID` | string | no | `BAAI/bge-reranker-v2-m3` | Reranker model |
-| `RERANKING_STRATEGY` | enum | no | `slice` | `slice` / `threshold` / `slice_threshold` / `knee_threshold` / `adaptive` |
+| `RERANKING_STRATEGY` | enum | no | `slice` | `slice` / `threshold` / `slice_threshold` / `knee_threshold` / `adaptive` (retrieval-service deployment configuration) |
 | `RERANKER_TOP_N` | number | no | `3` | Chunks kept by `slice` strategy |
-| `RERANKING_THRESHOLD` | number | no | `0.75` | Score threshold for the `threshold` / `slice_threshold` strategies only (`adaptive`, the ChatQnA default, ignores it) (compose default `0.75`; Python code default `0.9` — compose wins at runtime; set in `.env` to override) |
+| `RERANKING_THRESHOLD` | number | no | `0.75` | Score threshold for the `threshold` / `slice_threshold` strategies only (the other strategies never read it) |
 | `RERANKER_SCORE_CALIBRATION` | enum | no | `none` | Score calibration mode |
 | `RERANKER_SCORE_TEMPERATURE` | number | no | `1.0` | Score temperature for calibration |
-| `LLM_SERVER_HOST_IP` | string | no | `vllm` | vLLM hostname |
-| `LLM_SERVER_PORT` | number | no | `8000` | vLLM port |
-| `VLLM_LLM_MODEL_ID` | string | no | `meta-llama/Meta-Llama-3.1-8B-Instruct` | Model the vLLM container serves. The chat/ingest services discover it automatically — set only to pin a name. |
+| `VLLM_LLM_MODEL_ID` | string | no | _(unset — discovered)_ | Model the vLLM container serves. The answering path and ingest discover it automatically — set only to pin a name. |
 | `VLLM_TRANSLATION_MODEL_ID` | string | no | `google/gemma-3-4b-it` | Translation LLM model |
-| `VLLM_TRANSLATION_SERVICE_PORT` | number | no | `9031` | Translation service port |
-| `GUARDRAIL_SERVICE_HOST_IP` | string | no | `guardrail` | Guardrail hostname |
-| `GUARDRAIL_SERVICE_PORT` | number | no | `9090` | Guardrail port |
-| `GUARDRAIL_URL` | string | no | `http://guardrail:9090/v1/guardrails` | Guardrail endpoint |
-| `TRANSLATION_SERVICE_HOST_IP` | string | no | `vllm-translation-guardrail` | Translation service hostname (hardcoded in compose) |
-| `TRANSLATION_SERVICE_PORT` | number | no | `9031` | Translation service port |
+| `VLLM_TRANSLATION_ENDPOINT` | string | no | `http://vllm-translation-guardrail:9031` | Translation endpoint |
+| `TRANSLATION_SERVICE_HOST_IP` | string | no | `vllm-translation-guardrail` | Translation service hostname (backend) |
 
-> **Note:** The `DATAPREP_SERVICE_IP` and `DATAPREP_SERVICE_PORT` env vars
-> are consumed by the disabled `chatqna-xeon-nginx-server` service
-> (`replicas: 0`); the active dataprep URL is
-> `http://dataprep-arango-service:5000` referenced from chatqna env. The
-> guardrail service is part of the `opea` profile but is also disabled by
-> default (`replicas: 0`).
+> **Retired with the legacy query family (#3143):** the microservice-addressing
+> vars (`EMBEDDING_SERVER_*`, `RETRIEVER_SERVICE_*`, `RERANK_SERVER_*`,
+> `GUARDRAIL_*`, `BACKEND_SERVICE_*`, `MEGA_SERVICE_HOST_IP`, `CHATQNA_TYPE`,
+> `DATAPREP_SERVICE_*`) — the agent path reaches TEI/vLLM/ArangoDB directly and
+> retrieval-service carries its own configuration. The `CHATQNA_*` prompt and
+> abstention knobs are replaced by `AGENT_RUN_SYSTEM_PROMPT` and the verdict
+> policy (see [Generation](/docs/rag-pipeline/generation/)).
 
 #### Dataprep
 
@@ -542,7 +517,7 @@ For tuning guidance see
 | `RERANKER_SERVICE_URL` | string | no | `http://tei_reranker:80` (compose-internal) | Reranker service URL; for remote GPU set `RERANKER_SERVICE_URL=https://${GPU_NODE_HOST}/rerank` in `.env` (compose does NOT auto-substitute) |
 | `DOCLING_ENDPOINT` | string | no | (empty, uses in-process docling) | Remote docling-serve endpoint for document extraction; set to `https://${GPU_NODE_HOST}/docling` when using remote GPU |
 | `DOCLING_ENDPOINT_TIMEOUT` | number | no | `120` | HTTP timeout (seconds) for remote docling-serve calls |
-| `OPEA_SSL_SKIP_VERIFY` | bool | no | `0` | Skip SSL verification for OPEA Python services |
+| `MODEL_SSL_SKIP_VERIFY` | bool | no | `0` | Skip TLS verification for model-serving calls (agent-service, retrieval-service, dataprep) |
 | `KEYCLOAK_SSL_SKIP_VERIFY` | bool | no | `0` | Skip SSL verification for dataprep's Keycloak client |
 | `NODE_TLS_REJECT_UNAUTHORIZED` | bool | no | `1` | Node.js TLS verification (`0` for self-signed dev certs) |
 
@@ -813,7 +788,7 @@ Common first-deploy failures (deployer-oriented, not environment-specific):
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `docker stack deploy` reports `service "x" uses unsupported attribute` | `docker stack deploy` does not honor `--profile`; profiles are evaluated by `docker compose config` only | Run `docker compose config > docker-compose.resolved.yaml` first (see Step 7b), then `docker stack deploy -c docker-compose.resolved.yaml genieai` |
-| Replicas stay at `0/N` after `docker stack deploy` | OPEA/AI services gated by `DEPLOY_OPEA=0` (compose default in older configs); or `replicas: 0` for the GPU services when `GPU_MODEL_REPLICAS=0` | Set `DEPLOY_OPEA=1` (default); with remote GPU, keep `GPU_MODEL_REPLICAS=0` and set `GPU_NODE_HOST` so the chatqna-orchestrators reach vLLM/TEI over the network |
+| Replicas stay at `0/N` after `docker stack deploy` | OPEA/AI services gated by `DEPLOY_OPEA=0` (compose default in older configs); or `replicas: 0` for the GPU services when `GPU_MODEL_REPLICAS=0` | Set `DEPLOY_OPEA=1` (default); with remote GPU, keep `GPU_MODEL_REPLICAS=0` and set `GPU_NODE_HOST` so dataprep and the answering path reach vLLM/TEI over the network |
 | `curl https://localhost/api/health` returns 502 / 404 | NGINX hasn't rendered `default.conf.template`, or Kong upstream lacks the `/api` route | `docker service logs genieai_nginx --tail 50` — should show `Rendering nginx config from template...` followed by `Validating nginx configuration...` and `Starting nginx...`. Then `docker service logs genieai_kong-config --tail 50` — should show `Configuration restored successfully` |
 | `curl https://localhost/` redirects to Keycloak but login fails with `invalid redirect_uri` | `NGINX_PUBLIC_DOMAIN` mismatches the URL used to reach the server, or `NGINX_HTTPS_PORT` is unset on a non-standard port | Set `NGINX_PUBLIC_DOMAIN` and (if not 443) `NGINX_HTTPS_PORT` in `.env`, then redeploy. Keycloak valid redirect URIs derive from these |
 | vLLM OOMKilled on first boot | `VLLM_GPU_UTILIZATION` too high or model too large for the GPU | Lower `VLLM_GPU_UTILIZATION` (compose default `0.55` — see `docker-compose.yaml:800`; `env.t4=0.4`, `env.rtx6000=0.6`); see [GPU Deployment](/docs/deploy/gpu/) for per-GPU settings. Use `env.t4` (T4 16 GB) or `env.rtx6000` (24 GB) as starting points |

@@ -1,12 +1,14 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The ported prompt surface — deployed chatqna's prompt, verbatim.
+"""The ported prompt surface — the legacy chatqna prompt, verbatim.
 
-Every string here is the deployed module's own text, copied byte for byte
-(``genieai_chatqna.py``: the system default :1922-1941, the abstention
-instructions :1955-1963, the EN hard-prefix :2643-2649, the user template
-:587-595, the document rendering :3121-3123, the abstention injection
-:2992-2998 + :3113-3119, the history truncation :2689-2749). Config B is a
+Every string here is the module this one mirrored's own text, copied byte
+for byte (``genieai_chatqna.py``: the system default :1922-1941, the
+abstention instructions :1955-1963, the EN hard-prefix :2643-2649, the user
+template :587-595, the document rendering :3121-3123, the abstention
+injection :2992-2998 + :3113-3119, the history truncation :2689-2749 —
+that deployed module was deleted with the legacy-query family, #3143; this
+module owns the strings now). Config B is a
 behavioral-equivalence instrument: a prompt edit here is a behavior change
 and must be recorded, never slipped in.
 
@@ -71,8 +73,8 @@ EN_ONLY_PREFIX = (
     "content language.\n\n"
 )
 
-# The history segment separator (deployed: the BFF joins the conversation's
-# turns with it before the history reaches chatqna).
+# The history segment separator (as deployed: the BFF joined the
+# conversation's turns with it before the history reached chatqna).
 HISTORY_SEPARATOR = " |<-MSG->| "
 
 

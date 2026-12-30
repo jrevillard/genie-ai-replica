@@ -4,41 +4,46 @@
 // #2061 phase 1b — the ROUTE KNOB parity pin.
 //
 // The Testing Lab replays the production routing gate locally, so it scores
-// under thresholds that MUST be the ones the retriever is actually running.
-// Four places hold that contract, and each can drift from the others
-// silently:
+// under thresholds that MUST be the ones the deployment is actually
+// running. Each side of that contract can drift from the others silently:
 //
-//   components/okf-server/src/domain/route-knobs.js      the Lab's ONE loader (leaf wave L12 moved it out of services/)
-//   genie-ai-overlay/retriever/config.py                 the PRODUCTION authority
-//   docker-compose.yaml                                  the DELIVERY (both containers)
-//   charts/genieai-umbrella/.../{okf-server,retriever}.yaml + values.yaml
+//   components/okf-server/src/domain/route-knobs.js      the ONE loader and the authority table (the retriever overlay it used to mirror was retired by #3143)
+//   docker-compose.yaml                                  the DELIVERY to okf-server (the compose retriever service was retired by #3142)
+//   charts/genieai-umbrella/templates/opea/okf-server.yaml + the other chart lanes
 //
 // The failure this pin exists for is not a wrong number in one file — it is
 // a number that is right in one place and never reaches the other: the Lab
-// scoring under code defaults while the retriever runs a retuned value,
+// scoring under code defaults while the deployment runs a retuned value,
 // both green, neither honest.
 //
-// THE PYTHON SIDE IS THE AUTHORITY, and the Lab's knob set must EQUAL the
-// retriever's route-knob set — not merely be a subset of it. A subset test
-// passes precisely when the Lab models FEWER controls than production, and
-// three of the retriever's route knobs change the routing OUTCOME rather
-// than a threshold (ROUTE_ENABLED, ROUTE_HEADS_SUPERSEDE,
-// ROUTE_HEAD_WEIGHT): a Lab that ignored them would certify a gated
-// verdict for a deployment that does not gate.
+// The Lab's knob set must stay COMPLETE (a knob dropped from the tables
+// would let the Lab certify a gated verdict for a deployment that gates on
+// it — ROUTE_ENABLED, ROUTE_HEADS_SUPERSEDE and ROUTE_HEAD_WEIGHT change
+// the routing OUTCOME, not a threshold), and every surface that ships a
+// knob must ship the SAME value the Lab table declares.
+//
+// #3144 rewired the chart leg: the legacy retriever template and the
+// opea.retriever.* values block are GONE, and the chart lanes render
+// Compose's shipped defaults as LITERALS (overrides go through each
+// service's env map). The contract is now: every chart lane that renders
+// a knob renders the SAME literal, and that literal equals the Lab table
+// (route knobs) or the parity manifest's pinned default (the shared
+// retrieval/rerank family — its compose forwarding and code defaults are
+// gate (a)/(b) of validate-agent-parity-manifest.js, so this file pins
+// only the lane agreement).
 
 const fs = require('fs');
 const path = require('path');
 const { parseComposeServiceContracts } = require('./parse-compose');
 
 const ROUTE_KNOBS_FILE = 'components/okf-server/src/domain/route-knobs.js';
-const RETRIEVER_CONFIG_FILE = 'genie-ai-overlay/retriever/config.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const CHART_OKF_SERVER_FILE = 'charts/genieai-umbrella/templates/opea/okf-server.yaml';
-const CHART_RETRIEVER_FILE = 'charts/genieai-umbrella/templates/opea/retriever.yaml';
-const CHART_VALUES_FILE = 'charts/genieai-umbrella/values.yaml';
+const CHART_RETRIEVAL_FILE = 'charts/genieai-umbrella/templates/services/retrieval-service.yaml';
+const CHART_AGENT_FILE = 'charts/genieai-umbrella/templates/services/agent-service.yaml';
+const PARITY_MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
 
 const OKF_SERVER_COMPOSE_SERVICE = 'okf-server';
-const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
 
 /** The Lab's knob table in route-knobs.js: KNOB: numeric literal. */
 const JS_DEFAULTS_BLOCK = /ROUTE_KNOB_DEFAULTS\s*=\s*\{([\s\S]*?)\}/;
@@ -48,14 +53,6 @@ const JS_ENV_BLOCK = /ROUTE_KNOB_ENV\s*=\s*\{([\s\S]*?)\}/;
 
 /** The Lab's declared knob types: KNOB: 'int' | 'float' | 'boolean'. */
 const JS_TYPES_BLOCK = /ROUTE_KNOB_TYPES\s*=\s*\{([\s\S]*?)\}/;
-
-/** The retriever's NUMERIC route knobs: int|float(os.getenv("ENV", "default")). */
-const PY_NUM_ROUTE_KNOB =
-  /^(ROUTE_[A-Z_]+)\s*=\s*(int|float)\(\s*os\.getenv\(\s*["']([A-Z0-9_]+)["']\s*,\s*["']([^"']*)["']\s*\)\s*\)/gm;
-
-/** The retriever's BOOLEAN route knobs: os.getenv("ENV", "true").lower() == "true". */
-const PY_BOOL_ROUTE_KNOB =
-  /^(ROUTE_[A-Z_]+)\s*=\s*os\.getenv\(\s*["']([A-Z0-9_]+)["']\s*,\s*["']([^"']*)["']\s*\)\.lower\(\)\s*==\s*["']true["']/gm;
 
 /**
  * A compose row that pipes a knob in with its deployment default.
@@ -67,32 +64,34 @@ const PY_BOOL_ROUTE_KNOB =
 const COMPOSE_KNOB_ROW = /^[ \t]*(?:-[ \t]*)?(RETRIEVER_ROUTE_[A-Z_]+)\s*[:=]\s*\$\{\1:-([^}\n]*)\}[ \t]*$/gm;
 
 /**
- * A chart env row: (dict "name" "RETRIEVER_ROUTE_X" "value" ($opeaRetriever.<key> | default "v" ...)).
- *
- * The source segment must NOT cross a newline: a row whose value comes from
- * an `include` (no `| default`) would otherwise swallow the NEXT row and
- * take its default with it — the row after a boolEnvValue include is
- * exactly one a reader would not notice missing.
+ * Any compose forward-row (`NAME=${VAR:-default}`), for the shared
+ * retrieval/rerank family: a name forwarded by several blocks must carry
+ * the SAME default in every one of them (the blocks themselves demand it —
+ * "keep the interpolation defaults identical to avoid silent drift").
+ * A nested interpolation (`${A:-${B:-x}}`) does not match (the capture
+ * cannot cross a `}`) and is skipped — only a flat shipped default is
+ * comparable here.
  */
-const CHART_KNOB_ROW =
-  /\(dict "name" "(RETRIEVER_ROUTE_[A-Z_]+)" "value" \(\$opeaRetriever\.([A-Za-z0-9]+)[^|\n]*\| default "([^"]*)"/g;
+const COMPOSE_FORWARD_ROW = /^[ \t]*(?:-[ \t]*)?([A-Z][A-Z0-9_]+)\s*[:=]\s*\$\{\1:-([^}\n]*)\}[ \t]*$/gm;
 
-/** A chart env row routed through one of the row helpers: the BOOLEAN
- * form (boolEnvValue, unquoted true|false default) and the NUMERIC form
- * (numEnvValue — #2800: an integral float64 renders through its int
- * form instead of scientific notation, quoted string default). One
- * pattern for both: the parse contract is the same for every helper
- * row — the values key and the default. */
-const CHART_KNOB_HELPER_ROW =
-  /\(dict "name" "(RETRIEVER_ROUTE_[A-Z_]+)" "value" \(include "genieai-umbrella\.(?:boolEnvValue|numEnvValue)" \(dict "value" \$opeaRetriever\.([A-Za-z0-9]+) "default" ("[^"]*"|true|false)\)\)/g;
+/**
+ * A chart lane's literal env row: (dict "name" "VAR" "value" "lit").
+ *
+ * The #3144 shape: the shipped default is a literal in the template, and
+ * the operator's override rides the service's env map applied after it.
+ */
+const LANE_LITERAL_ROW = /\(dict "name" "([A-Z][A-Z0-9_]+)" "value" "([^"]*)"\)/g;
 
-/** The chart-row patterns, in one place: the plain row and the
- * helper-form row share the capture shape (name, values key, default),
- * so one loop serves both. */
-const CHART_KNOB_ROWS = [CHART_KNOB_ROW, CHART_KNOB_HELPER_ROW];
-
-/** The chart's values.yaml block for the retriever: retrieverRouteX: "v" (a trailing comment is allowed). */
-const VALUES_ROUTE_KNOB = /^\s*(retrieverRoute[A-Za-z0-9]*)\s*:\s*["']?([^"'\n#]*?)\s*["']?\s*(?:#.*)?$/gm;
+/**
+ * A chart lane's DERIVED env row: (dict "name" "VAR" "value" (... | default "lit" ...)).
+ *
+ * The default is the shipped value when no values key names one (the
+ * embedding model rows). The segment must not cross a parenthesis or a
+ * newline: a helper-form row (`include "genieai-umbrella.numEnvValue"`)
+ * nests its own parens and carries NO outer `| default`, so it never
+ * matches — only a genuine fallback is comparable.
+ */
+const LANE_DERIVED_ROW = /\(dict "name" "([A-Z][A-Z0-9_]+)" "value" \([^()\n]*\| default "([^"]*)"/g;
 
 /**
  * Read a repository file.
@@ -124,23 +123,6 @@ function parseJsObject(body, valuePattern) {
 }
 
 /**
- * Parse the retriever's route knobs out of config.py.
- *
- * @param {string} content - The config.py content
- * @returns {Map<string, {env: string, default: string, type: string}>} Each knob
- */
-function parsePythonRouteKnobs(content) {
-  const out = new Map();
-  for (const match of content.matchAll(PY_NUM_ROUTE_KNOB)) {
-    out.set(match[1], { env: match[3], default: match[4], type: match[2] });
-  }
-  for (const match of content.matchAll(PY_BOOL_ROUTE_KNOB)) {
-    out.set(match[1], { env: match[2], default: match[3], type: 'boolean' });
-  }
-  return out;
-}
-
-/**
  * Parse the compose rows that pipe a route knob in.
  *
  * @param {string} content - The docker-compose.yaml content
@@ -155,22 +137,31 @@ function parseComposeKnobs(content) {
 }
 
 /**
- * Parse the chart env rows that export a route knob.
+ * Parse every compose forward-row into name -> the distinct defaults seen.
+ *
+ * @param {string} content - The docker-compose.yaml content
+ * @returns {Map<string, string[]>} Each env name, with every default it is forwarded under
+ */
+function parseComposeForwards(content) {
+  const out = new Map();
+  for (const match of content.matchAll(COMPOSE_FORWARD_ROW)) {
+    const defaults = out.get(match[1]) || [];
+    if (!defaults.includes(match[2])) defaults.push(match[2]);
+    out.set(match[1], defaults);
+  }
+  return out;
+}
+
+/**
+ * Parse a chart lane's env rows (literal and derived) into name -> shipped value.
  *
  * @param {string} content - The template content
- * @returns {Map<string, {src: string, default: string}>} Each knob env name, with its values key and its chart default
+ * @returns {Map<string, string>} Each env name, with the value the lane ships
  */
-function parseChartKnobs(content) {
+function parseLaneKnobs(content) {
   const out = new Map();
-  for (const pattern of CHART_KNOB_ROWS) {
-    for (const match of content.matchAll(pattern)) {
-      // The helper-form default carries its quotes (the bool rows spell
-      // true/false bare, the numeric rows "40"); the plain row's capture
-      // is already the bare content. One strip normalizes both.
-      const dflt = match[3].replace(/^"(.*)"$/, '$1');
-      out.set(match[1], { src: match[2], default: dflt });
-    }
-  }
+  for (const match of content.matchAll(LANE_DERIVED_ROW)) out.set(match[1], match[2]);
+  for (const match of content.matchAll(LANE_LITERAL_ROW)) out.set(match[1], match[2]);
   return out;
 }
 
@@ -196,12 +187,12 @@ function composeServiceBlock(content, service) {
  *
  * Numbers are compared as NUMBERS ("0.55" and 0.55 are one value spelled
  * two ways, and the Lab's table holds a number while the deployment files
- * hold a string). Booleans are compared as booleans — the retriever reads
- * them as `os.getenv(X, "true").lower() == "true"`, so only "true" is true.
+ * hold a string). Booleans are compared as booleans — the loader reads
+ * them as `String(raw).trim().toLowerCase()`, so only "true" is true.
  *
  * @param {string} a - One spelling
  * @param {string} b - The other spelling
- * @param {string} type - 'number' | 'boolean'
+ * @param {string} type - 'number' | 'boolean' (the knob's declared type)
  * @returns {boolean} True when both denote the same value
  */
 function sameValue(a, b, type) {
@@ -223,8 +214,22 @@ function sameValue(a, b, type) {
 }
 
 /**
- * Check that the Lab's route knobs, the retriever's authority and the
- * deployment that delivers them agree.
+ * Two shipped literals are the same value without a declared type: as
+ * numbers when BOTH spell numbers, else as trimmed strings.
+ *
+ * @param {string} a - One literal
+ * @param {string} b - The other literal
+ * @returns {boolean} True when both denote the same value
+ */
+function sameLiteral(a, b) {
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isFinite(na) && Number.isFinite(nb)) return na === nb;
+  return String(a).trim() === String(b).trim();
+}
+
+/**
+ * Check that the Lab's route knobs and every surface that ships them agree.
  *
  * @param {string} root - The repository root
  * @returns {{errors: string[], checked: string[]}} The findings and what was checked
@@ -249,175 +254,144 @@ function validateRouteKnobParity(root) {
     ? parseJsObject(jsTypesBlock[1], /^\s*(ROUTE_[A-Z_]+)\s*:\s*['"](int|float|boolean)['"]\s*,?\s*$/)
     : new Map();
 
-  const pythonKnobs = parsePythonRouteKnobs(read(root, RETRIEVER_CONFIG_FILE));
-
-  // 1. The Lab's knob set must EQUAL the retriever's route-knob set. A
-  //    subset test would pass precisely when the Lab models fewer controls
-  //    than production — the failure that matters.
-  for (const knob of pythonKnobs.keys()) {
-    if (!jsDefaults.has(knob)) {
-      errors.push(
-        `${knob} is a retriever route knob but the Lab does not model it — the Lab would certify a gated verdict for a deployment that does not gate`
-      );
-    }
-  }
-  for (const knob of jsDefaults.keys()) {
-    if (!pythonKnobs.has(knob)) {
-      errors.push(`${knob} is a Lab knob but the retriever authority (config.py) does not define it`);
-    }
-  }
-
-  // 2. Same knob, same env name, same default — on both sides.
+  // 1. The tables must stay COMPLETE and coherent: every knob a default
+  //    also needs an env name and a declared type (a knob without a
+  //    declared type would be parsed by guesswork — `1.0` is an integer to
+  //    JavaScript, so a float knob would be read with parseInt and "2.5"
+  //    would become 2).
   for (const [knob, jsDefault] of jsDefaults) {
-    const authority = pythonKnobs.get(knob);
-    if (!authority) continue;
     const jsEnvName = jsEnv.get(knob);
     if (!jsEnvName) {
       errors.push(`${knob} has no env name in ROUTE_KNOB_ENV`);
       continue;
     }
-    if (jsEnvName !== authority.env) {
-      errors.push(
-        `${knob} reads ${jsEnvName} in the Lab but ${authority.env} in the retriever (the two would never see the same value)`
-      );
-    }
-    if (!sameValue(jsDefault, authority.default, authority.type)) {
-      errors.push(
-        `${knob} defaults to ${jsDefault} in the Lab but ${authority.default} in the retriever (the Lab would score under a different threshold than production)`
-      );
-    }
-    // The PARSING must agree too: a float read with parseInt turns "2.5"
-    // into 2, and the retriever's config.py says which is which.
     const jsType = jsTypes.get(knob);
     if (!jsType) {
       errors.push(`${knob} has no declared type in ROUTE_KNOB_TYPES — the loader would have to guess how to parse it`);
-    } else if (jsType !== authority.type) {
-      errors.push(`${knob} is parsed as ${jsType} in the Lab but ${authority.type} in the retriever`);
     }
     checked.push(`${knob}: ${jsEnvName} = ${jsDefault}`);
   }
+  for (const knob of jsEnv.keys()) {
+    if (!jsDefaults.has(knob)) {
+      errors.push(`${knob} has an env name in ROUTE_KNOB_ENV but no default in ROUTE_KNOB_DEFAULTS`);
+    }
+  }
 
-  // 3. DELIVERY (Compose): the knobs must reach BOTH containers — the
-  //    retriever (which reads them) and the okf-server (which replays the
-  //    gate). A knob that reaches only one of them is the drift this whole
-  //    change set is about. And BOTH containers' compose defaults must
-  //    match the authority: a retriever row that drifts leaves the two
-  //    services on different thresholds while the Lab mirrors config.py.
+  // 2. DELIVERY (Compose): the knobs must reach the okf-server container,
+  //    which replays the gate. The compose retriever service was retired by
+  //    #3142. The okf-server compose default must match the Lab table: a
+  //    row that drifts leaves the Lab and the container on different
+  //    thresholds.
   const composeContent = read(root, COMPOSE_FILE);
   const contracts = parseComposeServiceContracts(path.join(root, COMPOSE_FILE));
   const okfEnv = contracts.find((c) => c.service === OKF_SERVER_COMPOSE_SERVICE)?.envVars || [];
-  const retrieverEnv = contracts.find((c) => c.service === RETRIEVER_COMPOSE_SERVICE)?.envVars || [];
   const okfComposeKnobs = parseComposeKnobs(composeServiceBlock(composeContent, OKF_SERVER_COMPOSE_SERVICE));
-  const retrieverComposeKnobs = parseComposeKnobs(composeServiceBlock(composeContent, RETRIEVER_COMPOSE_SERVICE));
   for (const [knob, jsEnvName] of jsEnv) {
-    const authority = pythonKnobs.get(knob);
+    const declaredType = jsTypes.get(knob) === 'boolean' ? 'boolean' : 'number';
     if (!okfEnv.includes(jsEnvName)) {
       errors.push(
-        `${jsEnvName} does not reach the ${OKF_SERVER_COMPOSE_SERVICE} container — the Lab would score under the code defaults while the retriever uses the deployment's`
+        `${jsEnvName} does not reach the ${OKF_SERVER_COMPOSE_SERVICE} container — the container would score under the code defaults while the chart's okf-server lane uses the deployment's`
       );
-    }
-    if (!retrieverEnv.includes(jsEnvName)) {
-      errors.push(`${jsEnvName} does not reach the ${RETRIEVER_COMPOSE_SERVICE} container`);
     }
     const okfDefault = okfComposeKnobs.get(jsEnvName);
     if (okfDefault === undefined) {
       errors.push(
         `${jsEnvName} is not piped in with a deployment default in the ${OKF_SERVER_COMPOSE_SERVICE} compose block`
       );
-    } else if (authority && !sameValue(okfDefault, authority.default, authority.type)) {
+    } else if (!sameValue(okfDefault, jsDefaults.get(knob), declaredType)) {
       errors.push(
-        `${jsEnvName} defaults to ${okfDefault} in the ${OKF_SERVER_COMPOSE_SERVICE} compose block but ${authority.default} in the retriever`
-      );
-    }
-    const retrieverDefault = retrieverComposeKnobs.get(jsEnvName);
-    if (retrieverDefault === undefined) {
-      errors.push(
-        `${jsEnvName} is not piped in with a deployment default in the ${RETRIEVER_COMPOSE_SERVICE} compose block`
-      );
-    } else if (authority && !sameValue(retrieverDefault, authority.default, authority.type)) {
-      errors.push(
-        `${jsEnvName} defaults to ${retrieverDefault} in the ${RETRIEVER_COMPOSE_SERVICE} compose block but ${authority.default} in the retriever — the Lab would mirror config.py while the retriever ran the other value`
+        `${jsEnvName} defaults to ${okfDefault} in the ${OKF_SERVER_COMPOSE_SERVICE} compose block but ${jsDefaults.get(knob)} in the Lab table`
       );
     }
   }
-  checked.push(`compose delivery to ${OKF_SERVER_COMPOSE_SERVICE} and ${RETRIEVER_COMPOSE_SERVICE}`);
+  checked.push(`compose delivery to ${OKF_SERVER_COMPOSE_SERVICE}`);
 
-  // 4. DELIVERY (Helm): both templates must export the knobs, and the
-  //    chart's values.yaml must carry the same numbers the templates
-  //    fall back to — a values.yaml that drifts from the template's inline
-  //    default is a Helm deployment that runs a threshold the Lab does not.
-  const chartOkfSource = read(root, CHART_OKF_SERVER_FILE);
-  const chartRetrieverSource = read(root, CHART_RETRIEVER_FILE);
-  const chartOkf = parseChartKnobs(chartOkfSource);
-  const chartRetriever = parseChartKnobs(chartRetrieverSource);
-  const valuesSource = read(root, CHART_VALUES_FILE);
-  const valuesKnobs = new Map();
-  for (const match of valuesSource.matchAll(VALUES_ROUTE_KNOB)) {
-    valuesKnobs.set(match[1], match[2].trim());
-  }
-  const okfSources = new Map();
-  for (const [name, entry] of chartOkf) okfSources.set(name, entry.src);
-  const retrieverSources = new Map();
-  for (const [name, entry] of chartRetriever) retrieverSources.set(name, entry.src);
+  // 3. DELIVERY (Helm lanes): the okf-server lane must export every route
+  //    knob as a literal equal to the Lab table (#3144 — the retriever
+  //    template and the opea.retriever.* values block are gone; the rows
+  //    are compose-default literals and an override rides okf.server.env).
+  //    Any OTHER lane that renders the same env name must render the SAME
+  //    literal — a lane that drifts from the family runs a different
+  //    routing gate than the Lab replays.
+  const lanes = new Map([
+    [CHART_OKF_SERVER_FILE, parseLaneKnobs(read(root, CHART_OKF_SERVER_FILE))],
+    [CHART_RETRIEVAL_FILE, parseLaneKnobs(read(root, CHART_RETRIEVAL_FILE))],
+    [CHART_AGENT_FILE, parseLaneKnobs(read(root, CHART_AGENT_FILE))]
+  ]);
   for (const [knob, jsEnvName] of jsEnv) {
-    const authority = pythonKnobs.get(knob);
-    const okfEntry = chartOkf.get(jsEnvName);
-    if (okfEntry === undefined) {
+    const declaredType = jsTypes.get(knob) === 'boolean' ? 'boolean' : 'number';
+    const tableValue = jsDefaults.get(knob);
+    const okfValue = lanes.get(CHART_OKF_SERVER_FILE).get(jsEnvName);
+    if (okfValue === undefined) {
       errors.push(
         `${jsEnvName} is not exported by ${CHART_OKF_SERVER_FILE} — a Helm deployment would score the Lab under the code defaults`
       );
-    } else if (authority && !sameValue(okfEntry.default, authority.default, authority.type)) {
+    } else if (!sameValue(okfValue, tableValue, declaredType)) {
       errors.push(
-        `${jsEnvName} defaults to ${okfEntry.default} in ${CHART_OKF_SERVER_FILE} but ${authority.default} in the retriever`
+        `${jsEnvName} defaults to ${okfValue} in ${CHART_OKF_SERVER_FILE} but ${tableValue} in the Lab table`
       );
     }
-    const retrieverEntry = chartRetriever.get(jsEnvName);
-    if (retrieverEntry === undefined) {
-      errors.push(`${jsEnvName} is not exported by ${CHART_RETRIEVER_FILE}`);
-    } else if (authority && !sameValue(retrieverEntry.default, authority.default, authority.type)) {
-      errors.push(
-        `${jsEnvName} defaults to ${retrieverEntry.default} in ${CHART_RETRIEVER_FILE} but ${authority.default} in the retriever`
-      );
-    }
-    // The two charts must read the SAME values key, so one override moves
-    // the retriever and the Lab together.
-    const okfKey = okfSources.get(jsEnvName);
-    const retrieverKey = retrieverSources.get(jsEnvName);
-    if (okfKey && retrieverKey && okfKey !== retrieverKey) {
-      errors.push(
-        `${jsEnvName} reads ${okfKey} in the okf-server chart but ${retrieverKey} in the retriever chart — one override would move only one of them`
-      );
-    }
-    // values.yaml is what Helm actually deploys; the template's inline
-    // default is the fallback. They must agree, and both must agree with
-    // the authority.
-    if (okfKey) {
-      const value = valuesKnobs.get(okfKey);
-      if (value === undefined) {
+    for (const [laneFile, rows] of lanes) {
+      if (laneFile === CHART_OKF_SERVER_FILE) continue;
+      const value = rows.get(jsEnvName);
+      if (value === undefined) continue;
+      const reference = okfValue !== undefined ? okfValue : tableValue;
+      if (!sameValue(value, reference, declaredType)) {
         errors.push(
-          `${CHART_VALUES_FILE} does not carry ${okfKey} — the Helm deployment of ${jsEnvName} would fall back to the template default`
+          `${jsEnvName} renders ${value} in ${laneFile} but ${reference} in the okf-server lane — one lane would route under a different gate than the other`
         );
-      } else if (authority && !sameValue(value, authority.default, authority.type)) {
-        errors.push(`${okfKey} is ${value} in ${CHART_VALUES_FILE} but ${authority.default} in the retriever`);
       }
     }
   }
-  checked.push('helm delivery to the okf-server and retriever deployments');
+  checked.push('helm delivery: the okf-server lane exports the route gate as literals');
 
-  // 5. The chart's okf-server rows must read the RETRIEVER values block —
-  //    a second copy of the numbers is how the two drift apart.
-  const okfRouteBlock = chartOkfSource.match(/routeGateEnv\s*:=\s*list([\s\S]*?)\n-\}\}/);
+  // 4. The routeGateEnv list must stay LITERAL rows. The values blocks it
+  //    used to read were deleted with the legacy family (#3144); a row
+  //    that reads a values key again would re-introduce a second copy of
+  //    the numbers (or render empty, now that the block is gone).
+  const okfRouteBlock = read(root, CHART_OKF_SERVER_FILE).match(/routeGateEnv\s*:=\s*list([\s\S]*?)\n-\}\}/);
   if (okfRouteBlock) {
-    const fromRetriever = (okfRouteBlock[1].match(/\$opeaRetriever\./g) || []).length;
     const rows = (okfRouteBlock[1].match(/\(dict "name"/g) || []).length;
-    if (fromRetriever !== rows) {
+    const fromValues = (okfRouteBlock[1].match(/\$opeaRetriever\.|\$opea[A-Za-z]*\.|\.Values\./g) || []).length;
+    if (fromValues > 0) {
       errors.push(
-        `the okf-server chart reads ${fromRetriever} of its ${rows} route knobs from the retriever values block — the rest are a second copy of the numbers`
+        `the okf-server routeGateEnv list reads a values key in ${fromValues} of its ${rows} rows — the retriever values block was deleted with the legacy family (#3144); the rows are compose-default literals and an override goes through okf.server.env`
       );
     }
   } else {
     errors.push(`${CHART_OKF_SERVER_FILE} does not carry a routeGateEnv list`);
   }
+
+  // 5. The shared retrieval/rerank family: every chart lane that renders a
+  //    manifest-pinned knob renders the manifest's default, and every
+  //    compose block that forwards it forwards the same default. (The
+  //    manifest's compose forwarding and the agents' code defaults are
+  //    gates (a)/(b) of validate-agent-parity-manifest.js; this leg pins
+  //    the LANE agreement the static manifest suite cannot see.)
+  const manifest = JSON.parse(read(root, PARITY_MANIFEST_FILE));
+  const composeForwards = parseComposeForwards(composeContent);
+  let familyKnobs = 0;
+  for (const row of manifest.variables || []) {
+    if (row.class || row.default === undefined) continue;
+    familyKnobs += 1;
+    for (const [laneFile, rows] of lanes) {
+      const value = rows.get(row.name);
+      if (value === undefined) continue;
+      if (!sameLiteral(value, row.default)) {
+        errors.push(
+          `${row.name} renders ${value} in ${laneFile} but the parity manifest pins ${row.default} — the lane would tune differently than the recorded query path`
+        );
+      }
+    }
+    for (const dflt of composeForwards.get(row.name) || []) {
+      if (!sameLiteral(dflt, row.default)) {
+        errors.push(
+          `${row.name} is forwarded with the default ${dflt} in ${COMPOSE_FILE} but the parity manifest pins ${row.default}`
+        );
+      }
+    }
+  }
+  checked.push(`family lane literals agree with the parity manifest (${familyKnobs} knobs)`);
 
   return { errors, checked };
 }
@@ -425,9 +399,9 @@ function validateRouteKnobParity(root) {
 module.exports = {
   validateRouteKnobParity,
   ROUTE_KNOBS_FILE,
-  RETRIEVER_CONFIG_FILE,
   COMPOSE_FILE,
   CHART_OKF_SERVER_FILE,
-  CHART_RETRIEVER_FILE,
-  CHART_VALUES_FILE
+  CHART_RETRIEVAL_FILE,
+  CHART_AGENT_FILE,
+  PARITY_MANIFEST_FILE
 };

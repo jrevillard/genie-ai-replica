@@ -4,8 +4,9 @@
 
 Nothing here performs I/O and nothing here imports an I/O library — the
 architecture test enforces it. Every function ports the legacy retriever's
-semantics verbatim (``genieai_retriever_arangodb.py``); the parity harness
-pins them against the real legacy module on a live corpus.
+semantics verbatim (``genieai_retriever_arangodb.py`` — that module was
+deleted with the legacy-query family, #3143; the git history keeps it, and
+the parity harness that pinned these against it was retired with it).
 """
 
 from typing import Any

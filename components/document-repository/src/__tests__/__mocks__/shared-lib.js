@@ -55,6 +55,5 @@ module.exports = {
   // hand the SDK `undefined` and fail deep inside it rather than at the mock
   // boundary. Returning a real value keeps the stub honest about the contract.
   withBackgroundSpan: jest.fn((_name, fn) => (typeof fn === 'function' ? fn() : undefined)),
-  withBaggage: jest.fn((_key, _value, fn) => (typeof fn === 'function' ? fn() : undefined)),
   createGeniePropagator: jest.fn(() => ({}))
 };

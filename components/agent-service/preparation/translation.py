@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The translation client: the one seam behind history preparation.
 
-Ported from the deployed translation seam (``genieai_chatqna.py``: the
+Ported from the legacy translation seam (``genieai_chatqna.py`` — that
+module was deleted with the legacy-query family, #3143: the
 payload builders :632-708, the seam :711-795, the window discovery :821-828,
 the /tokenize counter :2378-2444, the prompt builders :3994-4082 and
 :4385-4444; the window/model cache is the port of

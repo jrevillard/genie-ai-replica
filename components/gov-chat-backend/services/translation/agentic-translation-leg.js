@@ -650,10 +650,10 @@ function createAgenticTranslationLeg({ routingDecision, runUsage = null, targetL
  * The whole-answer delivery one post-stream caller consumes — ONE home for
  * the outcome→delivery mapping AND the fail-soft core both agentic consumers
  * share (the frame writer's non-relay terminal and the non-streaming JSON
- * consumer; whole-answer.js's same never-raises contract, leg side). The
- * shape mirrors whole-answer.js's `{text, failed, error}` so the
- * delivery-mode call sites read the same fields either way, plus the V05
- * status and the accounting block the callers persist/log.
+ * consumer), under a never-raises contract. The shape is
+ * `{text, failed, error}` so the delivery-mode call sites read the same
+ * fields either way, plus the V05 status and the accounting block the
+ * callers persist/log.
  *
  * The V05 latch rides `outcome` only: a `failed` translation is the
  * attempted-and-failed case (`translationFailed` true); `skipped` and

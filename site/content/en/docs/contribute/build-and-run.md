@@ -58,7 +58,7 @@ For service-to-service contracts, see
 |---|---|---|
 | Node.js | 22.x LTS | Frontend, backend, document-repository, shared/lib |
 | npm | 9.x or later | JS dependency management |
-| Python | 3.11 or later | OPEA services (chatqna, dataprep, retriever, reranker, embedding) |
+| Python | 3.11 or later | The OPEA overlay (dataprep), agent-service, retrieval-service |
 | Docker | 24.x or later | Container runtime |
 | Docker Compose | v2.x | Local stack |
 | Git | 2.x or later | Version control |
@@ -78,9 +78,8 @@ For service-to-service contracts, see
 
 ### GPU / OPEA prerequisites
 
-The OPEA pipeline (`vllm`, `tei-embedding`, `tei-reranker`, `chatqna`,
-`dataprep-arango-service`, `retriever-arango-service`, `reranker`) needs an
-NVIDIA GPU.
+The model tier (`vllm`, `tei`, `tei_reranker`) and the ingestion service
+(`dataprep-arango-service`) need an NVIDIA GPU.
 
 - **Minimum VRAM:** 16 GB (NVIDIA T4) for the default model set
   (`VLLM_LLM_MODEL_ID=ibm-granite/granite-4.1-8b` validated).
@@ -149,9 +148,6 @@ docker compose up -d
 
 # With OPEA ingestion (dataprep; needs GPU + model downloads for serving)
 docker compose --profile opea up -d
-
-# The retired chatqna family (#2359) — the BFF legacy relay's stack
-docker compose --profile legacy-query up -d        # with DEPLOY_LEGACY_QUERY=1 in .env
 
 # With GPU-specific tuning
 docker compose --env-file .env --env-file env.t4 --profile opea --profile gpu-models up -d
@@ -250,7 +246,7 @@ For the per-directory walk-through, see
 | `VUE_APP_AVAILABLE_LOCALES` | (unset → all 12 locales active) | Comma-separated whitelist (e.g. `en,es,fr`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `LOG_LEVEL` | `info` | Winston verbosity (`debug` for tracing dataprep) |
 
-> **Prompts** (`CHATQNA_SYSTEM_PROMPT`, `LABEL_SELECTOR_SYSTEM_PROMPT`,
+> **Prompts** (`AGENT_RUN_SYSTEM_PROMPT`, `LABEL_SELECTOR_SYSTEM_PROMPT`,
 > `CONTEXTUAL_RETRIEVAL_PROMPT`, etc.) follow a two-tier priority — ENV VAR
 > overrides the built-in Python default. The full list lives in the
 > [Environment variables reference](/docs/reference/env-vars/); do not
@@ -366,32 +362,45 @@ curl -sI http://localhost:3000/api/health
 
 #### Adding a new route
 
-The backend mounts routes via `ROUTE_CONFIGS` in `index.js`. To add a new
-route module:
+The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
+`components/gov-chat-backend/src/host/main.js`. To add a new route module:
 
-1. Create `routes/foo-routes.js` exporting a router factory:
+1. Create `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`
+   exporting a router factory:
    ```javascript
-   // routes/foo-routes.js
+   // components/gov-chat-backend/src/host/http/routers/foo-routes.js
    const express = require('express');
    module.exports = (fooService) => {
      const router = express.Router();
      router.get('/', async (req, res, next) => {
-       try { res.json(await fooService.list(req.userId)); }
+       try { res.json(await fooService.list(req.user._key)); }
        catch (err) { next(err); }
      });
      return router;
    };
    ```
 
-2. Register it in `ROUTE_CONFIGS` (`index.js` lines 469-504):
+2. Register it in the literal `routeModules` map (`src/host/main.js:603-615`) and
+   in `ROUTE_CONFIGS` (`src/host/main.js:191-227`):
    ```javascript
+   // in routeModules
+   'foo-routes': require('./http/routers/foo-routes'),
+
+   // in ROUTE_CONFIGS
    { file: 'foo-routes', paths: ['/api/foo'], serviceName: 'fooService', keycloakAuth: true }
    ```
 
-3. Wire the service in `initializeServices()` (`index.js`):
+3. Wire the service in `initializeServices()` (`src/host/main.js:701`): add it
+   to the literal `serviceModules` map (`src/host/main.js:794-806`), then
+   load it with `importService` and add it to the `serviceMap` built from it
+   (`src/host/main.js:833-845`):
    ```javascript
-   const FooService = require('./services/foo-service');
-   services.fooService = new FooService({ dbService, logger });
+   // in serviceModules
+   FooService: require('./<area>/foo-service'),
+
+   // later in initializeServices
+   const fooService = await importService('FooService');
+   // add to serviceMap: fooService: { instance: fooService, name: 'FooService' }
    ```
 
 #### Adding a new service
@@ -399,16 +408,16 @@ route module:
 Use the `shared-lib` singleton — never raw `arangojs`:
 
 ```javascript
-// services/foo-service.js
-const { logger, dbService } = require('../shared-lib');
+// components/gov-chat-backend/src/host/<area>/foo-service.js
+const { logger, dbService } = require('../../../shared-lib');
 
 class FooService {
   async list(userId) {
     const aql = require('arangojs').aql;
-    return dbService.query(aql`FOR u IN users FILTER u.userId == ${userId} RETURN u`).then((c) => c.all());
+    return dbService.query(aql`FOR u IN users FILTER u._key == ${userId} RETURN u`).then((c) => c.all());
   }
 }
-module.exports = FooService;
+module.exports = new FooService();
 ```
 
 Raw `arangojs` is reserved for migrations under `scripts/migrations/`.
@@ -517,21 +526,14 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[test]"
 
-# Run a service locally (each has its own entry point)
-python genieai_chatqna.py                 # ChatQnA — port 8888 (MEGA_SERVICE_PORT)
+# Run a service locally (the overlay's own entry point)
 python genieai_dataprep_microservice.py   # Dataprep — port 5000
-python genieai_retriever_microservice.py  # Retriever — port 7000
-python genieai_reranking_microservice.py  # Reranker — port 8000
 
 # Tests
 pytest                                   # All (comps mocked via conftest.py)
-pytest tests/test_chatqna.py             # Specific service
+pytest tests/test_dataprep.py            # Specific service
 pytest contracts/                        # Contract tests vs real vendored comps
 ```
-
-> The retriever entry point is **`genieai_retriever_microservice.py`** —
-> not `genieai_retriever.py` (that file does not exist). Same pattern for
-> the other services.
 
 **Override audit** — every deviation from upstream OPEA is tracked in
 `OVERRIDES.yaml` AND mirrored as a `# OVERRIDE …` marker in source. After
@@ -589,7 +591,6 @@ for the full route table.
 # Bring up the stack
 docker compose up -d                      # core only
 docker compose --profile opea up -d       # with OPEA ingestion (dataprep + GPU tier)
-docker compose --profile legacy-query up -d   # retired chatqna family (#2359; needs DEPLOY_LEGACY_QUERY=1)
 docker compose --profile observability up -d  # with OTel + Victoria + Grafana
 
 # Tail logs
@@ -649,8 +650,8 @@ node arango-schema-creator.js ./arango-schema.json   # Create collections + inde
 The script asks for confirmation before it writes, so it needs a terminal —
 without one it exits without creating anything. It also loads the shared
 ArangoDB duplicate-name rule at start-up, so the SCRIPT has to sit in the
-repository checkout (or in the backend image) — a copy of it alone does not
-carry the rule.
+repository checkout (the backend image does not ship the new-schema-scripts
+toolkit) — a copy of it alone does not carry the rule.
 
 **Seeding the taxonomy is manual on every setup.** An empty `serviceCategories`
 hierarchy boots and serves chats, but retrieval has no labels to filter on until
@@ -688,9 +689,8 @@ open https://localhost:8529
 
 ```bash
 cd components/gov-chat-backend
-npm test                  # All Jest tests (~30 files, flat under __tests__/)
-npm run test:contract     # Filters to --testPathPattern='__tests__/routes/' (route-handler tests)
-npm run test:coverage
+npm test                  # All Jest suites (~165, nested under __tests__/) + the real-crypto node --test suite
+npm run test:contract     # Filters to --testPathPatterns='__tests__/routes/' (route-handler tests)
 ```
 
 `createApp()` pattern: tests construct an isolated Express app via
@@ -719,7 +719,7 @@ npm run test:coverage
 
 ```bash
 cd mobile/genie_ai_mobile
-flutter test              # aliased as `npm run test:flutter` at the repo root
+flutter test              # run from the mobile directory
 ```
 
 ### OPEA
@@ -728,7 +728,7 @@ flutter test              # aliased as `npm run test:flutter` at the repo root
 cd genie-ai-overlay
 source .venv/bin/activate
 pytest                                    # Unit tests (comps mocked via conftest.py)
-pytest tests/test_chatqna.py              # Specific service
+pytest tests/test_dataprep.py             # Specific service
 pytest contracts/                         # Contract tests vs REAL vendored comps
 ```
 
@@ -890,9 +890,8 @@ sudo lsof -i :3000
 
 ### Backend won't start: `Cannot find module 'winston-transport'`
 
-`shared/lib` is imported by the backend (`logger.js` internally requires
-`victorialogs-transport`, which depends on `winston-transport`). Install
-it explicitly:
+`components/shared/lib/package.json:14` declares `winston-transport` (its
+logger uses winston's Console transport). Install it explicitly:
 
 ```bash
 npm install --prefix components/shared/lib
@@ -939,12 +938,11 @@ If it returns `command not found`, `clamav-daemon` was dropped by
 
 ### OPEA services unhealthy in `docker compose ps`
 
-Check that `arango-vector-db` is `healthy` first (dataprep and retriever
-both `depends_on: arango-vector-db: condition: service_healthy`). Then:
+Check that `arango-vector-db` is `healthy` first (dataprep
+depends on it: `depends_on: arango-vector-db: condition: service_healthy`). Then:
 
 ```bash
 docker compose logs dataprep-arango-service | tail -50
-docker compose logs retriever-arango-service | tail -50
 ```
 
 Common root causes: missing `HUGGING_FACE_HUB_TOKEN`, model download
@@ -959,8 +957,8 @@ interrupted, or VRAM exhaustion (drop model size or run with
 | Backend 500 | `docker compose logs backend` → stack trace |
 | Backend 401 on protected route | Keycloak realm access → user has `user`/`admin` role |
 | Dataprep silent failure | ArangoDB `ingestion_log` collection (per-chunk progress) |
-| Slow chat response | VictoriaTraces → `chatqna.llm_inference` span duration |
-| Translation missing | Backend `services/logs/` → `[TRANSLATION-SERVICE]` config |
+| Slow chat response | VictoriaTraces → the run's vLLM/LLM span duration |
+| Translation missing | Backend `components/gov-chat-backend/src/host/chat/translation-service.js` → `[TRANSLATION-SERVICE]` config |
 
 ---
 

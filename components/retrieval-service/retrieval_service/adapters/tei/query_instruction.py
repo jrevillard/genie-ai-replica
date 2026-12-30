@@ -18,9 +18,10 @@ Resolution order (first match wins):
 
 A model with no entry — ``BAAI/bge-m3``, ``sentence-transformers/*``,
 ``mxbai-embed-large``, ``text-embedding-3-*`` … — gets NO prefix: the query
-is embedded raw. The behavior is ported from
-``genie-ai-overlay/core/embedding_query_prefix.py``; the table and the
-resolution semantics are identical.
+is embedded raw. The behavior was ported from
+``genie-ai-overlay/core/embedding_query_prefix.py`` (deleted with the
+legacy-query family, #3143 — the git history keeps it); the table and the
+resolution semantics are unchanged.
 """
 
 import os

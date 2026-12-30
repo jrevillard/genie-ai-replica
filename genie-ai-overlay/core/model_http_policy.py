@@ -30,8 +30,7 @@ here, and why):
 service / site               client                      budget
 ============================  ==========================  ==============
 dataprep  Keycloak token fetch  ``aiohttp``              AUTH_*
-dataprep  ingestion-log writes, doc status,
-          guardrail calls   ``aiohttp``                 CONTROL_PLANE_*
+dataprep  ingestion-log writes, doc status  ``aiohttp``       CONTROL_PLANE_*
 retriever/chatqna vLLM model-id probe  ``httpx.get``      PROBE_*
 reranker  TEI ``/rerank``     ``aiohttp``                 RERANK_*
 chatqna   backend user profile, document-repository metadata  ``aiohttp``  CONTROL_PLANE_*
@@ -257,10 +256,11 @@ def endpoint_auth_headers() -> dict:
 
 
 def endpoint_verify() -> bool:
-    """TLS verify flag honoring OPEA_SSL_SKIP_VERIFY (self-signed GPU certs).
+    """TLS verify flag honoring MODEL_SSL_SKIP_VERIFY (self-signed GPU certs).
 
     Same single-home rationale as :func:`endpoint_auth_headers`."""
-    return os.getenv("OPEA_SSL_SKIP_VERIFY", "") != "1"
+    # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+    return (os.getenv("MODEL_SSL_SKIP_VERIFY") or os.getenv("OPEA_SSL_SKIP_VERIFY", "")) != "1"
 
 
 # The retriever's document summarizer, a ChatOpenAI with no fallback: its

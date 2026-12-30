@@ -161,7 +161,7 @@ Live tail + filter of application logs. Backend proxies VictoriaLogs (`SELECT * 
 | Filter     | Source                                                                                               |
 | ---------- | ---------------------------------------------------------------------------------------------------- |
 | Time range | Date picker (`DsFormGroup` + 2× `DsInput type=datetime-local`)                                       |
-| Service    | Multi-select (`DsCombobox`) — Backend, Dataprep, ChatQnA, Retriever, Reranker, Translation, Keycloak |
+| Service    | Multi-select (`DsCombobox`) — Backend, Dataprep, Agent Service, Retrieval Service, Keycloak |
 | Log level  | Multi-select — INFO, WARNING, ERROR, DEBUG                                                           |
 | Search     | Full-text substring (`_msg` contains)                                                                |
 | Limit      | 100, 500, 1000                                                                                       |

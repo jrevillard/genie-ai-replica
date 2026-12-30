@@ -92,9 +92,7 @@ flowchart TD
     VL[(VictoriaLogs)] -.always-on.-|> OTEL
 
     %% Profile-gated services
-    CQ[ChatQnA] -.profile legacy-query.-|> BE
     OPEA[Dataprep] -.profile opea.-|> ADB
-    LQ[Legacy-query services] -.profile legacy-query.-|> OPEA
     GPU[GPU models] -.profile gpu-models.-|> OPEA
     VM[VictoriaMetrics +<br/>VictoriaTraces +<br/>tempo-proxy + Grafana] -.profile observability.-|> OTEL
 ```
@@ -120,19 +118,17 @@ on top of it.
 |---|---|---|
 | **Core** (always on) | `docker compose up -d` | Frontend, Backend, ArangoDB, Redis, Document Repository, ClamAV, Keycloak, Kong, NGINX, PostgreSQL, the one-shots (`db-migrations`, `kong-migrations`, `kong-config`, `keycloak-config`, `postgres-init`) |
 | **Admin-logs substrate** (always on) | _(no flag)_ | OTel Collector + VictoriaLogs + `otel-collector-init` — ingest container logs from every service via the `fluentd` driver. Powers admin log endpoints regardless of `ENABLE_OBSERVABILITY` |
-| **OPEA** (`opea`) | `--profile opea` | Adds Dataprep (`dataprep-arango-service`) — ingestion, the one OPEA service BOTH the agentic and the legacy chat paths share. Compose pairs it with `DEPLOY_OPEA` (Swarm's only gate for it, and the GPU-tier replica counts' default). |
-| **Legacy query** (`legacy-query`) | `--profile legacy-query` | Adds the retired chatqna family (#2359): ChatQnA (`chatqna-xeon-backend-server`), Retriever (`retriever-arango-service`), the Embedding/Reranker wrappers, Translation, Guardrail, TextGen, plus `chatqna-xeon-ui-server` and `chatqna-xeon-nginx-server` (pinned to `replicas: 0`). The agentic path carries none of them, so the family is OFF by default; `DEPLOY_LEGACY_QUERY=1` restores the BFF legacy relay (`AGENT_ENABLED=0`) — the rollback path (Swarm ignores profiles: there the env var alone gates the family). |
+| **OPEA** (`opea`) | `--profile opea` | Adds Dataprep (`dataprep-arango-service`) — ingestion. Compose pairs it with `DEPLOY_OPEA` (Swarm's only gate for it, and the GPU-tier replica counts' default). |
 | **GPU models** (`gpu-models`) | `--profile gpu-models` | Adds vLLM, vLLM translation guardrail, TEI embedding, TEI reranker — the GPU-heavy containers. Pair with `--profile opea` for a local ingestion stack. |
 | **Observability** (`observability`) | `--profile observability` | Adds VictoriaMetrics, VictoriaTraces, tempo-proxy, Grafana — optional metrics/traces storage and dashboards on top of the always-on log substrate. |
 | **Let's Encrypt** (`letsencrypt`) | `--profile letsencrypt` | Adds certbot for automatic TLS certificate provisioning and renewal on a public FQDN. |
-| **Agent** (`agent`) | `--profile agent` | Adds the agent-service (the Epic 1 agentic run path — internal only, no gateway route). The profile is the remaining gate in compose mode — `AGENT_ENABLED` defaults to 1, the agentic tier is the default answering path — and on Swarm, which ignores profiles, the tier starts by default. |
+| **Agent** (`agent`) | `--profile agent` | Adds the optional web-search pair (`searxng`, `pii-service`; `pii-service` also rides `okf`). The core agent stack (`agent-run-store-migrations`, `agent-service`, `retrieval-service`, `mock-scheduler`) is always on and has no profile. |
 
 The OPEA ingestion tier and the GPU models are split into two profiles so you
 can run the orchestrators locally and point them at a remote GPU node (see
-[Remote GPU Node](#6e-remote-gpu-node-optional)). The legacy-query family
-lives on its own third profile for the same reason: the agentic path does not
-use it, and a deployment should be able to say so without losing ingestion
-(#2359).
+[Remote GPU Node](#6e-remote-gpu-node-optional)). The retired `legacy-query`
+family is no longer part of Compose (#3142) — the agentic path is the only
+answering path.
 
 ## Step 1: Clone the repository
 
@@ -194,6 +190,8 @@ Edit `.env` and replace every secret. Required:
 | `KEYCLOAK_PROXY_CLIENT_SECRET` | secret | yes | Service-account secret for admin API proxy |
 | `KC_DATAPREP_CLIENT_SECRET` | secret | yes | Dataprep service-account secret (`client_credentials` grant to `dataprep-service-client`) |
 | `GENIE_ADMIN_PASSWORD` | secret | yes | Initial `genie-admin` user password in `genie` realm |
+| `AGENT_ARANGO_PASSWORD` | secret | yes | The agent service's own store credential. `agent-run-store-migrations` provisions the store with it; the agent stack is always on |
+| `AGENT_AUDIT_KEY` | secret | yes | The agent run store's integrity key (the audit rows' digest and MAC). The agent service answers 503 to every run without it |
 | `EMAIL_HOST` / `EMAIL_USER` / `EMAIL_PASSWORD` / `EMAIL_FROM` | secret | yes (for user verification emails) | SMTP credentials |
 
 **Important:** `KONG_DB_PASSWORD` and `KEYCLOAK_DB_PASSWORD` must differ from
@@ -301,10 +299,10 @@ docker compose build
 docker compose build backend
 ```
 
-For OPEA and legacy-query services (only if using those profiles):
+For OPEA and GPU services (only if using those profiles):
 
 ```bash
-docker compose --profile opea --profile gpu-models --profile legacy-query build
+docker compose --profile opea --profile gpu-models build
 ```
 
 ## Step 6: Deploy
@@ -333,9 +331,9 @@ NGINX, Keycloak, PostgreSQL.
 docker compose --profile opea --profile gpu-models up -d
 ```
 
-Starts the ingestion tier (dataprep) and the GPU serving tier. The chatqna
-family is NOT part of this stack (#2359): the agentic path answers chat, and
-the legacy relay needs the `legacy-query` profile (see the profile table).
+Starts the ingestion tier (dataprep) and the GPU serving tier. The retired
+chatqna family is not part of this stack (#2359/#3142): the agentic path is
+the only answering path.
 
 ### 6d. With GPU-specific settings
 
@@ -386,7 +384,7 @@ Set in `.env` on the **app node**:
 ```bash
 GPU_NODE_HOST=<gpu-node-host>       # GPU node IP or hostname
 VLLM_API_KEY=<your-api-key>         # API key from the GPU node administrator
-OPEA_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
+MODEL_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
 ```
 
 Then deploy the ingestion tier only (GPU model containers are skipped):
@@ -512,7 +510,7 @@ docker compose exec victorialogs wget -qO- 'http://127.0.0.1:9428/select/logsql/
 | Keycloak reachable | `curl -skI https://localhost/auth/realms/genie` | HTTP 200 (redirect to OIDC discovery) |
 | Kong configured | `docker compose logs kong-config --tail 5` | `"Configuration restored successfully"` |
 | Logs ingested | `docker compose exec victorialogs wget -qO- 'http://127.0.0.1:9428/select/logsql/query?query=*'` | Non-empty JSON response |
-| Legacy chatqna up | `docker compose ps chatqna-xeon-backend-server` | `(healthy)` (only with `--profile legacy-query` AND `DEPLOY_LEGACY_QUERY=1`) |
+| Agent stack up | `docker compose ps agent-service retrieval-service dataprep-arango-service` | every service `running` (healthy) |
 
 Access:
 
@@ -568,7 +566,8 @@ docker compose down -v      # stop and delete volumes (DATA LOSS)
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `docker compose up -d` exits with "service 'X' depends on service 'Y' which is undefined" | A custom compose override or modified `docker-compose.yaml` removed a service | Re-run `docker compose config` to surface the actual error; restore the missing service definition |
-| Service fails to start with "env var XYZ is required" | Missing secret in `.env` | `grep = <empty>` will list unset vars; fill in `ARANGO_PASSWORD`, `TRANSLATION_CACHE_PASSWORD`, `POSTGRES_PASSWORD`, `KONG_DB_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_PROXY_CLIENT_SECRET`, `GENIE_ADMIN_PASSWORD`, `EMAIL_*` |
+| Service fails to start with "env var XYZ is required" | Missing secret in `.env` | `grep = <empty>` will list unset vars; fill in `ARANGO_PASSWORD`, `TRANSLATION_CACHE_PASSWORD`, `POSTGRES_PASSWORD`, `KONG_DB_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_PROXY_CLIENT_SECRET`, `GENIE_ADMIN_PASSWORD`, `AGENT_ARANGO_PASSWORD`, `AGENT_AUDIT_KEY`, `EMAIL_*` |
+| `agent-run-store-migrations` fails, or every chat message fails while `agent-service` reports healthy | An agent secret is empty in `.env`. The store migrations fail on an empty `AGENT_ARANGO_PASSWORD`; the agent service starts on an empty `AGENT_AUDIT_KEY` (readiness does not read the knobs) and refuses every run, naming the knob in its logs | Set both in `.env`, then `docker compose up -d agent-service` |
 | Backend exits with `KEYCLOAK_URL` / OIDC discovery failure | `NGINX_PUBLIC_DOMAIN` resolves to a name the backend container cannot reach | Verify `docker compose exec backend getent hosts ${NGINX_PUBLIC_DOMAIN}`; for dev with self-signed certs, set `NODE_TLS_REJECT_UNAUTHORIZED=0` in `.env` |
 | `kong-config` logs `Kong is not ready yet — retrying` in a loop | `kong-migrations` has not finished PG init | `docker compose logs kong-migrations` to verify the bootstrap step; then `docker compose restart kong-config` |
 | All routes return 404 immediately after deploy | `kong-config` has not yet run, or it failed | `docker compose logs kong-config --tail 30` — look for `"Configuration restored successfully"`. Until that appears, Kong has no routes configured |

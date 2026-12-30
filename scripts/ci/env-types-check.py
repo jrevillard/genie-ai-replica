@@ -51,18 +51,17 @@ LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 # The overrides that make a non-string reachable.
 #
-# `opea.translation.modelId` is the load-bearing entry: the translation
-# orchestrator hand-renders its env block (it does not go through the
-# service factory), so its LLM_MODEL_ID row has no normalization layer at
-# all. The others exercise the factory's rows with values whose text
-# parses as a number or a boolean.
+# `opea.translation.modelId` is the load-bearing entry: the in-cluster
+# translation model hand-renders its args (it does not go through the
+# service factory), so its rows have no normalization layer at all. The
+# others exercise the factory's rows with values whose text parses as a
+# number or a boolean. (The retriever/chatqna rows this list once carried
+# were deleted with the legacy family, #3143/#3144.)
 TYPE_OVERRIDES = [
     "--set=opea.translation.modelId=3.1",
-    "--set=opea.chatqna.retrieverArangoSearchStart=1",
     "--set=opea.dataprep.labelingStrategy=5",
-    "--set=opea.retriever.retrieverArangoK=42",
-    "--set=opea.retriever.retrieverArangoScoreThreshold=0.75",
-    "--set=opea.retriever.retrieverArangoTraversalEnabled=false",
+    "--set=opea.dataprep.dataprepChunkSize=42",
+    "--set=opea.dataprep.contextualRetrievalEnabled=false",
     "--set=services.backend.port=8080",
     "--set=services.documentRepository.port=3002",
     "--set=services.documentRepository.clamavHost=clamav",
@@ -114,16 +113,20 @@ def render(chart_path, extra_flags, with_full_tier=False):
     flags = base_flags(chart_path)
     if with_full_tier:
         flags += full_flags(chart_path)
-    cmd = [
-        "helm",
-        "template",
-        "test",
-        chart_path,
-        "-n",
-        "genieai",
-        "--kube-version",
-        kube_version(chart_path),
-    ] + flags + list(extra_flags)
+    cmd = (
+        [
+            "helm",
+            "template",
+            "test",
+            chart_path,
+            "-n",
+            "genieai",
+            "--kube-version",
+            kube_version(chart_path),
+        ]
+        + flags
+        + list(extra_flags)
+    )
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         sys.exit("render failed:\n" + proc.stderr[:2000])
@@ -148,7 +151,12 @@ def env_values(docs):
             for entry in container.get("env") or []:
                 if "value" in entry:
                     rows.append(
-                        (workload, container.get("name", "<unnamed>"), entry.get("name", "<unnamed>"), entry["value"])
+                        (
+                            workload,
+                            container.get("name", "<unnamed>"),
+                            entry.get("name", "<unnamed>"),
+                            entry["value"],
+                        )
                     )
     return rows
 
@@ -169,7 +177,9 @@ def check(docs, label):
                 f"stringified from nil instead of degrading to its documented default"
             )
     if failures:
-        print(f"FAIL: {label} — {len(failures)} non-string env value(s) of {len(rows)} rows:")
+        print(
+            f"FAIL: {label} — {len(failures)} non-string env value(s) of {len(rows)} rows:"
+        )
         for failure in failures:
             print(failure)
         return 1
@@ -189,15 +199,17 @@ ENV_VALUE_START = re.compile(r"^\s*value:\s*\{\{-?\s*")
 
 # A branch marker opens, closes or switches a branch of the action. It is
 # matched WHOLE, so the text between two markers is one branch body.
-BRANCH_MARKER = re.compile(r"\{\{-?\s*(?:else\s+if|else|if|with|range|end)\b[^{}]*?\}\}")
+BRANCH_MARKER = re.compile(
+    r"\{\{-?\s*(?:else\s+if|else|if|with|range|end)\b[^{}]*?\}\}"
+)
 # Any action, captured whole.
-ACTION = re.compile(r"\{\{-?\s*(.*?)\s*-?\}\}", re.S)
+ACTION = re.compile(r"\{\{-?\s*(.*?)\s*-?\}\}", re.DOTALL)
 # A Go template comment: it renders nothing, and it can sit inside an
 # action. The dashes are part of the comment's own markers, not of the
 # value: `{{- /* note */ -}}` is the chart's house style everywhere
 # else, and stripping only the undashed form made the comment read as a
 # value leaf.
-TEMPLATE_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.S)
+TEMPLATE_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.DOTALL)
 
 
 def _action_expression(lines, start):
@@ -237,7 +249,7 @@ def _action_expression(lines, start):
     # GREEDY: an action may hold several sub-actions (`{{ if $smtp }}{{ ... }}{{ else }}...{{ end }}`),
     # and the safety of the row depends on the WHOLE action, not on its first
     # sub-expression.
-    match = re.search(r"\{\{-?\s*(.*)\s*-?\}\}", text, re.S)
+    match = re.search(r"\{\{-?\s*(.*)\s*-?\}\}", text, re.DOTALL)
     return match.group(1) if match else text
 
 
@@ -342,13 +354,17 @@ def scan_hand_rendered_env_rows(chart_path):
 
 
 def main():
-    chart_path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
-        "CHART", "charts/genieai-umbrella"
+    chart_path = (
+        sys.argv[1]
+        if len(sys.argv) > 1
+        else os.environ.get("CHART", "charts/genieai-umbrella")
     )
     failures = 0
     unquoted = scan_hand_rendered_env_rows(chart_path)
     if unquoted:
-        print(f"FAIL: {len(unquoted)} hand-rendered env row(s) render an unquoted value:")
+        print(
+            f"FAIL: {len(unquoted)} hand-rendered env row(s) render an unquoted value:"
+        )
         for problem in unquoted:
             print(f"  {problem}")
         failures += 1
@@ -369,7 +385,9 @@ def main():
     )
     if failures:
         print()
-        print("the chart renders non-string environment values — the API server will reject them")
+        print(
+            "the chart renders non-string environment values — the API server will reject them"
+        )
         sys.exit(1)
     print()
     print("every rendered environment value is a string")

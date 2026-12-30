@@ -6,7 +6,7 @@ section: "architecture"
 mode: reference
 persona: developer
 owner: docs-stewards
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-30
 ---
 
 # Architecture Overview
@@ -82,14 +82,12 @@ graph TB
     end
 
     subgraph AI Layer
-        CHATQNA[ChatQnA]
-        EMB[Embedding wrapper<br/>:6000]
-        RETRIEVER[Retriever]
-        RERANKER[Reranker]
+        AGENT[Agent Service<br/>Governed run loop]
+        RS[Retrieval Service<br/>Embed + Search + Rerank]
         VLLM[vLLM<br/>LLM Inference]
         TEI[TEI<br/>Embeddings / Reranking]
         DATAPREP[Dataprep<br/>Document Ingestion]
-        TRANS[Translation Service]
+        VLLMT[vLLM<br/>Translation]
     end
 
     subgraph External IdPs
@@ -108,18 +106,17 @@ graph TB
     BE --> ADB
     DR --> CLAMAV
     BE --> REDIS
-    BE --> CHATQNA
-    CHATQNA -->|POST /v1/embeddings| EMB
-    EMB --> TEI
-    CHATQNA --> RETRIEVER
-    CHATQNA --> RERANKER
-    RETRIEVER --> ADB
-    RERANKER --> TEI
-    CHATQNA --> VLLM
-    CHATQNA --> TRANS
+    BE -->|POST /v1/runs| AGENT
+    AGENT --> RS
+    RS --> ADB
+    RS --> TEI
+    AGENT --> VLLM
+    BE -->|translation legs| VLLMT
     DATAPREP -->|client_credentials| KC
     DATAPREP --> BE
     DATAPREP --> ADB
+    DATAPREP --> TEI
+    DATAPREP --> VLLM
     DR --> DATAPREP
 ```
 
@@ -132,7 +129,7 @@ graph TB
 | Application | Backend, Document Repository, ClamAV | Business logic, session management, file upload with virus scanning |
 | Identity | Keycloak | User authentication, session management, identity brokering |
 | Data | ArangoDB, Redis, PostgreSQL | Document storage, vector search, graph database; Redis caches backend translations and carries the provisioning invalidation pub/sub; PostgreSQL stores Kong and Keycloak data |
-| AI | ChatQnA, Retriever, Reranker, vLLM, TEI, Dataprep, Translation | RAG pipeline, embeddings, LLM inference |
+| AI | Agent Service, Retrieval Service, vLLM, TEI, Dataprep | The agentic answering path (governed runs), the search stage, model serving, ingestion |
 
 ---
 
@@ -143,9 +140,10 @@ graph TB
 | Frontend (Vue 3) | Keycloak OIDC | oidc-client-ts, tokens in memory plus the per-tab and cross-tab-handoff footprints |
 | Backend (Node.js) | Keycloak JWT (JWKS) | Validates every request, performs JIT user provisioning, forwards Bearer token to upstream services |
 | Document Repository | Keycloak JWT (JWKS) | Independent JWKS validation |
-| OPEA ChatQnA | Keycloak JWT (JWKS) | Validates forwarded Bearer token independently; extracts user info from JWT payload |
+| Agent Service | Keycloak JWT (JWKS) | Validates the forwarded Bearer at the run ingress; the caller's identity is derived from the validated claims, never from the body |
+| Retrieval Service | None | Internal network only (reached by the agent service) |
 | OPEA Dataprep | Keycloak client_credentials | Service account (KC_DATAPREP_CLIENT_ID/SECRET) |
-| OPEA AI services | None | vLLM, TEI, reranker -- internal network only |
+| Model services | None | vLLM, TEI -- internal network only |
 | Keycloak | N/A | Identity provider (source of truth for users, roles, sessions) |
 | Kong | None | Pure reverse proxy |
 | NGINX | TLS only | Terminates TLS, proxies to Kong |
@@ -154,7 +152,7 @@ graph TB
 
 | Service Type | Components | Purpose |
 |--------------|-----------|---------|
-| Testing | Jest (backend, frontend, doc-repo), pytest (OPEA), flutter_test (mobile), Playwright (E2E) | Unit, integration, and end-to-end testing with CI pipeline |
+| Testing | Jest (backend, frontend, doc-repo), pytest (OPEA overlay, agent-service, mock-scheduler), flutter_test (mobile), Playwright (E2E) | Unit, integration, and end-to-end testing with CI pipeline |
 | Observability | OTel Collector, VictoriaMetrics, VictoriaLogs, VictoriaTraces, Grafana | Distributed tracing, metrics, logs, dashboards, alerting |
 
 ---
@@ -168,9 +166,9 @@ graph TB
 | Backend | Jest (supertest) | `components/gov-chat-backend/__tests__/` | Unit + integration tests for routes, controllers, services |
 | Frontend | Jest + Vue Test Utils | `components/gov-chat-frontend/src/__tests__/` | Component unit tests, Vuex store tests |
 | Document Repository | Jest (supertest) | `components/document-repository/__tests__/` | Upload, ClamAV scanning, metadata tests |
-| OPEA ChatQnA | pytest | `genie-ai-overlay/chatqna/tests/` | Python unit + integration tests |
-| OPEA Retriever | pytest | `genie-ai-overlay/retriever/tests/` | Vector + graph retrieval tests |
-| OPEA Dataprep | pytest | `genie-ai-overlay/dataprep/tests/` | Ingestion, chunking, labeling tests |
+| Agent Service | pytest | `components/agent-service/tests/` | Run loop, wire contract, governance tests |
+| Retrieval Service | pytest | `components/retrieval-service/tests/` | Search/rerank config + adapter tests |
+| OPEA Dataprep | pytest | `genie-ai-overlay/tests/` | Ingestion, chunking, labeling tests |
 | Mobile | flutter_test | `mobile/genie_ai_mobile/test/` | Widget + integration tests |
 | E2E | Playwright | `tests/e2e/` | Multi-phase procedure tests (auth, chat, upload) |
 | Config Validation | Jest | `tests/config-validator/` | Environment variable coverage, secret validation |
@@ -205,16 +203,16 @@ All test stages generate JUnit XML reports for GitLab to display in merge reques
 The backend uses a `createApp()` pattern to enable route testing without starting an HTTP server:
 
 ```javascript
-// index.js
-export function createApp() {
+// components/gov-chat-backend/src/host/main.js
+function createApp() {
   const app = express();
   // ... middleware and routes
   return app;
 }
 
-// __tests__/integration/chat.test.js
-import { createApp } from '../index';
-import request from 'supertest';
+// __tests__/routes/chat.test.js
+const { createApp } = require('../../src/host/main');
+const request = require('supertest');
 
 describe('POST /api/chat', () => {
   it('should return chat response', async () => {
@@ -239,15 +237,14 @@ The OPEA overlay (`genie-ai-overlay/`) ships a **contract test suite** that vali
 
 | File | Contract under test |
 |------|---------------------|
-| `test_contract_orchestrator_wire.py` | GENIE kwargs forwarding across mega-service nodes |
-| `test_contract_label_filter.py` | Category-filter AQL construction + forwarding to vector search |
-| `test_contract_retriever_fusion.py` | Hybrid RRF fusion (dedup, weights, unkeyed-doc isolation) |
-| `test_contract_reranker.py` | Reranker v1.5 adapter coupling surface |
-| `test_contract_e2e_pipeline.py` | Label-contract roundtrip, streaming metadata, graph schedule, confidence distribution, abstention |
 | `test_contract_ingest.py` | Real docling chunker: structured, text-bearing, deterministic chunks |
+| `test_contract_http_budget.py` | The comps HTTP budget/bounds behavior |
+| `test_contract_mock_reality_parity.py` | The mocked suite's stubs match the real vendored `comps` |
+| `test_contract_nfrp_budgets.py` | The framework's budget contracts |
 | `test_contract_telemetry.py` | Span operation names dashboards rely on |
+| `test_contract_harness.py` | The shared contract harness itself |
 
-**CI integration:** The `contract-in-image` stage in `.gitlab-ci.yml` runs per-module jobs (`contract:retriever-arango`, `contract:reranker`, `contract:dataprep-arango`) inside the built image with `--junitxml` artifacts. Pure-logic tests (label filter, harness, telemetry) also run in the dev venv via `contract:unit`.
+**CI integration:** The `contract-in-image` stage in `.gitlab-ci.yml` runs the module job (`contract:dataprep-arango` — the only OPEA module image left) inside the built image with `--junitxml` artifacts. Pure-logic tests (harness, telemetry) also run in the dev venv via `contract:unit`.
 
 **Red-green validation principle:** Every contract test asserts an **observable shape the upgrade actually changes** — kwargs forwarding, docarray shim pin, chunk shape, AQL filter clause, streaming metadata fields. A green-on-green test (asserting something that passes regardless of the upgrade) is a quality failure. The suite was proven green on v1.3 and red on a bare v1.5 bump without overlay re-graft.
 
@@ -268,10 +265,9 @@ sequenceDiagram
     participant N as NGINX
     participant K as Kong
     participant BE as Backend
-    participant ChatQnA as OPEA ChatQnA
-    participant Emb as Embedding wrapper
+    participant AG as Agent Service
+    participant RS as Retrieval Service
     participant TEI as TEI
-    participant Ret as Retriever
     participant ADB as ArangoDB
     participant LLM as vLLM
     participant Collector as OTel Collector
@@ -285,30 +281,25 @@ sequenceDiagram
     BE->>BE: Create root span (backend.request)
     BE->>Collector: Export span (OTLP)
     
-    BE->>ChatQnA: Bearer token + traceparent
-    ChatQnA->>ChatQnA: Create child span (chatqna.process)
-    ChatQnA->>Collector: Export span
+    BE->>AG: POST /v1/runs (Bearer + traceparent)
+    AG->>AG: Run span (the governed loop)
+    AG->>Collector: Export span
 
-    ChatQnA->>Emb: POST /v1/embeddings (traceparent)
-    Emb->>Emb: Create child span (embedding.wrapper)
-    Emb->>TEI: Forward (Hugging Face Inference API)
-    TEI->>TEI: Create child span (tei.embedding)
+    AG->>RS: Search (traceparent)
+    RS->>TEI: Query embedding
+    TEI->>TEI: Create child span
     TEI->>Collector: Export span
-    TEI-->>Emb: Embedding vector
-    Emb-->>ChatQnA: Embedding vector
+    TEI-->>RS: Embedding vector
+    RS->>ADB: Vector + hybrid search
+    RS->>Collector: Export span
+    RS-->>AG: Kept chunks
 
-    ChatQnA->>Ret: Query + traceparent
-    Ret->>Ret: Create child span (retriever.search)
-    Ret->>ADB: Vector + graph search
-    Ret->>Collector: Export span
-    Ret-->>ChatQnA: Ranked chunks
-
-    ChatQnA->>LLM: Generate + traceparent
-    LLM->>LLM: Create child span (llm.inference)
+    AG->>LLM: Generate (traceparent, streamed deltas)
+    LLM->>LLM: Create child span
     LLM->>Collector: Export span
-    LLM-->>ChatQnA: Generated text
+    LLM-->>AG: Generated text
 
-    ChatQnA-->>BE: Final response
+    AG-->>BE: Seam events + terminal usage record
     BE-->>K: Reverse proxy
     K-->>N: Proxy
     N-->>FE: HTTPS
@@ -328,18 +319,18 @@ All services use W3C Trace Context (`traceparent` header) for distributed tracin
 
 Trace propagation chain:
 1. **Backend** (Node.js) — Creates root span, injects `traceparent` into upstream requests
-2. **OPEA ChatQnA** (Python FastAPI) — Extracts context, creates child spans
-3. **OPEA Retriever/Reranker/vLLM** — Propagate context through RAG pipeline
+2. **Agent Service** (Python FastAPI) — Extracts context, creates the run's spans
+3. **Retrieval Service / vLLM / TEI** — Propagate context through the search and generation legs
 4. **OTel Collector** — Receives spans via OTLP, exports to VictoriaTraces
 
 ### 5.3 Service Instrumentation
 
 | Service | Instrumentation | Tracing Library | Key Spans |
 |---------|---------------|-----------------|-----------|
-| Backend | `tracing.js`, `tracing-db.js`, `metrics.js`; PII redaction in `shared/lib/tracing-pii.js` | `@opentelemetry/api` + `@opentelemetry/sdk-node` | HTTP requests, database queries, PII redaction |
-| OPEA ChatQnA | `genie-ai-overlay/tracing.py` | OpenTelemetry Python + FastAPI | Request processing, LLM calls, retries |
-| OPEA Retriever | OpenTelemetry Python | Vector search, graph queries |
-| OPEA Dataprep | OpenTelemetry Python | Ingestion, chunking, labeling |
+| Backend | `components/gov-chat-backend/src/host/tracing.js`, `components/gov-chat-backend/src/host/observability/db-tracing.js`, `components/shared/lib/metrics.js`; PII redaction in `components/shared/lib/tracing-pii.js` | `@opentelemetry/api` + `@opentelemetry/sdk-node` | HTTP requests, database queries, PII redaction |
+| Agent Service | `components/agent-service/tracing.py` | OpenTelemetry Python + FastAPI | Run lifecycle, tool calls, the verdict |
+| Retrieval Service | `components/retrieval-service/tracing.py` | OpenTelemetry Python | Search, rerank |
+| OPEA Dataprep | `genie-ai-overlay/tracing.py` | OpenTelemetry Python | Ingestion, chunking, labeling |
 | Kong (optional) | OTel plugin | Request routing (sampling controlled by `KONG_TRACING_SAMPLING_RATE`) |
 
 ### 5.4 Victoria Storage Stack
@@ -457,7 +448,7 @@ sequenceDiagram
     participant Client
     participant BE as Backend
     participant DR as Document Repository
-    participant ChatQnA as OPEA ChatQnA
+    participant AG as Agent Service
     participant KC as Keycloak
 
     Client->>BE: Bearer token
@@ -470,14 +461,14 @@ sequenceDiagram
     BE->>BE: Validate signature + expiry + issuer
     BE->>BE: Extract sub, roles, iss
 
-    BE->>ChatQnA: Forward Bearer token
-    ChatQnA->>ChatQnA: Check local JWKS cache
+    BE->>AG: Forward Bearer token
+    AG->>AG: Check local JWKS cache
     alt Cache miss
-        ChatQnA->>KC: Fetch JWKS
-        KC->>ChatQnA: JWKS response
-        ChatQnA->>ChatQnA: Cache public keys
+        AG->>KC: Fetch JWKS
+        KC->>AG: JWKS response
+        AG->>AG: Cache public keys
     end
-    ChatQnA->>ChatQnA: Validate signature + claims
+    AG->>AG: Validate signature + claims
 
     Client->>DR: Bearer token
     DR->>DR: Check local JWKS cache
@@ -540,10 +531,8 @@ sequenceDiagram
     participant N as NGINX
     participant K as Kong
     participant BE as Backend
-    participant ChatQnA as OPEA ChatQnA
-    participant Emb as Embedding wrapper
-    participant TEI as TEI
-    participant Ret as Retriever
+    participant AG as Agent Service
+    participant RS as Retrieval Service
     participant ADB as ArangoDB
     participant LLM as vLLM
 
@@ -552,27 +541,21 @@ sequenceDiagram
     N->>K: Proxy (TLS terminated)
     K->>BE: Reverse proxy (CORS + rate limit)
     BE->>BE: Validate JWT + JIT provision user
-    BE->>ChatQnA: Bearer token
-    ChatQnA->>ChatQnA: Validate JWT (JWKS)
-    ChatQnA->>BE: GET /api/me/context (user profile for AI enrichment)
-    BE-->>ChatQnA: User context (name, role, emailVerified)
-    ChatQnA->>Emb: POST /v1/embeddings
-    Emb->>TEI: Forward (Hugging Face Inference API)
-    TEI-->>Emb: Embedding vector
-    Emb-->>ChatQnA: Embedding vector
-    ChatQnA->>Ret: Query with embedding
-    Ret->>ADB: Vector + graph search
-    ADB-->>Ret: Ranked chunks
-    Ret-->>ChatQnA: Retrieved documents
-    ChatQnA->>ChatQnA: Rerank results
-    ChatQnA->>LLM: Context + prompt
-    LLM-->>ChatQnA: Generated response
-    ChatQnA-->>BE: RAG response
-    BE-->>FE: API response
+    BE->>AG: POST /v1/runs (deadline + turns + scope request)
+    AG->>AG: Validate Bearer (JWKS), derive identity, admit the run
+    AG->>RS: Search (query embedding → ArangoDB → rerank)
+    RS->>ADB: Vector + hybrid search
+    ADB-->>RS: Ranked chunks
+    RS-->>AG: Kept chunks
+    AG->>LLM: Context + prompt (streamed deltas)
+    LLM-->>AG: Drafted answer
+    AG->>AG: Grounding verdict at finalize
+    AG-->>BE: Seam events + verdict + usage record
+    BE-->>FE: SSE frames (chunk / agent_activity / agent_verdict / metadata / done)
     FE-->>User: Display answer
 ```
 
-The RAG pipeline flows through the API gateway, backend, and OPEA services. The Bearer token is forwarded to ChatQnA, which performs independent JWKS validation. ChatQnA also fetches user context from the backend via `GET /api/me/context` to enrich AI prompts with user profile data.
+The answering path flows through the API gateway, the backend, and the agent tier. The Bearer token is forwarded to the agent service, which performs its own JWKS validation and derives the caller's identity from the validated claims — never from the request body (ADR agentic-018). The full seam contract: `docs/agentic-wire-contract.md` (repo).
 
 ### 9.2 RAG Pipeline with Distributed Tracing
 
@@ -583,12 +566,10 @@ sequenceDiagram
     participant User
     participant FE as Vue Frontend
     participant BE as Backend
-    participant ChatQnA as OPEA ChatQnA
-    participant Emb as Embedding wrapper
-    participant TEI as TEI Embedding
-    participant Ret as Retriever
+    participant AG as Agent Service
+    participant RS as Retrieval Service
+    participant TEI as TEI
     participant ADB as ArangoDB
-    participant Rerank as Reranker
     participant LLM as vLLM
     participant Collector as OTel Collector
 
@@ -598,46 +579,37 @@ sequenceDiagram
     BE->>BE: [SPAN: backend.request]
     BE->>Collector: Export span (OTLP)
     
-    BE->>ChatQnA: POST /v1/chatqna (with traceparent)
-    ChatQnA->>ChatQnA: [SPAN: chatqna.process]
-    ChatQnA->>Collector: Export span
+    BE->>AG: POST /v1/runs (with traceparent)
+    AG->>AG: [SPAN: the governed run]
+    AG->>Collector: Export span
     
-    ChatQnA->>Emb: POST /v1/embeddings (traceparent)
-    Emb->>Emb: [SPAN: embedding.wrapper]
-    Emb->>TEI: Forward (Hugging Face Inference API)
-    TEI->>TEI: [SPAN: tei.embedding]
+    AG->>RS: Search (traceparent)
+    RS->>TEI: Query embedding [SPAN: tei.embedding]
     TEI->>Collector: Export span
-    TEI-->>ChatQnA: Vector
-    
-    ChatQnA->>Ret: Query (traceparent)
-    Ret->>Ret: [SPAN: retriever.search]
-    Ret->>ADB: Vector + graph search
+    TEI-->>RS: Vector
+    RS->>ADB: Vector + hybrid search
     ADB->>ADB: [SPAN: arangodb.query]
-    Ret->>Collector: Export span
-    Ret-->>ChatQnA: Chunks
+    RS->>Collector: Export span
+    RS->>TEI: Rerank [SPAN: reranker]
+    RS-->>AG: Kept chunks
     
-    ChatQnA->>Rerank: Rerank (traceparent)
-    Rerank->>Rerank: [SPAN: reranker.score]
-    Rerank->>Collector: Export span
-    Rerank-->>ChatQnA: Ranked chunks
-    
-    ChatQnA->>LLM: Generate (traceparent)
+    AG->>LLM: Generate (traceparent, streamed deltas)
     LLM->>LLM: [SPAN: llm.inference]
     LLM->>Collector: Export span
-    LLM-->>ChatQnA: Response
+    LLM-->>AG: Response
     
-    ChatQnA-->>BE: RAG response
-    BE-->>FE: API response
+    AG->>AG: [SPAN: grounding verdict]
+    AG-->>BE: Seam events + verdict + usage record
+    BE-->>FE: SSE frames
     FE-->>User: Display answer
 ```
 
 **Key spans emitted:**
 - `backend.request` — Backend HTTP request processing
-- `chatqna.process` — ChatQnA orchestration (root span for RAG)
-- `tei.embedding` — Embedding generation
-- `retriever.search` — Vector + graph retrieval
+- the run's spans — the agent-service governed loop (handshake, tool calls, verdict)
+- `tei.embedding` — Query embedding
 - `arangodb.query` — Database query execution
-- `reranker.score` — Result reranking
+- the reranker span — Result reranking
 - `llm.inference` — LLM generation
 
 All spans include:
@@ -647,7 +619,7 @@ All spans include:
 
 ### 9.3 Reranker Strategies
 
-The reranker (`genie-ai-overlay/reranker/genieai_tei_reranker.py`) re-scores retrieved chunks with the TEI cross-encoder model and selects the subset forwarded to the LLM. The selection strategy is controlled by `RERANKING_STRATEGY` (default `slice`; set on the ChatQnA orchestrator and forwarded in the rerank request):
+The rerank leg of retrieval-service re-scores retrieved chunks with the TEI cross-encoder model and selects the subset forwarded to the run. The selection strategy is controlled by `RERANKING_STRATEGY` (default `slice`, retrieval-service's own deployment configuration):
 
 | Strategy | Behaviour |
 |----------|-----------|
@@ -674,9 +646,7 @@ cost    = token_cost + confusion_cost
 
 This yields a non-redundant, confidence- and budget-aware context set — useful under tight context limits or noisy retrieval.
 
-**Embedding flow (adaptive only):** the query embedding (produced by the embedding node, carried in the `embedding` field) and per-chunk embeddings (fetched by the retriever from ArangoDB) are propagated through `ChatQnA.align_outputs` to the reranker. If embeddings are missing or misaligned, `adaptive` raises a `RuntimeError` (no silent fallback — this surfaces integration bugs immediately).
-
-**Tuning parameters** (reranker service environment):
+**Tuning parameters** (retrieval-service environment):
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
@@ -685,27 +655,16 @@ This yields a non-redundant, confidence- and budget-aware context set — useful
 | `CONTEXT_DECAY_FACTOR` | `0.0025` | per-token context cost coefficient |
 | `MIN_VALUE_THRESHOLD` | `-1.0` | marginal-value cutoff (keep a chunk only if value > threshold) |
 
-### 9.4 Confidence Scoring
+### 9.4 The grounding verdict
 
-The user-facing `confidence_score` (emitted in the chat metadata event) is a **rank-weighted aggregate of calibrated reranker scores**, computed in `ChatQnA._assemble_source_documents` (`genie-ai-overlay/chatqna/genieai_chatqna.py`). It replaced an earlier arithmetic mean of the displayed reranker scores, which had three problems:
+The user-facing signal on an agentic turn is not a synthetic score — it is the **grounding verdict**, decided at finalize by the verification pipeline against the evidence the run actually served:
 
-1. **Metadata-failure bug** — a failed document-metadata lookup previously injected `score = 0` into the aggregation (and surfaced a synthetic `document_id:"error"` source), intermittently tanking the score. Failed lookups now skip the document entirely.
-2. **Uncalibrated scale** — cross-encoder rerankers (`bge-reranker-v2-m3`) emit relevance *logits*, not probabilities; the flat mean had no probabilistic meaning.
-3. **Mean pathology** — count-dependent and tail-sensitive: low-scoring-but-novel chunks kept by the `adaptive` strategy depressed the mean, so richer context was *punished*.
+- `grounding_status: grounded | ungrounded | unverified` — `grounded` when every factual assertion in the delivered answer is supported by a served passage; `ungrounded` when the judge found assertions no passage supports (the quotes ride `grounding_unsupported` as diagnostics); `unverified` when the gate could not run.
+- `insufficient_evidence: {required, reasons}` — `required: true` means the delivered text IS the standard insufficiency message: the draft was replaced, nothing invented reached the user. The gate is fail-closed — `AGENT_VERDICT_POLICY` governs it.
+- `confidence_score` is **always `null`** on an agentic turn: the tri-state verdict replaced the legacy rank-weighted synthetic score (`CONFIDENCE_RANK_DECAY`) and the optional LLM self-grade (`LLM_SELF_CONFIDENCE_ENABLED`) — both retired with the legacy path, and no number is fabricated.
+- `source_documents` — the answer's citation basis, not the served chunk pool.
 
-**Aggregation:** scores are aggregated with exponential rank-decay weighting (rank 0 = most relevant, since reranker verdicts are descending), so the strongest match dominates and the tail no longer depresses the score. The grounding decision itself is unchanged — `is_grounded` is `True` iff at least one document passed the reranker.
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `CONFIDENCE_RANK_DECAY` | `0.5` | exponential weight decay per rank; higher → top document dominates more. |
-| `RERANKER_SCORE_CALIBRATION` | `none` | `none` \| `sigmoid` — map raw logits to [0,1]. Enable `sigmoid` **only** after verifying the TEI/model returns raw logits (sigmoid on already-normalised scores compresses them). |
-| `RERANKER_SCORE_TEMPERATURE` | `1.0` | temperature for `sigmoid` calibration. |
-
-#### LLM self-grade (opt-in, off by default)
-
-When `LLM_SELF_CONFIDENCE_ENABLED=1`, the system prompt instructs the model to end its reply with a `[[CONF:<0-100>]]` sentinel rating how well the retrieved documents support the answer. ChatQnA strips the sentinel **before** the text reaches the user or the translation pipeline (streaming and non-streaming) and exposes the value as a supplementary `self_confidence` field in the metadata event, alongside `confidence_score`. A missing/malformed sentinel yields `null` (never a hard failure).
-
-This is an **LLM self-assessment**, not an independent measurement of groundedness — it is exposed for evaluation, not as a replacement for the retrieval confidence or the `is_grounded` flag. Surface it to end users only after the calibration eval harness confirms it tracks answer correctness.
+Score calibration still matters operationally (`RERANKER_SCORE_CALIBRATION`, `RERANKER_SCORE_TEMPERATURE`): it shapes the scores the strategies consume, hence the evidence the run sees and the verdict it earns.
 
 ---
 
@@ -775,7 +734,7 @@ Dataprep uses a dedicated Keycloak client with the `client_credentials` grant ty
 
 > **Contextual Retrieval (optional).** `CONTEXTUAL_RETRIEVAL_ENABLED=true` (default); the dataprep generates an LLM document-context prefix per chunk (after chunking, before embedding) so chunks carry the document's subject. `CONTEXTUAL_STRATEGY` selects `per_chunk` (one call/chunk, tailored; default) or `doc_level` (one call/document, shared). `CONTEXTUAL_LABEL_RAW=true` (default) decouples: label the **raw** chunk, use the context only for the **embedding** — keeps label precision while propagating the subject via the vector. Default on (`true`); set `false` to disable. See the [Data Labelling Strategy]({{< relref "/docs/rag-pipeline/data-labeling" >}}) doc (§7).
 
-> **Multi-Turn Retrieval (optional, off by default).** `MULTI_TURN_BLEND_ENABLED=false` (default). A **query-time** companion to Contextual Retrieval: blends the embedded current query with an embedding of the previous N turns (`V = α·EQ + (1-α)·EH`, default `α=0.7`, `N=1`) at the retriever's dense leg, so pronoun-heavy follow-ups ("can you elaborate on this?") retrieve the prior turn's subject. Implemented as a single batched TEI call through the existing embedding node (no side-channel embedding). Under the default dense-only config the blended vector controls all retrieval; when hybrid retrieval is explicitly enabled (opt-in), only the dense leg is blended. See [Multi-Turn Retrieval]({{< relref "/docs/rag-pipeline/multi-turn-retrieval" >}}).
+> **Multi-Turn Retrieval.** Follow-up questions are handled by the agent: the run request carries the bounded prior dialogue (`turns`) and the model writes its own standalone retrieval queries from it. The legacy blend/condense knob family (`MULTI_TURN_*`) is retired. See [Multi-Turn Retrieval]({{< relref "/docs/rag-pipeline/multi-turn-retrieval" >}}).
 
 ### 10.3 Document Retraction
 
@@ -930,8 +889,8 @@ This approach (docs option 1: X-Forwarded-Prefix) avoids hardcoding a full URL i
 | ID | Decision | Rationale |
 |----|----------|-----------|
 | D1 | Keycloak as sole identity authority | Eliminates local password management. Single source of truth for users, roles, and sessions. |
-| D2 | Token passthrough to OPEA | The original user's Bearer token is forwarded to ChatQnA, which independently validates it via JWKS and extracts user identity from the JWT payload. No shared trust boundary. |
-| D3 | JWT validation at service boundary | Each service (Backend, Document Repository, ChatQnA) validates tokens independently against Keycloak JWKS. No shared trust boundary at the gateway. |
+| D2 | Token passthrough to the agent tier | The original user's Bearer token is forwarded to the agent service, which independently validates it via JWKS and derives the caller's identity from the validated claims — a body that carries a user id is refused (ADR agentic-018). No shared trust boundary. |
+| D3 | JWT validation at service boundary | Each service (Backend, Document Repository, Agent Service) validates tokens independently against Keycloak JWKS. No shared trust boundary at the gateway. |
 | D4 | JIT user provisioning | ArangoDB user records are created or updated on every login. Keeps the application database in sync with the identity provider without requiring separate user management. |
 | D5 | In-memory token storage | The frontend keeps tokens in JavaScript memory, with two documented disk footprints of the auth service: the per-tab oidc store (`sessionStorage`) and the cross-tab silent-renew handoff (`localStorage`). Mitigates token theft via XSS; the handoff entry itself rests only until the next renewal entry once the access token it carries expires, while a refresh token lifted from it remains usable for the SSO session — see [Trust Boundaries](./trust-boundaries/). |
 | D6 | Dataprep service account | Dataprep authenticates via Keycloak client_credentials grant with a dedicated service account, separate from user tokens. |

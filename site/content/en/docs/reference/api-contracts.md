@@ -68,7 +68,7 @@ time guessing what is wrong.
 **For admin endpoints (`/api/admin/*`)**
 
 - A user with the realm role `admin` assigned (lowercase — verified in
-  `keycloak-auth-middleware.js:183`).
+  `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:260`).
 
 **Recommended**
 
@@ -158,7 +158,7 @@ a new one from Keycloak instead.
 | `GET /Uploads/*`                | Legacy static serving (Kong-enforced auth) |
 
 The Keycloak auth middleware explicitly bypasses JWT verification for these
-paths (`keycloak-auth-middleware.js:10-18`). Probes, documentation, and the
+paths (`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:35-43`). Probes, documentation, and the
 OIDC redirect flow work without an access token.
 
 > **Do not assume these paths exist on the BFF.** `/api/auth/callback` and
@@ -183,17 +183,19 @@ Everything else requires a valid Keycloak JWT.
 | `NOT_FOUND`            | 404    | Resource does not exist                                                                                                                                                    |
 | `VALIDATION_FAILED`    | 422    | **Not emitted.** Backend uses `ValidationError` (HTTP 400) — no dedicated envelope code is sent; either implement 422 or drop the row                                      |
 | `RATE_LIMITED`         | 429    | Emitted by Kong, **not** the backend (Kong enforces 1000/min per consumer on express-api and returns plain text `API rate limit exceeded`, not the standard JSON envelope). **Compose / Swarm only** — the Kubernetes edge (Envoy Gateway) configures no rate limit, so this code never appears there |
-| `CHATQNA_STREAM_ERROR` | 200 / 502 | Upstream ChatQnA streaming error (ArangoDB / ChatQnA / Keycloak upstream errors propagate through this code). The SSE headers are sent before the upstream call, so the reachable shape is an HTTP 200 whose stream ends with the error frame (`type: error`, `code: CHATQNA_STREAM_ERROR`); the 502 body is the guard for a reordered header write |
+| `AGENT_SERVICE_UNAVAILABLE` | 502 / 504 | The agent service could not be reached before anything was answered (`services/agent-frame-writer.js`, `services/agent-json-result.js`): 504 when the request timed out or was cancelled, 502 on a connect failure or a non-2xx answer |
+| `AGENT_STREAM_ERROR` | 200 (error frame) | The stream opened and then ended without an answer it could finalize. The SSE headers were already sent, so the HTTP status is 200 and the last frame is `type: error` carrying this code |
+| `AGENT_RUN_ERROR` | 502, or 200 (error frame) | The agent run itself failed. On the streaming route it is the last `type: error` frame; on `POST /api/queries` it is the 502 body. The message is the agent's own |
 | `INTERNAL`             | 500    | Unhandled exception                                                                                                                                                        |
 | `TOKEN_INVALID`        | 401    | `src/host/http/middleware/keycloak-auth-middleware.js:113,234`                                                                                                                                       |
 | `TOKEN_EXPIRED`        | 401    | `src/host/http/middleware/keycloak-auth-middleware.js:227`                                                                                                                                          |
 | `PROVISIONING_FAILED`  | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:142`                                                                                                                                          |
 | `INTERNAL_ERROR`       | 500    | `src/host/http/middleware/keycloak-auth-middleware.js:242`                                                                                                                                          |
-| `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:423`                                                                                                                                                      |
-| `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:847` (generic upstream stream failure)                                                                                                                    |
+| `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:373`                                                                                                                                                      |
+| `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:439` (an unexpected failure while the stream was set up)                                                                                                     |
 | `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
-| `CHATQNA_UNAVAILABLE`  | 504    | `src/host/http/routers/query-routes.js:840` (ChatQnA timeout / aborted)                                                                                                                          |
-| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275`), 404 fallback (`src/host/main.js:578`)                                                                                                     |
+| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275-300`) returns `{ "message": "Not Found" }`                                                                                              |
+| `Resource not found`   | 404    | 404 fallback (`src/host/main.js:578-584`) returns `{ "message": "Resource not found" }`                                                                                             |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
 > matching on it will silently break — match `UNAUTHENTICATED`.
@@ -212,7 +214,7 @@ Everything else requires a valid Keycloak JWT.
 ### Defense in depth (sensitive-path blocker)
 
 The BFF returns 404 for any path matching `/.<segment>` (e.g. `/.env`,
-`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`src/host/main.js:275-289`). The
+`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`src/host/main.js:276-301`). The
 matcher logs a `SECURITY: Blocked access to sensitive path` warning with the
 caller IP, method, and User-Agent, then returns:
 
@@ -249,7 +251,7 @@ only exposes the application-level logout.
 | ------ | --------- | ---- | --------------------------------------------------------------------------------------- |
 | POST   | `/logout` | Yes  | Logout — invalidate ArangoDB session, emit audit log, leave OIDC revocation to Keycloak |
 
-**Logout behaviour** (verified in `auth-routes.js` +
+**Logout behaviour** (verified in `components/gov-chat-backend/src/host/http/routers/auth-routes.js` +
 `authController.logout`):
 
 - The endpoint requires the Bearer token to identify the session to
@@ -280,7 +282,7 @@ populated from the JWT on first hit (JIT provisioning). Subsequent reads
 come from ArangoDB. Confirmed fields: `email`, `firstName`, `lastName`,
 `createdAt`, `updatedAt`, `iss_sub`, `roles`. Other fields (`avatarUrl`,
 `theme`, `locale`, and custom settings merged back from `customSettings` at
-`user-profile-service.js:148-162`) may be present depending on profile
+`components/gov-chat-backend/src/host/identity/user-profile-service.js:179-192`) may be present depending on profile
 state — request `/api-docs.json` for the canonical schema.
 
 **`GET /api/me/context`** — returns a sanitized subset of the profile for
@@ -299,10 +301,10 @@ re-bootstrap the user on the next login. This is the right endpoint for a
 Keycloak and nullifies PII in ArangoDB (`deleted=true`, all PII fields
 overwritten with `null`). The user cannot log in again; any cached JWTs
 will hit the `FORBIDDEN` path on subsequent requests (`req.user.deleted`
-check in `keycloak-auth-middleware.js:113`).
+check in `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:149`).
 
 **`PUT /api/me`** — multipart update. The route uses `upload.any()`
-(`user-routes.js:241`) which means it accepts arbitrary multipart fields;
+(`components/gov-chat-backend/src/host/http/routers/user-routes.js:285`) which means it accepts arbitrary multipart fields;
 in practice the frontend sends:
 
 - `firstName`, `lastName`, `email`, `username` → forwarded to Keycloak
@@ -311,7 +313,7 @@ in practice the frontend sends:
 - `locale`, `theme`, `avatarUrl`, and any custom fields → written to
   ArangoDB
 - `avatar` (image file, recommended) → max **10 MB** (multer limit at
-  `user-routes.js:38`)
+  `components/gov-chat-backend/src/host/http/routers/user-routes.js:24`)
 
 The cap is set in code, not by an env var; raising it requires a backend
 code change.
@@ -369,7 +371,8 @@ lower-cased — so `"FR"` and `"fr"` name the same language, and a value padded
 with spaces is not a value the map cannot find.
 
 `"auto"` is not a language: it asks the service to detect the language the
-conversation is written in, which the chatqna service does on its own. It is
+conversation is written in, which the run's preparation phase does on its
+own. It is
 accepted, never refused, and it names no translation target. English
 (`"en"`) is the language the answer is written in, so it is accepted too,
 and names no target either. A request that names no language at all is
@@ -379,55 +382,42 @@ What the answer looks like then depends on which path served the request,
 because the two paths translate in different places:
 
 - **Streaming** (`POST /api/queries/stream`) — the backend translates the
-  answer. No target named means no translation: the answer arrives as the
+  answer (per-unit by default, the GPU-only end-of-stream leg otherwise).
+  No target named means no translation: the answer arrives as the
   model wrote it, and the `done` frame carries `translationFailed: false`.
-- **Non-streaming** (`POST /api/queries`) — on the default path (the
-  agentic one) the backend translates the WHOLE answer after the run,
-  through the agentic translation leg; on the legacy path (the agentic path
-  turned off) the chatqna service translates it server-side, into the
-  language the REQUEST named (it detects the conversation's own language
-  only when the request named none). The two lanes name the outcome
-  differently — see below.
+- **Non-streaming** (`POST /api/queries`) — the backend translates the
+  WHOLE answer after the run, through the agentic translation leg, into
+  the language the REQUEST named. The leg's outcome is
+  `answer_translation_status` — see below.
 
 The target language comes from the request, and a language the language map
-does not carry is refused UP FRONT — on BOTH lanes, before the lane is even
-chosen: the request is answered `400` with `UNSUPPORTED_LANGUAGE` before any
+does not carry is refused UP FRONT, before anything is generated: the
+request is answered `400` with `UNSUPPORTED_LANGUAGE` before any
 answer exists, so no status key is written at all. (A translation service
 that is not ready is not a refusal: the check could not run, so the request
 proceeds and the answer is delivered in English.)
 
-On the **agentic** lane the answer's metadata carries
-`answer_translation_status` — the translation leg's own V05 outcome, the
-same fact the streaming lane carries on its `queryTranslationStatus` —
-whenever the leg ran, a skip included: a leg skipped for want of a GPU
+On the answer's metadata, `answer_translation_status` carries the
+translation leg's own V05 outcome — the
+same fact the streaming path carries on its `queryTranslationStatus` done
+frame — whenever the leg ran, a skip included: a leg skipped for want of a GPU
 translation API reports `passthrough_english`. `translation_status` is
 written only when a translation was actually delivered (`ok`) or attempted
 and broke (`failed`), so on the skip path the metadata carries ONE key, not
-two. The backend never writes `refused` here: on this lane a language the
-map does not carry is a refusal of the REQUEST, not a status of the answer.
-
-On the **legacy** lane the chatqna service translates the answer, and its
-outcome rides `translation_status` alone: `ok` when the answer was
-translated, `refused` when the chatqna service refused the requested
-language, `failed` when the translation broke. The key is **absent** when
-nothing was translated (the request named English, or named no language and
-nothing was detected that the deployment can answer in). `refused` and
-`failed` both leave the English answer in place, so a client has to be able
-to tell an untranslated answer from a translated one — the status is that
-signal. `refused` is chatqna's OWN value: the BFF refuses an unmapped
-language before the request ever reaches chatqna, so a client sees it only
-where the BFF's language check could not run, or where a code the BFF's map
-carries and chatqna's does not.
+two. The backend never writes `refused` here: a language the
+map does not carry is a refusal of the REQUEST (the 400), not a status of
+the answer.
 
 The same metadata also carries `query_translation_status` — what the
-QUERY-translation step fed the embedder (`translated`,
+query-preparation step fed the embedder (`translated`,
 `passthrough_english`, `passthrough_unknown_language`, `fallback_timeout`
-or `fallback_error`). It describes the retrieval query, not the answer;
+or `fallback_error`). It describes the retrieval input, not the answer;
 see the streaming `metadata` event table below for the full value list.
 
-The ANSWER's own translation outcome is a separate key on the agentic
-lanes: `answer_translation_status` (see the streaming section's metadata
-fields). The keys are lane-explicit — a stored doc never carries both.
+The ANSWER's own translation outcome is the separate key:
+`answer_translation_status` (see the streaming section's metadata
+fields). The keys are explicit — a stored doc carries the one that
+applies, never both.
 
 **`GET /api/queries`** is paginated, scoped to the JWT user. Query params:
 
@@ -488,7 +478,7 @@ The optional body may carry `responseType` and `confidenceScore` overrides.
 **Route file**: `src/host/http/routers/chat-history-routes.js` **Mount**: `/api/chat`
 (Kong `chat-history-route`) — note that the router is also mounted at
 `/api/chat-history` in `src/host/main.js:199` but **Kong only exposes `/api/chat`**
-(`kong_config.json:376`). `/api/chat-history` is reachable only via the
+(`kong_config.json:497`). `/api/chat-history` is reachable only via the
 catch-all `/api` route. **Auth required**: **Yes** on every endpoint.
 
 | Method | Path                                               | Auth | Description                                                                   |
@@ -588,11 +578,11 @@ pagination as `/api/queries` (default `limit=20`, max 100).
 **Route file**: `src/host/http/routers/admin-routes.js` **Mount**: `/api/admin` (Kong
 `admin-route`) **Auth required**: **Yes + realm role `admin`**
 (lowercase). The router-level `requireAdmin` is applied at
-`admin-routes.js:44-45`.
+`components/gov-chat-backend/src/host/http/routers/admin-routes.js:57-58`.
 
 | Method | Path                            | Auth  | Description                                               |
 | ------ | ------------------------------- | ----- | --------------------------------------------------------- |
-| GET    | `/system-health`                | Admin | Deep system health probe (DB, OPEA, Redis, etc.)          |
+| GET    | `/system-health`                | Admin | Deep system health probe (DB, agent tier, Redis, etc.)          |
 | GET    | `/database/stats`               | Admin | ArangoDB collection statistics                            |
 | GET    | `/logs`                         | Admin | Application log retrieval                                 |
 | GET    | `/user-stats`                   | Admin | User statistics                                           |
@@ -613,11 +603,11 @@ pagination as `/api/queries` (default `limit=20`, max 100).
 aliases. `/api/admin/database-operations/backup` and
 `/api/admin/database-operations/optimize` are handled by
 `adminService.backupDatabase()` / `adminService.optimizeDatabase()`
-(`services/admin-dashboard-service.js:601,656`), which export every
+(`components/gov-chat-backend/src/host/admin/admin-dashboard-service.js:655,760`), which export every
 collection as a single JSON file. The `/api/database/backup` and
 `/api/database/optimize` routes are handled by
 `databaseService.backupDatabase()` / `databaseService.optimizeDatabase()`
-(`services/database-operations-service.js:59,239`), which stream
+(`components/gov-chat-backend/src/host/admin/database-operations-service.js:91,353`), which stream
 JSON/JSONL to `BACKUP_DIR` with metadata. Use the admin-prefixed paths in
 client code (they require an admin role; `/api/database/*` is
 authenticated-only).
@@ -756,7 +746,7 @@ city within the lookup radius.
 **Route file**: `src/host/http/routers/database-operations-routes.js` **Mount**:
 `/api/database` (Kong `database-operations-route`) **Auth required**:
 **Yes — authenticated users only, not admin-restricted** (verified at
-`database-operations-routes.js:8`: only `authenticate`, no
+`components/gov-chat-backend/src/host/http/routers/database-operations-routes.js:8`: only `authenticate`, no
 `requireAdmin`). In practice these endpoints are still mostly invoked by
 admins, but a non-admin caller with a valid token will reach the handler.
 
@@ -866,20 +856,20 @@ stable; renaming a field is a breaking change.
 | Type          | Fields                                                                                                                                                                                                                                                                                                                                               | Notes                                                                                                                                                                                                                                                                        |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `chunk`       | `content: string`                                                                                                                                                                                                                                                                                                                                    | One streaming chunk (an English text unit by default)                                                                                                                                                                                                                        |
-| `metadata`    | `queryId: string`, `responseTime: number`, `source_documents?: array`, `confidence_score?: number \| null`, `is_grounded?: boolean`, `retrieval_confidence_score?: number \| null`, `self_confidence?: number \| null`, `abstained?: boolean`, `abstention_reason?: string \| null`, `filter_labels?: string[] \| null`, `query_translation_status?: string`, `grounding_status?: string`, `insufficient_evidence?: {required: boolean, reasons: string[]}` | Captured from chatqna's in-stream metadata, forwarded to client (no separate backend retrieval). On the AGENTIC lane the verdict fields ride additively — see the metadata fields below                                                                                      |
+| `metadata`    | `queryId: string`, `responseTime: number`, `source_documents?: array`, `confidence_score?: number \| null`, `is_grounded?: boolean`, `retrieval_confidence_score?: number \| null`, `self_confidence?: number \| null`, `abstained?: boolean`, `abstention_reason?: string \| null`, `filter_labels?: string[] \| null`, `query_translation_status?: string`, `grounding_status?: string`, `insufficient_evidence?: {required: boolean, reasons: string[]}` | Captured from the run's terminal, forwarded to client (no separate backend retrieval). The verdict fields ride additively — see the metadata fields below |
 | `translation` | `content: string`                                                                                                                                                                                                                                                                                                                                    | Emitted by `/api/queries/stream` on the post-stream translation path (`STREAMING_TRANSLATION_ENABLED=0`, the English-then-flip path). On the AGENTIC lane that path is the GPU-only leg: with no GPU translation API configured the leg is skipped (`gpu_not_configured`) and NO `translation` frame is emitted at all — the `done` frame still reports `translationFailed: false`. The standalone `/api/translate` endpoints answer with JSON, not with stream events                                                     |
 | `chunk`       | `content: string` (translated)                                                                                                                                                                                                                                                                                                                       | Emitted by streaming-translation path — see below                                                                                                                                                                                                                            |
 | `error`       | `message: string`, `code: string`                                                                                                                                                                                                                                                                                                                    | Closes the stream after emission                                                                                                                                                                                                                                             |
-| `done`        | `queryId: string`, `translationFailed: boolean`, `queryTranslationStatus?: string`                                                                                                                                                                                                                                                                                                      | Always last; closes the stream. `translationFailed` is `true` when a translation was attempted and failed, and the client is showing the English original. A language the translation models do not cover is refused before the stream opens, so it never reaches this frame. On the agentic lane the frame ALSO carries `queryTranslationStatus` — the answer-side V05 status (see the metadata fields below): the `metadata` event is written before the translation settles, so the done frame is that status's live carrier. It is present only where the answer was translated AFTER the stream (the post-stream translation leg): on the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced. Absent on the legacy lane |
+| `done`        | `queryId: string`, `translationFailed: boolean`, `queryTranslationStatus?: string`                                                                                                                                                                                                                                                                                                      | Always last; closes the stream. `translationFailed` is `true` when a translation was attempted and failed, and the client is showing the English original. A language the translation models do not cover is refused before the stream opens, so it never reaches this frame. On the agentic lane the frame ALSO carries `queryTranslationStatus` — the answer-side V05 status (see the metadata fields below): the `metadata` event is written before the translation settles, so the done frame is that status's live carrier. It is present only where the answer was translated AFTER the stream (the post-stream translation leg): on the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced. Absent when nothing was translated after the stream |
 
 Example stream (English-then-flip path):
 
 ```
-data: {"type":"metadata","queryId":"abc123","responseTime":0,"source_documents":[...],"confidence_score":0.87,"is_grounded":true}
-
 data: {"type":"chunk","content":"The policy states that "}
 
 data: {"type":"chunk","content":"applicants must..."}
+
+data: {"type":"metadata","queryId":"abc123","responseTime":0,"source_documents":[...]}
 
 data: {"type":"translation","content":"La politique indique que les candidats doivent..."}
 
@@ -898,18 +888,18 @@ evaluation — a chat client should render `confidence_score` only.
 
 | Field                        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `retrieval_confidence_score` | Raw rank-weighted retrieval confidence, always present. `null` when chatqna omits it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `retrieval_confidence_score` | The legacy rank-weighted retrieval confidence. A stored turn saved before the agentic migration may carry it; an agentic turn does not (the verdict replaced the synthetic score). |
 | `self_confidence`            | LLM self-grade. **Keyed by presence**: absent when `LLM_SELF_CONFIDENCE_ENABLED=0`, `null` when the feature is on but the `[[CONF:…]]` sentinel was missing or malformed. Consumers must test the key, not the value, to tell "disabled" from "no sentinel".                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `abstained`                  | `true` when the turn abstained: the retrieval returned no document (`no_documents_retrieved`), the reranker kept none of the documents the retrieval matched (`reranker_selected_nothing`), or the reranker refused the input (`reranker_input_too_long`). The first two are reported only while the abstention instructions are enforced (`CHATQNA_ENFORCE_ABSTENTION`, the default): a deployment that turned the guardrail off answers instead of abstaining, and the flag stays unset — see [Generation → Abstention](/docs/rag-pipeline/generation/#abstention). Defaults to `false`.                                                                               |
-| `filter_labels`              | The labels the retrieval filtered on, by the pipeline's own rule (`core/label_contract.build_filter_labels`): the service labels when the query named one — the service is the narrower scope, the category must not widen it into the whole category — otherwise the category. Empty list when the query was unfiltered. On the LIVE SSE event: always present, `null` when the producing chatqna predates the field. On the STORED record: absent on queries saved before this field existed, `null` when the metadata event arrived without it. Consumers must accept `null` and absent alike.                                                                        |
-| `query_translation_status`   | What the query-translation step fed the embedder: `translated` (the query was translated to English before embedding), `passthrough_english` (the query is established English — declared by the client or concluded by detection), `passthrough_unknown_language` (no language could be established, so the query was embedded as-is), `fallback_timeout` (the translation service timed out; the untranslated query was embedded) or `fallback_error` (the translation failed; the untranslated query was embedded). Diagnostic only — a chat client renders the answer, not this field. **Keyed by presence**: absent on a producing chatqna that predates the field. |
-| `answer_translation_status`  | The AGENTIC lanes' answer-side counterpart: how the answer's translation leg ended, in the same frozen V05 vocabulary as `query_translation_status` (`translated` — the answer was delivered in the requested language; `passthrough_english` / `passthrough_unknown_language` — no translation was needed, the answer stands as produced; `fallback_timeout` / `fallback_error` — the translation was attempted and failed, the English original stands). Written only by the agentic lanes, and only to the STORED record — it never rides the live `metadata` event (that frame is written before the translation settles), so its live carrier is the `done` frame's `queryTranslationStatus` — and that carrier exists only on the paths where the leg ran (the post-stream translation). On the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced at all. **Keyed by presence**: absent when no translation was asked for — the leg never ran. A leg that RAN writes the key even when it skipped the translation (a GPU translation API that is not configured reports `passthrough_english`). **Lane taxonomy**: a legacy doc carries `query_translation_status` (the query-side fact), an agentic doc carries `answer_translation_status` (the answer-side fact) — never both. Diagnostic only. |
+| `abstained`                  | Legacy flag on a stored turn: `true` when the legacy retrieval returned no document (`no_documents_retrieved`), the legacy reranker kept none of the matched documents (`reranker_selected_nothing`), or refused the input (`reranker_input_too_long`). On the agentic path abstention is a mechanism, not a flag — the verdict's `insufficient_evidence.required` is its successor (see that row). Defaults to `false`. |
+| `filter_labels`              | The labels the retrieval filtered on, the query's scope. Empty list when the query was unfiltered. On the STORED record: absent on queries saved before this field existed, `null` when the metadata event arrived without it. Consumers must accept `null` and absent alike.                                                                        |
+| `query_translation_status`   | What the query-translation step fed the embedder: `translated` (the query was translated to English before embedding), `passthrough_english` (the query is established English — declared by the client or concluded by detection), `passthrough_unknown_language` (no language could be established, so the query was embedded as-is), `fallback_timeout` (the translation service timed out; the untranslated query was embedded) or `fallback_error` (the translation failed; the untranslated query was embedded). Diagnostic only — a chat client renders the answer, not this field. **Keyed by presence**: absent on a stored turn that predates the field. |
+| `answer_translation_status`  | The AGENTIC lanes' answer-side counterpart: how the answer's translation leg ended, in the same frozen V05 vocabulary as `query_translation_status` (`translated` — the answer was delivered in the requested language; `passthrough_english` / `passthrough_unknown_language` — no translation was needed, the answer stands as produced; `fallback_timeout` / `fallback_error` — the translation was attempted and failed, the English original stands). Written only by the agentic lanes, and only to the STORED record — it never rides the live `metadata` event (that frame is written before the translation settles), so its live carrier is the `done` frame's `queryTranslationStatus` — and that carrier exists only on the paths where the leg ran (the post-stream translation). On the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced at all. **Keyed by presence**: absent when no translation was asked for — the leg never ran. A leg that RAN writes the key even when it skipped the translation (a GPU translation API that is not configured reports `passthrough_english`). **Record taxonomy**: a turn saved before the agentic migration carries `query_translation_status` (the query-side fact); an agentic turn carries `answer_translation_status` (the answer-side fact) — never both. Diagnostic only. |
 | `abstention_reason`          | Machine-readable cause. `no_documents_retrieved` — the retrieval returned no document for the query (a scoped query whose label filter matched nothing); `reranker_selected_nothing` — the retrieval matched documents but the reranker kept none of them (the scope was fine; do not blame the label); `reranker_input_too_long` — the reranker refused an oversized input. (`translation_input_too_long` is a different transport: it surfaces as an HTTP 422, not as a metadata event.) Defaults to `null`.                                                                                                                                                           |
-| `grounding_status`           | The AGENTIC lanes' tri-state verdict (`grounded` \| `ungrounded` \| `unverified`), from the verification pipeline at finalize (`docs/agentic-wire-contract.md` §3, the `verdict` kind). A legacy turn carries none of the verdict fields; the legacy `is_grounded` fallback decides the answer-level warning alone. **Keyed by presence** on the wire: absent on every legacy turn. |
+| `grounding_status`           | The tri-state verdict (`grounded` \| `ungrounded` \| `unverified`), from the verification pipeline at finalize (`docs/agentic-wire-contract.md` §3, the `verdict` kind). A turn saved before the agentic migration carries none of the verdict fields; the legacy `is_grounded` fallback decides the answer-level warning alone there. **Keyed by presence** on the wire. |
 | `insufficient_evidence`      | The AGENTIC lanes' mechanical insufficiency decision (`{required: boolean, reasons: string[]}`), carried on every verdict-carrying turn. `required: true` means the delivered text is the standard insufficiency message — nothing was drafted from evidence — and the client renders the dedicated no-evidence caption keyed on this field beside `grounding_status: "unverified"`. **Keyed by presence** on the wire: a producer older than the field carries no decision, and clients treat absence exactly like `required: false`. |
 | `grounding_unsupported`      | The AGENTIC lanes' judge annotation (ADR agentic-016, #2387): verbatim short quotes of the factual assertions the grounding judge could not ground in the cited passages, when the verdict is `ungrounded`. Diagnostic/measurement substrate — no client renders it yet. **Keyed by presence**: absent when the annotation is empty (a grounded verdict, a mechanical verdict, or a producer older than the field). |
-| `confidence_score` (agentic) | EVERY agentic turn carries `null` — "never reported", verdict or not (a run whose verdict never arrived carries no zero either): the tri-state verdict replaced the legacy synthetic score, so no number is fabricated (a `0` would render as a measured "0 %" and poison the confidence aggregates). The legacy lanes keep their numeric value. Consumers must accept `null` and hide the confidence row on it. |
-| `source_documents` (agentic) | The ANSWER'S BASIS, not the served pool (#2366): the citations the delivered answer rests on. A grounded answer lists exactly what its citations claim; an insufficiency answer's delivered text cites nothing, so the projection is EMPTY even when the run's diagnostics hold served passages (those ride the verdict's `citations` field for diagnostics, not the client panel); an ungrounded answer's rows stay as diagnostics and clients collapse the panel behind the ungrounded chip. A legacy turn's `source_documents` keeps the chatqna semantics (the kept chunks). |
+| `confidence_score` (agentic) | EVERY agentic turn carries `null` — "never reported", verdict or not (a run whose verdict never arrived carries no zero either): the tri-state verdict replaced the legacy synthetic score, so no number is fabricated (a `0` would render as a measured "0 %" and poison the confidence aggregates). A stored pre-migration turn keeps its numeric value. Consumers must accept `null` and hide the confidence row on it. |
+| `source_documents` (agentic) | The ANSWER'S BASIS, not the served pool (#2366): the citations the delivered answer rests on. A grounded answer lists exactly what its citations claim; an insufficiency answer's delivered text cites nothing, so the projection is EMPTY even when the run's diagnostics hold served passages (those ride the verdict's `citations` field for diagnostics, not the client panel); an ungrounded answer's rows stay as diagnostics and clients collapse the panel behind the ungrounded chip. A stored pre-migration turn's `source_documents` keeps the legacy semantics (the kept chunks). |
 
 ### Streaming translation (issue #829)
 
@@ -931,9 +921,10 @@ flipping at the end. When enabled:
   (on the agentic path the per-unit relay needs a GPU-backed translator).
   Set it to `0` for the English-then-flip path: the per-unit relay is off
   and the finished answer is translated at the end of the stream instead —
-  on the legacy path by the request-resolved translator (the CPU model only
-  when the deployment resolves it to `cpu`), on the agentic path by the
-  GPU-only leg, which is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
+  on the GPU-only end-of-stream leg, which is skipped (and the answer stays
+  in English) when no GPU translation API is configured — a `GPU_NODE_HOST`
+  or an explicit translation endpoint (the in-cluster worker alone is
+  compose’s pass-through default, not a configuration).
 
 The flag is read by `src/domain/translation/language-request.js`
 (`streamingTranslationEnabled()`) and is a **string comparison**: unset
@@ -946,11 +937,11 @@ a restart to take the change.
 
 ### Environment control
 
-SSE is enabled by default — any value of `OPEA_STREAMING` other than the
+SSE is enabled by default — any value of `CHAT_STREAMING_ENABLED` other than the
 literal string `'false'` enables it. Disable explicitly:
 
 ```bash
-OPEA_STREAMING=false   # POST /api/queries/stream returns 501 STREAMING_DISABLED
+CHAT_STREAMING_ENABLED=false   # POST /api/queries/stream returns 501 STREAMING_DISABLED
 ```
 
 The 501 response body:
@@ -958,7 +949,7 @@ The 501 response body:
 ```json
 {
   "error": "STREAMING_DISABLED",
-  "message": "SSE streaming is disabled. Set OPEA_STREAMING=true to enable."
+  "message": "SSE streaming is disabled. Set CHAT_STREAMING_ENABLED=true to enable."
 }
 ```
 
@@ -966,15 +957,16 @@ The 501 response body:
 
 | Symptom                                                              | Likely cause                                                                                                         |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| HTTP 501 `STREAMING_DISABLED`                                        | `OPEA_STREAMING=false`                                                                                               |
+| HTTP 501 `STREAMING_DISABLED`                                        | `CHAT_STREAMING_ENABLED=false`                                                                                               |
 | HTTP 401 `UNAUTHENTICATED`                                           | Bearer token missing or invalid                                                                                      |
 | HTTP 400 `UNSUPPORTED_LANGUAGE`                                      | The requested language is not one the deployment can serve. Refused before the stream opens — nothing was generated  |
 | HTTP 400 (an invalid request, no envelope code)                       | The request body misses a required field. The caller's own message names it — refused before the stream opens            |
-| Stream starts then stops with `CHATQNA_STREAM_ERROR`                 | Upstream OPEA ChatQnA failure (timeouts, refused)                                                                    |
+| Stream starts then stops with `AGENT_STREAM_ERROR`                 | The agent service's stream was cut before the answer completed (the service stopped, or a proxy answered 200 with an empty body). The turn is saved as interrupted |
+| Stream starts then stops with `AGENT_RUN_ERROR`                    | The agent run failed. The frame's message is the agent's own                                                          |
 | Stream starts then stops with `STREAM_ERROR`                         | Generic upstream stream error                                                                                        |
 | Answer arrives in English, `done` carries `translationFailed: true`  | The translation backend did not answer. Not a stream failure — the answer is complete, only its language is not      |
 | Answer arrives in English, `done` carries `translationFailed: false` | No translation was asked for: the request named English, named `"auto"`, or named no language at all. Nothing failed |
-| Stream silently hangs and times out                                  | Upstream ChatQnA unresponsive; check `CHATQNA_STREAM_TIMEOUT` (default 3600000 ms = 60 min)                          |
+| Stream silently hangs and times out                                  | The agent service is not answering; check `AGENT_UPSTREAM_TIMEOUT_MS` (default 3600000 ms = 60 min)                  |
 
 ## Static & operational endpoints
 
@@ -1045,7 +1037,7 @@ Most files now live in document-repository; `/Uploads` is a legacy path.
 
 ### `keycloakAuthMiddleware.authenticate`
 
-**Location**: `components/gov-chat-backend/middleware/keycloak-auth-middleware.js`
+**Location**: `components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js`
 **Use**: validates the Bearer token, JIT-provisions (or refreshes) the
 ArangoDB user record, blocks soft-deleted users, attaches `req.user` and
 `req.claims` for downstream handlers.
@@ -1070,7 +1062,7 @@ service-category, translation, and weather routes; per-route for the
 
 ### `keycloakAuthMiddleware.requireAdmin`
 
-**Location**: same file, lines 178-194.
+**Location**: same file, lines 255-271.
 **Use**: rejects callers whose JWT `realm_access.roles` does not include
 the literal string `admin` (lowercase). Roles are read fresh from
 `req.claims.realm_access.roles` (set on every request from the verified
@@ -1080,18 +1072,19 @@ JWT), never from the cached ArangoDB user document.
 
 ### `authorizeRole(['Admin'])` (document-repository only)
 
-**Location**: `components/document-repository/src/middlewares/keycloak-auth-middleware.js:168`
+**Location**: `components/document-repository/src/middlewares/keycloak-auth-middleware.js:192`
 **Use**: equivalent gate on the document-repository side. The middleware
-reads `req.user.role` (singular, normalized to `Admin` at lines 57-60)
+reads `req.user.role` (singular, normalized to `Admin` by `mapRole` at
+lines 33-58)
 and compares case-insensitively against the allowed-roles list at line
-179, so functionally it accepts the same `admin` role as the BFF — only
+203, so functionally it accepts the same `admin` role as the BFF — only
 the spelling in route definitions differs. No runtime mismatch.
 
 ### Request body limits
 
 The BFF body parser (`src/host/main.js:363`) accepts up to **50 MB** JSON /
 urlencoded bodies. Multipart on `/api/me` is capped at **10 MB**
-(`user-routes.js:38`). Multipart on `/api/files/*` is capped at **50 MB**
+(`components/gov-chat-backend/src/host/http/routers/user-routes.js:24`). Multipart on `/api/files/*` is capped at **50 MB**
 per file by default (`MAX_FILE_SIZE`).
 
 ## Pagination & filters
@@ -1149,8 +1142,9 @@ GDPR right-to-erasure is satisfied by `POST /api/me/delete`.
 ### Some legacy endpoints return `{ message }` only
 
 A few older handlers return `{ "message": "..." }` without an `error`
-code (e.g. `user-routes.js:76`, `chat-history-routes.js` fall-throughs,
-the sensitive-path blocker, the 404 fallback at `src/host/main.js:578`). Clients
+code (e.g. `components/gov-chat-backend/src/host/http/routers/user-routes.js:91`,
+`components/gov-chat-backend/src/host/http/routers/chat-history-routes.js` fall-throughs,
+the sensitive-path blocker, the 404 fallback at `src/host/main.js:579`). Clients
 should treat HTTP status as the primary signal and parse either field.
 
 The full error-code table is in [Error codes](#error-codes) above.
@@ -1158,8 +1152,8 @@ The full error-code table is in [Error codes](#error-codes) above.
 ## Rate limiting
 
 Rate limiting is enforced by Kong's `rate-limiting` plugin
-(`api-gateway-solution/new-config/kong_config.json:427-446` is the
-chat-history-route plugin on the `/api/chat` route; `:757-777` is the
+(`api-gateway-solution/new-config/kong_config.json:560` is the
+chat-history-route plugin on the `/api/chat` route; `:1035` is the
 service-level plugin on `express-api`). The admin-route (`/api/admin`)
 has no route-level plugin — only the express-api service-level
 rate-limiting applies to it.
@@ -1203,15 +1197,15 @@ Interactive API documentation is served by the BFF itself (not by Kong):
 
 Swagger definitions are inline in route files using JSDoc comments
 (`@swagger`, `@summary`, `@tags`, etc.) — `swagger-jsdoc` reads
-`./routes/*.js` at module-load time and assembles the spec. To add a new
+`./http/routers/*.js` at module-load time (`src/host/main.js:59`) and assembles the spec. To add a new
 endpoint to the spec, write the `@swagger` block above the route
 definition; no separate spec file to edit.
 
 ## CORS configuration
 
 CORS is configured in the **backend**
-(`components/gov-chat-backend/src/host/main.js:124-129`), not Kong — the Kong
-`cors` plugin entries (`kong_config.json:394, 779`) are both
+(`components/gov-chat-backend/src/host/main.js:124-168`), not Kong — the Kong
+`cors` plugin entries (`kong_config.json:525, 1059`) are both
 `enabled: false`.
 
 | Setting                  | Value                                                                                                                    |
@@ -1235,7 +1229,7 @@ or ultra-lean stacks:
 
 | Env var                | Default                   | Effect                                                                       |
 | ---------------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `ENABLE_METRICS`       | `true`                    | When `false`, the metrics middleware is a no-op (`metrics-middleware.js:26`) |
+| `ENABLE_METRICS`       | `true`                    | When `false`, the metrics middleware is a no-op (`components/shared/lib/metrics-middleware.js:29`) |
 | `ENABLE_OBSERVABILITY` | `false` (compose default) | Enables the broader OTel Collector / Victoria* stack                         |
 
 `ENABLE_METRICS=false` is the right knob for a load test where every µs
@@ -1252,8 +1246,8 @@ contract.
 
 ## Related
 
-- [Reference → OPEA protocol](/docs/reference/opea-protocol/) — backend
-  ↔ ChatQnA
+- [Reference → OPEA protocol surface](/docs/reference/opea-protocol/) — the
+  surviving OPEA (dataprep) contract
 - [Operations → Health checks](/docs/operate/health-checks/)
 - [Operations → Security hardening](/docs/operate/security-hardening/)
 - [Architecture Overview](/docs/architecture/architecture/) — service

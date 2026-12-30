@@ -1,23 +1,32 @@
 /**
- * The ROCm branches of deploy/ansible/templates/env.j2 — rendered, not
- * read.
+ * The ROCm branches of the Ansible deployment templates — rendered, not
+ * read: deploy/ansible/templates/env.j2, gpu-proxy.conf.j2 and
+ * docker-compose.gpu.yaml.j2.
  *
- * env.j2 is the deployment's .env producer, and its ROCm rows live inside
- * Jinja conditionals. A static read of the template cannot say whether a
- * row renders on a given deployment, and a mistake here is invisible
- * until a deployment starts: the app stack then posts to a route that
- * answers nothing, per call, long after the deploy reported success.
+ * The ROCm rows live inside Jinja conditionals. A static read of a template
+ * cannot say whether a row renders on a given deployment, and a mistake here
+ * is invisible until a deployment starts: the app stack then posts to a route
+ * that answers nothing, per call, long after the deploy reported success.
  *
- * The gate renders the template for the three shapes the repository cares
- * about (NVIDIA, co-located ROCm node, remote ROCm node) with the real
- * group_vars and asserts:
- *   - the embedding trio (backend switch, base URL, RAGAS embedder base)
- *     renders ONLY on the ROCm shapes;
+ * The gate renders the templates for the three shapes the repository cares
+ * about (NVIDIA, co-located ROCm node, remote ROCm node), plus the
+ * rocm_pooling split-venue toggles (false or 0, quoted or not), with the
+ * real group_vars/ROCm vars and asserts:
+ *   - the embedding rows (backend switch, base URL, RAGAS embedder base)
+ *     render ONLY on the ROCm shapes, and the vLLM rows are omitted when
+ *     rocm_pooling is false or 0;
  *   - the NVIDIA render carries none of it — the NVIDIA deployment keeps
  *     the TEI path and its .env is unchanged;
  *   - the base URL the ROCm shapes carry points at the shape's own GPU
  *     endpoint (the co-located node's address, the remote node's host),
- *     never at the local vLLM service that does not run there.
+ *     never at the local vLLM service that does not run there;
+ *   - the gpu-proxy routes /rerank/ to TEI in every shape, and /
+ *     v1/embeddings to the vLLM pooling instance only while rocm_pooling
+ *     is enabled;
+ *   - the GPU-node compose template renders vllm-embedding with the
+ *     rocm-models profile only for ROCm with rocm_pooling enabled;
+ *   - a quoted rocm_pooling value renders exactly like the unquoted one in
+ *     every template (the profile flags' spelling contract).
  *
  * The gate skips when the renderer cannot run (a machine without python3,
  * jinja2 or yaml is not a broken repository). CI installs all three.
@@ -25,10 +34,13 @@
 
 const { spawnSync } = require('child_process');
 const path = require('path');
+const YAML = require('yaml');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const RENDERER = path.join(REPO_ROOT, 'tests/config-validator/tools/render_env_template.py');
 const RENDER_TIMEOUT_MS = 60000;
+/** The renders already made, keyed by renderCase's arguments. */
+const rendered = new Map();
 
 /**
  * Can the renderer run? (python3 + jinja2 + yaml + the template's variables)
@@ -50,20 +62,33 @@ function probeRenderer() {
 }
 
 /**
- * Render one case.
+ * Render one case. A render depends on nothing but its arguments, so one
+ * (case, template, sets) triple is rendered once, however many tests ask.
  *
  * @param {string} name - the case name
- * @returns {string} the rendered .env
+ * @param {string} [template] - the template to render (env | gpu-proxy | gpu-compose)
+ * @param {string[]} [sets] - key=value overrides passed to the renderer
+ * @returns {string} the rendered template
  */
-function renderCase(name) {
-  const result = spawnSync('python3', [RENDERER, name], {
-    encoding: 'utf8',
-    timeout: RENDER_TIMEOUT_MS
-  });
-  if (result.status !== 0) {
-    throw new Error(`rendering ${name} failed: ${(result.stderr || '').trim()}`);
+function renderCase(name, template = 'env', sets = []) {
+  const key = JSON.stringify([name, template, sets]);
+  if (!rendered.has(key)) {
+    const args = [
+      RENDERER,
+      ...(template === 'env' ? [] : ['--template', template]),
+      ...sets.flatMap((value) => ['--set', value]),
+      name
+    ];
+    const result = spawnSync('python3', args, {
+      encoding: 'utf8',
+      timeout: RENDER_TIMEOUT_MS
+    });
+    if (result.status !== 0) {
+      throw new Error(`rendering ${template} for ${name} failed: ${(result.stderr || '').trim()}`);
+    }
+    rendered.set(key, result.stdout);
   }
-  return result.stdout;
+  return rendered.get(key);
 }
 
 /**
@@ -117,20 +142,79 @@ describeRender('ROCm env.j2 render gate', () => {
   });
 
   test('the NVIDIA deployment renders no ROCm embedding rows', () => {
-    // The NVIDIA deployment keeps TEI for every embedding consumer: the
-    // corpus, the retriever's fallback branch AND the query encoder. Any
-    // of these rows appearing here would silently move an NVIDIA
-    // deployment's vectors onto another model.
+    // The NVIDIA deployment keeps TEI for embeddings: any of these rows
+    // appearing here would silently move an NVIDIA deployment's vectors
+    // onto another model.
     expect(variable(nvidia, 'EMBEDDING_BACKEND')).toBeNull();
     expect(variable(nvidia, 'EMBEDDING_VLLM_ENDPOINT')).toBeNull();
-    expect(variable(nvidia, 'RERANKER_VLLM_ENDPOINT')).toBeNull();
+  });
+
+  test('no shape renders the retired vLLM reranker rows', () => {
+    // #3142 removed the `vllm-reranker` service; retrieval-service and the
+    // gpu-proxy `/rerank/` route stay on the TEI reranker.
+    for (const [name, text] of [
+      ['nvidia', nvidia],
+      ['rocm-local', local],
+      ['rocm-remote', remote]
+    ]) {
+      for (const key of [
+        'RERANKER_BACKEND',
+        'RERANKER_VLLM_ENDPOINT',
+        'RERANKER_VLLM_MODEL',
+        'RERANKER_VLLM_MAX_MODEL_LEN'
+      ]) {
+        expect({ name, key, value: variable(text, key) }).toEqual({ name, key, value: null });
+      }
+    }
   });
 
   test('the NVIDIA deployment still points its RAGAS embedder at TEI', () => {
     expect(variable(nvidia, 'RAGAS_EMBED_BASE_URL')).toBe('http://tei:80');
+    // The NVIDIA path keeps the TEI dialect: the shared default, unchanged.
+    expect(variable(nvidia, 'RAGAS_EMBED_API')).toBe('tei');
   });
 
-  test('the co-located ROCm node renders the embedding trio', () => {
+  // Both spellings of OFF, false and 0, for each reader: an equality probe
+  // cannot see a reader that turned both spellings of one value on, so a
+  // reader's OFF is asserted per value.
+  test.each([
+    ['rocm-local', 'false'],
+    ['rocm-local', '0'],
+    ['rocm-remote', 'false'],
+    ['rocm-remote', '0']
+  ])('%s / rocm_pooling=%s omits the vLLM embedding rows so dataprep falls back to TEI', (name, value) => {
+    const text = renderCase(name, 'env', [`rocm_pooling=${value}`]);
+    expect({
+      name,
+      value,
+      backend: variable(text, 'EMBEDDING_BACKEND'),
+      endpoint: variable(text, 'EMBEDDING_VLLM_ENDPOINT')
+    }).toEqual({ name, value, backend: null, endpoint: null });
+    expect(variable(text, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\//);
+  });
+
+  test('every ROCm shape pairs the OpenAI RAGAS base URL with the openai dialect', () => {
+    // ragas_engine.build_embeddings: the `tei` dialect posts {base}/embed and
+    // `openai` posts {base}/embeddings. The ROCm base ends in /v1 and the
+    // gpu-proxy answers 404 on /v1/embed, so a ROCm render that left the
+    // shared `tei` default in place would 404 every RAGAS embed call. The
+    // dialect is right in both pooling states: /v1/embeddings fronts vLLM
+    // when pooling is on and TEI's OpenAI-compatible route when it is off.
+    for (const [name, text] of [
+      ['rocm-local', local],
+      ['rocm-remote', remote],
+      ['rocm-local-pooling-off', renderCase('rocm-local', 'env', ['rocm_pooling=false'])],
+      ['rocm-remote-pooling-off', renderCase('rocm-remote', 'env', ['rocm_pooling=false'])]
+    ]) {
+      expect({ name, api: variable(text, 'RAGAS_EMBED_API'), base: variable(text, 'RAGAS_EMBED_BASE_URL') }).toEqual({
+        name,
+        api: 'openai',
+        base: expect.stringMatching(/^https:\/\/.*\/v1$/)
+      });
+    }
+  });
+
+  test('the co-located ROCm node renders the embedding rows', () => {
     expect(variable(local, 'EMBEDDING_BACKEND')).toBe('vllm');
     // The co-located node's own address (the GPU node's TLS proxy), not
     // the app stack's local vllm service — that service does not run on a
@@ -139,7 +223,7 @@ describeRender('ROCm env.j2 render gate', () => {
     expect(variable(local, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\/10\.0\.0\.5:\d+\/v1$/);
   });
 
-  test('the remote ROCm node renders the embedding trio against the node host', () => {
+  test('the remote ROCm node renders the embedding rows against the node host', () => {
     expect(variable(remote, 'EMBEDDING_BACKEND')).toBe('vllm');
     expect(variable(remote, 'EMBEDDING_VLLM_ENDPOINT')).toMatch(/^https:\/\/gpu\.example\.org:\d+$/);
     expect(variable(remote, 'RAGAS_EMBED_BASE_URL')).toMatch(/^https:\/\/gpu\.example\.org:\d+\/v1$/);
@@ -164,7 +248,103 @@ describeRender('ROCm env.j2 render gate', () => {
 
   test('the ROCm shapes force the TLS skip the self-signed node needs', () => {
     // Without it every model call to the node fails a certificate check.
-    expect(variable(local, 'OPEA_SSL_SKIP_VERIFY')).toBe('1');
-    expect(variable(remote, 'OPEA_SSL_SKIP_VERIFY')).toBe('1');
+    expect(variable(local, 'MODEL_SSL_SKIP_VERIFY')).toBe('1');
+    expect(variable(remote, 'MODEL_SSL_SKIP_VERIFY')).toBe('1');
+  });
+});
+
+/**
+ * The proxy_pass target of one nginx location block in a rendered
+ * gpu-proxy.conf.
+ *
+ * @param {string} text - rendered nginx config
+ * @param {string} location - exact location prefix, e.g. "/rerank/"
+ * @returns {string} the proxy_pass URL without trailing semicolon
+ */
+function proxyPass(text, location) {
+  const start = text.indexOf(`location ${location} {`);
+  expect({ location, found: start >= 0 }).toEqual({ location, found: true });
+  const block = text.slice(start, text.indexOf('}', start));
+  const match = block.match(/proxy_pass\s+([^;]+);/);
+  expect(match).not.toBeNull();
+  return match[1];
+}
+
+describeRender('ROCm gpu-proxy.conf.j2 render gate', () => {
+  let nvidiaProxy;
+  let rocmProxy;
+
+  beforeAll(() => {
+    nvidiaProxy = renderCase('nvidia', 'gpu-proxy');
+    rocmProxy = renderCase('rocm-local', 'gpu-proxy');
+  });
+
+  test('NVIDIA keeps every route on the TEI instances', () => {
+    expect(proxyPass(nvidiaProxy, '/embed/')).toBe('http://tei-embedding:80/');
+    expect(proxyPass(nvidiaProxy, '/rerank/')).toBe('http://tei-reranker:80/');
+    expect(proxyPass(nvidiaProxy, '/v1/embeddings')).toBe('http://tei-embedding:80/v1/embeddings');
+  });
+
+  test('ROCm flips only /v1/embeddings to the vLLM pooling instance; /embed/ and /rerank/ stay TEI', () => {
+    expect(proxyPass(rocmProxy, '/embed/')).toBe('http://tei-embedding:80/');
+    expect(proxyPass(rocmProxy, '/rerank/')).toBe('http://tei-reranker:80/');
+    expect(proxyPass(rocmProxy, '/v1/embeddings')).toBe('http://vllm-embedding:8000/v1/embeddings');
+  });
+
+  test.each(['false', '0'])('rocm_pooling=%s keeps /v1/embeddings on the TEI embedder', (value) => {
+    const proxy = renderCase('rocm-local', 'gpu-proxy', [`rocm_pooling=${value}`]);
+    expect(proxyPass(proxy, '/embed/')).toBe('http://tei-embedding:80/');
+    expect(proxyPass(proxy, '/rerank/')).toBe('http://tei-reranker:80/');
+    expect(proxyPass(proxy, '/v1/embeddings')).toBe('http://tei-embedding:80/v1/embeddings');
+  });
+});
+
+describeRender('ROCm GPU-node compose template render gate', () => {
+  test('rocm_pooling=true renders vllm-embedding with the rocm-models profile', () => {
+    const parsed = YAML.parse(renderCase('rocm-local', 'gpu-compose'));
+    expect(parsed.services['vllm-embedding']).toBeDefined();
+    expect(parsed.services['vllm-embedding'].profiles).toEqual(['rocm-models']);
+  });
+
+  test.each(['false', '0'])('rocm_pooling=%s omits vllm-embedding while keeping the TEI services', (value) => {
+    const parsed = YAML.parse(renderCase('rocm-local', 'gpu-compose', [`rocm_pooling=${value}`]));
+    expect(parsed.services['vllm-embedding']).toBeUndefined();
+    expect(parsed.services['tei-embedding']).toBeDefined();
+    expect(parsed.services['tei-reranker']).toBeDefined();
+  });
+
+  test('the NVIDIA render carries no vllm-embedding', () => {
+    // The shared group_vars leave the LLM model id undefined (the deployment
+    // discovers it); the compose template names it as mandatory, so this
+    // render states one.
+    const parsed = YAML.parse(
+      renderCase('nvidia', 'gpu-compose', ['vllm_llm_model_id=ibm-granite/granite-3.3-2b-instruct'])
+    );
+    expect(parsed.services['vllm-embedding']).toBeUndefined();
+  });
+});
+
+describeRender('ROCm rocm_pooling spelling gate', () => {
+  // The flag contract of the profile flags (tests/ansible-flags): a quoted
+  // and an unquoted value must gate identically. A bare truthiness test
+  // reads the string "false" as ON — the app .env would then keep the vLLM
+  // pin against a node that renders no pooling instance, and every ingest
+  // is refused at the embed-window probe.
+  test.each([
+    ['env', 'rocm-local'],
+    ['env', 'rocm-remote'],
+    ['gpu-proxy', 'rocm-local'],
+    ['gpu-compose', 'rocm-local']
+  ])('%s / %s: a quoted value renders exactly like the unquoted one', (template, name) => {
+    for (const spelling of ['false', 'true', '0', '1']) {
+      const quoted = renderCase(name, template, [`rocm_pooling="${spelling}"`]);
+      const unquoted = renderCase(name, template, [`rocm_pooling=${spelling}`]);
+      expect({ template, name, spelling, same: quoted === unquoted }).toEqual({
+        template,
+        name,
+        spelling,
+        same: true
+      });
+    }
   });
 });

@@ -1,6 +1,6 @@
 {{- $agent := .Values.agent | default dict -}}
 {{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
-{{- if and (eq true $agent.enabled) ($dataArangodb.enabled | default false) }}
+{{- if $dataArangodb.enabled | default false }}
 {{- /*
   Egress fence for the agent run store's provisioning Job (ADR-017 D2) —
   pre-install,pre-upgrade HOOK (weight -2) since #3052, like its two

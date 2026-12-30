@@ -61,15 +61,17 @@ gpu_vendor: rocm
 #   rocm_gpu_node_local: true   — the GPU node IS this host (single-server
 #     ROCm venue: the app stack shares the machine with the GPU-node
 #     stack). Renders SECTION 18B in the app .env: co-located endpoints
-#     (https://<ansible_host>:<port>/...), the forced OPEA_SSL_SKIP_VERIFY=1
-#     (the node cert is self-signed) and the Task-14 reranker trio. The
-#     app host must ALSO be in the swarm_managers group, so this file
-#     applies to it.
+#     (https://<ansible_host>:<port>/...), the forced MODEL_SSL_SKIP_VERIFY=1
+#     (the node cert is self-signed) and the embedding rows (the vLLM pair
+#     when rocm_pooling is true, plus the RAGAS pair in both states). The
+#     app host must ALSO be in the swarm_managers group, and the same
+#     flags must be set in its group_vars: deploy.yml renders the app
+#     `.env` and does not read this file.
 #
 #   rocm_gpu_node_remote: true  — the GPU node is ANOTHER machine. Set it
 #     (with gpu_node_host) in the APP host's group_vars, and set
 #     rocm_gpu_node_local to false here. Renders SECTION 18's remote
-#     sub-block: the endpoint overrides plus the same reranker trio and
+#     sub-block: the endpoint overrides plus the same embedding rows and
 #     the forced TLS skip (same self-signed node).
 #
 # The default below is the co-located topology — the one this group
@@ -82,50 +84,48 @@ gpu_vendor: rocm
 # call, not at deploy time (MR !968 review).
 rocm_gpu_node_local: true
 
-# Task 14 — GPU reranker: the TEI ROCm image cannot run on gfx1151
-# (Instinct-only kernels; see the spike results), so the /rerank/ proxy
-# route flips to the third vLLM instance rendered by the
-# gpu_vendor == 'rocm' branch of templates/docker-compose.gpu.yaml.j2. The
-# app side selects the same backend with RERANKER_BACKEND=vllm (rendered
-# in env.j2 SECTION 18B).
 # The pooling toggle (deploy-gpu.yml's deploy/validate plays assemble the
 # compose --profile argument from it; default true via `| default(true)`).
 #
 #   rocm_pooling: true   — single-server venue (the documented topology):
-#     the two pooling vLLM instances (vllm-reranker, vllm-embedding) start
-#     locally; RERANKER_BACKEND / EMBEDDING_BACKEND stay vllm in
-#     env.strixhalo.
+#     the pooling vLLM instance (vllm-embedding) starts locally, and the
+#     app `.env` rendered by deploy.yml pins the vLLM embedder.
 #
-#   rocm_pooling: false  — split venue: the node's gpu-proxy routes
-#     /rerank and /v1/embeddings to the node-side TEI instances, so unset
-#     RERANKER_BACKEND / EMBEDDING_BACKEND in env.strixhalo the same way
-#     (see its header). The pooling services do not render (compose
-#     profiles are resolved inside the loader — a profile-disabled
-#     service is absent from the file docker compose up receives) and
-#     their ~4.6 GiB of GTT stays unclaimed.
+#   rocm_pooling: false  — split venue: the pooling service does not render
+#     (compose profiles are resolved inside the loader — a profile-disabled
+#     service is absent from the file docker compose up receives), its GTT
+#     stays unclaimed, and the node's `/v1/embeddings` route stays on TEI.
+#
+#     The APP stack is a separate playbook: deploy.yml renders the app
+#     `.env` and does NOT read this file. Set `rocm_pooling: false` on the
+#     app host too (with the other ROCm flags in its group_vars) for the
+#     app `.env` to omit the vLLM embedding pin. Left unset there, dataprep
+#     keeps EMBEDDING_BACKEND=vllm and its embed calls reach the node's
+#     `/v1/embeddings`, which then answers through TEI; its window probe at
+#     `{node}/v1/models` is not routed by the proxy, so the ingest is
+#     refused unless dataprep_embed_max_input_length is set. Unsetting
+#     EMBEDDING_BACKEND in env.strixhalo changes neither side: on this path
+#     that file is only the GPU-node compose env, and no GPU-node service
+#     reads the variable.
 #
 # The path-based smoke tests hit the PROXY routes (/rerank/, /embed/),
 # which answer through whatever backend each route carries — they stay
 # valid in both states.
+#
+# Spelling: true/false or 1/0, quoted or not — every reader of the flag
+# applies the same test. The GPU-node plays do not validate it: a value
+# outside that set (null, a typo such as `enabled`, a quoted "yes") reads as
+# ON here and an empty or blank value reads as OFF; deploy.yml refuses both
+# on the app host.
 rocm_pooling: true
 
-gpu_rerank_upstream: vllm-reranker:8000
-# Task 14 mirror — the EMBEDDING side. The node's TEI ROCm image cannot run
-# on gfx1151 either, so the node's embedder is a fourth vLLM instance (the
-# same j2 branch) and the proxy's /v1/embeddings route flips to it. The
-# TEI-shaped route (/embed/) stays on the CPU TEI: the OPEA embedding
-# microservice and the okf-server's frontmatter service speak that shape,
-# and vLLM serves no TEI /embed route.
+# The /rerank/ proxy route stays on the TEI reranker: after #3142 the only
+# remaining caller is retrieval-service, which speaks the TEI /rerank shape.
+# The node's TEI ROCm image cannot run on gfx1151, so the CPU TEI image is
+# rendered by the GPU-node stack; the /v1/embeddings route flips to the vLLM
+# embedding instance via gpu_embedding_upstream.
 gpu_embedding_upstream: vllm-embedding:8000
 vllm_embedding_model_id: BAAI/bge-large-en-v1.5
-vllm_reranker_model_id: BAAI/bge-reranker-v2-m3
-# The window the rerank instance is started with (--max_model_len). The
-# app-side reranker wrapper enforces the input-length contract against
-# it: vLLM truncates an over-long (query, doc) pair instead of refusing
-# it, so without this the client cannot tell a truncated pair from a
-# scored one (MR !968 review). Keep it equal to the instance's
-# --max_model_len.
-vllm_reranker_max_model_len: 8192
 
 # CPU-TEI batch caps (code review finding 3, 2026-11-18): the GPU-node stack
 # runs CPU TEI on this class of hardware (the TEI ROCm image cannot run on

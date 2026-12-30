@@ -24,31 +24,34 @@ failure that looks like a code regression.
 Always replicate the CI install order before running tests locally:
 
 ```bash
+# Every line runs from the repository root (subshells: pasting the whole
+# block never leaves you in the wrong directory)
+
 # Backend (gov-chat-backend) — CI does shared/lib FIRST, then backend
-cd components/shared/lib && npm ci
-cd ../gov-chat-backend && npm ci
+(cd components/shared/lib && npm ci)
+(cd components/gov-chat-backend && npm ci)
 
 # Frontend (gov-chat-frontend)
-cd components/gov-chat-frontend && npm ci
+(cd components/gov-chat-frontend && npm ci)
 
 # Document repository
-cd components/document-repository && npm ci
+(cd components/document-repository && npm ci)
 
 # OKF server
-cd components/okf-server && npm ci
+(cd components/okf-server && npm ci)
 
 # Config validator
-cd tests/config-validator && npm ci
+(cd tests/config-validator && npm ci)
 
 # E2E suite (ESLint only — the Playwright runtime itself resolves from the root node_modules);
 # ALSO required by tests/config-validator's suite: the #1716 behavioral probe runs this eslint binary
-cd tests/e2e && npm ci
+(cd tests/e2e && npm ci)
 
 # OPEA overlay (Python venv recommended — uv per project convention)
-cd genie-ai-overlay && uv venv .venv && source .venv/bin/activate && uv pip install -e .[test]
+(cd genie-ai-overlay && uv venv .venv && source .venv/bin/activate && uv pip install -e .[test])
 
 # Mobile
-cd mobile/genie_ai_mobile && flutter pub get
+(cd mobile/genie_ai_mobile && flutter pub get)
 ```
 
 CI does the same sequencing (`.gitlab-ci.yml` test jobs). Match it locally.
@@ -60,7 +63,6 @@ CI does the same sequencing (`.gitlab-ci.yml` test jobs). Match it locally.
 cd components/gov-chat-backend && npm test                # All backend tests
 cd components/gov-chat-backend && node --test scripts/verifier-real-crypto.node-test.js  # Real-crypto OIDC verifier suite (DW-434/435; jest cannot require the ESM-only `jose`)
 cd components/gov-chat-backend && npm run test:contract   # Route handler tests only
-cd components/gov-chat-backend && npm run test:coverage   # With coverage report
 
 cd components/gov-chat-frontend && npm test                # All frontend tests
 cd components/gov-chat-frontend && npm run test:contract  # Controller/middleware tests only
@@ -96,12 +98,13 @@ an unwired, undocumented directory is how the drift starts.
 | Entry | What it is | Run by |
 |---|---|---|
 | `ansible-non-root/` | render+tokenize gate for the ansible probe/heal commands | CI `docs:validate` |
-| `ansible-flags/` | the profile/flag coercion gate (`check-flag-gates.sh`) — a quoted and an unquoted value must gate identically, and an uninterpretable value must be refused | CI `docs:validate` |
+| `ansible-flags/` | the profile/flag coercion gate (`check-flag-gates.sh`) — a quoted and an unquoted value must gate identically, and an uninterpretable value must be refused; it also renders the agent secrets' vault assert through ansible (an unset, a null, an empty and a blank secret are refused) | CI `docs:validate` |
 | `ci-provisioning/` | CI provisioning harness (venue fixtures for pipelines) | CI `config:provisioning-harness` |
 | `compose-non-root/` | the #1227 no-root RUNTIME gate (`check-runtime.sh`) — rules 1–3 against a converged stack | manual (`bash tests/compose-non-root/check-runtime.sh <project>`); CI runs it once via `.e2e_integration_base`; static half in config-validator |
 | `config/ssl/` | `genie_ssl_patch` unit tests | CI `test:sitecustomize` |
 | `config-validator/` | env coverage, e2e executed-set pin, tree gates (venue-origin, handle-locators, stray-copy) | CI `config:validate` |
 | `dependencies/` | licence-detector tests (`scripts/dependencies/` script) | CI `test:dependencies-scripts` |
+| `docs-validate/` | the docs:validate galaxy-trigger shape gate (`check-galaxy-trigger-shapes.sh` — reads the fallback trigger's pattern out of `.gitlab-ci.yml` and pins the endpoint-failure shapes that must match and the loud shapes that must not, the canonical install's timeout bound, and the single controller pin) | CI `docs:validate` |
 | `e2e/` | Playwright suite — NO CI resources (operator decision 2026-11-10) | local `tests/e2e/run/run-local-e2e.sh` |
 | `integration-helpers/` | the shared real-service scaffolding of the integration suites (`arango.js` + its Python twin `arango.py`: readiness wait with caller probe, throwaway-database lifecycle; `check_report.py`: JUnit anti-skip guard; `agent_store_provision.js`: real provisioner bridge); JS components consume it via a one-line re-export at `__tests__/integration/helpers/arango.js` | consumed by each component's integration suites, all served by the one `test:integration` CI job |
 | `legacy/` | archived manual harnesses (2026-03 RAG parameter-grid sweep) — renamed off `*_test.py` so a bare pytest never collects them | nothing; revive manually if the grid sweep is needed |
@@ -220,7 +223,7 @@ GitLab CI pipeline (`.gitlab-ci.yml`) runs on every merge request with stages in
 
 1. **Lint** — ESLint (JS), Ruff (Python), Prettier format checks
 2. **Test** — Jest (backend, frontend, doc-repo), pytest (OPEA), flutter_test (mobile)
-3. **Config** — Environment-variable coverage (`config:validate`), shell-syntax gate over the `.gitlab-ci.yml` script blocks (same job — `bash -n` on every embedded block, #1306/#1322), and dependency-lock freshness (`verify:overlay-locks:retriever` / `verify:overlay-locks:reranker`). Runs before build so cheap validation fails fast.
+3. **Config** — Environment-variable coverage (`config:validate`), shell-syntax gate over the `.gitlab-ci.yml` script blocks (same job — `bash -n` on every embedded block, #1306/#1322), and dependency-lock freshness (`verify:overlay-locks` — both dataprep pairs, slim + fat; the retriever/reranker fat-lock jobs retired with the legacy-query family, #3143, and the dataprep fat pair joined the surviving job at #3155). Runs before build so cheap validation fails fast.
 4. **Build** — publish candidate images to GitLab Container Registry (`tmp/` namespace)
 5. **Scan** — Trivy container scanning of candidate images (advisory + dashboard)
 6. **E2E** — the Playwright stage. It has no CI resources (operator decision, 2026-11-10): the suite runs **locally** — `tests/e2e/run/run-local-e2e.sh`, over the whole `tests/e2e/` tree (`docs/e2e-tests/local-run.md`). The stage's rule still requires a merge train this instance never creates.
@@ -230,7 +233,7 @@ All test runners produce JUnit XML reports as CI artifacts. Pipeline blocks MR o
 
 ## Backend Test Patterns
 
-- **`createApp()` pattern**: Backend `index.js` exports `createApp()` for testability — tests create isolated Express instances via `supertest` without starting the HTTP server
+- **`createApp()` pattern**: Backend `src/host/main.js` exports `createApp()` for testability — tests create isolated Express instances via `supertest` without starting the HTTP server
 - **Module-level mocking**: `__tests__/mocks/shared-lib.js` mocks the frozen `db-connection-service` singleton via Jest `moduleNameMapper`
 - **Fixtures**: `__tests__/fixtures/` contains reusable test data (users, tokens, requests)
 - **Test structure**: `__tests__/routes/` (route handlers), `__tests__/controllers/`, `__tests__/services/`, `__tests__/middleware/`

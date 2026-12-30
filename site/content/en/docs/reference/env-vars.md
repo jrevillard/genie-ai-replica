@@ -68,23 +68,23 @@ source first** (the file in the repo), then regenerate.
 | `EMBEDDING_MODEL_ID` | `BAAI/bge-large-en-v1.5` | embedding | Any TEI-supported encoder |
 | `RERANKER_MODEL_ID` | `BAAI/bge-reranker-v2-m3` | reranker | Any TEI-supported cross-encoder |
 | `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | vllm, okf-server | Must support guided JSON (`response_format={"type":"json_object"}`). The name the vLLM container is started with (`--served-model-name`) — the pin every service reads (`VLLM_MODEL_ID` is filled from it). |
-| `VLLM_MODEL_ID` | _(empty)_ | chatqna, retriever, dataprep, okf-server | Pin the LLM name and skip discovery. Empty = discover the served model at `/v1/models`; `LLM_MODEL` is no longer read. It is the SPELLING the Python services read — their compose blocks fill it from `VLLM_LLM_MODEL_ID`, the name the vLLM container serves. okf-server receives both spellings RAW (compose and Ansible) and `envPin()` decides (`VLLM_LLM_MODEL_ID` first): the raw spelling is its escape hatch for a deployment whose OKF legs talk to another server (a proxy whose `/v1/models` is not readable), and it wins only while `VLLM_LLM_MODEL_ID` is unset. A pin must name a model the CALLED endpoint serves — a name the endpoint does not serve 404s every call. |
-| `MODEL_LLM_TIMEOUT_SECONDS` | `180` | dataprep, retriever | vLLM chat completions. Read by `core/model_http_policy.py`. On every shipped topology it is parsed but unused: its only consumer is the retriever's OpenAI-key probe, and no service is given `OPENAI_API_KEY`. |
-| `MODEL_LLM_MAX_RETRIES` | `2` | dataprep, retriever | SDK retries on 408/409/429/5xx and connection errors. `0` is honoured as a real value. Values above 10 are rejected. |
-| `MODEL_SUMMARIZER_TIMEOUT_SECONDS` | `600` | retriever | Document summarizer. A NEW ceiling, not the openai default kept. Not lowered: the call has no fallback, so its timeout becomes a 500 on the chat request. |
-| `MODEL_EMBEDDING_TIMEOUT_SECONDS` | `600` | retriever | Embedding client, OpenAI-API branch ONLY. Also a NEW ceiling — `langchain-openai` forwards `request_timeout` (default `None`), which overrides the SDK default. Lowering it yields a silently EMPTY retrieval: the except clause returns `[]` ahead of the BM25 leg. |
-| `MODEL_HUB_EMBED_TIMEOUT_SECONDS` | `600` | dataprep, retriever | The `huggingface_hub` clients under the TEI-branch `HuggingFaceEndpointEmbeddings` — the embed calls dataprep makes per node/edge/source during the graph write AND the retriever's query embed. Bounded post-construction (the langchain class cannot take a timeout kwarg; its pydantic field set moves with the pin) because both hub clients re-read their `timeout` attribute per request. Unbounded until #1381: a wedged `/embed` connection behind the shared GPU gateway accepts TCP but never answers, and one such call silently held an ingest thread — and a drain lane — for 30+ minutes with no log line. Residual: the async client's CONNECT phase stays unbounded (aiohttp `ClientTimeout(total=...)` drops it); the sync client dataprep's ingest threads actually run bounds both. |
-| `MODEL_RERANK_TIMEOUT_SECONDS` | `300` | reranker | TEI rerank. Not lowered for the same reason as the summarizer. |
+| `VLLM_MODEL_ID` | _(empty)_ | dataprep, okf-server | Pin the LLM name and skip discovery. Empty = discover the served model at `/v1/models`; `LLM_MODEL` is no longer read. It is the SPELLING the Python services read — their compose blocks fill it from `VLLM_LLM_MODEL_ID`, the name the vLLM container serves. okf-server receives both spellings RAW (compose and Ansible) and `envPin()` decides (`VLLM_LLM_MODEL_ID` first): the raw spelling is its escape hatch for a deployment whose OKF legs talk to another server (a proxy whose `/v1/models` is not readable), and it wins only while `VLLM_LLM_MODEL_ID` is unset. A pin must name a model the CALLED endpoint serves — a name the endpoint does not serve 404s every call. |
+| `MODEL_LLM_TIMEOUT_SECONDS` | `180` | dataprep, agent-service | vLLM chat completions. Read by the shared `core/model_http_policy.py` and the agent-service's model client. (The legacy retriever's OpenAI-key probe consumer is gone with the legacy family, #3143.) |
+| `MODEL_LLM_MAX_RETRIES` | `2` | dataprep | SDK retries on 408/409/429/5xx and connection errors. `0` is honoured as a real value. Values above 10 are rejected. |
+| `MODEL_SUMMARIZER_TIMEOUT_SECONDS` | `600` | — (retired consumer) | Defined by the shared HTTP policy for the document summarizer; the summarizer retired with the legacy family (#3143). Kept listed so an `.env` that still sets it is not a mystery. |
+| `MODEL_EMBEDDING_TIMEOUT_SECONDS` | `600` | dataprep | Embedding client, OpenAI-API branch ONLY. Also a NEW ceiling — `langchain-openai` forwards `request_timeout` (default `None`), which overrides the SDK default. Lowering it yields a silently EMPTY retrieval: the except clause returns `[]` ahead of the BM25 leg. |
+| `MODEL_HUB_EMBED_TIMEOUT_SECONDS` | `600` | dataprep, retrieval-service | The `huggingface_hub` clients under the TEI-branch `HuggingFaceEndpointEmbeddings` — the embed calls dataprep makes per node/edge/source during the graph write AND retrieval-service's query embed. Bounded post-construction (the langchain class cannot take a timeout kwarg; its pydantic field set moves with the pin) because both hub clients re-read their `timeout` attribute per request. Unbounded until #1381: a wedged `/embed` connection behind the shared GPU gateway accepts TCP but never answers, and one such call silently held an ingest thread — and a drain lane — for 30+ minutes with no log line. Residual: the async client's CONNECT phase stays unbounded (aiohttp `ClientTimeout(total=...)` drops it); the sync client dataprep's ingest threads actually run bounds both. |
+| `MODEL_RERANK_TIMEOUT_SECONDS` | `300` | retrieval-service | TEI rerank. Not lowered for the same reason as the summarizer. |
 | `MODEL_AUTH_TIMEOUT_SECONDS` | `300` | dataprep | Keycloak service-account token fetch. Separate from the control-plane budget because every ingestion-log write and status update waits on it, one attempt, no retry, re-raises on failure. |
-| `MODEL_CONTROL_PLANE_TIMEOUT_SECONDS` | `30` | dataprep, chatqna | Ingestion-log writes, doc-status updates, doc-repo callbacks. Not the Keycloak token fetch. |
-| `MODEL_CONNECT_TIMEOUT_SECONDS` | `30` | dataprep, reranker | The CONNECT phase ceiling for every aiohttp session this policy budgeted. `aiohttp`'s default session already carried 30 s; passing an explicit `ClientTimeout(total=...)` drops it, and `None` means no limit rather than "inherit". Raise for slow DNS or a routed mesh. |
-| `MODEL_PROBE_TIMEOUT_SECONDS` | `10` | dataprep, retriever, chatqna, okf-server | The `/v1/models` probe behind the TTL-cached model-id lookup. With no pinned name, a probe failure: chatqna → request fails closed (503); dataprep → the ingest job fails and rolls back; retriever → the summarizer is silently skipped; okf-server → the call fails loudly (503) instead of naming an unpinned model — unless the cache is warm, in which case the last known id serves (one `vllm_model_cache.serving_stale` warn per probe class and budget bucket per failure window — the quiet best-effort provenance probes share one bucket, the loud resolution paths span several, so one outage can announce itself in more than one line) and the call succeeds with the stale name; the 503 is the cold path. Raise it on a remote GPU node whose models load slowly. It is a CEILING on the probe, not the probe's budget: the probe takes at most half of the caller's own timeout, and the chat call gets what is left of it — so on the first call after each cache expiry the chat window is shorter than on the calls that follow. The remainder is per ATTEMPT: a retried call re-runs with the same window, so the wall time of a failing call can exceed the declared timeout. |
-| `MODEL_DETECT_TTL` | `60` | dataprep, retriever, chatqna, okf-server | TTL of the `/v1/models` model-id cache (seconds) — one knob for the Python services and the OKF Node services. Lower = fresher model ids, more probes. |
+| `MODEL_CONTROL_PLANE_TIMEOUT_SECONDS` | `30` | dataprep | Ingestion-log writes, doc-status updates, doc-repo callbacks. Not the Keycloak token fetch. |
+| `MODEL_CONNECT_TIMEOUT_SECONDS` | `30` | dataprep, retrieval-service | The CONNECT phase ceiling for every aiohttp session this policy budgeted. `aiohttp`'s default session already carried 30 s; passing an explicit `ClientTimeout(total=...)` drops it, and `None` means no limit rather than "inherit". Raise for slow DNS or a routed mesh. |
+| `MODEL_PROBE_TIMEOUT_SECONDS` | `10` | dataprep, retrieval-service, okf-server | The `/v1/models` probe behind the TTL-cached model-id lookup. With no pinned name, a probe failure: the answering run → fails honestly (`run_error`); dataprep → the ingest job fails and rolls back; okf-server → the call fails loudly (503) instead of naming an unpinned model — unless the cache is warm, in which case the last known id serves (one `vllm_model_cache.serving_stale` warn per probe class and budget bucket per failure window — the quiet best-effort provenance probes share one bucket, the loud resolution paths span several, so one outage can announce itself in more than one line) and the call succeeds with the stale name; the 503 is the cold path. Raise it on a remote GPU node whose models load slowly. It is a CEILING on the probe, not the probe's budget: the probe takes at most half of the caller's own timeout, and the chat call gets what is left of it — so on the first call after each cache expiry the chat window is shorter than on the calls that follow. The remainder is per ATTEMPT: a retried call re-runs with the same window, so the wall time of a failing call can exceed the declared timeout. |
+| `MODEL_DETECT_TTL` | `60` | dataprep, retrieval-service, okf-server | TTL of the `/v1/models` model-id cache (seconds) — one knob for the Python services and the OKF Node services. Lower = fresher model ids, more probes. |
 | `RAGAS_JUDGE_API_KEY` | _(empty)_ | ragas-service, okf-server | Bearer for the judge endpoint. The ragas sidecar falls back to `VLLM_API_KEY` (its judge base is the deployment vLLM); okf-server uses it only when the operator names it, and otherwise sends the deployment credential only when the judge base IS the deployment endpoint. |
 | `RAGAS_JUDGE_MODEL` | explicit only (okf-server + sidecar compose) | ragas-service, okf-server | The judge model name. okf-server defaults NOTHING — the deployment's model name must not be sent to another endpoint. The ragas SIDECAR is the same since #1217: compose no longer inherits `VLLM_LLM_MODEL_ID`; unset, the sidecar DISCOVERS the served model on the judge base (`GET {base}/models`, TTL-cached per base via `RAGAS_MODEL_DISCOVERY_TTL`, 60s default) and a base that cannot be listed is named by the benchmark leg's error. A pin still wins — set one for a judge whose listing does not name the model you want first, or whose `/models` is unreadable. |
 | `RAGAS_JUDGE_BASE_URL` | `http://vllm:8000/v1` (compose) / the GPU URL when a remote GPU is configured (Ansible) | ragas-service, okf-server | Judge endpoint. Point it at the deployment's own model server: okf-server sends the deployment credential ONLY when the judge base is the deployment endpoint (same host, same port, same or version-prefixed path) — a judge on any other endpoint needs `RAGAS_JUDGE_API_KEY` named explicitly. |
-| `RERANKING_STRATEGY` | `slice` | chatqna | `slice` / `threshold` / `slice_threshold` / `knee_threshold` / `adaptive` |
-| `RERANKER_TOP_N` | `3` | chatqna | Top chunks kept by `slice`/`slice_threshold` |
+| `RERANKING_STRATEGY` | `slice` | retrieval-service | `slice` / `threshold` / `slice_threshold` / `knee_threshold` / `adaptive` |
+| `RERANKER_TOP_N` | `3` | retrieval-service | Top chunks kept by `slice`/`slice_threshold` |
 | `CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | dataprep | On by default; prepends doc-context prefix |
 | `DATAPREP_CONTEXTUAL_MODEL` | _(empty = reuse `VLLM_LLM_MODEL_ID`)_ | dataprep | Must support guided JSON |
 | `DATAPREP_CONTEXTUAL_DOC_BUDGET` | `0` | dataprep | Max chars fed to the context LLM, under `CONTEXTUAL_STRATEGY=per_chunk` (the `doc_level` strategy has its own budget). `0` = **derived** from the window the endpoint serves, discovered at runtime from `VLLM_ENDPOINT`. `>0` sets a maximum — the window still caps it whenever it is known, so a budget copied from a larger-window deployment cannot overflow a small one; the rejected calls would otherwise fall back to raw chunks silently. `<0` disables contextualization for the document. |
@@ -109,25 +109,26 @@ source first** (the file in the repo), then regenerate.
 | `VUE_APP_AVAILABLE_LOCALES` | _(unset = all)_ | frontend | Comma-separated codes (e.g. `en,es`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `KEYCLOAK_SUPPORTED_LOCALES` | _(curated default)_ | keycloak | JSON array (e.g. `["en","es"]`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `STREAMING_TRANSLATION_ENABLED` | `1` | backend, agent-service | `1`/`0` (unset counts as `1`); stream the target-language translation during generation instead of translating the finished answer at the end of the stream. The frontend never translates chat answers client-side. On the agentic path the per-unit relay needs a GPU-backed translator, and the end-of-stream translation is GPU-only: it is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration). The agent-service reads the same var as its delta-stream switch, at config load (a restart takes the change there). |
+| `CHAT_STREAMING_ENABLED` | `true` | backend | SSE streaming for chat responses. Disabled only by the exact lowercase `false`; any other value enables it. The web and mobile clients dial only the streaming route, so `false` makes every chat message fail with 501 `STREAMING_DISABLED`. Ansible accepts `true`/`false`/`1`/`0` and renders the canonical lowercase value. |
+| `MODEL_SSL_SKIP_VERIFY` | `0` | agent-service, retrieval-service, dataprep-arango-service | `1` skips TLS verification for model-serving calls (self-signed GPU nodes). The transitional chart spelling `OPEA_SSL_SKIP_VERIFY` is read as a fallback until chart wave #3144. |
 | `KC_GRAFANA_CLIENT_ID` | `grafana` | keycloak, grafana | OIDC client ID for Grafana SSO |
 | `KC_GRAFANA_CLIENT_SECRET` | _(required when observability enabled)_ | keycloak, grafana | OIDC client secret |
 
 ## Agent tier (the agentic path)
 
-The agent tier is the **default answering path** (the legacy chatqna relay is
-retired from the default posture). Its knobs ship as deployment
-configuration: the code invents no number, and a run against a deployment
-that has not sized its own runs is answered 503 naming the missing knob. An
-EMPTY value is not a budget: the reader refuses it, and the CHART refuses an
-emptied row at render — but the Compose and Ansible surfaces SUBSTITUTE the
-reference for an unset or emptied value (`${VAR:-reference}`), so a knob
-emptied there runs the reference instead of being refused.
+The agent tier is the **only answering path** (the legacy chatqna relay was
+retired by #3145). Its knobs ship as deployment configuration: the code
+invents no number, and a run against a deployment that has not sized its own
+runs is answered 503 naming the missing knob. An EMPTY value is not a budget:
+the reader refuses it, and the CHART refuses an emptied row at render — but
+the Compose and Ansible surfaces SUBSTITUTE the reference for an unset or
+emptied value (`${VAR:-reference}`), so a knob emptied there runs the
+reference instead of being refused.
 
 ### The tier's posture and credentials
 
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
-| `AGENT_ENABLED` | `1` | backend, agent-service | The tier's activation flag: `1` = the agentic path answers. **TRANSITIONAL** — the retirement's Phase 2 deletes it with the legacy family (#3142); do not build a deployment around it. On Swarm it also gates the replica counts (profiles are ignored there); in Compose the `agent` profile still gates the services. |
 | `AGENT_SERVICE_URL` | `http://agent-service:8010` | backend | The BFF's routing target on the agentic branch. |
 | `AGENT_ARANGO_PASSWORD` | _(no default — must be set)_ | agent-service, the run-store one-shot | The agent run store's own ArangoDB credential (least privilege: the store write, no foreign grants). The provisioning one-shot creates the `agent-service` user with it; an empty value fails the one-shot by name. |
 | `AGENT_AUDIT_KEY` | _(no default — must be set)_ | agent-service | The run store's integrity key (ADR-018 R9): the audit rows' digest, the row MAC, the MAC'd call count and the approval rows' at-rest encryption key from it. A run whose evidence cannot be keyed is refused (503 naming the knob). |
@@ -220,9 +221,7 @@ reader is fail-closed), not a budget.
 
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
-| `CHATQNA_SYSTEM_PROMPT` | _(built-in)_ | chatqna | LLM system prompt |
-| `CHATQNA_ABSTENTION_INSTRUCTIONS` | _(built-in)_ | chatqna | |
-| `CHATQNA_ENFORCE_ABSTENTION` | `true` | chatqna | |
+| `AGENT_RUN_SYSTEM_PROMPT` | _(built-in `PRODUCTION_SYSTEM_PROMPT`)_ | agent-service | The governed run's system prompt |
 | `LABEL_SELECTOR_SYSTEM_PROMPT` | _(built-in)_ | dataprep | `{labels_list}` placeholder |
 | `CONTEXTUAL_RETRIEVAL_PROMPT` | _(built-in)_ | dataprep | `{document_context}` placeholder |
 
@@ -267,9 +266,9 @@ shipped:
 
 | Variable | env.strixhalo value | Notes |
 |---|---|---|
-| `VLLM_IMAGE` | `rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0` | vLLM ROCm 10.1 build (0.29.x) — the image behind all four vLLM instances of the ROCm profile (llm / translation / reranker / embedding). Compose default: `vllm/vllm-openai:v0.29.0` (the NVIDIA build) |
+| `VLLM_IMAGE` | `rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0` | vLLM ROCm 10.1 build (0.29.x) — the image behind all three vLLM instances of the ROCm profile (llm / translation / embedding). Compose default: `vllm/vllm-openai:v0.29.0` (the NVIDIA build) |
 | `TEI_EMBEDDING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image — the ROCm TEI build fails on gfx1151. Compose default: the NVIDIA-capable `1.9.3` image |
-| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — kept for the TEI backend; the reranker wrapper defaults to the GPU vLLM instance on this profile |
+| `TEI_RERANKING_IMAGE` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` | CPU image (same) — serves retrieval-service's `/rerank/` route on this profile; the vLLM pooling instance serves corpus embeddings and the RAGAS embedder |
 | `GPU_DEVICE_KFD` | `/dev/kfd` | The `devices:` row's host path (compose default `/dev/null` — a path that exists on every host, because a missing device path is a hard create-time error) |
 | `GPU_DEVICE_DRI` | `/dev/dri` | Same story (compose default `/dev/zero`) |
 | `TEI_RERANKING_MAX_BATCH_TOKENS` | `2048` | TEI CPU-footprint caps (the base compose's GPU-side values inflate candle's buffer pools on CPU; the reranker measured 16.3 GiB RSS at 8192/32) |
@@ -286,17 +285,10 @@ shipped:
 | `GPU_HTTPS_PORT` | `18443` | |
 | `RENDER_GID` | `990` | Distro-specific — `getent group render` |
 | `VIDEO_GID` | `44` | Distro-specific — `getent group video` |
-| `RERANKER_BACKEND` | `vllm` | Task-14 reranker backend switch: `tei` (default everywhere; NVIDIA path) or `vllm`. On Strix Halo the TEI ROCm image cannot run on gfx1151, so the reranker is a THIRD vLLM instance on the GPU (`vllm-reranker` service, activated by the `rocm-models` profile) and the profile flips the switch. Unknown values fall back to `tei` |
-| `RERANKER_VLLM_ENDPOINT` | `http://vllm-reranker:8000` | Where the wrapper posts `{model, query, documents}` to `/v1/rerank` (Cohere shape). Split topology: the app-stack value is the nginx-gpu `/rerank` route (`https://<gpu-node>:<port>/rerank`), rendered by SECTION 18B |
-| `RERANKER_VLLM_MODEL` | `BAAI/bge-reranker-v2-m3` | The cross-encoder the vLLM instance serves with `--served-model-name` |
-| `VLLM_RERANKER_MODEL_ID` | `BAAI/bge-reranker-v2-m3` | Same model, the `vllm-reranker` service's own knob |
-| `VLLM_RERANKER_GPU_UTILIZATION` | `0.05` | ~2.3 GiB of GTT (spike measured 1.56 GiB touched) — sits inside the 27 GB ceiling beside granite (0.28) + gemma (0.12) |
-| `VLLM_RERANKER_MAX_MODEL_LEN` | `8192` | Rerank window; vLLM truncates silently at this length (TEI's strict 422 path is backend-specific and stays on `tei`) |
-| `RERANKER_VLLM_MAX_MODEL_LEN` | `8192` | The **client-side** pin of that window — the value the reranker wrapper believes the `vllm-reranker` instance serves. It must equal `VLLM_RERANKER_MAX_MODEL_LEN` (the value the instance is *started* with), because vLLM truncates an over-long `(query, doc)` pair at its window instead of refusing it: with the pin, the wrapper raises the same typed error TEI's HTTP 422 produces and chatqna abstains with a reason; without it the wrapper discovers the served window from `/v1/models`, and when that cannot be answered the contract cannot be enforced — warned once, the request is still served (a wrong ranking beats no ranking). The compose default chains to `VLLM_RERANKER_MAX_MODEL_LEN`; a non-integer value is rejected with a warning and falls through to discovery |
-| `EMBEDDING_BACKEND` | `vllm` | Task-14-mirror embedding backend switch: `tei` (default everywhere; NVIDIA path) or `vllm`. On Strix Halo ALL THREE embedding consumers (dataprep corpus embeds, the retriever's query embeds, and chatqna's RAG-graph query encoder) move to the FOURTH vLLM instance (`vllm-embedding` service, activated by the `rocm-models` profile) — they move together, a split would mix vector spaces in one collection. Unknown values fall back to `tei`; `vllm` with no endpoint fails soft to `tei` with a warning |
-| `EMBEDDING_VLLM_ENDPOINT` | `http://vllm-embedding:8000` | The pooling endpoint answering the OpenAI shape (`POST /v1/embeddings {model, input}` → `data[].embedding`). The client appends `/v1` itself. **Read by three consumers**: the retriever's and dataprep's vLLM branch, and chatqna's RAG graph — its `embedding` node derives host/port/protocol/endpoint from this base URL, so the query is encoded by the same model that embedded the corpus (unset = the embedding microservice, i.e. TEI — the NVIDIA path) |
+| `EMBEDDING_BACKEND` | `vllm` | Embedding backend switch: `tei` (default everywhere; NVIDIA path) or `vllm`. On Strix Halo dataprep's corpus embedding moves to the vLLM pooling instance (`vllm-embedding` service, activated by the `rocm-models` profile); retrieval-service's query embedding and reranking stay on the TEI endpoints. Unknown values fall back to `tei`; `vllm` with no endpoint fails soft to `tei` with a warning |
+| `EMBEDDING_VLLM_ENDPOINT` | `http://vllm-embedding:8000` | The pooling endpoint answering the OpenAI shape (`POST /v1/embeddings {model, input}` → `data[].embedding`). The client appends `/v1` itself. Read by dataprep's vLLM branch (unset = the TEI microservice — the NVIDIA path) |
 | `VLLM_EMBEDDING_MODEL_ID` | *(docker-compose.yaml default)* `BAAI/bge-large-en-v1.5` | The pooling model the instance serves with `--served-model-name`; the embedding clients send the same id (override per consumer with `EMBEDDING_MODEL_ID`). Not set in `env.strixhalo` — the compose file ships the default |
-| `VLLM_EMBEDDING_GPU_UTILIZATION` | *(compose default)* `0.05` | bge-large bf16 weights are ~0.6 GiB — the smallest slice of the GTT, beside the reranker (0.05) + granite (0.28) + gemma (0.12) |
+| `VLLM_EMBEDDING_GPU_UTILIZATION` | *(compose default)* `0.05` | bge-large bf16 weights are ~0.6 GiB — the smallest slice of the GTT, beside granite (0.28) + gemma (0.12) |
 | `VLLM_EMBEDDING_MAX_MODEL_LEN` | *(compose default)* `512` | Embed window; sized for the ~500-char chunk size — the endpoint bounds what langchain is told NOT to pre-chunk (`check_embedding_ctx_length=False`, bge is not tiktoken-tokenizable) |
 
 ### OKF-stack variables (venue-level, not ROCm-exclusive)
@@ -332,53 +324,25 @@ regardless of which route reached Keycloak. Needed on deployments where
 containers cannot reach the host-published edge (the service-token mint
 silently fails over to the in-network URL and self-reports an internal
 issuer, which validators accepting only the public issuer reject —
-symptom: `chatqna HTTP 401` on every RAGAS serve leg). NVIDIA venues
+symptom: `HTTP 401` on every RAGAS serve leg). NVIDIA venues
 that leave it unset are unaffected.
-
-### Reranker backend (`RERANKER_BACKEND`)
-
-The reranker wrapper (`genie-ai-overlay/reranker/`) has two backends,
-selected per deployment by `RERANKER_BACKEND`:
-
-| Backend | Serves | Request shape | Notes |
-|---|---|---|---|
-| `tei` (default) | TEI `/rerank` | `{query, texts, truncate: false}` | NVIDIA path unchanged. Strict mode: over-long (query, doc) pairs get TEI's HTTP 422, surfaced as `RerankerInputTooLongError` → chatqna abstains |
-| `vllm` | vLLM `/v1/rerank` (Cohere-compatible shape — not an OpenAI standard; OpenAI has no rerank endpoint) | `{model, query, documents}` | ROCm/gfx1151 path: the TEI ROCm image carries Instinct-only kernels, so the reranker runs as a third vLLM instance on the GPU. The wrapper normalizes `results[].relevance_score` to its internal `{index, score}` contract; all five reranking strategies are backend-agnostic |
-
-An unknown value falls back to `tei` with a warning, mirroring the
-strategy resolver. The `reranker.backend` span attribute records which
-backend answered each request.
 
 ### Embedding backend (`EMBEDDING_BACKEND`)
 
-The same mechanism, mirrored for embeddings (Task-14 mirror). The three
-embedding consumers — dataprep (corpus), the retriever (queries) and
-chatqna's RAG graph (the query) — select their client per deployment:
+The embedding consumers select their client per deployment:
 
 | Backend | Serves | Notes |
 |---|---|---|
 | `tei` (default) | TEI `/embed` via the hub clients | NVIDIA path unchanged, byte-identical |
-| `vllm` | vLLM `/v1/embeddings` (OpenAI-compatible pooling shape) | ROCm/gfx1151 path: the TEI ROCm image cannot run on the GPU, so embeddings run as the fourth vLLM instance. Dataprep swaps its comps-built client post-construction; the retriever puts the branch first in its embedding ladder. Both log one `[ embed-backend ]` line when the branch runs |
+| `vllm` | vLLM `/v1/embeddings` (OpenAI-compatible pooling shape) | ROCm/gfx1151 path: the TEI ROCm image cannot run on the GPU during ingest, so dataprep's corpus embedding runs on the `vllm-embedding` pooling instance. Dataprep swaps its comps-built client post-construction and logs one `[ embed-backend ]` line when the branch runs |
 
 The vllm branch activates only when `EMBEDDING_BACKEND=vllm` AND
 `EMBEDDING_VLLM_ENDPOINT` is set — a `vllm` value with an empty endpoint
-fails soft to `tei` with a warning naming the remedy. The consumers move
-together: dataprep writes the corpus vectors and the retriever answers
-queries in the same vector space, so the compose overlay flips both or
-neither.
-
-**chatqna's query encoder.** chatqna's RAG graph encodes the query
-through its `embedding` node. That node points at the OPEA `embedding`
-microservice — which fronts the CPU TEI container — so on a GPU venue
-the GPU embedder would serve ingestion only and every chat query would
-be encoded by the CPU image. chatqna therefore reads the same
-`EMBEDDING_VLLM_ENDPOINT` base URL and derives the node's host, port,
-protocol and endpoint from it, posting the same OpenAI-shaped body to
-`{base}/v1/embeddings`. The response shape is identical (the
-microservice's own route is OpenAI-shaped too), so the parse path is
-unchanged, and chatqna applies the bge query instruction itself before
-the text leaves the service. **Unset = the NVIDIA path, byte-identical:**
-the node keeps the microservice and sends no Authorization header.
+fails soft to `tei` with a warning naming the remedy. On the ROCm profile,
+dataprep embeds the corpus through `vllm-embedding`; retrieval-service
+embeds queries and reranks through the TEI endpoints (`tei` / `tei_reranker`,
+which run the CPU image on gfx1151). Reranking stays on TEI on every
+deployment.
 
 ## Validation
 

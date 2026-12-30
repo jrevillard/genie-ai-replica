@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ported bounds of the preparation pipeline, as the record measures them.
 
-Everything here is ported from the deployed module
-(``genieai_chatqna.py:821-968``, ``:1321-1322``): the character-budget
+Everything here is ported from the module this one mirrored
+(``genieai_chatqna.py:821-968``, ``:1321-1322`` — that deployed module was
+deleted with the legacy-query family, #3143; this module owns the bounds
+now): the character-budget
 derivation from the discovered translation window, the history flatten, the
 newest-first trim, the single-message refusal, and the ``USER:`` query
 extraction. The two recorded shapes carry DIFFERENT bounds and both are

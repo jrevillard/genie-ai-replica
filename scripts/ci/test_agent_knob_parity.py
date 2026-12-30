@@ -30,6 +30,7 @@ routing would inherit whatever that routing does, and a mutant that
 narrows the judged set would stay green.
 """
 
+import functools
 import importlib.util
 import json
 import re
@@ -43,7 +44,6 @@ SCRIPT = Path(__file__).with_name("agent-knob-parity.py")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "tests/config-validator/parity-manifest.json"
 SCHEMA = REPO_ROOT / "charts/genieai-umbrella/values.schema.json"
-TEMPLATES = REPO_ROOT / "charts/genieai-umbrella/templates"
 AGENT_COMPONENT = "agent-service"
 RETRIEVAL_COMPONENT = "retrieval-service"
 
@@ -57,6 +57,25 @@ def _load_gate():
 
 
 GATE = _load_gate()
+
+
+def _load_surface():
+    """The repo's own template-read scanner (values-surface-check.py)."""
+    spec = importlib.util.spec_from_file_location(
+        "values_surface_check", SCRIPT.with_name("values-surface-check.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_surface = _load_surface()
+
+
+@functools.lru_cache(maxsize=1)
+def _schema():
+    """The chart's values schema, parsed once."""
+    return json.loads(SCHEMA.read_text(encoding="utf-8"))
 
 
 def _judged_rows():
@@ -296,7 +315,7 @@ def _schema_resolves(schema, path):
 
 def _dead_knobs(message):
     """The knob names in the message the chart's values schema does not declare."""
-    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    schema = _schema()
     return {name for name in _knob_names(message) if not _schema_resolves(schema, name)}
 
 
@@ -333,7 +352,7 @@ def test_the_checker_agrees_with_a_hand_written_walk(tmp_path):
     # it. Deleting the assertion above leaves THIS one, and neutering the
     # checker leaves the disagreement - so neither one alone can be
     # removed to disarm the property.
-    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    schema = _schema()
     dead = "render with the agent tier enabled (agent.enabled=true)"
     by_hand = {
         name for name in _knob_names(dead) if not _declared_by_hand(schema, name)
@@ -372,7 +391,7 @@ def test_the_property_check_catches_a_dead_knob_under_an_open_map(tmp_path):
     # the chart reads only `retrieval.server`) and both candidate rules
     # would call `retrieval.foo` dead, so the rule under test would no
     # longer be pinned by this test at all.
-    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    schema = _schema()
     retrieval = schema["properties"]["retrieval"]
     assert retrieval.get("additionalProperties") is not False, (
         "the retrieval object is closed - helm would REFUSE retrieval.foo, so "
@@ -381,22 +400,20 @@ def test_the_property_check_catches_a_dead_knob_under_an_open_map(tmp_path):
 
 
 def test_the_chart_reads_only_retrieval_server():
-    # The chart-side half of the premise the open-map case rests on: the
-    # chart consumes `retrieval.server` and NOTHING else under `retrieval`,
-    # so a name like `retrieval.foo` is accepted by the schema and ignored
-    # by the chart - a true dead end rather than a rule over-flagging a
-    # subtree the chart reads. If a template ever started reading another
-    # `retrieval` key, this test says so - the rule's conservative
-    # over-flagging under an open map is priced in the docstring above,
-    # and a subtree the chart actually reads would make it a wrong flag.
-    reads = set()
-    for template in sorted(TEMPLATES.rglob("*")):
-        if not template.is_file():
-            continue
-        text = template.read_text(encoding="utf-8")
-        reads |= set(re.findall(r"\.Values\.retrieval\.(\w+)", text))
-        reads |= set(re.findall(r"\$retrieval\.(\w+)", text))
-    assert reads <= {"server"}, f"the chart reads more than retrieval.server: {sorted(reads)}"
+    # The chart-side half of the premise the open-map case rests on (the
+    # schema-side half is pinned in that test): the chart consumes
+    # `retrieval.server` and NOTHING else under `retrieval`, so a name
+    # like `retrieval.foo` is accepted by the schema and ignored by the
+    # chart - a true dead end rather than the rule over-flagging a subtree
+    # the chart reads. The scan is the repo's own scanner
+    # (values-surface-check.py::template_reads), which resolves the
+    # templates' `:=` bindings - a read through a renamed binding is still
+    # a read - and strips Go comments, so a commented-out read is not one.
+    reads = _surface.template_reads(_surface.CHART / "templates")
+    chains = {chain for chain in reads if chain == "retrieval" or chain.startswith("retrieval.")}
+    assert all(chain == "retrieval" or chain.startswith("retrieval.server") for chain in chains), (
+        f"the chart reads more than retrieval.server: {sorted(chains)}"
+    )
 
 
 def test_the_property_check_does_not_flag_a_live_knob(tmp_path):
@@ -412,7 +429,7 @@ def test_the_chart_declares_the_live_knob_and_not_the_dead_one(tmp_path):
     # helpers above - a hand-written walk, so a helper that went dead
     # cannot hide a schema that stopped declaring (or started declaring)
     # what the advice names.
-    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    schema = _schema()
     agent = schema["properties"]["agent"]
     assert agent.get("additionalProperties") is False, "the agent object is open - any key would pass"
     assert "enabled" not in agent["properties"], "the deleted switch is declared again"

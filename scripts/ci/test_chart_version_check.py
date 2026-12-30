@@ -45,6 +45,9 @@ CHART_NOBUMP = "chart-nobump"
 CHART_BUMP = "chart-bump"
 OTHER = "other"
 
+# The branches releases are published from, as CI names them.
+PRD_LINE = "feat/agentic-foundations/prd"
+
 
 def _git(repo, *args, date=None):
     env = dict(os.environ)
@@ -232,7 +235,7 @@ def _merge_result(repo):
     _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
 
 
-# Every CI variable the gate and the deepen script read: inherited from a
+# Every CI variable the gate and the runner script read: inherited from a
 # real pipeline, they would decide WHICH question the fixture answers.
 _CI_ENV_SCRUB = (
     "CI_MERGE_REQUEST_DIFF_BASE_SHA",
@@ -247,8 +250,6 @@ _CI_ENV_SCRUB = (
     "CI_DEFAULT_BRANCH",
     "CI_COMMIT_BEFORE_SHA",
     "CI_COMMIT_SHA",
-    "CHART_HISTORY_DEPTH",
-    "CHART_HISTORY_MAX_DEPTH",
 )
 
 
@@ -594,13 +595,11 @@ def test_a_shallow_checkout_without_the_default_branch_does_not_blame_the_missin
 ):
     """#3031: no remote ref yields a merge base and `origin/main` does not
     exist AT ALL. A merge-base failure on a missing ref is not a shallow
-    proximity failure: there is nothing to deepen, so blaming the missing
-    ref would loop the job until its depth budget fails naming a knob
-    that cannot help. The scan falls through to the last resort (a pair of
-    this history) — and the gate then defers on the RELEASE LINE, whose
-    history the shallow checkout cut: that deferral names the cut, not the
-    missing ref, and the deepen the job does for it does bring the line
-    in."""
+    proximity failure: no history brings a ref that is not there, so
+    blaming the missing ref would name a cause that cannot be fixed. The
+    scan falls through to the last resort (a pair of this history) — and
+    the gate then fails on the RELEASE LINE, whose history the shallow
+    checkout cut: the failure names the cut, not the missing ref."""
     source = tmp_path / "no-default-source"
     source.mkdir()
     _history(source, [CHART_BUMP, CHART_BUMP, OTHER], main_count=2,
@@ -612,9 +611,9 @@ def test_a_shallow_checkout_without_the_default_branch_does_not_blame_the_missin
         [("+refs/heads/feature:refs/remotes/origin/feature", 3)],
     )
     code, first, _ = _run_env(checkout, {})
-    assert code == 3
+    assert code == 1
     assert first.startswith(
-        "OUT OF REACH: the release line's history is cut"
+        "FAIL: the release line's history is cut"
     )
 
 
@@ -673,12 +672,12 @@ def test_a_multi_commit_orphan_remote_branch_does_not_block_the_fork_point_scan(
     assert first == "no chart commits in this change — nothing to check"
 
 
-def test_a_complete_orphan_with_no_other_candidate_still_asks_for_history(tmp_path):
+def test_a_complete_orphan_with_no_other_candidate_refuses_to_answer(tmp_path):
     """A complete orphan ref looks disjoint, but while HEAD's own chain is
     cut the shared commit may sit below the cut. With no other candidate
     left the gate must not answer from the last resort (a pair this change
-    never made): it asks the job to deepen. Once HEAD's chain is complete
-    the same ref is settled as disjoint and the last-resort pair answers
+    never made): it refuses, loudly. Once HEAD's chain is complete the
+    same ref is settled as disjoint and the last-resort pair answers
     normally."""
     source = tmp_path / "orphan-only-source"
     source.mkdir()
@@ -700,9 +699,11 @@ def test_a_complete_orphan_with_no_other_candidate_still_asks_for_history(tmp_pa
          "+refs/heads/main:refs/remotes/origin/orphan")
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
     code, first = _run(checkout)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
-    # The job's answer: deepen this checkout's own chain until it is complete.
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+    # The remedy: a checkout that carries the whole history.
     _git(checkout, "fetch", "-q", "--deepen", "100", "origin",
          "+refs/heads/feature:refs/remotes/origin/feature")
     code, first = _run(checkout)
@@ -1152,8 +1153,50 @@ def test_a_target_pipeline_without_its_own_project_named_refuses_the_line(
     })
     assert code == 3
     assert output.startswith(
-        "OUT OF REACH: the release line is not carried by this checkout"
+        "CANNOT JUDGE: the release line is not carried by this checkout"
     )
+    # The fork case: the line comes from the TARGET project, fetched
+    # under the job's own ref.
+    assert "refs/remotes/target/chart-target" in output
+    # The machine-readable trailer is the gate's LAST two stdout lines.
+    assert output.split("\n")[-2:] == ["needs: line", "release-line: none"]
+
+
+def test_a_same_project_pipeline_names_the_checkout_as_the_line_s_carrier(
+    tmp_path,
+):
+    """The same project's exit-3 answer names WHERE the release line comes
+    from, and that differs by pipeline: a fork pipeline fetches the
+    target project's copy, the same project fetches NOTHING — the line
+    is the checkout's own copy, under origin's own name. An answer that
+    names a fetch the job does not make points the reader at the wrong
+    remedy, and the answer that must not be given is the one that names
+    a ref the checkout never carries."""
+    repo = tmp_path / "same-project-no-line"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    _commit_step(repo, CHART_BUMP, 1, 0, "the change")
+    # No origin/main: the checkout carries no such branch.
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+    })
+    assert code == 3
+    assert "the checkout's own copy of the target branch" in output
+    assert "refs/remotes/target/chart-target" not in output, (
+        "the same project fetches nothing — the answer must not name a fetch"
+    )
+    # The carrier it names is the ONLY one that shape can reach: a
+    # merged-result checkout carries the line as the merge result's first
+    # parent, so the line is never None there and that shape never
+    # answers exit 3.
+    assert "first parent" not in output, output
+    assert "merge result" not in output, output
+    assert output.split("\n")[-2:] == ["needs: line", "release-line: none"]
 
 
 def test_a_same_project_pipeline_reads_the_release_line_under_its_own_name(
@@ -1206,7 +1249,7 @@ def test_a_fork_pipeline_does_not_read_the_forks_branch_as_the_release_line(
     })
     assert code == 3
     assert output.startswith(
-        "OUT OF REACH: the release line is not carried by this checkout"
+        "CANNOT JUDGE: the release line is not carried by this checkout"
     )
 
 
@@ -1287,7 +1330,7 @@ def test_a_fork_branch_named_chart_target_is_not_read_as_the_release_line(
     })
     assert code == 3
     assert output.startswith(
-        "OUT OF REACH: the release line is not carried by this checkout"
+        "CANNOT JUDGE: the release line is not carried by this checkout"
     )
 
 
@@ -1395,41 +1438,315 @@ def test_the_release_line_lists_cannot_drift():
     release-line list, and nothing kept them in step — a line the loop
     missed re-enabled the wildcard fetch (the wasted download), a line
     the gate missed turned a published push into a feature-branch push
-    with no collision check. ONE knob owns the list now, and the three
-    spellings that must agree are pinned here: the job's variable, the
-    gate's default and the deepen script's fallback — any drift fails
-    this test."""
+    with no collision check. ONE knob owns the list now, and the two
+    spellings that must agree are pinned here: the job's variable and
+    the gate's default — any drift fails this test."""
     root = Path(__file__).resolve().parents[2]
     gate = (root / "scripts/ci/chart-version-check.py").read_text(
         encoding="utf-8"
     )
-    shell = (root / "scripts/ci/chart-lint-deepen.sh").read_text(
+    shell = (root / "scripts/ci/chart-lint-check.sh").read_text(
         encoding="utf-8"
     )
     ci = yaml.safe_load((root / ".gitlab-ci.yml").read_text(encoding="utf-8"))
     m = re.search(r"DEFAULT_RELEASE_LINE_PATTERNS = \(([^)]*)\)", gate)
     assert m, "the gate's default release-line patterns literal is missing"
     gate_patterns = sorted(re.findall(r'"([^"]+)"', m.group(1)))
-    m = re.search(r'CHART_RELEASE_LINE_PATTERNS="([^$"][^"]*)"', shell)
-    assert m, "the deepen script's fallback release-line literal is missing"
-    shell_patterns = sorted(m.group(1).split())
     variables = ci["chart:lint"]["variables"]
     assert "CHART_RELEASE_LINE_PATTERNS" in variables, (
         "the chart:lint job must declare CHART_RELEASE_LINE_PATTERNS — "
         "the one place an operator names the release lines"
     )
     ci_patterns = sorted(variables["CHART_RELEASE_LINE_PATTERNS"].split())
-    assert ci_patterns == gate_patterns == shell_patterns
+    assert ci_patterns == gate_patterns
+    # The runner script carries NO release-line list of its own: it
+    # fetches the target branch by name, and the gate owns the list.
+    assert "CHART_RELEASE_LINE_PATTERNS" not in shell
     # The target-branch ref is a cross-file literal pair of the same
     # shape: TARGET_LINE_REF in the gate, CHART_TARGET_REF in the
-    # deepen script. A rename on one side would send every MR pipeline
-    # to the budget stop instead of the line — pin the pair here too.
+    # runner script. A rename on one side would send every merge-request
+    # pipeline to "the release line is not carried" instead of the line —
+    # pin the pair here too.
     m = re.search(r'^TARGET_LINE_REF = "([^"]+)"', gate, re.MULTILINE)
     assert m, "the gate's TARGET_LINE_REF literal is missing"
     gate_ref = m.group(1)
     m = re.search(r'^CHART_TARGET_REF="([^"]+)"', shell, re.MULTILINE)
-    assert m, "the deepen script's CHART_TARGET_REF literal is missing"
+    assert m, "the runner script's CHART_TARGET_REF literal is missing"
     assert gate_ref == m.group(1)
+
+
+def test_the_runner_asks_the_gate_about_every_chart_release():
+    """The chart releases are named in two places: the runner script asks
+    the gate about each of them, and the gate owns each release's
+    watched paths. A release the gate knows and the script does not ask
+    about is judged by NOBODY — the job goes green on a change that
+    release needed a bump for. The two lists must agree."""
+    root = Path(__file__).resolve().parents[2]
+    shell = (root / "scripts/ci/chart-lint-check.sh").read_text(encoding="utf-8")
+    m = re.search(r"^CHARTS=\(([^)]*)\)", shell, re.MULTILINE)
+    assert m, "the runner script's CHARTS literal is missing"
+    asked = m.group(1).split()
+    known = set(_load_gate_module().WATCH_SETS)
+    assert asked, "the runner script asks the gate about no release"
+    assert set(asked) == known, (
+        f"the runner script asks about {sorted(asked)} and the gate knows "
+        f"{sorted(known)} — a release one of them does not name is judged "
+        "by nobody"
+    )
+
+
+def test_the_runner_judges_every_chart_release(tmp_path):
+    """The runner asks the gate about each chart release, and each release
+    is judged against its OWN watched paths. A release the runner does not
+    ask about is judged by NOBODY: a change that release needed a bump for
+    goes green. This change touches the IDENTITY release only — the
+    umbrella must answer "nothing to check" and the identity release must
+    answer about its own version, so BOTH verdicts must appear."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.0\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the identity release")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "charts/genieai-identity-assets/values.yaml", "a: 0\n")
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the identity release's own change")
+    target_main = _git(source, "rev-parse", "main")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_SHA": feature_tip,
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "nothing to check" in proc.stdout, (
+        "the umbrella release must be judged too — it watches none of this "
+        "change's paths, and it must say so"
+    )
+    assert "the chart's version moved 0.1.0 -> 0.1.1 with its content" in proc.stdout, (
+        "the identity release must be judged too"
+    )
+
+
+def test_the_runner_reports_the_first_gate_that_fails(tmp_path):
+    """The job reports the FIRST answer that is not a pass. The two gates
+    can answer differently: a change the umbrella needs a bump for (exit 1)
+    and a release whose release line the checkout does not carry (exit 3).
+    The job must report the umbrella's failure, not the identity
+    release's."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.0\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the identity release")
+    _git(source, "checkout", "-q", "-b", "feature")
+    # The shared library chart moves — both releases watch it — and the
+    # identity release's version moves with it, but the umbrella's does
+    # not: the umbrella fails (exit 1).
+    _write(source, "charts/genieai-common/values.yaml", "a: 0\n")
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "a shared change, one bump")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    # A fork pipeline whose target fetch fails: the release line is not
+    # carried, so the identity release's gate cannot judge (exit 3).
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "target/project",
+        "CI_PROJECT_PATH": "fork/project",
+        "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
+        "CI_SERVER_HOST": "127.0.0.1:1",
+        "CI_JOB_TOKEN": "token-not-logged",
+        "CI_COMMIT_SHA": feature_tip,
+    })
+    assert proc.returncode == 1, (
+        "the job must report the FIRST failing gate (the umbrella's exit 1)"
+        + proc.stdout + proc.stderr
+    )
+    assert "FAIL: the chart's content changed without a version bump" in proc.stdout
+
+
+def test_the_runner_fails_loudly_on_a_history_it_cannot_read(tmp_path):
+    """The runner propagates the gate's loud failure: a checkout whose
+    history is short turns the check into a no-op, and a green pipeline
+    would launder a missing version bump. The job must go red."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _filler_commits(source, 300)
+    tip = _git(source, "rev-parse", "HEAD")
+    old = _git(source, "rev-parse", "HEAD~250")
+    checkout = _shallow_checkout(
+        tmp_path, "checkout", source,
+        [("+refs/heads/main:refs/remotes/origin/main", 1)],
+        detach="refs/remotes/origin/main",
+    )
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "group/project",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
+        "CI_COMMIT_SHA": tip,
+    })
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "the chart history this change lives in could not be read" in proc.stdout
+
+
+def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
+    tmp_path, monkeypatch
+):
+    """The fork rule lives in TWO files: the gate's in_target_project()
+    (which decides whether origin's branch of the target's name may be
+    read as the release line) and the runner's shell copy of it (which
+    decides whether it must fetch that line from the target project).
+    They must read the same inputs the same way: the exit-3 answer
+    names the target-project fetch exactly when the runner's copy
+    decided the fork case, so a divergence between the two copies would
+    have the gate pointing at a fetch that never ran — or at a checkout
+    that carries the line when the job never fetched it.
+
+    Each case states what the RUNNER does (a fetch or not) and what the
+    GATE answers (its exit code and, where it cannot judge, the line it
+    names as the carrier)."""
+    module = _load_gate_module()
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    # (name, the pipeline's own project, the target project, a target
+    # branch named?, the gate's exit code, the carrier it names)
+    cases = [
+        ("same-project", "group/project", "group/project", True, 0, None),
+        ("fork", "fork/project", "group/project", True, 3,
+         "the target project's copy"),
+        ("no-project", None, "group/project", True, 3,
+         "the target project's copy"),
+        ("no-target-project", "group/project", None, True, 0, None),
+        ("no-target-branch", "group/project", "group/project", False, 3,
+         "This pipeline names no target branch"),
+        ("no-target-branch-fork", "fork/project", "group/project", False, 3,
+         "This pipeline names no target branch"),
+    ]
+    for name, project, target_project, target_named, code, carrier in cases:
+        env = {
+            "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+            "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main" if target_named else "",
+            "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
+            "CI_SERVER_HOST": "127.0.0.1:1",
+            "CI_JOB_TOKEN": "token-not-logged",
+            "CI_COMMIT_SHA": feature_tip,
+        }
+        if project is not None:
+            env["CI_PROJECT_PATH"] = project
+        if target_project is not None:
+            env["CI_MERGE_REQUEST_PROJECT_PATH"] = target_project
+        # The runner, under a git shim that logs every invocation.
+        shim_root = tmp_path / name
+        shim_root.mkdir()
+        shim_env, log = _shim_git(shim_root, env)
+        _run_check_script(checkout, shim_env)
+        invocations = log.read_text(encoding="utf-8")
+        fetched = _ran_fetch(
+            invocations,
+            refspec="+refs/heads/main:refs/remotes/target/chart-target",
+        )
+        # The gate's own copy of the rule, under the same environment.
+        for key in ("CI_PROJECT_PATH", "CI_MERGE_REQUEST_PROJECT_PATH"):
+            monkeypatch.delenv(key, raising=False)
+        if project is not None:
+            monkeypatch.setenv("CI_PROJECT_PATH", project)
+        if target_project is not None:
+            monkeypatch.setenv("CI_MERGE_REQUEST_PROJECT_PATH", target_project)
+        same_project = module.in_target_project()
+        expected_fetch = target_named and not same_project
+        if expected_fetch:
+            assert fetched, (
+                f"{name}: the runner must fetch the release line from the "
+                "target project"
+            )
+        else:
+            # NO fetch at all — not even one for another branch: the
+            # runner fetches by name, and a pipeline that names no target
+            # branch fetches nothing.
+            assert not _ran_fetch(invocations), (
+                f"{name}: the runner must fetch nothing — the gate answers "
+                f"same_project={same_project} (expected fetch="
+                f"{expected_fetch})"
+            )
+        # The gate's own answer in that shape: its exit code, and the
+        # line it names as the carrier when it cannot judge.
+        gate_code, gate_output, _ = _run_env(checkout, env)
+        assert gate_code == code, f"{name}: the gate answered {gate_code}"
+        if carrier is not None:
+            assert carrier in gate_output, f"{name}: {gate_output}"
+
+
+def test_the_runner_fails_closed_on_the_fork_case(tmp_path):
+    """The fork rule — 'origin is the fork, the release line lives in the
+    TARGET project' — lives in both files: the gate decides whether
+    origin's branch of the target's name may be read as the release
+    line, and the runner decides whether it must fetch that line from
+    the target project. Both fail CLOSED: a target project named and a
+    project that is not it — or NO project at all — is the fork case.
+    The runner fetching the FORK's line instead would put the fork's
+    chain under the target ref the gate reads, and the verdict would be
+    over the wrong line (#3186)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    env, log = _shim_git(tmp_path, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "target/project",
+        # No CI_PROJECT_PATH: the runner cannot tell the projects apart,
+        # so it must assume the fork.
+        "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
+        "CI_SERVER_HOST": "127.0.0.1:1",
+        "CI_JOB_TOKEN": "token-not-logged",
+        "CI_COMMIT_SHA": feature_tip,
+    })
+    _run_check_script(checkout, env)
+    invocations = log.read_text(encoding="utf-8")
+    assert _ran_fetch(
+        invocations, refspec="+refs/heads/main:refs/remotes/target/chart-target"
+    ), (
+        "a target project named and no project of its own is the fork case: "
+        "the line must be fetched from the target project"
+    )
 
 
 def test_the_collision_check_diffs_one_pair_not_every_pair(tmp_path, monkeypatch):
@@ -1707,27 +2024,28 @@ def _add_other_branch(source):
     return _git(source, "rev-parse", "other")
 
 
-def test_a_cut_release_line_asks_for_more_history_when_the_version_may_be_below(
+def test_a_cut_release_line_fails_when_the_version_may_be_below(
     tmp_path,
 ):
     """The release line's history is cut: the states below the cut were
     not read, and one of them may carry the version this change lands,
     over a different chart content — the failure the check exists for.
-    The gate cannot tell, so it asks for more history (exit 3) instead of
-    answering: the job deepens and asks again. (With the whole line in
-    hand, the same push FAILS — see
+    The gate cannot tell, so it FAILS instead of answering: the chart:lint
+    job checks out the whole history, so a cut line there means the
+    checkout is not the job's. (With the whole line in hand, the same push
+    FAILS on the collision itself — see
     test_a_push_to_a_release_line_that_re_takes_a_spent_number_fails.)"""
     before, checkout = _shallow_release_line_push(
         tmp_path, "cut-release-line", "0.2.2"
     )
     code, first, _ = _run_env(checkout, _push_env(before, PRD_LINE))
-    assert code == 3
+    assert code == 1
     assert first.startswith(
-        "OUT OF REACH: the release line's history is cut"
+        "FAIL: the release line's history is cut"
     )
 
 
-def test_a_cut_release_line_asks_for_more_history_whatever_the_change_lands(
+def test_a_cut_release_line_fails_whatever_the_change_lands(
     tmp_path,
 ):
     """The cut decides, not the version the change lands. A change that
@@ -1736,29 +2054,24 @@ def test_a_cut_release_line_asks_for_more_history_whatever_the_change_lands(
     The gate cannot tell the two apart: a line's version numbers only
     rise over the READ window, not over the whole line, and a line that
     dips below the cut breaks that (the hidden states can carry a number
-    higher than the visible one). So the gate asks for more history
-    either way (exit 3), and the job deepens and asks again."""
+    higher than the visible one). So the gate fails either way."""
     before, checkout = _shallow_release_line_push(
         tmp_path, "cut-release-line-fresh", "0.2.4"
     )
     code, first, _ = _run_env(checkout, _push_env(before, PRD_LINE))
-    assert code == 3
+    assert code == 1
     assert first.startswith(
-        "OUT OF REACH: the release line's history is cut"
+        "FAIL: the release line's history is cut"
     )
 
 
-def test_the_out_of_reach_range_answer_publishes_what_the_gate_waits_for(
-    tmp_path,
-):
-    """#3199: exit 3 carried three meanings, and the deepen loop
-    re-derived which one applied from git state it inspected itself — a
-    progress signature that grew a term per shape of progress and did not
-    always agree with the gate. The gate now PUBLISHES what it waits for
-    on stdout, machine-readably, and the loop acts on the published
-    answer. This is the RANGE case: the change's own bound sits beyond
-    the fetched history. The two trailer lines name the need (`range`)
-    and that no release line was named by this answer (`none`)."""
+def test_a_range_beyond_the_checkout_is_a_loud_failure(tmp_path):
+    """The change's own bound (here the pushed range's start) sits beyond
+    what the checkout carries. The gate cannot judge the pair, and the
+    fallback it used to take — the last two chart commits of HEAD — judges
+    a pair this change never made, which launders an unbumped change into
+    a green pipeline. So it fails loudly, and the message names the
+    remedy: a checkout that carries the whole history."""
     source = tmp_path / "publish-range-source"
     source.mkdir()
     _init_repo(source)
@@ -1775,19 +2088,19 @@ def test_the_out_of_reach_range_answer_publishes_what_the_gate_waits_for(
          "+refs/heads/main:refs/remotes/origin/main")
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
     code, output, _ = _run_env(checkout, _push_env(pre_push_tip))
-    assert code == 3
-    assert output.endswith(
-        "needs: range\nrelease-line: none"
-    ), output
+    assert code == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+    assert "the job's whole-history checkout" in output
 
 
-def test_the_uncarried_line_answer_publishes_needs_line_and_none(tmp_path):
-    """#3199, the LINE case where the line is not carried at all: a fork
-    pipeline whose target-project fetch has not brought the line. The
-    gate publishes `needs: line` (the fetch must bring the line) and
-    `release-line: none` (it resolved no line) — the loop's stop that
-    names a failed fetch reads exactly this pair, instead of re-deriving
-    the carrier rule in shell."""
+def test_the_uncarried_line_answer_names_the_cause_it_cannot_judge(tmp_path):
+    """The line is not carried at all: a fork pipeline whose
+    target-project fetch has not brought the line. The gate cannot judge
+    the change's version against the line's, so it says so (exit 3) and
+    the job fails on that answer — no history deepens a line that never
+    arrives."""
     repo = tmp_path / "publish-uncarried"
     repo.mkdir()
     _init_repo(repo)
@@ -1802,116 +2115,33 @@ def test_the_uncarried_line_answer_publishes_needs_line_and_none(tmp_path):
         "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
     })
     assert code == 3
-    assert output.endswith(
-        "needs: line\nrelease-line: none"
-    ), output
+    assert output.startswith(
+        "CANNOT JUDGE: the release line is not carried by this checkout"
+    )
+    assert "refs/remotes/target/chart-target" in output
+    # The machine-readable trailer survives on the one exit-3 answer left
+    # (#3199), in the shape origin/main published: the gate needs the LINE
+    # and resolved none. Both lines are pinned — a later edit that drops
+    # the first one silently breaks the contract.
+    assert output.split("\n")[-2:] == ["needs: line", "release-line: none"], output
 
 
-def test_the_cut_line_answer_publishes_the_line_it_waits_on(tmp_path):
-    """#3199, the LINE case where the line IS carried but cut: the gate
-    publishes `needs: line` and names the ref whose history it waits on
-    (`release-line: HEAD` on a release-line push, whose line is the
-    pushed branch itself). The loop's progress measure and budget
-    measure watch the PUBLISHED ref — not a chain the gate never
-    reads."""
+def test_the_cut_line_answer_fails_and_names_the_line(tmp_path):
+    """The line IS carried but cut: the gate cannot compare the versions
+    the line spends, so it fails loudly and names the line whose history
+    it could not read."""
     before, checkout = _shallow_release_line_push(
         tmp_path, "publish-cut-line", "0.2.2"
     )
     code, output, _ = _run_env(checkout, _push_env(before, PRD_LINE))
-    assert code == 3
-    assert output.endswith(
-        "needs: line\nrelease-line: HEAD"
-    ), output
-
-
-def test_the_deepen_loop_spends_the_last_partial_step_before_the_budget_stop(
-    tmp_path,
-):
-    """A round-start stop that fires when `depth + step` exceeds the
-    ceiling refuses the FINAL PARTIAL round: a line whose root sits
-    inside the remaining budget (depth in `max − step, max`, root in
-    `depth, max]`) is judged by a round clipped to `max − depth` — the
-    round the stop skips — so the job reds while the gate would have
-    answered. The step sequence doubles (50, 100, ...), so the last full
-    step overshoots the ceiling long before the history runs out; the
-    clipped round is what lands ON the ceiling (see the deepen script's
-    header). The loop must spend it: the gate answers, the pipeline is
-    green."""
-    source = tmp_path / "partial-step-source"
-    source.mkdir()
-    _init_repo(source)
-    # The line's root sits at first-parent depth 61 — inside the
-    # remaining budget after the first full step (13 + 50 = 63), and the
-    # step that would reach it from there (100) overshoots the 100
-    # ceiling: only a clipped round reaches the root.
-    for index in range(58):
-        _git(source, "commit", "-q", "--allow-empty", "-m",
-             f"filler {index}")
-    before = _git(source, "rev-parse", "HEAD")
-    _commit_step(source, CHART_BUMP, 1, 0, "the line's release")
-    tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path,
-        "partial-step-checkout",
-        source,
-        [("+refs/heads/main:refs/remotes/origin/main", 3)],
-        detach="refs/remotes/origin/main",
+    assert code == 1
+    assert output.startswith(
+        "FAIL: the release line's history is cut"
     )
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "10",
-        "CHART_HISTORY_MAX_DEPTH": "100",
-    })
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in (
-        proc.stdout + proc.stderr
-    )
+    assert "The release line is HEAD" in output
 
 
-def test_the_deepen_loop_lands_on_the_history_budget_instead_of_overshooting_it(
-    tmp_path,
-):
-    """The budget is a CEILING, not a multiple of the step: the step
-    sequence doubles (50, 100, 200, ...), so the step before the ceiling
-    can overshoot it — and a step refused for overshooting leaves the
-    budget UNSPENT at the depth the gate needs. A release line whose
-    history is cut is judged only once the line is whole, so the loop
-    must reach the depth the line needs (the PRD line sits at 2179
-    first-parent commits, the ceiling at 4000)."""
-    source = tmp_path / "deepen-ceiling-source"
-    source.mkdir()
-    _init_repo(source)
-    for index in range(60):
-        _git(source, "commit", "-q", "--allow-empty", "-m",
-             f"filler {index}")
-    before = _git(source, "rev-parse", "HEAD")
-    _commit_step(source, CHART_BUMP, 1, 0, "the line's release")
-    tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path,
-        "deepen-ceiling-checkout",
-        source,
-        [("+refs/heads/main:refs/remotes/origin/main", 3)],
-        detach="refs/remotes/origin/main",
-    )
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "100",
-    })
-    assert proc.returncode == 0
-    assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in (
-        proc.stdout + proc.stderr
-    )
-
-
-def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history(
+def test_a_merge_request_whose_release_line_is_not_carried_cannot_be_judged(
     tmp_path,
 ):
     """The release line is the merge request's TARGET branch, and the
@@ -1919,7 +2149,8 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
     does not carry it cannot be compared with the states the line holds
     — so the gate says it could not judge (exit 3) instead of skipping
     the comparison and answering PASS: a change that re-takes a number
-    the line spent would otherwise go green."""
+    the line spent would otherwise go green. The job FAILS on that
+    answer: no history brings a line that never arrived."""
     repo = tmp_path / "no-target"
     repo.mkdir()
     diff_base = _history(repo, [CHART_BUMP], main_count=0)
@@ -1932,598 +2163,7 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
     })
     assert code == 3
     assert output.startswith(
-        "OUT OF REACH: the release line is not carried by this checkout"
-    )
-
-
-def test_the_deepen_loop_measures_the_release_line_the_job_fetched(tmp_path):
-    """The budget is measured on the chain the gate must have WHOLE: the
-    RELEASE LINE, which the job fetched as refs/remotes/target/chart-target.
-    Measuring this checkout's own chain instead would let the budget run
-    out while the release line is still cut — with the repository's
-    rebase merge method this checkout's HEAD is the rebased SOURCE
-    branch, not the line the gate reads.
-
-    Here the release line is deeper than the whole budget: the loop must
-    stop at once, naming the knob — and before it deepens anything."""
-    source = tmp_path / "deep-line-source"
-    source.mkdir()
-    _init_repo(source)
-    # Empty commits: the line's DEPTH is what the fixture is about.
-    for index in range(100):
-        _git(source, "commit", "-q", "--allow-empty", "-m", f"main moves on {index}")
-    base = _git(source, "rev-parse", "HEAD")
-    _git(source, "checkout", "-q", "-b", "change")
-    for index in range(2):
-        _commit_step(source, OTHER, 1, 0, f"change moves on {index}")
-    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
-    tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "deep-line-checkout", source,
-        [
-            ("+refs/heads/change:refs/remotes/origin/change", 2),
-            ("+refs/heads/main:refs/remotes/target/chart-target", None),
-        ],
-        detach="refs/remotes/origin/change",
-    )
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-    })
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 60 commits" in (
-        proc.stdout + proc.stderr
-    )
-    # The message names the chain it measured: the RELEASE LINE the
-    # gate must have whole. The chain is chosen in the parent shell (a
-    # command substitution runs in a subshell, and a variable assigned
-    # inside one never reaches the parent), so the message quoted the
-    # fallback ("HEAD") while the depth it printed was the line's.
-    assert "commits of refs/remotes/target/chart-target" in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-    depth_after = int(
-        _git(checkout, "rev-list", "--first-parent", "--count", "HEAD")
-    )
-    assert depth_after == 2, (
-        "the loop deepened before the budget stopped it — it measured a "
-        "chain other than the release line"
-    )
-
-
-def test_the_deepen_loop_goes_on_when_a_chain_grows_without_new_objects(tmp_path):
-    """The loop's progress measure cannot be the object count ALONE: a
-    deepening can move the SHARED shallow boundary — and grow the chain
-    the gate waits for — while the checkout gains no object at all (the
-    commits it brings were in the pack already, through the other
-    chain's ancestry). A measure that watched only the object count
-    called that "no progress" and failed a green pipeline.
-
-    Here the source branch is fetched WHOLE, so every commit of the
-    release line is in the pack, while the release line's own ref stays
-    cut: the deepening moves that ref's boundary, the chain grows, and
-    nothing is fetched. The line is longer than one round brings, so the
-    gate still answers out of reach when the measure is compared — and
-    the loop must go on deepening until the line is whole.
-    """
-    source = tmp_path / "flat-objects-source"
-    source.mkdir()
-    _init_repo(source)
-    for index in range(120):
-        _git(source, "commit", "-q", "--allow-empty", "-m",
-             f"main moves on {index}")
-    base = _git(source, "rev-parse", "HEAD")
-    _git(source, "checkout", "-q", "-b", "change")
-    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
-    tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "flat-objects-checkout", source,
-        [
-            # The source branch WHOLE: the release line's commits are in
-            # the pack before the first deepening.
-            ("+refs/heads/change:refs/remotes/origin/change", None),
-            # The release line's own ref, cut.
-            ("+refs/heads/main:refs/remotes/target/chart-target", 3),
-        ],
-        detach="refs/remotes/origin/change",
-    )
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "4000",
-    })
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "the deepening brought nothing new" not in (
-        proc.stdout + proc.stderr
-    )
-
-
-def test_the_deepen_loop_names_a_release_line_it_could_not_fetch(tmp_path):
-    """A fork pipeline whose target fetch FAILED cannot be mended by any
-    depth: the history never arrives. The stop would otherwise blame the
-    depth — the bound, the knob — and the operator would raise a knob
-    that cannot help. The message names the failed fetch instead.
-
-    The fetch fails here for the reason it fails in the pipeline: the
-    line lives in the TARGET project, and this checkout cannot reach
-    it (origin is the fork, and the target project's URL answers
-    nothing).
-    """
-    source = tmp_path / "fork-fetch-source"
-    source.mkdir()
-    _init_repo(source)
-    base = _git(source, "rev-parse", "HEAD")
-    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
-    tip = _git(source, "rev-parse", "HEAD")
-    # The checkout carries the change's whole history (so the gate can
-    # read the range) but NOT the release line under the ref the job
-    # fetched it under — that fetch is the one that fails.
-    checkout = _shallow_checkout(
-        tmp_path, "fork-fetch-checkout", source,
-        [("+refs/heads/main:refs/remotes/origin/main", None)],
-        detach="refs/remotes/origin/main",
-    )
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
-        # A FORK pipeline: origin is the fork, and the release line must
-        # be fetched from the TARGET project — which nothing here can
-        # reach (a closed port answers instantly).
-        "CI_PROJECT_PATH": "someone/fork",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        # CI_SERVER_URL is left UNSET on purpose: under `set -u` an
-        # unguarded expansion of it aborted the script before it could
-        # print the fetch failure it promises to name.
-        "CI_SERVER_HOST": "127.0.0.1:1",
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "4000",
-    })
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    # The stop names its own cause: the line cannot be read and the
-    # fetch that brings it failed — no depth of history will answer.
-    assert (
-        "could not read the release line, and the fetch that brings it failed"
-        in (proc.stdout + proc.stderr)
-    ), proc.stdout + proc.stderr
-    assert "could not be fetched from the target project genie-ai/genie-ai" in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-
-
-def _merge_request_line_source(tmp_path, name):
-    """A source repository shaped like the merge request the deepen loop
-    reads: a default branch with a short history, and a feature branch
-    off it carrying the change's chart commit."""
-    source = tmp_path / name
-    source.mkdir()
-    _init_repo(source)
-    for index in range(10):
-        _git(source, "commit", "-q", "--allow-empty", "-m",
-             f"main moves on {index}")
-    base = _git(source, "rev-parse", "HEAD")
-    _git(source, "checkout", "-q", "-b", "change")
-    _commit_step(source, CHART_BUMP, 1, 0, "the change's chart commit")
-    tip = _git(source, "rev-parse", "HEAD")
-    return source, base, tip
-
-
-def _unreachable_origin(checkout):
-    """The remote the deepen loop's fetch needs is gone: every fetch it
-    makes now fails, so nothing it does can move the history."""
-    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
-
-
-def _merge_request_env(base, tip, **overrides):
-    """The environment a merge-request pipeline carries. An override of
-    None REMOVES a variable (a fixture that needs the target project
-    left unset)."""
-    env = {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "change",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_COMMIT_BRANCH": "change",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "4000",
-    }
-    for key, value in overrides.items():
-        if value is None:
-            env.pop(key, None)
-        else:
-            env[key] = value
-    return env
-
-
-def test_the_deepen_loop_does_not_stop_when_the_merge_result_carries_the_line(
-    tmp_path,
-):
-    """A checkout whose HEAD carries a second parent carries the release
-    line in the merge result's FIRST parent — the target tip the result
-    was built from — and the gate judges that. So a failed target fetch
-    does NOT make the line unreachable, and the stop that names a failed
-    fetch must not fire: the line IS carried, whatever the gate's answer
-    (here the gate cannot judge either — the line is cut — and the loop
-    ends on the no-progress stop, the history cannot grow).
-
-    The other two carriers are absent on purpose: the branch is not
-    carried under its own name, so this fixture pins the merge-result
-    carrier alone.
-    """
-    source, base, tip = _merge_request_line_source(tmp_path, "merged-line-source")
-    checkout = _shallow_checkout(
-        tmp_path, "merged-line-checkout", source,
-        [
-            # The change branch DEEPER than one: the merge base (the
-            # branch's parent, main's tip) has to be in the checkout for
-            # the merge to be a merge and not two unrelated histories.
-            ("+refs/heads/change:refs/remotes/origin/change", 2),
-            # The target branch under a ref of its OWN: the fixture is
-            # about the MERGE RESULT's first parent carrying the line,
-            # so the branch must not also be carried under a name the
-            # script's other carriers would answer for.
-            ("+refs/heads/main:refs/remotes/origin/target-main", 1),
-        ],
-        detach="refs/remotes/origin/target-main",
-    )
-    # The merge result: the checkout's HEAD carries a second parent, so
-    # the gate reads the release line from the FIRST parent.
-    _merge_result_checkout(checkout, "refs/remotes/origin/change")
-    # Every fetch updates the remote-tracking refs the remote's default
-    # refspec covers, so the target branch is carried under its own name
-    # as well — the other carrier. It is removed, so this fixture pins
-    # the one the merge result carries.
-    _git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
-    # The remote the target fetch needs is gone: that fetch fails, while
-    # the line stays carried by the merge result.
-    _unreachable_origin(checkout)
-    proc = _run_deepen_script(
-        checkout, _merge_request_env(base, tip), timeout=120
-    )
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    # The line IS carried: the stop that names a failed fetch must not
-    # have fired.
-    assert "could not read the release line, and the fetch that brings it failed" not in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-    # The loop ended on the stop that fits this checkout: the history
-    # cannot grow.
-    assert "the deepening brought nothing new: the history cannot grow any more" in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-
-
-def test_the_deepen_loop_does_not_stop_when_the_target_branch_is_carried_under_its_own_name(
-    tmp_path,
-):
-    """The release line is carried under MORE than one ref: the gate
-    reads the branch under its own name when the checkout carries it
-    there and the pipeline runs in the TARGET project (a fork's
-    same-named branch is a different branch, and the gate refuses it).
-
-    Here the target fetch fails while the branch stays carried under its
-    own name — the line is reachable, so the stop that names a failed
-    fetch must not fire: the line IS carried, whatever the gate's answer.
-    The target project is left UNSET, which is how a local run reads:
-    the pipeline's own project IS the target's.
-    """
-    source, base, tip = _merge_request_line_source(tmp_path, "own-name-line-source")
-    checkout = _shallow_checkout(
-        tmp_path, "own-name-line-checkout", source,
-        [
-            ("+refs/heads/change:refs/remotes/origin/change", 2),
-            ("+refs/heads/main:refs/remotes/origin/main", 1),
-        ],
-        detach="refs/remotes/origin/change",
-    )
-    # The remote the target fetch needs is gone: that fetch fails, while
-    # the branch stays carried under its own name.
-    _unreachable_origin(checkout)
-    proc = _run_deepen_script(
-        checkout,
-        _merge_request_env(base, tip, CI_MERGE_REQUEST_PROJECT_PATH=None),
-        timeout=120,
-    )
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "could not read the release line, and the fetch that brings it failed" not in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-    assert "the deepening brought nothing new: the history cannot grow any more" in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-
-
-def test_the_deepen_loop_does_not_stop_when_the_job_fetched_the_line_under_its_job_ref(
-    tmp_path,
-):
-    """The ref the job's fetch block WRITES is the FIRST carrier the
-    gate reads: refs/remotes/target/chart-target. A checkout that
-    carries the line there while the deepen loop's own fetch of it fails
-    is the COMMON shape — the job's fetch succeeded, the deepening's did
-    not — so the stop that names a failed fetch must not fire: the line
-    IS carried, whatever the gate's answer.
-
-    The other two carriers are absent here on purpose (the checkout is
-    not a merge result, and the branch is not carried under its own
-    name), so this fixture pins the chart-target carrier on its own.
-    """
-    source, base, tip = _merge_request_line_source(tmp_path, "job-ref-line-source")
-    checkout = _shallow_checkout(
-        tmp_path, "job-ref-line-checkout", source,
-        [
-            ("+refs/heads/change:refs/remotes/origin/change", 2),
-            # The ref the job's fetch block writes.
-            ("+refs/heads/main:refs/remotes/target/chart-target", 1),
-        ],
-        detach="refs/remotes/origin/change",
-    )
-    # Every fetch updates the remote-tracking refs the remote's default
-    # refspec covers, so the branch would also be carried under its own
-    # name — the other carrier. It is removed, so this fixture pins the
-    # one the job's fetch block writes.
-    _git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
-    # The remote the deepen loop's fetch needs is gone: that fetch
-    # fails, while the line stays carried under the job's ref.
-    _unreachable_origin(checkout)
-    proc = _run_deepen_script(
-        checkout, _merge_request_env(base, tip), timeout=120
-    )
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "could not read the release line, and the fetch that brings it failed" not in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-    assert "the deepening brought nothing new: the history cannot grow any more" in (
-        proc.stdout + proc.stderr
-    ), proc.stdout + proc.stderr
-
-
-def test_the_deepen_loop_stops_when_a_round_adds_nothing(tmp_path):
-    """The ceiling alone is not a stop: the measured chain's natural
-    length (main 1863, the PRD line 2179) sits BELOW the ceiling, so an
-    exit 3 the deepening cannot mend would spin until the job's
-    timeout. A round that adds NOTHING cannot add anything next time
-    either — the history cannot grow — so the loop says so loudly,
-    naming the cause a raised knob cannot fix: the bound lies on no
-    line at all.
-
-    The fixture keeps the gate answering OUT OF REACH forever and keeps
-    the history from growing: a merge-request pipeline whose diff base
-    sits below the checkout's shallow cut (the range is out of reach),
-    and a remote the loop cannot reach at all (every fetch it makes
-    fails). Nothing the loop fetches can move the history, so the
-    measurement stands still. The ceiling sits ABOVE the chain's length
-    (1 commit against a budget of 2000), so the ceiling clip cannot be
-    the stop — only the no-progress stop can end the loop.
-
-    (The other stop — a release line whose fetch FAILED, so no round can
-    answer — is its own case: `test_the_deepen_loop_names_a_release_line_it_could_not_fetch`.)"""
-    source = tmp_path / "no-progress-source"
-    source.mkdir()
-    _init_repo(source)
-    diff_base = _git(source, "rev-parse", "HEAD")
-    _git(source, "checkout", "-q", "-b", "src")
-    _commit_step(source, CHART_BUMP, 1, 0, "the bump")
-    checkout = _shallow_checkout(
-        tmp_path, "no-progress-checkout", source,
-        [("+refs/heads/src:refs/remotes/origin/src", 1)],
-        detach="refs/remotes/origin/src",
-    )
-    # The remote the checkout carries is gone: every fetch the loop
-    # makes now fails, so nothing it does can move the history.
-    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
-    proc = _run_deepen_script(checkout, {
-        # The diff base sits below the checkout's shallow cut.
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "src",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_COMMIT_BRANCH": "src",
-        "CI_DEFAULT_BRANCH": "main",
-        # A commit the remote does not have: the loop's own deepen fails.
-        "CI_COMMIT_SHA": "1" * 40,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "2000",
-    }, timeout=120)
-    assert proc.returncode == 1
-    assert "the deepening brought nothing new: the history cannot grow any more" in (
-        proc.stdout + proc.stderr
-    )
-
-
-def test_the_deepen_loop_keeps_deepening_while_the_release_line_is_already_whole(
-    tmp_path,
-):
-    """The ordinary shape of a merge request from a long-lived branch:
-    the RELEASE LINE is already whole (main sits at ~1863 first-parent
-    commits, below the ceiling), and what the gate waits for is the
-    SOURCE chain — the diff base sits below the checkout's cut there.
-
-    The loop deepens two chains, and the gate can be waiting on either.
-    A progress measure that watched only the release line would see it
-    stand still, call that "no progress", and fail a green pipeline
-    while the source chain was still growing — the false red the
-    f = 1 review reproduced on this repository's real history. The loop
-    must go on deepening until the gate can answer.
-
-    The source chain is longer than ONE round of deepening brings (the
-    round deepens the release line and the checkout's own chain, 50
-    commits each), so the gate still answers exit 3 after the first
-    round: the measure that watches one chain has its chance to fire
-    here."""
-    source = tmp_path / "whole-line-source"
-    source.mkdir()
-    _init_repo(source)
-    for index in range(12):
-        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
-    fork = _git(source, "rev-parse", "HEAD")
-    _git(source, "checkout", "-q", "-b", "feature", fork)
-    _commit_step(source, CHART_BUMP, 1, 0, "the feature's chart change")
-    for index in range(119):
-        _commit_step(source, OTHER, 2, 1, f"feature moves on {index}")
-    tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path,
-        "whole-line-checkout",
-        source,
-        [
-            # The source branch, cut three commits deep.
-            ("+refs/heads/feature:refs/remotes/origin/feature", 3),
-            # The release line, WHOLE: it cannot grow, and the gate is
-            # not waiting for it.
-            ("+refs/heads/main:refs/remotes/target/chart-target", None),
-        ],
-        detach="refs/remotes/origin/feature",
-    )
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
-        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "feature",
-        "CI_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
-        "CI_COMMIT_BRANCH": "feature",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "2000",
-    })
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in (
-        proc.stdout + proc.stderr
-    )
-
-
-def test_the_deepen_loop_does_not_deepen_every_branch_on_a_release_line(tmp_path):
-    """A push to a RELEASE LINE reads no other branch's tips: the gate's
-    pushed-range derivation answers the question on the line itself, so
-    the fork-point scan never runs and the branch tips are dead weight.
-    The deepen loop therefore skips the wildcard fetch there — the job's
-    biggest download (#3125) — which is worst exactly where the line
-    needs the most deepening (the PRD line sits at 2179 first-parent
-    commits, the ceiling at 4000).
-
-    The fixture: a release line's push in a shallow checkout (so the
-    gate asks for more history and the loop fetches at all), with
-    another branch in the remote. The loop must leave that branch
-    unfetched."""
-    before, checkout = _shallow_release_line_push(
-        tmp_path, "release-line-fetch", "0.2.2"
-    )
-    source = tmp_path / "release-line-fetch-source"
-    _add_other_branch(source)
-    tip = _git(checkout, "rev-parse", "HEAD")
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": PRD_LINE,
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-    })
-    assert proc.returncode == 1
-    carried = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet",
-         "refs/remotes/origin/other"],
-        cwd=checkout, capture_output=True, text=True, check=False,
-    )
-    assert carried.returncode != 0, (
-        "the deepen loop fetched every branch on a release-line push — "
-        "the gate reads no other branch's tips there"
-    )
-
-
-def test_the_deepen_loop_skips_the_wildcard_on_a_knob_declared_release_line(
-    tmp_path,
-):
-    """The wildcard-skip rule reads the SAME knob the gate reads
-    (#3183/#3191): a line only CHART_RELEASE_LINE_PATTERNS declares is a
-    release line for the fetch plan too — the push reads no other
-    branch's tips — and a line the knob does not name keeps the
-    wildcard. Before the knob, the loop's own copy of the list decided:
-    a line the gate judged and the loop did not know re-enabled the
-    wildcard (the job's biggest download) on a push that needs nothing."""
-    before, checkout = _shallow_release_line_push(
-        tmp_path, "knob-release-line-fetch", "0.2.2"
-    )
-    source = tmp_path / "knob-release-line-fetch-source"
-    _add_other_branch(source)
-    tip = _git(checkout, "rev-parse", "HEAD")
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": "publish/canary",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-        "CHART_RELEASE_LINE_PATTERNS": "publish/*",
-    })
-    assert proc.returncode == 1
-    carried = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet",
-         "refs/remotes/origin/other"],
-        cwd=checkout, capture_output=True, text=True, check=False,
-    )
-    assert carried.returncode != 0, (
-        "the deepen loop fetched every branch on a push to a line the "
-        "knob declares — the gate reads no other branch's tips there"
-    )
-
-
-def test_the_deepen_loop_reads_a_whitespace_only_knob_as_the_default(tmp_path):
-    """A whitespace-only knob value (a botched YAML block scalar) must
-    read the same on BOTH sides of the one-knob contract: the gate's
-    release_line_patterns() treats it as unset and keeps the DEFAULT
-    lines, so a push to a default line (the PRD line here) stays a
-    release-line push for the fetch plan too, and the wildcard stays
-    skipped. A shell that read the whitespace-only value as an EMPTY
-    pattern list would judge the same push a feature branch's and run
-    the job's biggest download — never a verdict difference, but a
-    broken reading of a list the two sides must read alike."""
-    before, checkout = _shallow_release_line_push(
-        tmp_path, "whitespace-knob-fetch", "0.2.2"
-    )
-    source = tmp_path / "whitespace-knob-fetch-source"
-    _add_other_branch(source)
-    tip = _git(checkout, "rev-parse", "HEAD")
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": PRD_LINE,
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-        "CHART_RELEASE_LINE_PATTERNS": "   ",
-    })
-    assert proc.returncode == 1
-    carried = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet",
-         "refs/remotes/origin/other"],
-        cwd=checkout, capture_output=True, text=True, check=False,
-    )
-    assert carried.returncode != 0, (
-        "a whitespace-only knob must read as the default lines on the "
-        "fetch plan too — the wildcard stays skipped on a default line's "
-        "push, exactly as the gate's own reading implies"
+        "CANNOT JUDGE: the release line is not carried by this checkout"
     )
 
 
@@ -2549,30 +2189,6 @@ def test_a_non_default_knob_announces_itself(tmp_path):
     code, output, err = _run_env(repo2, _push_env(before2, PRD_LINE))
     assert code == 1
     assert "CHART_RELEASE_LINE_PATTERNS" not in err
-
-
-def test_the_deepen_loop_widens_a_cut_release_line_until_the_gate_answers(tmp_path):
-    """The gate answers exit 3 when the release line's history is cut
-    where the change's version may already have been spent, and the
-    job's deepen loop widens the checkout's own chain and asks again —
-    until the line is whole and the answer comes: the number the change
-    lands names another tree."""
-    before, checkout = _shallow_release_line_push(
-        tmp_path, "deepen-cut-line", "0.2.2"
-    )
-    tip = _git(checkout, "rev-parse", "HEAD")
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": "feat/agentic-foundations/prd",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": tip,
-        "CI_COMMIT_BEFORE_SHA": before,
-        "CHART_HISTORY_DEPTH": "200",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-    })
-    assert proc.returncode == 1
-    assert "FAIL: the chart's version '0.2.2' already names another" in (
-        proc.stdout + proc.stderr
-    )
 
 
 def test_a_deleted_chart_spends_no_version_number(tmp_path):
@@ -2666,7 +2282,7 @@ def test_a_default_branch_push_of_a_merge_judges_the_merged_change(tmp_path):
     main that scan reads UNRELATED branches. When no branch forked from
     main within the fetched depth (the failure-time branch set: the PRD
     branch ~1020 commits behind, the wave/* lines deep and unreadable),
-    the scan cannot name a fork point and answers OUT OF REACH — the
+    the scan cannot name a fork point and refuses to answer — the
     #3125 main pipeline failed five deepen rounds and skipped every later
     stage.
 
@@ -2762,17 +2378,14 @@ def test_a_default_branch_push_of_a_merge_main_into_branch_is_not_laundered(tmp_
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
 
-def test_a_default_branch_push_batch_below_the_fetch_depth_asks_for_history(
-    tmp_path,
-):
+def test_a_default_branch_push_batch_the_checkout_does_not_carry_fails(tmp_path):
     """CI_COMMIT_BEFORE_SHA names a commit the shallow checkout does not
     carry (a batch pushed from deeper than the fetch reached): silently
     falling back to HEAD^1 would judge only the newest pushed commit and
     can answer "no chart commits" while an OLDER commit of the batch
-    carries an unbumped chart change. The named tip absent in a shallow
-    checkout is a fetch bound, not a fact — the gate answers OUT OF
-    REACH, and the job's deepen brings the tip (and the whole batch)
-    in."""
+    carries an unbumped chart change. The named tip absent from a
+    checkout that does not carry the history is not a fact about the
+    push, so the gate refuses to answer — loudly."""
     source = tmp_path / "deep-batch-source"
     source.mkdir()
     _init_repo(source)
@@ -2791,9 +2404,12 @@ def test_a_default_branch_push_batch_below_the_fetch_depth_asks_for_history(
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/main")
     env = _push_env(pre_push_tip)
     code, first, _ = _run_env(checkout, env)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
-    # The job's answer: deepen, and the batch's own range comes back.
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+    # The remedy: a checkout that carries the whole history — and then the
+    # batch's own range comes back, with its unbumped change.
     _git(checkout, "fetch", "-q", "--deepen", "10", "origin",
          "+refs/heads/main:refs/remotes/origin/main")
     code, first, _ = _run_env(checkout, env)
@@ -2804,12 +2420,12 @@ def test_a_default_branch_push_batch_below_the_fetch_depth_asks_for_history(
 def test_a_named_tip_off_the_line_on_a_complete_checkout_judges_the_first_parent(
     tmp_path,
 ):
-    """The named pre-push tip absent from a SHALLOW checkout is a fetch
-    bound (OUT OF REACH); on a COMPLETE checkout absence is a fact — a
-    force-push rewrote the line — and HEAD^1 stands in: the first parent
-    is on the pushed line always. The guard's complement: an
-    unconditional OUT OF REACH there would red every force-push
-    pipeline for good."""
+    """The named pre-push tip absent from a SHALLOW checkout is a history
+    the checkout does not carry (the gate refuses to answer); on a
+    COMPLETE checkout absence is a fact — a force-push rewrote the line
+    — and HEAD^1 stands in: the first parent is on the pushed line
+    always. The guard's complement: an unconditional refusal there would
+    red every force-push pipeline for good."""
     source = tmp_path / "force-push-source"
     source.mkdir()
     _init_repo(source)
@@ -2839,79 +2455,6 @@ def test_a_named_tip_off_the_line_on_a_complete_checkout_judges_the_first_parent
     assert "NOT judged" in err
 
 
-def test_a_default_branch_push_deepens_only_its_own_chain(tmp_path):
-    """The deepen loop's wildcard deepen (every remote branch tip) served
-    the fork-point scan — the derivation a default-branch push no longer
-    runs (#3125). The loop must skip it there: deepening every branch is
-    the job's biggest download, and nothing reads it. The assertion is
-    DECISION-level (no wildcard refspec in any git invocation the script
-    makes): the fetched result would be the transport's answer, and on
-    git < 2.42 the checkout's own deepen drags other shallow refs along
-    even when the skip fired."""
-    source = tmp_path / "push-deepen-source"
-    source.mkdir()
-    _init_repo(source)
-    pre_push_tip = _git(source, "rev-parse", "HEAD")
-    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
-    for index in range(3):
-        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
-    # The unrelated line: ten commits the push path never reads.
-    _git(source, "checkout", "-q", "-b", "wave", pre_push_tip)
-    for index in range(10):
-        _write(source, "README.md", f"wave {index}\n")
-        _git(source, "add", "-A")
-        _git(source, "commit", "-qm", f"wave moves on {index}")
-    _git(source, "checkout", "-q", "main")
-    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
-    _git(source, "update-ref", "refs/remotes/origin/wave", "HEAD")
-
-    checkout = _shallow_checkout(
-        tmp_path, "push-deepen-checkout", source,
-        [
-            ("+refs/heads/main:refs/remotes/origin/main", 2),
-            ("+refs/heads/wave:refs/remotes/origin/wave", 1),
-        ],
-        detach="refs/remotes/origin/main",
-    )
-    env = {
-        "CI_COMMIT_BRANCH": "main",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_BEFORE_SHA": pre_push_tip,
-        "CI_COMMIT_SHA": _git(checkout, "rev-parse", "HEAD"),
-        "CHART_HISTORY_DEPTH": "200",
-        # Above the pre-loop depth so the initial fetch asks for the full
-        # CHART_HISTORY_DEPTH and the gate can answer at once (the script
-        # caps each initial fetch to the remaining budget, #3198).
-        "CHART_HISTORY_MAX_DEPTH": "400",
-    }
-    # The script's DECISION is what this test pins: no wildcard refspec
-    # in any git invocation it makes. Asserting the fetched RESULT (the
-    # unrelated branch untouched) would be asserting the transport, and
-    # git < 2.42's `fetch --deepen` of one ref drags OTHER shallow refs
-    # along (measured: 2.39.5 fetches ten unrelated wave commits with a
-    # deepen of the checkout's own SHA; 2.55 does not) — the same skip,
-    # a different side effect per git version.
-    env, log = _shim_git(tmp_path, env)
-    proc = _run_deepen_script(checkout, env)
-    # The pushed range resolves (the deepen brings the pre-push tip in)
-    # and judges the batch's unbumped chart commit.
-    assert proc.returncode == 1
-    assert "FAIL: the chart's content changed without a version bump" in (
-        proc.stdout + proc.stderr
-    )
-    assert _first_parent_depth(checkout) == 5
-    invocations = log.read_text(encoding="utf-8")
-    assert not _ran_fetch(
-        invocations, refspec="+refs/heads/*:refs/remotes/origin/*"
-    ), "the deepen loop ran the branch-tips wildcard on a default-branch push"
-    assert _ran_fetch(
-        invocations,
-        depth=env["CHART_HISTORY_DEPTH"],
-        remote="origin",
-        refspec=env["CI_COMMIT_SHA"],
-    )
-
-
 def _shim_git(tmp_path, env):
     """Run env with a git shim that logs every invocation to GIT_SHIM_LOG."""
     real_git = shutil.which("git")
@@ -2931,7 +2474,7 @@ def _shim_git(tmp_path, env):
     }, log
 
 
-def _matching_fetches(invocations, depth=None, remote=None, refspec=None):
+def _matching_fetches(invocations, remote=None, refspec=None):
     """The logged git fetch invocations carrying these arguments.
 
     Matched by argv TOKEN, not by the exact command line: `--quiet`,
@@ -2940,9 +2483,7 @@ def _matching_fetches(invocations, depth=None, remote=None, refspec=None):
     matches = []
     for line in invocations.splitlines():
         argv = line.split()
-        if not argv or argv[0] != "fetch":
-            continue
-        if depth is not None and f"--deepen={depth}" not in argv:
+        if not argv or "fetch" not in argv:
             continue
         if remote is not None and remote not in argv:
             continue
@@ -2952,27 +2493,44 @@ def _matching_fetches(invocations, depth=None, remote=None, refspec=None):
     return matches
 
 
-def _ran_fetch(invocations, depth=None, remote=None, refspec=None):
-    return bool(_matching_fetches(invocations, depth, remote, refspec))
+def _ran_fetch(invocations, remote=None, refspec=None):
+    return bool(_matching_fetches(invocations, remote, refspec))
 
 
-def _assert_fetch_failure_reported(proc, heading, causes):
+def _assert_fetch_failure_reported(proc, heading, causes, returncode=1):
     """The report is on stderr: a heading, `    - <cause>` lines, and each
-    cause was warned on immediately when the fetch failed."""
-    assert proc.returncode == 1
+    cause was warned on immediately when the fetch failed.
+
+    The cause is matched against the warnings and the bullets EXACTLY:
+    one cause is a prefix of another (the plain failure's wording against
+    the fallback's), and a substring match cannot tell them apart — a
+    script that took the fallback for a branch that does not exist would
+    pass the plain failure's test."""
+    assert proc.returncode == returncode
     assert heading in proc.stderr
+    bullets = {
+        line[len("    - "):]
+        for line in proc.stderr.splitlines()
+        if line.startswith("    - ")
+    }
+    warned = {
+        line[len("warning: "):]
+        for line in proc.stderr.splitlines()
+        if line.startswith("warning: ")
+    }
     for cause in causes:
-        assert f"warning: {cause}" in proc.stderr
-        assert f"    - {cause}" in proc.stderr
+        assert cause in warned, (cause, warned)
+        assert cause in bullets, (cause, bullets)
 
 
-def test_the_deepen_script_owns_the_initial_fetch_plan(tmp_path):
-    """#3198: the chart:lint job's script used to fetch the target
-    branch, the branch tips and this checkout's own commit itself, while
-    the deepen script carried a second copy of the recipe. The script now
-    owns the whole plan: before its first gate run it fetches the target
-    branch from the MR's target project (not origin) when the pipeline
-    runs in a fork, and skips the branch-tips wildcard on a merge request."""
+def test_the_gate_runner_fetches_the_target_branch_whole(tmp_path):
+    """#3198: the chart:lint job's script owns the fetch plan. The ONE
+    fetch it makes is the one the runner's checkout cannot: in a fork
+    pipeline 'origin' is the fork, and the release line lives in the
+    TARGET project. It is fetched WHOLE (no depth flag rides along — the
+    checkout carries the whole history and the line must be whole) into
+    the job's own ref namespace, so no fork-owned branch of the same name
+    can be read as the target's line (#3186)."""
     source = tmp_path / "source"
     source.mkdir()
     _init_repo(source)
@@ -2996,231 +2554,124 @@ def test_the_deepen_script_owns_the_initial_fetch_plan(tmp_path):
         "CI_SERVER_HOST": "127.0.0.1:1",
         "CI_JOB_TOKEN": "token-not-logged",
         "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "123",
-        "CHART_HISTORY_MAX_DEPTH": "1000",
     }
     env, log = _shim_git(tmp_path, env)
-    proc = _run_deepen_script(checkout, env)
+    proc = _run_check_script(checkout, env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     invocations = log.read_text(encoding="utf-8")
-    assert _ran_fetch(
+    fetches = _matching_fetches(
         invocations,
-        depth=123,
         remote=f"file://{tmp_path}/target.git",
         refspec="+refs/heads/main:refs/remotes/target/chart-target",
     )
-    assert _ran_fetch(
-        invocations, depth=123, remote="origin", refspec=feature_tip
-    )
+    assert fetches, "the target branch was not fetched from the target project"
+    for argv in fetches:
+        assert not any(
+            arg.startswith("--depth") or arg.startswith("--deepen")
+            for arg in argv
+        ), f"the target fetch asked for a bounded depth: {argv}"
+    # The checkout carries the branch tips and this commit already: the
+    # job's checkout is the whole history.
     assert not _ran_fetch(
         invocations, refspec="+refs/heads/*:refs/remotes/origin/*"
-    ), "the initial fetch ran the branch-tips wildcard on a merge request"
+    ), "the runner fetched the branch tips the checkout already carries"
+    assert not _ran_fetch(
+        invocations, refspec=feature_tip
+    ), "the runner fetched the commit the checkout already carries"
 
 
-def test_a_failed_target_fetch_is_named_at_the_budget_stop(tmp_path):
-    """#3198: every fetch's outcome is recorded. A failed target fetch is a
-    cause a raised depth knob cannot mend, so the budget stop names it
-    instead of blaming the depth alone."""
+def test_a_failed_target_fetch_is_named(tmp_path):
+    """#3198: every fetch's outcome is recorded. A failed target fetch is
+    a cause no history can mend — the line never arrives — so the script
+    names it, and the gate's own answer (it cannot judge the line) reds
+    the job."""
     source = tmp_path / "source"
     source.mkdir()
     _init_repo(source)
-    _filler_commits(source, 300)
-    tip = _git(source, "rev-parse", "HEAD")
-    old = _git(source, "rev-parse", "HEAD~250")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/main:refs/remotes/origin/main", 1)],
-        detach="refs/remotes/origin/main",
-    )
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
         "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "gone",
         "CI_MERGE_REQUEST_PROJECT_PATH": "target",
         "CI_PROJECT_PATH": "fork",
         "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
         "CI_SERVER_HOST": "127.0.0.1:1",
         "CI_JOB_TOKEN": "token-not-logged",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "100",
-        "CHART_HISTORY_MAX_DEPTH": "100",
+        "CI_COMMIT_SHA": feature_tip,
     })
+    # The gate cannot judge the line it cannot read: exit 3, and the job
+    # is red.
     _assert_fetch_failure_reported(
-        proc, "A fetch FAILED",
+        proc, "a fetch FAILED during this run",
         ["the target branch gone could not be fetched from the target project target"],
+        returncode=3,
     )
     assert "token-not-logged" not in proc.stderr
     assert "gitlab-ci-token" not in proc.stderr
 
 
-def test_a_failed_commit_fetch_is_named_at_the_budget_stop(tmp_path):
-    """#3198: the $CI_COMMIT_SHA fetch's failure is recorded on its own:
-    it may legitimately fail (a fork pipeline), but when it is the cause of
-    an unreachable history the stop says so instead of blaming the depth."""
+def test_the_same_project_pipeline_fetches_nothing(tmp_path):
+    """In the SAME project the runner makes NO fetch: the checkout
+    already carries the release line whole (GIT_DEPTH: "0"), and the gate
+    reads it under origin's own name. A fetch there would re-fetch what
+    the checkout holds — and a fetch that failed would have a verdict to
+    mangle."""
     source = tmp_path / "source"
     source.mkdir()
     _init_repo(source)
-    _filler_commits(source, 300)
-    old = _git(source, "rev-parse", "HEAD~250")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/main:refs/remotes/origin/main", 1)],
-        detach="refs/remotes/origin/main",
-    )
-    missing_sha = "0" * 40
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_COMMIT_SHA": missing_sha,
-        "CHART_HISTORY_DEPTH": "100",
-        "CHART_HISTORY_MAX_DEPTH": "100",
-    })
-    _assert_fetch_failure_reported(
-        proc, "A fetch FAILED",
-        [f"this checkout's commit {missing_sha} could not be fetched from origin"],
-    )
-
-
-def test_a_failed_branch_tips_fetch_is_named_at_the_budget_stop(tmp_path):
-    """#3198: the wildcard fetch's failure is recorded like the others.
-    A failed wildcard fetch was swallowed with `|| true` and the loop's
-    stop reported only that the history could not grow."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _git(source, "checkout", "-q", "-b", "feature")
-    for index in range(3):
-        _commit_step(source, OTHER, 1, 0, f"feature {index}")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-    orphan = tmp_path / "orphan"
-    _orphan_repo(orphan, 3)
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 3)],
-        detach="refs/remotes/origin/feature",
-    )
-    _git(checkout, "fetch", "-q", "--depth", "1", f"file://{orphan}",
-         "+main:refs/remotes/origin/orphan")
-    _git(checkout, "remote", "set-url", "origin", f"file://{tmp_path}/no-such-origin")
-    proc = _run_deepen_script(checkout, {
-        "CI_COMMIT_BRANCH": "feature",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "100",
-        "CHART_HISTORY_MAX_DEPTH": "100",
-    })
-    _assert_fetch_failure_reported(
-        proc, "A fetch FAILED",
-        [
-            "the branch tips could not be fetched from origin",
-            f"this checkout's commit {feature_tip} could not be fetched from origin",
-        ],
-    )
-
-
-def test_the_initial_fetch_never_passes_the_history_budget(tmp_path):
-    """#3198: `--deepen=N` adds N commits, it does not cap the total at N,
-    and the initial fetches can share HEAD's shallow boundary. Each initial
-    fetch is measured against the remaining budget instead of each being
-    clamped independently to the full ceiling."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 300)
-    old = _git(source, "rev-parse", "HEAD~250")
     _git(source, "checkout", "-q", "-b", "feature")
     _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 1)],
-        detach="refs/remotes/origin/feature",
-    )
-    env = {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
-        "CI_PROJECT_PATH": "group/project",
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "100",
-        "CHART_HISTORY_MAX_DEPTH": "100",
-    }
-    env, log = _shim_git(tmp_path, env)
-    proc = _run_deepen_script(checkout, env)
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 100 commits" in combined
-    invocations = log.read_text(encoding="utf-8")
-    assert _ran_fetch(
-        invocations,
-        depth=99,
-        remote="origin",
-        refspec="+refs/heads/main:refs/remotes/target/chart-target",
-    )
-    assert not _ran_fetch(invocations, remote="origin", refspec=feature_tip), (
-        "the commit fetch ran after the target fetch already spent the budget"
-    )
-    depth_after = _first_parent_depth(checkout)
-    assert 1 < depth_after <= 100, f"initial fetch overshot the budget: {depth_after}"
-
-
-def test_a_zero_budget_skips_the_initial_fetches(tmp_path):
-    """#3198: a budget the checkout already reaches leaves no remaining
-    depth, so the initial phase must not fetch at all."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    for index in range(3):
-        _commit_step(source, OTHER, 1, 0, f"step {index}")
-    old = _git(source, "rev-parse", "HEAD~2")
-    tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/main:refs/remotes/origin/main", 1)],
-        detach="refs/remotes/origin/main",
-    )
-    env = {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "100",
-        "CHART_HISTORY_MAX_DEPTH": "0",
-    }
-    env, log = _shim_git(tmp_path, env)
-    proc = _run_deepen_script(checkout, env)
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 0 commits" in combined
-    assert "fetch " not in log.read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize("bump,expected", [(True, 0), (False, 1)])
-def test_fetch_failures_are_summarized_on_a_gate_verdict(tmp_path, bump, expected):
-    """#3198: a failed fetch is not only reported at the budget stop. When
-    the gate still reaches a verdict (pass or fail), the fetch failure is
-    summarized before the script exits."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _git(source, "checkout", "-q", "-b", "feature")
-    _commit_step(source, CHART_BUMP if bump else CHART_NOBUMP, 1, 0, "change")
-    main_tip = _git(source, "rev-parse", "main")
+    target_main = _git(source, "rev-parse", "main")
     checkout = tmp_path / "checkout"
     _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
     _git(checkout, "checkout", "-q", "feature")
-    missing_sha = "0" * 40
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": main_tip,
-        # The release line must be CARRIED for the gate to reach a
-        # verdict: the clone holds main under its own name, and the gate
-        # reads the line's states through it.
+    # The remote is gone: nothing is fetched, so nothing can fail.
+    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
+
+    env, log = _shim_git(tmp_path, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
         "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_COMMIT_SHA": missing_sha,
-        "CHART_HISTORY_DEPTH": "1",
-        "CHART_HISTORY_MAX_DEPTH": "100",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
     })
-    assert proc.returncode == expected
-    assert "warning: a fetch FAILED during this run" in proc.stderr
-    cause = f"this checkout's commit {missing_sha} could not be fetched from origin"
-    assert f"warning: {cause}" in proc.stderr
-    assert f"    - {cause}" in proc.stderr
+    proc = _run_check_script(checkout, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not _ran_fetch(log.read_text(encoding="utf-8")), (
+        "the same-project pipeline must fetch nothing: the checkout "
+        "carries the line whole"
+    )
+    assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in proc.stdout
+
+
+def test_a_same_project_pipeline_names_the_line_it_cannot_carry(tmp_path):
+    """The same project, but the checkout carries no such branch: the
+    gate cannot judge the line, and its own answer (exit 3) reds the
+    job. The runner fetches nothing, so the cause is the checkout's."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "gone",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+    })
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert "CANNOT JUDGE: the release line is not carried by this checkout" in proc.stdout
 
 
 def _flatten_shell(value):
@@ -3255,20 +2706,90 @@ def _job_shell_blocks(ci, name, seen=None):
 
 def test_the_chart_lint_job_has_no_fetch_recipe_of_its_own():
     """#3198: the fetch plan has ONE owner. The job config may only invoke
-    the deepen script; a fetch recipe (the target refspec, the wildcard, or
+    the runner script; a fetch recipe (the target refspec, the wildcard, or
     any `git ... fetch`) re-added to any of the job's shell blocks is a
     second copy that drifts silently."""
     root = Path(__file__).resolve().parents[2]
     ci = yaml.safe_load((root / ".gitlab-ci.yml").read_text(encoding="utf-8"))
     blocks = _job_shell_blocks(ci, "chart:lint")
     text = "\n".join(blocks)
-    assert any("scripts/ci/chart-lint-deepen.sh" in block for block in blocks)
+    assert any("scripts/ci/chart-lint-check.sh" in block for block in blocks)
     # Normalize shell line continuations: `git \` + `fetch ...` on the next
     # line is still a fetch recipe.
     normalized = text.replace("\\\n", " ")
     assert not re.search(r"\bgit\b[^\n]*\bfetch\b", normalized)
     assert "refs/remotes/target/chart-target" not in text
     assert "refs/heads/*:refs/remotes/origin/*" not in text
+
+
+def test_the_chart_lint_job_checks_out_the_whole_history():
+    """The gate's judgment needs the release line WHOLE, and the job's
+    checkout is what carries it: the pipeline-global shallow clone would
+    graft the commit and leave the line's older states unread. The
+    job-level GIT_DEPTH is the one setting that makes the judgment
+    possible, so a test pins it — a project-level CI variable or a
+    copy-paste edit that drops it would otherwise make every pipeline
+    touching charts/** fail with "the chart history this change lives in
+    could not be read", with nothing in the suite to explain why."""
+    root = Path(__file__).resolve().parents[2]
+    ci = yaml.safe_load((root / ".gitlab-ci.yml").read_text(encoding="utf-8"))
+    variables = ci["chart:lint"]["variables"]
+    assert variables.get("GIT_DEPTH") == "0", (
+        "the chart:lint job must check out the whole history "
+        f"(GIT_DEPTH: \"0\") — got {variables.get('GIT_DEPTH')!r}"
+    )
+
+
+def test_the_runner_script_judges_the_tree_it_was_taken_from(tmp_path):
+    """The gate's pathspecs are relative to the process CWD, and the
+    script anchors on the tree IT was taken from: run from a subdirectory
+    — or from an unrelated repository — the pathspecs would match
+    nothing and the gate would answer "no chart history to compare —
+    nothing to check", a green verdict about a chart the gate never
+    looked at."""
+    source = tmp_path / "cwd-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
+    checkout = tmp_path / "cwd-checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+    scripts_dir = _copy_runner_script(checkout)
+
+    # From a subdirectory of the checkout.
+    proc = subprocess.run(
+        ["bash", str(scripts_dir / "chart-lint-check.sh")],
+        cwd=scripts_dir,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_scrubbed_env({}),
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "FAIL: the chart's content changed without a version bump" in proc.stdout
+
+    # From an UNRELATED repository: the script still judges its own tree.
+    # The unrelated repository carries a commit, so the pre-fix script
+    # (which anchored on the CWD) really did answer "no chart history to
+    # compare — nothing to check" — the false green this test pins.
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    _git(unrelated, "init", "-q", "-b", "main")
+    _configure_identity(unrelated)
+    _write(unrelated, "README.md", "an unrelated repository\n")
+    _git(unrelated, "add", "-A")
+    _git(unrelated, "commit", "-qm", "an unrelated commit")
+    proc = subprocess.run(
+        ["bash", str(scripts_dir / "chart-lint-check.sh")],
+        cwd=unrelated,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_scrubbed_env({}),
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "FAIL: the chart's content changed without a version bump" in proc.stdout
 
 
 def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
@@ -3412,10 +2933,10 @@ def test_an_unreadable_range_with_a_bumped_change_still_fails_loudly(tmp_path):
     assert first.startswith("FAIL: the chart history this change lives in could not be read")
 
 
-def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
-    """The unreadable-range failure names the sizing knob AND the value
-    it ran at, so the reader of a red job knows which knob to raise
-    without opening the job config (the fix review of becc8be53)."""
+def test_the_failure_message_names_the_remedy(tmp_path):
+    """The unreadable-range failure names the remedy: the job's checkout
+    is the whole history, and a reader of a red job knows that a shallow
+    checkout is not what the job makes."""
     source = tmp_path / "knob-source"
     source.mkdir()
     _history(source, [CHART_NOBUMP], main_count=0)
@@ -3441,7 +2962,6 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     # path this fixture models. The default-branch push variables are
     # popped for the same reason (a push pipeline to main would take
     # the pushed-range path instead of the branch path).
-    env["CHART_HISTORY_DEPTH"] = "777"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
         cwd=shallow,
@@ -3453,18 +2973,16 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     output = proc.stdout.strip()
     assert proc.returncode == 1
     assert output.startswith("FAIL:")
-    assert "CHART_HISTORY_DEPTH=777" in output
+    assert "the job's whole-history checkout" in output
 
 
-def test_a_diff_base_with_a_cut_ancestry_asks_for_more_history(tmp_path):
+def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
     """The diff-base range EXCLUDES the base's ancestors. A base whose
     own ancestry is cut (a shallow root — the checkout does not carry
     the history) makes the range carry the shared history with the
     target branch, and the read still SUCCEEDS: the gate cannot tell a
-    complete range from a truncated one, so it says it checked nothing.
-    In a SHALLOW checkout that cut is recoverable — the job's deepening
-    carries it — so the gate answers "out of reach" and the job deepens
-    rather than failing a pipeline its own deepening would fix."""
+    complete range from a truncated one, so it says it checked nothing
+    and fails."""
     source = tmp_path / "cut-source"
     source.mkdir()
     diff_base = _history(source, [CHART_NOBUMP], main_count=0)
@@ -3504,8 +3022,10 @@ def test_a_diff_base_with_a_cut_ancestry_asks_for_more_history(tmp_path):
         env=env,
     )
     output = proc.stdout.strip()
-    assert proc.returncode == 3
-    assert output.startswith("OUT OF REACH:")
+    assert proc.returncode == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
 
 
 def _branch_with_a_cut_parent(tmp_path):
@@ -3582,7 +3102,7 @@ def _branch_with_a_cut_parent(tmp_path):
     return checkout, fork
 
 
-def test_a_fork_point_beyond_the_fetched_depth_is_not_answered_with_the_last_resort(
+def test_a_fork_point_the_checkout_does_not_carry_is_not_answered_with_the_last_resort(
     tmp_path,
 ):
     """The job's fetch bound was fixed: every branch tip at depth 50, and
@@ -3594,30 +3114,28 @@ def test_a_fork_point_beyond_the_fetched_depth_is_not_answered_with_the_last_res
     gate FAILED a change that touched no chart at all: a verdict on a
     pair this change never made (#2555).
 
-    The gate now says the range is out of reach — the job deepens and
-    asks again — instead of answering about a pair it never read.
+    The gate now refuses to answer — loudly — instead of answering about
+    a pair it never read.
     """
     checkout, _ = _branch_with_a_cut_parent(tmp_path)
     code, first = _run(checkout)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
 
 
-def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
-    """The out-of-reach answer names the knob the job stops deepening
-    at, so the reader of a red pipeline knows which one to raise
-    without opening the job config.
-
-    It names the OTHER cause too: a bound that does not lie on this
-    change's line is not a depth problem, and a reader who is told
-    only to raise the knob will raise it for nothing."""
+def test_the_refusal_names_the_other_cause_too(tmp_path):
+    """The refusal names the OTHER cause of an unreadable range: a named
+    base (CHART_BASE_REF) that is not in this change's line is not a
+    history problem, and a reader who is told only to deepen the
+    checkout would deepen it for nothing."""
     checkout, _ = _branch_with_a_cut_parent(tmp_path)
     env = _scrubbed_env()
     # The default-branch push variables are popped too: inherited from a
     # real main-push pipeline they flip this fixture to the pushed-range
     # path — the verdict coincides there, but the test would silently
     # stop exercising the fork-point-scan branch it pins.
-    env["CHART_HISTORY_MAX_DEPTH"] = "777"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
         cwd=checkout,
@@ -3627,13 +3145,8 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
         env=env,
     )
     output = proc.stdout.strip()
-    assert proc.returncode == 3
-    assert "CHART_HISTORY_MAX_DEPTH=777" in output
+    assert proc.returncode == 1
     assert "no depth of history puts it there" in output
-
-
-# The branches releases are published from, as CI names them.
-PRD_LINE = "feat/agentic-foundations/prd"
 
 
 def _push_env(before=None, branch="main"):
@@ -3664,23 +3177,38 @@ def _run_env(repo, env_extra):
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
-def _run_deepen_script(checkout, env_extra, timeout=300):
-    """The deepen script's own verdict in a checkout: its CompletedProcess.
+def _copy_runner_script(checkout):
+    """Place the runner script (and the gate it drives) IN the checkout.
+
+    The script judges the tree it was taken from — its pathspecs are
+    relative to the process CWD, and it anchors on its own tree whatever
+    the CWD it was invoked from — so a test that wants the script to
+    judge a fixture must put it in that fixture.
+    """
+    scripts_dir = checkout / "scripts" / "ci"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("chart-lint-check.sh", "chart-version-check.py"):
+        shutil.copy(
+            Path(__file__).with_name(name), scripts_dir / name
+        )
+    return scripts_dir
+
+
+def _run_check_script(checkout, env_extra, timeout=300):
+    """The gate runner script's own verdict in a checkout: its
+    CompletedProcess.
 
     The ambient CI variables are SCRUBBED like `_run_env`'s: the script
-    derives the fetch plan and deepens the chains a real pipeline fetches,
-    and a CI merge-request pipeline exports CI_MERGE_REQUEST_DIFF_BASE_SHA,
-    the target branch name, the project paths and the server URLs —
-    inherited here, they would make the script fetch from the pipeline's
-    project and the gates take the diff-base path, judging this fixture's
-    shallow checkout for a reason the fixture is not about.
-
-    The timeout bounds a loop that cannot finish: without the script's
-    no-progress stop, a bound that lies on no line spins forever."""
+    derives the fetch plan from them, and a CI merge-request pipeline
+    exports CI_MERGE_REQUEST_DIFF_BASE_SHA, the target branch name, the
+    project paths and the server URLs — inherited here, they would make
+    the script fetch from the pipeline's project and the gates take the
+    diff-base path, judging this fixture's checkout for a reason the
+    fixture is not about."""
     env = _scrubbed_env(env_extra)
-    script = Path(__file__).with_name("chart-lint-deepen.sh")
+    scripts_dir = _copy_runner_script(checkout)
     return subprocess.run(
-        ["bash", str(script)],
+        ["bash", str(scripts_dir / "chart-lint-check.sh")],
         cwd=checkout,
         capture_output=True,
         text=True,
@@ -3773,10 +3301,12 @@ def test_a_backdated_cut_parent_is_retried_when_the_base_is_named(tmp_path):
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
     env = {"CHART_BASE_REF": "refs/remotes/origin/prd"}
     code, first, _ = _run_env(checkout, env)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
-    # The job's answer: deepen the base's chain, and the retry reads the
-    # merge base the cut was hiding.
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+    # The remedy: a checkout that carries the base's chain — and then the
+    # retry reads the merge base the cut was hiding.
     _git(checkout, "fetch", "-q", "--deepen", "10", "origin",
          "+refs/heads/prd:refs/remotes/origin/prd")
     code, first, _ = _run_env(checkout, env)
@@ -3784,12 +3314,13 @@ def test_a_backdated_cut_parent_is_retried_when_the_base_is_named(tmp_path):
     assert first == "no chart commits in this change — nothing to check"
 
 
-def test_a_complete_named_base_still_asks_for_history_while_head_is_cut(tmp_path):
+def test_a_named_base_outside_this_change_s_line_never_answers_pass(tmp_path):
     """A named base whose history is complete can still share a commit with
     HEAD below HEAD's own cut: while HEAD is cut, "no merge base" is not a
-    fact, so the gate asks for history (exit 3) instead of failing. Once
-    HEAD's chain is complete the same base is settled as not in this line
-    and the gate fails loudly (exit 1)."""
+    fact, so the gate refuses to answer. Once HEAD's chain is complete the
+    same base is settled as not in this line — and the answer is the same
+    refusal. The property that matters holds either way: the gate never
+    answers PASS over a base it could not place in this change's line."""
     source = tmp_path / "cut-head-source"
     source.mkdir()
     _history(source, [OTHER] * 4, main_count=3)
@@ -3809,10 +3340,12 @@ def test_a_complete_named_base_still_asks_for_history_while_head_is_cut(tmp_path
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
     env = {"CHART_BASE_REF": "refs/remotes/origin/orphan"}
     code, first, _ = _run_env(checkout, env)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
     # Deepen HEAD's chain to completion: the base is then provably not in
-    # this change's line, and the answer becomes a loud failure.
+    # this change's line, and the answer stays a loud failure.
     _git(checkout, "fetch", "-q", "--deepen", "100", "origin",
          "+refs/heads/feature:refs/remotes/origin/feature")
     code, first, _ = _run_env(checkout, env)
@@ -3925,10 +3458,13 @@ def test_a_diff_base_range_the_checkout_truncated_is_not_read_as_complete(tmp_pa
         f"+{fork}:refs/remotes/origin/base",
     )
     code, output = _run_gate(checkout, fork)
-    assert code == 3
-    assert output.startswith("OUT OF REACH:")
-    # The job's answer to "out of reach": deepen, and the gate judges
-    # the change's own range — the unbumped chart commit is back in it.
+    assert code == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+    # The remedy: a checkout that carries the range — and then the gate
+    # judges the change's own range, the unbumped chart commit is back in
+    # it.
     _git(
         checkout,
         "fetch",
@@ -3995,8 +3531,8 @@ def test_a_parent_whose_fork_point_cannot_be_read_is_not_replaced_by_another_ref
     the gate judges carries that parent's stack: commits this change
     never made (#2396).
 
-    The gate must not answer on a scan it knows is incomplete: it says
-    the range is out of reach, and the job deepens and asks again.
+    The gate must not answer on a scan it knows is incomplete: it refuses
+    to answer, loudly.
     """
     source, _ = _three_line_history(tmp_path)
     checkout = tmp_path / "three-line-checkout"
@@ -4035,19 +3571,20 @@ def test_a_parent_whose_fork_point_cannot_be_read_is_not_replaced_by_another_ref
         "+refs/heads/release:refs/remotes/origin/release",
     )
     code, first = _run(checkout)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
 
 
-def test_a_diff_base_the_checkout_does_not_carry_asks_for_more_history(tmp_path):
+def test_a_diff_base_the_checkout_does_not_carry_fails_loudly(tmp_path):
     """A merge request from a fork: its diff base lives in the target
     project, and the fetch that would bring it there was refused. The
     base is not in this checkout AT ALL — and the checkout is shallow,
     so the gate cannot tell "the commit sits deeper than the fetch
-    reached" from "this repository does not carry the commit". It
-    answers "out of reach" and the job deepens; when the budget runs
-    out, the job's message names BOTH causes, and says that raising the
-    knob cannot help for the second."""
+    reached" from "this repository does not carry the commit". Either
+    way it checked nothing, so it fails loudly and names BOTH causes —
+    the second one is not a history problem at all."""
     source = tmp_path / "absent-base-source"
     source.mkdir()
     _history(source, [CHART_NOBUMP], main_count=0)
@@ -4075,8 +3612,12 @@ def test_a_diff_base_the_checkout_does_not_carry_asks_for_more_history(tmp_path)
         check=False,
         env=env,
     )
-    assert proc.returncode == 3
-    assert proc.stdout.strip().startswith("OUT OF REACH:")
+    output = proc.stdout.strip()
+    assert proc.returncode == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+    assert "no depth of history puts it there" in output
 
 
 def test_a_diff_base_outside_this_change_s_history_fails_loudly(tmp_path):
@@ -4273,11 +3814,11 @@ def _shallow_checkout(tmp_path, name, source, fetch_specs,
 
 
 def test_a_parent_branch_with_a_backdated_tip_still_guards_the_fork_point(tmp_path):
-    """A real parent whose chain is cut must keep OUT_OF_REACH even when
-    its whole fetched history is backdated before the selected fork
-    point: the shallow cut's raw parent is present and lies on HEAD's
-    line, so the branch DOES share history past the cut — the graft hid
-    the merge base, and a date comparison must not dismiss it."""
+    """A real parent whose chain is cut must still be recognised as a
+    candidate even when its whole fetched history is backdated before the
+    selected fork point: the shallow cut's raw parent is present and lies
+    on HEAD's line, so the branch DOES share history past the cut — the
+    graft hid the merge base, and a date comparison must not dismiss it."""
     source = tmp_path / "backdated-parent-source"
     source.mkdir()
     _init_repo(source)
@@ -4322,16 +3863,17 @@ def test_a_parent_branch_with_a_backdated_tip_still_guards_the_fork_point(tmp_pa
         ],
     )
     code, first = _run(checkout)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
 
 
-def test_a_diff_base_whose_ancestry_is_cut_answers_out_of_reach(tmp_path):
-    """A diff base whose own ancestry is cut short is recoverable: the
-    job's deepening carries the missing history into the base's chain
-    and the gate answers on the next round. Answering a permanent
-    failure instead would leave the pipeline red on a checkout one
-    `git fetch --deepen` away from a verdict."""
+def test_a_diff_base_whose_ancestry_is_cut_fails_loudly(tmp_path):
+    """A diff base whose own ancestry is cut short: the range would carry
+    the shared history with the target branch, and the read still
+    SUCCEEDS — so the gate cannot certify the range. It refuses to
+    answer, loudly, instead of reading a range it cannot vouch for."""
     source = tmp_path / "cut-base-source"
     source.mkdir()
     _init_repo(source)
@@ -4371,8 +3913,10 @@ def test_a_diff_base_whose_ancestry_is_cut_answers_out_of_reach(tmp_path):
         f"+{base}:refs/remotes/origin/base",
     )
     code, first = _run_gate(checkout, base)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
 
 
 def test_a_diff_base_off_this_change_s_line_fails_loudly(tmp_path):
@@ -4419,12 +3963,12 @@ def test_a_diff_base_off_this_change_s_line_fails_loudly(tmp_path):
     )
 
 
-def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):
+def test_a_diff_base_whose_ancestry_proof_is_cut_fails_loudly(tmp_path):
     """The check "is the base in this change's line?" cannot be answered
     in a shallow checkout: "not an ancestor" there can also mean "the
-    ancestry proof is cut". Answering the cut case as a permanent
-    failure would turn a recoverable "ask again" into a red pipeline —
-    and the base here IS this change's base."""
+    ancestry proof is cut". The gate refuses to answer either way — it
+    never reads a range it cannot vouch for, and the base here IS this
+    change's base."""
     source = tmp_path / "cut-proof-source"
     source.mkdir()
     _init_repo(source)
@@ -4479,8 +4023,10 @@ def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):
         f"+{base}:refs/remotes/origin/base",
     )
     code, first = _run_gate(checkout, base)
-    assert code == 3
-    assert first.startswith("OUT OF REACH:")
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
 
 
 def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
@@ -4517,397 +4063,3 @@ def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
     )
     assert known.returncode == 0
     assert "not a known chart release" not in known.stderr, "the known name stays silent"
-
-
-def test_the_deepen_loop_spends_the_history_budget_to_the_measured_depth(tmp_path):
-    """#3125: the job's deepen loop kept a COUNTER it incremented by
-    `2 * step` per round, crediting both of the round's deepens to the
-    chain only one of them advances on a branch pipeline — so the loop
-    quit at roughly half its budget while the checkout held a fraction
-    of the depth the bound promises. The counter is now MEASURED fresh
-    every round (`git rev-list --first-parent --count HEAD`), and the
-    loop deepens while the measurement plus the next step still fits the
-    budget.
-
-    The fixture keeps the gate answering OUT OF REACH: a merge-request
-    diff base fetched as a raw SHA at depth 1 — a shallow root 151 commits
-    behind HEAD — so no deepen short of the budget reaches it.
-
-    #3198 moved the initial fetch into the script. With
-    CHART_HISTORY_DEPTH=3 the initial commit fetch takes HEAD from depth 3
-    to 6; the correct arithmetic (6 + 50 <= 60) then runs ONE loop round
-    (depth ~56) before the budget stops, while the old `step * 2`
-    arithmetic (6 + 100 > 60) stops before any loop deepen. Asserting the
-    loop's own `--deepen=50` invocation and the depth it added is what
-    makes this test catch the old arithmetic."""
-    source = tmp_path / "deepen-source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 200)
-    deep_base = _git(source, "rev-parse", "main~150")
-    _git(source, "checkout", "-q", "-b", "feature")
-    _write(source, "README.md", "the change\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "the change")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-    _git(source, "update-ref", "refs/remotes/origin/main",
-         _git(source, "rev-parse", "main"))
-    _git(source, "update-ref", "refs/remotes/origin/feature", feature_tip)
-
-    checkout = _shallow_checkout(
-        tmp_path, "deepen-checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 3)],
-        detach="refs/remotes/origin/feature",
-    )
-    # The diff base, fetched as a RAW SHA: not a branch in the source, so
-    # the branch-tips deepen cannot complete its chain.
-    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
-         f"+{deep_base}:refs/remotes/origin/base")
-    depth_before = _first_parent_depth(checkout)
-    assert depth_before == 3
-
-    script_env = {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": deep_base,
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "3",
-        "CHART_HISTORY_MAX_DEPTH": "60",
-    }
-    script_env, log = _shim_git(tmp_path, script_env)
-    proc = _run_deepen_script(checkout, script_env)
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 60 commits" in (
-        proc.stdout + proc.stderr
-    )
-    invocations = log.read_text(encoding="utf-8")
-    assert not _ran_fetch(
-        invocations, refspec="+refs/heads/*:refs/remotes/origin/*"
-    )
-    assert _ran_fetch(
-        invocations, depth=50, remote="origin", refspec=feature_tip
-    ), "the loop did not run its `step` deepen before the budget stop"
-    depth_after = _first_parent_depth(checkout)
-    assert depth_after >= depth_before + 50, (
-        f"the loop deepened nothing before giving up: {depth_before} -> {depth_after}"
-    )
-
-
-def test_the_deepen_loop_deepens_the_target_and_its_own_chain_in_rounds(tmp_path):
-    """#3198: after the initial fetch phase the loop body itself deepens
-    both the merge-request target branch (the non-fork origin fetch) and
-    this checkout's own chain, doubling its step each round until the gate
-    can judge."""
-    source = tmp_path / "loop-source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 200)
-    deep_base = _git(source, "rev-parse", "main~150")
-    _git(source, "checkout", "-q", "-b", "feature")
-    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-
-    checkout = _shallow_checkout(
-        tmp_path, "loop-checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 2)],
-        detach="refs/remotes/origin/feature",
-    )
-    depth_before = _first_parent_depth(checkout)
-    assert depth_before == 2
-
-    script_env = {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": deep_base,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
-        "CI_PROJECT_PATH": "group/project",
-        "CI_SERVER_URL": "https://gitlab.invalid",
-        "CI_SERVER_HOST": "gitlab.invalid",
-        "CI_JOB_TOKEN": "token-not-logged",
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "2",
-        # Each round deepens both the target and the checkout; the target
-        # fetch shares HEAD's shallow boundary and advances it too, so the
-        # second round (step=100) reaches the fixture's full depth (~202).
-        "CHART_HISTORY_MAX_DEPTH": "400",
-    }
-    script_env, log = _shim_git(tmp_path, script_env)
-    proc = _run_deepen_script(checkout, script_env)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    invocations = log.read_text(encoding="utf-8")
-    refspec = "+refs/heads/main:refs/remotes/target/chart-target"
-    for depth in (2, 50, 100):
-        assert _ran_fetch(invocations, depth=depth, remote="origin", refspec=refspec)
-    for depth in (50, 100):
-        assert _ran_fetch(
-            invocations, depth=depth, remote="origin", refspec=feature_tip
-        )
-    assert not _ran_fetch(
-        invocations, refspec="+refs/heads/*:refs/remotes/origin/*"
-    )
-    depth_after = _first_parent_depth(checkout)
-    assert depth_after >= depth_before + 150
-
-
-def test_the_deepen_loop_fetches_branch_tips_with_doubling_steps(tmp_path):
-    """#3198: a branch pipeline's loop keeps the branch-tips wildcard fetch
-    and doubles its step each round (50 -> 100 -> 200). The pattern is
-    asserted on the wildcard refspec itself, so neither dropping the loop's
-    wildcard fetch nor replacing the doubling with a fixed increment can
-    pass."""
-    source = tmp_path / "tips-source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 600)
-    deep_base = _git(source, "rev-parse", "main~500")
-    _git(source, "checkout", "-q", "-b", "feature")
-    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-
-    checkout = _shallow_checkout(
-        tmp_path, "tips-checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 2)],
-        detach="refs/remotes/origin/feature",
-    )
-    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
-         f"+{deep_base}:refs/remotes/origin/base")
-
-    script_env = {
-        "CI_COMMIT_BRANCH": "feature",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_BASE_REF": "refs/remotes/origin/base",
-        "CHART_HISTORY_DEPTH": "50",
-        "CHART_HISTORY_MAX_DEPTH": "1000",
-    }
-    script_env, log = _shim_git(tmp_path, script_env)
-    proc = _run_deepen_script(checkout, script_env)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    invocations = log.read_text(encoding="utf-8")
-    wildcard = "+refs/heads/*:refs/remotes/origin/*"
-    for depth in (50, 100, 200):
-        assert _ran_fetch(invocations, depth=depth, remote="origin", refspec=wildcard), (
-            f"the loop's wildcard fetch at step {depth} did not run"
-        )
-    # The initial phase and the loop's first round both ask for step 50.
-    assert len(_matching_fetches(invocations, depth=50, refspec=wildcard)) == 2
-    assert not _ran_fetch(invocations, depth=150, refspec=wildcard)
-    depth_after = _first_parent_depth(checkout)
-    assert depth_after <= 1000
-
-
-def test_the_deepen_loop_never_passes_the_history_budget_on_a_merge_request(tmp_path):
-    """#3198: CHART_HISTORY_MAX_DEPTH is the ABSOLUTE ceiling of the judged
-    chain. A loop round deepens both the target and the checkout, and both
-    can share HEAD's shallow boundary: each fetch must be capped to what is
-    LEFT of the budget."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 300)
-    old = _git(source, "rev-parse", "HEAD~250")
-    _git(source, "checkout", "-q", "-b", "feature")
-    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 1)],
-        detach="refs/remotes/origin/feature",
-    )
-    env = {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
-        "CI_PROJECT_PATH": "group/project",
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "2",
-        "CHART_HISTORY_MAX_DEPTH": "100",
-    }
-    env, log = _shim_git(tmp_path, env)
-    proc = _run_deepen_script(checkout, env)
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 100 commits" in combined
-    invocations = log.read_text(encoding="utf-8")
-    assert _ran_fetch(
-        invocations, depth=50, remote="origin",
-        refspec="+refs/heads/main:refs/remotes/target/chart-target",
-    )
-    # The target fetch spent 50 of the 95 remaining; the commit fetch is
-    # capped at the 45 left instead of overshooting by another 50.
-    assert _ran_fetch(
-        invocations, depth=45, remote="origin", refspec=feature_tip
-    )
-    depth_after = _first_parent_depth(checkout)
-    assert depth_after == 100, f"the loop overshot the budget: {depth_after}"
-
-
-def test_the_deepen_loop_never_passes_the_history_budget_on_a_branch_pipeline(tmp_path):
-    """#3198: same ceiling contract on a branch pipeline, where one loop
-    round deepens the branch tips and the checkout in sequence."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 600)
-    deep_base = _git(source, "rev-parse", "main~500")
-    _git(source, "checkout", "-q", "-b", "feature")
-    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 2)],
-        detach="refs/remotes/origin/feature",
-    )
-    _git(checkout, "fetch", "-q", "--depth", "1", "origin",
-         f"+{deep_base}:refs/remotes/origin/base")
-    env = {
-        "CI_COMMIT_BRANCH": "feature",
-        "CI_DEFAULT_BRANCH": "main",
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_BASE_REF": "refs/remotes/origin/base",
-        "CHART_HISTORY_DEPTH": "2",
-        "CHART_HISTORY_MAX_DEPTH": "120",
-    }
-    env, log = _shim_git(tmp_path, env)
-    proc = _run_deepen_script(checkout, env)
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 120 commits" in combined
-    invocations = log.read_text(encoding="utf-8")
-    assert _ran_fetch(
-        invocations, depth=50, remote="origin",
-        refspec="+refs/heads/*:refs/remotes/origin/*",
-    )
-    # The wildcard fetch spent 50 of the 66 remaining; the commit fetch is
-    # capped at the 16 left instead of overshooting by another 50.
-    assert _ran_fetch(
-        invocations, depth=16, remote="origin", refspec=feature_tip
-    )
-    depth_after = _first_parent_depth(checkout)
-    assert depth_after == 120, f"the loop overshot the budget: {depth_after}"
-
-
-def test_chart_depth_knobs_with_leading_zeros_are_decimal(tmp_path):
-    """#3198: the depth knobs are validated as digit strings and read by
-    bash arithmetic; a leading zero must stay decimal instead of turning
-    into octal (or an arithmetic error for a digit like 8). `008` is
-    invalid octal and `8` decimal, so the fetch it asks for proves the
-    initial-depth knob was normalized too."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 300)
-    old = _git(source, "rev-parse", "HEAD~250")
-    tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/main:refs/remotes/origin/main", 1)],
-        detach="refs/remotes/origin/main",
-    )
-    env = {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "008",
-        "CHART_HISTORY_MAX_DEPTH": "0080",
-    }
-    env, log = _shim_git(tmp_path, env)
-    proc = _run_deepen_script(checkout, env)
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 80 commits" in combined
-    invocations = log.read_text(encoding="utf-8")
-    assert _ran_fetch(invocations, depth=8, remote="origin", refspec=tip)
-    depth_after = _first_parent_depth(checkout)
-    assert 1 < depth_after <= 80
-
-
-def test_a_failed_same_project_target_fetch_is_named_at_the_budget_stop(tmp_path):
-    """#3198: the non-fork target fetch failure has its own recorded cause."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 300)
-    tip = _git(source, "rev-parse", "HEAD")
-    old = _git(source, "rev-parse", "HEAD~250")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/main:refs/remotes/origin/main", 1)],
-        detach="refs/remotes/origin/main",
-    )
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "gone",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
-        "CI_PROJECT_PATH": "group/project",
-        "CI_COMMIT_SHA": tip,
-        "CHART_HISTORY_DEPTH": "100",
-        "CHART_HISTORY_MAX_DEPTH": "100",
-    })
-    _assert_fetch_failure_reported(
-        proc, "A fetch FAILED",
-        ["the target branch gone could not be fetched from origin"],
-    )
-
-
-def test_a_fetch_failure_cleared_by_a_later_round_is_not_reported(
-    tmp_path,
-):
-    """#3198: each fetch helper clears its chain's failure at the start of
-    the next attempt, so an initial failure that a later round repairs is
-    warned on once but is NOT a cause named at the budget stop."""
-    source = tmp_path / "source"
-    source.mkdir()
-    _init_repo(source)
-    _filler_commits(source, 300)
-    old = _git(source, "rev-parse", "HEAD~250")
-    _git(source, "checkout", "-q", "-b", "feature")
-    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
-    feature_tip = _git(source, "rev-parse", "HEAD")
-    checkout = _shallow_checkout(
-        tmp_path, "checkout", source,
-        [("+refs/heads/feature:refs/remotes/origin/feature", 1)],
-        detach="refs/remotes/origin/feature",
-    )
-    real_git = shutil.which("git")
-    shim = tmp_path / "git-shim"
-    shim.mkdir()
-    log = tmp_path / "git-invocations.log"
-    counter = tmp_path / "commit-fetch-count"
-    (shim / "git").write_text(
-        "#!/bin/bash\n"
-        'printf "%s\\n" "$*" >> "$GIT_SHIM_LOG"\n'
-        'if [ "${1:-}" = "fetch" ] && [[ "$*" == *"$FAIL_FETCH_REF"* ]]; then\n'
-        f'  n=0; [ -f "{counter}" ] && n=$(cat "{counter}")\n'
-        '  n=$((n + 1)); echo "$n" > "$COUNT_FILE"\n'
-        '  if [ "$n" -eq 1 ]; then exit 1; fi\n'
-        "fi\n"
-        f'exec "{real_git}" "$@"\n',
-        encoding="utf-8",
-    )
-    (shim / "git").chmod(0o755)
-    proc = _run_deepen_script(checkout, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
-        "CI_COMMIT_SHA": feature_tip,
-        "CHART_HISTORY_DEPTH": "1",
-        "CHART_HISTORY_MAX_DEPTH": "200",
-        "PATH": f"{shim}:{os.environ['PATH']}",
-        "GIT_SHIM_LOG": str(log),
-        "FAIL_FETCH_REF": feature_tip,
-        "COUNT_FILE": str(counter),
-    })
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 1
-    assert "could not read this change's commit range within 200 commits" in combined
-    assert "A fetch FAILED" not in proc.stderr
-    assert (
-        "warning: this checkout's commit "
-        f"{feature_tip} could not be fetched from origin" in proc.stderr
-    )
-    # The repair is the contract, not the round count: a failed fetch is
-    # re-attempted by a later round (which succeeds and clears the
-    # cause), and the stop names no failure. How many rounds the step
-    # sequence takes to spend the budget is the loop's arithmetic, not
-    # this test's.
-    fetches = _matching_fetches(
-        log.read_text(encoding="utf-8"), refspec=feature_tip
-    )
-    assert len(fetches) >= 2, (
-        "the round after the failed fetch must re-attempt the chain it clears"
-    )

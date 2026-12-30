@@ -95,14 +95,14 @@ more shapes escaped it, and all three are judged here:
     the older states unread: a version number they spent, over a
     different chart content, would be invisible, and the gate cannot
     tell whether the version this change lands is one of them. It
-    therefore refuses to answer (exit 3) and asks for more history —
-    the job deepens and asks again, until the line is whole. (A
-    shortcut that assumed the line's version numbers only rise was
-    tried here and withdrawn: that holds over the READ window, not
-    over the whole line, and a line that dips below the cut breaks it.
-    The cost is the deepen loop reading the line to its root — the
-    knob CHART_HISTORY_MAX_DEPTH has to cover the LONGEST release
-    line, and the lines grow.)
+    therefore refuses to answer, loudly, when the history it needs is
+    not in the checkout (a cut line, a range that reaches past what
+    the checkout carries) — a loud failure beats a verdict about a
+    pair the change never made. (A shortcut that assumed the line's
+    version numbers only rise was tried here and withdrawn: that holds
+    over the READ window, not over the whole line, and a line that
+    dips below the cut breaks it. The chart:lint job checks out the
+    WHOLE history, so the line is whole by construction.)
   * THE TREES, NOT THE COMMITS. The span's chart-commit listing is an
     index, not the judgment: a merge commit carries no chart commit of
     its own, so a chart edit riding only inside a merge's conflict
@@ -119,23 +119,25 @@ HelmRelease.
 
 Exit codes:
   0  the verdict (a bump is there, or the change carries no chart commit)
-  1  the verdict is a FAILURE (a missing bump, or a history the gate
-     cannot read at all)
-  3  the gate read too little to judge: the change's commit RANGE
-     starts beyond the fetched history; the release line's history is
-     cut where the change's version may already have been spent; or
-     the release line is not carried by this checkout at all, so the
-     versions it spends cannot be compared with the change's.
-     The chart:lint job deepens and retries on this code; it is not a
+  1  the verdict is a FAILURE (a missing bump), or the gate could not
+     read the history it judges over (the checkout does not carry the
+     change's range, or carries it cut)
+  3  the gate could not judge: the release line is not carried by this
+     checkout at all, so the versions it spends cannot be compared with
+     the change's. The chart:lint job fails on this code; it is not a
      verdict.
 
 On exit 3 the verdict's LAST two stdout lines are machine-readable
-(#3199): `needs: range` (this change's own bound sits beyond the
-fetched history) or `needs: line` (the release line is the wait — not
-carried at all, or carried but cut), and `release-line: <ref>` naming
-the ref whose history the gate waits on, or `none` when this answer
-named no line. The deepen loop acts on these lines instead of
-re-deriving the gate's meaning from git state it inspects itself.
+(#3199), in the shape origin/main published: `needs: line` (the
+release line is what the gate could not read) and `release-line: none`
+(this answer resolved no line). The depth-bound answers are gone with
+the deepen loop that read their trailers; this one keeps its.
+
+The chart:lint job checks out the WHOLE history, so the release line
+is whole by construction and the range is never out of reach. A
+checkout that says otherwise is not the job's checkout — the gate
+fails loudly rather than comparing versions over a history it did not
+read.
 """
 
 import functools
@@ -188,15 +190,14 @@ WATCH_SETS = {
 # merge request lands — and that path judges the landing.
 # ONE owner for the list (#3183, #3191): the chart:lint job's
 # CHART_RELEASE_LINE_PATTERNS variable — whitespace-separated fnmatch
-# globs, read here AND by the deepen script's fetch plan. A new release
-# line is a one-line change in the job's variables block, the place an
-# operator looks when they open a campaign line — not a code edit in
-# two scripts. The default below is what runs when the knob is unset,
-# and an EMPTY knob means the default too (a declared-but-empty variable
-# must not strip the default lines — every push would then be judged as
-# a feature branch's, and the collision check would never run). A test
-# (test_the_release_line_lists_cannot_drift) fails when this literal,
-# the deepen script's fallback and the job's variable drift apart.
+# globs, read here. A new release line is a one-line change in the job's
+# variables block, the place an operator looks when they open a campaign
+# line — not a code edit. The default below is what runs when the knob is
+# unset, and an EMPTY knob means the default too (a declared-but-empty
+# variable must not strip the default lines — every push would then be
+# judged as a feature branch's, and the collision check would never run).
+# A test (test_the_release_line_lists_cannot_drift) fails when this
+# literal and the job's variable drift apart.
 DEFAULT_RELEASE_LINE_PATTERNS = ("*/prd", "release/*")
 
 
@@ -211,9 +212,9 @@ def release_line_patterns():
 
 # The ref the chart:lint job fetches the merge request's TARGET branch
 # under — outside refs/remotes/origin/* on purpose (#3186): the origin
-# namespace is what every wildcard fetch and runner checkout writes, so
-# a fork's branch of the same name could occupy it and be read as the
-# target's line. The deepen script writes and reads the SAME name.
+# namespace is what the runner's checkout writes, so a fork's branch of
+# the same name could occupy it and be read as the target's line. The
+# job's script writes and reads the SAME name.
 TARGET_LINE_REF = "refs/remotes/target/chart-target"
 
 # The rule a version-number collision breaks, told the same way wherever
@@ -228,18 +229,13 @@ ONE_NUMBER_ONE_TREE = (
 # definitive "this change carries no chart commit" (None): a gate that
 # knows it checked nothing must not answer PASS, because the job that
 # owns the contract would launder a missing version bump into a green
-# pipeline.
+# pipeline. It covers every way the history can be short — the change's
+# range beyond what the checkout carries, a base that is not in this
+# change's line, a release line whose history is cut — because the
+# remedy is the same for all of them: a checkout that carries the whole
+# history. The chart:lint job makes that checkout; a red gate here
+# means the checkout is not the job's.
 UNREADABLE = object()
-
-# The gate's other "I could not judge" answer: the change's commit range
-# starts BEYOND the fetched history. It is not UNREADABLE because a
-# deeper fetch FIXES it: the job that owns the gate deepens and retries
-# on this answer, and only a bounded maximum stops it. What the gate
-# must never do here is answer anyway — the fallback it used to take
-# (compare the last two chart commits of HEAD) judges a pair the change
-# never made, and the pair can be bumped on the other side of the
-# history, which launders an unbumped change here into a green pipeline.
-OUT_OF_REACH = object()
 
 # The feature-branch path's answer to "which line is this change released
 # on": NONE of the ones this checkout names. A feature branch lands on its
@@ -262,26 +258,15 @@ def git(*args):
     return proc.returncode, proc.stdout.decode("utf-8", "replace").strip()
 
 
-def history_bound():
-    """The depth the job's history fetch reached, named with its knob.
+# The history the job's checkout carries, named. The chart:lint job
+# checks out the WHOLE history, so the bound is the checkout itself: a
+# reader of a red gate needs to know the remedy, and "run the gate on a
+# full clone" is it.
+HISTORY_BOUND = "the job's whole-history checkout"
 
-    The CI job exports it (CHART_HISTORY_DEPTH) because the bound is the
-    operator's sizing knob; naming the variable AND its value in the
-    failure makes the remedy self-sufficient — the reader knows which
-    knob to raise without opening the job config.
-    """
-    depth = os.environ.get("CHART_HISTORY_DEPTH")
-    return f"CHART_HISTORY_DEPTH={depth}" if depth else "the job's fetch bound"
-
-
-def max_history_depth():
-    """The depth the job stops deepening at, named with its knob.
-
-    The adaptive deepening in the job gives up at this bound; the reader
-    of a red pipeline needs to know which knob to raise.
-    """
-    depth = os.environ.get("CHART_HISTORY_MAX_DEPTH")
-    return depth if depth else "unset"
+# The remedy every "the checkout is short" answer names, stated ONCE so
+# the answers cannot drift apart.
+FULL_CLONE_REMEDY = "run the gate on a full clone to see the real verdict"
 
 
 @functools.lru_cache(maxsize=None)
@@ -320,15 +305,13 @@ def branch_fork_point():
     it IS the parent.
 
     Returns None when even the fallback has no usable base (the caller's
-    last-resort path). Returns OUT_OF_REACH when the fork point lies
-    beyond the fetched history — a depth bound, not a fact about the
-    branch, and a deeper fetch resolves it. Returns UNREADABLE when a
-    NAMED base (CHART_BASE_REF) exists but is not in this change's line
-    and no shallow cut hides it: no depth resolves that, and the scan
-    must not answer in its place. A ref whose merge base is
+    last-resort path). Returns UNREADABLE when the fork point cannot be
+    read at all — a base whose chain is cut, or a NAMED base
+    (CHART_BASE_REF) that exists but is not in this change's line: the
+    scan must not answer in its place. A ref whose merge base is
     unreadable but whose tip predates the selected fork point cannot be
     a closer parent (its fork point is an ancestor of its tip): it is an
-    old unrelated branch and is skipped rather than forcing OUT_OF_REACH.
+    old unrelated branch and is skipped rather than forcing UNREADABLE.
     """
     _, head = git("rev-parse", "HEAD")
     # An explicit base is authoritative: the graph alone cannot tell a
@@ -354,20 +337,14 @@ def branch_fork_point():
                 "checkout; falling back to the fork-point scan",
                 file=sys.stderr,
             )
-        elif (
-            is_shallow()
-            and not head_is_grafted()
-            and (not is_disjoint_history(explicit) or head_history_is_cut())
-        ):
-            # The base's chain is cut, or HEAD's is: the merge base may sit
-            # beyond either cut, and a deeper fetch resolves it. A
-            # complete-but-disjoint base only proves disjointness once
-            # HEAD's own chain is complete too.
-            return OUT_OF_REACH
+            # The named base does not resolve at all: the scan below is
+            # the only way left to find the fork point.
         else:
-            # The named base is not in this change's line, and no cut hides
-            # it: no depth resolves that, and the scan must not answer in
-            # its place.
+            # Either the base's chain is cut (the merge base may sit beyond
+            # the cut), or the named base is not in this change's line at
+            # all: the scan must not answer in its place. Both are
+            # UNREADABLE — the remedy is the same, a checkout that carries
+            # the whole history.
             return UNREADABLE
     candidates = set()
     # A candidate whose merge-base cannot be READ is a candidate whose
@@ -375,14 +352,13 @@ def branch_fork_point():
     # the job's fetch, not a fact about the branch. The gate used to
     # drop such a candidate silently and, when none was left, fall
     # through to the last resort: the last two chart commits of HEAD, a
-    # pair this change never made. It now says the range is out of
-    # reach, and the job deepens and asks again.
+    # pair this change never made. It now refuses to answer instead.
     unreadable = []
     # A ref whose history is complete but shares no commit with HEAD is
     # normally an unrelated line (an orphan branch) and is skipped. While
     # HEAD's own chain is cut, "no shared commit visible" is not yet a
     # fact though: the shared one may sit below the cut. With no other
-    # candidate left, those refs still earn the deepen.
+    # candidate left, those refs keep the gate from answering.
     skipped = False
     rc, refs = git(
         "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"
@@ -405,25 +381,21 @@ def branch_fork_point():
         if rc == 0 and base and base != head:
             candidates.add(base)
         elif rc != 0 and ref_exists("origin/main"):
-            # Only a ref that EXISTS can be deepened: a merge-base failure
-            # on a missing origin/main is not a shallow proximity failure,
-            # and asking for more history after it loops the job until its
-            # depth budget fails naming a knob that cannot help (#3031).
+            # Only a ref that EXISTS can be read: a merge-base failure on a
+            # missing origin/main is not a shallow proximity failure, and
+            # no amount of history brings a ref that is not there (#3031).
             unreadable.append(None)
     if not candidates:
-        if unreadable and is_shallow():
-            # The checkout carries this change's own history — HEAD is
-            # not grafted — but the fork point is deeper than the fetch
-            # reached. A grafted checkout is the OTHER failure (the
-            # whole history is missing) and keeps its own loud failure.
-            if not head_is_grafted():
-                return OUT_OF_REACH
-        elif skipped and is_shallow() and not head_is_grafted():
-            # Every remaining ref looked disjoint, but HEAD's chain is cut:
-            # the shared commit may be below the cut, and the last resort
-            # would answer about a pair this change never made. Ask for the
-            # history that settles it instead.
-            return OUT_OF_REACH
+        # The checkout carries this change's own history — HEAD is not
+        # grafted — but the fork point is deeper than the fetch reached
+        # (a ref whose merge-base could not be read), or every remaining
+        # ref looked disjoint while HEAD's chain is cut (the shared
+        # commit may be below the cut, and the last resort would answer
+        # about a pair this change never made). The gate refuses to
+        # answer instead. A grafted checkout is the OTHER failure (the
+        # whole history is missing) and keeps its own loud failure.
+        if is_shallow() and not head_is_grafted() and (unreadable or skipped):
+            return UNREADABLE
         return None
     maximal = [
         sha
@@ -470,9 +442,9 @@ def branch_fork_point():
             continue
         # The checkout carries this change's own history — HEAD is not
         # grafted — so the missing fork point is a depth bound, not a
-        # fact about the branch: a deeper fetch resolves it.
+        # fact about the branch: the gate cannot judge it.
         if not head_is_grafted():
-            return OUT_OF_REACH
+            return UNREADABLE
         break
     return selected
 
@@ -512,13 +484,13 @@ def is_disjoint_history(tip):
     """True when a ref's history is COMPLETE and shares no root with HEAD.
 
     A merge base that cannot be read has two causes: the fetched history
-    is cut short (a depth bound, and deepening may find the base), or the
+    is cut short (a depth bound), or the
     two histories are genuinely disjoint (no depth ever will). A ref whose
     whole reachable history is present settles it: no cut is reachable
     from its tip, so there is no history left for a deeper fetch to
     reveal. Treating such a ref as an unreadable fork point blocks the
-    scan for good: the job deepens to its budget and then fails naming a
-    knob that cannot help. The old rule recognized only a single-commit
+    scan for good: the gate refuses to answer, and no history brings the
+    missing base. The old rule recognized only a single-commit
     root; a multi-commit orphan branch blocked the same way (#3030).
 
     A ref whose tip is a shallow root, or that reaches a cut anywhere in
@@ -529,8 +501,8 @@ def is_disjoint_history(tip):
     when HEAD's own chain is cut, a commit shared BELOW that cut stays
     invisible to merge-base, so a complete ref can look disjoint while it
     is not. The caller bounds the damage: with no candidate left, such a
-    ref still asks for more history instead of letting the last resort
-    answer.
+    ref still keeps the gate from answering instead of letting the last
+    resort answer.
     """
     newest, cuts = fetched_history(tip)
     return newest is not None and not cuts
@@ -611,8 +583,8 @@ def is_stale_unrelated_ref(tip, head, selected, selected_time):
     descendant of it whose committer date is not older. These are the
     old unrelated lines (long-dead feature/region branches) whose
     merge-base sits deep in the trunk BELOW the selected candidate: they
-    are not this branch's parent and must not force the job to deepen the
-    whole history after them. The whole fetched history is checked — not
+    are not this branch's parent and must not force the gate to refuse
+    its answer after them. The whole fetched history is checked — not
     only the tip — so a backdated tip cannot hide newer commits behind
     it; a shallow cut whose raw parent lies on HEAD's line proves the ref
     DOES share history past the cut and is never dismissed. A ref whose
@@ -633,18 +605,6 @@ def is_stale_unrelated_ref(tip, head, selected, selected_time):
     if newest is None or newest >= selected_time:
         return False
     return not shallow_cut_links_history(cuts, head, selected)
-
-
-@functools.lru_cache(maxsize=1)
-def head_history_is_cut():
-    """True when HEAD's own chain reaches a shallow cut.
-
-    A cut on HEAD's line hides its ancestors from every ancestry query, so
-    a merge base that cannot be read is not yet a fact: the shared commit
-    may sit below the cut, and only a deeper fetch settles it.
-    """
-    newest, cuts = fetched_history("HEAD")
-    return newest is None or bool(cuts)
 
 
 @functools.lru_cache(maxsize=1)
@@ -734,12 +694,12 @@ def pushed_range_base():
 
     CI_COMMIT_BEFORE_SHA is the tip the branch carried before the push —
     a commit on THIS line by definition — so a batch push judges every
-    commit it pushed, not only the newest. Returns OUT_OF_REACH when
+    commit it pushed, not only the newest. Returns UNREADABLE when
     that tip is named but cannot be PROVEN on this line and the checkout
     is shallow: the commit is absent from the fetch, or the ancestry
-    proof is cut — a fetch bound, not a fact about the push, and the
-    job's deepen brings the tip in (the same answer the diff-base path
-    gives for an absent base). On a complete checkout, absence is a
+    proof is cut — the checkout does not carry the history, so the gate
+    cannot judge the batch (the same answer the diff-base path gives for
+    an absent base). On a complete checkout, absence is a
     fact: a force-push rewrote the history, and HEAD^1 stands in — the
     first parent is on this line always, and the range then judges the
     newest pushed commit. That substitution is NARROWER than the batch
@@ -766,7 +726,7 @@ def pushed_range_base():
         if proven:
             return resolved_before
         if is_shallow():
-            return OUT_OF_REACH
+            return UNREADABLE
         # The named tip exists and is provably off this line: the
         # history was rewritten. HEAD^1 judges the newest pushed commit
         # only — say the judgment was narrowed, never silently.
@@ -1093,11 +1053,10 @@ def chart_commits():
     not spend twice: a merge request (or a feature branch) lands as ONE
     tree, so only its end state; a push to the release branch lands
     every commit it carries.
-    Returns UNREADABLE when not even the last
-    resort could be read: the gate knows it checked nothing. Returns
-    OUT_OF_REACH when the range's bound lies beyond the fetched history:
-    a deeper fetch resolves it, and the gate must not answer on a pair
-    the change never made while it waits.
+    Returns UNREADABLE when the range's bound lies beyond what the
+    checkout carries, or when not even the last
+    resort could be read: the gate knows it checked nothing, and it must
+    not answer on a pair the change never made.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
@@ -1105,14 +1064,11 @@ def chart_commits():
         if rc != 0 or not resolved_base:
             # The base is not in this checkout AT ALL. A SHALLOW checkout
             # may simply not have reached it: the commit may sit
-            # deeper than the fetch went, and the job's deepening would
-            # bring it in — so the gate says "out of reach" and the job
-            # deepens. A checkout that is not shallow holds the whole
-            # history, so a base it does not hold is a commit this
-            # repository does not carry (a merge request from a fork,
-            # whose base lives in the target project).
-            if is_shallow():
-                return OUT_OF_REACH
+            # deeper than the fetch went. A checkout that is not shallow
+            # holds the whole history, so a base it does not hold is a
+            # commit this repository does not carry (a merge request from
+            # a fork, whose base lives in the target project). Either way
+            # the gate checked nothing.
             return UNREADABLE
         base = resolved_base
         if is_shallow_root(base):
@@ -1120,12 +1076,6 @@ def chart_commits():
             # shared history with the target branch (the cross-branch
             # laundering this path exists to prevent), and the read
             # would still SUCCEED — so the gate cannot certify it.
-            # Whether the cut is recoverable depends on the checkout: a
-            # history that is merely too shallow is carried deeper by
-            # the job's own deepening, and a checkout that holds the
-            # whole history has no cut to recover from.
-            if is_shallow():
-                return OUT_OF_REACH
             return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first
         # parent the target branch, second parent THIS change. Walking
@@ -1141,9 +1091,9 @@ def chart_commits():
             # reached: the range would carry the shared history between
             # the two cuts — the commits the base cannot exclude but
             # the head can see. The read SUCCEEDS, so the range's own
-            # contents do not tell; the cut does. A deeper fetch carries
-            # the missing history into the base's chain too.
-            return OUT_OF_REACH
+            # contents do not tell; the cut does. The gate cannot
+            # certify the range and must not answer on it.
+            return UNREADABLE
         if not head_is_grafted() and not is_ancestor(base, head):
             # The diff base is not in this change's history: the range
             # would carry the commits between the two histories — the
@@ -1151,10 +1101,9 @@ def chart_commits():
             # history brings the base into the change's line, so this
             # is not a fetch that is too shallow. (A grafted checkout
             # cannot answer the question at all: its history stops at
-            # the graft, and the fetch that undoes the graft is the
-            # job's own deepening step. The check comes AFTER the cut
+            # the graft. The check comes AFTER the cut
             # comparison on purpose: a chain that is merely cut short
-            # is recoverable — the deepening resolves it — while a base
+            # is a history the checkout does not carry, while a base
             # that is not on this change's line never will be.
             #
             # The TARGET's line needs no separate check: the diff base
@@ -1213,8 +1162,8 @@ def chart_commits():
     # replaces would answer the same question worse.
     if is_release_line_push() and not os.environ.get("CHART_BASE_REF"):
         push_base = pushed_range_base()
-        if push_base is OUT_OF_REACH:
-            return OUT_OF_REACH
+        if push_base is UNREADABLE:
+            return UNREADABLE
         if push_base:
             # The range is the whole pushed batch: before..HEAD, with
             # --no-merges dropping the merge commits. NOT a HEAD^2 walk —
@@ -1229,9 +1178,8 @@ def chart_commits():
             if not range_is_certified(push_base, "HEAD"):
                 # The pushed range's head chain is cut above a cut the
                 # base's chain did not reach: the range's contents are
-                # not certifiable, and a deeper fetch carries the
-                # missing history in (the job's deepen loop).
-                return OUT_OF_REACH
+                # not certifiable, and the gate must not answer on them.
+                return UNREADABLE
             rc, log = git(
                 "log", "--no-merges", "--format=%H",
                 f"{push_base}..HEAD", "--", *WATCHED,
@@ -1249,10 +1197,10 @@ def chart_commits():
                 # NOTHING and the gate would answer PASS — the
                 # laundering this check exists to stop. Every other
                 # unreadable read on this path is loud; this one was
-                # not. A shallow checkout is mendable (the job deepens
-                # and asks again); on a complete one the history is
-                # broken.
-                return OUT_OF_REACH if is_shallow() else UNREADABLE
+                # not. A shallow checkout is short (its history is
+                # carried deeper by a full clone); on a complete one the
+                # history is broken.
+                return UNREADABLE
             return push_base, resolved("HEAD"), commits, "HEAD", landed
         # A root-commit push has no parent to measure against: the
         # derivations below (the fork-point scan, then the last resort)
@@ -1267,17 +1215,15 @@ def chart_commits():
     # parent is that boundary — the DEFAULT branch's fork point would
     # swallow a non-default parent's whole stack (#2396).
     base = branch_fork_point()
-    if base is OUT_OF_REACH:
-        return OUT_OF_REACH
     if base is UNREADABLE:
         return UNREADABLE
     if base:
         if not range_is_certified(base, "HEAD"):
             # The fork point's chain is cut above a cut HEAD's chain
             # reached: the range would carry the shared history between
-            # the two cuts. A deeper fetch carries the missing history
-            # into the fork point's chain too.
-            return OUT_OF_REACH
+            # the two cuts. The gate cannot certify the range and must
+            # not answer on it.
+            return UNREADABLE
         rc, log = git(
             "log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *WATCHED
         )
@@ -1355,46 +1301,21 @@ def main():
             file=sys.stderr,
         )
     change = chart_commits()
-    if change is OUT_OF_REACH:
-        print(
-            "OUT OF REACH: this change's commit range starts beyond the "
-            "fetched history — the gate checked nothing.\n"
-            "  The range starts at the pushed range's bound (a "
-            "default-branch pipeline), the branch's fork point (a "
-            "feature-branch pipeline) or the merge request's diff base "
-            "(a merge-request pipeline), and the fetched history stops "
-            "before it: the checkout is shallow and that bound sits "
-            "deeper than the fetch reached.\n"
-            "  A gate that answers anyway judges a pair this change never "
-            "made — the last two chart commits of HEAD, or a range "
-            "carrying the shared history with the other side — and a "
-            "bump there launders an unbumped change here into a green "
-            "pipeline.\n"
-            "  The chart:lint job deepens and retries on this answer "
-            f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
-            "commits); raise that knob when it is not enough. When the "
-            "bound does not lie on this change's line at all, no depth "
-            "of history puts it there.\n"
-            # The machine-readable trailer (#3199): what this answer
-            # waits on. Exit 3 alone carried three meanings; the loop
-            # acts on these two lines instead of inspecting git state
-            # itself. The trailer is LAST so the verdict's FIRST line
-            # stays the one a log scraper keys on.
-            "needs: range\nrelease-line: none"
-        )
-        return 3
     if change is UNREADABLE:
         print(
             "FAIL: the chart history this change lives in could not be read — "
             "the gate checked nothing.\n"
             "  A checkout without that history (a shallow clone, a grafted "
             f"commit, a diff base in another project, a diff base that is "
-            f"not in this change's history, a range longer than "
-            f"{history_bound()}) turns this check into a no-op, and a green "
+            f"not in this change's history, a range beyond "
+            f"{HISTORY_BOUND}) turns this check into a no-op, and a green "
             "pipeline would launder a missing version bump.\n"
-            "  The chart:lint job fetches a bounded history before this step; "
-            "a range that outgrows that bound needs the bound raised — run "
-            "the gate on a full checkout to see the real verdict.\n"
+            "  The chart:lint job checks out the WHOLE history before this "
+            "step: a range that starts beyond the checkout — the pushed "
+            "range's bound (a default-branch pipeline), the branch's fork "
+            "point (a feature-branch pipeline) or the merge request's diff "
+            "base (a merge-request pipeline) — means the checkout is not "
+            f"the job's. {FULL_CLONE_REMEDY.capitalize()}.\n"
             "  A NAMED base (CHART_BASE_REF) that is not in this change's "
             "line is the other cause: no depth of history puts it there, so "
             "point it at the branch this change was actually made against."
@@ -1442,11 +1363,10 @@ def main():
             "nothing.\n"
             f"  {previous_label} -> {endpoint_label[:8]} is not a readable range.\n"
             "  A checkout without the history (a shallow clone, a grafted "
-            f"commit, a range longer than {history_bound()}) turns this "
+            f"commit, a range beyond {HISTORY_BOUND}) turns this "
             "check into a no-op, and a green pipeline would launder a "
-            "missing version bump. The chart:lint job fetches a bounded "
-            "history before this step; run the gate on a full checkout to "
-            "see the real verdict."
+            "missing version bump. The chart:lint job checks out the whole "
+            f"history before this step; {FULL_CLONE_REMEDY}."
         )
         return 1
     old = chart_version(previous, chart)
@@ -1501,19 +1421,56 @@ def main():
         # target branch — so the states the line holds cannot be read and
         # the collision check cannot run. Answering PASS here would skip
         # the check entirely: a change that re-takes a spent number would
-        # go green. The gate says it could not judge, and the job's deepen
-        # loop fetches the target branch (the chart:lint job fetches it as
-        # refs/remotes/target/chart-target) and asks again.
+        # go green. The gate says it could not judge, and the job fails on
+        # that answer.
+        #
+        # WHERE the line comes from depends on the pipeline, and the
+        # message names the right one:
+        #  - a FORK pipeline: the job fetches the target branch from the
+        #    TARGET project (as TARGET_LINE_REF) before the gate runs,
+        #    because the checkout's own origin is the fork. A checkout
+        #    that never carries it is a broken fetch.
+        #  - the SAME project: the checkout carries the line ITSELF (in a
+        #    merged-result checkout the merge result's first parent, in a
+        #    squashed one the branch under origin's own name) and nothing
+        #    is fetched — a checkout that does not carry it is a checkout
+        #    that does not hold the target branch.
+        name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
+        if not name:
+            # No target branch named: the gate has no line to look up, and
+            # the runner fetched nothing (it fetches by name). The answer
+            # must not claim a fetch that never ran.
+            carrier = (
+                "This pipeline names no target branch, so the gate has no "
+                "line to read."
+            )
+        elif in_target_project():
+            # A merged-result checkout never reaches this answer: it
+            # carries the line as the merge result's first parent, so the
+            # line is never None there. The shape that reaches it is the
+            # squashed one, and in that shape the carrier is the branch
+            # under origin's own name.
+            carrier = (
+                "The gate reads it from the checkout's own copy of the "
+                "target branch, under origin's own name."
+            )
+        else:
+            carrier = (
+                "The gate reads it from the target project's copy — the job "
+                f"fetches it as {TARGET_LINE_REF} before the gate runs."
+            )
         print(
-            "OUT OF REACH: the release line is not carried by this checkout "
+            "CANNOT JUDGE: the release line is not carried by this checkout "
             "— the chart's version was NOT compared with the versions the "
             "release line already spends.\n"
-            "  The release line is the merge request's target branch. The "
-            "chart:lint job fetches it as "
-            f"{TARGET_LINE_REF} "
-            "before the gate runs, and its deepen loop widens that fetch "
-            "until the gate can read it; a checkout that never carries it "
-            "cannot be judged here.\n"
+            "  The release line is the merge request's target branch. "
+            f"{carrier} "
+            "A checkout that does not carry it cannot be judged here, and "
+            "the job fails.\n"
+            # The machine-readable trailer survives on this answer (#3199):
+            # it is the only exit-3 answer left, and it keeps the shape
+            # origin/main published — the gate needs the LINE, and it
+            # resolved none.
             "needs: line\nrelease-line: none"
         )
         return 3
@@ -1531,31 +1488,26 @@ def main():
         # READ window, not over the whole line, and a line that dips
         # below the cut breaks it — the hidden states can carry a number
         # higher than the visible one.) The gate therefore refuses to
-        # answer and asks for more history: the job deepens and asks
-        # again, until the line is whole.
+        # answer: with the whole history checked out, a cut line means
+        # the checkout is short, and the gate says so loudly instead of
+        # comparing over a history it did not read.
         #
         # The cut is tested BEFORE the versions are resolved: resolving
         # them costs one `git show` per version-setting commit of the
         # line (51 on the PRD line), and a cut line throws all of it
-        # away — the deepen loop asks again, and every round paid for
-        # it.
+        # away.
         print(
-            "OUT OF REACH: the release line's history is cut at "
+            "FAIL: the release line's history is cut at "
             f"{chain[-1][:8]}, where the version this change lands "
-            "may already have been spent.\n"
+            "may already have been spent — the gate checked nothing.\n"
             f"  The release line is {release_line}; the states below that "
             "cut were not read, and one of them may carry the same "
             "version number over a different chart content — the "
             "failure this check exists for.\n"
-            "  The chart:lint job deepens and retries on this answer "
-            f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
-            "commits of history — the knob has to cover the LONGEST "
-            "release line, which grows as the lines grow); raise it "
-            "when it is not enough.\n"
-            "needs: line\n"
-            f"release-line: {release_line}"
+            "  The chart:lint job checks out the whole history, so a cut "
+            f"line means the checkout is short: {FULL_CLONE_REMEDY}."
         )
-        return 3
+        return 1
     states = release_states(chain, chart)
     if states is None:
         fail_unreadable_release_line(release_line)

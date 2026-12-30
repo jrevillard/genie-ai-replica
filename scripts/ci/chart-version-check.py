@@ -1096,9 +1096,11 @@ def chart_commits():
         # A first parent already ON the line without a merge result
         # satisfies the ancestor test too, and the two walks still judge
         # the same commit set whenever the diff base is the true merge
-        # base (the first parent is then a common ancestor, so the base
-        # sits at or below it): the sibling merges that satisfy the test
-        # are judged, their chart commits riding HEAD^2's line. What
+        # base (the first parent is then a common ancestor, so it sits
+        # at or below the base): the sibling merges that satisfy the
+        # detection test are judged — the base-in-history check below
+        # still guards them — their chart commits riding HEAD^2's line.
+        # What
         # escapes there is only a chart change riding SOLELY the merge's
         # conflict resolution — the walk judges HEAD^2's tree, not the
         # merge's — and a sibling whose history lacks the diff base is

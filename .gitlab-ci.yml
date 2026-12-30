@@ -7136,16 +7136,6 @@ e2e:playwright:
 
 # --- Configuration validation ---
 
-<<<<<<< HEAD
-# Verify each overlay module's requirements-cpu.txt is in sync with its
-# requirements.in (retriever/reranker). Fails if someone edited a
-# requirements.in (or bumped OPEA, or changed the Dockerfile base/apt layer)
-# without running `make lock-<module>`. Catches silent lock drift before it
-# reaches a build. Split into per-module parallel jobs so a transient PyPI
-# failure in one module's tag-pipeline check does not block the other
-# (reduced blast radius — DW-29). Dockerfile-* paths are included because
-# OPEA_VERSION / apt / base-image bumps are canonical lock-regen triggers.
-=======
 # The overlay lock-freshness check survives as verify:overlay-locks-slim
 # (below): the slim requirements.in/requirements-cpu.txt pair of the one
 # module that still ships them (dataprep). The fat-lock family jobs
@@ -7153,7 +7143,6 @@ e2e:playwright:
 # they were built on) retired with the legacy-query family
 # (#3143) — no module ships a fat requirements.in anymore.
 
->>>>>>> 0c5d56d65 (fix(review): round-4 fixes — dead contracts retired, stale citations swept to past-fact)
 # The licence layer that SURVIVES the retirement of the custom gate (issue
 # #2182): GitLab License Compliance reads the licences the dependency scan
 # reports, and the DPG deny-list rule acts on them. The agent-service tree

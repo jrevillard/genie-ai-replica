@@ -248,3 +248,59 @@ BEFORE the deletion, exactly as the Phase 0 precondition requires. ADR R3
 retirement's own sweep re-reads this table against the post-deletion tree and
 either confirms it or amends it. Until that happens, this section is a PLAN,
 not a verified posture.
+
+## 10. Re-render of the §9 verdict on the post-deletion tree (2026-12-30)
+
+**What this is.** The sweep's own re-read (issue #3147, Phase 3 of the
+retirement #3127), executed AFTER every deletion landed — Phase 1
+(compose legacy family + BFF relay, !1763), Phase 2 (overlay legacy-query
+family + the `agent.enabled` switch, !1820; docs editorial pass, !1824).
+This section APPENDS; no earlier section is edited
+(`docs/rollouts/README.md:9-13`). §9 above was the PLAN; this section is
+the verified posture it promised.
+
+**Verdict: §9's table is CONFIRMED on the code that stays, with one
+mechanism amendment.** Every row's remedy (the rollback lever is the
+RELEASE; no silent legacy fallback; the agent's own honest errors) holds
+as written. The amendment concerns HOW the "agent off" posture is refused:
+§9 said the chart *refuses to render* it. What landed is stronger — the
+posture is NOT EXPRESSIBLE. The `agent.enabled` switch was deleted with
+the legacy family it bridged to (#3144): the agent tier renders
+UNCONDITIONALLY (`charts/genieai-umbrella/values.yaml` §`agent`, header
+comment; `templates/services/agent-service.yaml:3-8`;
+`templates/services/backend.yaml:16`;
+`templates/services/retrieval-service.yaml:7`), and there is no value an
+operator could set that produces an agent-less chart. The ADR R3 render
+refusal's intent — "an agent off with no legacy must never render green
+with no chat path" — is met by absence of the switch, not by a `fail`
+guard, and there is nothing left for a `fail` guard to guard.
+
+**Evidence, checked on the post-deletion tree (this section's commit):**
+
+- The legacy family is physically gone from both surfaces:
+  `docker-compose.yaml` carries none of the nine legacy-query services
+  (#3127 §B: `textgen`, `translation`, `guardrail`, `embedding`,
+  `reranker`, `retriever-arango-service`, the three `chatqna-xeon-*`),
+  and the chart renders none of them — the chart:parity gate re-measured
+  on 2026-12-30 judges 16 service pairs / 344 compared variables with no
+  legacy pair in the set (the parity floor, unchanged at 344 since
+  #3143/#3144, still passes at exactly that count).
+- `AGENT_ENABLED` has no runtime reader left: the only tree matches are
+  CI history comments, a BMAD archive artifact, and tests/docs that
+  ASSERT its absence (`tests/config-validator/__tests__/agent-service.test.js`
+  — "the service is always-on: no agent profile, no AGENT_ENABLED
+  switch"). §4's `kubectl set env deploy/<backend> AGENT_ENABLED=0`
+  lever no longer configures anything.
+- The compose parity render of 2026-12-30 carries the agent tier on with
+  no second leg: the gate's own script comment records "The agent tier
+  renders unconditionally (its switch was deleted with the legacy
+  family), so nothing has to turn it on."
+- The BFF relay the legacy path served through is gone (!1763); the
+  answering path is the agent run API alone, so the "no silent legacy
+  fallback exists by contract" claim of §9 is now a physical fact, not a
+  contract clause.
+
+**What does NOT change.** §3 and §4 remain withdrawn as operational
+levers exactly as §9 states — they stay in the record as history and are
+the release-rollback procedure's predecessor, not a live alternative. The
+four triggers' table stands verbatim.

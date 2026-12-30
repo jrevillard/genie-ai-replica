@@ -200,6 +200,36 @@ function createConformanceService(deps) {
       }
     }
 
+    // W5.4 (SPEC §10, ADR okf-046 + okf-017): Attested Computation stays
+    // opaque pass-through — runtime/parameters/executor/attester are never
+    // interpreted, the okf-017 deferral stands — but the conformance pass MAY
+    // warn when the type's own required fields are absent: §10 makes
+    // `runtime` REQUIRED for `type: Attested Computation`, and a run whose
+    // `executor` names no `attester` cannot be shown as attested. Both are
+    // advisories; the fields keep flowing verbatim either way, and every
+    // other type is unscoped.
+    const attested = fm.type === 'Attested Computation';
+    if (attested) {
+      // "Present" means a non-blank value — a blank string is no runtime, and
+      // a blank executor demands no attester. Non-string non-null values count
+      // present without interpretation (the pass-through stance).
+      const present = (v) => (typeof v === 'string' ? v.trim() !== '' : v !== undefined && v !== null);
+      if (!present(fm.runtime)) {
+        push(
+          'ATTESTED_MISSING_RUNTIME',
+          '"Attested Computation" requires a "runtime" field (OKF v0.3 §10) — the computation cannot run attested without one',
+          'frontmatter.runtime'
+        );
+      }
+      if (present(fm.executor) && !present(fm.attester)) {
+        push(
+          'ATTESTED_MISSING_ATTESTER',
+          'executor is set but no "attester" names it — a computation cannot be shown attested without one (OKF v0.3 §10)',
+          'frontmatter.attester'
+        );
+      }
+    }
+
     // V4: SOURCE_MISSING_RESOURCE (warning)
     if (Array.isArray(p.sources)) {
       p.sources.forEach((s, i) => {

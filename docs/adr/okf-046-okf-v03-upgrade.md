@@ -154,12 +154,12 @@ docs never merge alone (no doc-only MRs, standing rule).
 
 | Wave | Scope | Size | Status |
 |---|---|---|---|
-| W1 | This ADR; spec pin; decisions recorded (D1–D7) | S | **this MR** |
-| W2 | Consumer correctness: trust currency (D4), actor tolerance (D5), dual timestamps, scalar-tags assert | M | queued |
-| W3 | `log.md` reservation; typeless `.md` skip+warn (D2) | M | queued |
-| W4 | §6 path resolution + §12.1 fallback (D1, resolution only) | M | queued |
-| W5 | Bundle-root index metadata + declare action (D3); YAML 1.2 migration; `superseded_by`; attested-computation MAY warning | M+L | queued |
-| W6 | Site docs, CHANGELOG, env-hygiene (chart:parity if any knob), optional recalc (declined for now, D4) | S | queued |
+| W1 | This ADR; spec pin; decisions recorded (D1–D7) | S | **landed** |
+| W2 | Consumer correctness: trust currency (D4), actor tolerance (D5), dual timestamps, scalar-tags assert | M | **landed** |
+| W3 | `log.md` reservation; typeless `.md` skip+warn (D2) | M | **landed** |
+| W4 | §6 path resolution + §12.1 fallback (D1, resolution only) | M | **landed** |
+| W5 | Bundle-root index metadata + declare action (D3); YAML 1.2 migration; `superseded_by`; attested-computation MAY warning | M+L | **landed** |
+| W6 | Site docs, CHANGELOG, env-hygiene (chart:parity if any knob), optional recalc (declined for now, D4) | S | **landed** |
 
 Dependency spine: W2.3's timestamp helper precedes W2.1's instant comparison; W4.1's
 resolver feeds W5.3 `superseded_by`; W5.2 YAML migration lands before or with W5.1's

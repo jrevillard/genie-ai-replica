@@ -355,9 +355,12 @@ class TranslationService {
    * @description One background attempt to bring the configured GPU backend
    * up (#3296). Success installs the backend and ends the degraded period —
    * traffic flips to the GPU with no restart and no redeploy. Failure
-   * re-arms the loop with doubled backoff (capped). A TypeError is a wiring
-   * defect (a backend that does not implement the port): retrying it can
-   * never heal, so the loop stops loudly and the service stays degraded.
+   * re-arms the loop with doubled backoff (capped). A TypeError stops the
+   * loop loudly: the port check already ran up front in selectBackend, so
+   * what reaches this catch is a programming defect inside init() or a
+   * malformed endpoint URL (a config typo `new URL` refuses) — neither can
+   * heal by retrying, and the remedy is the same either way (fix the config
+   * or the code, restart). The service stays degraded until then.
    * @returns {Promise<void>}
    */
   async _attemptGpuReprobe() {
@@ -376,7 +379,7 @@ class TranslationService {
     } catch (error) {
       if (error instanceof TypeError) {
         logger.error(
-          `[TRANSLATION-SERVICE] GPU re-probe hit a wiring defect (${error.message}) — stopping the re-probe loop; translation stays degraded until the process is restarted`,
+          `[TRANSLATION-SERVICE] GPU re-probe hit a programming/config defect (${error.message}) — stopping the re-probe loop; translation stays degraded until the process is restarted`,
           { stack: error.stack }
         );
         return;
@@ -1083,7 +1086,11 @@ class TranslationService {
         workerReady: null,
         respawnAttempts: null,
         gaveUp: null,
-        pendingBackend: this._pendingGpuBackend ? 'gpu' : null
+        // "A probe is pending" only while one is actually armed or in
+        // flight: a loop stopped on a programming/config defect arms
+        // nothing, and reporting a pending probe there would read as
+        // recovery-in-progress when nothing will ever probe again.
+        pendingBackend: this._gpuProbeTimer || this._gpuProbeInFlight ? 'gpu' : null
       };
     }
     if (!this.backend) {

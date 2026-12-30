@@ -18,14 +18,12 @@ flowchart LR
     KG --> BE[Backend BFF<br/>Node.js]
     KG --> DR[Document Repository]
     BE --> KC[Keycloak<br/>OIDC]
-    BE --> CQ[ChatQnA<br/>OPEA orchestrator]
-    CQ --> EM[Embedding wrapper<br/>:6000]
-    EM --> TEI[TEI]
-    CQ --> RT[Retriever<br/>ArangoDB]
-    CQ --> RR[Reranker<br/>TEI]
-    CQ --> LM[vLLM<br/>LLM]
+    BE --> AG[Agent service<br/>governed run]
+    AG --> RS[Retrieval service<br/>embed + search + rerank]
+    RS --> TEI[TEI]
+    AG --> LM[vLLM<br/>LLM]
     DR --> ADB[(ArangoDB<br/>vectors + graph + docs)]
-    RT --> ADB
+    RS --> ADB
     DP[Dataprep<br/>PDF / Word / etc.] --> ADB
     DR --> DP
 ```
@@ -33,8 +31,8 @@ flowchart LR
 Two paths converge at NGINX: the SPA (Vue / Flutter, served on
 `location /` via the frontend container port 8090) and the API (Kong
 proxies `/api/*` and `/auth/*` to the backend BFF). One request then
-travels: User → Nginx → Kong → Backend → ChatQnA →
-{Embedding wrapper → TEI, Retriever, Reranker, vLLM} → streamed
+travels: User → Nginx → Kong → Backend → Agent service →
+{retrieval-service (embed → ArangoDB → rerank), vLLM} → streamed
 response back. Documents are ingested through the Document Repository
 / Dataprep path into ArangoDB.
 
@@ -51,11 +49,11 @@ language (**translation** when the user's UI is not English).
 
 | # | Stage | What it does | Where it runs |
 |---|---|---|---|
-| 1 | **Embedding** | Turns text into a 768-D vector | TEI embedding microservice |
-| 2 | **Retrieval** | Hybrid vector + BM25 search over ArangoDB | Retriever microservice |
-| 3 | **Reranking** | Re-scores the top candidates with a cross-encoder | Reranker microservice |
-| 4 | **Generation** | LLM writes the answer from the top chunks | ChatQnA → vLLM |
-| 5 | **Translation** *(optional)* | Translates the response to the user's UI locale | Translation microservice |
+| 1 | **Embedding** | Turns text into a vector | TEI (via retrieval-service) |
+| 2 | **Retrieval** | Hybrid vector + BM25 search over ArangoDB | retrieval-service |
+| 3 | **Reranking** | Re-scores the top candidates with a cross-encoder | retrieval-service (TEI rerank leg) |
+| 4 | **Generation** | LLM writes the answer from the kept evidence | Agent service → vLLM |
+| 5 | **Translation** *(optional)* | Translates the response to the user's UI locale | The backend's translation legs (vLLM) |
 
 ## The pieces you actually deploy
 

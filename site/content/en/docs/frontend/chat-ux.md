@@ -89,28 +89,27 @@ Two customisations matter:
 
 > The combination means: even a prompt-injected response from the LLM cannot reach the page as raw HTML.
 
-## Confidence chip and grounding flag
+## Grounding flag (and the confidence chip's fate)
 
-Backend metadata arrives on the `metadata` SSE frame and is attached to the last bot message. The UI renders **one of three states**:
+Backend metadata arrives on the `metadata` SSE frame and is attached to the last bot message. On the agentic answering path every turn carries `confidence_score: null` — the tri-state grounding verdict replaced the synthetic score — so the **confidence chip stays hidden** and the visible signal is the grounding flag:
 
-| Backend `metadata.is_grounded` | Backend `confidence_score` | UI |
-|-------------------------------|---------------------------|-----|
-| `true` (or omitted) | non-null number | Brain icon + `Confidence: NN%` chip |
-| `true` (or omitted) | `null` | No chip |
-| `false` | any | Sparkles icon + `chatbot.aiGeneratedNoDocs` ("AI-generated — not based on library documents") |
-| Any | Any | Feedback button always visible |
+| Backend `metadata` | UI |
+|-------------------------------|-----|
+| `grounding_status: "grounded"` (or `is_grounded: true` on a stored pre-migration turn) | Answer rendered normally, with its `source_documents` chips |
+| `grounding_status: "ungrounded"` (`is_grounded: false` on a stored pre-migration turn) | Sparkles icon + `chatbot.aiGeneratedNoDocs` ("AI-generated — not based on library documents") |
+| `insufficient_evidence.required: true` | The dedicated no-evidence caption beside the `unverified` state |
+| Any | Feedback button always visible |
 
-The chip and the grounding flag are mutually exclusive (`v-if / v-else-if`). The Sparkles warning is the visible signal that the answer was synthesised from the LLM's general knowledge rather than retrieved from the knowledge base — important for public-sector deployments where hallucination risk must be flagged.
-
-> The `confidence_score` is the reranker-confidence mean from the RAG pipeline ([Architecture → Confidence Scoring](/docs/architecture/architecture/#94-confidence-scoring)). It is **not** the LLM's self-reported confidence (the `[[CONF:NN]]` sentinel) — those are different signals; only the reranker score flows to the UI chip.
+The Sparkles warning is the visible signal that the answer was synthesised from the model's general knowledge rather than retrieved from the knowledge base — important for public-sector deployments where hallucination risk must be flagged. The verdict's semantics:
+[Architecture → The grounding verdict](/docs/architecture/architecture/#94-the-grounding-verdict).
 
 ### How to interpret
 
-- **High confidence (≥ 80 %)** — typically a strong match in the knowledge base.
-- **Low confidence (≤ 40 %)** — answer is likely correct in form but weakly grounded. Don't trust without domain expertise.
-- **Not grounded** — treat as a general-LLM answer, regardless of how confident it sounds.
+- **Grounded** — the answer's citations were checked against the served passages; the `source_documents` chips list the basis.
+- **Ungrounded** — treat as a general-LLM answer; the judge's unsupported-assertion quotes are diagnostics for the admin views.
+- **Insufficient evidence** — nothing was drafted from evidence; the delivered text is the standard insufficiency message.
 
-The chip is informational, not actionable. The user can always click the feedback button to rate the response and improve future ranking.
+The flag is informational, not actionable. The user can always click the feedback button to rate the response and improve future ranking.
 
 ## Feedback dialog
 
@@ -251,7 +250,7 @@ wire speaks ENGLISH, and a category with no English name has no filterable
 label at all.
 
 When the scope is intact but matches no document anyway (chunks ingested
-before a rename), the query abstains: chatqna's abstention instructions state
+before a rename), the turn answers with the insufficiency message: the grounding verdict states
 that no documented information was found. The remedy is operational — update
 the configuration, re-ingest the corpus.
 

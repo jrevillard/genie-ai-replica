@@ -29,14 +29,12 @@ Every stage of the pipeline operates in English:
 | Corpus (documents on disk) | English source text | Operator preprocessing + ingest language gate + crawler language filter |
 | Chunks + embeddings (`*_SOURCE`) | English | The gate above; EN embedding model |
 | Lexical index (`<GRAPH>_BM25_VIEW`) | English analyzer | `RETRIEVER_HYBRID_BM25_ANALYZER=text_en` |
-| Query fed to the pipeline | English | ChatQnA translation of history + last message (non-English requests) |
+| Query fed to the embedder | English | The run's preparation phase (language resolution + query translation) |
 | LLM generation + system prompt | English | EN answer produced in the EN embedding space |
-| Response shown to the user | User's language | Translation at the rendering edge (chatqna or backend BFF) |
+| Response shown to the user | User's language | Translation at the rendering edge (the backend's translation legs) |
 
-No translator node exists inside the RAG graph. The megaservice graph built
-by `_build_rag_graph` in
-[`genie-ai-overlay/chatqna/genieai_chatqna.py`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/chatqna/genieai_chatqna.py)
-is strictly `embedding → retriever → [rerank] → llm`.
+No translator node exists inside the search graph: the run's search leg is
+strictly `embedding → retrieval → rerank`, executed by retrieval-service.
 
 ```mermaid
 flowchart TB
@@ -47,12 +45,12 @@ flowchart TB
         GATE --> CHUNKS["English chunks →<br/>ArangoDB *_SOURCE + embeddings"]
     end
     subgraph query["Query side (chat time)"]
-        Q["User query<br/>(any language)"] --> RESOLVE["ChatQnA language resolution<br/>(request → auto-detect → en)"]
-        RESOLVE --> NORM["History + last message<br/>translated to English<br/>(non-English requests)"]
-        NORM --> GRAPH["RAG graph:<br/>embedding → retriever → optional rerank → llm"]
+        Q["User query<br/>(any language)"] --> RESOLVE["Preparation phase language resolution<br/>(request → auto-detect → en)"]
+        RESOLVE --> NORM["Query translated to English<br/>(non-English requests)"]
+        NORM --> GRAPH["Search leg:<br/>embedding → retrieval → rerank"]
     end
     subgraph response["Response side (rendering)"]
-        ANSWER["English answer"] --> BACK["Translation at the edge:<br/>chatqna (non-stream) or<br/>backend BFF (stream or post-stream)"]
+        ANSWER["English answer"] --> BACK["Translation at the edge:<br/>the backend's translation legs"]
         BACK --> USER["Answer in the<br/>user's language"]
     end
     CHUNKS -.-> GRAPH
@@ -101,36 +99,40 @@ so chunk text in `<GRAPH>_SOURCE` is English throughout.
 
 ## Query side: normalize to English, then retrieve
 
-ChatQnA resolves the request language once per request:
+The agent-service's preparation phase resolves the query language once per
+run:
 
 1. **Explicit request language** — the frontend sends `context.language`
    from the UI locale.
-2. **Auto-detection** — when absent, ChatQnA detects the language of the
-   last user message (`langdetect`) and keeps it only if the shared language
-   registry covers it.
-3. **Fallback** — anything unresolved or unsupported defaults to `EN`.
+2. **Auto-detection** — when absent, the phase detects the language of the
+   query.
+3. **Fallback** — anything unresolved defaults to `EN`.
 
-The resolved language is never used for retrieval. When it is **not**
-English, `_get_translated_history_string` translates the chat history
-(budget-capped) and the last user message to **English** — the target is
-hardcoded (`HISTORY_TRANSLATION_TARGET = "en"`), whatever language the
-caller asked for — in **one translation call per request** for the whole
-flattened history. Two boundary cases to know:
+The resolved display language is never used for retrieval. When the
+conversation is **not** English, the preparation phase translates the
+bounded history (the newest message included) to English before the
+embedder sees it — the embedding space stays English whatever the user
+typed, in one budget-capped translation call per run. The outcome is
+stamped as `preparation_status` on the run's usage record (and
+`query_translation_status` on the stored turn): `translated`,
+`passthrough_english`, `passthrough_unknown_language`, `fallback_timeout`,
+`fallback_error`.
 
-- Translation runs when the *effective* language is not English — which is
-  not only when a non-English request arrives. If the request carries no
-  language (API-direct callers; the web and mobile frontends always send
-  one) or its language was refused, ChatQnA auto-detects the message
-  language and normalizes the history from whatever it detected — even a
-  code the translation registry does not cover for *answers* still drives
-  the history translation. An English-UI user typing Spanish therefore does
-  send Spanish text to the English embedding space: the UI locale, not the
-  message content, decides the path.
-- If the translation **fails**, the source text is used by design: an
-  untranslated history is considered a better answer than a wrong one.
+- If the translation **fails** (`fallback_timeout` / `fallback_error`), the
+  source-language text is embedded by design: an untranslated history is
+  considered better than a wrong one. Retrieval may degrade; the turn does
+  not fail.
+- The character budget keeps the newest turns: a history that overflows it
+  drops the oldest turns newest-first and truncates the newest message's
+  tail to the budget. The TRANSLATION WINDOW can still overflow, and that
+  refuses the turn (HTTP 422 `translation_input_too_long`) rather than
+  embed the wrong language.
+- Prior turns ride the run request as-is (bounded `turns`) — the model
+  writes its own standalone retrieval queries from the normalized history.
+  See [Multi-Turn Retrieval]({{< relref "/docs/rag-pipeline/multi-turn-retrieval" >}}).
 
 See also
-[Generation → Multilingual chat history]({{< relref "/docs/rag-pipeline/generation" >}}#multilingual-chat-history).
+[Generation → Query preparation]({{< relref "/docs/rag-pipeline/generation" >}}#query-preparation-multilingual-retrieval).
 
 ## Retrieval side: why `text_en` is correct
 
@@ -190,34 +192,17 @@ model:
   server on the GPU node at port 9031 serving `VLLM_TRANSLATION_MODEL_ID`
   (default `google/gemma-3-4b-it`; alternatives in
   [Generation → Translation]({{< relref "/docs/rag-pipeline/generation" >}}#translation)).
-- **ChatQnA** posts to it directly (compose wires
-  `TRANSLATION_SERVICE_HOST_IP=vllm-translation-guardrail`):
-  - chat-template models get `/v1/chat/completions`; a TranslateGemma model
-    gets the completions API (`/v1/completions`) with a pre-formatted
-    structured prompt — one read of the resolved model id decides both
-    payload and response parse.
-  - The upstream OPEA `translation` microservice (`opea/translation:1.3`)
-    exists in the compose file but the default chatqna wiring bypasses it:
-    its payload reformatting breaks TranslateGemma's structured chat
-    template. ChatQnA falls back to the OPEA proxy only when
-    `VLLM_TRANSLATION_ENDPOINT` is unset **and** `TRANSLATION_SERVICE_*`
-    points at the microservice.
 - **The backend BFF** (`components/gov-chat-backend/src/adapters/vllm/translation.js`) targets the same vLLM
   in-cluster, and `VLLM_TRANSLATION_ENDPOINT` on a remote-GPU deployment.
 - **The supported-language registry** (`language-registry.json`) is a
   **single file**:
   `components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json`.
-  The chatqna tree reaches it through a git symlink
-  (`genie-ai-overlay/chatqna/language-registry.json`) and the chatqna image
-  copies that same file, so the two runtimes cannot list different
-  languages. The backend's per-model language maps are derived from it. In
-  each component, a language the registry does not list is refused — but the
-  refusal shape differs: the **backend rejects the request with HTTP 400
-  before any answer is generated**; **ChatQnA keeps the English answer**
-  (`translation_status: "refused"`).
+  The backend's per-model language maps are derived from it. A language the
+  registry does not list is **rejected with HTTP 400 before any answer is
+  generated** (`UNSUPPORTED_LANGUAGE`).
 
-Remote-GPU deployments set `VLLM_TRANSLATION_ENDPOINT` on both chatqna and
-the backend; both then reach the same model through one address.
+Remote-GPU deployments set `VLLM_TRANSLATION_ENDPOINT` on the backend; it
+then reaches the same model through one address.
 
 Without a NAMED GPU API (`GPU_NODE_HOST` or an explicit translation
 endpoint), the **backend BFF** follows the `auto` default: it probes the
@@ -229,9 +214,9 @@ endpoint is configured, and then no probe runs at all) or when the probe finds
 no answer: a different model family. When a GPU API **is** configured
 (`GPU_NODE_HOST` or a `VLLM_TRANSLATION_ENDPOINT` of its own), the backend
 always uses it — `TRANSLATION_BACKEND` is not consulted, so `cpu` does not
-downgrade a GPU deployment. ChatQnA has no CPU fallback: its translation
-endpoint is whatever the `TRANSLATION_SERVICE_*` /
-`VLLM_TRANSLATION_ENDPOINT` wiring points at. See
+downgrade a GPU deployment. The agentic translation legs have no CPU
+fallback: with no GPU translation API configured the leg is skipped and
+the answer stays in English. See
 [Streaming translation → Configuration]({{< relref "/docs/rag-pipeline/streaming-translation" >}}#configuration)
 for the backend selection matrix.
 
@@ -253,17 +238,6 @@ in one of two places, outside the RAG graph:
   configured it is skipped (`gpu_not_configured`, which reports
   `passthrough_english`), the metadata then carries no `translation_status`
   at all, and the answer stays in English.
-- **Non-streaming (legacy chatqna lane).** `_finalize_llm_response`
-  translates the final
-  English answer to the resolved language, in fixed-size chunks (~2000
-  chars); the translation model's window caps the *output* budget, and an
-  over-long chunk fails the request with HTTP 422 rather than degrading.
-  Its `translation_status` metadata distinguishes `ok` (translated),
-  `refused` (the requested language was refused — English kept) and
-  `failed` (translation error — English kept); the key is **absent** when
-  nothing was translated, so a caller can always tell an English answer
-  that was *not* translated from a translated one. Wire contract:
-  [API contracts]({{< relref "/docs/reference/api-contracts" >}}).
 - **Streaming (backend BFF).** With `STREAMING_TRANSLATION_ENABLED=1`, the
   backend buffers the English stream and translates complete units
   (sentence/paragraph boundaries) while the answer is being generated, with
@@ -273,9 +247,7 @@ in one of two places, outside the RAG graph:
   the end by the GPU-only agentic leg — which skips with `gpu_not_configured`
   when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration), leaving the answer in English.
   With the flag at `0` the per-unit relay is off and the finished answer is
-  translated at the end of the stream: on the legacy path by the
-  request-resolved translator (the CPU model only when the deployment
-  resolves it to `cpu`), on the agentic path by that same GPU-only leg. When that
+  translated at the end of the stream by that same GPU-only leg. When that
   translation ran, the answer travels in a single `translation` frame — the
   English-then-flip behaviour; when the leg was skipped, no frame is emitted
   and the delivered answer is the English text. Full behaviour, failure handling and
@@ -303,14 +275,14 @@ not from incidental embedding multilingualism.
 
 - [Architecture Overview](/docs/architecture/architecture/) — the C4
   container view and the full RAG pipeline flow.
-- [OPEA Microservices](/docs/architecture/opea-microservices/) — the
-  overlay services and their contract surface.
+- [The OPEA ingestion tier](/docs/architecture/opea-microservices/) — the
+  surviving OPEA surface and the answering path's home.
 - [Streaming translation]({{< relref "/docs/rag-pipeline/streaming-translation" >}}) —
   the response-side streaming translator in depth.
 - [Generation → Translation]({{< relref "/docs/rag-pipeline/generation" >}}#translation) —
   translation models, cost notes, and the non-streaming path.
-- [Generation → Multilingual chat history]({{< relref "/docs/rag-pipeline/generation" >}}#multilingual-chat-history) —
-  the history-to-English normalization on the query side.
+- [Generation → Query preparation]({{< relref "/docs/rag-pipeline/generation" >}}#query-preparation-multilingual-retrieval) —
+  the query-to-English normalization on the query side.
 - [Retrieval]({{< relref "/docs/rag-pipeline/retrieval" >}}) — the hybrid
   dense + BM25 configuration surface, including `RETRIEVER_HYBRID_BM25_ANALYZER`.
 - [Ingestion and chunking]({{< relref "/docs/rag-pipeline/ingestion" >}}) —

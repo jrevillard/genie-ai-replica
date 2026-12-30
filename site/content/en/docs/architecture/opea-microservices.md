@@ -1,318 +1,165 @@
 ---
-title: "OPEA Microservices"
-description: "Architecture of the OPEA overlay layer — chatqna, retriever, reranker, dataprep, embedding, textgen — and the inter-service contract surface between them."
+title: "The OPEA ingestion tier"
+description: "The surviving OPEA surface — the dataprep ingestion service and its model-serving tier — and where the answering path lives now (the agentic architecture)."
 weight: 2
 section: "architecture"
 mode: reference
 persona: developer
 owner: "docs-stewards"
-last_reviewed: 2026-12-24
+last_reviewed: 2026-12-30
 ---
 
-# OPEA Microservices
+# The OPEA ingestion tier
 
-The OPEA overlay layer (`genie-ai-overlay/`) is where the RAG pipeline actually runs. This page is the architectural reference for the layer: which microservice owns which concern, what they exchange with each other and with the backend, and where the per-service contract surfaces live.
+GENIE.AI started on the OPEA mega-service framework: a DAG of chat
+microservices (chatqna, retriever, reranker, embedding, textgen,
+translation) orchestrated by a chatqna service. That family is
+**retired** — the answering path is the agentic architecture (the BFF →
+agent-service run API; see
+[Agent runtime](/docs/operate/agent-runtime/)), and the legacy query
+family's code, compose services, chart templates and CI jobs were
+deleted (#3127 Phase 2; the git history keeps it).
 
-> **Audience:** Integrators extending the RAG pipeline, deployers debugging inter-service issues, and reviewers tracing a failure through the stack. For tuning knobs and operator-facing config, see the [RAG Pipeline]({{< relref "/docs/rag-pipeline" >}}) section.
+What survives of the OPEA layer is the **ingestion tier**: the dataprep
+microservice (`genie-ai-overlay/dataprep/`), built on the OPEA `comps`
+framework, plus the model-serving services it and the answering path
+share. This page is the architectural reference for that tier.
+
+> **Audience:** integrators extending ingestion, deployers debugging the
+> model tier. For the answering path, see
+> [Agent runtime](/docs/operate/agent-runtime/) and the
+> [RAG Pipeline]({{< relref "/docs/rag-pipeline" >}}) section.
 
 ---
 
-## 1. Service Map
+## 1. Service map
 
 ```mermaid
 graph TB
-    BE[Backend / BFF] -->|Bearer token + traceparent| CHATQNA[chatqna<br/>Orchestrator]
-    BE -->|admin client_credentials| DATAPREP[dataprep<br/>Ingestion]
-    CHATQNA -->|Bearer token + traceparent| RETRIEVER[retriever<br/>Vector + graph search]
-    CHATQNA -->|traceparent| RERANKER[reranker<br/>TEI cross-encoder]
-    CHATQNA -->|traceparent| VLLM[vLLM<br/>LLM inference]
-    CHATQNA -->|traceparent| TRANS[Translation<br/>vLLM-based]
-    CHATQNA -->|traceparent| EMB[embedding<br/>TEI wrapper]
-    RETRIEVER --> ADB[(ArangoDB)]
-    EMB --> TEI_EMB[TEI Embedding]
-    RERANKER --> TEI_RERANK[TEI Reranking]
-    DATAPREP --> ADB
-    DATAPREP --> DOC[Docling<br/>Content extraction]
-    DATAPREP -->|LLM labeling| VLLM
-    BE --> ADB
-    DR[Document Repository] --> DATAPREP
+    DR[Document Repository] -->|client_credentials| DATAPREP[dataprep<br/>Ingestion]
+    DATAPREP --> ADB[(ArangoDB)]
+    DATAPREP -->|parse| DOCLING[Docling<br/>content extraction]
+    DATAPREP -->|LLM labelling + doc context| VLLM[vLLM]
+    DATAPREP -->|chunk + query embeddings| TEI_EMB[TEI Embedding]
+    AGENT[agent-service] -->|retrieval| RS[retrieval-service]
+    RS --> ADB
+    RS --> TEI_EMB
+    RS --> TEI_RERANK[TEI Reranking]
+    AGENT -->|generation| VLLM
 ```
 
 | Service | Source | Owns | Key contract surface |
 |---------|--------|------|----------------------|
-| **chatqna** | `genie-ai-overlay/chatqna/genieai_chatqna.py` | Orchestrates retrieval → rerank → generation. Validates Bearer token via JWKS. Emits the user-facing SSE stream + `confidence_score`. | `POST /v1/chatqna` (called by backend), reads/writes `source_documents` field, emits `confidence_score` metadata event |
-| **retriever** | `genie-ai-overlay/retriever/` | Dense + BM25 (lexical) hybrid retrieval against ArangoDB. Optional graph traversal. | `RETRIEVER_ARANGO_*` (k, fetch_k, score_threshold, traversal, hybrid, distance, search_mode), label-filter data contract encoded in `search_start` |
-| **reranker** | `genie-ai-overlay/reranker/genieai_tei_reranker.py` | TEI cross-encoder rescoring + strategy selection (`slice`, `threshold`, `slice_threshold`, `knee_threshold`, `adaptive`). | `RERANKING_STRATEGY`, `RERANKER_TOP_N`, `RERANKING_THRESHOLD`, `NOVELTY_SIGMOID_*`, `CONTEXT_DECAY_FACTOR`, `MIN_VALUE_THRESHOLD` |
-| **embedding** | `genie-ai-overlay/embedding/` | TEI embedding microservice wrapper — single endpoint shared by dataprep (ingest) and chatqna (query). | `EMBEDDING_SERVER_ENDPOINT`, `EMBEDDING_MODEL_ID`, `EMBEDDING_SERVICE_URL` |
-| **textgen** | `genie-ai-overlay/textgen/` | vLLM wrapper service — chat, translation, and labeling all call into vLLM through this. | `VLLM_ENDPOINT`, `VLLM_LLM_MODEL_ID`, `VLLM_API_KEY` |
 | **dataprep** | `genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py` | Docling parse → dynamic-size chunk → contextual prefix (optional) → LLM labeling → vector embedding → ArangoDB write. Emits the `ingestion_log` to the backend. | `POST /v1/dataprep/ingest_file`, `POST /v1/dataprep/retract_file` (called by Document Repository via admin service account) |
-| **translation** | separate OPEA microservice | Target-language chat translation (streaming or post-generation). Off the default path: ChatQnA calls the translation vLLM directly (the microservice's payload reformatting breaks TranslateGemma's chat template) — see [Multilingual Architecture]({{< relref "/docs/architecture/multilingual-ssot" >}}). | `TRANSLATION_BACKEND`, `VLLM_TRANSLATION_*`, `STREAMING_TRANSLATION_ENABLED` |
+| **retrieval-service** | `components/retrieval-service/` | Executes the answering path's search: TEI query embedding → ArangoDB dense/hybrid search → TEI rerank. | the `RETRIEVER_*` / `RERANKER_*` knob surface (see below) |
+| **agent-service** | `components/agent-service/` | The governed run loop: budget, cancellation, tools, verdict. The only answering entry point. | `POST /v1/runs` — `docs/agentic-wire-contract.md` |
+| **vllm / tei / tei_reranker** | compose `gpu-models` profile, chart `opea.gpu.*` | Model serving, shared by dataprep (labelling, doc context, chunk embedding) and the answering path (generation, query embedding, rerank). | `VLLM_*`, `TEI_EMBEDDING_ENDPOINT`, `TEI_RERANKING_ENDPOINT` |
 
----
+## 2. The ingestion flow (dataprep)
 
-## 2. Request Flow (ChatQnA Pipeline)
+The dataprep service is the OPEA-derived worker behind every document:
+`POST /v1/dataprep/ingest_file` runs Docling parse → dynamic-size chunk →
+optional Contextual Retrieval prefix → LLM labeling (guided JSON) →
+embedding → ArangoDB write, and reports each phase to the backend's
+`ingestion_log`. `POST /v1/dataprep/retract_file` removes a document's
+chunks and graph writes. The full stage-by-stage contract, its knobs and
+its failure modes:
 
-```mermaid
-sequenceDiagram
-    participant BE as Backend
-    participant CQ as ChatQnA
-    participant Em as Embedding
-    participant Ret as Retriever
-    participant Re as Reranker
-    participant LLM as vLLM (textgen)
-    participant TR as Translation
-    participant ADB as ArangoDB
+- [Knowledge Base — Ingestion](/docs/knowledge-base/ingestion/)
+- [Contextual Retrieval](/docs/rag-pipeline/contextual-retrieval/)
+- [Data Labelling Strategy](/docs/rag-pipeline/data-labeling/)
 
-    BE->>CQ: POST /v1/chatqna (Bearer + traceparent + query + history)
-    CQ->>CQ: Validate JWT (JWKS) + extract user
-    CQ->>BE: GET /api/me/context (user profile for prompt enrichment)
-    BE-->>CQ: { name, role, emailVerified }
-    CQ->>Em: encode (query) — single batched call including history turns
-    Em-->>CQ: { query_emb, history_embs }
-    CQ->>Ret: search (embedding + filter labels + history blend)
-    Ret->>ADB: ArangoSearch (hybrid: dense + BM25, optional graph traversal)
-    ADB-->>Ret: ranked candidates
-    Ret-->>CQ: top-N candidates with metadata
-    CQ->>Re: rerank (candidates, query, history)
-    Re-->>CQ: strategy-selected chunks with scores
-    CQ->>CQ: assemble source_documents + compute confidence_score
-    CQ->>LLM: chat (system + context + history + query, stream=True)
-    LLM-->>CQ: SSE chunks
-    CQ->>CQ: strip internal markers, collapse markdown blanks
-    opt STREAMING_TRANSLATION_ENABLED=1
-      CQ->>TR: stream-translate per markdown unit
-      TR-->>CQ: translated unit
-    end
-    CQ-->>BE: SSE: data chunks + metadata event + [DONE]
-```
+**Auth:** dataprep accepts a Keycloak `client_credentials` service
+account (`KC_DATAPREP_CLIENT_ID/SECRET`), never a user token. It writes
+back to document-repository with the `dataprep-service` role.
 
-### What the backend sends to ChatQnA
+## 3. The frozen retrieval knob surface
 
-| Field | Required | Source |
-|-------|----------|--------|
-| `messages` | yes | Trimmed conversation history (`MULTI_TURN_HISTORY_TURNS` default 1) |
-| `query` | yes | Current user message |
-| `stream` | yes | Mirrors `CHAT_STREAMING_ENABLED`; backend reads `CHAT_STREAMING_ENABLED` from env |
-| `top_n`, `reranking_strategy`, `reranking_threshold`, `traversal_max_depth`, `traversal_max_returned`, `traversal_score_threshold`, `distance_threshold`, `lambda_mult`, `score_threshold` | no | Top-level per-request override fields (no wrapper block) — see §5 |
-| Bearer token | yes | Forwarded from the user's request, validated independently in ChatQnA |
-| `traceparent` | yes | W3C trace context propagated from backend |
+The answering path reads the retrieval knobs the retired query-path
+services read, under the SAME names with the SAME code defaults. Since
+the corpus split (#2464) the `RETRIEVER_*` / `RERANKING_*` family is
+**retrieval-service's deployment configuration** (`components/retrieval-service/retrieval_service/config.py`),
+pinned by its parity manifest (#2403); the agent service keeps only
+`RERANKER_SCORE_CALIBRATION` / `RERANKER_SCORE_TEMPERATURE` and forwards
+the family on the deployed stack (audit: issue #2360; record:
+`docs/baselines/v02-opea-query-path-contract.md`). Two recorded
+exceptions live in `retrieval_service/adapters/tei/query_instruction.py`
+(`TEI_EMBED_MODEL`, `EMBEDDING_QUERY_INSTRUCTIONS`).
 
-### What ChatQnA returns to the backend
+Carried 1:1:
 
-Two modes, controlled by `CHAT_STREAMING_ENABLED`:
+| Group | Knobs |
+|---|---|
+| Retrieval | `RETRIEVER_ARANGO_{SEARCH_MODE, SEARCH_START, DISTANCE_STRATEGY, USE_APPROX_SEARCH, K, SCORE_THRESHOLD, NUM_CENTROIDS, FILTER_STRATEGY}` and the six `RETRIEVER_HYBRID_*` (BM25 analyzer/candidates, dense/lexical weights, RRF k, enabled) |
+| Reranking | `RERANKING_STRATEGY`, `RERANKING_THRESHOLD`, `RERANKER_TOP_N`, `RERANKER_SCORE_CALIBRATION`, `RERANKER_SCORE_TEMPERATURE` |
+| Embedding | `TEI_EMBEDDING_ENDPOINT`, `TEI_EMBED_MODEL`, `EMBEDDING_QUERY_INSTRUCTIONS` |
+| Serving | `VLLM_API_KEY`, `OPENAI_API_KEY`, `ARANGO_*`, the `MODEL_{CONNECT,HUB_EMBED,RERANK}_TIMEOUT_SECONDS` trio, `MODEL_SSL_SKIP_VERIFY` |
 
-**Non-streaming** (`CHAT_STREAMING_ENABLED=false`):
-```json
-{
-  "text": "<final answer, internal markers stripped>",
-  "source_documents": [
-    { "document_id": "<doc_key>", "score": 0.91, "metadata": { ... } },
-    ...
-  ],
-  "metadata": {
-    "retrieval_confidence_score": 0.78,
-    "confidence_score": 0.82,
-    "is_grounded": true,
-    "self_confidence": 67   // only when LLM_SELF_CONFIDENCE_ENABLED=1
-  }
-}
-```
+**Frozen means frozen:** the adapter accepts the recorded values only
+(`RETRIEVER_ARANGO_SEARCH_MODE=vector`, `RETRIEVER_ARANGO_SEARCH_START=chunk`);
+anything else refuses at load and every run answers 503
+`run_surface_unconfigured` naming the knob. Graph traversal
+(`RETRIEVER_ARANGO_TRAVERSAL_*`) and MMR (`LAMBDA_MULT`) are **retired
+with the legacy retriever** — they are outside the agent path's recorded
+contract (maintainer decision on #2360, 2026-12-06). The legacy
+`MULTI_TURN_*` knobs are also retired: the model receives the bounded
+`turns` and writes its own standalone retrieval queries.
 
-**Streaming** (`CHAT_STREAMING_ENABLED=true`):
-- A sequence of SSE events. Each non-terminal event is `data: {"text":"<delta>"}`.
-- A single metadata event (typically just before `[DONE]`) carries the `source_documents` and confidence metadata.
-- Terminal: `data: [DONE]`.
+## 4. Telemetry
 
-> **Internal-marker stripping.** ChatQnA scrubs `|<-MSG->|`, `USER:`, `ASSISTANT:` markers and collapses excess blank runs before the text reaches the user or the translation pipeline. This is essential to prevent prompt-template leakage.
+dataprep emits OTel spans through the shared `genie-ai-overlay/tracing.py`;
+the agent-service and retrieval-service emit their own (Node-free,
+OTel SDK init gated by `ENABLE_OBSERVABILITY`). Trace context flows via
+W3C `traceparent` — the BFF injects on the first hop, every downstream
+service extracts and propagates.
 
----
+| Span | Emitter | Key attributes |
+|------|---------|----------------|
+| `dataprep.ingest` / `dataprep.retract` | dataprep | `dataprep.file_type`, `dataprep.file_size_bytes`, `dataprep.file_id` |
+| `dataprep.chunking` | dataprep | `dataprep.chunk_count` |
+| `dataprep.llm.label_chunk` / `dataprep.llm.label_batch` | dataprep | `dataprep.chunk_index`, `dataprep.llm_attempt`, `dataprep.llm_model`, `dataprep.llm.completion_tokens` |
+| the run's spans | agent-service | see `docs/agentic-wire-contract.md` §2 and the [Tracing how-to](/docs/operate/tracing-howto/) |
 
-## 3. Trust Boundaries (Microservice Level)
+For the full per-phase breakdown and an end-to-end debug recipe, see
+[Debugging with Tracing & Logs](/docs/operate/tracing-howto/).
 
-Each OPEA microservice that touches the network has its own authentication posture:
+## 5. Where the retired services went
 
-| Service | Inbound auth | Outbound auth | Notes |
-|---------|-------------|---------------|-------|
-| chatqna | **Keycloak JWT (JWKS)** — validates Bearer on every request | None to retriever/reranker/embedding/textgen (internal network) | Extracts user identity (`sub`, `iss`, roles) from the JWT payload for audit + prompt enrichment |
-| retriever | None (internal network only) | ArangoDB credentials from `ARANGO_URL`/`ARANGO_USER`/`ARANGO_PASSWORD` | Reads only — no write access |
-| reranker | None | TEI Reranking HTTP endpoint | Reads only |
-| embedding | None | TEI Embedding HTTP endpoint | Shared by chatqna (query) and dataprep (ingest) |
-| textgen | None | vLLM HTTP endpoint (Bearer `VLLM_API_KEY`) | OpenAI-compatible; also used for labeling and translation |
-| dataprep | **Keycloak `client_credentials`** — dedicated service account (`KC_DATAPREP_CLIENT_ID/SECRET`) | Same internal endpoints as above, plus backend ingestion-log endpoint for diagnostics | Service account is separate from user tokens; permissions scoped to ingestion |
-| translation | None | vLLM translation endpoint (Bearer `VLLM_API_KEY`) | Called from ChatQnA only |
+| Retired | What answered it |
+|---|---|
+| chatqna (orchestrator, `POST /v1/chatqna`) | the BFF's run relay to agent-service `POST /v1/runs` (`docs/agentic-wire-contract.md`) |
+| retriever microservice | retrieval-service (`components/retrieval-service/`) on the agent path |
+| reranker microservice | retrieval-service's TEI rerank leg |
+| embedding microservice | direct TEI calls from dataprep and retrieval-service |
+| textgen microservice | direct vLLM calls (discovery via `/v1/models`) |
+| translation microservice | the backend's translation legs (GPU-only on the agentic path) — [Streaming translation](/docs/rag-pipeline/streaming-translation/) |
+| the legacy `MULTI_TURN_*` blend/condense family | the model's own query rewriting over the bounded `turns` |
+| `CHATQNA_*` prompts and abstention flags | `AGENT_RUN_SYSTEM_PROMPT` and the verdict policy (`AGENT_VERDICT_POLICY`) |
+| the synthetic confidence score | the grounding verdict (`grounded`/`ungrounded`/`unverified`); `confidence_score` is `null` on every agentic turn |
 
-**Failure mode:** if ChatQnA's JWKS call to Keycloak fails (Keycloak down or unreachable), chatqna returns 401/500 — the backend surfaces this as a 5xx to the user. The JWKS cache absorbs short Keycloak hiccups; cache miss on every request is a sign Keycloak itself is misconfigured.
-
-### ChatQnA token validation rules
-
-`genie-ai-overlay/chatqna/keycloak_token_validator.py` (post-commit
-`2e5cb17b6` — final state) implements a standard OIDC Resource Server posture:
-
-- **No anonymous access.** A request without a Bearer token (or with a
-  malformed `Authorization` header) is rejected with `401 UNAUTHENTICATED`
-  before the JWKS call. There is no service-account fallback path for
-  chatqna — every chat call must carry the originating user's JWT.
-- **Per-request token forwarding.** ChatQnA receives the user's Bearer
-  token on every request (forwarded by the backend, which itself received
-  it from Kong). Dataprep, in contrast, uses a dedicated service account
-  (`KC_DATAPREP_CLIENT_ID/SECRET`) and never sees a user token.
-- **JWKS-based signature validation.** Tokens are verified against the
-  Keycloak JWKS (no shared secret, no `HS256`). The validator fetches the
-  JWKS from `KEYCLOAK_INTERNAL_URL/realms/<KEYCLOAK_REALM>/protocol/openid-connect/certs`
-  and caches it.
-- **What is validated.** `signature` (via JWKS), `iss` (must match the
-  configured realm), `exp` (rejects expired tokens).
-- **What is NOT validated.** `azp` (Authorized Party) is deliberately NOT
-  checked — this aligns ChatQnA with `gov-chat-backend` and
-  `document-repository`, which all follow standard OIDC Resource Server
-  semantics where audience verification alone (`aud`, when present) is
-  enough. The per-flavor `KEYCLOAK_CLIENT_ID` override was removed because
-  it broke mobile auth (mobile tokens carry a different `azp` than web
-  tokens).
-- **`verify_aud: False`.** Keycloak 26+ uses `aud=account` on user tokens;
-  ChatQnA trusts `iss` + `exp` + signature instead.
-
-**Failure mode:** an unauthenticated request returns `401`; a malformed
-token returns `401 TOKEN_INVALID`; a token whose `iss` does not match
-the configured realm returns `401 INVALID_ISSUER`. All three are surfaced
-to the user as `401` from the BFF (the backend does not auto-retry).
-
----
-
-## 4. Telemetry Architecture
-
-All OPEA services emit OTel spans through the shared `genie-ai-overlay/tracing.py`. The trace context flows via W3C `traceparent` headers — backend injects on the first hop, every downstream service extracts and propagates.
-
-### Dataprep spans (instrumented in `genieai_dataprep_arangodb.py`)
-
-| Span | Phase | Key attributes |
-|------|-------|----------------|
-| `dataprep.ingest` | ingest entry | `dataprep.file_type`, `dataprep.file_size_bytes`, `dataprep.file_id` |
-| `dataprep.retract` | retract entry | `dataprep.file_id` |
-| `dataprep.late_write_purge` | purge of a late graph write (#1991) | `dataprep.file_id`, `dataprep.purge_result` |
-| `dataprep.chunking` | docling + chunk | `dataprep.chunk_count` |
-| `dataprep.llm.label_chunk` | single-chunk label call | `dataprep.chunk_index`, `dataprep.llm_attempt`, `dataprep.llm_batched=False`, `dataprep.llm_model`, `dataprep.labels_suggested`, `dataprep.llm.completion_tokens` |
-| `dataprep.llm.label_batch` | batched label call | `dataprep.llm_batched=True`, `dataprep.llm_batch_size`, `dataprep.chunk_indices`, `dataprep.llm_model`, `dataprep.labels_suggested`, `dataprep.llm.prompt_tokens` |
-
-### ChatQnA spans
-
-| Span | Phase | Notes |
-|------|-------|-------|
-| `chatqna.orchestrate` | orchestrator entry | Root span for the RAG pipeline inside chatqna (`genieai_chatqna.py`) |
-| `chatqna.reranker_selection` | reranker strategy selection | Which strategy was applied to the candidates |
-| `retriever.hybrid_search` | retriever call | Emitted by the retriever service (ArangoDB hybrid vector + BM25 + graph) |
-| `reranker.rerank` | reranker call | Emitted by the reranker service |
-| `reranker.tei_invoke` | inner TEI call | Inner span inside the reranker for the TEI HTTP call |
-
-For full per-phase breakdown and an end-to-end debug recipe (fetch a trace by ID, find the bottleneck, decode the `traceparent` chain), see the [Debugging with Tracing & Logs](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) developer KB (`.claude/rules/DEBUGGING-TRACING.md` in the repo).
-
----
-
-## 5. Per-Request Overrides (ChatQnA)
-
-The request body fields below act as per-request overrides over the deployment defaults (`RERANKER_TOP_N`, `RERANKING_STRATEGY`, `RETRIEVER_ARANGO_K`, `RETRIEVER_ARANGO_FETCH_K`, `CONFIDENCE_RANK_DECAY`, `RERANKER_SCORE_CALIBRATION`, `RERANKER_SCORE_TEMPERATURE`). They are **top-level fields** on the ChatQnA request (e.g. `top_n`, `reranking_strategy`), not nested inside a wrapper block — see `genie-ai-overlay/chatqna/genieai_chatqna.py` (`chat_request.top_n`, `chat_request.reranking_strategy`, `GenieaiRetrieverParms`, `GenieaiRerankerParms`). This is how the same chatqna service can serve different retrieval strategies for different user requests without restart.
-
-The label-filter strategy (`RETRIEVER_ARANGO_FILTER_STRATEGY`) is not among them: the ChatQnA request carries no field for it, so the retriever takes the strategy from its environment (`AND` requires every filter label on a chunk, `OR` requires one).
-
-| Request field | Maps to | Default | Notes |
-|--------------|---------|---------|-------|
-| `top_n` | `RERANKER_TOP_N` | `3` | Final chunks forwarded to the LLM |
-| `reranking_strategy` | `RERANKING_STRATEGY` | `slice` | See [RAG Pipeline → Reranking](/docs/rag-pipeline/reranking/) |
-| `reranking_threshold` | `RERANKING_THRESHOLD` | (env) | Threshold used by `threshold` / `slice_threshold` only — `slice`, `knee_threshold` and `adaptive` never read it |
-| `traversal_max_depth` | `RETRIEVER_TRAVERSAL_MAX_DEPTH` | (env) | Graph traversal depth |
-| `traversal_max_returned` | `RETRIEVER_TRAVERSAL_MAX_RETURNED` | (env) | Graph traversal fan-out |
-| `traversal_score_threshold` | `RETRIEVER_TRAVERSAL_SCORE_THRESHOLD` | (env) | Minimum graph-edge score to follow |
-| `distance_threshold` | `RETRIEVER_DISTANCE_THRESHOLD` | (env) | MMR pool distance cutoff |
-| `lambda_mult` | `RETRIEVER_LAMBDA_MULT` | (env) | MMR diversity vs relevance weight |
-| `score_threshold` | `RETRIEVER_SCORE_THRESHOLD` | (env) | Minimum retriever score |
-
-> **Safety:** per-request overrides cannot weaken global safety knobs (e.g. cannot disable Contextual Retrieval once it is enabled at the service level). The override is a *forwarding* mechanism, not an authentication-bypass one.
-
----
-
-## 6. The Label-Filter Data Contract
-
-A subtle but load-bearing detail: OPEA's framework drops custom fields that aren't part of its known schema. The retriever therefore receives category labels encoded inside the `search_start` parameter (a string with a `::labels:` separator), not as a separate top-level field.
-
-```python
-# chatqna → retriever
-from core.label_contract import encode_filter_labels
-
-search_start = encode_filter_labels("chunk", ["Agriculture.Crops.Corn", "Agriculture.Crops.Cassava"])
-# => "chunk::labels:Agriculture.Crops.Corn,Agriculture.Crops.Cassava"
-```
-
-The retriever parses this back out (`decode_filter_labels(search_start)` in `genie-ai-overlay/core/label_contract.py`) and uses the label list to build the AQL `FILTER` clause before the vector search. If a chunk arrives without an expected label (dataprep returned `[]`), the chunk is still stored but will not surface under a strict label filter at query time.
-
-For the label-driven retrieval behavior (label selector prompt, taxonomy alignment, common pitfalls), see [RAG Pipeline → Data Labelling Strategy](/docs/rag-pipeline/data-labeling/).
-
----
-
-## 6.1 The Multi-Graph Fan-Out Carrier (Story 1.1)
-
-When the OKF runtime mode is `hybrid` or `okf_only` (governed via `GET /api/okf/retrieval-config`, ADR-okf-039), the backend BFF resolves the retrieval posture per request and attaches a fan-out carrier to the chatqna payload `context`:
-
-- `authorized_graph_names` — the graph list the retriever fans out across (one leg per entry, fused via cross-graph RRF).
-- `mode` — the resolved runtime mode (informational).
-- `exclude_legacy` — set to `true` in `okf_only` mode: the legacy free-form corpus is never queried while the okf-server posture is resolvable. (On a config outage the BFF fails closed to the last-known-good posture — legacy — per ADR-okf-039, so a prolonged okf-server outage temporarily reverts chat to the legacy corpus rather than zero results.)
-
-The engagement gate is computed **server-side** by okf-server (`engaged = mode ∈ {okf_only, hybrid} AND ≥1 serving graph for this caller`); the BFF acts on that flag and never re-computes it. Per turn, the BFF also resolves the caller's traversable graph set from `GET /api/okf/authz/graphs` (zero-hit by construction — the resolver intersects serving repos with the caller's scopes). On a cache miss this carrier resolution adds up to two sequential okf-server calls (≤3s timeout each) before chatqna is contacted; results are cached ≤30s per caller. Two carrier rules decide whether the legacy corpus joins the fan-out:
-
-- `hybrid`: the legacy graph name (`ARANGO_GRAPH_NAME`) is **prepended** — legacy first, OKF graphs after (`[GRAPH, OKF_<a>_v1, ...]`).
-- `okf_only`: never prepended; the carrier carries only OKF graphs plus `exclude_legacy: true`.
-
-chatqna encodes the carrier into the `search_start` label contract as a third segment (`::no_legacy:`) alongside `::labels:` / `::graphs:`; the retriever decodes it and treats every encoded graph as one fan-out leg. When the carrier is empty (`legacy` mode, or a config outage — the BFF fails closed to the last-known-good posture), the retriever's legacy single-graph path runs byte-identically. The retriever's own kill switch (`RETRIEVER_FANOUT_ENABLED`) overrides any carrier server-side.
-
----
-
-## 7. Inter-Service Failure Modes
-
-| Symptom | Likely cause | Where to look |
-|---------|-------------|---------------|
-| Chat returns 401 to a logged-in user | ChatQnA JWKS validation failed — Keycloak unreachable or `iss`/`aud` mismatch | `docker logs <chatqna>` — JWKS errors. Verify `KEYCLOAK_URL` matches the public URL in the JWT |
-| Chat returns "no relevant documents" for a known-good query | Retriever returns empty — could be label filter too strict, embedding model mismatch, or traversal disabled | Check the `retriever.hybrid_search` span (emitted by the retriever service); the trace shows the AQL `FILTER` clause and result count |
-| LLM hallucinates instead of abstaining | `CHATQNA_ENFORCE_ABSTENTION=false` or the system prompt override is too weak | See `CHATQNA_ABSTENTION_INSTRUCTIONS` and `CHATQNA_ENFORCE_ABSTENTION` env vars |
-| Translation never appears in the stream | `STREAMING_TRANSLATION_ENABLED=0` — output is translated post-generation (English-then-flip), not per-unit (the shipped default is `1`). On the agentic lane (the default answering path) the per-unit relay also needs a GPU-backed translator, and the post-generation leg is GPU-only: with no GPU translation API configured the leg is skipped (`gpu_not_configured`) and the answer stays in English | Set `STREAMING_TRANSLATION_ENABLED=1` for per-unit streaming; verify a GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose's pass-through default, not a configuration) |
-| Ingestion "completes" but chunks are missing labels | Label selector LLM call failed silently (per-chunk fallback to raw chunk + no context for embedding) | Check `dataprep.llm.label_chunk` spans — look for `llm_attempt > 1` or `JSONDecodeError`. Verify `VLLM_LLM_MODEL_ID` supports guided JSON (`response_format={"type":"json_object"}`) |
-| All chat requests time out | vLLM is down or saturated; the embedding model call hangs | `curl <VLLM_ENDPOINT>/health`; check `gpu=true` node labels and `docker service ls \| grep vllm` |
-| ChatQnA rejects Bearer tokens | Wrong `aud` claim — ChatQnA's expected audience doesn't match what Keycloak issues | Verify ChatQnA's `KEYCLOAK_AUDIENCE` (or equivalent) and the client config in `keycloak-config/` |
-
----
-
-## 8. Verifying After a Stack Update
-
-After upgrading any OPEA service image, run this verification sequence before opening it to users:
+## 6. Verifying after a stack update
 
 ```bash
-# 1. All OPEA services are healthy in Swarm
-docker service ls | grep -E "chatqna|retriever|reranker|dataprep|embedding|textgen"
-
-# 2. Internal health endpoints respond
-docker exec $(docker ps --format "{{.Names}}" | grep chatqna | head -1) curl -s http://localhost:8888/health
-docker exec $(docker ps --format "{{.Names}}" | grep retriever | head -1) curl -s http://localhost:7000/health
-docker exec $(docker ps --format "{{.Names}}" | grep reranker | head -1) curl -s http://localhost:8000/health
-
-# 3. End-to-end smoke: ask a known question, verify a trace lands in VictoriaTraces
-# (use the API contracts doc for curl examples with a Keycloak ROPC token)
-# Then query VictoriaTraces for the trace:
-TRACE_ID=<from response headers>
-docker exec $(docker ps --format "{{.Names}}" | grep backend | head -1) \
-  curl -s "http://victoriatraces:10428/select/jaeger/api/traces/$TRACE_ID" | jq '.data[0].spans | length'
-# Expected: an auto-instrumented backend HTTP server span (named after the route, e.g. `POST /api/chat`) plus chatqna.orchestrate, chatqna.reranker_selection, retriever.hybrid_search, reranker.rerank, and reranker.tei_invoke — at least 6 spans total, more if dataprep runs
+# The ingestion tier is healthy
+docker compose ps dataprep-arango-service arango-vector-db
+# End-to-end smoke: ingest a document, then ask a question whose answer
+# is in it — the answer must cite the file (source_documents)
 ```
 
-A trace that returns fewer spans than expected means one stage silently no-ops — usually a service that's reachable but misconfigured (e.g. TEI pointing at the wrong embedding model).
+A trace that returns fewer spans than expected means one stage silently
+no-ops — usually a model endpoint that is reachable but misconfigured
+(e.g. TEI pointing at the wrong embedding model).
 
 ---
 
-## 9. Where to Go Next
+## 7. Where to go next
 
 | Concern | Where |
 |---------|-------|
-| End-to-end RAG flow with operator-facing config | [RAG Pipeline]({{< relref "/docs/rag-pipeline" >}}) |
+| The answering path | [Agent runtime](/docs/operate/agent-runtime/) |
+| The BFF ↔ agent-service seam | `docs/agentic-wire-contract.md` (repo) |
 | Ingestion stages (parse, chunk, label, embed) | [Knowledge Base — Ingestion](/docs/knowledge-base/ingestion/) |
-| Confidence score derivation | [RAG Pipeline → Reranking](/docs/rag-pipeline/reranking/) |
-| Contextual Retrieval | [Architecture — §10.2 Ingestion Flow](/docs/architecture/architecture/#102-ingestion-flow) and [Data Labelling Strategy]({{< relref "/docs/rag-pipeline/data-labeling" >}}) §7 |
-| Multi-turn retrieval | [Multi-Turn Retrieval]({{< relref "/docs/rag-pipeline/multi-turn-retrieval" >}}) |
+| Grounding verdict and citations | [RAG Pipeline → Generation](/docs/rag-pipeline/generation/) |
+| Contextual Retrieval | [Contextual Retrieval]({{< relref "/docs/rag-pipeline/contextual-retrieval" >}}) |
 | HTTP API shapes | [API Contracts — Backend]({{< relref "/docs/reference/api-contracts" >}}) |
-| Live trace debugging | [Debugging with Tracing & Logs](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) (developer KB, `.claude/rules/DEBUGGING-TRACING.md` in the repo) |
+| Live trace debugging | [Tracing how-to](/docs/operate/tracing-howto/) |

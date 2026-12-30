@@ -24,7 +24,7 @@ Application services emit OTel-compatible telemetry (traces and metrics) via the
 - **Kong**: OTel plugin forwards request traces (configured via restore script)
 - **W3C traceparent**: Cross-service trace propagation via standard `traceparent` header
 
-Trace flow on Compose: `Frontend → Kong → Backend`, then `agent-service` and `retrieval-service`, which extract an incoming `traceparent` and inject one on their outbound hops. The Kubernetes chart still renders the legacy line (`ChatQnA → Retriever → Reranker → LLM`) until #3144.
+Trace flow on Compose: `Frontend → Kong → Backend`, then `agent-service` and `retrieval-service`, which extract an incoming `traceparent` and inject one on their outbound hops. On Kubernetes the chart renders the agentic line (`Backend → agent-service → retrieval-service → vLLM/TEI`; the legacy ChatQnA line was removed with the legacy family, #3143/#3144).
 
 ### Adding Tracing to New Code
 

@@ -96,7 +96,7 @@ This is the "brain" of the chatbot. It receives the user's query along with retr
 
 ### How It Is Called
 
-The ChatQnA orchestrator sends retrieved chunks as system/user context and asks the model to answer the user's question. The `CHATQNA_SYSTEM_PROMPT` environment variable controls the instruction framing.
+The agent run sends retrieved chunks as context and asks the model to answer the user's question. The `AGENT_RUN_SYSTEM_PROMPT` environment variable controls the instruction framing.
 
 ### Model Recommendations
 
@@ -125,7 +125,7 @@ The ChatQnA orchestrator sends retrieved chunks as system/user context and asks 
 | **AWS** | Amazon Bedrock (Claude, Titan, etc.) | AWS ToS (paid) | For AWS-hosted deployments. |
 | **Azure** | Azure OpenAI (GPT-4o, etc.) | Microsoft ToS (paid) | For Azure-hosted deployments. |
 
-> **Note on commercial models:** The default GENIE.AI architecture uses local vLLM instances. To use commercial API-based models, you would need to configure `VLLM_ENDPOINT` to point to an OpenAI-compatible proxy that routes to the commercial API, or modify the ChatQnA orchestrator code.
+> **Note on commercial models:** The default GENIE.AI architecture uses local vLLM instances. To use commercial API-based models, you would need to configure `VLLM_ENDPOINT` to point to an OpenAI-compatible proxy that routes to the commercial API, or modify the agent-service code.
 
 ### Configuration
 
@@ -299,7 +299,7 @@ This dedicated vLLM instance handles two tasks:
 
 ### How It Is Called
 
-The ChatQnA orchestrator sends translation requests in a structured format:
+The backend's translation legs send translation requests in a structured format:
 ```
 Translate the following text from {source_lang} to {target_lang}:
 {preserve instruction — text not in {source_lang} passes through verbatim (#2593)}

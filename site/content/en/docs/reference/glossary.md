@@ -20,7 +20,7 @@ GENIE.AI glossary — every acronym used across the docs.
 | **ArangoDB** | Multi-model database (document + graph + vector) that holds the knowledge base. |
 | **BFF** | "Backend for frontend" — the `gov-chat-backend` Node.js service that brokers HTTP for both web and mobile clients. |
 | **BM25** | Classic lexical relevance score used alongside vector search in hybrid retrieval. |
-| **ChatQnA** | The OPEA mega-service that orchestrates the RAG pipeline. |
+| **Agent run** | The governed loop (agent-service) that answers a question: retrieval via tools, drafting, and the grounding verdict. The retired ChatQnA mega-service played this role before the agentic migration. |
 | **ClamAV** | Open-source antivirus used by the document repository to scan uploads. |
 | **Contextual Retrieval** | Anthropic-style technique: prepend an LLM-generated doc-context prefix to each chunk before embedding, improving retrieval precision. Enabled by `CONTEXTUAL_RETRIEVAL_ENABLED=true`. |
 | **Diataxis** | Documentation framework that splits docs into **Tutorial**, **How-to**, **Reference**, **Explanation**. Every doc on this site carries a `mode:` field reflecting its quadrant. |
@@ -44,7 +44,7 @@ GENIE.AI glossary — every acronym used across the docs.
 | **Reranker** | A cross-encoder that re-scores the top-K retrieval candidates. |
 | **Retriever** | The microservice that fetches candidate chunks from ArangoDB. |
 | **RFP / ROPC** | Resource Owner Password Credentials — a Keycloak grant. **Disabled by default** for security. |
-| **SSE** | Server-Sent Events — the wire format ChatQnA streams the response over. |
+| **SSE** | Server-Sent Events — the wire format the backend streams the answer over. |
 | **TEI** | Text Embeddings Inference — HuggingFace's serving runtime for embedding and reranking models. |
 | **TEI Reranker** | The reranker microservice; runs a cross-encoder model. |
 | **TEI Embedding** | The embedding microservice; runs an encoder model. |

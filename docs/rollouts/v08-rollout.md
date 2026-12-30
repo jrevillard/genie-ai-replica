@@ -285,16 +285,25 @@ guard, and there is nothing left for a `fail` guard to guard.
   on 2026-12-30 judges 16 service pairs / 344 compared variables with no
   legacy pair in the set (the parity floor, unchanged at 344 since
   #3143/#3144, still passes at exactly that count).
-- `AGENT_ENABLED` has no runtime reader left: the only tree matches are
-  CI history comments, a BMAD archive artifact, and tests/docs that
-  ASSERT its absence (`tests/config-validator/__tests__/agent-service.test.js`
+- `AGENT_ENABLED` has no runtime reader left: no application source reads
+  it, and the config-validator suite asserts the Compose block carries no
+  `AGENT_ENABLED` switch (`tests/config-validator/__tests__/agent-service.test.js`
   — "the service is always-on: no agent profile, no AGENT_ENABLED
-  switch"). §4's `kubectl set env deploy/<backend> AGENT_ENABLED=0`
-  lever no longer configures anything.
-- The compose parity render of 2026-12-30 carries the agent tier on with
-  no second leg: the gate's own script comment records "The agent tier
-  renders unconditionally (its switch was deleted with the legacy
-  family), so nothing has to turn it on."
+  switch"). The remaining tree matches are documentation of the history:
+  CI comments, a BMAD archive artifact, tests/docs asserting the absence —
+  and ONE dead setter: the chart's agent env list still renders a literal
+  `AGENT_ENABLED=1` row (`charts/genieai-umbrella/templates/services/agent-service.yaml:512`,
+  in the `$tuningEnv` family) that nothing consumes; a follow-up issue
+  carries its disposal. §4's `kubectl set env deploy/<backend>
+  AGENT_ENABLED=0` lever no longer configures anything.
+- The agent tier renders with no second leg: the chart records it where
+  the tier's rows are written — "The agent tier renders unconditionally
+  (its switch was deleted with the legacy family, #3144), so the row is
+  always live" (`charts/genieai-umbrella/templates/services/backend.yaml:445`),
+  and the render-guards gate rides the same fact ("The agent tier renders
+  unconditionally (#3143/#3144), so its test-pod assertion rides the
+  agent tier's complete-knob case",
+  `scripts/ci/render-guards-check.sh:946-947`).
 - The BFF relay the legacy path served through is gone (!1763); the
   answering path is the agent run API alone, so the "no silent legacy
   fallback exists by contract" claim of §9 is now a physical fact, not a

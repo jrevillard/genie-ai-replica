@@ -2414,6 +2414,7 @@ def test_the_runner_script_judges_the_tree_it_was_taken_from(tmp_path):
     unrelated = tmp_path / "unrelated"
     unrelated.mkdir()
     _git(unrelated, "init", "-q", "-b", "main")
+    _configure_identity(unrelated)
     _write(unrelated, "README.md", "an unrelated repository\n")
     _git(unrelated, "add", "-A")
     _git(unrelated, "commit", "-qm", "an unrelated commit")

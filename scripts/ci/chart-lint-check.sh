@@ -35,14 +35,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$SCRIPT_DIR/chart-version-check.py"
 
 # The gate's pathspecs (the watched chart paths) are relative to the
-# process CWD, so the script runs from the checkout's root: run from
-# elsewhere, the pathspecs match nothing and the gate answers "no chart
-# history to compare — nothing to check" — a green verdict about a chart
-# the gate never looked at.
-ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+# process CWD, and the verdict is about the tree THIS SCRIPT was taken
+# from: run from an unrelated repository, the CWD's pathspecs would
+# match nothing and the gate would answer "no chart history to compare —
+# nothing to check" — a green verdict about a chart the gate never
+# looked at. The script therefore anchors on its own tree, whatever the
+# CWD it was invoked from.
+ROOT="$(git -C "$SCRIPT_DIR/../.." rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -z "$ROOT" ]; then
-  # No checkout around the CWD: fall back to the tree this script was
-  # taken from.
+  # Not a git checkout: the tree this script was taken from.
   ROOT="$SCRIPT_DIR/../.."
 fi
 cd "$ROOT"

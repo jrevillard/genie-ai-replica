@@ -2376,12 +2376,13 @@ def test_the_chart_lint_job_checks_out_the_whole_history():
     )
 
 
-def test_the_runner_script_judges_the_checkout_it_runs_in(tmp_path):
-    """The gate's pathspecs are relative to the process CWD: a script run
-    from a subdirectory would match no watched path and answer "no chart
-    history to compare — nothing to check" — a green verdict about a chart
-    the gate never looked at. The script runs from the checkout's root
-    whatever the CWD it was invoked from."""
+def test_the_runner_script_judges_the_tree_it_was_taken_from(tmp_path):
+    """The gate's pathspecs are relative to the process CWD, and the
+    script anchors on the tree IT was taken from: run from a subdirectory
+    — or from an unrelated repository — the pathspecs would match
+    nothing and the gate would answer "no chart history to compare —
+    nothing to check", a green verdict about a chart the gate never
+    looked at."""
     source = tmp_path / "cwd-source"
     source.mkdir()
     _init_repo(source)
@@ -2390,12 +2391,12 @@ def test_the_runner_script_judges_the_checkout_it_runs_in(tmp_path):
     checkout = tmp_path / "cwd-checkout"
     _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
     _git(checkout, "checkout", "-q", "feature")
-    subdirectory = checkout / "scripts" / "ci"
-    subdirectory.mkdir(parents=True, exist_ok=True)
+    scripts_dir = _copy_runner_script(checkout)
 
+    # From a subdirectory of the checkout.
     proc = subprocess.run(
-        ["bash", str(Path(__file__).with_name("chart-lint-check.sh"))],
-        cwd=subdirectory,
+        ["bash", str(scripts_dir / "chart-lint-check.sh")],
+        cwd=scripts_dir,
         capture_output=True,
         text=True,
         check=False,
@@ -2403,6 +2404,23 @@ def test_the_runner_script_judges_the_checkout_it_runs_in(tmp_path):
     )
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "FAIL: the chart's content changed without a version bump" in proc.stdout
+
+    # From an UNRELATED repository: the script still judges its own tree.
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    _git(unrelated, "init", "-q", "-b", "main")
+    proc = subprocess.run(
+        ["bash", str(scripts_dir / "chart-lint-check.sh")],
+        cwd=unrelated,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_scrubbed_env({}),
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "FAIL: the chart's content changed without a version bump" in proc.stdout
+
+
 def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
     tmp_path,
 ):
@@ -2788,6 +2806,23 @@ def _run_env(repo, env_extra):
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
+def _copy_runner_script(checkout):
+    """Place the runner script (and the gate it drives) IN the checkout.
+
+    The script judges the tree it was taken from — its pathspecs are
+    relative to the process CWD, and it anchors on its own tree whatever
+    the CWD it was invoked from — so a test that wants the script to
+    judge a fixture must put it in that fixture.
+    """
+    scripts_dir = checkout / "scripts" / "ci"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("chart-lint-check.sh", "chart-version-check.py"):
+        shutil.copy(
+            Path(__file__).with_name(name), scripts_dir / name
+        )
+    return scripts_dir
+
+
 def _run_check_script(checkout, env_extra, timeout=300):
     """The gate runner script's own verdict in a checkout: its
     CompletedProcess.
@@ -2800,9 +2835,9 @@ def _run_check_script(checkout, env_extra, timeout=300):
     diff-base path, judging this fixture's checkout for a reason the
     fixture is not about."""
     env = _scrubbed_env(env_extra)
-    script = Path(__file__).with_name("chart-lint-check.sh")
+    scripts_dir = _copy_runner_script(checkout)
     return subprocess.run(
-        ["bash", str(script)],
+        ["bash", str(scripts_dir / "chart-lint-check.sh")],
         cwd=checkout,
         capture_output=True,
         text=True,

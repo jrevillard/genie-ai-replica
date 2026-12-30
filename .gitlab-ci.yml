@@ -23,19 +23,19 @@ variables:
   # Shallow clone: no CI job but chart:lint reads the git history (the
   # changelog check greps CHANGELOG.md; the release job publishes through
   # the API), and the full clone was the pipeline's heaviest step — the
-  # repository's .git is heavy (1.3 GB measured locally, 2026-12-30; a
-  # model directory committed by mistake, `data/models--BAAI--bge-base-en-v1.5`,
-  # sits on a non-main branch) — so every job downloaded all of it before
-  # running, and the build jobs outlived their get_sources budget (constant
-  # 65 s deaths with an empty trace, measured 2026-11-17). The release
-  # process runs locally and is unaffected.
+  # repository's branches are heavy (main alone carries 962 MiB of blobs,
+  # the PRD line 1.25 GiB; measured 2026-12-30) — so every job downloaded
+  # all of it before running, and the build jobs outlived their get_sources
+  # budget (constant 65 s deaths with an empty trace, measured 2026-11-17).
+  # The release process runs locally and is unaffected.
   #
   # ONE job overrides this: chart:lint, which judges a chart change against
   # the release line it lands on and therefore needs that line WHOLE (see
   # the job's own variables block). It pays the full-clone download for one
-  # judgment — the operator accepted that cost; MEASURED on the CPU runner
-  # 2026-12-30: 23 s of get_sources, 284 s for the whole job. Every other
-  # job keeps the shallow clone.
+  # judgment — the operator accepted that cost. MEASURED 2026-12-30: the GPU
+  # runner spent 36 s in get_sources and 284 s on the whole job; the CPU
+  # runner spent 23 s in get_sources and then died on a runner image-pull
+  # failure, before the gate ran. Every other job keeps the shallow clone.
   GIT_DEPTH: "1"
   TRIVY_IMAGE_TAG: "aquasec/trivy:0.57.0"
   SYFT_VERSION: "v1.26.0"
@@ -5550,12 +5550,12 @@ chart:lint:
     # depth holds them forever: the job reads them all.
     #
     # This job therefore overrides the pipeline-global shallow clone
-    # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step: the
-    # repository's .git is heavy, 1.3 GB measured locally) and pays that
-    # download for one judgment. The cost is the operator's, accepted with
-    # this job's contract; MEASURED on the CPU runner 2026-12-30: 23 s of
-    # get_sources, 284 s for the whole job. Every other job keeps the
-    # shallow clone.
+    # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step:
+    # main alone carries 962 MiB of blobs, the PRD line 1.25 GiB) and pays
+    # that download for one judgment. The cost is the operator's, accepted
+    # with this job's contract; MEASURED 2026-12-30 on the GPU runner:
+    # 36 s of get_sources, 284 s for the whole job. Every other job keeps
+    # the shallow clone.
     GIT_DEPTH: "0"
     # The branches releases are published from, besides the default
     # branch — ONE owner for the release-line list (#3183, #3191): the

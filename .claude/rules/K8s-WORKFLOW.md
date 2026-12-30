@@ -145,8 +145,16 @@ states below a cut are not read, and one of them may carry the same number
 over a different chart content, the failure this check exists for — and
 the lines grow with every commit on them (main measured 1863 first-parent
 commits, the PRD line 2179, on a full fetch), so no bounded depth holds
-them forever. The job pays the pipeline's 2.1 GB full-clone download for
-that one judgment; every other job keeps the shallow checkout.
+them forever. The job pays the pipeline's full-clone download for that one
+judgment (main alone carries 962 MiB of blobs, the PRD line 1.25 GiB;
+measured 2026-12-30 — the GPU runner spent 36 s in `get_sources` and 284 s
+on the whole job); every other job keeps the shallow checkout.
+
+On exit 3 the verdict's LAST two stdout lines are machine-readable (#3199),
+in the shape `origin/main` published: `needs: line` (the release line is
+what the gate could not read) and `release-line: none` (this answer
+resolved no line). The depth-bound answers — and their trailers — are gone
+with the deepen loop that read them.
 
 **In a FORK pipeline the release line must be fetched from the TARGET
 project.** The pipeline's `origin` is the fork there, and the fork's

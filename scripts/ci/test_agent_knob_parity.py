@@ -291,9 +291,11 @@ def _schema_resolves(schema, path):
       open maps ARE consumed - the operator's override maps
       (agent.server.env, agent.webSearch.server.env,
       services.backend.env) carry the operator's rows into the pod's
-      env, and the agent.mcpServers map takes free-form entry NAMES
-      (each entry's own shape is closed by the schema: url, port and
-      podSelector are required) - while others are ignored
+      env, and the agent.mcpServers map takes entry NAMES the schema
+      pattern-constrains (^[a-z][a-z0-9_]*$ - helm refuses a name that
+      does not match, "invalid propertyName") while each entry's own
+      shape is closed (url, port and podSelector are required) - while
+      others are ignored
       (retrieval.* outside retrieval.server is never read). A name under
       an open map may therefore be honoured OR dropped, and the schema
       alone cannot say which.
@@ -390,12 +392,20 @@ def test_the_property_check_catches_a_dead_knob_under_an_open_map(tmp_path):
     # die silently: close the `retrieval` object in the schema (tempting -
     # the chart reads only `retrieval.server`) and both candidate rules
     # would call `retrieval.foo` dead, so the rule under test would no
-    # longer be pinned by this test at all.
+    # longer be pinned by this test at all. A `propertyNames` constraint
+    # closes it just as firmly - helm refuses a name outside the pattern
+    # or enum ("invalid propertyName") - so that is pinned too: the
+    # premise is "helm ACCEPTS retrieval.foo", and both constraints
+    # would break it.
     schema = _schema()
     retrieval = schema["properties"]["retrieval"]
     assert retrieval.get("additionalProperties") is not False, (
         "the retrieval object is closed - helm would REFUSE retrieval.foo, so "
         "both candidate rules call it dead and this test no longer pins the rule"
+    )
+    assert "propertyNames" not in retrieval, (
+        "the retrieval object constrains its key names - helm would REFUSE "
+        "retrieval.foo there too, so this test no longer pins the rule"
     )
 
 

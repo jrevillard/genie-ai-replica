@@ -330,14 +330,15 @@ names the EXACT tag of that one image; those values ship empty, so the
 global applies. `global.imageTag` (the Helm `global.*` convention) wins
 over the root key, like `global.imageRegistry` does.
 
-**`opea.imageTagSuffix`** — the variant of the model-serving images (the
-reranker, the retriever, the dataprep): `""` is the default build, the one
-that ships the model stack; `-slim` is the slim build — no PyTorch, no
-CUDA wheels, no local weights — for a node whose model calls all go to an
-external GPU API. The slim dataprep delegates the document conversion to a
-remote docling-serve, so it needs `opea.gpu.paths.docling` set. The set of
+**`opea.imageTagSuffix`** — the variant of the dataprep image: `""` is the
+default build, the one that ships the model stack; `-slim` is the slim
+build — no PyTorch, no CUDA wheels, no local weights — for a node whose
+model calls all go to an external GPU API (the reranker/retriever slim
+builds died with the legacy-query family, #3143). The slim dataprep
+delegates the document conversion to a remote docling-serve, so it needs
+`opea.gpu.paths.docling` set. The set of
 images the suffix applies to is a build fact, not a value: the CI's slim
-lanes exist for exactly those three. See
+lane exists for exactly the dataprep. See
 [Slim Image Variants](/docs/deploy/slim-images/).
 
 **`agent.runtime`** — the runtime this deployment serves, in ONE value

@@ -11,8 +11,9 @@ owner: "docs-stewards"
 last_reviewed: 2026-11-18
 ---
 
-Three GENIE.AI images — the reranker, the retriever and the dataprep — are
-published under **two tags** in the internal registry:
+One GENIE.AI image — the dataprep — is published under **two tags** in
+the internal registry (the reranker/retriever slim builds died with the
+legacy-query family, #3143):
 
 | tag | content | use it when |
 |---|---|---|
@@ -31,7 +32,7 @@ target:
 | | Kubernetes | Compose / Swarm |
 |---|---|---|
 | the version (all images) | `imageTag` | `GENIE_AI_IMAGE_TAG` |
-| the variant (the three model-serving images) | `opea.imageTagSuffix` | `GENIE_AI_OPEA_IMAGE_TAG_SUFFIX` |
+| the variant (the dataprep image) | `opea.imageTagSuffix` | `GENIE_AI_OPEA_IMAGE_TAG_SUFFIX` |
 
 ## Why the two variants exist
 
@@ -118,9 +119,9 @@ ansible-playbook -i inventory/itu_rtx_test.ini deploy.yml --vault-id itu_rtx_tes
   --extra-vars '{"repo_branch":"main","genie_ai_image_tag":"main","genie_ai_opea_image_tag_suffix":"-slim"}'
 ```
 
-It applies to the three model-serving images and to nothing else. A
-per-image pin (`opea.reranker.image.tag` in Kubernetes,
-`GENIE_AI_RERANKER_IMAGE_TAG` in Compose) names the EXACT tag and never
+It applies to the dataprep image and to nothing else. A
+per-image pin (`opea.dataprep.image.tag` in Kubernetes,
+`GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG` in Compose) names the EXACT tag and never
 gets the suffix — in Compose, that pin is a line **you** add to your `.env`
 (the template declares no per-service tag for the three, because such a
 line would shadow the version and the variant).

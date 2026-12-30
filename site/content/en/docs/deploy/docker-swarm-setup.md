@@ -286,13 +286,13 @@ ansible-playbook -i inventory/itu_rtx_test.ini deploy.yml --vault-id itu_rtx_tes
   --extra-vars '{"repo_branch":"main","genie_ai_image_tag":"main","genie_ai_opea_image_tag_suffix":"-slim"}'
 ```
 
-It applies to those three images and to nothing else: the CI publishes a
-slim build for exactly those three, so there is no slim variant of the
-others to select. The slim dataprep delegates the document conversion to a
-remote docling-serve, so it needs `DOCLING_ENDPOINT` set (see **Section
-14**).
+It applies to the dataprep image and to nothing else: the CI publishes a
+slim build for the dataprep only (the reranker/retriever slim builds died
+with the legacy-query family, #3143). The slim dataprep delegates the
+document conversion to a remote docling-serve, so it needs
+`DOCLING_ENDPOINT` set (see **Section 14**).
 
-On Compose, a per-image pin for one of the three is a line **you** add to
+On Compose, a per-image pin for the dataprep is a line **you** add to
 your `.env` (`GENIE_AI_RERANKER_IMAGE_TAG=v2.1.0`): the template declares
 no per-service tag for them, because such a line would shadow the version
 and the variant. A pin names the EXACT tag — it never receives the suffix.

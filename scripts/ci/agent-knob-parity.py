@@ -8,14 +8,16 @@ written retrieval/rerank/generation knob contract between the legacy
 query path and the agent service. Its static gates (compose forward
 parity, agent-code defaults) run in tests/config-validator, which cannot
 render; THIS is gate (c), the check that needs a render: every
-non-waived row must appear in the rendered env of the workload that
-READS it — the agent-service Deployment for the rows the agent still
-reads (the calibration pair), the retrieval-service Deployment for the
-family it owns now — with the manifest's default as its rendered value
-(CI renders from the chart's own defaults, so a drift between the
-template and the manifest is a failed pipeline, not a note in a file). A
-waived knob must NOT appear — forwarding it would green-wash exactly
-what the waiver declines.
+non-waived row whose consumers name the agent or the retriever (19 of
+the manifest's 27 named non-waived rows today) must appear in the
+rendered env of the workload that READS it — the agent-service
+Deployment for the three rows the agent still reads, the
+retrieval-service Deployment for the sixteen-row family it owns now —
+with the manifest's default as its rendered value (CI renders from the
+chart's own defaults, so a drift between the template and the manifest
+is a failed pipeline, not a note in a file). A waived knob must NOT
+appear — forwarding it would green-wash exactly what the waiver
+declines.
 
 Usage (the chart:parity job):
     python3 scripts/ci/agent-knob-parity.py /tmp/rendered.yaml
@@ -51,9 +53,10 @@ def default_matches(rendered: str, manifest_default: str) -> bool:
 def row_component(row: dict) -> str | None:
     """The workload a row is judged against.
 
-    The agent for the rows it still reads (the calibration pair),
-    the retrieval service for the family it owns now, and None for a row
-    neither reads (not judged here)."""
+    The agent for the rows it still reads (the two calibration rows and
+    the agent's own retrieval timeout), the retrieval service for the
+    family it owns now, and None for a row neither reads (not judged
+    here)."""
     consumers = row.get("consumers") or []
     if "agent" in consumers:
         return AGENT_COMPONENT
@@ -66,9 +69,9 @@ def judged_rows(manifest_rows: list) -> list:
     """(component, name, default, consumers) for every row the gate judges.
 
     The routing lives here, in the gate: this is the rule under test. The
-    twin keeps its own INDEPENDENT expectation, derived from the manifest
-    without this function, and asserts the two agree — that agreement is
-    what a copy of the rule in the test cannot provide."""
+    twin keeps its OWN copy of the rule on purpose — the independent
+    expectation it judges the gate against — and asserts the two agree;
+    that agreement is what pins the rule the gate actually applies."""
     out = []
     for row in manifest_rows:
         name = row.get("name")

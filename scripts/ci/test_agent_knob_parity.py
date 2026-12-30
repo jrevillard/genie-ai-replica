@@ -85,6 +85,12 @@ def _judged_rows():
     return out
 
 
+def _waived_rows():
+    """The manifest rows the gate excuses (named, not a class row)."""
+    rows = json.loads(MANIFEST.read_text(encoding="utf-8")).get("variables", [])
+    return [r for r in rows if r.get("name") and not r.get("class") and r.get("waived")]
+
+
 def _fixture_rows(component):
     """The (name, default) pairs the fixture must carry for one workload."""
     return [(name, default) for comp, name, default in _judged_rows() if comp == component]
@@ -148,6 +154,16 @@ def test_a_clean_render_passes(tmp_path):
     assert "clean" in result.stdout
 
 
+def test_the_clean_line_counts_the_waived_rows_the_agent_carries_none_of(tmp_path):
+    # The waived rows are counted on the clean line, so the count is part
+    # of the verdict: a waived row the agent render carries is a drift,
+    # and the count says how many the agent surface is clean of.
+    waived = _waived_rows()
+    assert waived, "the manifest declares no waived row"
+    result = _run(tmp_path, _clean_render())
+    assert f"{len(waived)} waived rows absent from the agent" in result.stdout
+
+
 def test_the_gate_judges_every_row_the_manifest_routes_to_a_workload(tmp_path):
     # The COUNT, not just the verdict: a gate that silently stops judging
     # the retrieval family (a routing mutant) still prints 'clean', and
@@ -162,10 +178,11 @@ def test_the_gate_judges_every_row_the_manifest_routes_to_a_workload(tmp_path):
 
 
 def test_the_gate_routes_the_same_rows_the_twin_does(tmp_path):
-    # The twin is the ORACLE (it derives the judged set from the manifest,
-    # independently); this is the agreement check. Without it the twin
-    # would inherit any change in the gate's routing - a narrowed judged
-    # set would shrink both sides at once and stay green.
+    # The twin's oracle is INDEPENDENT of the gate (it derives the judged
+    # set from the manifest on its own), so a narrowed gate routing is
+    # caught by the count and the drift tests above; this test pins the
+    # other half - that the gate judges exactly the rows the manifest
+    # routes, and no other.
     rows = json.loads(MANIFEST.read_text(encoding="utf-8")).get("variables", [])
     gate_rows = [(component, name, default) for component, name, default, _ in GATE.judged_rows(rows)]
     assert sorted(gate_rows) == sorted(_judged_rows())
@@ -238,41 +255,93 @@ def _knob_names(message):
     return _dotted_names(message) - {"genieai.io"}
 
 
-def _schema_accepts(schema, path):
-    """Does the chart's values schema accept this dotted knob path?
+def _schema_resolves(schema, path):
+    """Does this dotted knob path name a DECLARED property at every level?
 
-    A path the schema refuses (an object typed additionalProperties:
-    false that does not name the key) is the dead end #3315 is about."""
+    A name the schema does not declare is the dead end #3315 is about: on
+    a CLOSED object (additionalProperties: false) helm refuses the render
+    outright ("additional properties 'enabled' not allowed"), and on an
+    open one helm accepts the key silently and the chart ignores it -
+    the operator believes they armed something, and nothing happens."""
     parts = path.split(".")
     node = schema
     for part in parts:
         properties = (node.get("properties") or {}) if isinstance(node, dict) else {}
-        if part in properties:
-            node = properties[part]
-            continue
-        # An open object (additionalProperties as a schema, or absent) takes
-        # the key; a closed one refuses it.
-        additional = node.get("additionalProperties") if isinstance(node, dict) else None
-        if additional is False:
+        if part not in properties:
             return False
-        return True
+        node = properties[part]
     return True
 
 
-def _refused_knobs(message):
-    """The knob names in the message the chart's values schema refuses."""
+def _dead_knobs(message):
+    """The knob names in the message the chart's values schema does not declare."""
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    return {name for name in _knob_names(message) if not _schema_accepts(schema, name)}
+    return {name for name in _knob_names(message) if not _schema_resolves(schema, name)}
+
+
+def _declared_by_hand(schema, path):
+    """The same walk, written out by hand.
+
+    An INDEPENDENT second path: it shares no code with the checker
+    above, so a checker that went dead cannot hide behind it, and the
+    checker's own result is judged against it."""
+    parts = path.split(".")
+    node = schema
+    for part in parts:
+        if not isinstance(node, dict) or part not in (node.get("properties") or {}):
+            return False
+        node = node["properties"][part]
+    return True
 
 
 def test_the_property_check_catches_a_dead_knob(tmp_path):
     # The checker's OWN self-test, and the guard that keeps it honest: a
     # checker whose extraction or whose loop went dead would pass every
     # message vacuously. Here a message that advises the deleted switch is
-    # caught, so the check demonstrably fires.
+    # caught, so the check demonstrably fires. The next test catches the
+    # same defect under a SECOND name, so that deleting either assertion
+    # leaves the other alive.
     dead = "render with the agent tier enabled (agent.enabled=true)"
     assert "agent.enabled" in _knob_names(dead)
-    assert _refused_knobs(dead) == {"agent.enabled"}
+    assert _dead_knobs(dead) == {"agent.enabled"}
+
+
+def test_the_checker_agrees_with_a_hand_written_walk(tmp_path):
+    # The second, independent path of the guard: the dead knob is found
+    # by a walk written out by hand here, and the checker must agree with
+    # it. Deleting the assertion above leaves THIS one, and neutering the
+    # checker leaves the disagreement - so neither one alone can be
+    # removed to disarm the property.
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    dead = "render with the agent tier enabled (agent.enabled=true)"
+    by_hand = {
+        name for name in _knob_names(dead) if not _declared_by_hand(schema, name)
+    }
+    assert by_hand == {"agent.enabled"}, "the hand-written walk must find the dead knob"
+    assert _dead_knobs(dead) == by_hand, "the checker and the hand-written walk disagree"
+
+
+def test_the_property_check_catches_a_dead_knob_under_another_name(tmp_path):
+    # The second, independent path of the guard above: a dead knob the
+    # deleted switch's sibling — a name the chart's closed agent objects
+    # refuse just as firmly. Deleting either this assertion or the one
+    # above leaves the other alive, so neither alone can be deleted to
+    # disarm the check.
+    dead = "set agent.server.enabled=true before rendering"
+    assert _dead_knobs(dead) == {"agent.server.enabled"}
+
+
+def test_the_chart_declares_the_live_knob_and_not_the_dead_one(tmp_path):
+    # The schema-side fact the property rests on, read WITHOUT the
+    # helpers above - a hand-written walk, so a helper that went dead
+    # cannot hide a schema that stopped declaring (or started declaring)
+    # what the advice names.
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    agent = schema["properties"]["agent"]
+    assert agent.get("additionalProperties") is False, "the agent object is open - any key would pass"
+    assert "enabled" not in agent["properties"], "the deleted switch is declared again"
+    assert "webSearch" in agent["properties"]
+    assert "enabled" in agent["properties"]["webSearch"]["properties"], "a live switch is not declared"
 
 
 def test_the_chart_label_is_not_a_knob_name(tmp_path):
@@ -286,8 +355,8 @@ def test_the_chart_label_is_not_a_knob_name(tmp_path):
 
 def test_the_no_match_branch_names_no_knob_the_chart_refuses(tmp_path):
     # The branch an operator meets on a render that is not the chart's.
-    # Its advice must name a knob the chart still accepts: #3315 fixed the
-    # branch that advised the deleted agent.enabled switch, which the
+    # Its advice must name a knob the chart still declares: #3315 fixed
+    # the branch that advised the deleted agent.enabled switch, which the
     # values schema refuses ("additional properties 'enabled' not
     # allowed") - a dead end where the operator set the key and the render
     # refused it.
@@ -295,7 +364,10 @@ def test_the_no_match_branch_names_no_knob_the_chart_refuses(tmp_path):
     assert result.returncode == 1
     message = result.stdout + result.stderr
     assert "no rendered workload carries the genieai.io/component=agent-service label" in message
-    assert _refused_knobs(message) == set()
+    # The label is a second guard for the exclusion above: the chart's
+    # schema declares no 'genieai' root, so a label that slipped back
+    # into the knob set is a DEAD knob here too.
+    assert _dead_knobs(message) == set()
 
 
 def test_the_no_match_branch_names_no_dead_spelling(tmp_path):
@@ -325,7 +397,7 @@ def test_the_no_match_branch_of_the_retrieval_workload_names_no_knob_either(tmp_
     message = result.stdout + result.stderr
     assert "genieai.io/component=retrieval-service" in message
     assert "agent.enabled" not in message
-    assert _refused_knobs(message) == set()
+    assert _dead_knobs(message) == set()
 
 
 def test_two_workloads_carrying_the_label_refuse_the_ambiguity(tmp_path):

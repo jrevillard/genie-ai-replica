@@ -3704,6 +3704,38 @@ def test_an_unknown_chart_name_warns_loudly_but_keeps_the_verdict(tmp_path):
     assert "not a known chart release" not in known.stderr, "the known name stays silent"
 
 
+def test_the_same_project_fallback_records_the_failed_fetch(tmp_path):
+    """The same-project fallback — the fetch failed, but the checkout
+    carries the line under origin's own name — must RECORD the failure
+    too: a red pipeline names the failed fetch next to the gate's own
+    answer, and a reader who sees only the gate's verdict cannot tell
+    that a fetch went wrong."""
+    source = tmp_path / "fallback-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "fallback-checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+    # The remote is gone: the fetch fails, the clone's refs stay.
+    _git(checkout, "remote", "set-url", "origin", "/nonexistent-remote")
+
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+    })
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "a fetch FAILED during this run" in proc.stderr, proc.stderr
+    assert (
+        "    - the target branch main could not be fetched from origin"
+        in proc.stderr
+    ), proc.stderr
+
+
 def test_a_failed_same_project_target_fetch_is_named(tmp_path):
     """#3198: the non-fork target fetch failure has its own recorded
     cause, and the gate's own answer (the line it cannot read) reds the

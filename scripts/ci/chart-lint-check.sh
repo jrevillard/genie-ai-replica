@@ -24,11 +24,12 @@
 #
 # The gate's fork-point scan (the branch pipeline's path) reads the
 # checkout's refs/remotes/origin/* — the branches' tips — and a checkout
-# WITHOUT them falls back to the last two chart commits of HEAD, the pair
-# this change never made. The job's checkout carries them: GIT_DEPTH: "0"
-# clones every branch of the project (the job's own variables block), and
-# the suite pins the scan's dependence on those refs (the stacked-branch
-# fixture fails without them).
+# WITHOUT them falls back to the last two chart-touching commits of HEAD,
+# which may be the change's own commits rather than the parent's pair.
+# The job's checkout carries them: GIT_DEPTH: "0" clones every branch of
+# the project (the job's own variables block), and the suite pins the
+# scan's dependence on those refs (the stacked-branch fixture fails
+# without them).
 #
 # Usage (the chart:lint job, from the repository root):
 #   bash scripts/ci/chart-lint-check.sh

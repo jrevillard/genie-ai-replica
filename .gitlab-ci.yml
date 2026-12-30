@@ -5231,6 +5231,10 @@ test:rag-benchmarks:
   stage: test
   interruptible: true
   before_script:
+    # The V03 capture suite reads the chart identity through `git` (the
+    # worktree blob the capture pins), and python:3.11-slim ships no git
+    # binary — install it before anything imports the capture script.
+    - apt-get update -qq && apt-get install -y -qq git >/dev/null
     # The config-B driver consumption test assembles the agent-service's
     # pipeline IN-PROCESS: it imports the service's assembly, and with it
     # the service's runtime closure (the telemetry facade → opentelemetry,

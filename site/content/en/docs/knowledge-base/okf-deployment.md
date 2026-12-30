@@ -91,12 +91,123 @@ POST /api/okf/repos/<repo_id>/import
 
 - A `path` ending in `.md` keeps the basename **verbatim** as the concept
   id (case and spaces preserved). Without `.md`, the name is slugified.
-- **`frontmatter.type` is mandatory** — a concept without it is rejected
-  with the conformance error `MISSING_TYPE` (the import response shows
-  `created: N, rejected: N`).
+- A `.md` file without a `type` **skips** — it lands as
+  `index_status: 'skipped'` with a persisted warning instead of being
+  rejected: README/CONTRIBUTING-style files stay curator-visible in the
+  wizard and the conformance-debt panel, and never block the publish mint.
+  An import that fixes the `type` re-validates the row back to parsed.
+- `log.md` is **reserved** at every bundle level: the importer drops it
+  silently — never a concept, never an error.
 - `[[Target.md|label]]` links in bodies become the concept tree edges the
-  Studio browser renders; targets resolve case-sensitively to concept ids.
+  Studio browser renders. Targets resolve per the v0.3 §6 rules — the
+  containing file's directory first, the bundle root for legacy bundles
+  (declared ≤ 0.2 or no version), URI-scheme targets are external —
+  case-sensitively, with `#fragments` stripped and percent-escapes
+  decoded (see [Paths](#paths-resolve-from-the-containing-directory-6)
+  below).
 - Re-importing the same paths **updates** in place.
+
+## The v0.3 bundle format
+
+Repositories declare the OKF spec version they target (`okf_version`).
+New repositories are **born `"0.3"`**; existing repositories keep their
+stored value and stay fully readable — the spec's §12.1 fallbacks keep
+every v0.2 bundle working unchanged, so there is no migration and no
+flag.
+
+### Frontmatter is YAML 1.2 core
+
+The front-matter engine is js-yaml 4 with the YAML 1.2 **core schema**
+(OKF v0.3 §4). For authors this means:
+
+- A bare date (`2026-01-02`) or a date-time stays the **string** the
+  author wrote — it is no longer coerced into a Date object and
+  re-spelled (`.000Z`) on round-trip. Both §5 timestamp forms are
+  accepted (date-only = start of that day UTC, and date-time with
+  offset); a date-time WITHOUT an offset is invalid — treated as never
+  fresh and flagged by the validator (`*_NO_OFFSET` warnings).
+- `yes`/`no`/`on`/`off` stay strings (the YAML 1.1 boolean artifact is
+  gone); `1:30` stays a string.
+- **Duplicate keys are rejected** at parse (§4: producers MUST NOT
+  write them; consumers MAY reject — a v0.2 bundle that relied on
+  last-key-wins must be fixed before its next re-import).
+- Re-exports quote defensively: any value a YAML-1.1 consumer could
+  misread (a date, `yes`, `12`) serializes quoted, so exported bundles
+  stay unambiguous for older consumers.
+
+Before re-importing a venue's exported bundles under the new engine,
+run the read-only audit — it reports every value whose meaning differs
+between the old and new engines (nothing in the shipped fixture corpus
+differs):
+
+```bash
+node components/okf-server/scripts/audit-yaml11-12.js <dir-of-md-files>
+```
+
+### Paths resolve from the containing directory (§6)
+
+A relative link/path target resolves from the containing file's
+directory first; a bundle that declares ≤ 0.2 (or no version) MAY fall
+back to the bundle root (§12.1). A URI-scheme target (`https://…`) is
+**external** — it never becomes a concept edge and is never read from
+the file system. Basename identity is untouched: existing repositories
+resolve exactly as before, and only new spec-conformant input gains
+acceptance.
+
+### Bundle-root index metadata (§8.1)
+
+A bundle's root `index.md` MAY carry `okf_version`, `title`,
+`description`, `license` (plus `x-` extension keys) that apply to the
+whole bundle. Import lands the authorial values on the repository
+record verbatim; a later import **merges** (absent keys never clobber).
+An authorial `okf_version` string declares the repository's version
+as-is — it is never parsed or normalized.
+
+- **Export** stamps the repository's declared version onto the
+  bundle-root index ONLY when the authorial frontmatter lacks one — a
+  producer regenerating `index.md` keeps every stored key it would
+  clobber (the §8.1 MUST).
+- The platform's own re-imports honor the same rule: a fresh
+  index regeneration keeps every stored key except the two it owns
+  (`type`, and `sources` as that run's provenance).
+
+### Declaring v0.3 at publish
+
+The publish payload accepts `declare_okf_version` (a non-empty string):
+the repository's declaration flips BEFORE the no-change gate, so a
+declaration survives a `PUBLISH_NO_CHANGES` refusal — the next export
+stamps the declared version onto the bundle. Declaration is
+**per repository and operator-driven**; nothing is migrated in bulk,
+and no knob controls it.
+
+### Optional fields and advisories
+
+- **`superseded_by`** (§5.4): ONE path to the replacing concept,
+  meaningful only with `status: deprecated`. Import resolves it against
+  the bundle; the validator warns when it points outside the bundle or
+  names no stored concept (`SUPERSEDED_UNRESOLVED`) or when it is set
+  without the deprecated status (`SUPERSEDED_WITHOUT_DEPRECATED`).
+  Nothing consumes it for serving yet.
+- **`type: Attested Computation`** (§10): `runtime` is REQUIRED for the
+  type and an `executor` without an `attester` cannot be shown
+  attested — the validator warns (`ATTESTED_MISSING_RUNTIME`,
+  `ATTESTED_MISSING_ATTESTER`). The fields stay opaque pass-through;
+  nothing interprets them.
+- Both families are **advisories**: they never block ingest or the
+  publish mint, and they render in the wizard's conformance list like
+  every other warning.
+
+### Provenance (§5/§7)
+
+- **Actors** accept any `scheme:id` (`human:alice`, `team:data`) or
+  `id/version` (`reference_agent/gemini-2.5-pro`) form. Only a
+  non-string or empty actor is a hard error; an unadorned actor is an
+  advisory warning.
+- **Trust tiers count only current events**: a `verified` entry
+  promotes the tier only when its `at` parses (offset-less and
+  unparseable forms are never current) and is not older than
+  `generated.at`. Stored tiers re-derive on the concept's next write —
+  there is no bulk recalculation.
 
 ## Repository lifecycle
 
@@ -109,9 +220,12 @@ serving; delete is soft with a 168-hour grace).
   (`POST /:repo_id/pii-acknowledge`) waives it, audited. A scanner
   *error* blocks regardless.
 - **publish** mints a version and stores the bundle zip in
-  document-repository. **ingest** flips the repo to serving and starts
-  the RAG drain (chunking → embedding → labeling → graph drain). The
-  repository metrics show the drain as `rag_ingestion.status`.
+  document-repository; the payload may carry `declare_okf_version` to
+  flip the repository's spec-version declaration (see
+  [Declaring v0.3 at publish](#declaring-v03-at-publish)). **ingest**
+  flips the repo to serving and starts the RAG drain (chunking →
+  embedding → labeling → graph drain). The repository metrics show the
+  drain as `rag_ingestion.status`.
 - A serving repository is read-only — retract before further edits.
 
 ## LLM-assisted import
@@ -139,7 +253,7 @@ pass on the same repository densifies links.
 |---|---|---|
 | `404 {"message":"Resource not found"}` on `/api/okf/*` | flag off / kong-config not re-run | enable + re-run kong-config |
 | `EXPORT_FAILED … status 503` on publish | doc-repo auth layer down | split-URL trio on document-repository |
-| `created: N, rejected: N` on import | missing `frontmatter.type` | add it, re-import |
+| typeless `.md` shows `skipped` after import | README-style file, no `type` in frontmatter | nothing to fix — it is curator-visible and skipped; add a `type` to make it a concept |
 | LLM-Assisted stalls after import | `VLLM_ENDPOINT` unset for okf-server | opt in + recreate okf-server |
 | topic-link batches time out | per-call budget vs model speed | raise timeout / lower batch |
 | chat answers find no documents, retriever logs `Graph 'GRAPH' does not exist` | backend predates the `OKF_ENABLED=1` flip — 0 serving graphs | recreate backend; `fanout_config_resolved` must show `serving_graph_count >= 1` |

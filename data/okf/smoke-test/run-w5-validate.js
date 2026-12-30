@@ -147,7 +147,7 @@ async function main() {
     // The publish gate needs the repo's scan COMPLETE (the run-smoke backdoor
     // — this validator runs inside the container, so it reaches the same
     // service; the concepts themselves are PII-clean by construction).
-    const piiService = require('./services/pii-service');
+    const piiService = composition.piiService; // the legacy services/ shim is gone (the hexagonal dissolution)
     await piiService.markRepoPiiScanned(REPO);
     r = await call('POST', BASE + '/api/okf/repos/' + REPO + '/lifecycle', ADMIN, { action: 'submit' });
     r.status === 200 ? pass('submit → review') : fail('submit → ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 200));

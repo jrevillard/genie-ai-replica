@@ -1094,16 +1094,18 @@ def chart_commits():
         # job fetches the newer tip). A source branch's own merge-commit
         # tip falls back to HEAD when its first parent is OFF the line.
         # A first parent already ON the line without a merge result
-        # satisfies the ancestor test too: when the branch's pre-merge
-        # work was merged to the target beforehand, the merge's second
-        # parent lies on/below the diff base and the two walks judge the
-        # same commit set. A first parent ON the line with the merge's
-        # second parent OFF it (an unmerged sibling merged in as the
-        # branch's only commit) is NOT covered — the walk then misses
-        # what the landed tree carries. That residual, and the legacy
-        # HEAD^2 answer a checkout keeps when its target tip cannot be
-        # read, are documented, not solved (#3319). Any other shape falls
-        # back to HEAD.
+        # satisfies the ancestor test too, and the two walks still judge
+        # the same commit set whenever the diff base is the true merge
+        # base (the first parent is then a common ancestor, so the base
+        # sits at or below it): the sibling merges that satisfy the test
+        # are judged, their chart commits riding HEAD^2's line. What
+        # escapes there is only a chart change riding SOLELY the merge's
+        # conflict resolution — the walk judges HEAD^2's tree, not the
+        # merge's — and a sibling whose history lacks the diff base is
+        # refused loudly (UNREADABLE), not passed. That residual, and the
+        # legacy HEAD^2 answer a checkout keeps when its target tip
+        # cannot be read, are documented, not solved (#3319). Any other
+        # shape falls back to HEAD.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head_is_merge = rc == 0 and bool(tip)
         target_tip = target_branch_tip()

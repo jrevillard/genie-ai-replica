@@ -1422,19 +1422,37 @@ def main():
         # the collision check cannot run. Answering PASS here would skip
         # the check entirely: a change that re-takes a spent number would
         # go green. The gate says it could not judge, and the job fails on
-        # that answer: the job fetches the target branch (as
-        # refs/remotes/target/chart-target) before the gate runs, so a
-        # checkout that never carries it is a broken fetch, not a verdict
-        # to wait for.
+        # that answer.
+        #
+        # WHERE the line comes from depends on the pipeline, and the
+        # message names the right one:
+        #  - a FORK pipeline: the job fetches the target branch from the
+        #    TARGET project (as TARGET_LINE_REF) before the gate runs,
+        #    because the checkout's own origin is the fork. A checkout
+        #    that never carries it is a broken fetch.
+        #  - the SAME project: the checkout carries the line ITSELF (in a
+        #    merged-result checkout the merge result's first parent, in a
+        #    squashed one the branch under origin's own name) and nothing
+        #    is fetched — a checkout that does not carry it is a checkout
+        #    that does not hold the target branch.
+        if in_target_project():
+            carrier = (
+                "the checkout's own copy of the target branch — the merge "
+                "result's first parent in a merged-result checkout, the "
+                "branch under origin's own name otherwise"
+            )
+        else:
+            carrier = (
+                f"the target project's copy, fetched as {TARGET_LINE_REF} "
+                "before the gate runs"
+            )
         print(
             "CANNOT JUDGE: the release line is not carried by this checkout "
             "— the chart's version was NOT compared with the versions the "
             "release line already spends.\n"
-            "  The release line is the merge request's target branch. The "
-            "chart:lint job fetches it as "
-            f"{TARGET_LINE_REF} "
-            "before the gate runs; a checkout that never carries it cannot "
-            "be judged here, and the job fails.\n"
+            "  The release line is the merge request's target branch; the "
+            f"gate reads it from {carrier}. A checkout that does not carry "
+            "it cannot be judged here, and the job fails.\n"
             # The machine-readable trailer survives on this answer (#3199):
             # it is the only exit-3 answer left, and it keeps the shape
             # origin/main published — the gate needs the LINE, and it

@@ -178,8 +178,9 @@ The fetch plan has ONE owner: `scripts/ci/chart-lint-check.sh` — the job's
 script may not carry a fetch recipe of its own (a test fails when it does).
 That script fetches the target branch whole — in a FORK pipeline, the
 one case the job's checkout cannot make (in the SAME project the
-checkout already carries the line, and the gate reads it under
-`origin`'s own name) — and runs the gate once per chart release (the
+checkout already carries the line: the merge result's first parent in a
+merged-result checkout, the branch under `origin`'s own name otherwise,
+so nothing is fetched) — and runs the gate once per chart release (the
 umbrella and the identity-assets chart).
 
 A second gate covers the same chart from the schema side:

@@ -1441,7 +1441,7 @@ def test_the_runner_asks_the_gate_about_every_chart_release():
     release needed a bump for. The two lists must agree."""
     root = Path(__file__).resolve().parents[2]
     shell = (root / "scripts/ci/chart-lint-check.sh").read_text(encoding="utf-8")
-    m = re.search(r'^CHARTS="([^"]+)"', shell, re.MULTILINE)
+    m = re.search(r"^CHARTS=\(([^)]*)\)", shell, re.MULTILINE)
     assert m, "the runner script's CHARTS literal is missing"
     asked = m.group(1).split()
     known = set(_load_gate_module().WATCH_SETS)
@@ -1451,6 +1451,122 @@ def test_the_runner_asks_the_gate_about_every_chart_release():
         f"{sorted(known)} — a release one of them does not name is judged "
         "by nobody"
     )
+
+
+def test_the_runner_judges_every_chart_release(tmp_path):
+    """The runner asks the gate about each chart release, and each release
+    is judged against its OWN watched paths. A release the runner does not
+    ask about is judged by NOBODY: a change that release needed a bump for
+    goes green. This change touches the IDENTITY release only — the
+    umbrella must answer "nothing to check" and the identity release must
+    answer about its own version, so BOTH verdicts must appear."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.0\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the identity release")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "charts/genieai-identity-assets/values.yaml", "a: 0\n")
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the identity release's own change")
+    target_main = _git(source, "rev-parse", "main")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_COMMIT_SHA": feature_tip,
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "nothing to check" in proc.stdout, (
+        "the umbrella release must be judged too — it watches none of this "
+        "change's paths, and it must say so"
+    )
+    assert "the chart's version moved 0.1.0 -> 0.1.1 with its content" in proc.stdout, (
+        "the identity release must be judged too"
+    )
+
+
+def test_the_runner_reports_the_first_gate_that_fails(tmp_path):
+    """The job reports the FIRST answer that is not a pass. The two gates
+    can answer differently: a change the umbrella needs a bump for (exit 1)
+    and a release whose release line the checkout does not carry (exit 3).
+    The job must report the umbrella's failure, not the identity
+    release's."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.0\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the identity release")
+    _git(source, "checkout", "-q", "-b", "feature")
+    # The shared library chart moves — both releases watch it — and the
+    # identity release's version moves with it, but the umbrella's does
+    # not: the umbrella fails (exit 1).
+    _write(source, "charts/genieai-common/values.yaml", "a: 0\n")
+    _write(source, "charts/genieai-identity-assets/Chart.yaml",
+           "name: genieai-identity-assets\nversion: 0.1.1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "a shared change, one bump")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    # A fork pipeline whose target fetch fails: the release line is not
+    # carried, so the identity release's gate cannot judge (exit 3).
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "target/project",
+        "CI_PROJECT_PATH": "fork/project",
+        "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
+        "CI_SERVER_HOST": "127.0.0.1:1",
+        "CI_JOB_TOKEN": "token-not-logged",
+        "CI_COMMIT_SHA": feature_tip,
+    })
+    assert proc.returncode == 1, (
+        "the job must report the FIRST failing gate (the umbrella's exit 1)"
+        + proc.stdout + proc.stderr
+    )
+    assert "FAIL: the chart's content changed without a version bump" in proc.stdout
+
+
+def test_the_runner_fails_loudly_on_a_history_it_cannot_read(tmp_path):
+    """The runner propagates the gate's loud failure: a checkout whose
+    history is short turns the check into a no-op, and a green pipeline
+    would launder a missing version bump. The job must go red."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _filler_commits(source, 300)
+    tip = _git(source, "rev-parse", "HEAD")
+    old = _git(source, "rev-parse", "HEAD~250")
+    checkout = _shallow_checkout(
+        tmp_path, "checkout", source,
+        [("+refs/heads/main:refs/remotes/origin/main", 1)],
+        detach="refs/remotes/origin/main",
+    )
+    proc = _run_check_script(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": old,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "group/project",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "group/project",
+        "CI_COMMIT_SHA": tip,
+    })
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "the chart history this change lives in could not be read" in proc.stdout
 
 
 def test_the_runner_fails_closed_on_the_fork_case(tmp_path):

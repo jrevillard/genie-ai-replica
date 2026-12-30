@@ -17,8 +17,9 @@
 # namespace (CHART_TARGET_REF below, outside refs/remotes/origin/* — a
 # fork-owned branch of the same name must not be read as the target's
 # line, #3186). In the SAME project no fetch happens: the checkout
-# already carries the line whole, and the gate reads it under origin's
-# own name.
+# already carries the line whole — the merge result's first parent in a
+# merged-result checkout, the branch under origin's own name otherwise
+# (the gate's target_branch_tip) — so there is nothing to fetch.
 #
 # Then the gate runs once per chart release (the umbrella and the
 # identity-assets chart, #3061) and the job fails when a release's gate
@@ -68,7 +69,7 @@ CHART_TARGET_REF="refs/remotes/target/chart-target"
 # umbrella installs, so its changes demand no umbrella bump); the GATE
 # owns those paths (chart-version-check.py's WATCH_SETS), and the suite
 # pins this list to the gate's.
-CHARTS="charts/genieai-umbrella charts/genieai-identity-assets"
+CHARTS=(charts/genieai-umbrella charts/genieai-identity-assets)
 
 # What the target fetch failed to bring, when it failed. The gate
 # answers "the release line is not carried by this checkout" (exit 3)
@@ -97,8 +98,9 @@ fetch_target() {
   local target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
   [ -n "$target" ] || return 0
   # The SAME project needs NO fetch: the checkout already carries the
-  # line whole (GIT_DEPTH: "0"), and the gate reads it under origin's
-  # own name (chart-version-check.py's target_branch_tip).
+  # line whole (GIT_DEPTH: "0") — the merge result's first parent in a
+  # merged-result checkout, the branch under origin's own name
+  # otherwise (chart-version-check.py's target_branch_tip).
   if in_target_project; then
     return 0
   fi
@@ -143,7 +145,7 @@ fetch_target
 # The gate is asked once per chart release (CHARTS above) and the job
 # fails on the first answer that is not a pass.
 status=0
-for chart in $CHARTS; do
+for chart in "${CHARTS[@]}"; do
   st=0
   gate_out="$(python3 "$GATE" "$chart")" || st=$?
   echo "$gate_out"

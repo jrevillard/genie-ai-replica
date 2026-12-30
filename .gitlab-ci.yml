@@ -5573,10 +5573,9 @@ chart:lint:
     # grafana and keycloak sources, and the gate's own scripts live under
     # scripts/**); the frequency is the operator's to size.
     #
-    # The cost is the operator's, accepted with this job's contract;
-    # MEASURED 2026-12-30 (pipeline 3263275462, GPU runner): 36 s of
-    # fetch, 284 s for the whole job. Every other job keeps the shallow
-    # clone.
+    # The cost is the operator's, accepted with this job's contract; the
+    # measurement lives in the pipeline-global variables block, which owns
+    # it. Every other job keeps the shallow clone.
     GIT_DEPTH: "0"
     # The branches releases are published from, besides the default
     # branch — ONE owner for the release-line list (#3183, #3191): the

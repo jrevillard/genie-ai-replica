@@ -258,11 +258,29 @@ def _knob_names(message):
 def _schema_resolves(schema, path):
     """Does this dotted knob path name a DECLARED property at every level?
 
-    A name the schema does not declare is the dead end #3315 is about: on
-    a CLOSED object (additionalProperties: false) helm refuses the render
-    outright ("additional properties 'enabled' not allowed"), and on an
-    open one helm accepts the key silently and the chart ignores it -
-    the operator believes they armed something, and nothing happens."""
+    The question is the SCHEMA's: does the chart's values schema declare
+    this name? Two answers follow from the shape of the schema, and the
+    difference matters:
+
+    - a CLOSED object (additionalProperties: false) that does not name
+      the key REFUSES the render outright ("additional properties
+      'enabled' not allowed") - the hard dead end #3315 is about: the
+      operator sets the key and the chart will not render;
+    - an OPEN object ACCEPTS the key silently, and there the CHART
+      decides what happens. Verified against the chart: several of its
+      open maps ARE consumed - the operator's override maps
+      (agent.server.env, agent.webSearch.server.env,
+      services.backend.env) and the free-form agent.mcpServers entries
+      are rendered as they are given - while others are ignored
+      (retrieval.* outside retrieval.server is never read). A name under
+      an open map may therefore be honoured OR dropped, and the schema
+      alone cannot say which.
+
+    So the rule is CONSERVATIVE under an open map: an undeclared name
+    there is judged dead even where the chart would have honoured it
+    (the override maps). That over-flagging is the price of a rule that
+    reads the schema instead of the chart's templates; the closed-object
+    case - the one an operator actually hits - is exact."""
     parts = path.split(".")
     node = schema
     for part in parts:
@@ -319,6 +337,9 @@ def test_the_checker_agrees_with_a_hand_written_walk(tmp_path):
     }
     assert by_hand == {"agent.enabled"}, "the hand-written walk must find the dead knob"
     assert _dead_knobs(dead) == by_hand, "the checker and the hand-written walk disagree"
+    # The walk must also RESOLVE a live knob - a walk that declared every
+    # name dead would agree with a checker that did the same.
+    assert _declared_by_hand(schema, "agent.webSearch.enabled"), "a live knob must resolve"
 
 
 def test_the_property_check_catches_a_dead_knob_under_another_name(tmp_path):
@@ -329,6 +350,27 @@ def test_the_property_check_catches_a_dead_knob_under_another_name(tmp_path):
     # disarm the check.
     dead = "set agent.server.enabled=true before rendering"
     assert _dead_knobs(dead) == {"agent.server.enabled"}
+
+
+def test_the_property_check_catches_a_dead_knob_under_an_open_map(tmp_path):
+    # The DISCRIMINATING case of the rule, and the only one the two
+    # candidate rules disagree on: `retrieval` is an OPEN map in the
+    # schema (helm accepts any key under it), so a rule that asks only
+    # "does the schema accept this name" would let `retrieval.foo` pass.
+    # The chart reads `retrieval.server` and nothing else, so that key is
+    # a true dead end - helm accepts it and the chart ignores it. This
+    # test is what pins the rule: revert it to accept-semantics and this
+    # assertion goes red.
+    dead = "set retrieval.foo=true before rendering"
+    assert _dead_knobs(dead) == {"retrieval.foo"}
+
+
+def test_the_property_check_does_not_flag_a_live_knob(tmp_path):
+    # The other direction: a knob the schema DOES declare is not dead.
+    # Without this, a checker that declared every knob dead would pass
+    # the suite - the over-flagging direction needs its own pin.
+    live = "set agent.webSearch.enabled=true before rendering"
+    assert _dead_knobs(live) == set()
 
 
 def test_the_chart_declares_the_live_knob_and_not_the_dead_one(tmp_path):

@@ -1,0 +1,256 @@
+# GENIE.AI FAT lock input for the dataprep microservice (issue #3155).
+#
+# The fat lock (requirements-cpu.txt) was inherited verbatim from OPEA
+# v1.5's compiled lock — its upstream requirements.in was never in this
+# repo, and the lock carried no regeneration input until this file. The
+# TOP-LEVEL set below was reconstructed mechanically from the inherited
+# lock itself: the packages whose `# via` block names NOTHING ELSE (the
+# dependency-graph ROOTS — 70 of them) must have been direct entries,
+# because nothing in the lock pulls them; every other package (aiohttp,
+# pydantic, ...) was reachable transitively and is reconstructed by the
+# resolver from these roots. The roots below are that root set minus two
+# deliberate drops (langchain-opengauss, moviepy — each names its reason
+# in its own block), plus documented additions (CVE floors, slim-parity
+# pins, packages the new versions stopped carrying). Versions track the
+# inherited lock EXCEPT the CVE lifts named in their own comments (the
+# same pins the slim lock carries — requirements-slim.in, whose POLICY
+# note documents the fat/slim parity rule) plus the couplings those
+# lifts force. The reconstruction is validated by the closure: after a
+# regen, every package of the inherited lock (minus the dropped ones'
+# now-orphaned chains) still resolves.
+#
+# Unlike the slim lock, the fat lock carries the LOCAL-MODEL stack
+# (docling + easyocr over torch/torchvision — `genieai_dataprep_utils.py`
+# builds a docling pipeline with EasyOcrOptions when DOCLING_ENDPOINT is
+# empty) and the OPEA v1.5 ecosystem the slim lock strips (pyspark,
+# openai-whisper, graspologic, the llama-index tree, the
+# langchain-{elasticsearch,mariadb,milvus,pinecone,redis} family).
+# torch and torchvision are NOT listed below: they resolve transitively
+# (via sentence-transformers / easyocr's own requirement), from PyPI —
+# no CPU index here, the fat image ships the CUDA/cu13 torch build on
+# purpose.
+#
+# Regenerate with `make lock-dataprep-cpu` (repository root). The recipe
+# resolves against Python 3.11.5 (the soupsieve floor below needs
+# >= 3.11.5; the runtime image is python:3.11-slim, so the floor is
+# honest). The TRANSITIVE dependencies float on every regen and are
+# hash-pinned in the compiled lock. Keep the inputs stable; bump them
+# deliberately.
+
+av==18.0.0
+# aiohttp: CVE pin (#3166, slim parity — see requirements-slim.in). 3.14.3
+# carried 17 HIGH advisories (the client parser's request replay, the
+# websocket size limits, the multipart file-descriptor exhaustion);
+# 3.14.5 is the current release of the line.
+aiohttp==3.14.5
+# cairosvg: CVE pin (#3166, slim parity). 2.9.0 carried the two
+# cairocffi/cffi parsing advisories; 2.9.1 closes them.
+cairosvg==2.9.1
+colorlog==6.12.0
+decord==0.6.0
+docarray==0.41.0
+embreex==4.4.0
+# docling: FORCED by the Pillow CVE pin below, through TWO nested caps:
+# docling 2.45.0 caps `pillow>=10.0.0,<12.0.0` directly, and from 2.73.x
+# the cap moves into its docling-slim[standard] dependency
+# (`pillow>=10.0.0,<13.0.0` through 2.141.x, lifted to <14.0.0 at
+# 2.142.0). 2.142.0 is the LOWEST docling release whose full dependency
+# chain allows Pillow 13.0.0 (verified with SpecifierSet containment
+# against the PyPI metadata of every docling → docling-slim pair across
+# 2.45.0..2.159.2, bisected monotone; 2.55.1, the retriever fat lock's
+# pin before the family retired, still capped pillow<12). The service
+# drives docling through genieai_dataprep_utils.py's pipeline builder
+# (EasyOcrOptions + DOCLING_DEVICE); the OCR options surface is unchanged
+# on the 2.x line.
+docling==2.142.0
+docx2txt==0.9
+effdet==0.4.1
+einops==0.8.2
+# easyocr: EXPLICIT pin, forced by the docling move. docling 2.142.0
+# stopped depending on easyocr (its own OCR default switched to
+# rapidocr — the resolved lock gains rapidocr transitively), but the
+# GENIE pipeline builder still imports easyocr and instantiates
+# `EasyOcrOptions(lang=["en"])` (genieai_dataprep_utils.py; the class
+# and its `lang` field are verified present in docling 2.142.0's
+# source). In the inherited lock easyocr rode in transitively through
+# old docling; from 2.142.0 nothing brings it, so the package is
+# declared here. Same version the inherited lock carried (1.7.2; no
+# newer release of the line, no pillow cap — verified on PyPI).
+easyocr==1.7.2
+# fastapi: W-A222 (#3169) already moved the inherited lock to 0.168.4 —
+# carried forward unchanged (starlette 1.11.2 and
+# prometheus-fastapi-instrumentator 8.0.0 ride with it).
+fastapi==0.168.4
+google-cloud-vision==3.12.1
+graspologic==3.4.4
+html2text==2025.4.15
+importlib-metadata==8.4.0
+ipython==9.16.1
+jax==0.7.1
+# json-repair: lazy fallback import (#2121) — same version the slim lock
+# pins.
+json-repair==0.63.0
+# The langchain family, one unit (#3170, slim parity — the four 1.x-only
+# advisory fixes: langchain-core GHSA-2g6r-c272-w58r + GHSA-qh6h-p6c9-ff54,
+# langchain-openai GHSA-r7w7-9xr2-qq2r, langchain-text-splitters
+# GHSA-fv5p-p927-qmxr). The inherited lock carried the family at 0.3.x
+# with bare langchain / langchain-core / langchain-openai /
+# langchain-text-splitters / langchain-community TRANSITIVE; they stay
+# transitive here, pinned from below by the CVE floors at the end of the
+# family block. The store packages lift to the LOWEST releases that
+# interlock on langchain-core >= 1.x (verified against PyPI metadata):
+# arangodb/experimental/huggingface take slim's compat floors, the
+# slim-absent store packages take their first core-1.x-compatible
+# releases (milvus 0.4.0, elasticsearch 1.0.0, pinecone 0.3.0,
+# redis 0.3.1 — redis pins core >= 1.6.4, which floats core above slim's
+# 1.4.7 pin: a deliberate fat/slim split, same class as the torch one).
+# langchain-mariadb 0.0.21 already allows core < 2.0.0 — unchanged.
+#
+# langchain-opengauss is DROPPED. Its latest release (0.1.5 = the
+# inherited pin) caps langchain-core < 0.4.0 and no newer release exists,
+# so it single-handedly blocks the family's 1.x move — and the package is
+# dead weight: the opengauss integration import is commented out at
+# build time (Dockerfile Step J, same as every other store backend) and
+# nothing in the runtime chain imports it. The arangodb store is the one
+# the service actually configures (langchain-arangodb stays).
+langchain-arangodb==2.0.0
+langchain-elasticsearch==1.0.0
+langchain-experimental==0.4.0
+langchain-huggingface==1.0.1
+langchain-mariadb==0.0.21
+langchain-milvus==0.4.0
+langchain-pinecone==0.3.0
+langchain-redis==0.3.1
+# lxml: explicit CVE floor (slim parity, #3171). Transitive in the
+# inherited lock (5.4.0); GHSA-vfmq-68hx-4jfw (XXE via iterparse
+# defaults) is fixed in lxml >= 6.1.0. The resolver lands the current
+# 6.x release; the floor states the fix.
+lxml>=6.1.0
+# llama-index: FORCED by the langchain/openai 2.x move. 0.14.3 (the
+# inherited pin) requires llama-index-llms-openai >= 0.5.0, < 0.6, and
+# every llms-openai below 0.6.8 caps `openai<2` — unsatisfiable against
+# the openai >= 2.26.0 floor the langchain family brings. 0.14.18 is the
+# LOWEST llama-index release whose llms-openai floor (>= 0.7.0) allows
+# openai 2.x (`openai<3,>=1.108.1`; verified across the 0.14.x line
+# against PyPI metadata).
+llama-index==0.14.18
+llama-index-embeddings-text-embeddings-inference==0.5.0
+llama-index-graph-stores-neo4j==0.7.0
+# llama-index-llms-openai-like: moved WITH llama-index (0.5.1 pins
+# llama-index-llms-openai >= 0.5.0, < 0.6 — the openai<2 blocker; 0.7.1
+# is the lowest release matching the >= 0.7.0, < 0.8 window
+# llama-index 0.14.18 requires).
+llama-index-llms-openai-like==0.7.1
+lz4==4.4.5
+manifold3d==3.5.2
+mapbox-earcut==2.0.0
+mariadb==1.1.14
+# markdown: explicit pin (slim parity, #3157) — the standard loader's
+# Markdown path imports it at module level and unstructured declares it
+# only under extras; same version the slim lock pins.
+markdown==3.10.3
+# moviepy is DROPPED, same class as langchain-opengauss above: OPEA
+# ecosystem dead weight nothing in the runtime chain imports, AND its
+# entire stable line caps pillow (2.1.x caps <11.0, 2.2.x — latest
+# 2.2.1 — caps <12.0), so it single-handedly blocks the Pillow 13.0.0
+# CVE pin. No moviepy release escapes the cap.
+msoffcrypto-tool==6.0.0
+openai-whisper==20250625
+opensearch-py==3.0.0
+# The otel tier is version-locked as one unit (slim parity, #3166): the
+# api trio moves 1.44.0 -> 1.45.2 (the traceparent/tracestate parsing
+# advisories GHSA-mf5v-w3w3-f6cg / GHSA-xcq7-p3pf-p88h are closed on the
+# 1.45.2 line) and the instrumentations floor at >= 0.66b2 (the
+# instrumentation release whose semantic-conventions pins api==1.45.2
+# exactly, keeping unstructured's wrapt>=2.1.1 satisfiable). api/sdk are
+# EXPLICIT here (transitive in the inherited lock) so the advisory floor
+# is stated, not implied; exporter-otlp-proto-http is explicit (slim
+# parity — tracing.py exports OTLP/HTTP).
+opentelemetry-api==1.45.2
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-fastapi>=0.66b2
+opentelemetry-instrumentation-requests>=0.66b2
+pdf2image==1.17.0
+pgvector==0.2.5
+pi-heif==1.4.0
+pikepdf==10.11.0
+# Pillow: CVE pin (#3154, slim parity). 13.0.0 fixes five advisories
+# (CVE-2026-112902, CVE-2026-128067, CVE-2026-54058, CVE-2026-112900,
+# CVE-2026-96639 — all patched by 12.3.0/13.0.0). Needs the docling
+# 2.73.1 floor above (2.45.0 caps pillow<12).
+Pillow==13.0.0
+prometheus-fastapi-instrumentator==8.0.0
+pycollada==0.9.3
+pydub==0.25.1
+pypandoc==1.17
+# pypdf: explicit pin (slim parity, #2241 + #3166 CVE lift). The PDF
+# path imports it directly; 6.15.0 carried 30 parsing advisories
+# (malformed-xref infinite loops, page-tree / font / ToUnicode memory
+# blow-ups); 6.21.4 closes every one except GHSA-vxwm-8m4v-3m2w (crafted
+# CMap entries), closed only on the 7.x line — the same residual slim
+# carries.
+pypdf==6.21.4
+pyspark==4.2.0
+pytesseract==0.3.13
+python-jose==3.5.0
+qdrant-client==1.19.0
+rank-bm25==0.2.2
+sentence-transformers==5.7.0
+shortuuid==1.0.13
+# soupsieve: CVE pin (slim parity, #3166). 2.10 carried three
+# selector-parsing advisories (the CSS_ESCAPES ReDoS, the uncontrolled
+# recursion, the polynomial descendant combinator); 4.1.6 closes all
+# three and is API-compatible with the beautifulsoup4 4.15.0 the lock
+# resolves (verified on slim: select() and get_text() on the same tree).
+soupsieve==4.1.6
+svg-path==7.1
+trimesh==5.0.0
+types-pillow==10.2.0.20240822
+tzlocal==5.4.4
+# unstructured (the BASE package): CVE pin (#3154, slim parity).
+# CVE-2026-71428 (SSRF) is patched in 0.24.0; 0.27.37 is the release the
+# slim lock pins (it relaxes filelock to >= 4.2.1, which lifts the
+# inherited lock's filelock 3.32.2 out of the CVE-2026-112940 HIGH range
+# — 0.18.32 declares no filelock constraint, which is why filelock sat
+# vulnerable here), and 0.27.8+ carries remove_pis natively — which is
+# what retired the PI build patch alongside this move (it existed only
+# for the inherited 0.18.32; the patch and its test were deleted with
+# this lock's regeneration, per the override's own exit contract).
+unstructured==0.27.37
+# unstructured-inference: the hi_res table-extraction strategy (fat
+# only — the slim lock strips it with the whole torch stack). No
+# unstructured/pillow cap at 1.1.1 (verified against PyPI metadata); the
+# bare torch requirement is what makes this the fat lock's torch anchor
+# together with sentence-transformers/easyocr.
+unstructured-inference==1.1.1
+unstructured-pytesseract==0.3.15
+uvicorn==0.52.1
+vhacdx==0.0.10
+webvtt-py==0.5.1
+xlrd==2.0.2
+
+# === The langchain family's CVE floors (see the block above) ===
+# Stated as floors, not exact pins: the fat family supersets slim's
+# (the store packages pin core from above what slim's exact 1.4.7 pin
+# would allow — redis 0.3.1 needs core >= 1.6.4), so the bare packages
+# stay transitive and float above these floors. The lock freezes what
+# the resolver picked; a regen re-floats them.
+langchain>=1.3.9
+langchain-core>=1.4.7
+langchain-openai>=1.1.14
+langchain-text-splitters>=1.1.2
+# numpy / pandas: EXPLICIT pins, slim parity (both are slim lock
+# directs — requirements-slim.in carries numpy==1.26.4, pandas==2.3.3).
+# Transitive in the fat set; unpinned they float — and pandas floated
+# to 3.0.6 on the first resolve, a MAJOR release with data-path
+# behavior changes on a package the service imports at boot. Pinning
+# keeps the fat/slim parity invariant on the runtime-critical numeric
+# stack (same document partitions identically per variant).
+numpy==1.26.4
+pandas==2.3.3
+# openai 2.x is FORCED by langchain-openai >= 1.1.14 (requires
+# openai >= 2.26.0) — stated so the forced move is visible in the input.
+openai>=2.26.0

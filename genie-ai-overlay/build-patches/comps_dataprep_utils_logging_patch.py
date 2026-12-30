@@ -58,8 +58,9 @@ THREE OUTCOMES, NEVER A SILENT NO-OP
    file unpatched; the next build re-applies)
 3. anything else  -> ``SystemExit`` so the IMAGE BUILD FAILS LOUDLY rather
    than shipping an image that still prints (a drifted or grown upstream
-   file needs the table re-derived — same contract as
-   ``unstructured_html_pi_patch.py``)
+   file needs the table re-derived — the same fail-loud contract the
+   retired ``unstructured_html_pi_patch.py`` ran under (deleted at #3155:
+   both locks pin unstructured 0.27.37, where the fix is native)
 """
 
 import ast
@@ -71,8 +72,8 @@ DEFAULT_TARGET = Path("/app/comps/dataprep/src/utils.py")
 
 # (print-call arguments between `print(` and `)`, level, replacement
 # arguments or None to keep verbatim). Content-matched so indentation is
-# captured and reapplied, and reflow-tolerant the same way
-# unstructured_html_pi_patch.py is. Multi-argument sites carry an f-string
+# captured and reapplied, and reflow-tolerant the way the retired
+# unstructured_html_pi_patch.py was. Multi-argument sites carry an f-string
 # replacement: the comps CustomLogger's log_message(self, log_level, msg)
 # takes no extra args (see the docstring), and under print() those extra
 # positional args were space-joined with the placeholders never substituted.
@@ -145,7 +146,7 @@ def target_path() -> Path:
 
 
 def _read(path: Path) -> str:
-    """Read WITHOUT newline translation (see unstructured_html_pi_patch.py)."""
+    """Read WITHOUT newline translation (the retired unstructured_html_pi_patch.py did the same)."""
     with path.open("r", encoding="utf-8", newline="") as handle:
         return handle.read()
 

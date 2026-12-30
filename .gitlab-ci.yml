@@ -1322,7 +1322,7 @@ gemnasium-python-dependency_scanning:
 # pipeline instead of silently degrading coverage. The licence rule still
 # reads the reports as inputs (fallback_behavior: fail: open).
 # One hidden base carries the shared shape (the same idiom the retired
-# overlay-lock check ran — see verify:overlay-locks-slim for the surviving
+# overlay-lock check ran — see verify:overlay-locks for the surviving
 # form); each real job is name + lock path only.
 # PIP_REQUIREMENTS_FILE must be a FILENAME: the analyzer prints
 # "PIP_REQUIREMENTS_FILE should not have a directory component. Only the
@@ -1570,9 +1570,11 @@ container_scanning:
 # directory glob would rebuild it for patcher edits it does not carry.
 # The module image follows the same policy (#1233): the anchor names
 # exactly the build-patches files the Dockerfile COPYs —
-# install_site_startup.sh, docarray_alias_shim.py and
-# unstructured_html_pi_patch.py, all in dataprep, the one module image
-# left after the legacy-query family retired (#3143/#3144).
+# install_site_startup.sh and docarray_alias_shim.py, all in dataprep,
+# the one module image left after the legacy-query family retired
+# (#3143/#3144; the unstructured_html_pi_patch.py entry left with the
+# patch itself at #3155 — both locks pin unstructured 0.27.37, where the
+# fix is native).
 # The agent service's own paths: its image jobs and its test lane answer the
 # same question — "did the service change?" — so the list is named once.
 .agent_service_source_changes: &agent_service_source_changes
@@ -1656,7 +1658,7 @@ container_scanning:
   - ".gitlab-ci.yml"
 
 .dataprep_source_changes: &dataprep_source_changes
-  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/build-patches/unstructured_html_pi_patch.py", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
+  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
 .build_template: &build_template
   stage: build
   image: docker:28
@@ -7140,12 +7142,14 @@ e2e:playwright:
 
 # --- Configuration validation ---
 
-# The overlay lock-freshness check survives as verify:overlay-locks-slim
-# (below): the slim requirements.in/requirements-cpu.txt pair of the one
-# module that still ships them (dataprep). The fat-lock family jobs
+# The overlay lock-freshness check is verify:overlay-locks (below): BOTH
+# pairs of the one module that still ships locks (dataprep — the slim
+# requirements-slim.in/.txt pair since #2000, the fat
+# requirements-cpu.in/.txt pair since #3155 reconstructed it from the
+# inherited OPEA v1.5 lock). The fat-lock family jobs
 # (verify:overlay-locks:retriever / :reranker, and the hidden base template
 # they were built on) retired with the legacy-query family
-# (#3143) — no module ships a fat requirements.in anymore.
+# (#3143); the dataprep's fat pair joined the surviving job at #3155.
 
 # The licence layer that SURVIVES the retirement of the custom gate (issue
 # #2182): GitLab License Compliance reads the licences the dependency scan
@@ -7410,13 +7414,16 @@ verify:ansible-collection-gate:
         paths: *ansible_collection_gate_changes
 
 
-# The SLIM locks (issue #2000) are verified for all three modules in ONE job:
-# each slim lock must resolve without re-resolution (uv pip sync --dry-run),
-# and each slim requirements.in must be covered by its slim lock — the same
-# two checks the fat lock gets, on the slim pair. The dataprep has no fat
-# requirements.in (its fat lock is OPEA v1.5's compiled one), but it has a
-# slim one, so it is covered here.
-verify:overlay-locks-slim:
+# The SLIM locks (issue #2000) are verified in ONE job, together with the
+# FAT pair since #3155: each lock must resolve without re-resolution
+# (uv pip sync --dry-run), and each requirements.in must be covered by its
+# lock. The dataprep's fat pair (requirements-cpu.in/.txt) was
+# reconstructed from the inherited OPEA v1.5 lock (#3155) and is checked
+# with the same two checks; its dry-run carries NO index arguments — the
+# fat lock was compiled from plain PyPI (its torch is the CUDA build, and
+# an existing --output-file's pins act as uv's minimal-churn constraints,
+# so a dry-run with different index inputs could resolve differently).
+verify:overlay-locks:
   stage: config
   image: python:3.11-slim
   interruptible: true
@@ -7450,6 +7457,19 @@ verify:overlay-locks-slim:
           fi
         done < requirements-slim.in
         echo "genie-ai-overlay/${MOD}/requirements-slim.txt in sync"
+        # The FAT pair: compiled from plain PyPI, so the dry-run takes no
+        # index arguments (same inputs as `make lock-dataprep-cpu`).
+        uv pip sync requirements-cpu.txt --dry-run --system
+        while IFS= read -r line; do
+          pkg=$(echo "$line" | sed 's/[<>=!~].*//;s/\[.*//;s/#.*//' | xargs)
+          [ -z "$pkg" ] && continue
+          norm=$(echo "$pkg" | tr '[:upper:]_' '[:lower:]-')
+          if ! grep -q "^${norm}==" requirements-cpu.txt; then
+            echo "MISSING from ${MOD} fat lock: $pkg — run 'make lock-${MOD}-cpu'"
+            exit 1
+          fi
+        done < requirements-cpu.in
+        echo "genie-ai-overlay/${MOD}/requirements-cpu.txt in sync"
       done
   rules:
     - *train_skip
@@ -7463,18 +7483,21 @@ verify:overlay-locks-slim:
       changes:
         paths:
           - "genie-ai-overlay/dataprep/requirements-slim.*"
+          - "genie-ai-overlay/dataprep/requirements-cpu.*"
           - "genie-ai-overlay/dataprep/Dockerfile-*"
           - ".gitlab-ci.yml"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
         paths:
           - "genie-ai-overlay/dataprep/requirements-slim.*"
+          - "genie-ai-overlay/dataprep/requirements-cpu.*"
           - "genie-ai-overlay/dataprep/Dockerfile-*"
           - ".gitlab-ci.yml"
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths:
           - "genie-ai-overlay/dataprep/requirements-slim.*"
+          - "genie-ai-overlay/dataprep/requirements-cpu.*"
           - "genie-ai-overlay/dataprep/Dockerfile-*"
           - ".gitlab-ci.yml"
 

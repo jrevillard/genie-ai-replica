@@ -1132,6 +1132,121 @@ def test_a_fresh_merge_result_with_the_fetched_line_still_passes_its_own_bump(
     assert first == "the chart's version moved 0.2.1 -> 0.2.3 with its content"
 
 
+def test_a_merge_result_minted_before_the_target_advanced_judges_the_branchs_own_range(
+    tmp_path,
+):
+    """A merge train mints the merge result from the target tip as of the
+    car's start; the target can advance before chart:lint runs, and the
+    job fetches the NEWER tip. The first parent is then an ANCESTOR of the
+    readable tip, not its equal — and that is still the structural proof
+    of the merge-result shape: the walk stays base..HEAD^2 (the branch's
+    own range), so an MR that touches no chart keeps the #2375 answer
+    ("no chart commits in this change") instead of reporting the target's
+    own bump as this change's version movement."""
+    repo = tmp_path / "stale-mint-fetched-tip"
+    repo.mkdir()
+    _init_repo(repo)
+    version, value = 1, 0
+    for index in range(2):
+        version, value = _commit_step(
+            repo, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    fork = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change")
+    _write(repo, "README.md", "the branch touches no chart\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the branch's non-chart commit",
+         date="2026-12-10T10:00:00 +0000")
+    # The target tip the merge result is minted from: a chart-bumped tip.
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, f"{CHART}/templates/extra.yaml", "enabled: true\n")
+    version += 1
+    _write(repo, f"{CHART}/Chart.yaml",
+           f"name: genieai-umbrella\nversion: 0.2.{version}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main bumps the chart",
+         date="2026-12-09T10:00:00 +0000")
+    minted_tip = _git(repo, "rev-parse", "HEAD")
+    # The target advances AFTER the minting; the job fetches this tip.
+    _write(repo, "README.md", "main moves on after the minting\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main moves on post-mint",
+         date="2026-12-11T10:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    _git(repo, "checkout", "-q", "--detach", minted_tip)
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "change")
+    _git(repo, "update-ref", "refs/remotes/target/chart-target", "main")
+    code, first, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+    })
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_same_project_merge_result_reads_the_fresh_target_tip(tmp_path):
+    """The same-project shape fetches nothing: the checkout carries the
+    target branch under origin's own name, and the runner fetches the
+    CURRENT tip — which can be ahead of the tip the merge result was
+    minted from. The collision check read the line from HEAD^1 there (the
+    minted-from tip), so a number the line spent after the minting was
+    invisible and a branch re-taking the number passed green. The line
+    comes from the readable target tip (origin/<target> here) whenever it
+    is readable; HEAD^1 only when no ref names the line."""
+    source = tmp_path / "same-project-stale-source"
+    source.mkdir()
+    _init_repo(source)
+    version, value = 1, 0
+    for index in range(2):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    fork = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", fork)
+    _git(source, "checkout", "-q", "-b", "change")
+    value += 1
+    _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
+    _write(source, f"{CHART}/Chart.yaml",
+           "name: genieai-umbrella\nversion: 0.2.2\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the branch re-takes 0.2.2",
+         date="2026-12-10T10:00:00 +0000")
+    _git(source, "update-ref", "refs/remotes/origin/change", "change")
+    # The target advances AFTER the minting (it spends 0.2.2 over its own
+    # content), and the runner's checkout carries the NEWER tip under
+    # origin's own name. No TARGET_LINE_REF: the same-project pipeline
+    # fetches nothing. The merge result itself is still minted from the
+    # OLDER tip.
+    _git(source, "checkout", "-q", "main")
+    _write(source, f"{CHART}/templates/extra.yaml", "enabled: true\n")
+    _write(source, f"{CHART}/Chart.yaml",
+           "name: genieai-umbrella\nversion: 0.2.2\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main spends 0.2.2 post-mint",
+         date="2026-12-11T10:00:00 +0000")
+    _git(source, "update-ref", "refs/remotes/origin/main", "main")
+    minted_tip = _git(source, "rev-parse", "main~1")
+    checkout = _shallow_checkout(
+        tmp_path,
+        "same-project-stale-checkout",
+        source,
+        [
+            ("+refs/heads/change:refs/remotes/origin/change", None),
+            ("+refs/heads/main:refs/remotes/origin/main", None),
+        ],
+        detach=minted_tip,
+    )
+    _merge_result_checkout(checkout, "refs/remotes/origin/change")
+    code, first, _ = _run_env(checkout, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's version '0.2.2' already names another")
+
+
 def test_a_pushed_batch_whose_later_commit_changes_the_chart_without_a_bump_fails(tmp_path):
     """#3151: one push, two commits. The first moves the chart's content
     AND its version; the second changes the chart's content again and

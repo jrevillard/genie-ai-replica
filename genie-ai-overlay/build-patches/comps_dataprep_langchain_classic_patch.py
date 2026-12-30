@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.comps_dataprep_langchain_classic_patch | disposition: still-needed | reason: the dataprep SLIM lock moved to the langchain 1.x line (#3170, wave W-A222), which split the legacy chain/splitter modules out of the `langchain` package into langchain-classic / langchain-text-splitters — upstream comps v1.5 still imports them from the pre-split paths (`from langchain import LLMChain, PromptTemplate` at utils.py:39, `from langchain.text_splitter import RecursiveCharacterTextSplitter` at utils.py and integrations/arangodb.py), and the repo imports both modules at boot (`from comps.dataprep.src.utils import document_loader`, `from comps.dataprep.src.integrations.arangodb import OpeaArangoDataprep`), so the vendored imports would ImportError at service start on the 1.x locks; the patcher rewrites the three sites onto the 1.x import paths at image build time, gated on langchain 1.x presence (probed via langchain_classic) so it skips itself on the fat lock, which keeps 0.3.x until #3155 | test: tests/test_comps_dataprep_langchain_classic_patch.py  # noqa: E501
+# OVERRIDE build-patches.comps_dataprep_langchain_classic_patch | disposition: still-needed | reason: the dataprep SLIM lock moved to the langchain 1.x line (#3170, wave W-A222), which split the legacy chain/splitter modules out of the `langchain` package into langchain-classic / langchain-text-splitters — upstream comps v1.5 still imports them from the pre-split paths (`from langchain import LLMChain, PromptTemplate` at utils.py:39, `from langchain.text_splitter import RecursiveCharacterTextSplitter` at utils.py and integrations/arangodb.py), and the repo imports both modules at boot (`from comps.dataprep.src.utils import document_loader`, `from comps.dataprep.src.integrations.arangodb import OpeaArangoDataprep`), so the vendored imports would ImportError at service start on the 1.x locks; the patcher rewrites the three sites onto the 1.x import paths at image build time, gated on langchain 1.x presence (probed via langchain_classic) and since #3155 it applies on BOTH locks (the fat lock regenerated onto the 1.x family too — langchain 1.7.1 + langchain-classic 1.1.0 — so the probe passes everywhere; the gate remains as fail-loud armor for a future 0.3.x lock) | test: tests/test_comps_dataprep_langchain_classic_patch.py  # noqa: E501
 
 """comps_dataprep_langchain_classic_patch.py — rewrite the vendored comps
 langchain legacy imports onto the langchain 1.x paths.
@@ -65,12 +65,15 @@ THREE OUTCOMES, NEVER A SILENT NO-OP
 
 VARIANT GATE. The patch runs ONLY where the langchain 1.x line is
 actually installed — probed via ``langchain_classic`` (the distribution
-the rewrite targets, present in the slim lock, absent from the fat lock
-until #3155). Where it is absent AND the bare ``langchain`` package is
-present, the vendored legacy imports are still valid on the installed
-0.3.x line and the patcher skips itself with a printed reason (never
-silently). Where NEITHER is importable, nothing can satisfy the vendored
-imports and the build fails loudly.
+the rewrite targets). Since #3155 BOTH locks carry the 1.x family (the
+fat lock regenerated onto langchain 1.7.1 + langchain-classic 1.1.0),
+so the gate passes and the patch applies on every built image today;
+it remains as fail-loud armor for a future lock that ships 0.3.x: where
+classic is absent AND the bare ``langchain`` package is present, the
+vendored legacy imports are still valid on the installed 0.3.x line and
+the patcher skips itself with a printed reason (never silently). Where
+NEITHER is importable, nothing can satisfy the vendored imports and the
+build fails loudly.
 """
 
 import importlib.util
@@ -209,12 +212,13 @@ def _langchain_1x_installed() -> bool:
 
 def main() -> int:
     if not _langchain_1x_installed():
-        # VARIANT GATE (see docstring): the slim lock carries langchain 1.x,
-        # the fat lock keeps 0.3.x until #3155 — where classic is absent and
-        # bare langchain is present, the vendored legacy imports stay valid
-        # and patching them onto langchain_classic would ModuleNotFoundError
-        # the boot. Skip with a printed reason, never silently. Neither
-        # package importable = no line can satisfy the vendored imports.
+        # VARIANT GATE (see docstring): both locks carry langchain 1.x since
+        # #3155, so this branch is armor for a future 0.3.x lock — where
+        # classic is absent and bare langchain is present, the vendored
+        # legacy imports stay valid and patching them onto langchain_classic
+        # would ModuleNotFoundError the boot. Skip with a printed reason,
+        # never silently. Neither package importable = no line can satisfy
+        # the vendored imports.
         if importlib.util.find_spec("langchain") is None:
             raise SystemExit(
                 "ASSERT-ON-PATCH GUARD FAILED: neither langchain_classic nor langchain is importable in the "

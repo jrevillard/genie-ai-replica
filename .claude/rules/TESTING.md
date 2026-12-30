@@ -223,7 +223,7 @@ GitLab CI pipeline (`.gitlab-ci.yml`) runs on every merge request with stages in
 
 1. **Lint** — ESLint (JS), Ruff (Python), Prettier format checks
 2. **Test** — Jest (backend, frontend, doc-repo), pytest (OPEA), flutter_test (mobile)
-3. **Config** — Environment-variable coverage (`config:validate`), shell-syntax gate over the `.gitlab-ci.yml` script blocks (same job — `bash -n` on every embedded block, #1306/#1322), and dependency-lock freshness (`verify:overlay-locks-slim` — the dataprep slim lock; the retriever/reranker fat-lock jobs retired with the legacy-query family, #3143). Runs before build so cheap validation fails fast.
+3. **Config** — Environment-variable coverage (`config:validate`), shell-syntax gate over the `.gitlab-ci.yml` script blocks (same job — `bash -n` on every embedded block, #1306/#1322), and dependency-lock freshness (`verify:overlay-locks` — both dataprep pairs, slim + fat; the retriever/reranker fat-lock jobs retired with the legacy-query family, #3143, and the dataprep fat pair joined the surviving job at #3155). Runs before build so cheap validation fails fast.
 4. **Build** — publish candidate images to GitLab Container Registry (`tmp/` namespace)
 5. **Scan** — Trivy container scanning of candidate images (advisory + dashboard)
 6. **E2E** — the Playwright stage. It has no CI resources (operator decision, 2026-11-10): the suite runs **locally** — `tests/e2e/run/run-local-e2e.sh`, over the whole `tests/e2e/` tree (`docs/e2e-tests/local-run.md`). The stage's rule still requires a merge train this instance never creates.

@@ -1208,9 +1208,10 @@ describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
   test('a bare-name solidus closes the tag: the self-closing verdict intact (#3312)', () => {
     // tagEnd's own attr-name → self-closing transition: `<div a/>` closes
     // itself, so the <p> after it is a SIBLING, not a child. The scan result
-    // is located BY TAG, not by position: a regression that truncates the
-    // tag would leave only the <p>, and a position-based [0] would pass for
-    // the wrong reason.
+    // is located BY TAG, not by position: a misread name drops the tag as an
+    // invalid end tag — only the <p> remains — and a position-based [0]
+    // would then pass for the wrong reason. (A truncated tag leaves NO
+    // elements at all — the tag-map expectation fails just as loud.)
     const rows = scanElements('<div a/><p class="x">t</p>', () => true);
     expect(rows.map((e) => e.tag)).toEqual(['<div a/>', '<p class="x">']);
     expect(rows[0].children).toBe(0);

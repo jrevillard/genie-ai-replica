@@ -1092,14 +1092,20 @@ def chart_commits():
         # (freshly minted), or an ancestor of it when the target advanced
         # after the minting (a merge train's staleness window, where the
         # job fetches the newer tip). A source branch's own merge-commit
-        # tip has its first parent OFF the line, and falls back to HEAD.
-        # A checkout whose target tip cannot be read keeps the legacy
-        # HEAD^2 answer, and any other shape falls back to HEAD.
+        # tip falls back to HEAD when its first parent is OFF the line.
+        # A first parent already ON the line without a merge result (the
+        # branch's pre-merge work merged to the target beforehand, or a
+        # merge of a sibling as the branch's only commit) satisfies the
+        # ancestor test too — there base..HEAD^2 and base..HEAD judge the
+        # same commit set, so the verdict is unchanged; the residual is
+        # documented, not solved (#3319). A checkout whose target tip
+        # cannot be read keeps the legacy HEAD^2 answer, and any other
+        # shape falls back to HEAD.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head_is_merge = rc == 0 and bool(tip)
+        target_tip = target_branch_tip()
         merged_result = False
         if head_is_merge:
-            target_tip = target_branch_tip()
             if target_tip is None:
                 merged_result = True
             else:
@@ -1164,11 +1170,12 @@ def chart_commits():
         # under origin's own name in a same-project pipeline (whose
         # runner fetches the CURRENT tip, ahead of the tip an older merge
         # result was minted from). target_branch_tip() prefers exactly
-        # that order. HEAD^1 — the merge result's first parent, the tip
-        # AS OF the minting — is the last resort, only when no ref names
-        # the line: a number the line spent after the minting is invisible
-        # to the collision check there.
-        line = target_branch_tip()
+        # that order; it is read ONCE above and reused here. HEAD^1 — the
+        # merge result's first parent, the tip AS OF the minting — is the
+        # last resort, only when no ref names the line: a number the line
+        # spent after the minting is invisible to the collision check
+        # there.
+        line = target_tip
         if line is None and merged_result:
             line = "HEAD^1"
         # A merge request lands as ONE tree (the squash): only its end

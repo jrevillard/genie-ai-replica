@@ -2483,7 +2483,7 @@ def _matching_fetches(invocations, remote=None, refspec=None):
     matches = []
     for line in invocations.splitlines():
         argv = line.split()
-        if not argv or argv[0] != "fetch":
+        if not argv or "fetch" not in argv:
             continue
         if remote is not None and remote not in argv:
             continue

@@ -248,3 +248,94 @@ BEFORE the deletion, exactly as the Phase 0 precondition requires. ADR R3
 retirement's own sweep re-reads this table against the post-deletion tree and
 either confirms it or amends it. Until that happens, this section is a PLAN,
 not a verified posture.
+
+## 10. Re-render of the §9 verdict on the post-deletion tree (2026-12-30)
+
+**What this is.** The sweep's own re-read (issue #3147, Phase 3 of the
+retirement #3127), executed AFTER every deletion landed — the compose
+legacy-query family and the BFF relay (!1763, #3127 Phase 2(a)+(d)), the
+overlay legacy-query family and the `agent.enabled` switch (!1820,
+Phase 2(b)+(c); compose #3143, chart #3144), and the docs editorial pass
+(!1824, Phase 2(e)).
+This section APPENDS; no earlier section is edited
+(`docs/rollouts/README.md:9-13`). §9 above was the PLAN; this section is
+the verified posture it promised.
+
+**Verdict: §9's table is CONFIRMED on the code that stays, with one
+mechanism amendment.** Every row's remedy (the rollback lever is the
+RELEASE; no silent legacy fallback; the agent's own honest errors) holds
+as written. The amendment concerns HOW the "agent off" posture is refused:
+§9 said the chart *refuses to render* it. What landed is stronger — the
+posture is NOT EXPRESSIBLE. The `agent.enabled` switch was deleted with
+the legacy family it bridged to (#3144): the agent tier renders
+UNCONDITIONALLY (`charts/genieai-umbrella/values.yaml` §`agent`, header
+comment; `charts/genieai-umbrella/templates/services/agent-service.yaml:3-8`;
+`charts/genieai-umbrella/templates/services/backend.yaml:16`;
+`charts/genieai-umbrella/templates/services/retrieval-service.yaml:7`),
+and there is no value an operator could set that produces an agent-less
+chart.
+
+The defect the ADR R3 render refusal exists to close is on the record
+verbatim — "today an agent off with no legacy renders green with no chat
+path" (`docs/adr/agentic-018-agentic-platform-target.md:136-137`) — and
+the deletion meets its intent by absence of the switch, not by a `fail`
+guard: the posture cannot be declared, so it can never render green with
+no chat path, and there is nothing left for a `fail` guard to guard.
+
+**Evidence, checked on the post-deletion tree (this section's commit):**
+
+- The legacy family is physically gone from both surfaces:
+  `docker-compose.yaml` carries none of the nine legacy-query services
+  (#3127 §B: `textgen`, `translation`, `guardrail`, `embedding`,
+  `reranker`, `retriever-arango-service`, the three `chatqna-xeon-*`),
+  and the chart renders none of them — the chart:parity gate re-measured
+  on 2026-12-30 judges 16 service pairs / 344 compared variables with no
+  legacy pair in the set (the parity floor, unchanged at 344 since
+  #3143/#3144, passes).
+- `AGENT_ENABLED` has no runtime reader left: no application source reads
+  it, and the config-validator suite asserts the Compose block carries no
+  `AGENT_ENABLED` switch (`tests/config-validator/__tests__/agent-service.test.js`
+  — "the service is always-on: no agent profile, no AGENT_ENABLED
+  switch"). §4's `kubectl set env deploy/<backend> AGENT_ENABLED=0`
+  lever no longer configures anything.
+- The remaining tree matches are documentation of the history:
+  CI comments, BMAD archive artifacts, tests/docs asserting the absence,
+  the e2e suite's stale posture documentation
+  (`tests/e2e/helpers/venue-profile.js:629-631` still names the routing
+  helper as AGENT_ENABLED's "only reader"; `:747-748` still names
+  `AGENT_ENABLED=1` in the posture its skip-cause error text describes;
+  `tests/e2e/chatbot/agent-pause-roundtrip.spec.js:46-48` still instructs
+  setting `AGENT_ENABLED=1` as a run prerequisite), and the published
+  agentic-migration deck
+  (`site/static/presentations/agentic-migration/index.html:924/:1049`)
+  still teaches "the agent switch that arms the tier" as a live
+  operation — and ONE dead setter:
+  the chart's agent env list still renders a literal
+  `AGENT_ENABLED=1` row (`charts/genieai-umbrella/templates/services/agent-service.yaml:512`,
+  in the `$tuningEnv` family) that nothing consumes; follow-up #3313
+  carries its disposal (it also notes the e2e posture docs). Two stale
+  SCHEMA descriptions ride the same dead-knob class:
+  `charts/genieai-umbrella/values.schema.json:672` (retrieval: "it
+  renders with the agent tier (agent.enabled), the same switch Compose's
+  agent profile carries") and `:871` (webSearch: "Requires agent.enabled
+  (the render refuses a sub-tier without its parent)") still present
+  `agent.enabled` as a live gate, though the key can no longer be set
+  (`additionalProperties: false`, no template reads it); follow-up #3314
+  carries them.
+- The chart records the unconditional render where the tier's rows are
+  written — "The agent tier renders unconditionally
+  (its switch was deleted with the legacy family, #3144), so the row is
+  always live" (`charts/genieai-umbrella/templates/services/backend.yaml:445`),
+  and the render-guards gate rides the same fact ("The agent tier renders
+  unconditionally (#3143/#3144), so its test-pod assertion rides the
+  agent tier's complete-knob case",
+  `scripts/ci/render-guards-check.sh:947-948`).
+- The BFF relay the legacy path served through is gone (!1763); the
+  answering path is the agent run API alone, so the "no silent legacy
+  fallback exists by contract" claim of §9 is now a physical fact, not a
+  contract clause.
+
+**What does NOT change.** §3 and §4 remain withdrawn as operational
+levers exactly as §9 states — they stay in the record as history and are
+the release-rollback procedure's predecessor, not a live alternative. The
+four triggers' table stands verbatim.

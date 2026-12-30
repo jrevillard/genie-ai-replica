@@ -208,21 +208,29 @@ HUGGING_FACE_HUB_TOKEN=
 # VLLM_TRANSLATION_DTYPE=auto
 
 # --- WHICH BACKEND TRANSLATES THE ANSWER ---
-# The endpoint decides, not this variable: a deployment that NAMED a
-# translation API always uses it. When that API is configured (GPU_NODE_HOST
-# set, or VLLM_TRANSLATION_ENDPOINT naming something other than the
-# in-cluster worker below) the GPU is MANDATORY — the backend waits for it at
-# startup and refuses to start when it does not answer, rather than
-# translating with a model the deployment did not ask for. A GPU blip then
-# takes the backend down instead of quietly moving ~6 Gi of CPU model
+# The endpoint decides, not this variable — with one carve-out (#3296). A
+# deployment that NAMED a translation API (GPU_NODE_HOST set, or
+# VLLM_TRANSLATION_ENDPOINT naming something other than the in-cluster
+# worker below) uses the GPU, never a local model: an explicit
+# TRANSLATION_BACKEND=gpu demanded it outright and `cpu` is still outranked
+# by the named API. On those strict forms the backend waits for the GPU at
+# startup and refuses to start when it does not answer — a GPU blip takes
+# the backend down instead of quietly moving ~6 Gi of CPU model
 # (Xenova/nllb-200-distilled-600M, ~6 Gi at ONNX load) into the process.
 #
+# With `auto` (the default when unset) and a named API, the backend now
+# starts DEGRADED instead of refusing to boot: the process comes up, every
+# other route works, translation answers 503 GPU_UNAVAILABLE, and a
+# background re-probe (5s backoff doubling to a 60s cap, no deadline) flips
+# translation to the GPU the moment it answers — no restart, no redeploy.
+# The state is visible in /api/health as translation.backend = "degraded".
+#
 # When no API is named, this variable chooses between the two backends that
-# exist: `auto` (the default when unset) probes the in-cluster worker with
-# backoff inside a 30s readiness window — a GPU that is still loading at boot
-# is picked up once it answers — and keeps the GPU if it answers within the
-# window, the CPU model if it does not; `cpu` takes the CPU model directly;
-# `gpu` skips the probe and requires the GPU.
+# exist: `auto` probes the in-cluster worker with backoff inside a 30s
+# readiness window — a GPU that is still loading at boot is picked up once
+# it answers — and keeps the GPU if it answers within the window, the CPU
+# model if it does not; `cpu` takes the CPU model directly; `gpu` skips the
+# probe and requires the GPU.
 # TRANSLATION_BACKEND=auto
 
 # Embedding model for vector search

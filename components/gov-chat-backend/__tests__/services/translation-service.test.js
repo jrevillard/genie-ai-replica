@@ -376,10 +376,13 @@ describe('TranslationService', () => {
   });
 
   describe('configured GPU API', () => {
-    // A deployment that named a GPU API gets it, always. CPU is not a degraded
-    // mode to slide into: on a remote-GPU deployment it silently moves the
-    // deployer's content onto a local model, with nothing in the output to say
-    // so. When no GPU API is configured the choice is legitimate and
+    // A deployment that named a GPU API with an explicit knob (or no knob at
+    // all in the strict corner) gets it, always. CPU is not a degraded mode
+    // to slide into: on a remote-GPU deployment it silently moves the
+    // deployer's content onto a local model, with nothing in the output to
+    // say so. The #3296 carve-out is `auto`/unset, which now starts DEGRADED
+    // instead of refusing to boot — covered by the degraded-start describe
+    // below. When no GPU API is configured the choice is legitimate and
     // TRANSLATION_BACKEND decides.
 
     // A fresh instance per case — `translationBackend` and `gpuNodeHost` are
@@ -412,7 +415,7 @@ describe('TranslationService', () => {
       ...overrides
     });
 
-    it.each(['cpu', 'gpu', 'auto', undefined])(
+    it.each(['cpu', 'gpu'])(
       'uses the GPU and ignores TRANSLATION_BACKEND=%s when a GPU API is configured',
       async (backend) => {
         const svc = serviceWithEnv({ backend, gpuNodeHost: 'gpu-node.internal' });
@@ -424,7 +427,7 @@ describe('TranslationService', () => {
       }
     );
 
-    it.each(['cpu', 'gpu', 'auto', undefined])(
+    it.each(['cpu', 'gpu'])(
       'uses the GPU when only an explicit endpoint says one is configured (TRANSLATION_BACKEND=%s)',
       async (backend) => {
         const svc = serviceWithEnv({ backend, gpuNodeHost: '' });
@@ -438,8 +441,8 @@ describe('TranslationService', () => {
       }
     );
 
-    it.each(['cpu', 'gpu', 'auto', undefined])(
-      'refuses to start when the configured GPU API does not answer (TRANSLATION_BACKEND=%s)',
+    it.each(['cpu', 'gpu'])(
+      'refuses to start when the configured GPU API does not answer (TRANSLATION_BACKEND=%s — strict)',
       async (backend) => {
         const svc = serviceWithEnv({ backend, gpuNodeHost: 'gpu-node.internal' });
         GpuTranslateBackend.mockImplementationOnce(() =>
@@ -461,6 +464,125 @@ describe('TranslationService', () => {
       await svc.selectBackend();
 
       expect(svc.backendType).toBe('cpu');
+    });
+  });
+
+  describe('degraded start — a configured GPU API that did not answer (#3296)', () => {
+    // TRANSLATION_BACKEND auto/unset with a named GPU API used to be a
+    // boot-time hard dependency: an unreachable remote turned a PARTIAL
+    // outage (translation down) into a TOTAL one (the whole BFF
+    // crash-looping, every route lost). Now the process starts degraded:
+    // translation refuses with a typed 503 while a background re-probe
+    // picks the GPU up when it answers — no restart, no redeploy. An
+    // explicit gpu (or cpu) request keeps the strict semantics, covered by
+    // the describe above.
+    const serviceInAuto = () => serviceWithEnv({ backend: undefined, gpuNodeHost: 'gpu-node.internal' });
+
+    // The degraded boot schedules the background re-probe; fake timers keep
+    // those timeouts off the real clock (and countable for the assertions).
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+    const gpuApi = (overrides = {}) => ({
+      endpointExplicit: true,
+      init: jest.fn().mockRejectedValue(new Error('vLLM service health check timeout')),
+      getLanguageCode: (l) => l,
+      getSupportedLanguages: jest.fn(() => ({})),
+      getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
+      translate: mockGpuTranslate,
+      ...overrides
+    });
+
+    it('boots DEGRADED — no backend, no throw, and never a CPU', async () => {
+      const svc = serviceInAuto();
+      GpuTranslateBackend.mockImplementationOnce(() => gpuApi());
+
+      await expect(svc.selectBackend()).resolves.toBeDefined();
+
+      expect(svc.backend).toBeNull();
+      expect(svc.backendType).toBeNull();
+      expect(svc.degraded).toBe(true);
+      // The point of the rule: the CPU is not a degraded mode to slide into
+      // — the deployment named a GPU and gets nothing else meanwhile.
+      expect(CpuTranslateBackend).not.toHaveBeenCalled();
+    });
+
+    it('is idempotent while degraded — a second call schedules no second probe loop', async () => {
+      const svc = serviceInAuto();
+      GpuTranslateBackend.mockImplementationOnce(() => gpuApi());
+      await svc.selectBackend();
+      const timersBefore = jest.getTimerCount();
+
+      await svc.selectBackend();
+
+      expect(jest.getTimerCount()).toBe(timersBefore);
+      expect(svc.degraded).toBe(true);
+    });
+
+    it('ensureReady refuses with the typed 503 (GPU_UNAVAILABLE) while degraded', async () => {
+      const svc = serviceInAuto();
+      GpuTranslateBackend.mockImplementationOnce(() => gpuApi());
+      await svc.selectBackend();
+
+      let caught;
+      try {
+        svc.ensureReady();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeTruthy();
+      expect(caught.code).toBe('GPU_UNAVAILABLE');
+      expect(caught.statusCode).toBe(503);
+    });
+
+    it('the background re-probe flips to the GPU once it answers — no restart', async () => {
+      const svc = serviceInAuto();
+      // Down at boot, up on the first background probe.
+      const init = jest.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(undefined);
+      GpuTranslateBackend.mockImplementationOnce(() => gpuApi({ init }));
+
+      await svc.selectBackend();
+      expect(svc.degraded).toBe(true);
+
+      // The loop: first probe after the 5s start delay, the next after the
+      // doubled backoff (10s). One advance past that must have settled both.
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(init).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(init).toHaveBeenCalledTimes(2);
+
+      expect(svc.backendType).toBe('gpu');
+      expect(svc.degraded).toBe(false);
+      // The loop stopped: no probe timer left behind.
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('a wiring defect (TypeError) stops the re-probe loudly and stays degraded', async () => {
+      const svc = serviceInAuto();
+      const init = jest.fn().mockRejectedValue(new TypeError('not a port member'));
+      GpuTranslateBackend.mockImplementationOnce(() => gpuApi({ init }));
+
+      await svc.selectBackend();
+      await jest.advanceTimersByTimeAsync(60000);
+
+      expect(svc.degraded).toBe(true);
+      expect(svc.backend).toBeNull();
+      // No unbounded retrying of a code defect.
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('getBackendInfo reports the degraded state for the health endpoint', async () => {
+      const svc = serviceInAuto();
+      GpuTranslateBackend.mockImplementationOnce(() => gpuApi());
+      await svc.selectBackend();
+      // init() completes after selectBackend (it only loads the markdown
+      // libraries afterwards — untestable under jest's ESM blocker, see the
+      // file-head TODO), so a degraded BOOT reports initialized: true.
+      svc.initialized = true;
+
+      expect(svc.getBackendInfo()).toEqual(
+        expect.objectContaining({ type: 'degraded', initialized: true, pendingBackend: 'gpu' })
+      );
     });
   });
 
@@ -595,16 +717,35 @@ describe('TranslationService', () => {
       expect(svc.backendType).toBe('cpu');
     });
 
-    it('does not retry on the configured-GPU path — the refusal stays immediate', async () => {
-      // The readiness window is the `auto` branch's only. A configured GPU API
-      // is mandatory: no answer, no start — the supervisor restart is its retry.
+    it.each(['gpu', 'cpu'])(
+      'does not retry on the configured-GPU path — the refusal stays immediate (TRANSLATION_BACKEND=%s)',
+      async (backend) => {
+        // The readiness window is the `auto` branch's only. An EXPLICIT knob
+        // under a named GPU API keeps the pre-#3296 strictness: no answer, no
+        // start — the supervisor restart is its retry.
+        const svc = serviceWithEnv({ backend, gpuNodeHost: 'gpu-node.internal' });
+        const gpu = gpuApi({ init: jest.fn().mockRejectedValue(new Error('vLLM service health check timeout')) });
+        GpuTranslateBackend.mockImplementationOnce(() => gpu);
+
+        await expect(svc.selectBackend()).rejects.toThrow('health check timeout');
+
+        expect(gpu.init).toHaveBeenCalledTimes(1);
+        expect(CpuTranslateBackend).not.toHaveBeenCalled();
+      }
+    );
+
+    it('does not run the readiness window on the degraded path either — the boot never waits on the GPU', async () => {
+      // auto + a named GPU API starts DEGRADED immediately (#3296): one
+      // construction, no init, no window — the background re-probe owns the
+      // retrying (covered by the degraded-start describe).
       const svc = serviceWithEnv({ backend: 'auto', gpuNodeHost: 'gpu-node.internal' });
       const gpu = gpuApi({ init: jest.fn().mockRejectedValue(new Error('vLLM service health check timeout')) });
       GpuTranslateBackend.mockImplementationOnce(() => gpu);
 
-      await expect(svc.selectBackend()).rejects.toThrow('health check timeout');
+      await svc.selectBackend();
 
-      expect(gpu.init).toHaveBeenCalledTimes(1);
+      expect(gpu.init).not.toHaveBeenCalled();
+      expect(svc.degraded).toBe(true);
       expect(CpuTranslateBackend).not.toHaveBeenCalled();
     });
   });

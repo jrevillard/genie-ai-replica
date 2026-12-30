@@ -3,6 +3,7 @@ const router = express.Router();
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger } = require('../../../../shared-lib');
 const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../../../domain/translation/unsupported-language');
+const { isTranslationUnavailable, translationUnavailableBody } = require('../../../domain/translation/gpu-unavailable');
 
 /**
  * Answers a refused language with the 400 it is.
@@ -22,6 +23,23 @@ function respondWithUnsupportedLanguage(error, res) {
   // error); a refusal that crossed a module boundary without one is still a
   // bad request. The body is the one every refusal is answered with.
   return res.status(error.statusCode || 400).json(unsupportedLanguageBody(error));
+}
+
+/**
+ * Answers the degraded-translation refusal with the 503 it is (#3296).
+ *
+ * The service booted without its configured GPU backend on purpose: the
+ * process is up, the capability is not — "try later", not a fault. The body
+ * names the state (`GPU_UNAVAILABLE`) so a client can tell it from an
+ * ordinary failure.
+ *
+ * @param {Error} error - The refusal the translation service raised.
+ * @param {object} res - The Express response.
+ * @returns {object} The response the route returns.
+ */
+function respondWithTranslationUnavailable(error, res) {
+  logger.warn(`[TRANSLATION-ROUTES] Translation unavailable (degraded): ${error.message}`);
+  return res.status(error.statusCode || 503).json(translationUnavailableBody(error));
 }
 
 /**
@@ -120,6 +138,11 @@ module.exports = (translationService) => {
       if (isUnsupportedLanguage(error)) {
         return respondWithUnsupportedLanguage(error, res);
       }
+      // The degraded state (#3296) is a 503, not a fault: the service is up
+      // on purpose without its configured GPU backend.
+      if (isTranslationUnavailable(error)) {
+        return respondWithTranslationUnavailable(error, res);
+      }
       logger.error(`[TRANSLATION-ROUTES] Error translating content: ${error.message}`, { stack: error.stack });
       next(error); // Pass to the global error handler
     }
@@ -193,6 +216,10 @@ module.exports = (translationService) => {
       // An unsupported language is a bad request, not a server error.
       if (isUnsupportedLanguage(error)) {
         return respondWithUnsupportedLanguage(error, res);
+      }
+      // The degraded state (#3296) is a 503, not a fault.
+      if (isTranslationUnavailable(error)) {
+        return respondWithTranslationUnavailable(error, res);
       }
       logger.error(`[TRANSLATION-ROUTES] Error translating markdown: ${error.message}`, { stack: error.stack });
       next(error); // Pass to the global error handler

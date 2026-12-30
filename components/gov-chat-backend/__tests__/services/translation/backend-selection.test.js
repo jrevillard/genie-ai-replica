@@ -4,13 +4,29 @@
 const { BACKEND_DECISION, decideBackend } = require('../../../src/domain/translation/backend-selection');
 
 describe('decideBackend', () => {
-  describe('a configured GPU API is mandatory', () => {
-    // Whatever the knob says — including a value that would otherwise be
-    // refused — a deployment that NAMED a GPU API gets it.
-    it.each(['cpu', 'gpu', 'auto', undefined, '', 'invalid', null])(
-      'selects the GPU for requestedBackend=%p when a GPU API is configured',
+  describe('a configured GPU API (#3296)', () => {
+    // An EXPLICIT gpu request and an explicit cpu request under a named GPU
+    // API keep today's strict GPU semantics (the deployment named a GPU; the
+    // knob never downgraded it). The change is `auto` (and unset/empty): a
+    // configured GPU API that is unreachable must not take the whole BFF
+    // down — the process starts degraded and a background re-probe picks the
+    // GPU up when it answers. An invalid value keeps today's shape too (the
+    // knob never survives the configured branch to be validated).
+    it('keeps the strict GPU for an explicit gpu request', () => {
+      expect(decideBackend({ gpuApiConfigured: true, requestedBackend: 'gpu' })).toBe(BACKEND_DECISION.GPU);
+    });
+
+    it.each(['cpu', 'invalid', null])(
+      'keeps the strict GPU for requestedBackend=%p when a GPU API is configured',
       (requestedBackend) => {
         expect(decideBackend({ gpuApiConfigured: true, requestedBackend })).toBe(BACKEND_DECISION.GPU);
+      }
+    );
+
+    it.each(['auto', undefined, ''])(
+      'starts DEGRADED for requestedBackend=%p when a GPU API is configured',
+      (requestedBackend) => {
+        expect(decideBackend({ gpuApiConfigured: true, requestedBackend })).toBe(BACKEND_DECISION.PROBE_GPU_DEGRADED);
       }
     );
   });

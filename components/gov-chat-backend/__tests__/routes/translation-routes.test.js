@@ -303,3 +303,56 @@ describe('POST /api/translate/markdown', () => {
     expect(response.body.message).toContain('Unsupported target language');
   });
 });
+
+// ============================================================
+// Degraded translation (#3296): a configured-but-unreachable GPU API no
+// longer takes the process down — the service starts degraded and the
+// translation routes answer a typed 503 while it lasts.
+// ============================================================
+describe('degraded translation (#3296)', () => {
+  const { TranslationUnavailableError } = require('../../src/domain/translation/gpu-unavailable');
+
+  it('POST /api/translate answers 503 GPU_UNAVAILABLE while degraded', async () => {
+    translationService.translate.mockRejectedValue(new TranslationUnavailableError());
+
+    const response = await authPost('/api/translate', {
+      texts: ['hello'],
+      source_lang: 'en',
+      target_lang: 'fr'
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toBe('GPU_UNAVAILABLE');
+    expect(response.body.message).toContain('unavailable');
+  });
+
+  it('POST /api/translate/markdown answers 503 GPU_UNAVAILABLE while degraded', async () => {
+    translationService.translateMarkdown.mockRejectedValue(new TranslationUnavailableError());
+
+    const response = await authPost('/api/translate/markdown', {
+      markdown: '# Hello',
+      source_lang: 'en',
+      target_lang: 'fr'
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toBe('GPU_UNAVAILABLE');
+  });
+
+  it('the error code survives a module-registry crossing (the code check alone)', async () => {
+    // The route classifies by code as well as class (the UnsupportedLanguageError
+    // precedent): an error that only carries the code answers 503 too.
+    translationService.translate.mockRejectedValue(
+      Object.assign(new Error('degraded'), { code: 'GPU_UNAVAILABLE', statusCode: 503 })
+    );
+
+    const response = await authPost('/api/translate', {
+      texts: ['hello'],
+      source_lang: 'en',
+      target_lang: 'fr'
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toBe('GPU_UNAVAILABLE');
+  });
+});

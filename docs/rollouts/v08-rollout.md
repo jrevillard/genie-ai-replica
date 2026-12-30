@@ -252,9 +252,11 @@ not a verified posture.
 ## 10. Re-render of the §9 verdict on the post-deletion tree (2026-12-30)
 
 **What this is.** The sweep's own re-read (issue #3147, Phase 3 of the
-retirement #3127), executed AFTER every deletion landed — Phase 1
-(compose legacy family + BFF relay, !1763), Phase 2 (overlay legacy-query
-family + the `agent.enabled` switch, !1820; docs editorial pass, !1824).
+retirement #3127), executed AFTER every deletion landed — the compose
+legacy-query family and the BFF relay (!1763, #3127 Phase 2(a)+(d)), the
+overlay legacy-query family and the `agent.enabled` switch (!1820,
+Phase 2(b)+(c); compose #3143, chart #3144), and the docs editorial pass
+(!1824, Phase 2(e)).
 This section APPENDS; no earlier section is edited
 (`docs/rollouts/README.md:9-13`). §9 above was the PLAN; this section is
 the verified posture it promised.
@@ -294,15 +296,22 @@ guard.
   `AGENT_ENABLED` switch (`tests/config-validator/__tests__/agent-service.test.js`
   — "the service is always-on: no agent profile, no AGENT_ENABLED
   switch"). The remaining tree matches are documentation of the history:
-  CI comments, BMAD archive artifacts, tests/docs asserting the absence —
-  and ONE dead setter: the chart's agent env list still renders a literal
+  CI comments, BMAD archive artifacts, tests/docs asserting the absence,
+  and the e2e suite's stale posture documentation
+  (`tests/e2e/helpers/venue-profile.js:629-631` still names the routing
+  helper as AGENT_ENABLED's "only reader"; `:747-748` and
+  `tests/e2e/chatbot/agent-pause-roundtrip.spec.js:46-48` still instruct
+  setting `AGENT_ENABLED=1` as a run prerequisite) — and ONE dead setter:
+  the chart's agent env list still renders a literal
   `AGENT_ENABLED=1` row (`charts/genieai-umbrella/templates/services/agent-service.yaml:512`,
   in the `$tuningEnv` family) that nothing consumes; follow-up #3313
-  carries its disposal. Two stale SCHEMA descriptions ride the same
-  dead-knob class: `charts/genieai-umbrella/values.schema.json:672`
-  (retrieval) and `:871` (webSearch) still present `agent.enabled` as a
-  live gate — "Requires agent.enabled (the render refuses a sub-tier
-  without its parent)" — though the key can no longer be set
+  carries its disposal (the e2e posture docs noted on it). Two stale
+  SCHEMA descriptions ride the same dead-knob class:
+  `charts/genieai-umbrella/values.schema.json:672` (retrieval: "it
+  renders with the agent tier (agent.enabled), the same switch Compose's
+  agent profile carries") and `:871` (webSearch: "Requires agent.enabled
+  (the render refuses a sub-tier without its parent)") still present
+  `agent.enabled` as a live gate, though the key can no longer be set
   (`additionalProperties: false`, no template reads it); follow-up #3314
   carries them. §4's `kubectl set env deploy/<backend>
   AGENT_ENABLED=0` lever no longer configures anything.

@@ -762,6 +762,9 @@ describe('scanElements — the reader-shape divergences follow Vue’s tokenizer
     expect(elementsOf('<div class="a"/>x</div>', 'div').map((e) => e.html)).toEqual(['<div class="a"/>']);
     expect(elementsOf('<div />text</div>', 'div').map((e) => e.html)).toEqual(['<div />']);
     expect(elementsOf('<br a=1/>', 'br').map((e) => e.html)).toEqual(['<br a=1/>']);
+    // the solidus right after a bare NAME is the self-closing solidus too —
+    // oracle 3.5.44: props ["a"], isSelfClosing true (#3312)
+    expect(elementsOf('<div a/>x</div>', 'div').map((e) => e.html)).toEqual(['<div a/>']);
     // a `/` right after the name is the attribute machine's unexpected
     // solidus: `<div/x>` opens the div and reads `x` as an attribute name
     expect(elementsOf('<div/x>t</div>', 'div').map((e) => e.html)).toEqual(['<div/x>t</div>']);
@@ -1197,6 +1200,12 @@ describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
       { name: 'a', value: '', hasValue: false },
       { name: 'b', value: 'x>y', hasValue: true }
     ]);
+    // the solidus right after a bare name is the SELF-CLOSING solidus: the
+    // attribute is `a` and the tag closes — oracle 3.5.44: props ["a"],
+    // isSelfClosing true (#3312). The #3310 fold reaches the same solidus:
+    // the folded name ends at the `/` (oracle: props ["=x"]).
+    expect(attributesOf('<div a/>')).toEqual([{ name: 'a', value: '', hasValue: false }]);
+    expect(attributesOf('<div =x/>')).toEqual([{ name: '=x', value: '', hasValue: false }]);
   });
 
   test('the pairing guard reads regions in order, not the nearest < alone', () => {

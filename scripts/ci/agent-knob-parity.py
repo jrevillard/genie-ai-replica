@@ -8,12 +8,14 @@ written retrieval/rerank/generation knob contract between the legacy
 query path and the agent service. Its static gates (compose forward
 parity, agent-code defaults) run in tests/config-validator, which cannot
 render; THIS is gate (c), the check that needs a render: every
-non-waived row whose consumers include the agent must appear in the
-rendered agent-service Deployment's env, with the manifest's default as
-its rendered value (CI renders from the chart's own defaults, so a
-drift between the template and the manifest is a failed pipeline, not a
-note in a file). A waived knob must NOT appear — forwarding it would
-green-wash exactly what the waiver declines.
+non-waived row must appear in the rendered env of the workload that
+READS it — the agent-service Deployment for the rows the agent still
+reads (the calibration pair), the retrieval-service Deployment for the
+family it owns now — with the manifest's default as its rendered value
+(CI renders from the chart's own defaults, so a drift between the
+template and the manifest is a failed pipeline, not a note in a file). A
+waived knob must NOT appear — forwarding it would green-wash exactly
+what the waiver declines.
 
 Usage (the chart:parity job):
     python3 scripts/ci/agent-knob-parity.py /tmp/rendered.yaml
@@ -63,10 +65,10 @@ def row_component(row: dict) -> str | None:
 def judged_rows(manifest_rows: list) -> list:
     """(component, name, default, consumers) for every row the gate judges.
 
-    The routing lives here, in the gate, so the twin can read the rule it
-    is testing instead of re-deriving it: the twin derives its own
-    EXPECTED set from the manifest (the oracle) and asserts the two agree,
-    which a copy of the rule in the test could not do."""
+    The routing lives here, in the gate: this is the rule under test. The
+    twin keeps its own INDEPENDENT expectation, derived from the manifest
+    without this function, and asserts the two agree — that agreement is
+    what a copy of the rule in the test cannot provide."""
     out = []
     for row in manifest_rows:
         name = row.get("name")
@@ -133,7 +135,17 @@ def main() -> int:
         RETRIEVAL_COMPONENT: agent_workload(docs, RETRIEVAL_COMPONENT),
     }
 
+    # The routing is ONE rule (row_component, reached through
+    # judged_rows) — the rule the twin tests against its own independent
+    # expectation. The manifest order is kept by walking the rows in
+    # order and looking each one up: the drift list reads the way the
+    # manifest does.
+    routing = {
+        name: (component, default, consumers)
+        for component, name, default, consumers in judged_rows(manifest.get("variables", []))
+    }
     drifts = []
+    judged = 0
     waived_absent = 0
     for row in manifest.get("variables", []):
         name = row.get("name")
@@ -151,8 +163,11 @@ def main() -> int:
                 )
             else:
                 waived_absent += 1
-    judged = 0
-    for component, name, default, consumers in judged_rows(manifest.get("variables", [])):
+            continue
+        entry = routing.get(name)
+        if entry is None:
+            continue
+        component, default, consumers = entry
         env = workloads[component][1]
         judged += 1
         if name not in env:

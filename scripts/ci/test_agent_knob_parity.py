@@ -20,8 +20,14 @@ under the schema), not one dead spelling.
 
 The gate is a hyphenated script, so the tests drive it as the pipeline
 does - a subprocess over temp render files - and assert its exit code
-and its own words. The routing (which workload judges which row) is read
-from the gate itself, so the fixtures cannot drift away from it.
+and its own words.
+
+The routing (which workload judges which row) is spelled TWICE on
+purpose: the gate owns the rule under test, the twin owns an
+independent expectation derived from the manifest, and the agreement
+test ties the two. A twin whose fixtures were built from the gate's own
+routing would inherit whatever that routing does, and a mutant that
+narrows the judged set would stay green.
 """
 
 import importlib.util
@@ -55,12 +61,13 @@ GATE = _load_gate()
 def _judged_rows():
     """(component, name, default) for every row the gate must judge.
 
-    Derived HERE, from the manifest, independently of the gate: a fixture
-    built from the gate's own routing inherits whatever that routing
-    does, so a mutant that narrows the judged set stays green. The
-    agreement with the gate is asserted separately (the twin and the gate
-    must judge the same rows), so the rule lives in two places on purpose
-    - one as the oracle, one as the thing under test."""
+    The ORACLE, derived here from the manifest and independently of the
+    gate: a fixture built from the gate's own routing inherits whatever
+    that routing does, so a mutant that narrows the judged set stays
+    green. The agreement with the gate is asserted separately (the twin
+    and the gate must judge the same rows) - the rule lives in two
+    places on purpose, one as the oracle and one as the thing under
+    test."""
     rows = json.loads(MANIFEST.read_text(encoding="utf-8")).get("variables", [])
     out = []
     for row in rows:
@@ -141,14 +148,17 @@ def test_a_clean_render_passes(tmp_path):
     assert "clean" in result.stdout
 
 
-def test_the_gate_judges_every_manifest_row_it_routes_to_one_workload(tmp_path):
+def test_the_gate_judges_every_row_the_manifest_routes_to_a_workload(tmp_path):
     # The COUNT, not just the verdict: a gate that silently stops judging
     # the retrieval family (a routing mutant) still prints 'clean', and
-    # only the count shows that sixteen rows went unjudged.
+    # only the count shows that sixteen rows went unjudged. The count is
+    # the TOTAL over both workloads (the gate judges one family each),
+    # matched on word boundaries so a narrowed count cannot be read as
+    # the tail of a wider one.
     expected = len(_judged_rows())
     assert expected > 0
     result = _run(tmp_path, _clean_render())
-    assert f"{expected} read knobs" in result.stdout
+    assert re.search(rf"\b{expected} read knobs\b", result.stdout)
 
 
 def test_the_gate_routes_the_same_rows_the_twin_does(tmp_path):
@@ -218,6 +228,16 @@ def _dotted_names(message):
     return set(re.findall(r"\b[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9]+)+\b", message))
 
 
+def _knob_names(message):
+    """The dotted names in a message that are KNOB names.
+
+    The gate's message carries the chart's component label
+    (genieai.io/component=agent-service); that is a label, not a knob,
+    and it is excluded - left in, it would satisfy the check on its own
+    and say nothing about any knob."""
+    return _dotted_names(message) - {"genieai.io"}
+
+
 def _schema_accepts(schema, path):
     """Does the chart's values schema accept this dotted knob path?
 
@@ -239,6 +259,31 @@ def _schema_accepts(schema, path):
     return True
 
 
+def _refused_knobs(message):
+    """The knob names in the message the chart's values schema refuses."""
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    return {name for name in _knob_names(message) if not _schema_accepts(schema, name)}
+
+
+def test_the_property_check_catches_a_dead_knob(tmp_path):
+    # The checker's OWN self-test, and the guard that keeps it honest: a
+    # checker whose extraction or whose loop went dead would pass every
+    # message vacuously. Here a message that advises the deleted switch is
+    # caught, so the check demonstrably fires.
+    dead = "render with the agent tier enabled (agent.enabled=true)"
+    assert "agent.enabled" in _knob_names(dead)
+    assert _refused_knobs(dead) == {"agent.enabled"}
+
+
+def test_the_chart_label_is_not_a_knob_name(tmp_path):
+    # The gate's message carries the chart's component label; it is a
+    # label, not a knob, and it is excluded - left in, it would stand in
+    # for a knob and say nothing about any.
+    labelled = "no rendered workload carries the genieai.io/component=agent-service label"
+    assert "genieai.io" in _dotted_names(labelled)
+    assert "genieai.io" not in _knob_names(labelled)
+
+
 def test_the_no_match_branch_names_no_knob_the_chart_refuses(tmp_path):
     # The branch an operator meets on a render that is not the chart's.
     # Its advice must name a knob the chart still accepts: #3315 fixed the
@@ -250,9 +295,7 @@ def test_the_no_match_branch_names_no_knob_the_chart_refuses(tmp_path):
     assert result.returncode == 1
     message = result.stdout + result.stderr
     assert "no rendered workload carries the genieai.io/component=agent-service label" in message
-    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    for name in _dotted_names(message):
-        assert _schema_accepts(schema, name), f"{name} is refused by the values schema"
+    assert _refused_knobs(message) == set()
 
 
 def test_the_no_match_branch_names_no_dead_spelling(tmp_path):
@@ -272,7 +315,8 @@ def test_the_no_match_branch_still_points_at_the_render(tmp_path):
 def test_the_no_match_branch_of_the_retrieval_workload_names_no_knob_either(tmp_path):
     # The same branch judges the retrieval workload: the agent's absence
     # is refused first, so the retrieval branch is reached with the agent
-    # present and the retrieval workload missing.
+    # present and the retrieval workload missing. It carries the same
+    # property, not only the spelling.
     docs = [
         _workload("genieai-umbrella-agentservice", AGENT_COMPONENT, _env(_fixture_rows(AGENT_COMPONENT)))
     ]
@@ -281,6 +325,7 @@ def test_the_no_match_branch_of_the_retrieval_workload_names_no_knob_either(tmp_
     message = result.stdout + result.stderr
     assert "genieai.io/component=retrieval-service" in message
     assert "agent.enabled" not in message
+    assert _refused_knobs(message) == set()
 
 
 def test_two_workloads_carrying_the_label_refuse_the_ambiguity(tmp_path):

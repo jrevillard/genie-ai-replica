@@ -6676,6 +6676,13 @@ chart:parity:
     # and INTO the compared set (chart '0' vs compose '' — the explicit
     # off-state against an empty forward, recorded mayDiffer per spelling).
     # Re-measured on the chart:parity render: 344 compared, 0 gaps.
+    # 344 → 344, unchanged (#3313): the chart's own AGENT_ENABLED row — the
+    # mayDiffer row the agent-tier paragraph above still names — is gone
+    # from the render (no runtime reader since #3144 removed the switch;
+    # Compose lost its own row in the same retirement, #3142). A mayDiffer
+    # row is excluded from the compared count, so the floor does not move;
+    # the sentence above describes a row that no longer renders.
+    # Re-measured on the chart:parity render: 344 compared, 0 gaps.
     - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=344
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent

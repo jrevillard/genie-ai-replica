@@ -1083,8 +1083,27 @@ def chart_commits():
         # commits — without it the target branch's chart commits sit in
         # the same range, and an unrelated bump there launders an
         # unbumped change here.
+        # A HEAD^2 that RESOLVES is not proof of the shape (#3317): a
+        # source branch whose own tip is a merge commit — the "merge main
+        # into my branch" shape — satisfies it too, and the walk then read
+        # the OLD target tip while the branch's own commits went unjudged.
+        # The merge result is identified by its first parent EQUALING the
+        # target branch tip (the tip the result was minted from); a
+        # checkout whose target tip cannot be read keeps the legacy
+        # HEAD^2 answer, and any other shape falls back to HEAD.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
-        merged_result = rc == 0 and bool(tip)
+        head_is_merge = rc == 0 and bool(tip)
+        merged_result = False
+        if head_is_merge:
+            target_tip = target_branch_tip()
+            if target_tip is None:
+                merged_result = True
+            else:
+                rc, first = git("rev-parse", "--verify", "HEAD^1")
+                merged_result = (
+                    rc == 0 and bool(first)
+                    and first.strip().lower() == resolved(target_tip)
+                )
         head = tip if merged_result else "HEAD"
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain
@@ -1135,12 +1154,20 @@ def chart_commits():
         # inside a merge's conflict resolution leaves this listing
         # empty (#3152).
         commits = out.split("\n") if out else None
-        # The line this change is released on: the TARGET branch. In the
-        # merged-result checkout it is the merge result's FIRST parent —
-        # the target tip the result was built from. Without a merge
-        # result (the squashed checkout) it is the ref the job fetched
-        # the target branch under, when this checkout carries it.
-        line = "HEAD^1" if merged_result else target_branch_tip()
+        # The line this change is released on: the TARGET branch. The ref
+        # the job fetched it under (TARGET_LINE_REF) wins whenever the
+        # checkout carries it (#3318: the merge result's first parent is
+        # the target tip AS OF the minting — a number the line spent after
+        # that was invisible to the collision check there). Without the
+        # fetched ref, a merged-result checkout carries the line as its
+        # FIRST parent; a squashed checkout reads it from the branch under
+        # its own name.
+        if ref_exists(TARGET_LINE_REF):
+            line = TARGET_LINE_REF
+        elif merged_result:
+            line = "HEAD^1"
+        else:
+            line = target_branch_tip()
         # A merge request lands as ONE tree (the squash): only its end
         # state spends a version number.
         return base, resolved(head), commits, line, [resolved(head)]

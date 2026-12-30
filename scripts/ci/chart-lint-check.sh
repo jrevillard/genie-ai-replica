@@ -22,6 +22,14 @@
 # identity-assets chart, #3061) and the job fails when a release's gate
 # answers anything but a pass.
 #
+# The gate's fork-point scan (the branch pipeline's path) reads the
+# checkout's refs/remotes/origin/* — the branches' tips — and a checkout
+# WITHOUT them falls back to the last two chart commits of HEAD, the pair
+# this change never made. The job's checkout carries them: GIT_DEPTH: "0"
+# clones every branch of the project (the job's own variables block), and
+# the suite pins the scan's dependence on those refs (the stacked-branch
+# fixture fails without them).
+#
 # Usage (the chart:lint job, from the repository root):
 #   bash scripts/ci/chart-lint-check.sh
 # Env: CI_* as the runner provides. Exit codes: 0 = both gates passed;
@@ -116,8 +124,11 @@ fetch_target() {
     if git rev-parse --verify --quiet "refs/remotes/origin/$target" >/dev/null; then
       # The checkout carries the line under origin's own name and the
       # gate falls back to it: the fetch failed, the judgment can still
-      # be made.
-      echo "warning: the target branch ${target} could not be fetched from origin; the gate reads it under refs/remotes/origin/${target} instead" >&2
+      # be made. The failure is RECORDED all the same — the summary
+      # before every failing exit names it, so a reader who sees a red
+      # pipeline sees the failed fetch next to it.
+      target_fetch_failure="the target branch ${target} could not be fetched from origin; the gate reads it under refs/remotes/origin/${target} instead"
+      echo "warning: ${target_fetch_failure}" >&2
       return 0
     fi
     target_fetch_failure="the target branch ${target} could not be fetched from origin"
@@ -142,7 +153,7 @@ echo "$gate_out_i"
 for st in "$status_u" "$status_i"; do
   if [ "$st" -ne 0 ]; then
     if [ -n "$target_fetch_failure" ]; then
-      echo "warning: a fetch FAILED during this run, and the history it carries never arrives:" >&2
+      echo "warning: a fetch FAILED during this run, and the history it carries may be incomplete:" >&2
       echo "    - ${target_fetch_failure}" >&2
     fi
     exit "$st"

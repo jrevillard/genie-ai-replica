@@ -1825,7 +1825,7 @@ def test_the_cut_line_answer_fails_and_names_the_line(tmp_path):
     assert "The release line is HEAD" in output
 
 
-def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history(
+def test_a_merge_request_whose_release_line_is_not_carried_cannot_be_judged(
     tmp_path,
 ):
     """The release line is the merge request's TARGET branch, and the
@@ -1833,7 +1833,8 @@ def test_a_merge_request_whose_release_line_is_not_carried_asks_for_more_history
     does not carry it cannot be compared with the states the line holds
     — so the gate says it could not judge (exit 3) instead of skipping
     the comparison and answering PASS: a change that re-takes a number
-    the line spent would otherwise go green."""
+    the line spent would otherwise go green. The job FAILS on that
+    answer: no history brings a line that never arrived."""
     repo = tmp_path / "no-target"
     repo.mkdir()
     diff_base = _history(repo, [CHART_BUMP], main_count=0)
@@ -3452,11 +3453,11 @@ def _shallow_checkout(tmp_path, name, source, fetch_specs,
 
 
 def test_a_parent_branch_with_a_backdated_tip_still_guards_the_fork_point(tmp_path):
-    """A real parent whose chain is cut must keep OUT_OF_REACH even when
-    its whole fetched history is backdated before the selected fork
-    point: the shallow cut's raw parent is present and lies on HEAD's
-    line, so the branch DOES share history past the cut — the graft hid
-    the merge base, and a date comparison must not dismiss it."""
+    """A real parent whose chain is cut must still be recognised as a
+    candidate even when its whole fetched history is backdated before the
+    selected fork point: the shallow cut's raw parent is present and lies
+    on HEAD's line, so the branch DOES share history past the cut — the
+    graft hid the merge base, and a date comparison must not dismiss it."""
     source = tmp_path / "backdated-parent-source"
     source.mkdir()
     _init_repo(source)

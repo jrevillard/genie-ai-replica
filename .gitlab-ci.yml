@@ -5564,6 +5564,17 @@ chart:lint:
     # with this job's contract; MEASURED 2026-12-30 (pipeline 3263275462,
     # GPU runner): 36 s of fetch, 284 s for the whole job. Every other job
     # keeps the shallow clone.
+    #
+    # The download is paid on EVERY pipeline this job's rules match, not
+    # only on the ones that judge a chart: the rules fire on any change
+    # under charts/**, scripts/**, configs/keycloak/**, configs/grafana/**,
+    # configs/agent/**, components/agent-service/agent/kernel_contracts.py
+    # or .gitlab-ci.yml — a one-line edit to a script pays the whole
+    # history too, and the gate then answers "no chart history to compare
+    # — nothing to check". The rules stay as they are (the chart vendors
+    # copies of the grafana and keycloak sources, and the gate's own
+    # scripts live under scripts/**); the frequency is the operator's to
+    # size.
     GIT_DEPTH: "0"
     # The branches releases are published from, besides the default
     # branch — ONE owner for the release-line list (#3183, #3191): the

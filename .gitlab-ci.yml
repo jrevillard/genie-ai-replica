@@ -6686,9 +6686,9 @@ chart:parity:
     - python3 scripts/ci/agent-knob-parity.py /tmp/rendered.yaml
     # ... and its own judging is tested: a gate that stops catching a
     # drift is a silently weaker audit, so its branches run here too.
-    # The twin pins the NO-MATCH branch's advice as well (#3315): the
-    # branch names knobs for the operator to set, and a name the chart
-    # no longer accepts turns the advice into a dead end.
+    # The twin pins the NO-MATCH branch's advice as well (#3315): that
+    # branch used to name a knob for the operator to set, and a name the
+    # chart no longer accepts turns the advice into a dead end.
     - python3 -m pytest scripts/ci/test_agent_knob_parity.py -q
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION

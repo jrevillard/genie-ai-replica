@@ -46,6 +46,39 @@ def default_matches(rendered: str, manifest_default: str) -> bool:
         return rendered == manifest_default
 
 
+def row_component(row: dict) -> str | None:
+    """The workload a row is judged against.
+
+    The agent for the rows it still reads (the calibration pair),
+    the retrieval service for the family it owns now, and None for a row
+    neither reads (not judged here)."""
+    consumers = row.get("consumers") or []
+    if "agent" in consumers:
+        return AGENT_COMPONENT
+    if "retriever" in consumers:
+        return RETRIEVAL_COMPONENT
+    return None
+
+
+def judged_rows(manifest_rows: list) -> list:
+    """(component, name, default, consumers) for every row the gate judges.
+
+    The routing lives here, in the gate, so the twin can read the rule it
+    is testing instead of re-deriving it: the twin derives its own
+    EXPECTED set from the manifest (the oracle) and asserts the two agree,
+    which a copy of the rule in the test could not do."""
+    out = []
+    for row in manifest_rows:
+        name = row.get("name")
+        if not name or row.get("class") or row.get("waived"):
+            continue
+        component = row_component(row)
+        if component is None:
+            continue
+        out.append((component, name, str(row["default"]), row.get("consumers") or []))
+    return out
+
+
 def agent_workload(docs, component: str = AGENT_COMPONENT) -> tuple:
     """(name, env) of THE rendered workload of one component.
 
@@ -75,7 +108,7 @@ def agent_workload(docs, component: str = AGENT_COMPONENT) -> tuple:
             f"no rendered workload carries the {AGENT_COMPONENT_LABEL}={component} label — "
             "the tier renders on every install (no switch turns it on), so a render without "
             "the workload is not this chart's render: check the render file and the chart "
-            "it came from, or the gate judged nothing"
+            "it came from — the gate judged nothing"
         )
     if len(matches) > 1:
         names = ", ".join(name for name, _ in matches)
@@ -101,13 +134,11 @@ def main() -> int:
     }
 
     drifts = []
-    judged = 0
     waived_absent = 0
     for row in manifest.get("variables", []):
         name = row.get("name")
         if not name or row.get("class"):
             continue
-        consumers = row.get("consumers") or []
         # Only the rows READ by the deployed workloads are judged here:
         # a waived row's service-side consumers are the legacy lane's
         # shape, not a contract this gate carries.
@@ -120,16 +151,8 @@ def main() -> int:
                 )
             else:
                 waived_absent += 1
-            continue
-        # The workload the row belongs to: the agent for the rows it still
-        # reads (the calibration pair), retrieval-service for the family it
-        # owns now.
-        if "agent" in consumers:
-            component = AGENT_COMPONENT
-        elif "retriever" in consumers:
-            component = RETRIEVAL_COMPONENT
-        else:
-            continue
+    judged = 0
+    for component, name, default, consumers in judged_rows(manifest.get("variables", [])):
         env = workloads[component][1]
         judged += 1
         if name not in env:
@@ -137,10 +160,10 @@ def main() -> int:
                 f"{name}: the {component} env surface reads it (manifest consumers: "
                 f"{', '.join(consumers)}) but the rendered {component} carries no such row"
             )
-        elif not default_matches(str(env[name]), str(row["default"])):
+        elif not default_matches(str(env[name]), default):
             drifts.append(
                 f"{name}: the render carries {env[name]!r} but the manifest default is "
-                f"{row['default']!r} — the template and the manifest disagree"
+                f"{default!r} — the template and the manifest disagree"
             )
 
     if drifts:

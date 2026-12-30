@@ -6506,8 +6506,8 @@ chart:parity:
   interruptible: true
   before_script:
     # The image carries helm, kubectl, curl and bash; only python3 +
-    # pyyaml need installing.
-    - apk add --no-cache python3 py3-yaml
+    # pyyaml need installing (plus pytest, for the gate's own twin).
+    - apk add --no-cache python3 py3-yaml py3-pytest
     - helm dependency update charts/genieai-umbrella
   script:
     # The OPEA tier must be ON: the gate compares the AI services too, and
@@ -6684,6 +6684,12 @@ chart:parity:
     # The manifest and the chart are the same checkout, so the render is
     # always judged against the contract it was rendered from.
     - python3 scripts/ci/agent-knob-parity.py /tmp/rendered.yaml
+    # ... and its own judging is tested: a gate that stops catching a
+    # drift is a silently weaker audit, so its branches run here too.
+    # The twin pins the NO-MATCH branch's advice as well (#3315): the
+    # branch names knobs for the operator to set, and a name the chart
+    # no longer accepts turns the advice into a dead end.
+    - python3 -m pytest scripts/ci/test_agent_knob_parity.py -q
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

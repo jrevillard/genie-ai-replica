@@ -73,7 +73,9 @@ def agent_workload(docs, component: str = AGENT_COMPONENT) -> tuple:
     if not matches:
         raise SystemExit(
             f"no rendered workload carries the {AGENT_COMPONENT_LABEL}={component} label — "
-            "render with the agent tier enabled (agent.enabled=true), or the gate judged nothing"
+            "the tier renders on every install (no switch turns it on), so a render without "
+            "the workload is not this chart's render: check the render file and the chart "
+            "it came from, or the gate judged nothing"
         )
     if len(matches) > 1:
         names = ", ".join(name for name, _ in matches)

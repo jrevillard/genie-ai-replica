@@ -9,6 +9,7 @@ const {
   versionAllowsRootRetry,
   dirnamePosix
 } = require('../../src/domain/repository/path-resolution');
+const domainPath = require('../../src/domain/repository/path-resolution');
 
 describe('path-resolution — classifyPathValue (SPEC §6 resolution rules 1-3)', () => {
   test('a URI scheme is external — never an in-bundle reference', () => {
@@ -231,5 +232,56 @@ describe('path-resolution — dirnamePosix (the per-concept dir derived from the
   test('windows separators and leading ./ normalize', () => {
     expect(dirnamePosix('sub\\a.md')).toBe('sub');
     expect(dirnamePosix('./sub/a.md')).toBe('sub');
+  });
+});
+
+describe('W5.3 supersededByCandidates (SPEC §5.4/§6.2 via ADR okf-046, #3288)', () => {
+  test('an in-bundle relative path yields the candidate concept ids, dir-join first', () => {
+    const r = domainPath.supersededByCandidates('replacements/new-name.md', {
+      containingDir: 'concepts',
+      declaredVersion: '0.3'
+    });
+    expect(r.kind).toBe('candidates');
+    expect(r.ids).toEqual(['new-name']);
+  });
+
+  test('a bare sibling name resolves from the containing dir', () => {
+    const r = domainPath.supersededByCandidates('new-name.md', { containingDir: 'sub/deep', declaredVersion: '0.3' });
+    expect(r.kind).toBe('candidates');
+    expect(r.ids).toEqual(['new-name']);
+  });
+
+  test('an external URL is kind external — never a concept id', () => {
+    const r = domainPath.supersededByCandidates('https://example.org/new.md', {
+      containingDir: '',
+      declaredVersion: '0.3'
+    });
+    expect(r.kind).toBe('external');
+    expect(r.ids).toEqual([]);
+  });
+
+  test('a fragment-only value is invalid', () => {
+    expect(domainPath.supersededByCandidates('#top', { containingDir: '', declaredVersion: '0.3' }).kind).toBe(
+      'invalid'
+    );
+  });
+
+  test('a non-string or empty value is invalid (§5.4: ONE path)', () => {
+    expect(domainPath.supersededByCandidates(42, { containingDir: '', declaredVersion: '0.3' }).kind).toBe('invalid');
+    expect(domainPath.supersededByCandidates('', { containingDir: '', declaredVersion: '0.3' }).kind).toBe('invalid');
+  });
+
+  test('percent-escapes decode before the id is derived (§6.1) — decoded first, raw spelling second', () => {
+    const r = domainPath.supersededByCandidates('Report%202.md', { containingDir: '', declaredVersion: '0.3' });
+    expect(r.kind).toBe('candidates');
+    // both candidate spellings ride as candidate ids — the caller's bundle
+    // check decides which (if either) names a stored concept row
+    expect(r.ids).toEqual(['Report 2', 'Report%202']);
+  });
+
+  test('a 0.2-declared bundle keeps the §12.1 root-retry candidates', () => {
+    const r = domainPath.supersededByCandidates('old-name.md', { containingDir: 'sub', declaredVersion: '0.2' });
+    expect(r.kind).toBe('candidates');
+    expect(r.ids[0]).toBe('old-name'); // dir-join first: sub/old-name → 'old-name' (basename identity)
   });
 });

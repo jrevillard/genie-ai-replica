@@ -165,6 +165,41 @@ function createConformanceService(deps) {
       });
     }
 
+    // W5.3 (SPEC §5.4, ADR okf-046): superseded_by — ONE path (§6.2) to the
+    // replacing concept, meaningful only with `status: deprecated`. The
+    // RESOLUTION ran at ingest (the intake dir + the bundle inventory live
+    // there); this pass reads its VERDICT off the parsed doc and owns the
+    // vocabulary: SUPERSEDED_UNRESOLVED (external, or names no stored
+    // concept) and SUPERSEDED_WITHOUT_DEPRECATED (set while status says
+    // otherwise). Both warnings — §5.4 is additive, never a bundle error.
+    if (
+      p.frontmatter &&
+      p.frontmatter.superseded_by !== undefined &&
+      p.frontmatter.superseded_by !== null &&
+      p.frontmatter.superseded_by !== ''
+    ) {
+      if (p.superseded_by_external) {
+        push(
+          'SUPERSEDED_UNRESOLVED',
+          `superseded_by "${p.frontmatter.superseded_by}" points outside the bundle — it never names a concept here`,
+          'frontmatter.superseded_by'
+        );
+      } else if (!p.superseded_by) {
+        push(
+          'SUPERSEDED_UNRESOLVED',
+          `superseded_by "${p.frontmatter.superseded_by}" names no concept in this bundle`,
+          'frontmatter.superseded_by'
+        );
+      }
+      if (p.frontmatter.status !== 'deprecated') {
+        push(
+          'SUPERSEDED_WITHOUT_DEPRECATED',
+          `superseded_by is meaningful only with "status: deprecated" (this concept is "${p.frontmatter.status || 'unstatused'}")`,
+          'frontmatter.superseded_by'
+        );
+      }
+    }
+
     // V4: SOURCE_MISSING_RESOURCE (warning)
     if (Array.isArray(p.sources)) {
       p.sources.forEach((s, i) => {

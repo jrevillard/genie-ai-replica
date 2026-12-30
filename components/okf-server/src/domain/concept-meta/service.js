@@ -276,6 +276,7 @@ function createConceptMetaService(deps) {
       trust_tier: p.trust_tier || 'unverified',
       stale_after: staleAfter,
       stale_after_instant: p.stale_after_instant ?? null, // W2.3: ms instant; null = never fresh (legacy rows have no column at all)
+      superseded_by: typeof p.superseded_by === 'string' && p.superseded_by ? p.superseded_by : null, // W5.3: the RESOLVED replacing concept (§5.4); null = none/unresolved
       verified: p.verified ?? null,
       sources: Array.isArray(p.sources) ? p.sources : [],
       pii_state: 'unknown', // superseded on scan (2.8 pii-service); never downgraded on update
@@ -1127,6 +1128,14 @@ function createConceptMetaService(deps) {
       status: parsed.status || existing.status,
       stale_after: parsed.stale_after || null,
       stale_after_instant: parsed.stale_after_instant ?? null, // W2.3 (#3276)
+      // W5.3 (#3288): the resolved supersede column travels the patch the
+      // same way verified does — the parse this patch receives (the editor
+      // re-parse) carries no bundle inventory, so an absent resolution keeps
+      // the stored value; the next import re-resolves against the bundle.
+      superseded_by:
+        typeof parsed.superseded_by === 'string' && parsed.superseded_by
+          ? parsed.superseded_by
+          : existing.superseded_by || null,
       trust_tier: parsed.trust_tier || existing.trust_tier,
       // F1 (#3288, W2.1): the tier's first-class input travels WITH the
       // recomputed tier — the patch already replaces the frontmatter

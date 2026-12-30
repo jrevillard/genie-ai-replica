@@ -1497,3 +1497,114 @@ describe('W5.1 index frontmatter merge (SPEC §8.1 MUST, #3288)', () => {
     expect(call[1].frontmatter).toEqual({ title: 'New', type: 'topic' }); // replaced, no ghost keys
   });
 });
+
+describe('W5.3 superseded_by resolution (SPEC §5.4/§6.4, ADR okf-046, #3288)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // the file-wide conformance mock returns static [] — these tests need the
+    // REAL validator so the W5.3 warnings actually emit (the resolution
+    // verdict rides the parsed doc into validateConcept). The store port is
+    // a stub: validateConcept never touches it.
+    conformanceService.validateConcept.mockImplementation(
+      require('../src/domain/conformance/service').createConformanceService({
+        store: {
+          repoMetrics: async () => ({}),
+          debtByRepos: async () => ({})
+        },
+        statusValues: ['draft', 'stable', 'deprecated']
+      }).validateConcept
+    );
+    parserService.parseConcept.mockImplementation(async (markdown, ctx) => {
+      const m = matter(markdown);
+      return {
+        concept_id: ctx.path.replace(/.md$/, ''),
+        repo_id: ctx.repo_id,
+        path: ctx.path,
+        frontmatter: m.data,
+        body: markdown,
+        status: 'stable',
+        sources: [],
+        links: []
+      };
+    });
+  });
+
+  test('a resolvable superseded_by lands first-class on the meta row', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (_r, cid) =>
+      cid === 'replacement' ? { repo_id: _r, concept_id: cid } : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'old-page.md',
+            frontmatter: { title: 'Old', type: 'topic', status: 'deprecated', superseded_by: './replacement.md' },
+            body: '# Old'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].superseded_by).toBe('replacement');
+  });
+
+  test('an UNRESOLVABLE superseded_by stores null and persists SUPERSEDED_UNRESOLVED (warning)', async () => {
+    conceptMeta.getConceptMeta.mockResolvedValue(null);
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'old-page.md',
+            frontmatter: { title: 'Old', type: 'topic', status: 'deprecated', superseded_by: './gone.md' },
+            body: '# Old'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].superseded_by).toBeNull();
+    const persisted = conformanceService.persistConformanceIssues.mock.calls.at(-1);
+    expect(persisted[2]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'SUPERSEDED_UNRESOLVED', severity: 'warning' })])
+    );
+  });
+
+  test('superseded_by WITHOUT status deprecated persists SUPERSEDED_WITHOUT_DEPRECATED (warning)', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (_r, cid) =>
+      cid === 'replacement' ? { repo_id: _r, concept_id: cid } : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'old-page.md',
+            frontmatter: { title: 'Old', type: 'topic', status: 'stable', superseded_by: './replacement.md' },
+            body: '# Old'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const persisted = conformanceService.persistConformanceIssues.mock.calls.at(-1);
+    expect(persisted[2]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'SUPERSEDED_WITHOUT_DEPRECATED', severity: 'warning' })])
+    );
+  });
+
+  test('no superseded_by → no column noise, no issues', async () => {
+    conceptMeta.getConceptMeta.mockResolvedValue(null);
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      { concepts: [{ path: 'plain.md', frontmatter: { title: 'Plain', type: 'topic' }, body: '# Plain' }] },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].superseded_by).toBeNull();
+    expect(conformanceService.persistConformanceIssues.mock.calls.at(-1)[2]).toEqual([]);
+  });
+});

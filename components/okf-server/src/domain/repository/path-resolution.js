@@ -188,10 +188,76 @@ function dirnamePosix(p) {
   return segs.join('/');
 }
 
+/**
+ * Normalize a concept path / link target to a concept_id: POSIX separators,
+ * strip leading `/` and `./`, strip the `.md` suffix (PRD glossary). MOVED
+ * here from the parser (W5.3) — it is the path domain's identity rule and
+ * `supersededByCandidates` composes it; the parser consumes it from here
+ * (the reverse edge would be a cycle).
+ *
+ * @param {string} p
+ * @returns {string|undefined}
+ */
+function conceptIdFromPath(p) {
+  if (!p) return undefined;
+  let s = String(p).replace(/\\/g, '/'); // force POSIX
+  // strip leading slashes and ./ segments (loop to handle combinations like .//foo)
+  let changed = true;
+  while (changed) {
+    changed = false;
+    if (s.startsWith('/')) {
+      s = s.replace(/^\/+/, '');
+      changed = true;
+    }
+    if (s.startsWith('./')) {
+      s = s.slice(2);
+      changed = true;
+    }
+  }
+  if (s.toLowerCase().endsWith('.md')) s = s.slice(0, -3);
+  // Concept ids are BASENAMES (zip intake strips folder prefixes — 2026-08-30):
+  // a link target like "concepts/service-directory.md" or "kenya-okf/index.md"
+  // must resolve to "service-directory" / "index", or the author link points
+  // at a concept id that does not exist (live-caught: the Kenya Government
+  // Services index's links carried a concepts/ prefix and its graph edges
+  // dead-ended). Folder structure in a link target is presentation.
+  s = s.split('/').pop() || s;
+  return s || undefined;
+}
+
+/**
+ * W5.3 (SPEC §5.4/§6.2 via ADR okf-046, #3288): the `superseded_by` path
+ * field's CANDIDATE concept ids, in §6 resolution order. PURE — the caller
+ * picks the first id that EXISTS in its bundle inventory (flattened intake
+ * keeps basename identity) and treats a miss as SUPERSEDED_UNRESOLVED.
+ * One path only (§5.4); a non-string or empty value is invalid. External
+ * values (a URI scheme) are kind 'external' — the field points OUTSIDE the
+ * bundle, never a concept.
+ *
+ * @param {unknown} value the raw frontmatter value
+ * @param {{containingDir?: string, declaredVersion?: string}} ctx
+ * @returns {{kind: 'candidates'|'external'|'invalid', ids: string[]}}
+ */
+function supersededByCandidates(value, { containingDir = '', declaredVersion } = {}) {
+  if (typeof value !== 'string' || !value) return { kind: 'invalid', ids: [] };
+  const c = classifyPathValue(value);
+  if (c.kind === 'external') return { kind: 'external', ids: [] };
+  if (c.kind !== 'in-bundle') return { kind: 'invalid', ids: [] };
+  const { candidates } = resolvePathField(value, { containingDir, declaredVersion });
+  const ids = [];
+  for (const cand of candidates) {
+    const id = conceptIdFromPath(cand);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return { kind: 'candidates', ids };
+}
+
 module.exports = {
   classifyPathValue,
   resolvePathField,
   versionAllowsRootRetry,
   dirnamePosix,
-  normalizeBundlePath
+  normalizeBundlePath,
+  conceptIdFromPath,
+  supersededByCandidates
 };

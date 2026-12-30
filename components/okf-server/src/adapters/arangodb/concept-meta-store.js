@@ -116,7 +116,7 @@ function createConceptMetaStore({ getDb, aql }) {
   }
 
   const SORT = `SORT (m.index_status == 'failed' ? 0 : (m.index_status == 'parsed' ? 1 : 2)), m.title`;
-  const KEEP = `RETURN KEEP(m, ["repo_id", "concept_id", "path", "dir", "title", "type", "labels", "tags", "summary",
+  const KEEP = `RETURN KEEP(m, ["repo_id", "concept_id", "path", "dir", "superseded_by", "title", "type", "labels", "tags", "summary",
          "is_index", "index_status", "content_hash", "trust_tier", "sources", "chunk_count",
          "lifecycle_status", "pii_state", "pii_hits_summary", "pii_scanned_at",
          "conformance_issues", "created_at", "updated_at",

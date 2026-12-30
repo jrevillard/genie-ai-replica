@@ -25,7 +25,13 @@
 'use strict';
 
 const { parseTimestamp } = require('../timestamps');
-const { classifyPathValue, resolvePathField, versionAllowsRootRetry, dirnamePosix } = require('./path-resolution');
+const {
+  classifyPathValue,
+  resolvePathField,
+  versionAllowsRootRetry,
+  dirnamePosix,
+  conceptIdFromPath
+} = require('./path-resolution');
 
 class ParseError extends Error {
   constructor(code, message, status) {
@@ -84,37 +90,6 @@ function deriveTrustTier(verified, generated) {
   if (current.length === 0) return 'unverified';
   const anyHuman = current.some((entry) => entry.by.startsWith('human:'));
   return anyHuman ? 'human-reviewed' : 'machine-confirmed';
-}
-
-/**
- * Normalize a concept path / link target to a concept_id: POSIX separators,
- * strip leading `/` and `./`, strip the `.md` suffix (PRD glossary).
- */
-function conceptIdFromPath(p) {
-  if (!p) return undefined;
-  let s = String(p).replace(/\\/g, '/'); // force POSIX
-  // strip leading slashes and ./ segments (loop to handle combinations like .//foo)
-  let changed = true;
-  while (changed) {
-    changed = false;
-    if (s.startsWith('/')) {
-      s = s.replace(/^\/+/, '');
-      changed = true;
-    }
-    if (s.startsWith('./')) {
-      s = s.slice(2);
-      changed = true;
-    }
-  }
-  if (s.toLowerCase().endsWith('.md')) s = s.slice(0, -3);
-  // Concept ids are BASENAMES (zip intake strips folder prefixes — 2026-08-30):
-  // a link target like "concepts/service-directory.md" or "kenya-okf/index.md"
-  // must resolve to "service-directory" / "index", or the author link points
-  // at a concept id that does not exist (live-caught: the Kenya Government
-  // Services index's links carried a concepts/ prefix and its graph edges
-  // dead-ended). Folder structure in a link target is presentation.
-  s = s.split('/').pop() || s;
-  return s || undefined;
 }
 
 /**

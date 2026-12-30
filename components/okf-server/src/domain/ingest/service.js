@@ -18,7 +18,7 @@ const { assertPort } = require('../port-check');
 
 const { PORT_MEMBERS } = require('../../ports/ingest-store');
 const { RESERVED_NON_CONCEPT_BASENAMES, isRootConceptId } = require('../repository/okf-vocabulary');
-const { dirnamePosix } = require('../repository/path-resolution');
+const { dirnamePosix, supersededByCandidates } = require('../repository/path-resolution');
 
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
  * orchestrator is the sole injector (a caller must not re-scope concepts). */
@@ -438,6 +438,43 @@ function createIngestService(deps) {
     // W4.1: the intake's containing directory rides the parsed doc so 4b
     // persists it first-class (the parser never sees the raw entry name).
     if (typeof raw.dir === 'string') parsed.dir = raw.dir;
+
+    // W5.3 (SPEC §5.4/§6.2, ADR okf-046): resolve `superseded_by` HERE — the
+    // intake dir is the knowledge (the parse sees only the flattened path),
+    // and the §6.4 "names a concept in THIS bundle" verdict needs the bundle
+    // inventory. The resolved id lands first-class (parsed.superseded_by);
+    // the WARNINGS are emitted by the 4c conformance pass (the vocabulary
+    // owner — validateConcept reads the resolved fields off the parsed doc).
+    // Fail-soft per concept: a resolution error degrades to null + the
+    // unresolved warning, never an import failure.
+    const sbRaw = parsed.frontmatter ? parsed.frontmatter.superseded_by : undefined;
+    parsed.superseded_by = null;
+    parsed.superseded_by_external = false;
+    if (typeof sbRaw === 'string' && sbRaw) {
+      try {
+        const cand = supersededByCandidates(sbRaw, {
+          containingDir: typeof raw.dir === 'string' ? raw.dir : dirnamePosix(parsed.path || ''),
+          declaredVersion: parsed.frontmatter.okf_version
+        });
+        if (cand.kind === 'external') {
+          parsed.superseded_by_external = true;
+        } else if (cand.kind === 'candidates') {
+          for (const id of cand.ids) {
+            const row = await conceptMetaService.getConceptMeta(repo_id, id);
+            if (row) {
+              parsed.superseded_by = id;
+              break;
+            }
+          }
+        }
+      } catch (err) {
+        logger.warn('Import: superseded_by resolution failed (non-fatal — treated as unresolved)', {
+          repo_id,
+          concept_id: parsed.concept_id,
+          error: err.message
+        });
+      }
+    }
 
     // TYPE INFERENCE (David's categorization spec, 2026-09-05): classify when
     // a strategy was requested — unknown/absent resolves to heuristics (the

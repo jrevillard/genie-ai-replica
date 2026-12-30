@@ -1,6 +1,6 @@
 ---
 title: "Slim Image Variants"
-description: "The slim image variants of the model-serving images — what they drop, when to pin them, and how they differ from the default images."
+description: "The slim image variant of the dataprep — what it drops, when to pin it, and how it differs from the default image."
 weight: 8
 section: "deploy"
 aliases:
@@ -21,7 +21,7 @@ legacy-query family, #3143):
 | `:main-slim` (and `:main-slim-<sha>`) | the same service code, with PyTorch's **CPU** build and the packages no service imports left out | every model call goes to an external GPU API |
 | `:latest-slim` (and `:vX.Y.Z-slim`) | the slim build of the latest **release** — the same variant, of the released images rather than of the branch | every model call goes to an external GPU API, and the deployment follows the release rather than the branch |
 
-Both tags carry the **same service code and the same versions of every
+Both variants carry the **same service code and the same versions of every
 library** — only the installed dependency set differs. The slim variant is
 not a different release: it is the same release, built without the weight a
 CPU-only node never reads.
@@ -51,17 +51,15 @@ Measured on one host, same base image:
 
 ## What the slim variant drops, per image
 
-The slim variants carry **no model stack at all** — no PyTorch, no CUDA
+The slim variant carries **no model stack at all** — no PyTorch, no CUDA
 wheels, no local weights:
 
-- **dataprep** — the slim dataprep delegates the document conversion to a
-  remote docling-serve and carries no local model stack.
-  sentence-transformers model locally only when **no** embedding endpoint is
-  configured; the slim image therefore needs a remote embedding endpoint,
-  which the external-GPU mode always has.
 - **dataprep** — no local document converter, no OCR, no EasyOCR models, no
   JVM (the JVM belongs to pyspark, which only the default lock carries).
-  The conversion is delegated to a remote docling-serve.
+  The conversion is delegated to a remote docling-serve, and no local
+  embedding model: it loads a sentence-transformers model only when no
+  embedding endpoint is configured, so the slim image needs a remote
+  embedding endpoint — which the external-GPU mode always has.
 
 ## What the slim dataprep needs from the operator
 
@@ -123,14 +121,14 @@ It applies to the dataprep image and to nothing else. A
 per-image pin (`opea.dataprep.image.tag` in Kubernetes,
 `GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG` in Compose) names the EXACT tag and never
 gets the suffix — in Compose, that pin is a line **you** add to your `.env`
-(the template declares no per-service tag for the three, because such a
-line would shadow the version and the variant).
+(the template declares the dataprep's per-service tag EMPTY, so the
+global tag plus the suffix fall through until you pin it).
 
 The knob COMPOSES `<version><suffix>` — the version it is applied to must be
 a tag the CI publishes a slim build of: the branch tag (`main`) or a release
 tag (`v2.1.0`). It does not compose the immutable sha-pinned form
 (`:main-slim-<sha>`), because the CI publishes that one with the suffix
-BEFORE the sha — so pin it by name (`GENIE_AI_RERANKER_IMAGE_TAG=main-slim-<sha>`),
+BEFORE the sha — so pin it by name (`GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG=main-slim-<sha>`),
 which the per-image pin does verbatim.
 
 Pinning a **digest** works the same way — the digest is of the slim

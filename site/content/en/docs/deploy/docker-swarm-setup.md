@@ -293,9 +293,10 @@ document conversion to a remote docling-serve, so it needs
 `DOCLING_ENDPOINT` set (see **Section 14**).
 
 On Compose, a per-image pin for the dataprep is a line **you** add to
-your `.env` (`GENIE_AI_RERANKER_IMAGE_TAG=v2.1.0`): the template declares
-no per-service tag for them, because such a line would shadow the version
-and the variant. A pin names the EXACT tag — it never receives the suffix.
+your `.env` (`GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG=v2.1.0`): the compose
+template declares the dataprep's per-service tag EMPTY (the global tag
+plus the suffix fall through), so the pin you add names the EXACT tag —
+it never receives the suffix.
 
 ### 5e. Custom or air-gapped registries
 

@@ -267,13 +267,17 @@ as written. The amendment concerns HOW the "agent off" posture is refused:
 posture is NOT EXPRESSIBLE. The `agent.enabled` switch was deleted with
 the legacy family it bridged to (#3144): the agent tier renders
 UNCONDITIONALLY (`charts/genieai-umbrella/values.yaml` §`agent`, header
-comment; `templates/services/agent-service.yaml:3-8`;
-`templates/services/backend.yaml:16`;
-`templates/services/retrieval-service.yaml:7`), and there is no value an
-operator could set that produces an agent-less chart. The ADR R3 render
-refusal's intent — "an agent off with no legacy must never render green
-with no chat path" — is met by absence of the switch, not by a `fail`
-guard, and there is nothing left for a `fail` guard to guard.
+comment; `charts/genieai-umbrella/templates/services/agent-service.yaml:3-8`;
+`charts/genieai-umbrella/templates/services/backend.yaml:16`;
+`charts/genieai-umbrella/templates/services/retrieval-service.yaml:7`),
+and there is no value an operator could set that produces an agent-less
+chart. The defect the ADR R3 render refusal exists to close is on the
+record verbatim — "today an agent off with no legacy renders green with
+no chat path" (`docs/adr/agentic-018-agentic-platform-target.md:136-137`)
+— and the deletion meets its intent by absence of the switch, not by a
+`fail` guard: the posture cannot be declared, so it can never render
+green with no chat path, and there is nothing left for a `fail` guard to
+guard.
 
 **Evidence, checked on the post-deletion tree (this section's commit):**
 
@@ -294,7 +298,13 @@ guard, and there is nothing left for a `fail` guard to guard.
   and ONE dead setter: the chart's agent env list still renders a literal
   `AGENT_ENABLED=1` row (`charts/genieai-umbrella/templates/services/agent-service.yaml:512`,
   in the `$tuningEnv` family) that nothing consumes; follow-up #3313
-  carries its disposal. §4's `kubectl set env deploy/<backend>
+  carries its disposal. Two stale SCHEMA descriptions ride the same
+  dead-knob class: `charts/genieai-umbrella/values.schema.json:672`
+  (retrieval) and `:871` (webSearch) still present `agent.enabled` as a
+  live gate — "Requires agent.enabled (the render refuses a sub-tier
+  without its parent)" — though the key can no longer be set
+  (`additionalProperties: false`, no template reads it); follow-up #3314
+  carries them. §4's `kubectl set env deploy/<backend>
   AGENT_ENABLED=0` lever no longer configures anything.
 - The agent tier renders with no second leg: the chart records it where
   the tier's rows are written — "The agent tier renders unconditionally

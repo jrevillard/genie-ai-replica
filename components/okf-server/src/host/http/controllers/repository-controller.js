@@ -19,6 +19,7 @@ const {
   sinceQuerySchema
 } = require('../validators/repository-validator.js');
 const { intentName, nameFromSource, slugFor } = require('../../../../src/domain/repository/slug');
+const { isRootConceptId } = require('../../../../src/domain/repository/okf-vocabulary');
 // Story #978 — metrics helpers (fail-soft if OTel collector is unavailable).
 // Lazy + try/catch because getMeter() may throw at module-load when the SDK
 // is uninitialized (notably in jest unit tests that mock the shared-lib).
@@ -1866,7 +1867,7 @@ function createRepositoryController({
       // and body/label writes anywhere else, stay frozen until retract (their
       // content is baked into the serving graph's chunks).
       const repoDoc = await repoService.getById(repo_id, { authz: authzForService(req) });
-      if (!(concept_id === 'index' && hasMarkdown)) {
+      if (!(isRootConceptId(concept_id) && hasMarkdown)) {
         assertWritable(repoDoc);
       }
       let updated;

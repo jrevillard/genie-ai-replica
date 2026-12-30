@@ -746,12 +746,13 @@ describe('W5.1 review round — the split carries the intake dir (code-review fi
     }
   });
 
-  test('a row with NO dir field (legacy) still splits cleanly (no undefined dir stamped)', async () => {
+  test('a row with NO dir field (legacy) still splits cleanly (parts carry undefined — writer derives)', async () => {
     getConceptMeta.mockResolvedValue(META_ROW({}));
     await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
     for (const call of upsertConceptMeta.mock.calls) {
-      // the parsed part carries NO dir key — buildMetaDoc falls back to the path's dirname
-      expect(Object.prototype.hasOwnProperty.call(call[1], 'dir')).toBe(false);
+      // buildMetaDoc's typeof guard treats undefined exactly like absence —
+      // dirnamePosix(path) fallback
+      expect(call[1].dir).toBeUndefined();
     }
   });
 });

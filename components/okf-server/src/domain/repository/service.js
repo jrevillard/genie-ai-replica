@@ -520,6 +520,14 @@ function createRepositoryService(deps) {
     // update(): no immutable-field dance, no serving lock (a re-import of a
     // serving repo carries the same authorial frontmatter it always had, and
     // §8.1's merge keeps whatever the curator saved verbatim).
+    // KNOWN GAP (code-review round, accepted): the read-merge-write here is
+    // not serialized — POST /:repo_id/import has no guard against a
+    // concurrent import (the documented BUG-17 class), and two interleaved
+    // imports could each write a bundle_metadata map missing the other's
+    // keys. Accepted because the same concurrency already races the concept
+    // rows wholesale; the merge bias is the LAST import's view, and the
+    // remedy (serialize per-repo imports) is BUG-17's remedy, not this
+    // method's.
     async ingestBundleMetadata(repo_id, bundleMeta, _actor) {
       return deps.withSpan('okf.repo.ingestBundleMetadata', async (span) => {
         span.setAttribute('okf.repo_id', repo_id);
@@ -529,12 +537,19 @@ function createRepositoryService(deps) {
           recordOp('ingestBundleMetadata', 'not_found');
           throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
         }
+        // ONE validity rule for an authorial value — present, a non-empty
+        // string — applied to the §8.1 keys and to the DECLARATION alike
+        // (relaxing it later is a one-line edit here, not a two-guard drift).
         const KEYS = ['okf_version', 'title', 'description', 'license'];
+        const authorialValue = (k) =>
+          Object.prototype.hasOwnProperty.call(meta, k) && typeof meta[k] === 'string' && meta[k] ? meta[k] : null;
+        const declared = authorialValue('okf_version');
         const merged = { ...(existing.bundle_metadata || {}) };
         let touched = false;
         for (const k of KEYS) {
-          if (Object.prototype.hasOwnProperty.call(meta, k) && typeof meta[k] === 'string' && meta[k]) {
-            merged[k] = meta[k];
+          const v = authorialValue(k);
+          if (v) {
+            merged[k] = v;
             touched = true;
           }
         }
@@ -542,13 +557,8 @@ function createRepositoryService(deps) {
         if (touched) setFields.bundle_metadata = merged;
         // The DECLARED version: the authorial string wins verbatim over the
         // registry default (a re-declaration with the same string is a no-op).
-        if (
-          Object.prototype.hasOwnProperty.call(meta, 'okf_version') &&
-          typeof meta.okf_version === 'string' &&
-          meta.okf_version &&
-          meta.okf_version !== existing.okf_version
-        ) {
-          setFields.okf_version = meta.okf_version;
+        if (declared && declared !== existing.okf_version) {
+          setFields.okf_version = declared;
         }
         if (!Object.keys(setFields).length) {
           recordOp('ingestBundleMetadata', 'noop');

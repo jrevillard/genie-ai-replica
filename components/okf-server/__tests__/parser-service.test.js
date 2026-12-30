@@ -39,7 +39,8 @@ describe('parser-service — parseConcept', () => {
     });
 
     test('v0.2 families extracted', () => {
-      expect(result.generated).toEqual({ by: 'agent/llm', at: '2026-08-12T10:00:00.000Z' });
+      // W5.2: the authorial string passes through VERBATIM (no js-yaml Date artifact to re-spell).
+      expect(result.generated).toEqual({ by: 'agent/llm', at: '2026-08-12T10:00:00Z' });
       expect(result.status).toBe('stable');
       expect(result.stale_after).toBe('2026-12-31');
       expect(result.sources).toEqual([{ resource: 'https://example.com/source-1', author: 'Example Org' }]);
@@ -66,7 +67,7 @@ describe('parser-service — parseConcept', () => {
     });
 
     test('timestamp → generated.at (legacy fallback)', () => {
-      expect(result.generated).toEqual({ at: '2025-01-15T08:00:00.000Z' });
+      expect(result.generated).toEqual({ at: '2025-01-15T08:00:00Z' });
     });
 
     test('body # Citations → sources (legacy fallback)', () => {

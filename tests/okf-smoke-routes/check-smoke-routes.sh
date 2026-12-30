@@ -72,8 +72,8 @@ OKF_SRC="${2:-components/okf-server}"
 # the extractor must find — a new harness, a deleted citation or an
 # extraction regression moves it), how many files carry citations, and how
 # many RETIRED routes the table currently carries.
-EXPECTED_OKF_CITATIONS=175
-EXPECTED_CITATION_FILES=10
+EXPECTED_OKF_CITATIONS=187
+EXPECTED_CITATION_FILES=11
 EXPECTED_RETIRED_ROUTES=1
 
 run_gate() { # $1 = harness dir, $2 = report file, $3 = okf src (default the real one)

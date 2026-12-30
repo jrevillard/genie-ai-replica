@@ -87,16 +87,6 @@ einops==0.8.2
 # old docling; from 2.142.0 nothing brings it, so the package is
 # declared here. Same version the inherited lock carried (1.7.2; no
 # newer release of the line, no pillow cap — verified on PyPI).
-#
-# KNOWN PRE-EXISTING BREAK, not this move's regression: easyocr 1.7.2's
-# recognition path calls PIL.Image.BICUBIC (easyocr/recognition.py,
-# AlignCollate) — that alias was removed in Pillow 9.1, and the lock's
-# Pillow was already 11.3.0 before this file existed. The first OCR
-# recognition on the local-model path raises AttributeError today, on
-# the inherited lock and on this one; upstream easyocr is dormant, so
-# the local-model OCR path needs a rewrite (rapidocr — the OCR engine
-# docling itself switched to — or an easyocr fork) before it can serve.
-# Do not read "no pillow cap" as "runs under the lock's Pillow".
 easyocr==1.7.2
 # fastapi: W-A222 (#3169) already moved the inherited lock to 0.168.4 —
 # carried forward unchanged (starlette 1.11.2 and

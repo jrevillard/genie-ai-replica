@@ -36,8 +36,10 @@ variables:
   #
   # ONE job overrides this: chart:lint, which judges a chart change against
   # the release line it lands on and therefore needs that line WHOLE (see
-  # the job's own variables block). It pays the full-clone download for one
-  # judgment — the operator accepted that cost. MEASURED 2026-12-30
+  # the job's own variables block). It pays the full-clone download for the
+  # judgment that job makes — and MORE than the chart changes pay it: the
+  # job's rules fire on scripts/** and .gitlab-ci.yml too (see the job's
+  # own variables block). The operator accepted that cost. MEASURED 2026-12-30
   # (pipeline 3263275462): the GPU runner spent 36 s fetching (the
   # get_sources step's fetch→checkout span) and 284 s on the whole job; the
   # CPU runner spent 23 s fetching, then died on a runner image-pull

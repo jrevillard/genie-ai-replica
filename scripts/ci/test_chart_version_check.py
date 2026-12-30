@@ -2183,12 +2183,23 @@ def _ran_fetch(invocations, remote=None, refspec=None):
 
 def _assert_fetch_failure_reported(proc, heading, causes, returncode=1):
     """The report is on stderr: a heading, `    - <cause>` lines, and each
-    cause was warned on immediately when the fetch failed."""
+    cause was warned on immediately when the fetch failed.
+
+    The cause is matched against the bullets EXACTLY: one cause is a
+    prefix of another (the plain failure's wording against the fallback's),
+    and a substring match cannot tell them apart — a script that took the
+    fallback for a branch that does not exist would pass the plain
+    failure's test."""
     assert proc.returncode == returncode
     assert heading in proc.stderr
+    bullets = {
+        line[len("    - "):]
+        for line in proc.stderr.splitlines()
+        if line.startswith("    - ")
+    }
     for cause in causes:
         assert f"warning: {cause}" in proc.stderr
-        assert f"    - {cause}" in proc.stderr
+        assert cause in bullets, (cause, bullets)
 
 
 def test_the_gate_runner_fetches_the_target_branch_whole(tmp_path):

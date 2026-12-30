@@ -58,7 +58,7 @@ For service-to-service contracts, see
 |---|---|---|
 | Node.js | 22.x LTS | Frontend, backend, document-repository, shared/lib |
 | npm | 9.x or later | JS dependency management |
-| Python | 3.11 or later | OPEA services (chatqna, dataprep, retriever, reranker, embedding) |
+| Python | 3.11 or later | The OPEA overlay (dataprep), agent-service, retrieval-service |
 | Docker | 24.x or later | Container runtime |
 | Docker Compose | v2.x | Local stack |
 | Git | 2.x or later | Version control |
@@ -78,9 +78,8 @@ For service-to-service contracts, see
 
 ### GPU / OPEA prerequisites
 
-The OPEA pipeline (`vllm`, `tei-embedding`, `tei-reranker`, `chatqna`,
-`dataprep-arango-service`, `retriever-arango-service`, `reranker`) needs an
-NVIDIA GPU.
+The model tier (`vllm`, `tei`, `tei_reranker`) and the ingestion service
+(`dataprep-arango-service`) need an NVIDIA GPU.
 
 - **Minimum VRAM:** 16 GB (NVIDIA T4) for the default model set
   (`VLLM_LLM_MODEL_ID=ibm-granite/granite-4.1-8b` validated).
@@ -247,7 +246,7 @@ For the per-directory walk-through, see
 | `VUE_APP_AVAILABLE_LOCALES` | (unset → all 12 locales active) | Comma-separated whitelist (e.g. `en,es,fr`) — see [Restrict active locales](/docs/configure/locale-whitelist/) |
 | `LOG_LEVEL` | `info` | Winston verbosity (`debug` for tracing dataprep) |
 
-> **Prompts** (`CHATQNA_SYSTEM_PROMPT`, `LABEL_SELECTOR_SYSTEM_PROMPT`,
+> **Prompts** (`AGENT_RUN_SYSTEM_PROMPT`, `LABEL_SELECTOR_SYSTEM_PROMPT`,
 > `CONTEXTUAL_RETRIEVAL_PROMPT`, etc.) follow a two-tier priority — ENV VAR
 > overrides the built-in Python default. The full list lives in the
 > [Environment variables reference](/docs/reference/env-vars/); do not
@@ -527,21 +526,14 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[test]"
 
-# Run a service locally (each has its own entry point)
-python genieai_chatqna.py                 # ChatQnA — port 8888 (MEGA_SERVICE_PORT)
+# Run a service locally (the overlay's own entry point)
 python genieai_dataprep_microservice.py   # Dataprep — port 5000
-python genieai_retriever_microservice.py  # Retriever — port 7000
-python genieai_reranking_microservice.py  # Reranker — port 8000
 
 # Tests
 pytest                                   # All (comps mocked via conftest.py)
-pytest tests/test_chatqna.py             # Specific service
+pytest tests/test_dataprep.py            # Specific service
 pytest contracts/                        # Contract tests vs real vendored comps
 ```
-
-> The retriever entry point is **`genieai_retriever_microservice.py`** —
-> not `genieai_retriever.py` (that file does not exist). Same pattern for
-> the other services.
 
 **Override audit** — every deviation from upstream OPEA is tracked in
 `OVERRIDES.yaml` AND mirrored as a `# OVERRIDE …` marker in source. After
@@ -736,7 +728,7 @@ flutter test              # run from the mobile directory
 cd genie-ai-overlay
 source .venv/bin/activate
 pytest                                    # Unit tests (comps mocked via conftest.py)
-pytest tests/test_chatqna.py              # Specific service
+pytest tests/test_dataprep.py             # Specific service
 pytest contracts/                         # Contract tests vs REAL vendored comps
 ```
 
@@ -946,12 +938,11 @@ If it returns `command not found`, `clamav-daemon` was dropped by
 
 ### OPEA services unhealthy in `docker compose ps`
 
-Check that `arango-vector-db` is `healthy` first (dataprep and retriever
-both `depends_on: arango-vector-db: condition: service_healthy`). Then:
+Check that `arango-vector-db` is `healthy` first (dataprep
+depends on it: `depends_on: arango-vector-db: condition: service_healthy`). Then:
 
 ```bash
 docker compose logs dataprep-arango-service | tail -50
-docker compose logs retriever-arango-service | tail -50
 ```
 
 Common root causes: missing `HUGGING_FACE_HUB_TOKEN`, model download
@@ -966,7 +957,7 @@ interrupted, or VRAM exhaustion (drop model size or run with
 | Backend 500 | `docker compose logs backend` → stack trace |
 | Backend 401 on protected route | Keycloak realm access → user has `user`/`admin` role |
 | Dataprep silent failure | ArangoDB `ingestion_log` collection (per-chunk progress) |
-| Slow chat response | VictoriaTraces → `chatqna.llm_inference` span duration |
+| Slow chat response | VictoriaTraces → the run's vLLM/LLM span duration |
 | Translation missing | Backend `components/gov-chat-backend/src/host/chat/translation-service.js` → `[TRANSLATION-SERVICE]` config |
 
 ---

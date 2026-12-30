@@ -23,18 +23,15 @@ in `genie-ai-overlay/core/constants.py`.
 > the value passed to `setup_tracing(...)` for instrumented services, or
 > the env-var / container name for uninstrumented ones. "Docker service"
 > is the block name in `docker-compose.yaml`; in Docker Swarm it is
-> prefixed by the stack name (e.g. `genieai_chatqna-xeon-backend-server`).
+> prefixed by the stack name.
 
 | Role | OTel `service.name` | Docker service | Image |
 |---|---|---|---|
-| `chatqna` | `genieai-chatqna` | `chatqna-xeon-backend-server` | `genie-ai-chatqna-server` |
-| `retriever` | `genieai-retriever` | `retriever-arango-service` | `genie-ai-retriever-arango` |
-| `reranker` | `genieai-reranker` | `reranker` | `genie-ai-reranker` |
-| `embedding` | _(external — TEI)_ | `embedding` | `genie-ai-embedding` (TEI `text-embeddings-inference`) |
-| `textgen` | _(external)_ | `textgen` | `genie-ai-textgen` |
+| `agent-service` | `agent-service` | `agent-service` | `genie-ai-agent-server` |
+| `retrieval-service` | `retrieval-service` | `retrieval-service` | `genie-ai-retrieval-service` |
 | `vllm` | _(external)_ | `vllm` | `vllm/vllm-openai` |
+| `tei` | _(external — TEI)_ | `tei` / `tei_reranker` | TEI `text-embeddings-inference` |
 | `dataprep` | `genieai-dataprep` | `dataprep-arango-service` | `genie-ai-dataprep-arango` |
-| `translation` | _(part of chatqna)_ | `translation` | `opea/translation:1.5` |
 | `doc-repo` | `document-repository` | `document-repository` | `genie-ai-document-repository` |
 | `backend` | `backend` | `backend` | `genie-ai-backend` |
 | `frontend` | _(not instrumented)_ | `frontend` | `genie-ai-frontend` |
@@ -62,8 +59,8 @@ relying on it.
 ## VictoriaLogs query examples
 
 ```logsql
-{service.name="genieai-chatqna"} | error
-{service.name=~"genieai-(backend|chatqna|retriever)"}
+{service.name="genieai-dataprep"} | error
+{service.name=~"backend|agent-service|retrieval-service"}
 {service.name="genieai-vllm"} AND _msg:"oom"
 ```
 
@@ -74,10 +71,10 @@ relying on it.
    env var.
 3. Add the Swarm label to the service's `docker-compose.yaml` block.
 4. Document it on this page and in
-   [Architecture → OPEA microservices](/docs/architecture/opea-microservices/).
+   [Architecture → The OPEA ingestion tier](/docs/architecture/opea-microservices/).
 
 ## Related
 
 - [Reference → OPEA protocol](/docs/reference/opea-protocol/)
 - [Operations → Admin logs](/docs/operate/admin-logs/)
-- [Architecture → OPEA microservices](/docs/architecture/opea-microservices/)
+- [Architecture → The OPEA ingestion tier](/docs/architecture/opea-microservices/)

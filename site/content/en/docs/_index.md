@@ -100,7 +100,7 @@ Use the **search box** at the top (or press <kbd>/</kbd>). It indexes titles,
 headings, and body text — search by:
 
 - an **env-var name** (e.g. `RERANKER_TOP_N`)
-- a **service name** (e.g. `chatqna`, `dataprep`, `keycloak`)
+- a **service name** (e.g. `agent-service`, `dataprep`, `keycloak`)
 - an **error message** (e.g. `dataprep.status failed`)
 - a **command** (e.g. `docker stack deploy`)
 

@@ -155,7 +155,7 @@ documents and an answer without context.
 |---|---|
 | The wire label is the entity's EN translation | It filters. |
 | The wire label matches no chunk (a stale config string, chunks that predate a rename) | The scope is empty. |
-| The scope matches zero documents | The query is **not** answered outside its scope: chatqna's abstention instructions state that no documented information was found. There is no retry without the filter — a retry would answer a question nobody asked, from a corpus the request never scoped. |
+| The scope matches zero documents | The query is **not** answered outside its scope: the run's grounding verdict states that no documented information was found. There is no retry without the filter — a retry would answer a question nobody asked, from a corpus the request never scoped. |
 
 ### What a label is, and what it is not
 
@@ -212,7 +212,7 @@ The client validates its labels against the **hierarchy** — not against the
 **corpus**: a service can sit in the hierarchy while no document has been
 ingested for it, or its chunks can carry another spelling (ingested before a
 rename). A filter that matches nothing then returns zero documents, and the
-query is answered by chatqna's abstention instructions: the user hears that
+query is answered by the run's grounding verdict: the user hears that
 nothing documented was found, and the remedy is the operational one — update
 the configuration, re-ingest the corpus.
 

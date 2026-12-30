@@ -49,7 +49,7 @@ Operational views of the GENIE.AI services themselves.
 | **Application metrics** | Business and HTTP metrics: `http_requests_total`, `http_request_duration_seconds`, error rates, custom counters. |
 | **Service logs** | Centralised log search across all services (VictoriaLogs). Pivot from a metric spike to the matching logs. |
 | **Trace explorer** | Distributed-trace search (VictoriaTraces via the Jaeger datasource): filter by service, operation, duration, attribute. |
-| **RAG pipeline trace waterfall** | A waterfall charting per-service latency across the RAG pipeline (backend, chatqna, retriever, reranker, dataprep), so the slow stage is immediately visible. |
+| **RAG pipeline trace waterfall** | A waterfall charting per-service latency across the answering path (backend, agent-service, retrieval-service, vLLM, dataprep), so the slow stage is immediately visible. |
 
 [Screenshot placeholder — Service health overview]
 

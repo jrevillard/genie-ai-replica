@@ -41,7 +41,7 @@ filtering and attribute conventions stay consistent across the codebase):
 |---|---|---|
 | Backend (BFF) | Node.js | Express request spans, ArangoDB query spans, custom business spans, `http_requests_total` + `http_request_duration_seconds` metrics, OTel log records. |
 | Document-repository | Node.js | Express spans + ingestion spans for upload/retract. |
-| OPEA services (`chatqna`, `retriever`, `reranker`, `dataprep`, `embedding`) | Python | FastAPI auto-spans + manual spans `chatqna.orchestrate`, `chatqna.reranker_selection`, `retriever.hybrid_search`, `reranker.rerank`, `reranker.tei_invoke`, `dataprep.{ingest,retract,chunking}`, `dataprep.llm.label_chunk`, `dataprep.llm.label_batch`. |
+| AI services (`agent-service`, `retrieval-service`, `dataprep`) | Python | FastAPI auto-spans + manual spans: the agent run's lifecycle spans (handshake, tool calls, the verdict), the search legs, and `dataprep.{ingest,retract,chunking}`, `dataprep.llm.label_chunk`, `dataprep.llm.label_batch`. |
 | Kong gateway | Lua (OpenResty) | OTel plugin emits a `request` span per proxied call (HTTP method, route, status). The collector renames `kong` to `METHOD /path` — see [Tracing]({{< relref "tracing-howto" >}}). |
 
 See [Tracing]({{< relref "tracing-howto" >}}) for the full span taxonomy.
@@ -129,8 +129,8 @@ with Keycloak OIDC SSO.
 ```
 1. Client → Kong (root span, injects traceparent)
 2. Kong → Backend BFF (auth + handler spans, ArangoDB spans)
-3. Backend → ChatQnA (chatqna.orchestrate span)
-4. ChatQnA → Embedding / Retriever (retriever.hybrid_search) /
+3. Backend → Agent service (the run's spans)
+4. Agent service → Retrieval service (search legs) /
              Reranker (reranker.rerank + reranker.tei_invoke) /
              LLM (FastAPI auto-span) / Translation (FastAPI auto-span)
 5. Every span is OTLP-exported to the Collector

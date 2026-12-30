@@ -69,11 +69,9 @@ flowchart TB
             Files["File Storage"]
         end
 
-        subgraph AI["AI/ML Layer (OPEA)"]
-            ChatQnA["ChatQnA<br/>:8888"]
-            Embedding["Embedding wrapper<br/>:6000"]
-            Retriever["Retriever<br/>:7000"]
-            Reranker["Reranker<br/>:8000"]
+        subgraph AI["AI/ML Layer"]
+            AgentSvc["Agent Service<br/>:8010"]
+            RetSvc["Retrieval Service"]
             TEI["TEI<br/>:80"]
             VLLM["vLLM<br/>:8000"]
             Dataprep["Dataprep<br/>:5000"]
@@ -86,14 +84,12 @@ flowchart TB
         Kong --> Keycloak
         Backend --> Arango
         Backend --> Redis
-        Backend --> ChatQnA
+        Backend --> AgentSvc
         DocRepo --> Files
-        ChatQnA --> Embedding
-        ChatQnA --> Retriever
-        ChatQnA --> Reranker
-        Embedding --> TEI
-        ChatQnA --> VLLM
-        Retriever --> Arango
+        AgentSvc --> RetSvc
+        RetSvc --> TEI
+        AgentSvc --> VLLM
+        RetSvc --> Arango
         Backend -. "JWT validation" .-> Keycloak
     end
 
@@ -107,7 +103,7 @@ flowchart TB
     class Nginx,Kong gateway
     class Backend,DocRepo,Keycloak app
     class Arango,Redis,Postgres,Files data
-    class ChatQnA,Retriever,Reranker,TEI,VLLM,Dataprep ai
+    class AgentSvc,RetSvc,TEI,VLLM,Dataprep ai
 ```
 
 ---
@@ -314,7 +310,7 @@ const redis = createRedisCacheClient();
 **Protocol:** HTTP (REST API + SSE streaming).
 
 **Backend implementation:** in-process async axios via `components/gov-chat-backend/services/agent-frame-writer.js`
-(the ChatQnA worker-thread relay, `services/opea-worker.js` before the hexagon, was retired with the
+(the retired worker-thread relay, `services/opea-worker.js`, died with the
 legacy-query family, #3142).
 
 **Agent service:** Python (`components/agent-service/`), port `8010` (backend side
@@ -613,10 +609,10 @@ recommended options.
 | `/api/translate/markdown` | Translate Markdown (preserves formatting) | POST |
 | `/api/queries/stream` | Auto-translate response — per-unit translated `chunk` frames with the flag on; a single `translation` frame only on the English-then-flip path (`STREAMING_TRANSLATION_ENABLED=0`) | POST |
 
-#### Translation flow in SSE (the legacy chatqna lane)
+#### Translation flow in SSE (the English-then-flip path)
 
 ```
-ChatQnA returns English response
+The model's English answer is complete
   ↓
 Backend streams chunks (type: "chunk")
   ↓
@@ -632,8 +628,8 @@ Frontend/Mobile replaces content with translated text
 When `STREAMING_TRANSLATION_ENABLED=1`, the translation is streamed
 *during* generation (issue #829) instead of an English-then-flip pattern: the
 translated units ride the `chunk` frames and NO `translation` frame is
-emitted. The flow above is the LEGACY chatqna lane; the default answering
-path is the agentic one, whose per-unit relay needs a GPU-backed translator
+emitted. The flow above is the English-then-flip path; the default
+answering path streams per-unit, whose per-unit relay needs a GPU-backed translator
 and whose end-of-stream leg is GPU-only (skipped, `gpu_not_configured`,
 when no GPU translation API is configured — no `translation` frame then
 either).
@@ -643,7 +639,7 @@ either).
 | Variable | Purpose | Default |
 |---|---|---|
 | `TRANSLATION_BACKEND` | `auto` / `gpu` / `cpu` | `auto` |
-| `VLLM_TRANSLATION_ENDPOINT` | vLLM translation URL (ChatQnA path) | `http://vllm-translation-guardrail:9031` |
+| `VLLM_TRANSLATION_ENDPOINT` | vLLM translation URL | `http://vllm-translation-guardrail:9031` |
 | `VLLM_TRANSLATION_MODEL_ID` | Translation model | `google/gemma-3-4b-it` |
 | `TRANSLATION_CACHE` | `on` enables Redis cache | (unset / off) |
 | `TRANSLATION_CACHE_HOST` | Redis host for cache | `localhost` |
@@ -780,7 +776,7 @@ HTTP/HTTPS:
 
 ### Server-Sent Events (SSE)
 
-**Use case:** Real-time streaming of LLM responses from ChatQnA.
+**Use case:** Real-time streaming of the run's answer to the client.
 
 **Endpoint:** `POST /api/queries/stream`
 
@@ -878,16 +874,16 @@ sequenceDiagram
     participant N as NGINX
     participant K as Kong
     participant B as Backend
-    participant Q as ChatQnA
+    participant A as Agent Service
 
     C->>N: POST /api/queries/stream
     N->>K: forward
     K->>B: forward
-    B->>Q: POST /v1/chatqna
+    B->>A: POST /v1/runs
 
-    Note over Q: Orchestration:<br/>1. Embedding<br/>2. Retrieval (ArangoDB)<br/>3. Reranking<br/>4. LLM Inference
+    Note over A: Governed run:<br/>1. Query preparation<br/>2. Retrieval (via retrieval-service)<br/>3. Drafting (streamed deltas)<br/>4. Grounding verdict
 
-    Q-->>B: SSE: chunks
+    A-->>B: Seam events
     B-->>K: SSE: chunks
     K-->>N: SSE: chunks
     N-->>C: SSE: chunks
@@ -941,22 +937,22 @@ sequenceDiagram
     participant N as NGINX
     participant K as Kong
     participant B as Backend
-    participant Q as ChatQnA
+    participant A as Agent Service
 
     C->>N: POST /api/queries/stream
     N->>K: forward
     K->>B: forward
-    B->>Q: POST /v1/chatqna
+    B->>A: POST /v1/runs
 
-    Q-->>B: SSE: chunk
+    A-->>B: Seam: text deltas
     B-->>K: SSE: chunk
     K-->>N: SSE: chunk
     N-->>C: SSE: chunk
 
-    Q-->>B: SSE: metadata
-    B-->>K: SSE: metadata
-    K-->>N: SSE: metadata
-    N-->>C: SSE: metadata
+    A-->>B: Seam: verdict + usage record
+    B-->>K: SSE: metadata (+ agent_verdict)
+    K-->>N: SSE: metadata (+ agent_verdict)
+    N-->>C: SSE: metadata (+ agent_verdict)
 
     Q-->>B: SSE: done
     B-->>K: SSE: done
@@ -1057,8 +1053,8 @@ production because Kong is in front).
 services:
   backend:
     # Accessible as "http://backend:3000" from other containers
-  chatqna:
-    # Accessible as "http://chatqna-xeon-backend-server:8888"
+  agent-service:
+    # Accessible as "http://agent-service:8010" from the backend only
 ```
 
 **Environment variables:** each service reads its dependencies from the
@@ -1082,7 +1078,7 @@ deploy:
     constraints:
       - node.labels.gateway == true  # Kong, NGINX
       - node.labels.genieai == true  # Backend, Frontend
-      - node.labels.gpu == true      # vLLM, TEI, ChatQnA, dataprep-arango, retriever-arango
+      - node.labels.gpu == true      # vLLM, TEI, dataprep-arango (the model + ingestion tier)
 ```
 
 **Service discovery:** Swarm internal DNS + overlay network (`genieai_network`).
@@ -1252,7 +1248,7 @@ logging keeps `docker logs` working too.
 |---|---|---|
 | Backend | `/api/health` | Basic liveness (status, serverTime, uptime) |
 | Document Repository | `/health` | Basic liveness (status, timestamp, uptime, env, version) |
-| ChatQnA | `/health` | OPEA microservice health |
+| Agent Service | `/health`, `/ready` | Run-tier health; `/ready` names a runtime refusal 503 |
 | Kong | `/health` | Gateway status |
 | Keycloak | `/health/ready` | Realm ready |
 

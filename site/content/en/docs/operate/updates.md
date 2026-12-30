@@ -387,7 +387,7 @@ baseline within a few minutes once the rolled-back container is serving.
 | `--tags deploy` prompts for git credentials | `vars_prompt` runs before tag filtering | Pass `--extra-vars "git_username=… git_token=…"` |
 | Swarm service stuck on the old container after `docker stack deploy` | Swarm kept the task running and the new digest was identical | `docker service update --force genieai_<service>` |
 | Ingestion regression after a stack update — `failed` rows in `ingestion_log` | New dataprep image broke the chunking / labelling pipeline | Roll back `GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG` first (single-service override), then file a bug |
-| Re-ingested under new embedding model — chatbot returns no relevant docs | Vector index built from new vectors, but old documents still hold old embeddings | Confirm `retriever-arango-service` restarted (auto via stack redeploy) and the new vectors exist (`FOR d IN <GRAPH>_SOURCE RETURN COUNT(d)` vs old `arango_data` dump) |
+| Re-ingested under new embedding model — chatbot returns no relevant docs | Vector index built from new vectors, but old documents still hold old embeddings | Confirm the services were recreated (auto via stack redeploy) and the new vectors exist (`FOR d IN <GRAPH>_SOURCE RETURN COUNT(d)` vs old `arango_data` dump) |
 | `docker service update --force genieai_vllm` returns `no such image` | Per-service tag typo (`GENIE_AI_<X>_IMAGE_TAG` does not match the service) | Check `docker service inspect genieai_vllm | grep Image` and align the override |
 
 ## Related

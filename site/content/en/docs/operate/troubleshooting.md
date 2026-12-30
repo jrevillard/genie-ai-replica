@@ -56,8 +56,8 @@ fastest path is the **trace**, not the logs:
    which stage is slow or returns nothing.
 3. Pivot to the **Service Logs** dashboard for that stage's error detail.
    Filter by `service.name=<service>` (the actual OTel `service.name`
-   values emitted are `backend`, `genieai-dataprep`, `genieai-chatqna`,
-   `genieai-reranker`, `genieai-retriever`, plus the vLLM/TEI sidecar names
+   values emitted are `backend`, `agent-service`, `retrieval-service`,
+   `genieai-dataprep`, plus the vLLM/TEI names
    declared by their respective images; the `embedding`/`llm` *stage* names
    do not match any `service.name`).
 
@@ -107,7 +107,7 @@ wired.
 - **vLLM health**: is the generation/LM endpoint up?
 
   ```bash
-  docker service ls | grep -E 'vllm|chatqna'
+  docker service ls | grep -E 'vllm|tei|agent'
   docker service logs genieai_vllm --since 5m | grep -iE 'ready|error'
   ```
 
@@ -140,24 +140,23 @@ wired.
   in `.env` and require a service restart. To diagnose: raise each threshold
   by 0.1 and re-query; if results reappear, the thresholds were too tight.
   Check `RERANKING_STRATEGY` first, though: `RERANKING_THRESHOLD` is read only
-  by the `threshold` and `slice_threshold` strategies. The chatqna default is
-  `adaptive`, which ignores it entirely — raising it there changes nothing.
+  by the `threshold` and `slice_threshold` strategies; the default `slice`
+  never reads it — raising it there changes nothing.
   Defaults are documented at
   the `RETRIEVER_ARANGO_SCORE_THRESHOLD` / `RERANKING_THRESHOLD` entries in `docker-compose.yaml` (retrieval `0.2`, reranker `0.75`) and
   in [Configuration &rarr; Environment
   variables]({{< relref "/docs/reference/env-vars" >}}).
 
-  > **Code vs. compose defaults.** The chatqna Python module
-  > (`genie-ai-overlay/chatqna/genieai_chatqna.py` — its `RETRIEVER_SCORE_THRESHOLD`
-  > and `RERANKING_THRESHOLD` constants) declares its own
-  > Python-side fallbacks (`0.1`, `0.9`) that apply only when the env var is
-  > unset. Compose always overrides these (`0.2`, `0.75`) when the service is
+  > **Code vs. compose defaults.** retrieval-service's config module declares
+  > its own Python-side fallbacks that apply only when the env var is
+  > unset. Compose always overrides them when the service is
   > deployed with the standard environment block — tune `.env`, not the code.
 
 ### Non-English queries retrieve badly (translation service degraded)
 
-When a chat is submitted in a non-English language, chatqna translates the
-conversation history to English before embedding (the corpus is English). If
+When a chat is submitted in a non-English language, the run's preparation
+phase translates the conversation history (the bounded turns, the newest
+message included) to English before embedding (the corpus is English). If
 the translation microservice is timing out or failing, the turn **does not
 fail**: the untranslated source-language query is embedded into the English
 space instead, and retrieval quality silently degrades for as long as the
@@ -185,7 +184,7 @@ The fallback is observable in two places:
     (truncated to the budget), so the query carries the end of the turn
     instead of nothing.
 - **Trace attribute**: the same status is stamped as
-  `rag.translation.query_status` on the `chatqna.orchestrate` span, so a
+  `rag.translation.query_status` on the run's spans, so a
   degraded period can be found in the Trace explorer by filtering for
   anything other than `translated` / `passthrough_english`.
 
@@ -351,13 +350,13 @@ did not introduce a regression:
 
 ```bash
 # 1. All target services back to Running replicas
-docker service ls | grep -E 'vllm|chatqna|kong|otel-collector'
+docker service ls | grep -E 'vllm|agent|kong|otel-collector'
 # Expected: REPLICAS = N/N for every line, no '0/N' or 'pending'
 
-# 2. End-to-end chat trace produces one trace_id with all four RAG stages
+# 2. End-to-end chat trace produces one trace_id with the run's stages
 #    (Trace Explorer dashboard → set time range to last 5 min, filter
-#    service.name = genieai-chatqna, operation_name = chatqna.orchestrate)
-# Expected: trace contains embedding, retriever, reranker, llm child spans
+#    service.name = agent-service)
+# Expected: trace contains the retrieval-service, TEI and vLLM child spans
 
 # 3. No recent errors in the Service Logs dashboard
 #    Filter service.name=backend AND level=error, last 1h
@@ -383,7 +382,7 @@ index — start from the symptom you observe:
 
 | Symptom | First thing to check | Section |
 |---|---|---|
-| Chat answer is wrong / slow / empty | Trace Explorer → `chatqna.orchestrate` span, walk the 4 RAG stage children | [General principle](#general-principle-trace-then-logs-then-code) |
+| Chat answer is wrong / slow / empty | Trace Explorer → the agent-service run span, walk its stage children | [General principle](#general-principle-trace-then-logs-then-code) |
 | Document upload stuck in `processing` / failed | Ingestion log for `file_id`; dataprep spans `dataprep.llm.label_*` | [Ingestion stuck or failed](#ingestion-stuck-or-failed) |
 | Retrieval returns nothing or wrong topic | `RETRIEVER_ARANGO_SCORE_THRESHOLD`, label filter, embedding model drift | [Retrieval returns nothing / wrong results](#retrieval-returns-nothing--wrong-results) |
 | 502 / 504 from the gateway | `docker service ls` for the upstream; Kong/Nginx route integrity | [Gateway errors (502 / 504)](#gateway-errors-502--504) |

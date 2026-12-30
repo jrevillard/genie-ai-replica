@@ -371,7 +371,8 @@ lower-cased — so `"FR"` and `"fr"` name the same language, and a value padded
 with spaces is not a value the map cannot find.
 
 `"auto"` is not a language: it asks the service to detect the language the
-conversation is written in, which the chatqna service does on its own. It is
+conversation is written in, which the run's preparation phase does on its
+own. It is
 accepted, never refused, and it names no translation target. English
 (`"en"`) is the language the answer is written in, so it is accepted too,
 and names no target either. A request that names no language at all is
@@ -381,55 +382,42 @@ What the answer looks like then depends on which path served the request,
 because the two paths translate in different places:
 
 - **Streaming** (`POST /api/queries/stream`) — the backend translates the
-  answer. No target named means no translation: the answer arrives as the
+  answer (per-unit by default, the GPU-only end-of-stream leg otherwise).
+  No target named means no translation: the answer arrives as the
   model wrote it, and the `done` frame carries `translationFailed: false`.
-- **Non-streaming** (`POST /api/queries`) — on the default path (the
-  agentic one) the backend translates the WHOLE answer after the run,
-  through the agentic translation leg; on the legacy path (the agentic path
-  turned off) the chatqna service translates it server-side, into the
-  language the REQUEST named (it detects the conversation's own language
-  only when the request named none). The two lanes name the outcome
-  differently — see below.
+- **Non-streaming** (`POST /api/queries`) — the backend translates the
+  WHOLE answer after the run, through the agentic translation leg, into
+  the language the REQUEST named. The leg's outcome is
+  `answer_translation_status` — see below.
 
 The target language comes from the request, and a language the language map
-does not carry is refused UP FRONT — on BOTH lanes, before the lane is even
-chosen: the request is answered `400` with `UNSUPPORTED_LANGUAGE` before any
+does not carry is refused UP FRONT, before anything is generated: the
+request is answered `400` with `UNSUPPORTED_LANGUAGE` before any
 answer exists, so no status key is written at all. (A translation service
 that is not ready is not a refusal: the check could not run, so the request
 proceeds and the answer is delivered in English.)
 
-On the **agentic** lane the answer's metadata carries
-`answer_translation_status` — the translation leg's own V05 outcome, the
-same fact the streaming lane carries on its `queryTranslationStatus` —
-whenever the leg ran, a skip included: a leg skipped for want of a GPU
+On the answer's metadata, `answer_translation_status` carries the
+translation leg's own V05 outcome — the
+same fact the streaming path carries on its `queryTranslationStatus` done
+frame — whenever the leg ran, a skip included: a leg skipped for want of a GPU
 translation API reports `passthrough_english`. `translation_status` is
 written only when a translation was actually delivered (`ok`) or attempted
 and broke (`failed`), so on the skip path the metadata carries ONE key, not
-two. The backend never writes `refused` here: on this lane a language the
-map does not carry is a refusal of the REQUEST, not a status of the answer.
-
-On the **legacy** lane the chatqna service translates the answer, and its
-outcome rides `translation_status` alone: `ok` when the answer was
-translated, `refused` when the chatqna service refused the requested
-language, `failed` when the translation broke. The key is **absent** when
-nothing was translated (the request named English, or named no language and
-nothing was detected that the deployment can answer in). `refused` and
-`failed` both leave the English answer in place, so a client has to be able
-to tell an untranslated answer from a translated one — the status is that
-signal. `refused` is chatqna's OWN value: the BFF refuses an unmapped
-language before the request ever reaches chatqna, so a client sees it only
-where the BFF's language check could not run, or where a code the BFF's map
-carries and chatqna's does not.
+two. The backend never writes `refused` here: a language the
+map does not carry is a refusal of the REQUEST (the 400), not a status of
+the answer.
 
 The same metadata also carries `query_translation_status` — what the
-QUERY-translation step fed the embedder (`translated`,
+query-preparation step fed the embedder (`translated`,
 `passthrough_english`, `passthrough_unknown_language`, `fallback_timeout`
-or `fallback_error`). It describes the retrieval query, not the answer;
+or `fallback_error`). It describes the retrieval input, not the answer;
 see the streaming `metadata` event table below for the full value list.
 
-The ANSWER's own translation outcome is a separate key on the agentic
-lanes: `answer_translation_status` (see the streaming section's metadata
-fields). The keys are lane-explicit — a stored doc never carries both.
+The ANSWER's own translation outcome is the separate key:
+`answer_translation_status` (see the streaming section's metadata
+fields). The keys are explicit — a stored doc carries the one that
+applies, never both.
 
 **`GET /api/queries`** is paginated, scoped to the JWT user. Query params:
 
@@ -594,7 +582,7 @@ pagination as `/api/queries` (default `limit=20`, max 100).
 
 | Method | Path                            | Auth  | Description                                               |
 | ------ | ------------------------------- | ----- | --------------------------------------------------------- |
-| GET    | `/system-health`                | Admin | Deep system health probe (DB, OPEA, Redis, etc.)          |
+| GET    | `/system-health`                | Admin | Deep system health probe (DB, agent tier, Redis, etc.)          |
 | GET    | `/database/stats`               | Admin | ArangoDB collection statistics                            |
 | GET    | `/logs`                         | Admin | Application log retrieval                                 |
 | GET    | `/user-stats`                   | Admin | User statistics                                           |
@@ -868,20 +856,20 @@ stable; renaming a field is a breaking change.
 | Type          | Fields                                                                                                                                                                                                                                                                                                                                               | Notes                                                                                                                                                                                                                                                                        |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `chunk`       | `content: string`                                                                                                                                                                                                                                                                                                                                    | One streaming chunk (an English text unit by default)                                                                                                                                                                                                                        |
-| `metadata`    | `queryId: string`, `responseTime: number`, `source_documents?: array`, `confidence_score?: number \| null`, `is_grounded?: boolean`, `retrieval_confidence_score?: number \| null`, `self_confidence?: number \| null`, `abstained?: boolean`, `abstention_reason?: string \| null`, `filter_labels?: string[] \| null`, `query_translation_status?: string`, `grounding_status?: string`, `insufficient_evidence?: {required: boolean, reasons: string[]}` | Captured from chatqna's in-stream metadata, forwarded to client (no separate backend retrieval). On the AGENTIC lane the verdict fields ride additively — see the metadata fields below                                                                                      |
+| `metadata`    | `queryId: string`, `responseTime: number`, `source_documents?: array`, `confidence_score?: number \| null`, `is_grounded?: boolean`, `retrieval_confidence_score?: number \| null`, `self_confidence?: number \| null`, `abstained?: boolean`, `abstention_reason?: string \| null`, `filter_labels?: string[] \| null`, `query_translation_status?: string`, `grounding_status?: string`, `insufficient_evidence?: {required: boolean, reasons: string[]}` | Captured from the run's terminal, forwarded to client (no separate backend retrieval). The verdict fields ride additively — see the metadata fields below |
 | `translation` | `content: string`                                                                                                                                                                                                                                                                                                                                    | Emitted by `/api/queries/stream` on the post-stream translation path (`STREAMING_TRANSLATION_ENABLED=0`, the English-then-flip path). On the AGENTIC lane that path is the GPU-only leg: with no GPU translation API configured the leg is skipped (`gpu_not_configured`) and NO `translation` frame is emitted at all — the `done` frame still reports `translationFailed: false`. The standalone `/api/translate` endpoints answer with JSON, not with stream events                                                     |
 | `chunk`       | `content: string` (translated)                                                                                                                                                                                                                                                                                                                       | Emitted by streaming-translation path — see below                                                                                                                                                                                                                            |
 | `error`       | `message: string`, `code: string`                                                                                                                                                                                                                                                                                                                    | Closes the stream after emission                                                                                                                                                                                                                                             |
-| `done`        | `queryId: string`, `translationFailed: boolean`, `queryTranslationStatus?: string`                                                                                                                                                                                                                                                                                                      | Always last; closes the stream. `translationFailed` is `true` when a translation was attempted and failed, and the client is showing the English original. A language the translation models do not cover is refused before the stream opens, so it never reaches this frame. On the agentic lane the frame ALSO carries `queryTranslationStatus` — the answer-side V05 status (see the metadata fields below): the `metadata` event is written before the translation settles, so the done frame is that status's live carrier. It is present only where the answer was translated AFTER the stream (the post-stream translation leg): on the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced. Absent on the legacy lane |
+| `done`        | `queryId: string`, `translationFailed: boolean`, `queryTranslationStatus?: string`                                                                                                                                                                                                                                                                                                      | Always last; closes the stream. `translationFailed` is `true` when a translation was attempted and failed, and the client is showing the English original. A language the translation models do not cover is refused before the stream opens, so it never reaches this frame. On the agentic lane the frame ALSO carries `queryTranslationStatus` — the answer-side V05 status (see the metadata fields below): the `metadata` event is written before the translation settles, so the done frame is that status's live carrier. It is present only where the answer was translated AFTER the stream (the post-stream translation leg): on the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced. Absent when nothing was translated after the stream |
 
 Example stream (English-then-flip path):
 
 ```
-data: {"type":"metadata","queryId":"abc123","responseTime":0,"source_documents":[...],"confidence_score":0.87,"is_grounded":true}
-
 data: {"type":"chunk","content":"The policy states that "}
 
 data: {"type":"chunk","content":"applicants must..."}
+
+data: {"type":"metadata","queryId":"abc123","responseTime":0,"source_documents":[...]}
 
 data: {"type":"translation","content":"La politique indique que les candidats doivent..."}
 
@@ -900,18 +888,18 @@ evaluation — a chat client should render `confidence_score` only.
 
 | Field                        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `retrieval_confidence_score` | Raw rank-weighted retrieval confidence, always present. `null` when chatqna omits it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `retrieval_confidence_score` | The legacy rank-weighted retrieval confidence. A stored turn saved before the agentic migration may carry it; an agentic turn does not (the verdict replaced the synthetic score). |
 | `self_confidence`            | LLM self-grade. **Keyed by presence**: absent when `LLM_SELF_CONFIDENCE_ENABLED=0`, `null` when the feature is on but the `[[CONF:…]]` sentinel was missing or malformed. Consumers must test the key, not the value, to tell "disabled" from "no sentinel".                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `abstained`                  | `true` when the turn abstained: the retrieval returned no document (`no_documents_retrieved`), the reranker kept none of the documents the retrieval matched (`reranker_selected_nothing`), or the reranker refused the input (`reranker_input_too_long`). The first two are reported only while the abstention instructions are enforced (`CHATQNA_ENFORCE_ABSTENTION`, the default): a deployment that turned the guardrail off answers instead of abstaining, and the flag stays unset — see [Generation → Abstention](/docs/rag-pipeline/generation/#abstention). Defaults to `false`.                                                                               |
-| `filter_labels`              | The labels the retrieval filtered on, by the pipeline's own rule (`core/label_contract.build_filter_labels`): the service labels when the query named one — the service is the narrower scope, the category must not widen it into the whole category — otherwise the category. Empty list when the query was unfiltered. On the LIVE SSE event: always present, `null` when the producing chatqna predates the field. On the STORED record: absent on queries saved before this field existed, `null` when the metadata event arrived without it. Consumers must accept `null` and absent alike.                                                                        |
-| `query_translation_status`   | What the query-translation step fed the embedder: `translated` (the query was translated to English before embedding), `passthrough_english` (the query is established English — declared by the client or concluded by detection), `passthrough_unknown_language` (no language could be established, so the query was embedded as-is), `fallback_timeout` (the translation service timed out; the untranslated query was embedded) or `fallback_error` (the translation failed; the untranslated query was embedded). Diagnostic only — a chat client renders the answer, not this field. **Keyed by presence**: absent on a producing chatqna that predates the field. |
-| `answer_translation_status`  | The AGENTIC lanes' answer-side counterpart: how the answer's translation leg ended, in the same frozen V05 vocabulary as `query_translation_status` (`translated` — the answer was delivered in the requested language; `passthrough_english` / `passthrough_unknown_language` — no translation was needed, the answer stands as produced; `fallback_timeout` / `fallback_error` — the translation was attempted and failed, the English original stands). Written only by the agentic lanes, and only to the STORED record — it never rides the live `metadata` event (that frame is written before the translation settles), so its live carrier is the `done` frame's `queryTranslationStatus` — and that carrier exists only on the paths where the leg ran (the post-stream translation). On the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced at all. **Keyed by presence**: absent when no translation was asked for — the leg never ran. A leg that RAN writes the key even when it skipped the translation (a GPU translation API that is not configured reports `passthrough_english`). **Lane taxonomy**: a legacy doc carries `query_translation_status` (the query-side fact), an agentic doc carries `answer_translation_status` (the answer-side fact) — never both. Diagnostic only. |
+| `abstained`                  | Legacy flag on a stored turn: `true` when the legacy retrieval returned no document (`no_documents_retrieved`), the legacy reranker kept none of the matched documents (`reranker_selected_nothing`), or refused the input (`reranker_input_too_long`). On the agentic path abstention is a mechanism, not a flag — the verdict's `insufficient_evidence.required` is its successor (see that row). Defaults to `false`. |
+| `filter_labels`              | The labels the retrieval filtered on, the query's scope. Empty list when the query was unfiltered. On the STORED record: absent on queries saved before this field existed, `null` when the metadata event arrived without it. Consumers must accept `null` and absent alike.                                                                        |
+| `query_translation_status`   | What the query-translation step fed the embedder: `translated` (the query was translated to English before embedding), `passthrough_english` (the query is established English — declared by the client or concluded by detection), `passthrough_unknown_language` (no language could be established, so the query was embedded as-is), `fallback_timeout` (the translation service timed out; the untranslated query was embedded) or `fallback_error` (the translation failed; the untranslated query was embedded). Diagnostic only — a chat client renders the answer, not this field. **Keyed by presence**: absent on a stored turn that predates the field. |
+| `answer_translation_status`  | The AGENTIC lanes' answer-side counterpart: how the answer's translation leg ended, in the same frozen V05 vocabulary as `query_translation_status` (`translated` — the answer was delivered in the requested language; `passthrough_english` / `passthrough_unknown_language` — no translation was needed, the answer stands as produced; `fallback_timeout` / `fallback_error` — the translation was attempted and failed, the English original stands). Written only by the agentic lanes, and only to the STORED record — it never rides the live `metadata` event (that frame is written before the translation settles), so its live carrier is the `done` frame's `queryTranslationStatus` — and that carrier exists only on the paths where the leg ran (the post-stream translation). On the per-unit relay path (the shipped default) the leg does not run, so no answer-side status is produced at all. **Keyed by presence**: absent when no translation was asked for — the leg never ran. A leg that RAN writes the key even when it skipped the translation (a GPU translation API that is not configured reports `passthrough_english`). **Record taxonomy**: a turn saved before the agentic migration carries `query_translation_status` (the query-side fact); an agentic turn carries `answer_translation_status` (the answer-side fact) — never both. Diagnostic only. |
 | `abstention_reason`          | Machine-readable cause. `no_documents_retrieved` — the retrieval returned no document for the query (a scoped query whose label filter matched nothing); `reranker_selected_nothing` — the retrieval matched documents but the reranker kept none of them (the scope was fine; do not blame the label); `reranker_input_too_long` — the reranker refused an oversized input. (`translation_input_too_long` is a different transport: it surfaces as an HTTP 422, not as a metadata event.) Defaults to `null`.                                                                                                                                                           |
-| `grounding_status`           | The AGENTIC lanes' tri-state verdict (`grounded` \| `ungrounded` \| `unverified`), from the verification pipeline at finalize (`docs/agentic-wire-contract.md` §3, the `verdict` kind). A legacy turn carries none of the verdict fields; the legacy `is_grounded` fallback decides the answer-level warning alone. **Keyed by presence** on the wire: absent on every legacy turn. |
+| `grounding_status`           | The tri-state verdict (`grounded` \| `ungrounded` \| `unverified`), from the verification pipeline at finalize (`docs/agentic-wire-contract.md` §3, the `verdict` kind). A turn saved before the agentic migration carries none of the verdict fields; the legacy `is_grounded` fallback decides the answer-level warning alone there. **Keyed by presence** on the wire. |
 | `insufficient_evidence`      | The AGENTIC lanes' mechanical insufficiency decision (`{required: boolean, reasons: string[]}`), carried on every verdict-carrying turn. `required: true` means the delivered text is the standard insufficiency message — nothing was drafted from evidence — and the client renders the dedicated no-evidence caption keyed on this field beside `grounding_status: "unverified"`. **Keyed by presence** on the wire: a producer older than the field carries no decision, and clients treat absence exactly like `required: false`. |
 | `grounding_unsupported`      | The AGENTIC lanes' judge annotation (ADR agentic-016, #2387): verbatim short quotes of the factual assertions the grounding judge could not ground in the cited passages, when the verdict is `ungrounded`. Diagnostic/measurement substrate — no client renders it yet. **Keyed by presence**: absent when the annotation is empty (a grounded verdict, a mechanical verdict, or a producer older than the field). |
-| `confidence_score` (agentic) | EVERY agentic turn carries `null` — "never reported", verdict or not (a run whose verdict never arrived carries no zero either): the tri-state verdict replaced the legacy synthetic score, so no number is fabricated (a `0` would render as a measured "0 %" and poison the confidence aggregates). The legacy lanes keep their numeric value. Consumers must accept `null` and hide the confidence row on it. |
-| `source_documents` (agentic) | The ANSWER'S BASIS, not the served pool (#2366): the citations the delivered answer rests on. A grounded answer lists exactly what its citations claim; an insufficiency answer's delivered text cites nothing, so the projection is EMPTY even when the run's diagnostics hold served passages (those ride the verdict's `citations` field for diagnostics, not the client panel); an ungrounded answer's rows stay as diagnostics and clients collapse the panel behind the ungrounded chip. A legacy turn's `source_documents` keeps the chatqna semantics (the kept chunks). |
+| `confidence_score` (agentic) | EVERY agentic turn carries `null` — "never reported", verdict or not (a run whose verdict never arrived carries no zero either): the tri-state verdict replaced the legacy synthetic score, so no number is fabricated (a `0` would render as a measured "0 %" and poison the confidence aggregates). A stored pre-migration turn keeps its numeric value. Consumers must accept `null` and hide the confidence row on it. |
+| `source_documents` (agentic) | The ANSWER'S BASIS, not the served pool (#2366): the citations the delivered answer rests on. A grounded answer lists exactly what its citations claim; an insufficiency answer's delivered text cites nothing, so the projection is EMPTY even when the run's diagnostics hold served passages (those ride the verdict's `citations` field for diagnostics, not the client panel); an ungrounded answer's rows stay as diagnostics and clients collapse the panel behind the ungrounded chip. A stored pre-migration turn's `source_documents` keeps the legacy semantics (the kept chunks). |
 
 ### Streaming translation (issue #829)
 
@@ -933,9 +921,10 @@ flipping at the end. When enabled:
   (on the agentic path the per-unit relay needs a GPU-backed translator).
   Set it to `0` for the English-then-flip path: the per-unit relay is off
   and the finished answer is translated at the end of the stream instead —
-  on the legacy path by the request-resolved translator (the CPU model only
-  when the deployment resolves it to `cpu`), on the agentic path by the
-  GPU-only leg, which is skipped (and the answer stays in English) when no GPU translation API is configured — a `GPU_NODE_HOST` or an explicit translation endpoint (the in-cluster worker alone is compose’s pass-through default, not a configuration).
+  on the GPU-only end-of-stream leg, which is skipped (and the answer stays
+  in English) when no GPU translation API is configured — a `GPU_NODE_HOST`
+  or an explicit translation endpoint (the in-cluster worker alone is
+  compose’s pass-through default, not a configuration).
 
 The flag is read by `src/domain/translation/language-request.js`
 (`streamingTranslationEnabled()`) and is a **string comparison**: unset
@@ -1257,8 +1246,8 @@ contract.
 
 ## Related
 
-- [Reference → OPEA protocol](/docs/reference/opea-protocol/) — backend
-  ↔ ChatQnA
+- [Reference → OPEA protocol surface](/docs/reference/opea-protocol/) — the
+  surviving OPEA (dataprep) contract
 - [Operations → Health checks](/docs/operate/health-checks/)
 - [Operations → Security hardening](/docs/operate/security-hardening/)
 - [Architecture Overview](/docs/architecture/architecture/) — service

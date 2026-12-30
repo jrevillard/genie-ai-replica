@@ -52,7 +52,7 @@ The placement constraints are declared per service in `docker-compose.yaml`:
 |---|---|
 | `gateway=true` | nginx, kong, kong-config, kong-migrations, postgres, postgres-init, keycloak, keycloak-config, certbot |
 | `genieai=true` | frontend, backend, db-migrations, document-repository, arango-vector-db, redis-cache, clamav, victoriametrics, victorialogs, victoriatraces, tempo-proxy, grafana |
-| `gpu=true` | vllm, vllm-translation-guardrail, tei, tei_reranker, textgen, embedding, reranker, translation, guardrail, dataprep-arango-service, retriever-arango-service, chatqna-xeon-backend-server, chatqna-xeon-ui-server, chatqna-xeon-nginx-server |
+| `gpu=true` | vllm, vllm-translation-guardrail, tei, tei_reranker, vllm-embedding, dataprep-arango-service |
 | _no label_ | **otel-collector** runs in `mode: global` with **no placement constraint** — one Collector task per Swarm node (gateway, genieai, gpu) so the fluentd logging driver can reach `localhost:24224` on every node that runs containers. The `otel-collector-init` init service also runs in `mode: global`. |
 
 A single node can carry multiple labels.
@@ -92,9 +92,9 @@ GPU node (standalone, no Swarm)        → 5 AI services behind nginx proxy
 ```
 
 The app node **must** carry all three Swarm labels (`gateway`, `genieai`,
-`gpu`). The OPEA orchestrators (`chatqna-xeon-backend-server`,
-`retriever-arango-service`, `dataprep-arango-service`, `embedding`,
-`reranker`, `textgen`, `translation`, `guardrail`) are pinned to
+`gpu`). The GPU-placed services (`vllm`,
+`vllm-translation-guardrail`, `tei`, `tei_reranker`, `vllm-embedding`,
+`dataprep-arango-service`) are pinned to
 `node.labels.gpu == true` in `docker-compose.yaml` — without the `gpu`
 label they will not schedule. The `gpu` label on the app node only
 affects *placement*; the GPU-model containers (`vllm`, `tei`,
@@ -137,7 +137,7 @@ docker node update --label-add gateway=true <gateway-node>
 # arango-vector-db, redis-cache, clamav + observability services)
 docker node update --label-add genieai=true <genieai-node>
 
-# GPU node (vLLM, TEI, ChatQnA, retriever, dataprep, …)
+# GPU node (vLLM, TEI, dataprep, …)
 docker node update --label-add gpu=true <gpu-node>
 ```
 
@@ -263,10 +263,13 @@ exact tag: it is never given the variant suffix below.
 
 ### 5d. The slim image variant
 
-The model-serving images (the reranker, the retriever and the dataprep) are
+The dataprep image is
 also published under a **slim** tag — the same service code without the
-model stack (no PyTorch, no CUDA wheels, no local weights). A node whose
-model calls all go to an external GPU API should run them: they are ~10×
+model stack (no PyTorch, no CUDA wheels, no local weights; the slim
+dataprep delegates document conversion to a remote docling-serve). The
+reranker and retriever slim builds died with the legacy-query family
+(#3143) — CI publishes a slim build for the dataprep only. A node whose
+model calls all go to an external GPU API should run it: it is ~4×
 smaller, which is what keeps the node's image disk out of the eviction
 range. See [Slim Image Variants](/docs/deploy/slim-images/).
 
@@ -283,16 +286,17 @@ ansible-playbook -i inventory/itu_rtx_test.ini deploy.yml --vault-id itu_rtx_tes
   --extra-vars '{"repo_branch":"main","genie_ai_image_tag":"main","genie_ai_opea_image_tag_suffix":"-slim"}'
 ```
 
-It applies to those three images and to nothing else: the CI publishes a
-slim build for exactly those three, so there is no slim variant of the
-others to select. The slim dataprep delegates the document conversion to a
-remote docling-serve, so it needs `DOCLING_ENDPOINT` set (see **Section
-14**).
+It applies to the dataprep image and to nothing else: the CI publishes a
+slim build for the dataprep only (the reranker/retriever slim builds died
+with the legacy-query family, #3143). The slim dataprep delegates the
+document conversion to a remote docling-serve, so it needs
+`DOCLING_ENDPOINT` set (see **Section 14**).
 
-On Compose, a per-image pin for one of the three is a line **you** add to
-your `.env` (`GENIE_AI_RERANKER_IMAGE_TAG=v2.1.0`): the template declares
-no per-service tag for them, because such a line would shadow the version
-and the variant. A pin names the EXACT tag — it never receives the suffix.
+On Compose, a per-image pin for the dataprep is a line **you** add to
+your `.env` (`GENIE_AI_DATAPREP_ARANGO_IMAGE_TAG=v2.1.0`): the compose
+template declares the dataprep's per-service tag EMPTY (the global tag
+plus the suffix fall through), so the pin you add names the EXACT tag —
+it never receives the suffix.
 
 ### 5e. Custom or air-gapped registries
 
@@ -705,11 +709,8 @@ Key points:
   `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker`, and
   `dataprep-arango-service` (docling GPU acceleration — controlled by
   `NVIDIA_VISIBLE_DEVICES` env var, not the `runtime: nvidia` Docker option).
-  Other GPU-*placed* services (`embedding`, `reranker`, `textgen`, `translation`,
-  `guardrail`, `retriever-arango-service`, `chatqna-xeon-backend-server`,
-  `chatqna-xeon-ui-server`, `chatqna-xeon-nginx-server`) are CPU-only —
-  they live on the GPU node because they connect to vLLM/TEI, not because
-  they use the GPU. VRAM is shared between the 5 device-attached services;
+  The answering tier (`agent-service`, `retrieval-service`) is CPU-only —
+  it reaches vLLM/TEI over the network, it does not use the GPU. VRAM is shared between the 5 device-attached services;
   use `env.t4` / `env.rtx6000` to manage batch size and model length limits.
   24 GB+ VRAM recommended.
 - **AMD ROCm GPU nodes cannot receive devices from a stack deploy:**
@@ -800,11 +801,11 @@ termination and API key authentication (default port 443, configurable via
 flowchart LR
     subgraph App["App node<br/>(gateway=true, genieai=true, gpu=true)"]
         app_svc["Frontend, Backend,<br/>ArangoDB, Redis, ..."]
-        chatqna["ChatQnA"]
-        retriever["Retriever"]
+        agent_svc["Agent service"]
+        ret_svc["Retrieval service"]
         dataprep["Dataprep"]
-        app_svc --- chatqna
-        app_svc --- retriever
+        app_svc --- agent_svc
+        agent_svc --- ret_svc
         app_svc --- dataprep
     end
 
@@ -822,8 +823,8 @@ flowchart LR
         nginx_g --> dl
     end
 
-    chatqna -. "HTTPS 443" .-> nginx_g
-    retriever -. "HTTPS 443" .-> nginx_g
+    agent_svc -. "internal" .-> nginx_g
+    ret_svc -. "HTTPS 443" .-> nginx_g
     dataprep -. "HTTPS 443" .-> nginx_g
 ```
 
@@ -846,7 +847,7 @@ MODEL_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
 
 `GPU_MODEL_REPLICAS=0` tells Swarm to deploy 0 replicas of GPU-heavy
 containers (vllm, tei, tei_reranker, vllm-translation-guardrail).
-Orchestrators (ChatQnA, Retriever, Dataprep) still deploy and connect to the
+The AI services (agent-service, retrieval-service, Dataprep) still deploy and connect to the
 remote GPU node via override endpoints.
 
 `VLLM_API_KEY` authenticates with the GPU node nginx via

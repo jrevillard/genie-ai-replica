@@ -21,12 +21,7 @@ genie-ai/
 ├── deploy/
 │   └── ansible/            # Production Swarm deploy playbook
 ├── docs/                   # Internal dev docs (NOT published)
-├── genie-ai-overlay/       # OPEA Python microservices
-│   ├── chatqna/            # Mega-service that orchestrates the RAG DAG
-│   ├── retriever/          # ArangoDB hybrid search
-│   ├── reranker/           # Cross-encoder reranker wrapper
-│   ├── embedding/          # TEI embedding wrapper
-│   ├── textgen/            # vLLM text-generation wrapper
+├── genie-ai-overlay/       # OPEA Python overlay (dataprep — the surviving service)
 │   ├── dataprep/           # Document ingestion + labeling + contextual retrieval
 │   ├── core/               # Shared types, protocols, constants
 │   ├── tests/              # Pytest suite (mocks comps + ArangoDB)
@@ -45,7 +40,7 @@ genie-ai/
 ### `components/gov-chat-backend/`
 
 Node.js 22 / Express backend-for-frontend. Owns authentication
-delegation to Keycloak, the chat proxy to ChatQnA, the analytics store, and
+delegation to Keycloak, the agent-run relay (the answering path), the analytics store, and
 the admin surface. Tests in `__tests__/` (Jest). Uses `createApp()` pattern
 for supertest isolation.
 
@@ -65,21 +60,16 @@ for the backend service, not doc-repo).
 
 ## OPEA overlay (`genie-ai-overlay/`)
 
-Each subdirectory is a standalone microservice built on the OPEA
-`comps` library. They wire together at deploy time via the ChatQnA DAG.
+The overlay's surviving service is built on the OPEA `comps` library.
+The retired chat microservices (chatqna, retriever, reranker, embedding,
+textgen) were deleted with the legacy query family (#3127 Phase 2); the
+answering path lives in `components/agent-service/` and
+`components/retrieval-service/`.
 
 | Directory | Role | Image |
 |---|---|---|
-| `chatqna/` | Mega-service orchestrating the DAG | `genie-ai-chatqna-server` |
-| `retriever/` | Hybrid vector + BM25 over ArangoDB | `genie-ai-retriever-arango` |
-| `reranker/` | Cross-encoder wrapper | `genie-ai-reranker` |
-| `embedding/` | TEI encoder wrapper | `genie-ai-embedding` |
-| `textgen/` | vLLM text-gen wrapper | `genie-ai-textgen` |
 | `dataprep/` | Ingest + label + chunk | `genie-ai-dataprep-arango` |
 | `core/` | Shared types/protocols/constants | (library, no image) |
-
-Translation is provided upstream by the official OPEA image
-`opea/translation:1.5` (no `translation/` directory in the overlay).
 
 ### Tests
 

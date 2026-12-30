@@ -470,14 +470,7 @@ genie-ai-overlay/
 │   ├── _harness.py               # In-image comps guard, fake HTTP, telemetry extraction
 │   ├── conftest.py               # Real-comps fixture (opposite of tests/ mocking)
 │   └── test_contract_*.py        # Wire, ingest, label-filter, telemetry, e2e, NFR-P budgets
-├── chatqna/                      # Main chat microservice
-│   ├── genieai_chatqna.py        # ChatQnA FastAPI app (main)
-│   ├── keycloak_token_validator.py # Keycloak token validation
-│   ├── language-registry.json    # Language registry (symlink; single source in the backend tree)
-│   ├── Dockerfile-chatqna_genie-ai # Container image
-│   ├── entrypoint.sh             # Container startup script
-│   └── README.md                 # ChatQnA documentation
-├── dataprep/                     # Document ingestion microservice
+├── dataprep/                     # Document ingestion microservice (the surviving OPEA service)
 │   ├── genieai_dataprep_arangodb.py # Dataprep ArangoDB backend
 │   ├── genieai_dataprep_loader.py   # Document loader
 │   ├── genieai_dataprep_microservice.py # Dataprep FastAPI app
@@ -486,42 +479,32 @@ genie-ai-overlay/
 │   ├── LABEL_SELECTOR_SYSTEM_PROMPT-EXAMPLES.txt # Label selector prompt examples
 │   ├── Dockerfile-dataprep_genie-ai  # Container image
 │   └── README.md                 # Dataprep documentation
-├── retriever/                    # Hybrid vector-graph retriever
-│   ├── genieai_retriever_arangodb.py # Retriever ArangoDB backend
-│   ├── genieai_retriever_microservice.py # Retriever FastAPI app
-│   ├── config.py                 # Retriever configuration
-│   ├── Dockerfile-retriever_genie-ai # Container image
-│   ├── PROPOSED_TEST_STRATEGY.md # Testing strategy
-│   └── README.md                 # Retriever documentation
-├── reranker/                     # Result reranking service
-│   ├── genieai_reranking_microservice.py # Reranker FastAPI app
-│   ├── genieai_tei_reranker.py   # TEI reranker backend
-│   ├── Dockerfile-reranker_genie-ai # Container image
-│   └── README.md                 # Reranker documentation
 ├── tests/                        # Unit tests (comps MOCKED via conftest)
 ├── pyproject.toml                # Ruff configuration
 └── README.md                     # OPEA overlay documentation
 ```
 
+The chat service directories (`chatqna/`, `retriever/`, `reranker/`,
+`embedding/`, `textgen/`) were DELETED with the legacy query family
+(#3127 Phase 2 — the git history keeps them). The answering path lives in
+`components/agent-service/` and `components/retrieval-service/`.
+
 ### Entry Points
 
-- **`chatqna/genieai_chatqna.py`**: Main chat microservice (FastAPI app)
 - **`dataprep/genieai_dataprep_microservice.py`**: Document ingestion microservice
-- **`retriever/genieai_retriever_microservice.py`**: Retrieval microservice
-- **`reranker/genieai_reranking_microservice.py`**: Reranking microservice
 
 ### Key Integration Points
 
-- **Backend Gov-Chat:** ChatQnA called via `/api/query/*` routes (`components/gov-chat-backend/src/host/chat/query-service.js`)
-- **ArangoDB:** Direct connection for vector search (Retriever), document storage (Dataprep)
-- **vLLM:** LLM inference (configured in `docker-compose.yaml`)
-- **TEI:** Embeddings and reranking models (configured in `docker-compose.yaml`)
-- **Document Repository:** Dataprep ingests uploaded documents
+- **Document Repository:** calls dataprep's `/v1/dataprep/*` endpoints
+- **ArangoDB:** chunk + graph writes (Dataprep), vector search (retrieval-service)
+- **vLLM:** LLM labeling/doc context (Dataprep), generation (agent-service)
+- **TEI:** Embeddings and reranking (both tiers)
+- **Agent service:** `components/agent-service/` — the answering path's governed runs
 
 ### RAG Pipeline Flow
 
 ```
-User Query → Backend (components/gov-chat-backend/src/host/chat/query-service.js) → ChatQnA Service → Embedding → Retriever (ArangoDB) → Reranker → LLM → Response
+User Query → Backend (components/gov-chat-backend/src/host/http/routers/query-routes.js) → agent-service (POST /v1/runs) → retrieval-service (Embedding → ArangoDB → Rerank) → vLLM → verdict → Response
 ```
 
 ---
@@ -598,7 +581,7 @@ flowchart TB
     end
 
     subgraph AI["AI layer (genie-ai-overlay/)"]
-        OPEA["OPEA Microservices<br/>ChatQnA :8888<br/>Retriever :7000<br/>Reranker :8000<br/>Dataprep :5000"]
+        OPEA["AI services<br/>agent-service :8010<br/>retrieval-service<br/>Dataprep :5000<br/>vLLM / TEI"]
     end
 
     Browser -- "/, /api/*" --> Nginx
@@ -622,12 +605,12 @@ flowchart TB
 2. **Keycloak:** OIDC authentication, issues JWT token
 3. **Frontend/Mobile:** Stores token, sends via `Authorization: Bearer` header
 4. **Backend:** Validates token via `components/shared/lib/keycloak-auth-service.js` (OIDC discovery + JWKS, `jose.jwtVerify`)
-5. **OPEA ChatQnA:** Validates token via `keycloak_token_validator.py`
+5. **The agent service:** validates the forwarded Bearer at its ingress (`components/agent-service/auth.py`)
 6. **Session Management:** Backend stores session data in ArangoDB collections (`sessions`, `userSessions`, `sessionQueries`) via `components/gov-chat-backend/src/host/identity/session-service.js` — Redis is NOT used for sessions
 
 ### Data Flow
 
-1. **User Query:** Frontend → Backend (`/api/query/*`) → ChatQnA
+1. **User Query:** Frontend → Backend (`/api/queries/*`) → agent-service (`POST /v1/runs`)
 2. **Document Upload:** Frontend → Backend (`/api/files/*`) → Document Repository → ClamAV → Dataprep
 3. **Chat History:** Frontend → Backend (`/api/chat/*`) → ArangoDB
 4. **Analytics:** Frontend → Backend (`/api/analytics/*`) → ArangoDB aggregation
@@ -643,16 +626,13 @@ flowchart TB
 
 #### Service Groups
 
-1. **Layer 1: OPEA AI/ML Infrastructure** (`profile: [opea]`)
+1. **Layer 1: OPEA AI/ML Infrastructure** (`profile: [opea]` + the
+   `gpu-models` model tier)
+   - `dataprep-arango-service` - The surviving OPEA ingestion microservice
    - `vllm` - LLM inference service
-   - `tei-embedding` - Text embeddings (TEI)
-   - `embedding` - Embedding microservice
-   - `tei-reranker` - Reranking (TEI)
-   - `retriever` - Hybrid vector-graph retriever
-   - `reranker` - Reranking microservice
-   - `chatqna` - Main chat microservice
-   - `dataprep` - Document ingestion
-   - `translation` - Translation service (GPU)
+   - `tei` - Text embeddings (TEI)
+   - `tei_reranker` - Reranking (TEI)
+   - `vllm-translation-guardrail` - Translation vLLM (GPU)
 
 2. **Layer 2: GENIE.AI Services**
    - `frontend` - Vue 3 web app (`components/gov-chat-frontend/`)
@@ -722,9 +702,7 @@ Two-tier priority system:
 2. **DEFAULT** (lowest): Built-in in Python code
 
 Prompt Variables:
-- `CHATQNA_SYSTEM_PROMPT` - LLM system prompt
-- `CHATQNA_ABSTENTION_INSTRUCTIONS` - Abstention behavior
-- `CHATQNA_ENFORCE_ABSTENTION` - Enable/disable abstention
+- `AGENT_RUN_SYSTEM_PROMPT` - The governed run's system prompt
 - `LABEL_SELECTOR_SYSTEM_PROMPT` - Document labeling
 
 ---
@@ -804,8 +782,8 @@ docs/e2e-tests/
 
 ### Python (OPEA)
 
-- **Modules:** snake_case (`genieai_chatqna.py`, `keycloak_token_validator.py`)
-- **Classes:** PascalCase (`CustomLogger`, `ChatQnAService`)
+- **Modules:** snake_case (`genieai_dataprep_arangodb.py`, `genieai_dataprep_microservice.py`)
+- **Classes:** PascalCase
 - **Functions:** snake_case (`get_retriever`, `validate_token`)
 
 ### Flutter/Dart
@@ -841,11 +819,8 @@ docs/e2e-tests/
 | PostgreSQL | 5432 |
 | vLLM | 8000 |
 | TEI Embedding | 80 |
-| Embedding | 6000 |
 | TEI Reranker | 80 |
-| Retriever | 7000 |
-| Reranker | 8000 |
-| ChatQnA | 8888 |
+| Agent service | 8010 |
 | Translation | 9031 |
 
 ---

@@ -249,7 +249,7 @@ longer exists.
 - **Run** the suite: each question is answered through the retrieval
   pipeline (the same corpora, embedding, and reranker the chat uses) and
   answered with the chat's own serving prompt — a pinned
-  `CHATQNA_SYSTEM_PROMPT` shapes the chat and the benchmark identically, so
+  `AGENT_RUN_SYSTEM_PROMPT` shapes the chat and the benchmark identically, so
   the scores describe the answerer users actually get — then scored by the
   selected RAGAS metrics: faithfulness, context precision, context recall,
   and answer relevancy by default, with the full single-turn catalog

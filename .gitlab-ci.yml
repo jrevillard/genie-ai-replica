@@ -24,8 +24,9 @@ variables:
   # changelog check greps CHANGELOG.md; the release job publishes through
   # the API), and the full clone was the pipeline's heaviest step — the
   # repository's branches are heavy (main alone carries 962 MiB of
-  # uncompressed blob content, the PRD line 1.25 GiB; measured 2026-12-30;
-  # the .git was 2.1 GB in November 2026) — so every job downloaded all of
+  # uncompressed blob content, the PRD line 1.25 GiB — they overlap, so
+  # together ~1.3 GiB; measured 2026-12-30; the .git was 2.1 GB in
+  # November 2026) — so every job downloaded all of
   # it before running, and the build jobs outlived their get_sources budget
   # (constant 65 s deaths with an empty trace, measured 2026-11-17). The
   # release process runs locally and is unaffected. A model directory
@@ -5556,7 +5557,8 @@ chart:lint:
     # This job therefore overrides the pipeline-global shallow clone
     # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step:
     # main alone carries 962 MiB of uncompressed blob content, the PRD line
-    # 1.25 GiB) and pays that download for one judgment. The cost is the
+    # 1.25 GiB — they overlap, so together ~1.3 GiB) and pays that
+    # download for one judgment. The cost is the
     # operator's, accepted with this job's contract; MEASURED 2026-12-30
     # (pipeline 3263275462, GPU runner): 36 s of fetch, 284 s for the whole
     # job. Every other job keeps the shallow clone.

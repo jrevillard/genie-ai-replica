@@ -12,7 +12,9 @@ violation). The retrieval logic is PORTED from
 embedding/reranking contracts and the selection policies are ported from the
 recorded query path (`components/retrieval-service/retrieval_service/adapters/` and `components/agent-service/capabilities/adapters/`). The
 legacy retriever this was ported from no longer runs as a Compose or Ansible
-service (#3142); the agent-service reads the corpus behind this service
+service (#3142) and its module was deleted with the legacy-query family
+(#3143 — the git history keeps it); the agent-service reads the corpus
+behind this service
 (#2464, the corpus split) through the versioned contract below.
 
 ## The contract

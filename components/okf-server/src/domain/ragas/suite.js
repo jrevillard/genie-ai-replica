@@ -4385,7 +4385,9 @@ function createRagasSuite({
         ]
       };
       // Which knobs the run's DECLARED strategy actually reads
-      // (genieai_tei_reranker.py:453-559): slice obeys TOP_N; threshold and
+      // (as the legacy reranker did — genieai_tei_reranker.py:453-559, a
+      // module deleted with the legacy-query family, #3143; the git history
+      // keeps it): slice obeys TOP_N; threshold and
       // slice_threshold obey THRESHOLD; adaptive and knee_threshold turn their
       // own gates and read NEITHER — a knob turn under them is dead (David,
       // live 2026-10-27: the advisor prescribed TOP_N/threshold on an adaptive

@@ -51,18 +51,17 @@ LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 # The overrides that make a non-string reachable.
 #
-# `opea.translation.modelId` is the load-bearing entry: the translation
-# orchestrator hand-renders its env block (it does not go through the
-# service factory), so its LLM_MODEL_ID row has no normalization layer at
-# all. The others exercise the factory's rows with values whose text
-# parses as a number or a boolean.
+# `opea.translation.modelId` is the load-bearing entry: the in-cluster
+# translation model hand-renders its args (it does not go through the
+# service factory), so its rows have no normalization layer at all. The
+# others exercise the factory's rows with values whose text parses as a
+# number or a boolean. (The retriever/chatqna rows this list once carried
+# were deleted with the legacy family, #3143/#3144.)
 TYPE_OVERRIDES = [
     "--set=opea.translation.modelId=3.1",
-    "--set=opea.chatqna.retrieverArangoSearchStart=1",
     "--set=opea.dataprep.labelingStrategy=5",
-    "--set=opea.retriever.retrieverArangoK=42",
-    "--set=opea.retriever.retrieverArangoScoreThreshold=0.75",
-    "--set=opea.retriever.retrieverArangoTraversalEnabled=false",
+    "--set=opea.dataprep.dataprepChunkSize=42",
+    "--set=opea.dataprep.contextualRetrievalEnabled=false",
     "--set=services.backend.port=8080",
     "--set=services.documentRepository.port=3002",
     "--set=services.documentRepository.clamavHost=clamav",

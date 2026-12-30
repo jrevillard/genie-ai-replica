@@ -8,6 +8,47 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The chart's legacy-query surface and the `agent.enabled` switch are gone (chart 0.2.310)
+
+The umbrella chart no longer renders the legacy-query family (chatqna,
+embedding, reranker, retriever, translation): the `opea.legacyQuery`,
+`opea.chatqna`, `opea.retriever`, `opea.reranker` and `opea.embedding`
+values blocks, their templates, policies and scrapes are deleted. dataprep
+is the tier's one orchestrator; the in-cluster model Deployments (vllm,
+tei, tei-reranker, vllm-translation) stay. The agent tier renders
+unconditionally — the `agent.enabled` switch, the render refusal and the
+backend's `AGENT_ENABLED`/`OPEA_HOST` rows are gone.
+
+**What to do** (Kubernetes overlays):
+
+1. Remove the `opea.legacyQuery` block, `agent.enabled` and
+   `services.backend.opeaHost` from your values. A leftover
+   `opea.legacyQuery` row still renders (the schema stays permissive
+   there) but the key is dead; `agent.enabled` is the opposite — the
+   agent schema block is closed (`additionalProperties: false`), so a
+   render still naming it FAILS with "additional properties 'enabled'
+   not allowed" until the row is removed.
+2. Retune the retrieval/rerank knobs the deleted blocks carried
+   (`opea.retriever.*`, `opea.chatqna.*`, `opea.reranker.*`,
+   `opea.embedding.queryInstructions`) through the owning lane's env map:
+   `retrieval.server.env`, `agent.server.env`, `okf.server.env`. The env
+   names are unchanged (`RETRIEVER_ARANGO_K`, `RERANKING_STRATEGY`,
+   `RERANKER_TOP_N`, …); the chart ships Compose's defaults as literals.
+3. Move embedding model pins from `opea.embedding.modelId` /
+   `opea.embedding.queryInstructions` to
+   `opea.models.embedding.modelId` / `opea.models.embedding.queryInstructions`.
+4. dataprep's index-maintenance knobs moved into `opea.dataprep.*`
+   (`retrieverArangoNprobe`, `retrieverArangoNumCentroids`,
+   `retrieverArangoDistanceStrategy`, `retrieverHybridBm25Analyzer`) —
+   same env names, new values path.
+5. The chart renders `MODEL_SSL_SKIP_VERIFY` (renamed from
+   `OPEA_SSL_SKIP_VERIFY`, matching the #3142 compose/Ansible rename) — no
+   action on the chart side; Kubernetes services no longer read the old
+   name from the rendered env.
+6. The chart version bumps to 0.2.310 — bump your overlay's
+   `spec.chart.spec.version` label to the chart version at your tracked
+   branch's tip after this lands.
+
 ### The Ansible collections fall back to git while galaxy is unreachable
 
 `galaxy.ansible.com`'s API answers HTTP 503 (official maintenance), and
@@ -89,8 +130,9 @@ answering path, and the switches around it are gone.
   `retrieval-service`, `mock-scheduler`) is always-on, one replica, with no
   `agent` compose profile. Only the optional web-search pair (`searxng`,
   `pii-service`) keeps the `agent` profile (`pii-service` also `okf`),
-  activated by Ansible when `agent_web_search_enabled=1`. The umbrella chart
-  keeps its `agent.enabled` switch until chart wave #3144.
+  activated by Ansible when `agent_web_search_enabled=1`. The umbrella
+  chart's own `agent.enabled` switch went with this release (chart
+  0.2.310) — the tier renders unconditionally.
 - `GUARDRAIL_URL` in dataprep and the dataprep guardrail step.
 - The compose image variables of the retired family:
   `GENIE_AI_CHATQNA_SERVER_IMAGE`, `GENIE_AI_RETRIEVER_ARANGO_IMAGE`,
@@ -118,7 +160,7 @@ answering path, and the switches around it are gone.
 | Old | New | Notes |
 |---|---|---|
 | `OPEA_STREAMING` | `CHAT_STREAMING_ENABLED` | SSE streaming stays enabled unless the value is exactly `false`. Compose never forwarded `OPEA_STREAMING`, so a `false` value in a Compose `.env` was inert; `CHAT_STREAMING_ENABLED` is read, and the web and mobile clients dial only the streaming route: with `false` every chat message fails with 501 `STREAMING_DISABLED`. Leave it unset unless your clients call the non-streaming `POST /api/queries`. Ansible accepts `true`/`false`/`1`/`0` (case-insensitive; unset keeps the default enabled) and refuses any other value for `chat_streaming_enabled` |
-| `OPEA_SSL_SKIP_VERIFY` | `MODEL_SSL_SKIP_VERIFY` | Ansible: `opea_ssl_skip_verify` → `model_ssl_skip_verify`. Compose and Ansible deliver only the new name: rename it before the first start, or certificate verification is on again and a venue with a self-signed GPU certificate fails every model call. The services also read the old name where it is still delivered: on Kubernetes, while the chart renders it (#3144) |
+| `OPEA_SSL_SKIP_VERIFY` | `MODEL_SSL_SKIP_VERIFY` | Ansible: `opea_ssl_skip_verify` → `model_ssl_skip_verify`. Compose and Ansible deliver only the new name: rename it before the first start, or certificate verification is on again and a venue with a self-signed GPU certificate fails every model call. The chart delivers only the new name too — its `OPEA_SSL_SKIP_VERIFY` row retired with the legacy family (#3143/#3144) |
 | `CHATQNA_STREAM_TIMEOUT` | (removed) | The agent path's upstream deadline is `AGENT_UPSTREAM_TIMEOUT_MS` (default `3600000` ms, see `docs/agent-budget-deadline-pairs.md`) |
 
 **API clients that match on error codes:** `CHATQNA_STREAM_ERROR` and
@@ -179,10 +221,10 @@ The legacy chatqna relay is retired: the agentic path is the only answering
 path. On Compose and Ansible, Phase 2 has landed (#3142) — `AGENT_ENABLED`
 is removed and the core agent stack lost its `agent` compose profile (the
 optional `searxng`/`pii-service` pair keeps it) and is always-on (see the
-section above). On Kubernetes, `agent.enabled` (the umbrella chart) defaults
-to **1** and the chart **refuses** a render whose agent tier is off with the
-legacy family retired — "agent off, legacy retired"; the chart's switch and
-refusal stay until chart wave #3144.
+section above). On Kubernetes, chart 0.2.310 goes the same way (#3144): the
+agent tier renders unconditionally — no `agent.enabled` switch and no
+refusal; a values file still carrying `agent.enabled` fails the render
+(the schema block is closed).
 
 **What changes for a Compose deployment**
 
@@ -248,12 +290,12 @@ the two credentials and no sizing knobs.
   `agent-arango-secret`), the same way the other per-service ArangoDB
   credentials are provisioned — the chart's migration hook reads it, and the
   agent refuses to start without the store.
-- `agent.enabled=false` is still REFUSED by the chart unless
-  `opea.legacyQuery.enabled=true` (chart update tracked by #3144), but since
-  #3145 the BFF always calls the agent run API: enabling the legacy family
-  no longer restores chat. Treat `agent.enabled=false` as a transient
-  "serve nothing" posture only; the chart guard's message is stale until
-  #3144.
+- `agent.enabled` is GONE from the chart (#3144): an overlay still carrying
+  the row fails the render ("additional properties 'enabled' not allowed" —
+  the schema block is closed), and `opea.legacyQuery` is gone with the
+  family. The old refusal (and its stale message) died with the switch.
+  Since #3145 the BFF always calls the agent run API, so there is no
+  "serve nothing" posture left: the agent tier serves runs, period.
 - The tier's SIZING ships with the chart (`agent.server.env`,
   `services.backend.env`, `agent.runtime.id`), the way the admission lane's
   size already did. A deployment that sizes its own runs overrides them one
@@ -396,14 +438,14 @@ knob until it is set, exactly the missing-budget-knob posture.
   `agentToolAudit`) with their 90-day TTL indexes
   (`AGENT_RUN_RETENTION_DAYS`, default 90).
 
-A Kubernetes deployment that must not serve agent runs keeps
-`agent.enabled=false` and provisions nothing — a transient "serve nothing"
-posture: #3142 removed the Compose/Ansible switch entirely and the chart's
-switch follows in #3144. The chart still REFUSES `agent.enabled=false`
-unless `opea.legacyQuery.enabled=true`, but since #3145 the BFF always calls
-the agent run API, so enabling the legacy family no longer restores chat —
-the chart guard's "BFF would dial a chatqna Service" message is stale until
-#3144.
+A Kubernetes deployment can no longer decline agent runs by configuration:
+#3142 removed the Compose/Ansible switch, and chart 0.2.310 removed the
+chart's own `agent.enabled` switch and refusal with it (#3144) — the agent
+tier renders unconditionally, and since #3145 the BFF always calls the
+agent run API. The former "serve nothing" posture (`agent.enabled=false` +
+`opea.legacyQuery.enabled=true`) does not survive this release: both keys
+are gone from the schema, and enabling the legacy family never restored
+chat anyway.
 
 Also on this slice: the chart refuses a render that serves the agent
 without the logs tier (`observability.logs.enabled`) — the run-event

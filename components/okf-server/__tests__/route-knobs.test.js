@@ -14,10 +14,11 @@
 // The loader reads the environment PER RUN (not at import), and the values
 // it resolves are what the run record carries.
 //
-// The Python authority (genie-ai-overlay/retriever/config.py) reads the same
-// env names with the same defaults. That parity is pinned by the
+// This file IS the authority since #3143 (the Python side it used to mirror
+// — genie-ai-overlay/retriever/config.py — retired with the legacy-query
+// family). Delivery to every consuming lane is pinned by the
 // config-validator suite (tests/config-validator) - this suite pins the
-// JS side and the per-run read.
+// defaults and the per-run read.
 
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
@@ -66,8 +67,9 @@ describe('#2061: the route knob loader', () => {
   });
 
   it('resolves the production defaults when nothing is set', () => {
-    // These MUST equal genie-ai-overlay/retriever/config.py:171-223 - the
-    // retriever IS the authority; the Lab mirrors it.
+    // These ARE the production routing gate's values (since #3143 the
+    // retired Python mirror is gone; the Lab and every consuming lane
+    // follow THIS file).
     expect(routeKnobs()).toEqual({
       ROUTE_ENABLED: true,
       ROUTE_TOP_K: 40,

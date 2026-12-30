@@ -761,11 +761,10 @@ data:
 # is not.
 dependencyGraph:
   # Edges are unconditional: a node's deps are checked whenever the node is
-  # on. A dependency that only exists in some profiles (the backend reaching
-  # chatqna, which only exists with the OPEA tier) is deliberately NOT an
-  # edge — declaring it would fail the install of every API-only deployment
-  # that runs with the tier off. The dangling URL such a deployment carries
-  # is inherited from Compose, which has the same shape.
+  # on. A dependency that only exists in some profiles (an orchestrator
+  # reaching a peer of another tier) is deliberately NOT an edge — declaring
+  # it would fail the install of every API-only deployment that runs with
+  # that tier off.
   services:
     backend:
       - keycloak
@@ -787,38 +786,20 @@ dependencyGraph:
       - ""
     keycloak:
       - postgres
-  # Every node below is on exactly when its tier gate is: nodes listed in
-  # opea.legacyQuery.components follow opea.legacyQuery.enabled, every
-  # other node follows opea.enabled (#2359) — the membership's data home
-  # is that list (#2376).
-  # Edges are the in-cluster Services each
-  # orchestrator dials, read off its rendered env rows.
+  # Every node below is on exactly when its tier gate is: opea.enabled
+  # (the legacy-query family's second switch died with the family,
+  # #3144). Edges are the in-cluster Services each orchestrator dials,
+  # read off its rendered env rows.
   opea:
-    chatqna:
-      - documentRepository
-      - backend
-      - keycloak
-      - retriever
-      - reranker
-      - embedding                        # EMBEDDING_SERVER_HOST_IP=embedding:6000
-      - translation                      # TRANSLATION_SERVICE_HOST_IP=translation:9031
     dataprep:
       - documentRepository
       - backend
       - keycloak
       - arangodb
-      # NO embedding edge (#2359): dataprep dials the RAW model endpoints
+      # NO embedding/model edge: dataprep dials the RAW model endpoints
       # (TEI_EMBEDDING_ENDPOINT default http://tei:80 / the GPU node's
-      # /embed), not the embedding wrapper — the wrapper is the legacy-query
-      # family's citizen now, and an edge here would make the ingestion-only
-      # posture (opea on, legacyQuery off) fail the pre-install dep-check on
-      # a deployment it never needed.
-    retriever:
-      - arangodb
-      - embedding
-    reranker: []                          # the model endpoint is the GPU node, off-cluster
-    embedding: []                         # ditto
-    translation: []                       # ditto
+      # /embed) — the model Deployments are the tier's own render, not a
+      # dependency the hook validates.
 
 # Stateless application tier. Each entry drives a per-service Deployment
 # rendered by the corresponding template under templates/services/.
@@ -881,9 +862,9 @@ dependencyGraph:
 # every chart-default env row (secret refs included, so chat then fails
 # at request time with no scheduling symptom). Per-variable env goes
 # through opea.<svc>.env, a map merged beside the defaults. Wiring the
-# Services and NetworkPolicies reference is template-owned: chatqna's
-# container port 8888 is hardcoded in its Service and the OPEA policies,
-# so a port override yields a Deployment nothing reaches.
+# Services and NetworkPolicies reference is template-owned: the surviving
+# OPEA orchestrator's (dataprep's) port wiring is template-built, and the
+# policies reference it by the template's names.
 services:
   backend:
     enabled: true
@@ -954,10 +935,6 @@ services:
       # ceiling); a value below 1 makes the application fall back to the
       # default.
       timeoutMs: 3600000
-    # OPEA chat pipeline host (chatqna service). Empty = the code's
-    # image default — set it to the chatqna Service when the OPEA
-    # chart (in-cluster Service name).
-    opeaHost: ""
     port: 3000
     # Image USER is `node` (uid 1000). The namespace enforces Pod Security
     # `baseline` (the in-cluster GPU model tier cannot run non-root, so it
@@ -1516,22 +1493,17 @@ okf:
   ragasCacheStorageClassName: ""  # "" = inherit pluggable.storageClassName ("" itself = cluster default)
 
 # The agentic tier — the governed document-QA agent (the agent-service).
-# ON by default (the retirement's Phase 1 made the agentic path the
-# default answering path): the workload renders whenever the tier is
-# switched on, and the BFF's routing seam follows the same knob.
-#
-# ONE knob activates the tier on this surface (`agent.enabled`), the same
-# rule the Compose surface follows with AGENT_ENABLED: the flag decides
-# BOTH whether the agent workload runs and whether the backend routes the
-# agentic branch to it (AD-9). Two knobs for one activation is the
-# half-activated deployment that decision forbids — the backend's
-# AGENT_ENABLED row is DERIVED from this one, never a second switch.
+# The workload renders UNCONDITIONALLY (#3144 deleted the switch: the tier
+# is the default answering path, there is no off posture to declare), and
+# the BFF's routing seam dials it always — the backend has no routing flag
+# of its own (AD-9's one-activation rule settled into "no activation knob
+# at all").
 retrieval:
   # The retrieval service (ADR agentic-018 T5, issue #2411): the ported
   # retrieval stages behind POST /v1/retrieve and POST /v1/read on :7010.
-  # It has NO enabled flag of its own: it renders with the agent tier
-  # (`agent.enabled`), the same switch the Compose block's `agent` profile
-  # and AGENT_ENABLED gate carry — one knob for the tier, and #2464 (the
+  # It has NO enabled flag of its own: it renders unconditionally with the
+  # agent tier (the tier carries no switch since #3144), the same
+  # always-on posture the Compose surface carries — and #2464 (the
   # corpus split) makes the service required exactly when the agent
   # serves. NOTHING IS SWITCHED until then: the service answers no caller,
   # and its NetworkPolicy's ingress admits no peer by design.
@@ -1541,7 +1513,7 @@ retrieval:
     # pins this one image.
     image: { repository: genie-ai-retrieval-service, tag: "" }
     # Stateless, one replica: the service holds no store of its own (the
-    # corpus is ArangoDB's; the legacy retriever runs the same posture).
+    # corpus is ArangoDB's).
     replicas: 1
     # The image's runtime user is `rtsvc` (uid 10002) — the same non-root
     # identity the Compose service runs as.
@@ -1558,17 +1530,11 @@ retrieval:
     env: {}
 
 agent:
-  # The agentic tier is the DEFAULT answering path (#3127 Phase 1, ADR
-  # agentic-018 R3): the legacy family is being retired, and a deployment
-  # whose agent tier is off renders with NO answering path at all. The
-  # chart refuses that posture ("agent off, legacy retired" —
-  # templates/services/backend.yaml), so the default has to be the posture
-  # the refusal accepts: the agent ON.
-  #
-  # It was dark (false) while the legacy family was still the default
-  # answering path; the flip lands with the retirement, and the legacy
-  # code stays in the tree, DARK, until the deletion (#3127 Phase 2).
-  enabled: true
+  # The agentic tier renders UNCONDITIONALLY: the agent is the only
+  # answering path (ADR agentic-018 R3), and the `agent.enabled` switch
+  # that used to gate the tier was deleted with the legacy family it
+  # bridged to (#3127 Phase 2 / #3144) — there is no second leg left to
+  # switch to, so there is nothing the switch could decide.
   # The agent's OWN run store (ADR-017 D2): database, least-privilege user
   # and the Secret carrying the user's password. The migrate-tier hook Job
   # (templates/migrate/run-store-migrations-job.yaml) provisions them; the
@@ -1734,10 +1700,10 @@ agent:
       # The citation judge's timeout.
       AGENT_VERDICT_JUDGE_TIMEOUT_MS: "30000"
     # The graph(s) the probe leg may read — the deployment's DECLARED
-    # CORPUS — are NOT set here: the chart renders them from the
-    # retriever's corpus graph (opea.retriever.arangoGraphName, the same
-    # source as ARANGO_GRAPH_NAME), so the declared corpus cannot name a
-    # graph this deployment does not serve. Compose derives the same row
+    # CORPUS — are NOT set here: the chart renders them from the dataprep's
+    # corpus graph (opea.dataprep.arangoGraphName, the same source as
+    # ARANGO_GRAPH_NAME), so the declared corpus cannot name a graph this
+    # deployment does not serve. Compose derives the same row
     # from ARANGO_GRAPH_NAME and the Ansible path from arango_graph_name.
     # A deployment that serves several graphs names them here (the
     # operator's row wins the merge).
@@ -1771,8 +1737,8 @@ agent:
   # the pii-service's deployment (this flag OR the OKF pillar, #2772). The
   # adapter is fail-closed: the query passes the pii-service first and
   # only the redacted text reaches the meta-search, so a deployment that
-  # cannot deploy the pair must not declare the tool. Requires
-  # agent.enabled — the render refuses a sub-tier without its parent.
+  # cannot deploy the pair must not declare the tool. The agent tier
+  # renders unconditionally (#3144 — no parent switch to require).
   webSearch:
     enabled: false
     # Egress CIDRs searxng may reach the public engines on. A
@@ -1807,13 +1773,15 @@ agent:
       # guards no user-facing surface).
       env: {}
 
-# OPEA AI/ML tier. Disabled by default; enabling renders the six
-# OPEA services (chatqna, retriever, dataprep, reranker, embedding,
-# translation). The per-service templates carry the defaults for
-# chart-specific tuning (RERANKING_*, RETRIEVER_*, CHATQNA_*, etc.).
+# OPEA AI/ML tier. Disabled by default; enabling renders the tier's one
+# orchestrator, dataprep, plus (in-cluster GPU mode) the model Deployments.
+# The legacy-query family (chatqna, retriever, reranker, embedding,
+# translation) was deleted (#3143/#3144) — dataprep is the ingestion pillar
+# both answering paths share.
 opea:
-  # The VARIANT suffix for the tag of the model-serving images — the
-  # reranker, the retriever and the dataprep:
+  # The VARIANT suffix for the tag of the model-serving image — the
+  # dataprep (the legacy reranker/retriever slim builds died with the
+  # family, #3143):
   #   ""      = the default build (the one that ships the model stack)
   #   "-slim" = the slim build — no PyTorch, no CUDA wheels, no local
   #             weights (issue #2000) — for a node whose model calls all
@@ -1821,8 +1789,8 @@ opea:
   #             the document conversion to a remote docling-serve, so it
   #             needs `opea.gpu.paths.docling` set.
   #
-  # It applies to those THREE images and to nothing else: the CI publishes
-  # a slim build for exactly those three, so there is no slim variant of
+  # It applies to that ONE image and to nothing else: the CI publishes
+  # a slim build for exactly it, so there is no slim variant of
   # the others to select. The set of images it applies to is a BUILD fact,
   # not a values knob — an operator cannot widen it by mistake.
   #
@@ -1833,38 +1801,6 @@ opea:
   # the sha — so pin it by name in the per-service image tag.
   imageTagSuffix: ""
   enabled: false
-  legacyQuery:
-    # The legacy-query family (issue #2359) — its membership is the
-    # components list below (#2376). The agentic path carries zero
-    # of them (the agent does retrieval in-process and dials the raw model
-    # services), so they are retired from the default deployment — the same
-    # posture Compose ships (`--profile legacy-query` +
-    # DEPLOY_LEGACY_QUERY=0). Set true to restore the BFF legacy relay
-    # (AGENT_ENABLED=0) — the rollback path — on a deployment that answers
-    # chat through the OPEA chatqna pipeline. dataprep and the model
-    # Deployments stay on `opea.enabled` and are NOT affected by this flag;
-    # the chatqna family's egress peers (embedding, retriever, reranker,
-    # translation) ride this same flag, so the family renders whole. The
-    # family dials RAW model endpoints: in the external GPU mode it is
-    # deployable standalone (the endpoints are the GPU node's), but with
-    # `opea.gpu.mode=in-cluster` the models only exist when `opea.enabled`
-    # is also true — restore the relay by ADDING this flag to a tier-on
-    # deployment, not by turning the tier off. With `agent.enabled: true`
-    # the backend routes chat through the agent and the relay stays dark:
-    # the flag then boots the family for nothing, so a rollback flips the
-    # agent tier OFF and this flag ON together.
-    enabled: false
-    # The family's MEMBERSHIP — the one data home for which orchestrators
-    # the legacy-query gate owns (#2376). The pre-install dep-check hook
-    # derives each graph node's gate from this list (a node listed here
-    # follows opea.legacyQuery.enabled, every other node follows
-    # opea.enabled), the CI split-posture scan and the compose render gate
-    # derive their family tuples from it, and the chart:lint split-posture
-    # scan asserts the derived list matches the rendered Deployments.
-    # dataprep is deliberately absent — it follows opea.enabled (the
-    # two-switch model), and the hook fails the render when it is listed
-    # here.
-    components: [chatqna, embedding, retriever, reranker, translation]
   gpu:
     # external: model endpoints live on a remote GPU node (nodeHost + paths).
     # in-cluster: vLLM/TEI Deployments are rendered by this chart and the
@@ -1874,7 +1810,9 @@ opea:
     # (callers receive an empty string and gate accordingly).
     nodeHost: ""
     # Disables TLS verification towards the model endpoints
-    # (OPEA_SSL_SKIP_VERIFY=1 on the six orchestrators). Default false,
+    # (MODEL_SSL_SKIP_VERIFY=1 on the orchestrators that dial the node —
+    # the OPEA_SSL_SKIP_VERIFY name was retired with the legacy family,
+    # #3144). Default false,
     # which is what Compose does, and it is NOT inferred from `nodeHost`:
     # an https:// endpoint says nothing about whether its certificate is
     # trusted, and turning verification off is not a decision a chart
@@ -1900,168 +1838,6 @@ opea:
       # a service that answers 404. Set it when the GPU node really
       # serves docling-serve at that path.
       docling: ""
-  chatqna:
-    # The image this service runs. The tag is the chart's global
-    # `imageTag` (one line to bump the whole stack); a literal tag here
-    # pins this one image, and it is honoured exactly — it never receives
-    # the variant suffix, because this image has no slim build.
-    image: { repository: genie-ai-chatqna-server, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
-    # CHATQNA_*, RERANKING_*, MULTI_TURN_* — every knob the chatqna
-    # template reads, declared with its template default so an operator
-    # can discover the tuning surface without reading template source
-    # (scripts/ci/values-surface-check.py keeps this list complete).
-    chatqnaType: "ChatQnA"                # CHATQNA_TYPE; OPEA pipeline name
-    logLevel: "info"                      # LOG_LEVEL
-    rerankingStrategy: ""                 # DEPRECATED (one release): legacy alias of opea.retriever.rerankingStrategy (RERANKING_STRATEGY: slice | threshold | slice_threshold | knee_threshold | adaptive). The retrieval tier's key is the single home — one override there moves chatqna, the retriever, the agent and okf-server together; while the alias exists the chatqna lane reads it FIRST, so an existing overlay keeps tuning chatqna alone. Leave "" (default) unless you mean to override ONLY chatqna. Remove with the next chart minor.
-    rerankingThreshold: "0.75"            # RERANKING_THRESHOLD (threshold strategies)
-    rerankerTopN: "3"                     # RERANKER_TOP_N (slice strategies)
-    rerankerScoreCalibration: "none"      # RERANKER_SCORE_CALIBRATION
-    rerankerScoreTemperature: "1.0"       # RERANKER_SCORE_TEMPERATURE
-    confidenceRankDecay: "0.5"            # CONFIDENCE_RANK_DECAY
-    llmSelfConfidenceEnabled: "0"         # LLM_SELF_CONFIDENCE_ENABLED (env string: "0"/"1")
-    multiTurnBlendEnabled: "false"        # MULTI_TURN_BLEND_ENABLED (env string: "false"/"true")
-    multiTurnBlendAlpha: "0.7"            # MULTI_TURN_BLEND_ALPHA
-    multiTurnHistoryTurns: "1"            # MULTI_TURN_HISTORY_TURNS
-    retrieverArangoK: "20"                # RETRIEVER_ARANGO_K
-    retrieverArangoFetchK: "30"           # RETRIEVER_ARANGO_FETCH_K
-    retrieverArangoScoreThreshold: "0.2"  # RETRIEVER_ARANGO_SCORE_THRESHOLD
-    retrieverArangoDistanceThreshold: "1" # RETRIEVER_ARANGO_DISTANCE_THRESHOLD
-    retrieverArangoLambdaMult: "0.5"      # RETRIEVER_ARANGO_LAMBDA_MULT
-    retrieverArangoSearchStart: "chunk"   # RETRIEVER_ARANGO_SEARCH_START
-    retrieverArangoTraversalMaxDepth: "2"       # RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH
-    retrieverArangoTraversalMaxReturned: "5"    # RETRIEVER_ARANGO_TRAVERSAL_MAX_RETURNED
-    retrieverArangoTraversalScoreThreshold: "0.7"  # RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD
-    kcClientId: "genie-app"               # KC_CLIENT_ID for the chatqna service account
-    kcRealm: ""                           # KC_REALM; empty = follow data.keycloak.realm
-    systemPrompt: ""                      # CHATQNA_SYSTEM_PROMPT; empty = built-in default
-    # Boolean realm-adjacent knobs the template exports as env strings.
-    # Declared (not left implicit) so the values-schema bools gate types
-    # them like every other boolean leaf.
-    chatqnaEnforceAbstention: true
-    retrieverArangoTraversalEnabled: true
-    # `env` carries the variables the chart must configure the way Compose
-    # configures them. The parity gate (scripts/ci/config-parity-check.py)
-    # keeps the two in step. A MAP, not a list: Helm merges maps key by
-    # key, so an overlay that sets one variable keeps every default
-    # declared here beside it.
-    env:
-      # Path the embedding endpoint is called on.
-      EMBEDDING_SERVER_ENDPOINT: /v1/embeddings
-      # The models are baked into the image; the startup HF Hub HEAD
-      # check is unreachable from a pod with no internet egress, and its
-      # blocking retry loop (5 x 8 s) starves the uvicorn event loop —
-      # the 1 s readiness probe then fails and the pod leaves the
-      # Service endpoints. Offline mode skips the check and loads the
-      # local copy directly.
-      HF_HUB_OFFLINE: "1"
-      # Model-endpoint HTTP budgets, resolved by the shared policy module
-      # (genie-ai-overlay/core/model_http_policy.py).
-      MODEL_CONNECT_TIMEOUT_SECONDS: "30"
-      MODEL_CONTROL_PLANE_TIMEOUT_SECONDS: "30"
-      MODEL_PROBE_TIMEOUT_SECONDS: "10"
-      # Multi-turn rewrite: `blend` mixes the history into the query,
-      # `condense` rewrites the history into a standalone query.
-      MULTI_TURN_MODE: blend
-      MULTI_TURN_CONDENSE_HISTORY_TURNS: "8"
-      MULTI_TURN_CONDENSE_MAX_TOKENS: "256"
-      MULTI_TURN_CONDENSE_TIMEOUT_SECONDS: "5.0"
-      # Override knobs the chart leaves unset on purpose (the code
-      # defaults cover them; Compose leaves them empty too):
-      #   MAX_MODEL_LEN_TEXTGEN / MAX_TRANSLATION_CHARS — hard model
-      #     context caps; 0/unset = the vLLM-served model's own limit.
-      #     Set them only when a shared GPU model is loaded with a
-      #     SMALLER max len than the requests this service builds.
-      #   MULTI_TURN_CONDENSE_SYSTEM_PROMPT — replaces the built-in
-      #     condense-rewrite prompt (must still demand JSON-only output).
-      #   OPENAI_API_KEY — the GPU node key; the chart delivers it as
-      #     VLLM_API_KEY from the vllm-api-key Secret, which the code
-      #     accepts on the same paths.
-  retriever:
-    # The image this service runs. The default is the fat image (`:main`).
-    # The slim variant (`:main-slim`, issue #2000) carries NO model stack
-    # — no torch, no CUDA wheels, no local weights — for a deployment whose
-    # model calls all go to an external GPU API. Set the tag (or a digest)
-    # here to run the slim variant.
-    image: { repository: genie-ai-retriever-arango, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
-    # RETRIEVER_* — every knob the retriever template reads, declared
-    # with its template default (see the chatqna note).
-    retrieverComponentName: "GENIE_RETRIEVER_ARANGODB"  # RETRIEVER_COMPONENT_NAME
-    # The corpus graph — the deployment's corpus lives here. ONE home for
-    # the precedence (genieai-umbrella.corpusGraphName): this graph, else
-    # the dataprep's, else "GRAPH". Every consumer (the retriever, the
-    # dataprep, the backend, the agent's declared corpus) reads it, so
-    # the corpus the deployment writes is the corpus it reads.
-    arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
-    logLevel: "info"                      # LOG_LEVEL
-    rerankingStrategy: "slice"            # RERANKING_STRATEGY
-    retrieverArangoK: "20"                # RETRIEVER_ARANGO_K
-    retrieverArangoFetchK: "30"           # RETRIEVER_ARANGO_FETCH_K
-    retrieverArangoScoreThreshold: "0.2"  # RETRIEVER_ARANGO_SCORE_THRESHOLD
-    retrieverArangoDistanceThreshold: "1" # RETRIEVER_ARANGO_DISTANCE_THRESHOLD
-    retrieverArangoLambdaMult: "0.5"      # RETRIEVER_ARANGO_LAMBDA_MULT
-    retrieverArangoSearchStart: "chunk"   # RETRIEVER_ARANGO_SEARCH_START
-    retrieverArangoSearchMode: "vector"   # RETRIEVER_ARANGO_SEARCH_MODE: vector | hybrid
-    retrieverArangoUseApproxSearch: "false"     # RETRIEVER_ARANGO_USE_APPROX_SEARCH
-    retrieverArangoDistanceStrategy: "COSINE"   # RETRIEVER_ARANGO_DISTANCE_STRATEGY
-    retrieverArangoNprobe: "1"            # RETRIEVER_ARANGO_NPROBE (dataprep row reads it too)
-    retrieverArangoNumCentroids: "1"      # RETRIEVER_ARANGO_NUM_CENTROIDS
-    retrieverArangoFilterStrategy: "OR"   # RETRIEVER_ARANGO_FILTER_STRATEGY
-    retrieverArangoTraversalMaxDepth: "2"              # RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH
-    retrieverArangoTraversalMaxReturned: "5"           # RETRIEVER_ARANGO_TRAVERSAL_MAX_RETURNED
-    retrieverArangoTraversalScoreThreshold: "0.7"      # RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD
-    retrieverArangoTraversalConcurrentBatches: "10"    # RETRIEVER_ARANGO_TRAVERSAL_CONCURRENT_BATCHES
-    retrieverArangoTraversalMaxEdgesPerNode: "2000"    # RETRIEVER_ARANGO_TRAVERSAL_MAX_EDGES_PER_NODE
-    retrieverArangoTraversalMaxLinks: "300000"         # RETRIEVER_ARANGO_TRAVERSAL_MAX_LINKS
-    # Fan-out retrieval: how many graphs fan out from the spine, how
-    # deep, and the per-graph budget.
-    retrieverFanoutEnabled: true                       # RETRIEVER_FANOUT_ENABLED (env string)
-    retrieverFanoutCandidateCapGlobal: "200"           # RETRIEVER_FANOUT_CANDIDATE_CAP_GLOBAL
-    retrieverFanoutCandidateCapPerGraph: "50"          # RETRIEVER_FANOUT_CANDIDATE_CAP_PER_GRAPH
-    retrieverFanoutExtractedHopCap: "1"                # RETRIEVER_FANOUT_EXTRACTED_HOP_CAP
-    retrieverFanoutMaxGraphs: "5"                      # RETRIEVER_FANOUT_MAX_GRAPHS
-    retrieverFanoutPerGraphTimeoutMs: "8000"           # RETRIEVER_FANOUT_PER_GRAPH_TIMEOUT_MS
-    retrieverFanoutSpineMaxHops: "2"                   # RETRIEVER_FANOUT_SPINE_MAX_HOPS
-    # Route gate: decides between lexical/dense/hybrid paths per query.
-    retrieverRouteEnabled: true                        # RETRIEVER_ROUTE_ENABLED (env string)
-    retrieverRouteProbeTimeoutMs: "2000"               # RETRIEVER_ROUTE_PROBE_TIMEOUT_MS
-    retrieverRouteRetry: "1"                           # RETRIEVER_ROUTE_RETRY
-    retrieverRouteTopK: "40"                           # RETRIEVER_ROUTE_TOP_K
-    retrieverRouteMinChunks: "3"                       # RETRIEVER_ROUTE_MIN_CHUNKS
-    retrieverRouteForbiddenTagMax: "0.55"              # RETRIEVER_ROUTE_FORBIDDEN_TAG_MAX
-    retrieverRouteHeadsSupersede: true                 # RETRIEVER_ROUTE_HEADS_SUPERSEDE (env string)
-    retrieverRouteHeadFloor: "0.55"                    # RETRIEVER_ROUTE_HEAD_FLOOR
-    retrieverRouteHeadMargin: "0.01"                   # RETRIEVER_ROUTE_HEAD_MARGIN
-    retrieverRouteHeadWeight: "1.0"                    # RETRIEVER_ROUTE_HEAD_WEIGHT
-    retrieverHybridRrfK: "60"             # RETRIEVER_HYBRID_RRF_K
-    retrieverHybridBm25Candidates: "50"   # RETRIEVER_HYBRID_BM25_CANDIDATES
-    retrieverHybridDenseWeight: "1.0"     # RETRIEVER_HYBRID_DENSE_WEIGHT
-    retrieverHybridLexicalWeight: "1.0"   # RETRIEVER_HYBRID_LEXICAL_WEIGHT
-    retrieverHybridBm25Analyzer: "text_en"      # RETRIEVER_HYBRID_BM25_ANALYZER
-    retrieverSummarizerEnabled: "false"   # RETRIEVER_SUMMARIZER_ENABLED (env string)
-    # Identity-join credential wiring (#2412, ADR-017 D12, #2435): all three
-    # unset by default — the enrichment stays fail-soft-skipped (one warn,
-    # citations without repo_id/bundle_version) until an operator opts in by
-    # naming the okf-server identity-join endpoint and the Keycloak
-    # client-credentials principal. The SECRET half is NOT a value:
-    # OKF_IDENTITY_CLIENT_SECRET reaches the pod through the
-    # `okf-identity-secret` Secret (key OKF_IDENTITY_CLIENT_SECRET),
-    # optional — overlays that enable the enrichment materialize it as a
-    # SealedSecret; deployments that never set it run exactly as before.
-    # Boolean knobs the template exports as env strings (typed by the
-    # bools gate — see the chatqna note).
-    retrieverArangoTraversalEnabled: true
-    retrieverHybridRetrievalEnabled: true
-    # `env` carries the variables the chart must configure the way Compose
-    # configures them (see the parity gate).
-    okfIdentityJoinUrl: ""                # OKF_IDENTITY_JOIN_URL
-    okfIdentityClientId: ""               # OKF_IDENTITY_CLIENT_ID
-    okfKeycloakTokenUrl: ""               # OKF_KEYCLOAK_TOKEN_URL
-    env:
-      MODEL_EMBEDDING_TIMEOUT_SECONDS: "600"
-      MODEL_LLM_MAX_RETRIES: "2"
-      MODEL_LLM_TIMEOUT_SECONDS: "180"
-      MODEL_PROBE_TIMEOUT_SECONDS: "10"
-      MODEL_SUMMARIZER_TIMEOUT_SECONDS: "600"
   dataprep:
     # The image this service runs. The default is the fat image (`:main`).
     # The slim variant (`:main-slim`, issue #2000) carries NO model stack
@@ -2070,11 +1846,13 @@ opea:
     # here to run the slim variant.
     image: { repository: genie-ai-dataprep-arango, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
     # chunking / labeling / contextual retrieval — every knob the dataprep
-    # template reads, declared with its template default (see the chatqna
-    # note).
+    # template reads, declared with its template default so an operator
+    # can discover the tuning surface without reading template source
+    # (scripts/ci/values-surface-check.py keeps this list complete).
     dataprepComponentName: "GENIE_DATAPREP_ARANGODB"   # DATAPREP_COMPONENT_NAME
-    # The corpus graph — the FALLBACK for the retriever's cleared graph
-    # (genieai-umbrella.corpusGraphName owns the precedence).
+    # The corpus graph — dataprep IS the corpus derivation now: this value
+    # IS genieai-umbrella.corpusGraphName (the helper reads it directly,
+    # "GRAPH" when cleared).
     arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
     dataprepMaxConcurrentBatches: "20"    # DATAPREP_MAX_CONCURRENT_BATCHES
     dataprepIngestConcurrency: "1"        # DATAPREP_INGEST_CONCURRENCY (per-file ingest workers)
@@ -2086,6 +1864,14 @@ opea:
     # both worlds — the okf-server mirrors the same value.
     dataprepMaxModelLen: "0"              # DATAPREP_MAX_MODEL_LEN
     dataprepEmbedMaxInputLength: "0"      # DATAPREP_EMBED_MAX_INPUT_LENGTH (#2844)
+    # Index-maintenance knobs: dataprep owns the vector index the retrieval
+    # lanes read (the keys were the retriever block's; that block died with
+    # the legacy family, #3144 — the knobs moved here, the env names are
+    # unchanged).
+    retrieverArangoNprobe: "1"            # RETRIEVER_ARANGO_NPROBE (IVF lists probed per vector query; read only when approx search is on)
+    retrieverArangoNumCentroids: "1"      # RETRIEVER_ARANGO_NUM_CENTROIDS
+    retrieverArangoDistanceStrategy: "COSINE"  # RETRIEVER_ARANGO_DISTANCE_STRATEGY (index metric; EUCLIDEAN_DISTANCE is query-time only)
+    retrieverHybridBm25Analyzer: "text_en"     # RETRIEVER_HYBRID_BM25_ANALYZER (ArangoSearch analyzer on the text field)
     # OKF labeling round-trip tuning (retry backoff, second-round delay,
     # storm cooldown) — the tier's own defaults; see the OKF tier block.
     okfLlmRetryAttempts: "5"              # OKF_LLM_RETRY_ATTEMPTS
@@ -2150,47 +1936,6 @@ opea:
       MODEL_LLM_MAX_RETRIES: "2"
       MODEL_LLM_TIMEOUT_SECONDS: "180"
       MODEL_PROBE_TIMEOUT_SECONDS: "10"
-  reranker:
-    # The image this service runs. The default is the fat image (`:main`).
-    # The slim variant (`:main-slim`, issue #2000) carries NO model stack
-    # — no torch, no CUDA wheels, no local weights — for a deployment whose
-    # model calls all go to an external GPU API. Set the tag (or a digest)
-    # here to run the slim variant.
-    image: { repository: genie-ai-reranker, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
-    # Adaptive-utility tuning knobs read at reranker startup; only used
-    # when RERANKING_STRATEGY=adaptive. Rendered as the
-    # NOVELTY_SIGMOID_*/CONTEXT_DECAY_FACTOR/MIN_VALUE_THRESHOLD env rows
-    # in templates/opea/reranker.yaml.
-    noveltySigmoidA: "20.0"
-    noveltySigmoidB: "0.25"
-    contextDecayFactor: "0.0025"
-    minValueThreshold: "-1.0"
-    logLevel: info
-    # `env` carries the variables the chart must configure the way Compose
-    # configures them (see the parity gate).
-    env:
-      MODEL_CONNECT_TIMEOUT_SECONDS: "30"
-      MODEL_RERANK_TIMEOUT_SECONDS: "300"
-      # The component name the reranker reports in its spans.
-      RERANK_COMPONENT_NAME: GENIE_TEI_RERANKING
-  embedding:
-    # The image this service runs. The tag is the chart's global
-    # `imageTag` (one line to bump the whole stack); a literal tag here
-    # pins this one image, and it is honoured exactly — it never receives
-    # the variant suffix, because this image has no slim build.
-    image: { repository: genie-ai-embedding, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
-    modelId: BAAI/bge-large-en-v1.5
-    # EMBEDDING_QUERY_INSTRUCTIONS: the deployer's query-instruction
-    # overrides (comma-separated `substring=instruction` pairs) for
-    # embedding models whose card specifies a query prefix. Empty = the
-    # built-in per-model table only. The retriever AND the agent render
-    # it from this one key (mirroring how modelId already moves
-    # TEI_EMBED_MODEL on both), so one override moves both consumers.
-    queryInstructions: ""
-    # Operator-facing environment map, like the other orchestrators'
-    # (`opea.chatqna.env` etc). A MAP so an overlay that sets one
-    # variable keeps the chart's own rows beside it.
-    env: {}
   translation:
     modelId: google/gemma-3-4b-it
     # The vLLM tuning args of the in-cluster translation model. Compose
@@ -2225,10 +1970,21 @@ opea:
       toolCallParser: ""
     reranker:
       # TEI reranker model. The embedding model reads from
-      # opea.embedding.modelId; the LLM from opea.models.llm.modelId;
-      # only the reranker model needed a new key.
+      # opea.models.embedding.modelId; the LLM from opea.models.llm.modelId.
       modelId: BAAI/bge-reranker-v2-m3
-    # Shared model-weights cache mounted by all four model Deployments.
+    embedding:
+      # TEI embedding model (in-cluster Deployment AND the orchestrators'
+      # TEI_EMBED_MODEL rows). Moved here from the deleted opea.embedding
+      # service block (#3144) — the MODEL is tier configuration, not a
+      # legacy service.
+      modelId: BAAI/bge-large-en-v1.5
+      # EMBEDDING_QUERY_INSTRUCTIONS: the deployer's query-instruction
+      # overrides (comma-separated `substring=instruction` pairs) for
+      # embedding models whose card specifies a query prefix. Empty = the
+      # built-in per-model table only. The retrieval-service AND the agent
+      # render it from this one key, so one override moves both consumers.
+      queryInstructions: ""
+    # Shared model-weights cache mounted by the model Deployments.
     # HF weights are 4-16 GB per model; without a persistent cache every
     # pod restart re-downloads them. ReadWriteOnce — assumes all model
     # pods on the single GPU node (the one opea.models.nodeSelector
@@ -2237,12 +1993,12 @@ opea:
       enabled: true
       storageClassName: ""   # surface wins over pluggable.storageClassName; "" = inherit it
       size: 100Gi
-    # resources for ALL FOUR model Deployments (llm, reranker, embedding,
+    # resources for ALL the model Deployments (llm, reranker, embedding,
     # translation) — one shared dict, NOT per-model. Empty = no explicit
     # requests/limits (the pods share one GPU via utilization args; see
     # the model-deployment template note).
     resources: {}
-    # Node selector for the four in-cluster model Deployments. EMPTY =
+    # Node selector for the in-cluster model Deployments. EMPTY =
     # the chart's default (a node labelled `gpu=true`, the documented
     # single-GPU-node topology). Declare the map to use your cluster's
     # own labels — NVIDIA GPU Feature Discovery ships

@@ -11,8 +11,9 @@
  * spaces still names itself in the log: a value that logs as empty cannot be
  * correlated with the lines of the other service.
  *
- * The chatqna service applies the same rule to the value it logs
- * (genie-ai-overlay/chatqna/genieai_chatqna.py, _language_display).
+ * The legacy chatqna service applied the same rule to the value it logged
+ * (genie-ai-overlay/chatqna/genieai_chatqna.py, _language_display —
+ * deleted with the legacy-query family, #3143).
  *
  * @param {*} value - The value as it arrived from the caller.
  * @returns {string} At most 32 letters, digits, underscores or hyphens.

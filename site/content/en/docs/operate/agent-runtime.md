@@ -144,8 +144,9 @@ module, `retrieval_service/adapters/tei/query_instruction.py`
 tunes the legacy path tunes the agent path identically — one tuning
 moves both. The same-default claim is the chatqna query-path reading:
 for `RETRIEVER_ARANGO_SEARCH_START` the retriever microservice's own
-code default differs (`node`, `genie-ai-overlay/retriever/config.py`),
-while the agent freezes the chatqna value the record measured
+code default differed (`node`, in the retired
+genie-ai-overlay/retriever/config.py, deleted with the legacy family —
+#3143), while the agent freezes the chatqna value the record measured
 (`chunk`) and refuses the rest. The audit behind this section is
 issue #2360; the recorded contract the surface implements is the v02
 query-path record (`docs/baselines/v02-opea-query-path-contract.md`).

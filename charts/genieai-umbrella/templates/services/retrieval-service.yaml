@@ -4,22 +4,19 @@
   POST /v1/read on :7010. It carries no comps, no OpeaComponent, no OPEA
   protocol, and imports nothing from genie-ai-overlay.
 
-  Gated on agent.enabled — the SAME switch the Compose block reads (the
-  `agent` profile is the tier's, and its deploy gate is AGENT_ENABLED): the
-  service deploys with the tier and serves NO consumer until #2464 (the
-  corpus split) wires the agent to it. There is deliberately no separate
-  enabled flag: a second switch would let the tier render half-activated,
-  and #2464 makes the service required exactly when the agent serves.
+  Renders UNCONDITIONALLY with the agent tier (the agent.enabled switch
+  was deleted with the legacy family it bridged to, #3144): the agent is
+  the only answering path and this service is its retrieval stage
+  (#2464 wired the caller), so there is no posture where the tier renders
+  without it.
 
   The agent-service is the caller (#2464): the NetworkPolicy's ingress
-  admits it and the agent's egress row names this service. The legacy
-  retriever keeps serving the legacy line.
+  admits it and the agent's egress row names this service.
 
   Environment: transcribed from the Compose service block, with the same
   effective defaults — the parity gate pairs this service and compares
   every row.
 */ -}}
-{{- if eq true (index (.Values.agent | default dict) "enabled") -}}
 {{- $retrieval := .Values.retrieval | default dict -}}
 {{- $retrievalServer := $retrieval.server | default dict -}}
 {{- $vals := deepCopy .Values -}}
@@ -27,10 +24,8 @@
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $opeaRetriever := index $opea "retriever" | default dict -}}
-{{- $opeaEmbedding := index $opea "embedding" | default dict -}}
-{{- $opeaChatqna := index $opea "chatqna" | default dict -}}
-{{- $opeaReranker := index $opea "reranker" | default dict -}}
+{{- $opeaModels := index $opea "models" | default dict -}}
+{{- $opeaEmbedding := index $opeaModels "embedding" | default dict -}}
 {{- $gpu := $opea.gpu | default dict -}}
 {{- $gpuMode := $gpu.mode | default "" -}}
 {{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
@@ -101,32 +96,32 @@
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
     (dict "name" "TEI_EMBEDDING_ENDPOINT" "value" $embeddingEndpoint)
     (dict "name" "TEI_RERANKING_ENDPOINT" "value" $rerankerEndpoint)
-    (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
+    (dict "name" "MODEL_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
     (dict "name" "TEI_EMBED_MODEL" "value" ($opeaEmbedding.modelId | default "BAAI/bge-large-en-v1.5" | toString))
     (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" ($opeaEmbedding.queryInstructions | default "" | toString))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
     (dict "name" "OKF_IDENTITY_JOIN_URL" "value" $okfUrl)
-    (dict "name" "OKF_IDENTITY_CLIENT_ID" "value" ($opeaRetriever.okfIdentityClientId | default "" | toString))
-    (dict "name" "OKF_KEYCLOAK_TOKEN_URL" "value" ($opeaRetriever.okfKeycloakTokenUrl | default "" | toString))
+    (dict "name" "OKF_IDENTITY_CLIENT_ID" "value" "")
+    (dict "name" "OKF_KEYCLOAK_TOKEN_URL" "value" "")
     (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" "vector")
     (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" "chunk")
-    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
-    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
-    (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoK "default" "20")))
-    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoScoreThreshold "default" "0.2")))
-    (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverHybridRetrievalEnabled "default" true)))
-    (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridRrfK "default" "60")))
-    (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridBm25Candidates "default" "50")))
-    (dict "name" "RETRIEVER_HYBRID_DENSE_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridDenseWeight "default" "1.0")))
-    (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridLexicalWeight "default" "1.0")))
-    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
-    (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
-    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
-    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
-    (dict "name" "NOVELTY_SIGMOID_A" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidA "default" "20.0")))
-    (dict "name" "NOVELTY_SIGMOID_B" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidB "default" "0.25")))
-    (dict "name" "CONTEXT_DECAY_FACTOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.contextDecayFactor "default" "0.0025")))
-    (dict "name" "MIN_VALUE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.minValueThreshold "default" "-1.0")))
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" "COSINE")
+    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" "OR")
+    (dict "name" "RETRIEVER_ARANGO_K" "value" "20")
+    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" "0.2")
+    (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" "true")
+    (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" "60")
+    (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" "50")
+    (dict "name" "RETRIEVER_HYBRID_DENSE_WEIGHT" "value" "1.0")
+    (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" "1.0")
+    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" "text_en")
+    (dict "name" "RERANKING_STRATEGY" "value" "slice")
+    (dict "name" "RERANKING_THRESHOLD" "value" "0.75")
+    (dict "name" "RERANKER_TOP_N" "value" "3")
+    (dict "name" "NOVELTY_SIGMOID_A" "value" "20.0")
+    (dict "name" "NOVELTY_SIGMOID_B" "value" "0.25")
+    (dict "name" "CONTEXT_DECAY_FACTOR" "value" "0.0025")
+    (dict "name" "MIN_VALUE_THRESHOLD" "value" "-1.0")
     (dict "name" "MODEL_RERANK_TIMEOUT_SECONDS" "value" "300")
     (dict "name" "MODEL_CONNECT_TIMEOUT_SECONDS" "value" "30")
     (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
@@ -323,4 +318,3 @@ spec:
       ports:
         - protocol: TCP
           port: {{ include "genieai-umbrella.otlpPort" . }}
-{{- end -}}

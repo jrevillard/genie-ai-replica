@@ -51,16 +51,16 @@ genieai-umbrella.opeaImageTag — the tag an OPEA service image is pulled
 with: the version tag, plus the VARIANT suffix for the images the CI
 publishes a slim build of (issue #2000).
 
-The slim-capable SET is a BUILD FACT — the CI's slim lanes exist for
-exactly these three images — so it lives here and NOT in the values: a
-value the operator could set wrong would break the pull of an image that
-has no slim build. The operator's knob is the CHOICE (`opea.imageTagSuffix`),
-not the membership.
+The slim-capable SET is a BUILD FACT — the CI's slim lane exists for
+exactly ONE image now (dataprep; the legacy-query family's slim lanes
+died with the family, #3143/#3144) — so it lives here and NOT in the
+values: a value the operator could set wrong would break the pull of an
+image that has no slim build. The operator's knob is the CHOICE
+(`opea.imageTagSuffix`), not the membership.
 
 The other OPEA images are excluded on purpose: the CI publishes a slim
-build for exactly these three, so there is no slim variant of the others
-to select (chatqna, okf-server, pii-service, ragas-service, embedding,
-textgen, translation).
+build for dataprep only, so there is no slim variant of the others to
+select (okf-server, pii-service, ragas-service, translation).
 
 A per-service pin (opea.<svc>.image.tag) names the EXACT tag and is
 therefore never given the suffix — the same rule the compose path follows.
@@ -69,7 +69,7 @@ therefore never given the suffix — the same rule the compose path follows.
 {{- $root := .root -}}
 {{- $key := .key -}}
 {{- $serviceTag := .serviceTag | default "" -}}
-{{- $capable := dict "reranker" true "retriever" true "dataprep" true -}}
+{{- $capable := dict "dataprep" true -}}
 {{- if $serviceTag -}}
 {{- $serviceTag -}}
 {{- else -}}

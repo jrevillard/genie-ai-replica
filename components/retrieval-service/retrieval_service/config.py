@@ -4,8 +4,9 @@
 
 Every ``RETRIEVER_*`` / ``RERANKING_*`` / ``TEI_*`` / ``ARANGO_*`` /
 ``OKF_IDENTITY_*`` knob the ported stages read is read here under the SAME
-name with the SAME code default the legacy retriever reads
-(``genie-ai-overlay/retriever/config.py``, and the recorded port of the
+name with the SAME code default the legacy retriever read
+(``genie-ai-overlay/retriever/config.py``, deleted with the legacy-query
+family, #3143 — the git history keeps it; and the recorded port of the
 agent lane, ``components/agent-service/capabilities/adapters/env/env_config.py``).
 The values recorded as deployed are the ones the record measured; the values
 recorded as code defaults apply when the env does not set the knob.
@@ -244,9 +245,11 @@ class ModelEndpointConfig:
     is the reranker's TEI base URL — the ``/rerank`` call appends the path.
     ``tls_verify`` reads the venue's own TLS convention
     (``MODEL_SSL_SKIP_VERIFY=1`` — the knob every other client of the
-    self-signed GPU gateway honors; the transitional chart spelling
-    ``OPEA_SSL_SKIP_VERIFY`` is honored as a fallback until #3144); the
-    verifying default stays the default.
+    self-signed GPU gateway honors; the retired chart spelling
+    ``OPEA_SSL_SKIP_VERIFY`` — the chart delivered only
+    ``MODEL_SSL_SKIP_VERIFY`` since #3144 — is still honored as a fallback,
+    dead-name tolerance for stale env files, nothing delivers the old name
+    anymore); the verifying default stays the default.
     """
 
     tei_embedding_endpoint: str
@@ -257,7 +260,9 @@ class ModelEndpointConfig:
     @classmethod
     def load(cls, env=None) -> "ModelEndpointConfig":
         source = os.environ if env is None else env
-        # OPEA_SSL_SKIP_VERIFY is the transitional chart spelling until #3144.
+        # OPEA_SSL_SKIP_VERIFY: retired chart spelling (only
+        # MODEL_SSL_SKIP_VERIFY is delivered since #3144) — the fallback
+        # stays as dead-name tolerance for stale env files.
         ssl_skip = str(source.get("MODEL_SSL_SKIP_VERIFY", ""))
         if not ssl_skip:
             ssl_skip = str(source.get("OPEA_SSL_SKIP_VERIFY", ""))

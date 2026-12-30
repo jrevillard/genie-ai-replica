@@ -509,23 +509,6 @@
     "opea": {
       "type": "object",
       "properties": {
-        "chatqna": {
-          "type": "object",
-          "properties": {
-            "chatqnaEnforceAbstention": {
-              "type": [
-                "boolean",
-                "string"
-              ]
-            },
-            "retrieverArangoTraversalEnabled": {
-              "type": [
-                "boolean",
-                "string"
-              ]
-            }
-          }
-        },
         "dataprep": {
           "type": "object",
           "properties": {
@@ -552,7 +535,7 @@
             "",
             "-slim"
           ],
-          "description": "The VARIANT suffix for the tag of the three model-serving images (the reranker, the retriever, the dataprep): \"\" (the default build) or \"-slim\" (issue #2000). The enum is the published vocabulary \u2014 a suffix the CI does not build pulls nothing."
+          "description": "The VARIANT suffix for the tag of the model-serving image (the dataprep \u2014 the legacy reranker/retriever slim builds died with the family, #3143): \"\" (the default build) or \"-slim\" (issue #2000). The enum is the published vocabulary \u2014 a suffix the CI does not build pulls nothing."
         },
         "gpu": {
           "type": "object",
@@ -572,59 +555,20 @@
                   "type": "boolean"
                 }
               }
-            }
-          }
-        },
-        "retriever": {
-          "type": "object",
-          "properties": {
-            "retrieverArangoTraversalEnabled": {
-              "type": [
-                "boolean",
-                "string"
-              ]
             },
-            "retrieverHybridRetrievalEnabled": {
-              "type": [
-                "boolean",
-                "string"
-              ]
-            },
-            "retrieverFanoutEnabled": {
-              "type": [
-                "boolean",
-                "string"
-              ]
-            },
-            "retrieverRouteEnabled": {
-              "type": [
-                "boolean",
-                "string"
-              ]
-            },
-            "retrieverRouteHeadsSupersede": {
-              "type": [
-                "boolean",
-                "string"
-              ]
-            }
-          }
-        },
-        "legacyQuery": {
-          "type": "object",
-          "description": "The legacy-query family (issue #2359): chatqna, retriever, the embedding/reranker wrappers, translation. Retired from the default deployment - the agentic path carries none of them. Set enabled to restore the BFF legacy relay (AGENT_ENABLED=0). dataprep and the model Deployments stay on opea.enabled.",
-          "properties": {
-            "enabled": {
-              "type": "boolean",
-              "description": "Render the legacy-query family (the chatqna pipeline and its wrappers)."
-            },
-            "components": {
-              "type": "array",
-              "uniqueItems": true,
-              "items": {
-                "type": "string"
-              },
-              "description": "The family membership's data home (#2376): the dependencyGraph.opea nodes the legacy-query gate owns. The pre-install dep-check hook derives each node's gate from this list; the CI split-posture scan and the compose render gate derive their tuples from it. dataprep must NOT be listed - it follows opea.enabled (the two-switch model)."
+            "embedding": {
+              "type": "object",
+              "description": "The TEI embedding model (in-cluster Deployment and the orchestrators' TEI_EMBED_MODEL rows). Moved here from the deleted opea.embedding service block (#3144).",
+              "properties": {
+                "modelId": {
+                  "type": "string",
+                  "description": "The embedding model the TEI tier serves and the orchestrators name."
+                },
+                "queryInstructions": {
+                  "type": "string",
+                  "description": "EMBEDDING_QUERY_INSTRUCTIONS overrides (comma-separated substring=instruction pairs); empty = the built-in per-model table."
+                }
+              }
             }
           }
         }
@@ -787,12 +731,8 @@
     "agent": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The agentic tier \u2014 the governed document-QA agent (the agent-service). The DEFAULT answering path (#3127 Phase 1, ADR agentic-018 R3): the legacy family is being retired, and the chart refuses a deployment with no answering path at all (templates/services/backend.yaml). Mirrors Compose's AGENT_ENABLED=1.",
+      "description": "The agentic tier \u2014 the governed document-QA agent (the agent-service). Renders UNCONDITIONALLY: the agent is the only answering path (ADR agentic-018 R3); the agent.enabled switch was deleted with the legacy family it bridged to (#3144).",
       "properties": {
-        "enabled": {
-          "type": "boolean",
-          "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9). ON by default; the chart refuses the render when it is off and the legacy family is retired, because that deployment would carry no answering path."
-        },
         "store": {
           "type": "object",
           "additionalProperties": false,

@@ -820,11 +820,9 @@ describe('the repository build contexts match the ignore rules', () => {
     'build:agent-service-deep-agents',
     'build:agent-service-pydantic',
     'build:backend',
-    'build:chatqna-server',
     'build:dataprep-arango',
     'build:db-migrations',
     'build:document-repository',
-    'build:embedding',
     'build:frontend',
     'build:keycloak-config',
     'build:kong-config',
@@ -834,11 +832,8 @@ describe('the repository build contexts match the ignore rules', () => {
     'build:pii-service',
     'build:postgres-init',
     'build:ragas-service',
-    'build:reranker',
     'build:retrieval-service',
-    'build:retriever-arango',
-    'build:tempo-proxy',
-    'build:textgen'
+    'build:tempo-proxy'
   ];
 
   test('every CI-created image is discovered', () => {

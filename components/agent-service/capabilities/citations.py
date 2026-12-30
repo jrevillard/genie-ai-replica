@@ -38,8 +38,9 @@ repository resolved for it (resolved through the port, per answer, exactly as
 the deployed path does), an OKF concept carries the title the OKF server served
 on its card. The core never derives a value from an identifier (ADR
 agentic-009, F5): the id-derived name is gone from BOTH branches — the
-exception the deployed path keeps (`genieai_chatqna.py:3724` surfaces the id
-as the label) is recorded as a divergence, not inherited.
+exception the deployed path kept (`genieai_chatqna.py:3724` surfaced the id
+as the label — that module was deleted with the legacy-query family,
+#3143; the git history keeps it) is recorded as a divergence, not inherited.
 
 THE D1 RULE. A source whose record does NOT resolve is NOT surfaced and
 contributes NO score to the confidence aggregate ("no source surfaced, no

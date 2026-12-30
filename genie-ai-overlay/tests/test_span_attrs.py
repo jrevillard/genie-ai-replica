@@ -39,22 +39,6 @@ VOCABULARY = sorted(ATTRIBUTE_NAMES.values())
 # Mirrors tests/conftest.py OWNED_SPAN_NAMES. Duplicated rather than imported so
 # a conftest that drops a span name fails a test here too.
 OWNED_SPAN_NAMES = {
-    "llm.invoke",
-    "chatqna.orchestrate",
-    "chatqna.count_tokens",
-    "chatqna.translation_count_tokens",
-    "chatqna.query_condense",
-    "chatqna.reranker_selection",
-    "chatqna.stream_outcome",
-    "retriever.check_health",
-    "retriever.hybrid_search",
-    "retriever.route",
-    "retriever.fanout",
-    "retriever.fanout.leg",
-    "retriever.initialize_client",
-    "retriever.initialize_llm",
-    "reranker.rerank",
-    "reranker.tei_invoke",
     "dataprep.chunking",
     "dataprep.ensure_vector_index",
     "dataprep.ingest",
@@ -234,7 +218,8 @@ class TestLegacyAttributeNames:
 
         ``tests/rag-benchmarks/eval/run_eval.py`` reads exactly two of the five
         chatqna selection keys. ``rag.selected_scores``, ``rag.candidate_count``
-        and ``rag.selected_count`` are written by chatqna and read nowhere else.
+        and ``rag.selected_count`` were written by chatqna and read nowhere
+        else.
         """
         claimed = {k for k, r in LEGACY_ATTRIBUTE_NAMES.items() if r == "legacy: eval-harness contract"}
         assert claimed == EVAL_HARNESS_KEYS
@@ -429,9 +414,10 @@ def _string_constant_names(module_path):
 # own calls into ``tracer.start_span(name)`` pass the parameter by design;
 # scanning it for non-literal openers would report every definition as a
 # violation. Matched as a full path, not a file name — a service-local
-# ``retriever/tracing.py`` is a caller of these openers, not their definition,
-# and opting it out by name would exempt every span opened in it from both the
-# sweep and the non-literal check.
+# ``tracing.py`` copy would be a caller of these openers, not their definition
+# (the retriever service kept one before it retired), and opting it out by
+# name would exempt every span opened in it from both the sweep and the
+# non-literal check.
 SPAN_OPENER_DEFINITIONS = frozenset({OVERLAY_ROOT / "tracing.py"})
 
 
@@ -499,16 +485,18 @@ def _set_attribute_keys(overlay_sources):
       in ``set_attributes({…})``, or a string key in an ``attributes={…}`` mapping
       on a span opener.
     * A **registered** key — ``{ATTRIBUTE_NAMES["rag_blend_alpha"]: …}``, where
-      the chatqna vocabulary builders index the register rather than repeat the
-      destination string, and ``A["rag_search_type"]`` in the retriever, which
-      imports it under an alias (``from core.span_attrs import ATTRIBUTE_NAMES as
-      A``). Both are resolved through the register here, the alias included, so
-      the derived set is in destination vocabulary and compares against
-      ``ATTRIBUTE_NAMES.values()`` directly. Every ``rag.prompt.*``,
-      ``rag.blend.*``, ``rag.scores.*``, ``rag.hybrid.*``, ``traversal.*`` and
-      ``genie.condense.*`` key reaches a span this way; a derivation that saw
-      only literals would miss most of the vocabulary and claim coverage it does
-      not have.
+      the chatqna vocabulary builders indexed the register rather than repeat
+      the destination string, and ``A["rag_search_type"]`` in the retriever,
+      which imported it under an alias (``from core.span_attrs import
+      ATTRIBUTE_NAMES as A``). Both were resolved through the register here,
+      the alias included, so the derived set was in destination vocabulary and
+      compared against ``ATTRIBUTE_NAMES.values()`` directly. Every
+      ``rag.prompt.*``, ``rag.blend.*``, ``rag.scores.*``, ``rag.hybrid.*``,
+      ``traversal.*`` and ``genie.condense.*`` key reached a span this way
+      while those services lived; a derivation that saw only literals would
+      have missed most of the vocabulary and claimed coverage it does not
+      have. The alias and constant resolutions stay so a surviving or future
+      module that indexes the register is derived the same way.
 
     Deriving the keys is what makes the register self-maintaining. Deriving only
     the span NAMES cannot: ``dataprep.ingest`` stays in the list whether the code
@@ -580,7 +568,7 @@ def _mapping_keys(node, depth=0):
       when the literal half is. Only the literal keys are returned, and the
       caller must treat the site as reported.
     * a call wrapping a dict, ``sanitize_attributes({...})`` — the condense span
-      writes that way. One level, so the depth is bounded and a chain
+      wrote that way. One level, so the depth is bounded and a chain
       ``a(b(c({...})))`` stops being read: the further down the tree the dict
       sits, the likelier the call transforms it into something whose keys are not
       the dict's.
@@ -612,8 +600,9 @@ def _register_aliases(tree):
     """Local names bound to the register in this module.
 
     ``from core.span_attrs import ATTRIBUTE_NAMES as A`` is how the retriever
-    spells it, and the alias is a real import binding, not a local guess — so it
-    is read from the import rather than guessed at each subscript.
+    spelled it while the service lived, and the alias is a real import binding,
+    not a local guess — so it is read from the import rather than guessed at
+    each subscript.
     """
     names = {"ATTRIBUTE_NAMES"}
     for node in ast.walk(tree):
@@ -713,29 +702,26 @@ def _non_literal_attribute_mappings(overlay_sources):
 
     Both write forms are covered, not just the opener: ``span.set_attributes(v)``
     and ``span.set_attribute(k, v)`` hide their keys from the derivation exactly
-    the way a computed ``attributes=`` does, and they are the more common of the
-    two in chatqna and the retriever. Checking only the opener would leave the
-    larger half of the same defect unreported.
+    the way a computed ``attributes=`` does, and they were the more common of
+    the two in the retired chatqna and retriever services. Checking only the
+    opener would leave the larger half of the same defect unreported.
 
-    This is a REPORT, not a gate. Six such writes exist today — three in chatqna,
-    three in the retriever — all predating the derivation. Four of the six build
-    their mapping in a helper a test already asserts is free-text-free:
-    ``test_no_free_text_in_prompt_budget_attributes`` and
-    ``test_no_free_text_in_blend_attributes`` on the chatqna side,
-    ``test_no_free_text_in_retrieval_attributes`` and
-    ``test_score_attributes_pass_the_guard`` on the retriever's. The other two
-    (chatqna's llm.invoke request and usage stamps) are safe structurally rather
-    than by test: their keys come from a literal tuple, so the value is a number
-    or a flag whatever the request carries.
+    This is a REPORT, not a gate. The six such writes the legacy services
+    carried (three in chatqna, three in the retriever) went with them; four of
+    the six built their mapping in a helper a test already asserted was
+    free-text-free, and the other two (chatqna's llm.invoke request and usage
+    stamps) were safe structurally rather than by test: their keys came from a
+    literal tuple, so the value was a number or a flag whatever the request
+    carried.
 
-    Nothing here pins that number. A count is not a contract: adding one more
-    runtime-built write is ordinary work, and a test that fails on it while its
-    message says the change is fine is the pin that teaches people to update pins
-    without reading. The coverage threshold
-    ``test_the_derivation_covers_most_registered_keys`` is what judges whether
-    unreadable writes matter, because it measures the register rather than the
-    sites: it names the register keys this cannot read, so a new unreadable FORM
-    shows up as a coverage drop instead of passing unnoticed.
+    Nothing here pins a count. A count is not a contract: adding a runtime-built
+    write is ordinary work, and a test that fails on it while its message says
+    the change is fine is the pin that teaches people to update pins without
+    reading. The forward gate
+    (``test_every_attribute_key_written_in_the_overlay_is_registered``) is what
+    still judges the readable half, and a runtime-built write whose keys are
+    unregistered stays invisible to it — so the report above is the only
+    surface that names such a site.
     """
     offenders = []
     for path in overlay_sources:
@@ -834,43 +820,6 @@ class TestOwnedSpanCoverage:
             "constant written as a key carries nothing the sweep can check."
         )
 
-    def test_the_three_resolutions_are_needed_for_the_real_sources(self, overlay_sources):
-        """Each of the three indirections earns its place on the overlay itself.
-
-        Every one of them is ungated by construction if the probe alone is
-        trusted. Dropping a resolution removes keys from the derived set, and
-        nothing downstream complains: coverage stays above the threshold, and
-        the reverse gate only fires on a key that IS written and IS unregistered
-        — a key that stopped being derived cannot trip it. That is how a
-        resolution can be reverted with the suite green.
-
-        So the keys each resolution is responsible for are named here, against
-        the real walk rather than a synthetic file. All three condense keys are
-        asserted, not two: a partial fix must fail too.
-        """
-        derived = _set_attribute_keys(overlay_sources)
-
-        assert {
-            "genie.condense.mode",
-            "genie.condense.status",
-            "genie.condense.latency_ms",
-        } <= derived, (
-            "the condense keys are written one call below set_attributes; they are "
-            "what reading through a wrapping call buys, and they left the derived "
-            "set when that lookup stopped"
-        )
-        assert "genie.query_id" in derived, (
-            "genie.query_id is stamped through the QUERY_ID_KEY constant on six "
-            "sites. Resolving span_attrs string constants is what makes them "
-            "derivable; without it all six leave the derived set at once"
-        )
-        assert {"traversal.injected_docs", "traversal.injected_neighbor_items"} <= derived, (
-            "the retriever writes these through the import alias A[...]. Resolving "
-            "the alias is what makes them derivable — hardcoding ATTRIBUTE_NAMES "
-            "loses them, and the same hardcoding is what once made the report "
-            "disagree with this walk"
-        )
-
     def test_every_attribute_key_written_in_the_overlay_is_registered(self, overlay_sources):
         """A key on a swept span is still unguarded until something else checks it.
 
@@ -887,10 +836,9 @@ class TestOwnedSpanCoverage:
         ``ATTRIBUTE_NAMES`` alone is not evidence of that.
 
         This asserts in one direction only — a key WRITTEN must be REGISTERED.
-        The reverse (every registered key has a writer) is
-        ``test_the_derivation_covers_most_registered_keys``: a register entry
-        with no writer is either dead vocabulary or a write form the derivation
-        cannot read, and both need a decision.
+        The reverse (every registered key has a writer) is not gated: a register
+        entry with no writer is dead vocabulary from the retired services, and
+        pruning it is a core/span_attrs.py decision, not this suite's.
         """
         registered = set(_REGISTERED_NAMES)
         unregistered = sorted(_set_attribute_keys(overlay_sources) - registered)
@@ -935,41 +883,6 @@ class TestOwnedSpanCoverage:
         assert not offenders, (
             f"timeout attributes written as literals instead of read from ATTRIBUTE_NAMES: "
             f"{offenders}. Index the vocabulary so a rename propagates."
-        )
-
-    def test_the_derivation_covers_most_registered_keys(self, overlay_sources):
-        """The reverse direction, which is how a coverage claim gets measured.
-
-        Without this, a derivation can quietly see half the vocabulary and still
-        pass every other assertion — the assertion above only fails on a key
-        that IS written and IS unregistered, so shrinking what the walk reads
-        makes it stricter-looking, not weaker, and nothing notices.
-
-        Coverage is not expected to reach 1.00, for two reasons that are not
-        defects. ``llm.request.repetition_penalty`` is registered with no writer
-        by design — chatqna never sends the parameter, and two tests pin its
-        absence. Seven keys reach a span through a tuple of
-        ``(field, register_key)`` pairs walked by a loop variable, which a source
-        walk would have to interpret rather than read: four in the module-level
-        ``_LLM_REQUEST_PARAM_ATTRS`` (``llm.request.max_tokens``, ``top_p``,
-        ``temperature``, ``frequency_penalty``) and three in a tuple literal
-        inside ``_emit_llm_invoke_usage`` (``llm.usage.prompt_tokens``,
-        ``completion_tokens``, ``total_tokens``).
-
-        Both are named in the failure, so the unreadable set stays visible
-        instead of becoming an assumption. Were a ninth and tenth key to join
-        them the threshold would still pass, which is the trade: it is set low
-        enough not to bite on ordinary vocabulary growth, and the reverse
-        assertion above is what catches a genuine regression.
-        """
-        registered = set(_REGISTERED_NAMES)
-        unreadable = sorted(registered - _set_attribute_keys(overlay_sources))
-        covered = (len(registered) - len(unreadable)) / len(registered)
-        assert covered >= 0.85, (
-            f"the key derivation reads only {covered:.0%} of the {len(registered)} "
-            f"registered keys. Either a write form it used to handle changed, or "
-            f"vocabulary was added for keys nothing writes. Keys it cannot read: "
-            f"{unreadable}."
         )
 
     def test_every_emitted_span_is_swept(self, owned_span_names, overlay_sources):
@@ -1019,13 +932,14 @@ class TestOwnedSpanCoverage:
     def test_a_non_literal_attribute_mapping_is_reported(self, tmp_path):
         """The check that names a write form the derivation cannot read must work.
 
-        It reports rather than gates: the six write sites that exist today all
-        predate the derivation, and four of the six build their mapping in a
-        helper a test already asserts is free-text-free — so making them CI
-        failures would be noise dressed as rigor. The remaining two are safe by
-        construction rather than by test; ``_non_literal_attribute_mappings``
-        says which is which. Coverage is gated instead, by threshold, in
-        ``test_the_derivation_covers_most_registered_keys``.
+        It reports rather than gates: the write sites the report named when it
+        was written all predated the derivation, and four of them built their
+        mapping in a helper a test already asserted was free-text-free — so
+        making them CI failures would be noise dressed as rigor. The remaining
+        ones were safe by construction rather than by test;
+        ``_non_literal_attribute_mappings`` says which is which. The forward
+        gate (``test_every_attribute_key_written_in_the_overlay_is_registered``)
+        judges the readable half.
 
         So the assertion here is about the DETECTION, on a synthetic file: a
         mapping built at runtime is reported, a dict literal is not — including
@@ -1064,16 +978,6 @@ class TestOwnedSpanCoverage:
     def test_mirror_matches_conftest(self, owned_span_names):
         """A conftest that drops a span must fail here, not just silently."""
         assert set(owned_span_names) == OWNED_SPAN_NAMES
-
-    def test_orchestrate_bites(self, span_sweep, captured_spans, span_exporter):
-        """The primary RAG span, and the one carrying the blend and prompt-budget attributes."""
-        _emit("chatqna.orchestrate", {"rag.sniffed_query": "banana"})
-        with pytest.raises(AssertionError):
-            span_sweep(captured_spans())
-
-    def test_orchestrate_accepts_its_vocabulary_keys(self, span_sweep, captured_spans):
-        _emit("chatqna.orchestrate", {"rag.query_length": 42, "rag.model_id": "granite-4.1-8b"})
-        assert span_sweep(captured_spans()) is None
 
     def test_a_dataprep_span_bites(self, span_sweep, captured_spans, span_exporter):
         """Dataprep was swept in a follow-up to issue 1090; prove the sweep reaches it.
@@ -1130,7 +1034,7 @@ class TestOwnedSpanCoverage:
         lets a test emit a leak on purpose and assert the sweep bites. The cost
         is that any future test can request it and silence the sweep for itself.
         Naming a closed set of tests here is the cheapest thing that makes that a
-        deliberate act: adding a fifth caller fails this test, and the reviewer
+        deliberate act: adding a caller fails this test, and the reviewer
         has to look at why. A "deliberate leak" marker attribute is the wrong
         closure — the sweep's first layer rejects unregistered keys, so the
         marker would have to enter the shipped trace vocabulary.
@@ -1141,11 +1045,8 @@ class TestOwnedSpanCoverage:
             callers.update(requester.findall(path.read_text(encoding="utf-8", errors="replace")))
         expected = {
             "test_a_dataprep_span_bites",
-            "test_orchestrate_bites",
             "test_prose_from_an_upload_payload_fails_a_dataprep_span",
-            "test_prose_on_a_registered_key_fails_the_sweep",
             "test_sweep_names_the_span_and_the_key",
-            "test_unregistered_key_on_an_owned_span_fails_the_sweep",
         }
         assert callers == expected, (
             f"span_exporter callers changed: found {sorted(callers)}, expected {sorted(expected)}"
@@ -1161,31 +1062,15 @@ class TestOwnedSpanSweep:
     really went through the SDK's exporter.
     """
 
-    def test_unregistered_key_on_an_owned_span_fails_the_sweep(self, span_sweep, captured_spans, span_exporter):
-        _emit("llm.invoke", {"rag.sniffed_query": "banana"})
-        with pytest.raises(AssertionError) as excinfo:
-            span_sweep(captured_spans())
-        assert "rag.sniffed_query: unregistered attribute key" in str(excinfo.value)
-
-    def test_prose_on_a_registered_key_fails_the_sweep(self, span_sweep, captured_spans, span_exporter):
-        _emit("llm.invoke", {"rag.search_type": "Soil Management"})
-        with pytest.raises(AssertionError) as excinfo:
-            span_sweep(captured_spans())
-        assert "free-text value" in str(excinfo.value)
-
-    def test_declared_attributes_on_an_owned_span_pass_the_sweep(self, span_sweep, captured_spans):
-        _emit("llm.invoke", {"rag.fetch_k": 3, "rag.search_type": "mmr"})
-        assert span_sweep(captured_spans()) is None
-
     def test_unowned_spans_are_not_swept(self, span_sweep, captured_spans):
         """FastAPI auto-instrumentation is legitimately outside the vocabulary."""
         _emit("GET /api/chat", {"http.method": "GET", "url.full": "http://x/api"})
         assert span_sweep(captured_spans()) is None
 
     def test_sweep_names_the_span_and_the_key(self, span_sweep, captured_spans, span_exporter):
-        _emit("retriever.hybrid_search", {"rag.leaked_text": "x"})
+        _emit("dataprep.chunking", {"rag.leaked_text": "x"})
         with pytest.raises(AssertionError) as excinfo:
             span_sweep(captured_spans())
         message = str(excinfo.value)
-        assert "retriever.hybrid_search" in message
+        assert "dataprep.chunking" in message
         assert "rag.leaked_text" in message

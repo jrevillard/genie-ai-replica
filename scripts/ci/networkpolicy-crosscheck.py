@@ -172,7 +172,7 @@ def component_of(selector):
 
     That last one used to be invisible: the keycloak policy's whole
     ingress list (the backend's realm-token validation, the doc-repo's
-    JWKS fetch, chatqna, dataprep, the convergence Job) was outside
+    JWKS fetch, dataprep, the convergence Job) was outside
     this gate, so a peer dropped from that list changed nothing the
     script could see. The other operator-stamped peers
     (`app.kubernetes.io/instance: vmetrics` and siblings, the Envoy data
@@ -374,9 +374,10 @@ KEYCLOAK_SERVICE_PORT = 8080
 # Matched on the Service NAME and the cluster DNS, not on an env var
 # name: the workloads reach keycloak through different rows —
 # KEYCLOAK_URL (the backend, the doc-repo, dataprep, the convergence
-# Job) and KEYCLOAK_INTERNAL_URL (chatqna, whose KEYCLOAK_URL is the
-# PUBLIC issuer but whose JWKS fetch is in-cluster). A name-based list
-# would have left chatqna unguarded.
+# Job) and KEYCLOAK_INTERNAL_URL (the agent service, whose KEYCLOAK_URL
+# is the PUBLIC issuer but whose JWKS fetch is in-cluster; okf-server
+# and dataprep carry the split-URL pair too). A name-based list would
+# have left the in-cluster fetchers unguarded.
 KEYCLOAK_INTERNAL = re.compile(r"keycloak-service\.[^/\s\"]*\.svc\.cluster\.local(?::(\d+))?")
 
 
@@ -665,8 +666,8 @@ def ingress_peers_without_policy(docs, policies):
                     and source not in policies
                     # A peer with no workload in this render is not a peer:
                     # the OPEA tier is off in the base render, so the
-                    # policies that name chatqna name a pod that does not
-                    # exist here.
+                    # policies that name its pods (dataprep, okf-server,
+                    # the pii-service) name pods that do not exist here.
                     and source in present
                 ):
                     pairs.add((source, destination))

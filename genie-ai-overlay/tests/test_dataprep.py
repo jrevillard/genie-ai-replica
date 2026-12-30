@@ -1144,7 +1144,9 @@ class TestLabelWithLlm:
 class TestDataprepInputTooLong:
     """Tests for the vLLM context-overflow fail-loud contract.
 
-    Mirrors the reranker fix (RerankerInputTooLongError, genieai_tei_reranker.py:39):
+    Ports the reranker fix (RerankerInputTooLongError, first written in
+    genieai_tei_reranker.py:39 — that module was deleted with the
+    legacy-query family, #3143):
     when vLLM rejects a request because the prompt exceeds the model's
     max_model_len, the dataprep call site must raise a typed exception
     instead of silently swallowing the error and falling back to the

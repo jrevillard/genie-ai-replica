@@ -1155,6 +1155,42 @@ def test_a_target_pipeline_without_its_own_project_named_refuses_the_line(
     assert output.startswith(
         "CANNOT JUDGE: the release line is not carried by this checkout"
     )
+    # The fork case: the line comes from the TARGET project, fetched
+    # under the job's own ref.
+    assert "refs/remotes/target/chart-target" in output
+    # The machine-readable trailer is the gate's LAST two stdout lines.
+    assert output.split("\n")[-2:] == ["needs: line", "release-line: none"]
+
+
+def test_a_same_project_pipeline_names_the_checkout_as_the_line_s_carrier(
+    tmp_path,
+):
+    """The same project's exit-3 answer names WHERE the release line comes
+    from, and that differs by pipeline: a fork pipeline fetches the
+    target project's copy, the same project fetches NOTHING — the line
+    is the checkout's own copy, under origin's own name. An answer that
+    names a fetch the job does not make points the reader at the wrong
+    remedy, and the answer that must not be given is the one that names
+    a ref the checkout never carries."""
+    repo = tmp_path / "same-project-no-line"
+    repo.mkdir()
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change", base)
+    _commit_step(repo, CHART_BUMP, 1, 0, "the change")
+    # No origin/main: the checkout carries no such branch.
+    code, output, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": base,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "international-telecommunications-union/genie-ai",
+    })
+    assert code == 3
+    assert "the checkout's own copy of the target branch" in output
+    assert "refs/remotes/target/chart-target" not in output, (
+        "the same project fetches nothing — the answer must not name a fetch"
+    )
+    assert output.split("\n")[-2:] == ["needs: line", "release-line: none"]
 
 
 def test_a_same_project_pipeline_reads_the_release_line_under_its_own_name(
@@ -1567,6 +1603,74 @@ def test_the_runner_fails_loudly_on_a_history_it_cannot_read(tmp_path):
     })
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "the chart history this change lives in could not be read" in proc.stdout
+
+
+def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
+    tmp_path, monkeypatch
+):
+    """The fork rule lives in TWO files: the gate's in_target_project()
+    (which decides whether origin's branch of the target's name may be
+    read as the release line) and the runner's shell copy of it (which
+    decides whether it must fetch that line from the target project).
+    They must read the same inputs the same way: the exit-3 answer
+    names the target-project fetch exactly when the runner's copy
+    decided the fork case, so a divergence between the two copies would
+    have the gate pointing at a fetch that never ran — or at a checkout
+    that carries the line when the job never fetched it."""
+    module = _load_gate_module()
+    source = tmp_path / "source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_BUMP, 1, 0, "the chart change")
+    feature_tip = _git(source, "rev-parse", "HEAD")
+    target_main = _git(source, "rev-parse", "main")
+    checkout = tmp_path / "checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+
+    cases = [
+        # (name, the pipeline's own project, the target project, a target
+        # branch named?)
+        ("same-project", "group/project", "group/project", True),
+        ("fork", "fork/project", "group/project", True),
+        ("no-project", None, "group/project", True),
+        ("no-target-named", "group/project", None, True),
+    ]
+    for name, project, target_project, target_named in cases:
+        env = {
+            "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
+            "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main" if target_named else "",
+            "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
+            "CI_SERVER_HOST": "127.0.0.1:1",
+            "CI_JOB_TOKEN": "token-not-logged",
+            "CI_COMMIT_SHA": feature_tip,
+        }
+        if project is not None:
+            env["CI_PROJECT_PATH"] = project
+        if target_project is not None:
+            env["CI_MERGE_REQUEST_PROJECT_PATH"] = target_project
+        shim_root = tmp_path / name
+        shim_root.mkdir()
+        shim_env, log = _shim_git(shim_root, env)
+        _run_check_script(checkout, shim_env)
+        fetched = _ran_fetch(
+            log.read_text(encoding="utf-8"),
+            refspec="+refs/heads/main:refs/remotes/target/chart-target",
+        )
+        # The gate's own copy of the rule, under the same environment.
+        for key in ("CI_PROJECT_PATH", "CI_MERGE_REQUEST_PROJECT_PATH"):
+            monkeypatch.delenv(key, raising=False)
+        if project is not None:
+            monkeypatch.setenv("CI_PROJECT_PATH", project)
+        if target_project is not None:
+            monkeypatch.setenv("CI_MERGE_REQUEST_PROJECT_PATH", target_project)
+        same_project = module.in_target_project()
+        expected_fetch = target_named and not same_project
+        assert fetched == expected_fetch, (
+            f"{name}: the runner fetched={fetched}, the gate answers "
+            f"same_project={same_project} (expected fetch={expected_fetch})"
+        )
 
 
 def test_the_runner_fails_closed_on_the_fork_case(tmp_path):

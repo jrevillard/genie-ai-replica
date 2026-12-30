@@ -1436,10 +1436,14 @@ def main():
         #    is fetched — a checkout that does not carry it is a checkout
         #    that does not hold the target branch.
         if in_target_project():
+            # A merged-result checkout never reaches this answer: it
+            # carries the line as the merge result's first parent, so the
+            # line is never None there. The shape that reaches it is the
+            # squashed one, and in that shape the carrier is the branch
+            # under origin's own name.
             carrier = (
-                "the checkout's own copy of the target branch — the merge "
-                "result's first parent in a merged-result checkout, the "
-                "branch under origin's own name otherwise"
+                "the checkout's own copy of the target branch, under "
+                "origin's own name"
             )
         else:
             carrier = (

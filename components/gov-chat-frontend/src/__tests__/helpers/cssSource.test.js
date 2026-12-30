@@ -1019,6 +1019,52 @@ describe('scanElements — the tokenizer follow-ups (#3298, #3299, #3300, #3301,
     expect(elementsOf('<!--> {{ <b --> }}<i>x</i>', 'b')).toEqual([]);
     expect(elementsOf('<!--> {{ <b --> }}<i>x</i>', 'i').map((e) => e.tag)).toEqual(['<i>']);
   });
+
+  test('a truncated open tag at EOF is no element and no text (#3309)', () => {
+    // Vue's trailing-data emit skips the tag states: `<div`, `<div ` and
+    // `<div a=x` at template end render NOTHING — no element, no text
+    // (oracle: `parse('<div a=x')` yields no nodes at all, error 9@8). The
+    // reader made the truncated tag an element spanning to EOF. A VOID
+    // name truncates the same way — the break sits before the void
+    // handling (oracle: `<img src=x` yields no nodes).
+    expect(elementsOf('<div a=x', 'div')).toEqual([]);
+    expect(elementsOf('<img src=x', 'img')).toEqual([]);
+    expect(elementsOf('<div ', 'div')).toEqual([]);
+    expect(elementsOf('<div', 'div')).toEqual([]);
+    // the text BEFORE the truncated tag stays attributed to the element it
+    // sits in, and that element spans to EOF (oracle: the div spans [0..9],
+    // its text "x " at [5..7])
+    const rows = scanElements('<div>x <d', () => true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tag).toBe('<div>');
+    expect(rows[0].text).toBe('x ');
+    expect(rows[0].children).toBe(0);
+    expect(rows[0].html).toBe('<div>x <d');
+    // a `>` swallowed by an unterminated quoted value still truncates: the
+    // tag TEXT ends with `>` but the machine never reached a return state
+    // (oracle: `<div a=">` yields zero nodes, `<div>x<div a='>` yields the
+    // outer div alone, no child — the verdict is the machine's exhaustion
+    // flag, not a suffix test)
+    expect(scanElements('<div a=">', () => true)).toEqual([]);
+    const nested = scanElements("<div>x<div a='>", () => true);
+    expect(nested).toHaveLength(1);
+    expect(nested[0].tag).toBe('<div>');
+    expect(nested[0].text).toBe('x');
+    expect(nested[0].children).toBe(0);
+    // a truncated CLOSE tag still closes, the way the oracle reads it
+    expect(elementsOf('<div>x</div', 'div').map((e) => e.html)).toEqual(['<div>x</div']);
+    // and the CLOSE branch runs BEFORE the truncation break, the way the
+    // oracle reads it: junk after a close tag's name is end-tag attributes
+    // the close ignores, so the tag ends at its FIRST `>` and the sibling
+    // text after it is read (oracle: the div spans [0..17], "tail" is
+    // sibling text). Break-first would close the div at EOF instead.
+    expect(elementsOf('<div>x</div and >tail', 'div').map((e) => e.html)).toEqual(['<div>x</div and >']);
+    expect(scanElements('<div>x</div and >tail', () => true)).toHaveLength(1);
+    // and a truncated tag after a CLOSED template leaks nothing backwards:
+    // the reader before this fix made `<d` an element here too
+    expect(elementsOf('<div>x</div><d', 'div').map((e) => e.html)).toEqual(['<div>x</div>']);
+    expect(elementsOf('<div>x</div><d', 'd')).toEqual([]);
+  });
 });
 
 describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
@@ -1318,6 +1364,32 @@ describe('elementsWithClass', () => {
     const template = '<div ="x>y</div><p class="ds-pill">second</p>';
     expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
     expect(elementsWithClass(template, 'ds-pill')).toHaveLength(1);
+  });
+
+  test('a leading `=` folds into the attribute NAME (#3310)', () => {
+    // Vue's stateBeforeAttrName treats `=` as the attribute's FIRST name
+    // character (unexpected-equals-sign-before-attribute-name), and the NEXT
+    // `=` closes the name and opens the value. The reader stopped the name on
+    // the `=` and answered an empty name carrying the value `=x` — a prop the
+    // real parse does not have.
+    expect(attributesOf('<div ==x>')).toEqual([{ name: '=', value: 'x', hasValue: true }]);
+    expect(attributesOf('<div ===x>')).toEqual([{ name: '=', value: '=x', hasValue: true }]);
+    expect(attributesOf('<div =>')).toEqual([{ name: '=', value: '', hasValue: false }]);
+    expect(attributesOf('<div ==>')).toEqual([{ name: '=', value: '', hasValue: true }]);
+    // whitespace after the folded `=` still lets the next `=` open the
+    // value (oracle: one attr named `=` with the value `x`)
+    expect(attributesOf('<div = =x>')).toEqual([{ name: '=', value: 'x', hasValue: true }]);
+    // a QUOTE after the folded `=` is a NAME character, not a value opener
+    // (HTML5 opens a value only in before-attribute-value state; oracle:
+    // one attr named `="x` with no value)
+    expect(attributesOf('<div ="x>')).toEqual([{ name: '="x', value: '', hasValue: false }]);
+    // an `=` after a REAL name is still value text, untouched
+    expect(attributesOf('<div a==x>')).toEqual([{ name: 'a', value: '=x', hasValue: true }]);
+    // and the tag scan still ends the tag at its own '>' — the same shape
+    // never swallows the sibling (the tagEnd machine reads the leading `=`
+    // as a name start already, #3305's family)
+    const template = '<div ==x>y</div><p class="ds-pill">second</p>';
+    expect(elementsOf(template, 'p').map((e) => e.html)).toEqual(['<p class="ds-pill">second</p>']);
   });
 
   test('the tag name is not an attribute name — text before the tag cannot make it one', () => {

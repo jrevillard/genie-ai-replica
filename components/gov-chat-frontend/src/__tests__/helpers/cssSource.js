@@ -1115,10 +1115,24 @@ function tagEnd(src, at) {
         state = 'before-attr-name';
         continue;
       default:
-        return { end: src.length, selfClosed: false };
+        // unreachable: every state the machine can hold carries a case
+        // label above, so the sole truncation path is the loop-exit return
+        // below. This arm is the forgotten-state guard: a state added
+        // without its case lands HERE (falling through the switch without
+        // advancing `j` would spin the loop forever), and the answer is
+        // LOUD — a silently dropped tag would leave every element after it
+        // unscanned and the gates green over components they never checked
+        // (the #3241 class).
+        throw new Error(`tagEnd: no case for state "${state}" — add the state's case to the machine`);
     }
   }
-  return { end: src.length, selfClosed: false };
+  // EOF before the tag's own `>`: the tag is truncated. The flag decides
+  // (#3309), NOT a suffix test — a `>` swallowed by an unterminated quoted
+  // value (`<div a=">` at EOF) is consumed as value text, so the tag TEXT
+  // ends with `>` while the machine never reached a return state. This
+  // return is the truncation path that actually fires; the `default:` arm
+  // above is only the forgotten-state guard.
+  return { end: src.length, selfClosed: false, truncated: true };
 }
 
 /** The raw-text body mode an open tag's name `name` puts Vue's tokenizer
@@ -1372,7 +1386,13 @@ function blankInterpolations(text, from, spans = [], commentEnds = null) {
  *    CDATA section is dropped whole;
  *  - self-closing is the attribute machine's own verdict (`tagEnd`, #3289):
  *    an unquoted value ending in `/` (`<div a=1/>`) rides the `/` as value
- *    text and the element stays open, the way Vue reads it.
+ *    text and the element stays open, the way Vue reads it;
+ *  - a truncated open tag is no element and no text — Vue's trailing-data
+ *    emit skips the tag states (#3309). The verdict is `tagEnd`'s own
+ *    exhaustion flag, never a suffix test on the tag text: a `>` swallowed
+ *    by an unterminated quoted value (`<div a=">` at EOF) ends the TAG TEXT
+ *    yet truncates. The text before the truncated tag stays attributed, and
+ *    a truncated CLOSE tag still closes.
  *
  *  Each element carries its own text and its child elements, so a consumer
  *  can ask what Vue would render inside it without a second parse.
@@ -1484,7 +1504,7 @@ function parseElements(template) {
     // the text between the last tag and this one belongs to the innermost
     // open element
     attributeText(lt);
-    const { end: j, selfClosed } = tagEnd(src, lt);
+    const { end: j, selfClosed, truncated } = tagEnd(src, lt);
     const tagText = src.slice(lt, j);
     textEnd = j;
     const name = tagNameOf(tagText);
@@ -1501,6 +1521,12 @@ function parseElements(template) {
       i = closeEnd;
       continue;
     }
+    // A truncated open tag is NOTHING — no element, no text (#3309): the
+    // verdict is tagEnd's own exhaustion flag (its comment carries the
+    // rationale, incl. the unterminated-value case). The text BEFORE the
+    // tag was attributed above; a truncated CLOSE tag still closes — the
+    // branch above ran first, the way the oracle reads it.
+    if (truncated) break;
     // an open tag
     const el = {
       name,
@@ -1623,10 +1649,12 @@ function elementsOf(template, tagName) {
  *
  *  HTML allows whitespace around the `=`, so `class = "a"` is the attribute
  *  `class` with the value `a` — the reader read the padded spelling as a
- *  valueless `class` plus two junk attributes (#3261). The NAME is kept as
- *  written: HTML lowercases an attribute name, but a Vue component PROP is
- *  case-sensitive (`<DsPill VARIANT="x">` sets no `variant` prop), so the
- *  consumer decides which spelling it reads.
+ *  valueless `class` plus two junk attributes (#3261). A name that STARTS
+ *  with `=` folds the `=` in (Vue's unexpected-equals-sign-before-attribute-
+ *  name rule: `<div ==x>` is one attribute named `=` with the value `x`,
+ *  #3310). The NAME is kept as written: HTML lowercases an attribute name,
+ *  but a Vue component PROP is case-sensitive (`<DsPill VARIANT="x">` sets
+ *  no `variant` prop), so the consumer decides which spelling it reads.
  *
  *  This reader and the tag scanner now agree on the padded `=`: both read
  *  `class = "a"` as the attribute `class` with the value `a`. What they do
@@ -1651,6 +1679,15 @@ function attributesOf(tag) {
       continue;
     }
     const start = i;
+    // A leading `=` folds into the name: Vue's stateBeforeAttrName treats
+    // it as the attribute's FIRST name character (error 19), and the NEXT
+    // `=` closes the name and opens the value — `<div ==x>` is one
+    // attribute named `=` with the value `x` (#3310), not an empty name
+    // carrying the value `=x`. The fold is a pre-step, not a second loop:
+    // the name scan below reads the rest the same way (a quote after the
+    // fold is a NAME character, the way HTML5 reads it — `<div ="x>` names
+    // `="x` with no value).
+    if (tag[i] === '=') i += 1;
     while (i < tag.length && !ATTR_NAME_END_RE.test(tag[i])) i += 1;
     const name = tag.slice(start, i);
     let hasValue = false;

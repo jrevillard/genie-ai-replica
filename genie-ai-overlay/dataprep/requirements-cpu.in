@@ -6,18 +6,29 @@
 # TOP-LEVEL set below was reconstructed mechanically from the inherited
 # lock itself: the packages whose `# via` block names NOTHING ELSE (the
 # dependency-graph ROOTS — 70 of them) must have been direct entries,
-# because nothing in the lock pulls them; every other package (aiohttp,
-# pydantic, ...) was reachable transitively and is reconstructed by the
-# resolver from these roots. The roots below are that root set minus two
-# deliberate drops (langchain-opengauss, moviepy — each names its reason
-# in its own block), plus documented additions (CVE floors, slim-parity
-# pins, packages the new versions stopped carrying). Versions track the
-# inherited lock EXCEPT the CVE lifts named in their own comments (the
-# same pins the slim lock carries — requirements-slim.in, whose POLICY
-# note documents the fat/slim parity rule) plus the couplings those
-# lifts force. The reconstruction is validated by the closure: after a
-# regen, every package of the inherited lock (minus the dropped ones'
-# now-orphaned chains) still resolves.
+# because nothing in the lock pulls them; most other packages (aiohttp,
+# pydantic, ...) were reachable transitively and are reconstructed by
+# the resolver from these roots. The roots below are that root set minus
+# two deliberate drops (langchain-opengauss, moviepy — each names its
+# reason in its own block), plus documented additions (CVE floors,
+# slim-parity pins, packages the new versions stopped carrying). Versions
+# track the inherited lock EXCEPT the CVE lifts named in their own
+# comments (the same pins the slim lock carries — requirements-slim.in,
+# whose POLICY note documents the fat/slim parity rule) plus the
+# couplings those lifts force.
+#
+# The closure is NOT lossless, on purpose: a few inherited DIRECT
+# entries (marked `-r requirements-cpu.txt` alongside another consumer
+# in the old via blocks — hidden from the root extraction) VANISHED with
+# the version moves, because their last consumer dropped them:
+# backoff (unstructured 0.27.37 no longer pulls it), striprtf and
+# llama-index-readers-file (llama-index 0.14.18 no longer pulls them)
+# and ujson (pymilvus 3.0.7 no longer pulls it). All four are
+# re-resolved to ABSENT on every regen since — the resolver alone
+# decides; none is imported anywhere in the dataprep runtime chain
+# (unstructured 0.27.37's RTF path is pandoc-based, no striprtf). A
+# future regen that wants one of them back must pin it EXPLICITLY below,
+# like easyocr was.
 #
 # Unlike the slim lock, the fat lock carries the LOCAL-MODEL stack
 # (docling + easyocr over torch/torchvision — `genieai_dataprep_utils.py`
@@ -76,6 +87,16 @@ einops==0.8.2
 # old docling; from 2.142.0 nothing brings it, so the package is
 # declared here. Same version the inherited lock carried (1.7.2; no
 # newer release of the line, no pillow cap — verified on PyPI).
+#
+# KNOWN PRE-EXISTING BREAK, not this move's regression: easyocr 1.7.2's
+# recognition path calls PIL.Image.BICUBIC (easyocr/recognition.py,
+# AlignCollate) — that alias was removed in Pillow 9.1, and the lock's
+# Pillow was already 11.3.0 before this file existed. The first OCR
+# recognition on the local-model path raises AttributeError today, on
+# the inherited lock and on this one; upstream easyocr is dormant, so
+# the local-model OCR path needs a rewrite (rapidocr — the OCR engine
+# docling itself switched to — or an easyocr fork) before it can serve.
+# Do not read "no pillow cap" as "runs under the lock's Pillow".
 easyocr==1.7.2
 # fastapi: W-A222 (#3169) already moved the inherited lock to 0.168.4 —
 # carried forward unchanged (starlette 1.11.2 and
@@ -180,7 +201,7 @@ pikepdf==10.11.0
 # Pillow: CVE pin (#3154, slim parity). 13.0.0 fixes five advisories
 # (CVE-2026-112902, CVE-2026-128067, CVE-2026-54058, CVE-2026-112900,
 # CVE-2026-96639 — all patched by 12.3.0/13.0.0). Needs the docling
-# 2.73.1 floor above (2.45.0 caps pillow<12).
+# 2.142.0 floor above (the nested pillow caps — see the docling block).
 Pillow==13.0.0
 prometheus-fastapi-instrumentator==8.0.0
 pycollada==0.9.3

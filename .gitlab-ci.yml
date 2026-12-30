@@ -1569,7 +1569,8 @@ container_scanning:
 # runs exactly the scripts its Dockerfile COPYs from there, and a
 # directory glob would rebuild it for patcher edits it does not carry.
 # The module image follows the same policy (#1233): the anchor names
-# exactly the build-patches files the Dockerfile COPYs —
+# exactly the build-patches files the Dockerfile COPYs — the three
+# comps patchers (logging, pymupdf, langchain_classic) plus
 # install_site_startup.sh and docarray_alias_shim.py, all in dataprep,
 # the one module image left after the legacy-query family retired
 # (#3143/#3144; the unstructured_html_pi_patch.py entry left with the
@@ -1658,7 +1659,7 @@ container_scanning:
   - ".gitlab-ci.yml"
 
 .dataprep_source_changes: &dataprep_source_changes
-  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
+  [ "genie-ai-overlay/dataprep/**/*", "genie-ai-overlay/core/**/*", "genie-ai-overlay/build-patches/docarray_alias_shim.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/build-patches/comps_dataprep_utils_logging_patch.py", "genie-ai-overlay/build-patches/comps_dataprep_utils_pymupdf_patch.py", "genie-ai-overlay/build-patches/comps_dataprep_langchain_classic_patch.py", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
 .build_template: &build_template
   stage: build
   image: docker:28

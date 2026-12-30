@@ -122,13 +122,18 @@ npm test            # every required env var is documented in the site
 ## Dependencies
 
 GENIE.AI pins its Python dependencies per overlay module. The `dataprep/`
-module ships a `requirements-slim.in` and a locked `requirements-slim.txt`
-(the `retriever/` and `reranker/` modules retired with the legacy-query
-family, #3143 — their locks left with them). Update by running
-`make lock-dataprep-slim` from the **repo root** — the Makefile lives at the
-project root and does the `cd` into the module itself. The underlying
-`uv pip compile` invocation is (run it through the `make lock-*` target —
-it carries the index flags the committed lock was built with):
+module ships TWO pairs: `requirements-slim.in` → `requirements-slim.txt`
+(the external-GPU image) and `requirements-cpu.in` → `requirements-cpu.txt`
+(the Dockerfile default, carrying the local-model stack; the `.in` was
+reconstructed from the inherited OPEA v1.5 lock at #3155). The
+`retriever/` and `reranker/` modules retired with the legacy-query
+family, #3143 — their locks left with them. Update by running
+`make lock-dataprep-slim` or `make lock-dataprep-cpu` from the **repo
+root** — the Makefile lives at the project root and does the `cd` into
+the module itself. The underlying `uv pip compile` invocation is (run it
+through the `make lock-*` target — it carries the index flags the
+committed lock was built with; the slim pair adds the PyTorch CPU index,
+the fat pair resolves from plain PyPI):
 
 ```bash
 uv pip compile requirements-slim.in \
@@ -148,6 +153,10 @@ dataprep's lock follows the same rule.
 # From the repo root
 make lock-dataprep-slim
 git add genie-ai-overlay/dataprep/requirements-slim.txt
+
+# or, for the fat pair:
+make lock-dataprep-cpu
+git add genie-ai-overlay/dataprep/requirements-cpu.txt
 ```
 
 The committed locks are **hand-pinned** between waves: the CVE pins land as
@@ -156,7 +165,7 @@ a re-resolve. A full `make lock-dataprep-slim` re-resolves the transitive set
 and lands far from the committed lock — a regeneration is a reviewable change,
 not a routine step.
 
-The CI `verify:overlay-locks-slim` job fails if the lock is out of sync with
+The CI `verify:overlay-locks` job fails if a lock (slim or fat) is out of sync with
 the corresponding `.in` file.
 
 ## Pre-push checklist

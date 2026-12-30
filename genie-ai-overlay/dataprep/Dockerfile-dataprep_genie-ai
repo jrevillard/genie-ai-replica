@@ -245,9 +245,10 @@ RUN python /tmp/comps_dataprep_utils_pymupdf_patch.py && rm -f /tmp/comps_datapr
 # vendored modules at boot, so the vendored lines would ImportError at
 # service start. Only the import lines move — the class APIs are unchanged.
 # The patcher gates itself on langchain 1.x presence (probed via
-# langchain_classic): on the FAT lock, which keeps langchain 0.3.x until
-# #3155, the legacy paths stay valid and the patcher skips with a printed
-# reason instead of handing the fat venv imports it cannot resolve.
+# langchain_classic); since #3155 both locks carry the 1.x family, so the
+# patch applies on every built image — the gate remains as fail-loud
+# armor for a future 0.3.x lock (where it skips with a printed reason
+# instead of handing the venv imports it cannot resolve).
 # Same fail-loud contract as the sibling patchers: a drifted upstream file
 # aborts the BUILD rather than shipping an image that ImportErrors at boot.
 COPY genie-ai-overlay/build-patches/comps_dataprep_langchain_classic_patch.py /tmp/comps_dataprep_langchain_classic_patch.py
@@ -350,10 +351,10 @@ RUN useradd -ms /bin/bash user && \
     # `import comps` pulls comps/__init__, whose docarray proto imports need
     # the alias shim in sys.modules first, so this cannot ride the earlier
     # SMOKE_IMPORTS gates. Imports the two vendored boot-path modules the
-    # langchain patcher touches — on the slim lock that exercises the
-    # REWRITTEN import lines (langchain_classic / langchain_core.prompts /
-    # langchain_text_splitters), on the fat lock the untouched legacy lines
-    # (the patcher skips itself there) — so a bad or drifted rewrite fails
+    # langchain patcher touches — since #3155 both locks carry the 1.x
+    # family, so this exercises the REWRITTEN import lines
+    # (langchain_classic / langchain_core.prompts / langchain_text_splitters)
+    # on every variant — so a bad or drifted rewrite fails
     # the BUILD here instead of at first service boot, on whichever variant,
     # with whichever import line the installed lock can actually resolve.
     # (`langchain_classic` itself is covered by the slim lane's
